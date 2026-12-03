@@ -1,0 +1,242 @@
+//! Performance budget at 5,000 tasks (the real data is about 2,300).
+//! Run: `cargo test --release -p prio-core --test perf -- --ignored --nocapture`.
+//! Timings are always printed; budgets are asserted only in release builds.
+#![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+
+use chrono::{Duration, NaiveDate, TimeZone, Utc};
+use prio_core::engine::{Command, Engine, EngineConfig};
+use prio_core::order::key_between;
+use prio_core::record::{write_list_fields, write_task_fields};
+use prio_core::store::Store;
+use prio_core::views::list_view;
+use prio_core::{
+    Due, Freq, ListKey, ListRecord, NewTask, RepeatEnd, RepeatRule, SortMode, TaskId, TaskRecord,
+    TaskStatus,
+};
+use std::time::{Duration as StdDuration, Instant};
+use taskchampion::storage::AccessMode;
+use taskchampion::{Operations, Replica, SqliteStorage, TaskData};
+use uuid::Uuid;
+
+const TZ: chrono_tz::Tz = chrono_tz::UTC;
+const TASKS: usize = 5000;
+const LISTS: usize = 8;
+
+/// Small deterministic LCG (seeded), so the dataset is identical every run.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn pct(&mut self, p: u64) -> bool {
+        self.below(100) < p
+    }
+}
+
+async fn generate(dir: &std::path::Path) {
+    let storage = SqliteStorage::new(dir, AccessMode::ReadWrite, true)
+        .await
+        .unwrap();
+    let mut replica = Replica::new(storage);
+    let mut rng = Rng(42);
+    let mut ops = Operations::new();
+    let mut names = Vec::new();
+    for i in 0..LISTS {
+        let rec = ListRecord {
+            uuid: Uuid::from_u128(1000 + i as u128),
+            name: format!("List {i}"),
+            order: Some(format!("{}", (b'a' + i as u8) as char)),
+            sort: SortMode::MyOrder,
+            deleted: false,
+        };
+        let mut data = TaskData::create(rec.uuid, &mut ops);
+        write_list_fields(&mut data, &rec, None, &mut ops);
+        names.push(rec.name);
+    }
+    let mut last_order: Vec<Option<String>> = vec![None; LISTS];
+    let base = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    // (parent id, list index, subtasks still to create)
+    let mut pending_parent: Option<(TaskId, usize, u32)> = None;
+    for n in 0..TASKS {
+        let id = TaskId(Uuid::from_u128(1_000_000 + n as u128));
+        let (list_idx, parent) = match &mut pending_parent {
+            Some((p, l, left)) => {
+                let r = (*l, Some(*p));
+                *left -= 1;
+                if *left == 0 {
+                    pending_parent = None;
+                }
+                r
+            }
+            None => {
+                // List 0 is the largest.
+                let l = if rng.pct(40) {
+                    0
+                } else {
+                    rng.below(LISTS as u64) as usize
+                };
+                if rng.pct(10) {
+                    pending_parent = Some((id, l, 1 + rng.below(3) as u32));
+                }
+                (l, None)
+            }
+        };
+        let order = key_between(last_order[list_idx].as_deref(), None);
+        last_order[list_idx] = Some(order.clone());
+        let completed = rng.pct(30);
+        let due = if rng.pct(30) {
+            let d = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
+                + Duration::days(rng.below(400) as i64);
+            Some(if rng.pct(50) {
+                Due::AllDay(d)
+            } else {
+                Due::At(Utc.from_utc_datetime(&d.and_hms_opt(rng.below(24) as u32, 0, 0).unwrap()))
+            })
+        } else {
+            None
+        };
+        let repeat = (due.is_some() && parent.is_none() && rng.pct(17)).then(|| RepeatRule {
+            freq: Freq::Weekly,
+            interval: 1,
+            weekdays: vec![],
+            monthly: None,
+            end: RepeatEnd::Never,
+        });
+        let at = base + Duration::minutes(n as i64);
+        let rec = TaskRecord {
+            id,
+            title: format!("Task number {n} with a reasonably long title"),
+            details: if rng.pct(30) {
+                "Some details\nover two lines".into()
+            } else {
+                String::new()
+            },
+            list: ListKey::Named(names[list_idx].clone()),
+            parent,
+            order: Some(order),
+            due,
+            starred_at: rng.pct(20).then_some(at),
+            status: if completed {
+                TaskStatus::Completed
+            } else {
+                TaskStatus::Open
+            },
+            repeat,
+            repeat_count: 1,
+            entry: Some(at),
+            completed_at: completed.then_some(at),
+            completed_with: None,
+            google_id: None,
+        };
+        let mut data = TaskData::create(id.0, &mut ops);
+        write_task_fields(&mut data, &rec, None, TZ, &mut ops);
+        if n % 500 == 499 {
+            replica
+                .commit_operations(std::mem::take(&mut ops))
+                .await
+                .unwrap();
+        }
+    }
+    replica.commit_operations(ops).await.unwrap();
+}
+
+fn median(mut v: Vec<StdDuration>) -> StdDuration {
+    v.sort();
+    v[v.len() / 2]
+}
+
+fn ms(d: StdDuration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+#[tokio::test]
+#[ignore = "performance budget; run with --release -- --ignored"]
+async fn perf_5000_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = Instant::now();
+    generate(dir.path()).await;
+    println!("generated {TASKS} tasks in {:.0} ms", ms(t.elapsed()));
+
+    // Reopen: open plus full index build.
+    let mut reopen = Vec::new();
+    for _ in 0..5 {
+        let storage = SqliteStorage::new(dir.path(), AccessMode::ReadWrite, true)
+            .await
+            .unwrap();
+        let t = Instant::now();
+        let store = Store::open(storage, TZ).await.unwrap();
+        reopen.push(t.elapsed());
+        assert_eq!(store.index().tasks.len(), TASKS);
+    }
+    let reopen = median(reopen);
+
+    // List view for the largest list.
+    let storage = SqliteStorage::new(dir.path(), AccessMode::ReadWrite, true)
+        .await
+        .unwrap();
+    let store = Store::open(storage, TZ).await.unwrap();
+    let index = store.index();
+    let largest = (0..LISTS)
+        .map(|i| ListKey::Named(format!("List {i}")))
+        .max_by_key(|k| index.tasks.values().filter(|t| &t.list == k).count())
+        .unwrap();
+    let size = index.tasks.values().filter(|t| t.list == largest).count();
+    list_view(index, &largest).unwrap(); // warm-up
+    let mut view = Vec::new();
+    for _ in 0..5 {
+        let t = Instant::now();
+        let v = list_view(index, &largest).unwrap();
+        view.push(t.elapsed());
+        assert!(!v.open.is_empty());
+    }
+    let view = median(view);
+    drop(store);
+
+    // Edit: one AddTask round-trip through the engine.
+    let engine = Engine::open_sqlite(dir.path().to_path_buf(), EngineConfig { tz: TZ })
+        .await
+        .unwrap();
+    let add = |n: usize| {
+        Command::AddTask(NewTask {
+            list: largest.clone(),
+            parent: None,
+            title: format!("Perf task {n}"),
+            details: String::new(),
+            due: None,
+            starred: false,
+            repeat: None,
+        })
+    };
+    engine.exec(add(0)).await.unwrap(); // warm-up
+    let mut edit = Vec::new();
+    for n in 1..=5 {
+        let t = Instant::now();
+        engine.exec(add(n)).await.unwrap();
+        edit.push(t.elapsed());
+    }
+    let edit = median(edit);
+
+    println!(
+        "reopen (open + index build): {:.1} ms (budget 1500)",
+        ms(reopen)
+    );
+    println!(
+        "list_view, largest list ({size} tasks): {:.2} ms (budget 20)",
+        ms(view)
+    );
+    println!("exec(AddTask) round-trip: {:.1} ms (budget 150)", ms(edit));
+
+    #[cfg(not(debug_assertions))]
+    {
+        assert!(ms(reopen) < 1500.0, "reopen over budget");
+        assert!(ms(view) < 20.0, "list view over budget");
+        assert!(ms(edit) < 150.0, "edit over budget");
+    }
+}
