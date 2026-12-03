@@ -1,0 +1,28 @@
+[package]
+name = "prio-cli"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "prio"
+path = "src/main.rs"
+
+[dependencies]
+prio-core = { path = "../prio-core", features = ["native"] }
+clap = { version = "4", features = ["derive", "env"] }
+tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
+serde = "1"
+serde_json = "1"
+directories = "6"
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+uuid = "1"
+
+[dev-dependencies]
+prio-core = { path = "../prio-core", features = ["native", "test-support"] }
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"
+serde_json = "1"

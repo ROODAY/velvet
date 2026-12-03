@@ -1,0 +1,604 @@
+//! `prio`: development CLI over the prio-core engine.
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono_tz::Tz;
+use clap::{Parser, Subcommand};
+use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
+use prio_core::index::Index;
+use prio_core::sync::SyncKey;
+use prio_core::views;
+use prio_core::{
+    Due, ListKey, MoveTo, NewTask, RepeatRule, TaskId, TaskItem, TaskPatch, TaskStatus,
+};
+use std::path::{Path, PathBuf};
+
+const KEY_FILE: &str = "sync.key";
+const MIN_ID_PREFIX: usize = 6;
+
+#[derive(Parser)]
+#[command(name = "prio", version, about = "Prio development CLI")]
+struct Cli {
+    /// Data directory.
+    #[arg(long, env = "PRIO_DATA", global = true)]
+    data: Option<PathBuf>,
+    /// Print view models and outputs as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// List all lists.
+    Lists,
+    /// Show a list (default: My Tasks).
+    Show {
+        list: Option<String>,
+    },
+    /// Show starred tasks.
+    Starred,
+    /// Add a task.
+    Add {
+        title: String,
+        #[arg(long)]
+        list: Option<String>,
+        #[arg(long)]
+        parent: Option<String>,
+        #[arg(long, default_value = "")]
+        details: String,
+        /// YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time).
+        #[arg(long)]
+        due: Option<String>,
+        #[arg(long)]
+        star: bool,
+        #[arg(long)]
+        repeat: Option<String>,
+    },
+    /// Edit a task.
+    Edit {
+        id: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        details: Option<String>,
+        #[arg(long, conflicts_with = "no_due")]
+        due: Option<String>,
+        #[arg(long)]
+        no_due: bool,
+        #[arg(long, conflicts_with = "unstar")]
+        star: bool,
+        #[arg(long)]
+        unstar: bool,
+        #[arg(long, conflicts_with = "no_repeat")]
+        repeat: Option<String>,
+        #[arg(long)]
+        no_repeat: bool,
+    },
+    Done {
+        id: String,
+    },
+    Undone {
+        id: String,
+    },
+    Rm {
+        id: String,
+    },
+    /// Move a task to another list, parent or position.
+    Mv {
+        id: String,
+        #[arg(long)]
+        list: Option<String>,
+        #[arg(long, conflicts_with = "top")]
+        parent: Option<String>,
+        #[arg(long)]
+        top: bool,
+        #[arg(long)]
+        after: Option<String>,
+    },
+    ClearCompleted {
+        list: Option<String>,
+    },
+    Undo,
+    ListCreate {
+        name: String,
+    },
+    ListRename {
+        list: String,
+        name: String,
+    },
+    ListDelete {
+        list: String,
+    },
+    /// Sync with the server using the sync key.
+    Sync {
+        #[arg(long, env = "PRIO_SYNC_KEY", hide_env_values = true)]
+        key: Option<String>,
+    },
+    /// Generate a new sync key, save it and print it once.
+    KeyGenerate {
+        url: String,
+    },
+    /// Save an existing sync key.
+    KeySet {
+        key: String,
+    },
+    ImportGoogle {
+        file: PathBuf,
+    },
+    Export,
+    Reminders {
+        #[arg(long, default_value_t = 24)]
+        hours: i64,
+    },
+}
+
+fn main() {
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) => {
+            let code = i32::from(e.use_stderr());
+            let _ = e.print();
+            std::process::exit(code);
+        }
+    };
+    let json = cli.json;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("tokio runtime");
+    if let Err(e) = rt.block_on(run(cli)) {
+        let msg = format!("{e:#}");
+        if json {
+            eprintln!("{}", serde_json::json!({ "error": msg }));
+        } else {
+            eprintln!("error: {msg}");
+        }
+        std::process::exit(1);
+    }
+}
+
+fn data_dir(cli: &Cli) -> Result<PathBuf> {
+    if let Some(d) = &cli.data {
+        return Ok(d.clone());
+    }
+    let dirs = directories::BaseDirs::new().context("cannot determine the platform data dir")?;
+    Ok(dirs.data_dir().join("prio-cli"))
+}
+
+fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(v)?);
+    Ok(())
+}
+
+async fn run(cli: Cli) -> Result<()> {
+    let dir = data_dir(&cli)?;
+    let json = cli.json;
+    match cli.cmd {
+        // Key commands never need the engine.
+        Cmd::KeyGenerate { url } => {
+            if dir.join(KEY_FILE).exists() {
+                bail!("a sync key already exists; delete {KEY_FILE} in the data dir to replace it");
+            }
+            let key = SyncKey::generate(&url);
+            let encoded = key.encode();
+            write_key(&dir, &encoded)?;
+            println!("{encoded}");
+            Ok(())
+        }
+        Cmd::KeySet { key } => {
+            SyncKey::decode(&key)?;
+            write_key(&dir, &key)?;
+            println!("sync key saved");
+            Ok(())
+        }
+        cmd => {
+            let cfg = EngineConfig::local();
+            let engine = Engine::open_sqlite(dir.clone(), cfg).await?;
+            run_engine(&engine, &dir, json, cmd).await
+        }
+    }
+}
+
+async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result<()> {
+    let idx = engine.snapshot();
+    let tz = idx.tz;
+    let exec = |c: Command| async move { engine.exec(c).await };
+    // Runs a command and prints its output.
+    let report = |out: CommandOutput, human: &str| -> Result<()> {
+        if json {
+            print_json(&out)
+        } else {
+            match out {
+                CommandOutput::Task(id) => println!("{id}"),
+                _ => println!("{human}"),
+            }
+            Ok(())
+        }
+    };
+    match cmd {
+        Cmd::Lists => {
+            let lists = views::lists(&idx);
+            if json {
+                return print_json(&lists);
+            }
+            for l in lists {
+                println!("{} ({})", l.name, l.open_count);
+            }
+        }
+        Cmd::Show { list } => {
+            let key = match list {
+                Some(l) => resolve_list(&idx, &l)?,
+                None => ListKey::MyTasks,
+            };
+            let view = views::list_view(&idx, &key)?;
+            if json {
+                return print_json(&view);
+            }
+            for node in &view.open {
+                println!("{}", format_task(&node.task, tz));
+                for sub in &node.subtasks {
+                    println!("  {}", format_task(sub, tz));
+                }
+            }
+            if !view.completed.is_empty() {
+                println!("Completed ({})", view.completed.len());
+                for t in &view.completed {
+                    println!("{}", format_task(t, tz));
+                }
+            }
+        }
+        Cmd::Starred => {
+            let tasks = views::starred_view(&idx);
+            if json {
+                return print_json(&tasks);
+            }
+            for t in &tasks {
+                println!("{}", format_task(t, tz));
+            }
+        }
+        Cmd::Add {
+            title,
+            list,
+            parent,
+            details,
+            due,
+            star,
+            repeat,
+        } => {
+            let parent = parent.map(|p| resolve_id(&idx, &p)).transpose()?;
+            let list = match (list, parent) {
+                (Some(l), _) => resolve_list(&idx, &l)?,
+                (None, Some(p)) => idx
+                    .task(p)
+                    .map(|t| t.list.clone())
+                    .unwrap_or(ListKey::MyTasks),
+                (None, None) => ListKey::MyTasks,
+            };
+            let out = exec(Command::AddTask(NewTask {
+                list,
+                parent,
+                title,
+                details,
+                due: due.map(|d| parse_due(&d, tz)).transpose()?,
+                starred: star,
+                repeat: repeat.map(|r| RepeatRule::from_rrule(&r)).transpose()?,
+            }))
+            .await?;
+            report(out, "added")?;
+        }
+        Cmd::Edit {
+            id,
+            title,
+            details,
+            due,
+            no_due,
+            star,
+            unstar,
+            repeat,
+            no_repeat,
+        } => {
+            let id = resolve_id(&idx, &id)?;
+            let patch = TaskPatch {
+                title,
+                details,
+                due: if no_due {
+                    Some(None)
+                } else {
+                    due.map(|d| parse_due(&d, tz).map(Some)).transpose()?
+                },
+                starred: if star {
+                    Some(true)
+                } else if unstar {
+                    Some(false)
+                } else {
+                    None
+                },
+                repeat: if no_repeat {
+                    Some(None)
+                } else {
+                    repeat
+                        .map(|r| RepeatRule::from_rrule(&r).map(Some))
+                        .transpose()?
+                },
+            };
+            report(exec(Command::UpdateTask { id, patch }).await?, "updated")?;
+        }
+        Cmd::Done { id } => {
+            let id = resolve_id(&idx, &id)?;
+            report(exec(Command::Complete { id }).await?, "done")?;
+        }
+        Cmd::Undone { id } => {
+            let id = resolve_id(&idx, &id)?;
+            report(exec(Command::Uncomplete { id }).await?, "reopened")?;
+        }
+        Cmd::Rm { id } => {
+            let id = resolve_id(&idx, &id)?;
+            report(exec(Command::DeleteTask { id }).await?, "deleted")?;
+        }
+        Cmd::Mv {
+            id,
+            list,
+            parent,
+            top,
+            after,
+        } => {
+            let id = resolve_id(&idx, &id)?;
+            let current = idx
+                .task(id)
+                .ok_or_else(|| anyhow!("no task matches"))?
+                .clone();
+            let parent_id = parent.map(|p| resolve_id(&idx, &p)).transpose()?;
+            let after = after.map(|a| resolve_id(&idx, &a)).transpose()?;
+            let list = match (list, parent_id) {
+                (Some(l), _) => resolve_list(&idx, &l)?,
+                (None, Some(p)) => idx.task(p).map(|t| t.list.clone()).unwrap_or(current.list),
+                (None, None) => current.list,
+            };
+            let parent = if top {
+                None
+            } else {
+                parent_id.or_else(|| keep_parent(&idx, id, &list))
+            };
+            let to = MoveTo {
+                list,
+                parent,
+                after,
+            };
+            report(exec(Command::MoveTask { id, to }).await?, "moved")?;
+        }
+        Cmd::ClearCompleted { list } => {
+            let list = match list {
+                Some(l) => resolve_list(&idx, &l)?,
+                None => ListKey::MyTasks,
+            };
+            report(
+                exec(Command::DeleteCompleted { list }).await?,
+                "completed tasks cleared",
+            )?;
+        }
+        Cmd::Undo => {
+            report(exec(Command::Undo).await?, "undone")?;
+        }
+        Cmd::ListCreate { name } => {
+            report(exec(Command::CreateList { name }).await?, "list created")?;
+        }
+        Cmd::ListRename { list, name } => {
+            let list = resolve_list(&idx, &list)?;
+            report(
+                exec(Command::RenameList { list, name }).await?,
+                "list renamed",
+            )?;
+        }
+        Cmd::ListDelete { list } => {
+            let list = resolve_list(&idx, &list)?;
+            report(exec(Command::DeleteList { list }).await?, "list deleted")?;
+        }
+        Cmd::Sync { key } => {
+            let encoded = match key {
+                Some(k) => k,
+                None => std::fs::read_to_string(dir.join(KEY_FILE))
+                    .map(|s| s.trim().to_string())
+                    .map_err(|_| anyhow!("no sync key: use --key, PRIO_SYNC_KEY, or key-set"))?,
+            };
+            let key = SyncKey::decode(&encoded)?;
+            let outcome = engine.sync(key.config(false)).await?;
+            if json {
+                return print_json(&serde_json::json!({ "changed": outcome.changed }));
+            }
+            println!(
+                "{}",
+                if outcome.changed {
+                    "synced (changes received)"
+                } else {
+                    "synced (no changes)"
+                }
+            );
+        }
+        Cmd::ImportGoogle { file } => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            match exec(Command::ImportGoogle { json: text }).await? {
+                CommandOutput::Import(r) => {
+                    if json {
+                        return print_json(&serde_json::json!({
+                            "lists_created": r.lists_created,
+                            "tasks_created": r.tasks_created,
+                            "tasks_updated": r.tasks_updated,
+                            "skipped": r.skipped,
+                        }));
+                    }
+                    println!(
+                        "imported: {} lists created, {} tasks created, {} tasks updated, {} skipped",
+                        r.lists_created, r.tasks_created, r.tasks_updated, r.skipped
+                    );
+                }
+                other => bail!("unexpected output: {other:?}"),
+            }
+        }
+        Cmd::Export => match exec(Command::ExportJson).await? {
+            CommandOutput::Export(s) => println!("{s}"),
+            other => bail!("unexpected output: {other:?}"),
+        },
+        Cmd::Reminders { hours } => {
+            let from = Utc::now();
+            let to = from + chrono::Duration::hours(hours);
+            let at = NaiveTime::from_hms_opt(9, 0, 0);
+            let items = views::reminders(&idx, from, to, at);
+            if json {
+                return print_json(&items);
+            }
+            for r in &items {
+                let when = r.fire_at.with_timezone(&tz).format("%Y-%m-%d %H:%M");
+                println!("{when} {} {}", short_id(r.task), r.title);
+            }
+        }
+        Cmd::KeyGenerate { .. } | Cmd::KeySet { .. } => unreachable!("handled in run"),
+    }
+    Ok(())
+}
+
+/// Parent to keep when moving to `list` without `--parent`/`--top`: the
+/// current parent only if the list is unchanged.
+fn keep_parent(idx: &Index, id: TaskId, list: &ListKey) -> Option<TaskId> {
+    let t = idx.task(id)?;
+    (t.list == *list).then_some(t.parent).flatten()
+}
+
+fn write_key(dir: &Path, encoded: &str) -> Result<()> {
+    std::fs::create_dir_all(dir).context("cannot create the data dir")?;
+    let path = dir.join(KEY_FILE);
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .context("cannot write the sync key file")?;
+        f.write_all(encoded.as_bytes())
+            .context("cannot write the sync key file")?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&path, encoded).context("cannot write the sync key file")?;
+    Ok(())
+}
+
+fn short_id(id: TaskId) -> String {
+    id.to_string().chars().take(8).collect()
+}
+
+fn format_due(d: &Due, tz: Tz) -> String {
+    match d {
+        Due::AllDay(date) => date.format("%Y-%m-%d").to_string(),
+        Due::At(at) => at.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string(),
+    }
+}
+
+fn format_task(t: &TaskItem, tz: Tz) -> String {
+    let mut s = format!(
+        "{} [{}] {}",
+        short_id(t.id),
+        if t.completed { "x" } else { " " },
+        t.title
+    );
+    if let Some(d) = &t.due {
+        s.push_str(&format!(" ({})", format_due(d, tz)));
+    }
+    if t.starred {
+        s.push_str(" \u{2605}");
+    }
+    s
+}
+
+/// `YYYY-MM-DD` (all day) or `YYYY-MM-DDTHH:MM` (local time in `tz`).
+fn parse_due(s: &str, tz: Tz) -> Result<Due> {
+    if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        return Ok(Due::AllDay(d));
+    }
+    let naive = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M")
+        .map_err(|_| anyhow!("invalid due date; use YYYY-MM-DD or YYYY-MM-DDTHH:MM"))?;
+    let at: DateTime<Utc> = tz
+        .from_local_datetime(&naive)
+        .earliest()
+        .ok_or_else(|| anyhow!("that local time does not exist in the time zone"))?
+        .with_timezone(&Utc);
+    Ok(Due::At(at))
+}
+
+fn resolve_list(idx: &Index, arg: &str) -> Result<ListKey> {
+    let want = arg.trim().to_lowercase();
+    if want == "my tasks" {
+        return Ok(ListKey::MyTasks);
+    }
+    views::lists(idx)
+        .into_iter()
+        .find(|l| l.name.to_lowercase() == want)
+        .map(|l| l.key)
+        .ok_or_else(|| anyhow!("no list named \"{}\"", arg.trim()))
+}
+
+fn resolve_id(idx: &Index, arg: &str) -> Result<TaskId> {
+    resolve_prefix(
+        idx.tasks
+            .values()
+            .filter(|t| t.status != TaskStatus::Deleted)
+            .map(|t| t.id),
+        arg,
+    )
+}
+
+fn resolve_prefix(ids: impl Iterator<Item = TaskId>, arg: &str) -> Result<TaskId> {
+    let prefix = arg.trim().to_lowercase();
+    if prefix.len() < MIN_ID_PREFIX {
+        bail!("task id must be at least {MIN_ID_PREFIX} characters");
+    }
+    let mut found = ids.filter(|id| id.to_string().starts_with(&prefix));
+    match (found.next(), found.next()) {
+        (None, _) => bail!("no task matches \"{prefix}\""),
+        (Some(id), None) => Ok(id),
+        (Some(_), Some(_)) => bail!("ambiguous id \"{prefix}\""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    fn ids() -> Vec<TaskId> {
+        [
+            "abcdef00-0000-0000-0000-000000000001",
+            "abcdef11-0000-0000-0000-000000000002",
+            "123456aa-0000-0000-0000-000000000003",
+        ]
+        .iter()
+        .map(|s| TaskId(Uuid::parse_str(s).unwrap()))
+        .collect()
+    }
+
+    #[test]
+    fn unique_prefix_resolves() {
+        let id = resolve_prefix(ids().into_iter(), "123456").unwrap();
+        assert_eq!(id, ids()[2]);
+        let full = resolve_prefix(ids().into_iter(), &ids()[0].to_string()).unwrap();
+        assert_eq!(full, ids()[0]);
+    }
+
+    #[test]
+    fn ambiguous_prefix_errors() {
+        let e = resolve_prefix(ids().into_iter(), "abcdef").unwrap_err();
+        assert!(e.to_string().contains("ambiguous id"), "{e}");
+    }
+
+    #[test]
+    fn short_and_missing_prefixes_error() {
+        let e = resolve_prefix(ids().into_iter(), "abcde").unwrap_err();
+        assert!(e.to_string().contains("at least 6"), "{e}");
+        let e = resolve_prefix(ids().into_iter(), "ffffff").unwrap_err();
+        assert!(e.to_string().contains("no task matches"), "{e}");
+    }
+}
