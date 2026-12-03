@@ -111,6 +111,17 @@ pub struct MetaRecord {
     pub my_tasks_sort: SortMode,
 }
 
+impl Default for MetaRecord {
+    fn default() -> Self {
+        MetaRecord {
+            schema: 1,
+            my_tasks_name: None,
+            my_tasks_order: None,
+            my_tasks_sort: SortMode::MyOrder,
+        }
+    }
+}
+
 // ---- view models ----
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

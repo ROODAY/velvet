@@ -1,0 +1,733 @@
+//! View models derived from the index. Pure.
+
+use crate::error::{PrioError, Result};
+use crate::index::Index;
+use crate::model::*;
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono_tz::Tz;
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
+/// Normalised list identity: `None` is My Tasks (also empty/blank projects).
+type Norm = Option<String>;
+
+fn norm_key(k: &ListKey) -> Norm {
+    match k {
+        ListKey::MyTasks => None,
+        ListKey::Named(n) => norm_name(n),
+    }
+}
+
+fn norm_name(n: &str) -> Norm {
+    let t = n.trim();
+    (!t.is_empty()).then(|| t.to_lowercase())
+}
+
+struct Entry {
+    norm: Norm,
+    key: ListKey,
+    name: String,
+    order: Option<String>,
+    sort: SortMode,
+}
+
+fn entries(index: &Index) -> Vec<Entry> {
+    let mut by_norm: HashMap<Norm, Entry> = HashMap::new();
+    by_norm.insert(
+        None,
+        Entry {
+            norm: None,
+            key: ListKey::MyTasks,
+            name: index
+                .meta
+                .my_tasks_name
+                .clone()
+                .unwrap_or_else(|| "My Tasks".to_string()),
+            order: index.meta.my_tasks_order.clone(),
+            sort: index.meta.my_tasks_sort,
+        },
+    );
+    // Records: lowest uuid wins.
+    let mut recs: Vec<&ListRecord> = index.lists.values().filter(|l| !l.deleted).collect();
+    recs.sort_by_key(|l| l.uuid);
+    for l in recs {
+        let Some(norm) = norm_name(&l.name) else {
+            continue;
+        };
+        by_norm.entry(Some(norm.clone())).or_insert_with(|| Entry {
+            norm: Some(norm),
+            key: ListKey::Named(l.name.trim().to_string()),
+            name: l.name.trim().to_string(),
+            order: l.order.clone(),
+            sort: l.sort,
+        });
+    }
+    // Projects in use without a record: most common spelling, ties lexicographic.
+    let mut spellings: HashMap<String, HashMap<String, usize>> = HashMap::new();
+    for t in index.tasks.values() {
+        if t.status == TaskStatus::Deleted {
+            continue;
+        }
+        if let ListKey::Named(n) = &t.list
+            && let Some(norm) = norm_name(n)
+            && !by_norm.contains_key(&Some(norm.clone()))
+        {
+            *spellings
+                .entry(norm)
+                .or_default()
+                .entry(n.trim().to_string())
+                .or_default() += 1;
+        }
+    }
+    for (norm, counts) in spellings {
+        let name = counts
+            .into_iter()
+            .min_by(|(a, ca), (b, cb)| cb.cmp(ca).then_with(|| a.cmp(b)))
+            .map(|(n, _)| n)
+            .unwrap_or_default();
+        by_norm.insert(
+            Some(norm.clone()),
+            Entry {
+                norm: Some(norm),
+                key: ListKey::Named(name.clone()),
+                name,
+                order: None,
+                sort: SortMode::MyOrder,
+            },
+        );
+    }
+    let mut v: Vec<Entry> = by_norm.into_values().collect();
+    v.sort_by(|a, b| {
+        // Unordered My Tasks sorts first; other unordered lists go after ordered ones.
+        let rank = |e: &Entry| match (&e.order, e.norm.is_none()) {
+            (None, true) => 0,
+            (Some(_), _) => 1,
+            (None, false) => 2,
+        };
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.order.cmp(&b.order))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    v
+}
+
+fn summarize(index: &Index, e: &Entry) -> ListSummary {
+    let open_count = index
+        .tasks
+        .values()
+        .filter(|t| t.status == TaskStatus::Open && norm_key(&t.list) == e.norm)
+        .count();
+    ListSummary {
+        key: e.key.clone(),
+        name: e.name.clone(),
+        sort: e.sort,
+        open_count,
+    }
+}
+
+pub fn lists(index: &Index) -> Vec<ListSummary> {
+    entries(index).iter().map(|e| summarize(index, e)).collect()
+}
+
+fn item(t: &TaskRecord) -> TaskItem {
+    TaskItem {
+        id: t.id,
+        title: t.title.clone(),
+        details: t.details.clone(),
+        list: t.list.clone(),
+        parent: t.parent,
+        due: t.due.clone(),
+        starred: t.starred_at.is_some(),
+        completed: t.status == TaskStatus::Completed,
+        completed_at: t.completed_at,
+        repeat: t.repeat.clone(),
+    }
+}
+
+fn my_order(a: &TaskRecord, b: &TaskRecord) -> Ordering {
+    match (&a.order, &b.order) {
+        (Some(x), Some(y)) => x.cmp(y).then_with(|| a.id.0.cmp(&b.id.0)),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => b.entry.cmp(&a.entry).then_with(|| a.id.0.cmp(&b.id.0)),
+    }
+}
+
+fn due_instant(d: &Due, tz: Tz) -> DateTime<Utc> {
+    match d {
+        Due::At(t) => *t,
+        Due::AllDay(date) => local_instant(*date, NaiveTime::MIN, tz)
+            .unwrap_or_else(|| date.and_time(NaiveTime::MIN).and_utc()),
+    }
+}
+
+fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<DateTime<Utc>> {
+    let naive = date.and_time(time);
+    tz.from_local_datetime(&naive)
+        .earliest()
+        // Inside a DST gap: use the same wall time an hour later.
+        .or_else(|| {
+            tz.from_local_datetime(&(naive + Duration::hours(1)))
+                .earliest()
+        })
+        .map(|t| t.with_timezone(&Utc))
+}
+
+pub fn list_view(index: &Index, key: &ListKey) -> Result<ListView> {
+    let norm = norm_key(key);
+    let entry = entries(index)
+        .into_iter()
+        .find(|e| e.norm == norm)
+        .ok_or_else(|| {
+            PrioError::NotFound(match key {
+                ListKey::MyTasks => "My Tasks".to_string(),
+                ListKey::Named(n) => n.clone(),
+            })
+        })?;
+    let summary = summarize(index, &entry);
+
+    let in_list: Vec<&TaskRecord> = index
+        .tasks
+        .values()
+        .filter(|t| t.status != TaskStatus::Deleted && norm_key(&t.list) == norm)
+        .collect();
+    let open: Vec<&TaskRecord> = in_list
+        .iter()
+        .copied()
+        .filter(|t| t.status == TaskStatus::Open)
+        .collect();
+
+    // A subtask has an Open, same-list parent that is itself top-level.
+    let parent_of = |t: &TaskRecord| -> Option<TaskId> {
+        let pid = t.parent?;
+        let p = index.tasks.get(&pid)?;
+        (p.status == TaskStatus::Open && p.parent.is_none() && norm_key(&p.list) == norm)
+            .then_some(pid)
+    };
+    let mut children: HashMap<TaskId, Vec<&TaskRecord>> = HashMap::new();
+    let mut top: Vec<&TaskRecord> = Vec::new();
+    for t in open {
+        match parent_of(t) {
+            Some(p) => children.entry(p).or_default().push(t),
+            None => top.push(t),
+        }
+    }
+
+    let tz = index.tz;
+    match entry.sort {
+        SortMode::MyOrder => top.sort_by(|a, b| my_order(a, b)),
+        SortMode::Date => top.sort_by(|a, b| {
+            let da = a.due.as_ref().map(|d| due_instant(d, tz));
+            let db = b.due.as_ref().map(|d| due_instant(d, tz));
+            match (da, db) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+            .then_with(|| my_order(a, b))
+        }),
+        SortMode::StarredRecently => top.sort_by(|a, b| {
+            match (a.starred_at, b.starred_at) {
+                (Some(x), Some(y)) => y.cmp(&x),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+            .then_with(|| my_order(a, b))
+        }),
+    }
+
+    let open = top
+        .into_iter()
+        .map(|t| {
+            let mut subs = children.remove(&t.id).unwrap_or_default();
+            subs.sort_by(|a, b| my_order(a, b));
+            TaskNode {
+                task: item(t),
+                subtasks: subs.into_iter().map(item).collect(),
+            }
+        })
+        .collect();
+
+    let mut done: Vec<&TaskRecord> = in_list
+        .into_iter()
+        .filter(|t| t.status == TaskStatus::Completed)
+        .collect();
+    done.sort_by(|a, b| {
+        b.completed_at
+            .cmp(&a.completed_at)
+            .then_with(|| a.id.0.cmp(&b.id.0))
+    });
+
+    Ok(ListView {
+        list: summary,
+        open,
+        completed: done.into_iter().map(item).collect(),
+    })
+}
+
+pub fn starred_view(index: &Index) -> Vec<TaskItem> {
+    let mut v: Vec<&TaskRecord> = index
+        .tasks
+        .values()
+        .filter(|t| t.status == TaskStatus::Open && t.starred_at.is_some())
+        .collect();
+    v.sort_by(|a, b| {
+        b.starred_at
+            .cmp(&a.starred_at)
+            .then_with(|| a.id.0.cmp(&b.id.0))
+    });
+    v.into_iter().map(item).collect()
+}
+
+/// `None` for unknown and Deleted tasks.
+pub fn task(index: &Index, id: TaskId) -> Option<TaskItem> {
+    index
+        .task(id)
+        .filter(|t| t.status != TaskStatus::Deleted)
+        .map(item)
+}
+
+pub fn reminders(
+    index: &Index,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    all_day_at: Option<NaiveTime>,
+) -> Vec<Reminder> {
+    let mut out: Vec<Reminder> = index
+        .tasks
+        .values()
+        .filter(|t| t.status == TaskStatus::Open)
+        .filter_map(|t| {
+            let (fire_at, all_day) = match t.due.as_ref()? {
+                Due::At(at) => (*at, false),
+                Due::AllDay(d) => (local_instant(*d, all_day_at?, index.tz)?, true),
+            };
+            (from <= fire_at && fire_at < to).then(|| Reminder {
+                task: t.id,
+                title: t.title.clone(),
+                fire_at,
+                all_day,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.fire_at
+            .cmp(&b.fire_at)
+            .then_with(|| a.task.0.cmp(&b.task.0))
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::{Record, parse_record};
+    use chrono::{NaiveDate, TimeZone};
+    use chrono_tz::{America::Los_Angeles, Tz};
+    use std::collections::HashMap;
+    use uuid::Uuid;
+
+    fn u(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+    fn ts(s: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(s, 0).unwrap()
+    }
+    fn task(n: u128, title: &str, list: ListKey) -> TaskRecord {
+        TaskRecord {
+            id: TaskId(u(n)),
+            title: title.into(),
+            details: String::new(),
+            list,
+            parent: None,
+            order: None,
+            due: None,
+            starred_at: None,
+            status: TaskStatus::Open,
+            repeat: None,
+            repeat_count: 1,
+            entry: None,
+            completed_at: None,
+            completed_with: None,
+            google_id: None,
+        }
+    }
+    fn list_rec(n: u128, name: &str, order: Option<&str>) -> ListRecord {
+        ListRecord {
+            uuid: u(n),
+            name: name.into(),
+            order: order.map(String::from),
+            sort: SortMode::MyOrder,
+            deleted: false,
+        }
+    }
+    fn meta() -> MetaRecord {
+        MetaRecord {
+            schema: 1,
+            my_tasks_name: None,
+            my_tasks_order: None,
+            my_tasks_sort: SortMode::MyOrder,
+        }
+    }
+    fn build(tasks: Vec<TaskRecord>, lists: Vec<ListRecord>, meta: Option<MetaRecord>) -> Index {
+        let mut recs: Vec<(Uuid, Record)> = tasks
+            .into_iter()
+            .map(|t| (t.id.0, Record::Task(t)))
+            .collect();
+        recs.extend(lists.into_iter().map(|l| (l.uuid, Record::List(l))));
+        if let Some(m) = meta {
+            recs.push((u(9999), Record::Meta(m)));
+        }
+        Index::from_records(recs, Tz::UTC)
+    }
+    fn named(s: &str) -> ListKey {
+        ListKey::Named(s.into())
+    }
+    fn titles(v: &ListView) -> Vec<String> {
+        v.open.iter().map(|n| n.task.title.clone()).collect()
+    }
+
+    #[test]
+    fn lists_merge_records_and_projects() {
+        let idx = build(
+            vec![
+                task(1, "a", named("work")),
+                task(2, "b", named("Errands")),
+                task(3, "c", named("errands")),
+                task(4, "d", ListKey::MyTasks),
+            ],
+            vec![
+                list_rec(10, "Work", Some("a")),
+                list_rec(11, "work", Some("b")),
+            ],
+            None,
+        );
+        let ls = lists(&idx);
+        let names: Vec<_> = ls.iter().map(|l| l.name.as_str()).collect();
+        // My Tasks first (no order), then Work (ordered), then Errands (unordered).
+        assert_eq!(names, vec!["My Tasks", "Work", "Errands"]);
+        assert_eq!(ls[1].key, named("Work"));
+        assert_eq!(ls[1].open_count, 1);
+        assert_eq!(ls[2].open_count, 2);
+        assert_eq!(ls[0].open_count, 1);
+    }
+
+    #[test]
+    fn lists_my_tasks_renamed() {
+        let mut m = meta();
+        m.my_tasks_name = Some("Inbox".into());
+        let idx = build(vec![], vec![], Some(m));
+        let ls = lists(&idx);
+        assert_eq!(ls.len(), 1);
+        assert_eq!(ls[0].name, "Inbox");
+        assert_eq!(ls[0].key, ListKey::MyTasks);
+    }
+
+    #[test]
+    fn my_tasks_with_order_sorts_by_it_and_deleted_only_project_hidden() {
+        let mut m = meta();
+        m.my_tasks_order = Some("m".into());
+        let mut dead = task(5, "x", named("Ghost"));
+        dead.status = TaskStatus::Deleted;
+        let idx = build(
+            vec![dead],
+            vec![list_rec(1, "A", Some("a")), list_rec(2, "Z", Some("z"))],
+            Some(m),
+        );
+        let names: Vec<_> = lists(&idx).into_iter().map(|l| l.name).collect();
+        assert_eq!(names, vec!["A", "My Tasks", "Z"]);
+    }
+
+    #[test]
+    fn unknown_list_is_not_found_and_case_insensitive_match() {
+        let idx = build(vec![task(1, "a", named("Work"))], vec![], None);
+        assert!(list_view(&idx, &named("Nope")).is_err());
+        let v = list_view(&idx, &named("  wORK ")).unwrap();
+        assert_eq!(titles(&v), vec!["a"]);
+        assert_eq!(v.list.name, "Work");
+        // empty project is My Tasks
+        let v = list_view(&idx, &named("")).unwrap();
+        assert_eq!(v.list.key, ListKey::MyTasks);
+    }
+
+    #[test]
+    fn list_view_sort_modes() {
+        let mk = |n: u128, title: &str, order: &str| {
+            let mut t = task(n, title, named("L"));
+            t.order = Some(order.into());
+            t
+        };
+        let mut a = mk(1, "a", "d");
+        let mut b = mk(2, "b", "c");
+        let mut c = mk(3, "c", "b");
+        let mut d = mk(4, "d", "a");
+        // MyOrder
+        let l = |s: SortMode| {
+            let mut r = list_rec(100, "L", None);
+            r.sort = s;
+            r
+        };
+        let idx = build(
+            vec![a.clone(), b.clone(), c.clone(), d.clone()],
+            vec![l(SortMode::MyOrder)],
+            None,
+        );
+        assert_eq!(
+            titles(&list_view(&idx, &named("L")).unwrap()),
+            vec!["d", "c", "b", "a"]
+        );
+        // unordered tasks last, entry descending
+        let mut e = task(5, "e", named("L"));
+        e.entry = Some(ts(10));
+        let mut f = task(6, "f", named("L"));
+        f.entry = Some(ts(20));
+        let idx = build(vec![a.clone(), e, f], vec![l(SortMode::MyOrder)], None);
+        assert_eq!(
+            titles(&list_view(&idx, &named("L")).unwrap()),
+            vec!["a", "f", "e"]
+        );
+
+        // Date
+        a.due = Some(Due::At(ts(300)));
+        b.due = None;
+        c.due = Some(Due::At(ts(100)));
+        d.due = Some(Due::At(ts(200)));
+        let idx = build(
+            vec![a.clone(), b.clone(), c.clone(), d.clone()],
+            vec![l(SortMode::Date)],
+            None,
+        );
+        assert_eq!(
+            titles(&list_view(&idx, &named("L")).unwrap()),
+            vec!["c", "d", "a", "b"]
+        );
+
+        // StarredRecently
+        a.due = None;
+        c.due = None;
+        d.due = None;
+        a.starred_at = Some(ts(5));
+        c.starred_at = Some(ts(50));
+        let idx = build(vec![a, b, c, d], vec![l(SortMode::StarredRecently)], None);
+        // starred desc: c, a; unstarred by MyOrder: d(a), b(c)
+        assert_eq!(
+            titles(&list_view(&idx, &named("L")).unwrap()),
+            vec!["c", "a", "d", "b"]
+        );
+    }
+
+    #[test]
+    fn subtasks_nested_and_malformed_links_surface() {
+        let l = named("L");
+        let mut parent = task(1, "parent", l.clone());
+        parent.order = Some("a".into());
+        let mut ok = task(2, "ok-child", l.clone());
+        ok.parent = Some(parent.id);
+        ok.order = Some("a".into());
+        let mut dead_parent = task(3, "dead-parent", l.clone());
+        dead_parent.status = TaskStatus::Deleted;
+        let mut c_dead = task(4, "child-of-deleted", l.clone());
+        c_dead.parent = Some(dead_parent.id);
+        let other = task(5, "other-list-parent", named("M"));
+        let mut c_other = task(6, "child-of-other-list", l.clone());
+        c_other.parent = Some(other.id);
+        let mut c_sub = task(7, "grandchild", l.clone());
+        c_sub.parent = Some(ok.id);
+        let mut c_missing = task(8, "orphan", l.clone());
+        c_missing.parent = Some(TaskId(u(404)));
+        let mut c_self = task(9, "self", l.clone());
+        c_self.parent = Some(c_self.id);
+
+        let idx = build(
+            vec![
+                parent,
+                ok,
+                dead_parent,
+                c_dead,
+                other,
+                c_other,
+                c_sub,
+                c_missing,
+                c_self,
+            ],
+            vec![],
+            None,
+        );
+        let v = list_view(&idx, &l).unwrap();
+        let top: Vec<_> = titles(&v);
+        assert_eq!(top[0], "parent");
+        let node = &v.open[0];
+        assert_eq!(node.subtasks.len(), 1);
+        assert_eq!(node.subtasks[0].title, "ok-child");
+        for t in [
+            "child-of-deleted",
+            "child-of-other-list",
+            "grandchild",
+            "orphan",
+            "self",
+        ] {
+            assert!(top.contains(&t.to_string()), "{t} missing from top level");
+        }
+        // 1 parent + 5 surfaced; ok-child nested; deleted excluded; nothing lost
+        assert_eq!(top.len(), 6);
+    }
+
+    #[test]
+    fn completed_section_flat_desc() {
+        let l = named("L");
+        let mut p = task(1, "p", l.clone());
+        p.status = TaskStatus::Completed;
+        p.completed_at = Some(ts(10));
+        let mut c = task(2, "c", l.clone());
+        c.parent = Some(p.id);
+        c.status = TaskStatus::Completed;
+        c.completed_at = Some(ts(30));
+        let mut d = task(3, "d", l.clone());
+        d.status = TaskStatus::Completed;
+        d.completed_at = Some(ts(20));
+        let idx = build(vec![p, c, d], vec![], None);
+        let v = list_view(&idx, &l).unwrap();
+        let done: Vec<_> = v.completed.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(done, vec!["c", "d", "p"]);
+        assert!(v.completed.iter().all(|t| t.completed));
+        assert!(v.open.is_empty());
+    }
+
+    #[test]
+    fn starred_view_across_lists() {
+        let mut a = task(1, "a", named("X"));
+        a.starred_at = Some(ts(1));
+        let mut b = task(2, "b", ListKey::MyTasks);
+        b.starred_at = Some(ts(2));
+        let mut c = task(3, "c", ListKey::MyTasks);
+        c.starred_at = Some(ts(3));
+        c.status = TaskStatus::Completed;
+        let idx = build(vec![a, b, c, task(4, "d", ListKey::MyTasks)], vec![], None);
+        let v = starred_view(&idx);
+        let t: Vec<_> = v.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(t, vec!["b", "a"]);
+        assert!(v.iter().all(|t| t.starred));
+        assert_eq!(task_lookup(&idx, 1).unwrap().title, "a");
+        assert!(task_lookup(&idx, 77).is_none());
+    }
+    fn task_lookup(idx: &Index, n: u128) -> Option<TaskItem> {
+        super::task(idx, TaskId(u(n)))
+    }
+
+    #[test]
+    fn index_keeps_last_meta_default_when_none() {
+        let idx = build(vec![], vec![], None);
+        assert_eq!(idx.meta, meta());
+    }
+
+    #[test]
+    fn index_tolerates_taskwarrior_data() {
+        let m = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let recs = vec![
+            (
+                u(1),
+                parse_record(
+                    u(1),
+                    &m(&[
+                        ("status", "pending"),
+                        ("description", "Mow lawn"),
+                        ("project", "Home.Garden"),
+                        ("entry", "1700000000"),
+                        ("modified", "1700000001"),
+                        ("tag_home", ""),
+                        ("tag_chore", ""),
+                        ("annotation_1700000002", "bring gloves"),
+                        ("priority", "H"),
+                        ("urgency", "3.1"),
+                    ]),
+                    Tz::UTC,
+                ),
+            ),
+            (
+                u(2),
+                parse_record(
+                    u(2),
+                    &m(&[
+                        ("status", "recurring"),
+                        ("description", "r"),
+                        ("project", "Rec"),
+                    ]),
+                    Tz::UTC,
+                ),
+            ),
+            (
+                u(3),
+                parse_record(
+                    u(3),
+                    &m(&[
+                        ("status", "waiting"),
+                        ("description", "w"),
+                        ("wait", "9999999999"),
+                    ]),
+                    Tz::UTC,
+                ),
+            ),
+        ];
+        let idx = Index::from_records(recs, Tz::UTC);
+        let ls = lists(&idx);
+        assert!(ls.iter().any(|l| l.name == "Home.Garden"));
+        assert!(!ls.iter().any(|l| l.name == "Rec"));
+        let v = list_view(&idx, &named("Home.Garden")).unwrap();
+        assert_eq!(titles(&v), vec!["Mow lawn"]);
+        let my = list_view(&idx, &ListKey::MyTasks).unwrap();
+        assert_eq!(titles(&my), vec!["w"]);
+    }
+
+    #[test]
+    fn reminders_window_allday_and_timed() {
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        let mut allday = task(1, "allday", ListKey::MyTasks);
+        allday.due = Some(Due::AllDay(NaiveDate::from_ymd_opt(2026, 12, 5).unwrap()));
+        let at = Los_Angeles
+            .with_ymd_and_hms(2026, 12, 5, 9, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let mut timed = task(2, "timed", ListKey::MyTasks);
+        timed.due = Some(Due::At(at - chrono::Duration::hours(2)));
+        let mut done = task(3, "done", ListKey::MyTasks);
+        done.due = Some(Due::At(at));
+        done.status = TaskStatus::Completed;
+        let nodue = task(4, "nodue", ListKey::MyTasks);
+        let mut late = task(5, "late", ListKey::MyTasks);
+        late.due = Some(Due::At(at + chrono::Duration::days(3)));
+        let idx = Index::from_records(
+            [allday, timed, done, nodue, late]
+                .into_iter()
+                .map(|t| (t.id.0, Record::Task(t))),
+            Los_Angeles,
+        );
+        let from = at - chrono::Duration::hours(3);
+        let to = at + chrono::Duration::days(1);
+        let r = reminders(&idx, from, to, nine);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].title, "timed");
+        assert!(!r[0].all_day);
+        assert_eq!(r[1].title, "allday");
+        assert!(r[1].all_day);
+        assert_eq!(r[1].fire_at, at);
+        // `to` is exclusive, `from` inclusive
+        assert_eq!(reminders(&idx, at, at, nine).len(), 0);
+        assert_eq!(
+            reminders(&idx, at, at + chrono::Duration::seconds(1), nine).len(),
+            1
+        );
+        // all-day skipped without a time
+        let r = reminders(&idx, from, to, None);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].title, "timed");
+    }
+}

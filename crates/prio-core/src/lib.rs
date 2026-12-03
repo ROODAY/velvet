@@ -1,10 +1,13 @@
 //! Prio core: domain rules and engine over TaskChampion.
 
 pub mod error;
+pub mod index;
 pub mod keys;
 pub mod model;
+pub mod order;
 pub mod record;
 pub mod repeat;
+pub mod views;
 
 pub use error::{PrioError, Result};
 pub use model::*;
