@@ -48,35 +48,23 @@ pub fn decode_ts(s: &str) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(s.trim().parse::<i64>().ok()?, 0)
 }
 
-/// All-day dates are stored as 12:00 local time plus `prio.allday = "1"`.
-pub fn encode_due(due: &Due, tz: Tz) -> (String, Option<&'static str>) {
+/// All-day dates: `prio.allday` holds the `YYYY-MM-DD` date and is authoritative;
+/// `due` is written as 12:00 local in `tz`, only for Taskwarrior's benefit.
+pub fn encode_due(due: &Due, tz: Tz) -> (String, Option<String>) {
     match due {
         Due::At(t) => (encode_ts(*t), None),
-        Due::AllDay(d) => (encode_ts(local_noon(*d, tz)), Some("1")),
+        Due::AllDay(d) => (
+            encode_ts(local_noon(*d, tz)),
+            Some(d.format("%Y-%m-%d").to_string()),
+        ),
     }
 }
 
-pub fn decode_due(due: Option<&str>, allday: Option<&str>, tz: Tz) -> Option<Due> {
-    let t = decode_ts(due?)?;
-    if allday == Some("1") {
-        Some(Due::AllDay(allday_date(t, tz)))
-    } else {
-        Some(Due::At(t))
+pub fn decode_due(due: Option<&str>, allday: Option<&str>, _tz: Tz) -> Option<Due> {
+    if let Some(d) = allday.and_then(|a| NaiveDate::parse_from_str(a.trim(), "%Y-%m-%d").ok()) {
+        return Some(Due::AllDay(d));
     }
-}
-
-/// Recover the calendar date from a stored all-day instant (local noon in the
-/// zone it was written in, which may differ from `tz`).
-///
-/// If the instant is exactly noon in `tz`, that date is used. Otherwise the
-/// writing zone is unknown: local noon in UTC-10..UTC+14 lands at 22:00..-02:00
-/// UTC, so the UTC date of `instant + 2h` is the original date for every such zone.
-fn allday_date(t: DateTime<Utc>, tz: Tz) -> NaiveDate {
-    let local = t.with_timezone(&tz);
-    if local.time() == chrono::NaiveTime::from_hms_opt(12, 0, 0).expect("valid") {
-        return local.date_naive();
-    }
-    (t + chrono::Duration::hours(2)).date_naive()
+    decode_ts(due?).map(Due::At)
 }
 
 fn local_noon(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
@@ -123,20 +111,44 @@ mod tests {
     #[test]
     fn allday_roundtrip_uses_local_noon() {
         let (s, ad) = encode_due(&Due::AllDay(mar8()), LA);
-        assert_eq!(ad, Some("1"));
+        assert_eq!(ad.as_deref(), Some("2026-03-08"));
         assert_eq!(
             decode_ts(&s).unwrap(),
             Utc.with_ymd_and_hms(2026, 3, 8, 19, 0, 0).unwrap()
         );
-        assert_eq!(decode_due(Some(&s), ad, LA), Some(Due::AllDay(mar8())));
+        assert_eq!(
+            decode_due(Some(&s), ad.as_deref(), LA),
+            Some(Due::AllDay(mar8()))
+        );
     }
 
     #[test]
     fn allday_survives_tz_change() {
         let (s, ad) = encode_due(&Due::AllDay(mar8()), LA);
-        assert_eq!(decode_due(Some(&s), ad, TOKYO), Some(Due::AllDay(mar8())));
+        assert_eq!(
+            decode_due(Some(&s), ad.as_deref(), TOKYO),
+            Some(Due::AllDay(mar8()))
+        );
         let (s, ad) = encode_due(&Due::AllDay(mar8()), TOKYO);
-        assert_eq!(decode_due(Some(&s), ad, LA), Some(Due::AllDay(mar8())));
+        assert_eq!(
+            decode_due(Some(&s), ad.as_deref(), LA),
+            Some(Due::AllDay(mar8()))
+        );
+    }
+
+    #[test]
+    fn allday_value_is_authoritative() {
+        let other_day = encode_ts(Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap());
+        assert_eq!(
+            decode_due(Some(&other_day), Some("2026-03-08"), LA),
+            Some(Due::AllDay(mar8()))
+        );
+        // Unparseable allday falls back to timed.
+        let t = Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap();
+        assert_eq!(
+            decode_due(Some(&other_day), Some("1"), LA),
+            Some(Due::At(t))
+        );
     }
 
     #[test]
@@ -144,7 +156,7 @@ mod tests {
         let t = Utc.with_ymd_and_hms(2026, 5, 1, 13, 45, 10).unwrap();
         let (s, ad) = encode_due(&Due::At(t), LA);
         assert_eq!(ad, None);
-        assert_eq!(decode_due(Some(&s), ad, TOKYO), Some(Due::At(t)));
+        assert_eq!(decode_due(Some(&s), ad.as_deref(), TOKYO), Some(Due::At(t)));
     }
 
     #[test]
@@ -172,7 +184,7 @@ mod tests {
 
     #[test]
     fn malformed_due_is_ignored() {
-        assert_eq!(decode_due(Some("x"), Some("1"), LA), None);
+        assert_eq!(decode_due(Some("x"), Some("bad"), LA), None);
         assert_eq!(decode_due(None, Some("1"), LA), None);
     }
 }
