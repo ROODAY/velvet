@@ -9,10 +9,11 @@ use crate::index::Index;
 use crate::keys::META_UUID;
 use crate::model::MetaRecord;
 use crate::record::{Record, parse_record, write_meta_fields};
+use crate::sync::{SyncConfig, SyncOutcome, map_sync_error};
 use chrono_tz::Tz;
 use std::collections::HashMap;
 use taskchampion::storage::Storage;
-use taskchampion::{Operation, Operations, Replica, TaskData};
+use taskchampion::{Operation, Operations, Replica, ServerConfig, TaskData};
 use uuid::Uuid;
 
 pub struct Store<S: Storage> {
@@ -55,6 +56,27 @@ impl<S: Storage> Store<S> {
         }
         self.refresh().await?;
         Ok(true)
+    }
+
+    /// Syncs with the server. On any error the local data is left untouched.
+    pub async fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
+        let mut server = ServerConfig::Remote {
+            url: cfg.url.clone(),
+            client_id: cfg.client_id,
+            encryption_secret: cfg.secret.clone(),
+        }
+        .into_server()
+        .await
+        .map_err(map_sync_error)?;
+        let before = self.index.clone();
+        self.replica
+            .sync(&mut server, cfg.avoid_snapshots)
+            .await
+            .map_err(map_sync_error)?;
+        self.refresh().await?;
+        Ok(SyncOutcome {
+            changed: self.index != before,
+        })
     }
 
     // ---- helpers shared by command modules ----

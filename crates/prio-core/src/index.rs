@@ -6,7 +6,7 @@ use chrono_tz::Tz;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Index {
     pub tasks: HashMap<TaskId, TaskRecord>,
     pub lists: HashMap<Uuid, ListRecord>,
