@@ -65,7 +65,12 @@ impl<S: Storage> Store<S> {
     }
 
     /// Commits `ops` in one go, then refreshes the index.
+    /// Does nothing when `ops` holds only undo points (a no-op command), so it
+    /// does not use up a user undo step.
     pub(crate) async fn commit(&mut self, ops: Operations) -> Result<()> {
+        if ops.iter().all(|o| matches!(o, Operation::UndoPoint)) {
+            return Ok(());
+        }
         self.replica.commit_operations(ops).await?;
         self.refresh().await
     }
@@ -114,38 +119,54 @@ impl<S: Storage> Store<S> {
 #[cfg(test)]
 mod tests {
     use crate::keys::META_UUID;
-    use crate::record::{Record, parse_record};
     use crate::test_support::mem_store;
-    use std::collections::HashMap;
 
     const TZ: chrono_tz::Tz = chrono_tz::UTC;
 
     #[tokio::test]
     async fn meta_created_once() {
-        let mut store = mem_store(TZ).await;
-        // Opening again over existing data must not add a second meta record.
-        store.ensure_meta().await.unwrap();
-        let all = store.replica.all_task_data().await.unwrap();
-        let metas = all
-            .iter()
-            .filter(|(u, d)| {
-                let m: HashMap<String, String> =
-                    d.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-                matches!(parse_record(**u, &m, TZ), Record::Meta(_))
-            })
-            .count();
-        assert_eq!(metas, 1);
-        assert!(all.contains_key(&META_UUID));
-        assert_eq!(store.index().meta.schema, 1);
+        use crate::store::Store;
+        use taskchampion::SqliteStorage;
+        use taskchampion::storage::AccessMode;
+        let dir = std::env::temp_dir().join(format!("prio-meta-once-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = || SqliteStorage::new(&dir, AccessMode::ReadWrite, true);
+
+        let mut first = Store::open(open().await.unwrap(), TZ).await.unwrap();
+        let n1 = first.replica.num_local_operations().await.unwrap();
+        assert!(n1 > 0);
+        drop(first);
+
+        let mut second = Store::open(open().await.unwrap(), TZ).await.unwrap();
+        let n2 = second.replica.num_local_operations().await.unwrap();
+        assert_eq!(n1, n2, "reopening must not write the meta record again");
+        assert_eq!(second.index().meta.schema, 1);
         // Setup is not undoable.
-        assert!(!store.undo().await.unwrap());
+        assert!(!second.undo().await.unwrap());
         assert!(
-            store
+            second
                 .replica
                 .get_task_data(META_UUID)
                 .await
                 .unwrap()
                 .is_some()
         );
+        drop(second);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn noop_command_does_not_consume_undo_step() {
+        let mut s = mem_store(TZ).await;
+        let k = s.create_list("Work").await.unwrap();
+        s.rename_list(&k, "Work").await.unwrap();
+        s.set_list_sort(&k, crate::SortMode::MyOrder).await.unwrap();
+        assert!(s.undo().await.unwrap());
+        assert_eq!(
+            crate::views::lists(s.index()).len(),
+            1,
+            "undo reverted the create"
+        );
+        assert!(!s.undo().await.unwrap());
     }
 }
