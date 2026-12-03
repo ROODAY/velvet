@@ -71,3 +71,43 @@ fn errors_exit_one_with_message() {
         .code(1)
         .stderr(predicates::str::contains("no task matches"));
 }
+
+#[test]
+fn huge_or_negative_reminder_hours_error_without_panic() {
+    let a = tempfile::tempdir().unwrap();
+    for h in ["99999999999", "-5"] {
+        Command::cargo_bin("prio")
+            .unwrap()
+            .env("PRIO_DATA", a.path())
+            .args(["reminders", "--hours", h])
+            .assert()
+            .code(1);
+    }
+}
+
+#[test]
+fn key_generate_refuses_existing_key() {
+    let a = tempfile::tempdir().unwrap();
+    prio(a.path(), &["key-generate", "http://127.0.0.1:1"]);
+    Command::cargo_bin("prio")
+        .unwrap()
+        .env("PRIO_DATA", a.path())
+        .args(["key-generate", "http://127.0.0.1:1"])
+        .assert()
+        .code(1);
+}
+
+#[test]
+fn unreadable_key_file_is_not_reported_as_missing() {
+    let a = tempfile::tempdir().unwrap();
+    // A directory in place of the key file: a real read error, not NotFound.
+    std::fs::create_dir(a.path().join("sync.key")).unwrap();
+    Command::cargo_bin("prio")
+        .unwrap()
+        .env("PRIO_DATA", a.path())
+        .env_remove("PRIO_SYNC_KEY")
+        .arg("sync")
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("could not read sync key file"));
+}

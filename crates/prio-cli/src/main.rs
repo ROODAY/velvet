@@ -1,7 +1,7 @@
 //! `prio`: development CLI over the prio-core engine.
 
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use clap::{Parser, Subcommand};
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
@@ -177,18 +177,15 @@ async fn run(cli: Cli) -> Result<()> {
     match cli.cmd {
         // Key commands never need the engine.
         Cmd::KeyGenerate { url } => {
-            if dir.join(KEY_FILE).exists() {
-                bail!("a sync key already exists; delete {KEY_FILE} in the data dir to replace it");
-            }
             let key = SyncKey::generate(&url);
             let encoded = key.encode();
-            write_key(&dir, &encoded)?;
+            write_key(&dir, &encoded, true)?;
             println!("{encoded}");
             Ok(())
         }
         Cmd::KeySet { key } => {
             SyncKey::decode(&key)?;
-            write_key(&dir, &key)?;
+            write_key(&dir, &key, false)?;
             println!("sync key saved");
             Ok(())
         }
@@ -397,9 +394,13 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
         Cmd::Sync { key } => {
             let encoded = match key {
                 Some(k) => k,
-                None => std::fs::read_to_string(dir.join(KEY_FILE))
-                    .map(|s| s.trim().to_string())
-                    .map_err(|_| anyhow!("no sync key: use --key, PRIO_SYNC_KEY, or key-set"))?,
+                None => match std::fs::read_to_string(dir.join(KEY_FILE)) {
+                    Ok(s) => s.trim().to_string(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        bail!("no sync key: use --key, PRIO_SYNC_KEY, or key-set")
+                    }
+                    Err(e) => bail!("could not read sync key file: {:?}", e.kind()),
+                },
             };
             let key = SyncKey::decode(&encoded)?;
             let outcome = engine.sync(key.config(false)).await?;
@@ -442,7 +443,12 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
         },
         Cmd::Reminders { hours } => {
             let from = Utc::now();
-            let to = from + chrono::Duration::hours(hours);
+            if hours < 0 {
+                bail!("--hours must not be negative");
+            }
+            let to = chrono::Duration::try_hours(hours)
+                .and_then(|d| from.checked_add_signed(d))
+                .ok_or_else(|| anyhow!("--hours is too large"))?;
             let at = NaiveTime::from_hms_opt(9, 0, 0);
             let items = views::reminders(&idx, from, to, at);
             if json {
@@ -465,26 +471,44 @@ fn keep_parent(idx: &Index, id: TaskId, list: &ListKey) -> Option<TaskId> {
     (t.list == *list).then_some(t.parent).flatten()
 }
 
-fn write_key(dir: &Path, encoded: &str) -> Result<()> {
-    std::fs::create_dir_all(dir).context("cannot create the data dir")?;
+/// Writes the sync key file. With `exclusive`, fails if it already exists.
+fn write_key(dir: &Path, encoded: &str, exclusive: bool) -> Result<()> {
+    create_data_dir(dir)?;
     let path = dir.join(KEY_FILE);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true);
+    if exclusive {
+        opts.create_new(true);
+    } else {
+        opts.create(true).truncate(true);
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow!("a sync key already exists; delete {KEY_FILE} in the data dir to replace it")
+        } else {
+            anyhow!("cannot write the sync key file: {:?}", e.kind())
+        }
+    })?;
+    // An existing file may have looser permissions; tighten it.
     #[cfg(unix)]
     {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .context("cannot write the sync key file")?;
-        f.write_all(encoded.as_bytes())
-            .context("cannot write the sync key file")?;
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| anyhow!("cannot restrict the sync key file: {:?}", e.kind()))?;
     }
-    #[cfg(not(unix))]
-    std::fs::write(&path, encoded).context("cannot write the sync key file")?;
+    std::io::Write::write_all(&mut f, encoded.as_bytes())
+        .map_err(|e| anyhow!("cannot write the sync key file: {:?}", e.kind()))?;
     Ok(())
+}
+
+fn create_data_dir(dir: &Path) -> Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir).context("cannot create the data dir")
 }
 
 fn short_id(id: TaskId) -> String {
@@ -521,11 +545,11 @@ fn parse_due(s: &str, tz: Tz) -> Result<Due> {
     }
     let naive = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M")
         .map_err(|_| anyhow!("invalid due date; use YYYY-MM-DD or YYYY-MM-DDTHH:MM"))?;
-    let at: DateTime<Utc> = tz
-        .from_local_datetime(&naive)
-        .earliest()
-        .ok_or_else(|| anyhow!("that local time does not exist in the time zone"))?
-        .with_timezone(&Utc);
+    let at: DateTime<Utc> = match tz.from_local_datetime(&naive) {
+        LocalResult::Single(t) => t.with_timezone(&Utc),
+        LocalResult::Ambiguous(..) => bail!("that local time is ambiguous (DST overlap)"),
+        LocalResult::None => bail!("that local time does not exist in the time zone"),
+    };
     Ok(Due::At(at))
 }
 
@@ -600,5 +624,32 @@ mod tests {
         assert!(e.to_string().contains("at least 6"), "{e}");
         let e = resolve_prefix(ids().into_iter(), "ffffff").unwrap_err();
         assert!(e.to_string().contains("no task matches"), "{e}");
+    }
+
+    #[test]
+    fn parse_due_table() {
+        let tz: Tz = chrono_tz::America::New_York;
+        assert_eq!(
+            parse_due("2026-06-01", tz).unwrap(),
+            Due::AllDay(NaiveDate::from_ymd_opt(2026, 6, 1).unwrap())
+        );
+        // 09:30 EDT = 13:30 UTC
+        assert_eq!(
+            parse_due("2026-06-01T09:30", tz).unwrap(),
+            Due::At(Utc.with_ymd_and_hms(2026, 6, 1, 13, 30, 0).unwrap())
+        );
+        let gap = parse_due("2026-03-08T02:30", tz).unwrap_err().to_string();
+        assert!(gap.contains("does not exist"), "{gap}");
+        let overlap = parse_due("2026-11-01T01:30", tz).unwrap_err().to_string();
+        assert!(overlap.contains("ambiguous"), "{overlap}");
+        for bad in [
+            "",
+            "tomorrow",
+            "2026-13-01",
+            "2026-06-01T25:00",
+            "2026-06-01 09:30",
+        ] {
+            assert!(parse_due(bad, tz).is_err(), "{bad}");
+        }
     }
 }
