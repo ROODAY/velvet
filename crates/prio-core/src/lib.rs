@@ -4,9 +4,11 @@ pub mod error;
 pub mod keys;
 pub mod model;
 pub mod record;
+pub mod repeat;
 
 pub use error::{PrioError, Result};
 pub use model::*;
+pub use repeat::next_due;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

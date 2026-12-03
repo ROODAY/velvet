@@ -16,41 +16,6 @@ pub enum Record {
     Ignored,
 }
 
-// STUB (Task 4 replaces with `RepeatRule::from_rrule(s).ok()`). Handles only
-// `FREQ=<DAILY|WEEKLY|MONTHLY|YEARLY>[;INTERVAL=n]`.
-fn parse_repeat(s: &str) -> Option<RepeatRule> {
-    let mut freq = None;
-    let mut interval = 1;
-    for part in s.split(';') {
-        match part.split_once('=')? {
-            ("FREQ", "DAILY") => freq = Some(Freq::Daily),
-            ("FREQ", "WEEKLY") => freq = Some(Freq::Weekly),
-            ("FREQ", "MONTHLY") => freq = Some(Freq::Monthly),
-            ("FREQ", "YEARLY") => freq = Some(Freq::Yearly),
-            ("INTERVAL", n) => interval = n.parse().ok().filter(|n| *n >= 1)?,
-            _ => return None,
-        }
-    }
-    Some(RepeatRule {
-        freq: freq?,
-        interval,
-        weekdays: vec![],
-        monthly: None,
-        end: RepeatEnd::Never,
-    })
-}
-
-// STUB (Task 4 replaces with `RepeatRule::to_rrule`). Inverse of the stub above.
-fn format_repeat(r: &RepeatRule) -> String {
-    let f = match r.freq {
-        Freq::Daily => "DAILY",
-        Freq::Weekly => "WEEKLY",
-        Freq::Monthly => "MONTHLY",
-        Freq::Yearly => "YEARLY",
-    };
-    format!("FREQ={f};INTERVAL={}", r.interval)
-}
-
 fn nonempty<'a>(m: &'a HashMap<String, String>, k: &str) -> Option<&'a str> {
     m.get(k).map(|s| s.as_str()).filter(|s| !s.is_empty())
 }
@@ -117,7 +82,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         due: decode_due(nonempty(data, DUE), nonempty(data, ALLDAY), tz),
         starred_at,
         status,
-        repeat: nonempty(data, REPEAT).and_then(parse_repeat),
+        repeat: nonempty(data, REPEAT).and_then(|s| RepeatRule::from_rrule(s).ok()),
         repeat_count: nonempty(data, REPEAT_COUNT)
             .and_then(|s| s.parse().ok())
             .filter(|n| *n >= 1)
@@ -171,7 +136,7 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
         // Taskwarrior tag convention: presence with an empty value.
         (TAG_STARRED, r.starred_at.map(|_| String::new())),
         (STARRED_AT, r.starred_at.map(encode_ts)),
-        (REPEAT, r.repeat.as_ref().map(format_repeat)),
+        (REPEAT, r.repeat.as_ref().map(RepeatRule::to_rrule)),
         (
             REPEAT_COUNT,
             (r.repeat_count != 1).then(|| r.repeat_count.to_string()),
@@ -272,7 +237,7 @@ pub fn write_meta_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{NaiveDate, TimeZone, Utc};
+    use chrono::{NaiveDate, TimeZone, Utc, Weekday};
 
     const LA: Tz = chrono_tz::America::Los_Angeles;
 
@@ -305,9 +270,9 @@ mod tests {
             repeat: Some(RepeatRule {
                 freq: Freq::Weekly,
                 interval: 2,
-                weekdays: vec![],
+                weekdays: vec![Weekday::Mon, Weekday::Wed],
                 monthly: None,
-                end: RepeatEnd::Never,
+                end: RepeatEnd::After(5),
             }),
             repeat_count: 3,
             entry: Some(ts(1_700_000_000)),
@@ -337,7 +302,10 @@ mod tests {
             ("prio.allday", "2026-03-08"),
             ("prio.starred_at", "1700000100"),
             ("prio.completed_with", &u(3).to_string()),
-            ("prio.repeat", "FREQ=WEEKLY;INTERVAL=2"),
+            (
+                "prio.repeat",
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5;WKST=MO",
+            ),
             ("prio.repeat_count", "3"),
             ("prio.google_id", "g123"),
         ]);

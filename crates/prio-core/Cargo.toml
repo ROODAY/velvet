@@ -20,3 +20,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 chrono-tz = "0.10"
 uuid = { version = "1", features = ["v5", "serde"] }
 thiserror = "2"
+rrule = "0.14.0"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
