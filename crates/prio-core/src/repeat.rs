@@ -97,6 +97,8 @@ impl RepeatRule {
         let mut freq = None;
         let mut interval = 1u32;
         let mut weekdays = vec![];
+        let mut byday = None;
+        let mut bymonthday = None;
         let mut monthly = None;
         let mut end = RepeatEnd::Never;
         for part in s.split(';') {
@@ -114,25 +116,8 @@ impl RepeatRule {
                     })
                 }
                 "INTERVAL" => interval = v.parse().map_err(|_| bad("bad INTERVAL"))?,
-                "BYDAY" => {
-                    if freq == Some(Freq::Monthly) {
-                        // Single ordinal weekday, e.g. 2TU or -1FR.
-                        let split = v.len().saturating_sub(2);
-                        let (n, wd) = v.split_at(split);
-                        let n: i8 = n.parse().map_err(|_| bad("bad BYDAY ordinal"))?;
-                        monthly = Some(MonthlyBy::NthWeekday {
-                            n,
-                            weekday: parse_wd(wd)?,
-                        });
-                    } else {
-                        weekdays = v.split(',').map(parse_wd).collect::<Result<_>>()?;
-                    }
-                }
-                "BYMONTHDAY" => {
-                    monthly = Some(MonthlyBy::DayOfMonth(
-                        v.parse().map_err(|_| bad("bad BYMONTHDAY"))?,
-                    ))
-                }
+                "BYDAY" => byday = Some(v),
+                "BYMONTHDAY" => bymonthday = Some(v),
                 "UNTIL" => {
                     let date = v.get(..8).ok_or_else(|| bad("bad UNTIL"))?;
                     end = RepeatEnd::On(
@@ -144,8 +129,31 @@ impl RepeatRule {
                 _ => return Err(bad(format!("unsupported rrule key {k:?}"))),
             }
         }
+        let freq = freq.ok_or_else(|| bad("missing FREQ"))?;
+        if let Some(v) = byday {
+            if freq == Freq::Monthly {
+                // Single ordinal weekday, e.g. 2TU or -1FR.
+                let split = v.len().saturating_sub(2);
+                let (n, wd) = v
+                    .get(..split)
+                    .zip(v.get(split..))
+                    .ok_or_else(|| bad("bad BYDAY"))?;
+                let n: i8 = n.parse().map_err(|_| bad("bad BYDAY ordinal"))?;
+                monthly = Some(MonthlyBy::NthWeekday {
+                    n,
+                    weekday: parse_wd(wd)?,
+                });
+            } else {
+                weekdays = v.split(',').map(parse_wd).collect::<Result<_>>()?;
+            }
+        }
+        if let Some(v) = bymonthday {
+            monthly = Some(MonthlyBy::DayOfMonth(
+                v.parse().map_err(|_| bad("bad BYMONTHDAY"))?,
+            ));
+        }
         let rule = RepeatRule {
-            freq: freq.ok_or_else(|| bad("missing FREQ"))?,
+            freq,
             interval,
             weekdays,
             monthly,
@@ -391,5 +399,40 @@ mod tests {
         assert!(rule(Freq::Weekly).validate().is_ok());
         let n = next_due(&rule(Freq::Weekly), &Due::AllDay(d(2026, 3, 4)), 1, LA);
         assert_eq!(n, Some(Due::AllDay(d(2026, 3, 11))));
+    }
+
+    #[test]
+    fn from_rrule_rejects_bad_input_and_ignores_order() {
+        for bad in [
+            "FREQ=DAILY;BYMONTH=3",
+            "FREQ=DAILY;INTERVAL",
+            "INTERVAL=2",
+            "FREQ=MONTHLY;BYDAY=5TU",
+            "FREQ=MONTHLY;BYDAY=\u{e9}a",
+            "FREQ=MONTHLY;BYDAY=\u{e9}",
+            "BYDAY=\u{e9}a;FREQ=MONTHLY",
+        ] {
+            assert!(
+                matches!(RepeatRule::from_rrule(bad), Err(PrioError::InvalidInput(_))),
+                "{bad}"
+            );
+        }
+        let canonical = RepeatRule::from_rrule("FREQ=MONTHLY;BYDAY=2TU").unwrap();
+        assert_eq!(
+            RepeatRule::from_rrule("BYDAY=2TU;FREQ=MONTHLY").unwrap(),
+            canonical
+        );
+        assert_eq!(
+            RepeatRule::from_rrule("BYMONTHDAY=5;FREQ=MONTHLY")
+                .unwrap()
+                .monthly,
+            Some(MonthlyBy::DayOfMonth(5))
+        );
+        assert_eq!(
+            RepeatRule::from_rrule("BYDAY=MO,WE;FREQ=WEEKLY")
+                .unwrap()
+                .weekdays,
+            vec![Weekday::Mon, Weekday::Wed]
+        );
     }
 }
