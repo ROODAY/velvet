@@ -1,6 +1,6 @@
 //! Multi-replica tests against a real taskchampion-sync-server.
 //! Skipped locally when `PRIO_SYNC_URL` is unset.
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 
 use chrono::NaiveDate;
 use prio_core::store::Store;

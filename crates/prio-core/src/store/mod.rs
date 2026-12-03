@@ -12,6 +12,7 @@ use crate::record::{Record, parse_record, write_meta_fields};
 use crate::sync::{SyncConfig, SyncOutcome, map_sync_error};
 use chrono_tz::Tz;
 use std::collections::HashMap;
+use taskchampion::server::Server;
 use taskchampion::storage::Storage;
 use taskchampion::{Operation, Operations, Replica, ServerConfig, TaskData};
 use uuid::Uuid;
@@ -58,7 +59,8 @@ impl<S: Storage> Store<S> {
         Ok(true)
     }
 
-    /// Syncs with the server. On any error the local data is left untouched.
+    /// Syncs with the server. A failed sync leaves local data intact; the index
+    /// always reflects whatever was applied.
     pub async fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
         let mut server = ServerConfig::Remote {
             url: cfg.url.clone(),
@@ -68,12 +70,19 @@ impl<S: Storage> Store<S> {
         .into_server()
         .await
         .map_err(map_sync_error)?;
+        self.sync_with(&mut server, cfg.avoid_snapshots).await
+    }
+
+    pub(crate) async fn sync_with(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+    ) -> Result<SyncOutcome> {
         let before = self.index.clone();
-        self.replica
-            .sync(&mut server, cfg.avoid_snapshots)
-            .await
-            .map_err(map_sync_error)?;
+        let synced = self.replica.sync(server, avoid_snapshots).await;
+        // A failed sync may still have applied pulled versions, so always refresh.
         self.refresh().await?;
+        synced.map_err(map_sync_error)?;
         Ok(SyncOutcome {
             changed: self.index != before,
         })
@@ -141,13 +150,14 @@ impl<S: Storage> Store<S> {
 
 #[cfg(test)]
 mod tests {
-    use crate::keys::META_UUID;
     use crate::test_support::mem_store;
 
     const TZ: chrono_tz::Tz = chrono_tz::UTC;
 
     #[tokio::test]
+    #[cfg(feature = "native")]
     async fn meta_created_once() {
+        use crate::keys::META_UUID;
         use crate::store::Store;
         use taskchampion::SqliteStorage;
         use taskchampion::storage::AccessMode;
@@ -191,5 +201,105 @@ mod tests {
             "undo reverted the create"
         );
         assert!(!s.undo().await.unwrap());
+    }
+
+    use std::cell::RefCell;
+    use uuid::Uuid;
+    type Result<T> = std::result::Result<T, taskchampion::Error>;
+    use std::rc::Rc;
+    use taskchampion::server::{
+        AddVersionResult, GetVersionResult, HistorySegment, Server, Snapshot, SnapshotUrgency,
+        VersionId,
+    };
+
+    /// In-memory server shared between replicas; can be told to reject pushes.
+    #[derive(Default)]
+    struct Shared {
+        versions: Vec<(VersionId, VersionId, HistorySegment)>,
+        fail_add: bool,
+    }
+    struct FakeServer(Rc<RefCell<Shared>>);
+
+    #[async_trait::async_trait(?Send)]
+    impl Server for FakeServer {
+        async fn add_version(
+            &mut self,
+            parent: VersionId,
+            seg: HistorySegment,
+        ) -> Result<(AddVersionResult, SnapshotUrgency)> {
+            let mut s = self.0.borrow_mut();
+            if s.fail_add {
+                return Err(taskchampion::Error::Server("push failed".into()));
+            }
+            let latest = s.versions.last().map(|v| v.0).unwrap_or(Uuid::nil());
+            if latest != parent {
+                return Ok((
+                    AddVersionResult::ExpectedParentVersion(latest),
+                    SnapshotUrgency::None,
+                ));
+            }
+            let id = Uuid::new_v4();
+            s.versions.push((id, parent, seg));
+            Ok((AddVersionResult::Ok(id), SnapshotUrgency::None))
+        }
+        async fn get_child_version(&mut self, parent: VersionId) -> Result<GetVersionResult> {
+            Ok(self
+                .0
+                .borrow()
+                .versions
+                .iter()
+                .find(|v| v.1 == parent)
+                .map(|v| GetVersionResult::Version {
+                    version_id: v.0,
+                    parent_version_id: v.1,
+                    history_segment: v.2.clone(),
+                })
+                .unwrap_or(GetVersionResult::NoSuchVersion))
+        }
+        async fn add_snapshot(&mut self, _: VersionId, _: Snapshot) -> Result<()> {
+            Ok(())
+        }
+        async fn get_snapshot(&mut self) -> Result<Option<(VersionId, Snapshot)>> {
+            Ok(None)
+        }
+        async fn latest_version_id(&mut self) -> Result<VersionId> {
+            Ok(self
+                .0
+                .borrow()
+                .versions
+                .last()
+                .map(|v| v.0)
+                .unwrap_or(Uuid::nil()))
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_push_leaves_state_consistent_and_retry_converges() {
+        let shared = Rc::new(RefCell::new(Shared::default()));
+        let mut a = mem_store(TZ).await;
+        let mut b = mem_store(TZ).await;
+        let mut sa: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+        let mut sb: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+        a.create_list("From A").await.unwrap();
+        a.sync_with(&mut sa, false).await.unwrap();
+        // B has a local change, so its sync pulls A's version and then pushes.
+        b.create_list("From B").await.unwrap();
+        let before = b.index().clone();
+        shared.borrow_mut().fail_add = true;
+        assert!(b.sync_with(&mut sb, false).await.is_err());
+        // TaskChampion syncs in one transaction, so the failure rolls back;
+        // the index must match storage either way.
+        let all = b.replica.all_task_data().await.unwrap().len();
+        assert_eq!(b.index().tasks.len() + b.index().lists.len() + 1, all);
+        assert_eq!(*b.index(), before);
+        // Recovers once the server accepts pushes, and gets A's data.
+        shared.borrow_mut().fail_add = false;
+        let out = b.sync_with(&mut sb, false).await.unwrap();
+        assert!(out.changed);
+        let names: Vec<String> = crate::views::lists(b.index())
+            .into_iter()
+            .map(|l| l.name)
+            .collect();
+        assert!(names.contains(&"From A".to_string()), "{names:?}");
     }
 }

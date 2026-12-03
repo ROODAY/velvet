@@ -53,3 +53,15 @@ fn monthly_nth_weekday() {
         Some(Due::AllDay(d(2026, 2, 10)))
     );
 }
+
+#[wasm_bindgen_test]
+fn sync_keys_are_random_and_roundtrip() {
+    use prio_core::sync::SyncKey;
+    let a = SyncKey::generate("https://sync.example.com");
+    let b = SyncKey::generate("https://sync.example.com");
+    assert_ne!(a.secret, b.secret);
+    assert_ne!(a.client_id, b.client_id);
+    assert_ne!(a.secret, [0u8; 32]);
+    assert_eq!(a.secret.len(), 32);
+    assert_eq!(SyncKey::decode(&a.encode()).unwrap(), a);
+}
