@@ -18,7 +18,7 @@ taskchampion = { version = "3.2.0", default-features = false, features = ["serve
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 chrono-tz = "0.10"
-uuid = { version = "1", features = ["v5", "serde"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
 thiserror = "2"
 rrule = "0.14.0"
 
@@ -27,3 +27,4 @@ wasm-bindgen-test = "0.3"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "1", default-features = false, features = ["rt", "macros"] }

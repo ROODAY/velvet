@@ -7,6 +7,7 @@ pub mod model;
 pub mod order;
 pub mod record;
 pub mod repeat;
+pub mod store;
 pub mod views;
 
 pub use error::{PrioError, Result};

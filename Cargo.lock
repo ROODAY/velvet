@@ -768,6 +768,7 @@ dependencies = [
  "serde",
  "taskchampion",
  "thiserror",
+ "tokio",
  "uuid",
  "wasm-bindgen-test",
 ]

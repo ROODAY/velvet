@@ -16,3 +16,12 @@ pub fn sync_url() -> Option<String> {
         }
     }
 }
+
+/// A store over fresh in-memory storage, for tests.
+pub async fn mem_store(
+    tz: chrono_tz::Tz,
+) -> crate::store::Store<taskchampion::storage::inmemory::InMemoryStorage> {
+    crate::store::Store::open(taskchampion::storage::inmemory::InMemoryStorage::new(), tz)
+        .await
+        .expect("open in-memory store")
+}
