@@ -3,6 +3,7 @@
 pub mod error;
 pub mod keys;
 pub mod model;
+pub mod record;
 
 pub use error::{PrioError, Result};
 pub use model::*;
