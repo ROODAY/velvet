@@ -1,0 +1,18 @@
+//! Helpers shared by tests.
+
+/// URL of the sync server used by sync tests, read from `PRIO_SYNC_URL`.
+///
+/// Returns `None` (after an `eprintln!`) when the variable is unset locally,
+/// so the test can skip. Panics if `CI` is set and the variable is missing.
+pub fn sync_url() -> Option<String> {
+    match std::env::var("PRIO_SYNC_URL") {
+        Ok(url) if !url.is_empty() => Some(url),
+        _ => {
+            if std::env::var_os("CI").is_some() {
+                panic!("PRIO_SYNC_URL must be set when CI is set");
+            }
+            eprintln!("PRIO_SYNC_URL not set; skipping sync-server test");
+            None
+        }
+    }
+}

@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Android/IntelliJ
+build/
+.gradle/
+local.properties
+*.iml
+*.hprof
+*.keystore
+!debug.keystore
+
+# Android signing keys
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# OS
+.DS_Store
+*.orig.*
+
+# Project specific
+credentials.json
+
+# Temporary
+automerge-*.txt
+automerge-*.md
+Tasks.json
+
+# Rust
+target/
+.spike-data/

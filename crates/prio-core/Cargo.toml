@@ -1,0 +1,17 @@
+[package]
+name = "prio-core"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["native"]
+# Desktop/mobile: SQLite storage + HTTPS sync.
+native = ["taskchampion/storage-sqlite", "taskchampion/bundled", "taskchampion/tls-webpki-roots"]
+# Browser: IndexedDB storage, sync via fetch.
+web = ["taskchampion/storage-indexeddb"]
+# Test helpers (always available under cfg(test)).
+test-support = []
+
+[dependencies]
+taskchampion = { version = "3.2.0", default-features = false, features = ["server-sync"] }

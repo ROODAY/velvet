@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, "rewrite/**"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache taskchampion-sync-server
+        id: tcss-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/taskchampion-sync-server
+          key: taskchampion-sync-server-0.7.1
+      - name: Install taskchampion-sync-server
+        if: steps.tcss-cache.outputs.cache-hit != 'true'
+        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+      - name: Start sync server
+        run: |
+          mkdir -p "$RUNNER_TEMP/tcss"
+          nohup ~/.cargo/bin/taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir "$RUNNER_TEMP/tcss" > "$RUNNER_TEMP/tcss.log" 2>&1 &
+          sleep 2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+        env:
+          PRIO_SYNC_URL: http://127.0.0.1:8080
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y clang llvm
+      - uses: jetli/wasm-pack-action@v0.4.0
+      - run: wasm-pack test --headless --chrome crates/prio-core --no-default-features --features web,test-support
+        env:
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
+
+  perf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release -p prio-core --test perf -- --ignored
