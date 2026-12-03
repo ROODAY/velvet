@@ -153,7 +153,7 @@ Each task is a TaskChampion task, a string-to-string map. **Prio reads and write
 | Starred | tag `starred` + `prio.starred_at` (timestamp) | The timestamp drives "Starred recently" |
 | Subtask | `prio.parent` = parent uuid | Not Taskwarrior's `parent`, which belongs to its recurrence |
 | Manual order | `prio.order` = fractional-index string, scoped to (list, parent) | Ties (concurrent inserts) break by uuid; the UI must tolerate ties |
-| Date / time | `due` timestamp; `prio.allday` = `1` for date-only, stored at **12:00 local** on that date | Noon keeps the calendar date stable across time-zone travel of up to ±11 h. Taskwarrior-native `due` keeps the CLI useful |
+| Date / time | `due` timestamp; for date-only tasks `prio.allday` = the date (`YYYY-MM-DD`, authoritative) and `due` = **12:00 local** on that date | The stored date never depends on time zones. Taskwarrior-native `due` keeps the CLI useful |
 | Repeat | `prio.repeat` = RRULE (no DTSTART); `prio.repeat_count` = position in the series (starts at 1) | Prio creates successors itself; see below |
 | Complete / delete | status `completed` + `end`; status `deleted` | Taskwarrior-native |
 
@@ -257,7 +257,7 @@ The app picks UnifiedPush when a distributor is installed and falls back to FCM 
 1. Name-based list membership (`project` = name) over id-based. It stays Taskwarrior-native, at the cost of the rename-while-offline edge case in §7.
 2. List and meta records stored as TaskChampion records with custom statuses.
 3. Details stored in `prio.details`, not annotations.
-4. Date-only tasks stored at local noon, with `prio.allday`.
+4. Date-only tasks store their date in `prio.allday` (authoritative) and mirror it as local noon in `due`.
 5. Date-only reminders default to 9:00 and can be turned off. Unverified whether Google notifies for date-only tasks; match Google if the owner knows.
 6. Prio creates repeat successors itself (deterministic UUIDv5, rrule crate, local time zone) rather than using TaskChampion's iterative tasks, which use UTC on WASM.
 7. Web reminders only while a tab is open.
