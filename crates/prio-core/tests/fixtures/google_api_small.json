@@ -1,0 +1,17 @@
+{
+  "kind": "tasks#taskLists",
+  "items": [
+    {
+      "id": "api-list",
+      "title": "Projects",
+      "items": [
+        {"id": "p-child-b", "title": "Second step", "status": "needsAction", "parent": "p-parent", "position": "00000000000000000002"},
+        {"id": "p-parent", "title": "Build shelf", "status": "needsAction", "position": "00000000000000000001", "due": "2026-04-01T00:00:00.000Z"},
+        {"id": "p-child-a", "title": "First step", "status": "needsAction", "parent": "p-parent", "position": "00000000000000000001"},
+        {"id": "p-grandchild", "title": "Too deep", "status": "needsAction", "parent": "p-child-a", "position": "00000000000000000001"},
+        {"id": "p-orphan", "title": "Lost child", "status": "needsAction", "parent": "not-in-file", "position": "00000000000000000003"},
+        {"id": "p-last", "title": "Paint it", "status": "completed", "completed": "2026-02-01T10:00:00.000Z", "position": "00000000000000000009"}
+      ]
+    }
+  ]
+}

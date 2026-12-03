@@ -345,10 +345,8 @@ async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<C
         }
         Command::DeleteCompleted { list } => O::Count(store.delete_completed(&list).await?),
         Command::Undo => O::Undone(store.undo().await?),
-        // Wired up by the import/export task.
-        Command::ImportGoogle { .. } | Command::ExportJson => {
-            return Err(PrioError::InvalidInput("not implemented".into()));
-        }
+        Command::ImportGoogle { json } => O::Import(store.import_google(&json).await?),
+        Command::ExportJson => O::Export(store.export_json().await?),
     })
 }
 
@@ -391,6 +389,32 @@ mod tests {
         assert!(results.iter().all(|r| r.is_ok()));
         assert_eq!(e.snapshot().tasks.len(), 50);
         assert_eq!(e.revision(), 50);
+    }
+
+    #[tokio::test]
+    async fn import_then_export_through_engine() {
+        let e = Engine::open_in_memory(cfg()).await.unwrap();
+        let json = include_str!("../tests/fixtures/google_takeout_small.json").to_string();
+        let CommandOutput::Import(r) = e.exec(Command::ImportGoogle { json }).await.unwrap() else {
+            panic!("expected an import report")
+        };
+        assert_eq!(r.tasks_created, 5);
+        assert_eq!(e.snapshot().tasks.len(), 5);
+        assert_eq!(e.revision(), 1, "import publishes");
+        let CommandOutput::Export(out) = e.exec(Command::ExportJson).await.unwrap() else {
+            panic!("expected an export")
+        };
+        assert_eq!(e.revision(), 1, "export does not publish");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        // meta + 1 list + 5 tasks
+        assert_eq!(v["records"].as_array().unwrap().len(), 7);
+        let bad = e
+            .exec(Command::ImportGoogle {
+                json: "nope".into(),
+            })
+            .await;
+        assert!(matches!(bad, Err(PrioError::InvalidInput(_))));
+        assert_eq!(e.revision(), 1);
     }
 
     #[tokio::test]

@@ -1,0 +1,57 @@
+{
+  "kind": "tasks#taskLists",
+  "items": [
+    {
+      "kind": "tasks#tasks",
+      "id": "list-home",
+      "title": "My Tasks",
+      "updated": "2026-01-05T10:00:00.000Z",
+      "selfLink": "https://example.invalid/lists/list-home",
+      "items": [
+        {
+          "kind": "tasks#task", "id": "t-notes", "title": "Water the ferns",
+          "notes": "Use the blue can.\nTwice a week.",
+          "status": "needsAction", "updated": "2026-01-04T09:00:00.000Z",
+          "created": "2026-01-01T08:00:00.000Z", "task_type": "REGULAR",
+          "selfLink": "https://example.invalid/tasks/t-notes"
+        },
+        {
+          "kind": "tasks#task", "id": "t-star", "title": "Call the plumber",
+          "status": "needsAction", "starred": true,
+          "star_time": "2026-01-02T07:30:15.250Z",
+          "updated": "2026-01-04T09:00:00.000Z"
+        },
+        {
+          "kind": "tasks#task", "id": "t-done", "title": "Renew library card",
+          "status": "completed", "completed": "2026-01-03T12:00:00.000Z",
+          "updated": "2026-01-03T12:00:01.000Z"
+        }
+      ]
+    },
+    {
+      "kind": "tasks#tasks",
+      "id": "list-errands",
+      "title": "Errands",
+      "updated": "2026-01-05T10:00:00.000Z",
+      "items": [
+        {
+          "kind": "tasks#task", "id": "t-allday", "title": "Pick up parcel",
+          "status": "needsAction",
+          "scheduled_time": [
+            {"current": false, "start": "2026-02-01T00:00:00Z"},
+            {"current": true, "start": "2026-03-08T00:00:00Z"}
+          ]
+        },
+        {
+          "kind": "tasks#task", "id": "t-timed", "title": "Dentist",
+          "status": "needsAction",
+          "scheduled_time": [{"current": true, "start": "2026-03-09T15:30:00Z"}]
+        },
+        {
+          "kind": "tasks#task", "id": "t-deleted", "title": "Old idea",
+          "status": "needsAction", "deleted": true
+        }
+      ]
+    }
+  ]
+}

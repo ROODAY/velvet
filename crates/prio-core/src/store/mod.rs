@@ -112,6 +112,11 @@ impl<S: Storage> Store<S> {
         Ok(self.replica.get_task_data(uuid).await?)
     }
 
+    /// Every stored record, including deleted tasks and the meta record.
+    pub(crate) async fn all_data(&mut self) -> Result<HashMap<Uuid, TaskData>> {
+        Ok(self.replica.all_task_data().await?)
+    }
+
     /// Rebuilds the index from storage.
     async fn refresh(&mut self) -> Result<()> {
         let all = self.replica.all_task_data().await?;
