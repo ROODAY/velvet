@@ -1,0 +1,195 @@
+//! Shared vocabulary: domain types, view models and commands.
+
+use chrono::{DateTime, NaiveDate, Utc, Weekday};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TaskId(pub Uuid);
+
+impl fmt::Display for TaskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.hyphenated())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ListKey {
+    MyTasks,
+    Named(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SortMode {
+    MyOrder,
+    Date,
+    StarredRecently,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Due {
+    AllDay(NaiveDate),
+    At(DateTime<Utc>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Freq {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum MonthlyBy {
+    DayOfMonth(u8),
+    /// `n` in 1..=4 or -1 (last).
+    NthWeekday {
+        n: i8,
+        weekday: Weekday,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum RepeatEnd {
+    Never,
+    On(NaiveDate),
+    After(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepeatRule {
+    pub freq: Freq,
+    pub interval: u32,
+    pub weekdays: Vec<Weekday>,
+    pub monthly: Option<MonthlyBy>,
+    pub end: RepeatEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TaskStatus {
+    Open,
+    Completed,
+    Deleted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskRecord {
+    pub id: TaskId,
+    pub title: String,
+    pub details: String,
+    pub list: ListKey,
+    pub parent: Option<TaskId>,
+    pub order: Option<String>,
+    pub due: Option<Due>,
+    pub starred_at: Option<DateTime<Utc>>,
+    pub status: TaskStatus,
+    pub repeat: Option<RepeatRule>,
+    /// 1 when absent.
+    pub repeat_count: u32,
+    pub entry: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_with: Option<TaskId>,
+    pub google_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListRecord {
+    pub uuid: Uuid,
+    pub name: String,
+    pub order: Option<String>,
+    pub sort: SortMode,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MetaRecord {
+    pub schema: u32,
+    pub my_tasks_name: Option<String>,
+    pub my_tasks_order: Option<String>,
+    pub my_tasks_sort: SortMode,
+}
+
+// ---- view models ----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListSummary {
+    pub key: ListKey,
+    pub name: String,
+    pub sort: SortMode,
+    pub open_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskItem {
+    pub id: TaskId,
+    pub title: String,
+    pub details: String,
+    pub list: ListKey,
+    pub parent: Option<TaskId>,
+    pub due: Option<Due>,
+    pub starred: bool,
+    pub completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub repeat: Option<RepeatRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskNode {
+    pub task: TaskItem,
+    pub subtasks: Vec<TaskItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListView {
+    pub list: ListSummary,
+    pub open: Vec<TaskNode>,
+    pub completed: Vec<TaskItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reminder {
+    pub task: TaskId,
+    pub title: String,
+    pub fire_at: DateTime<Utc>,
+    pub all_day: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportReport {
+    pub lists_created: usize,
+    pub tasks_created: usize,
+    pub tasks_updated: usize,
+    pub skipped: usize,
+}
+
+// ---- commands ----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewTask {
+    pub list: ListKey,
+    pub parent: Option<TaskId>,
+    pub title: String,
+    pub details: String,
+    pub due: Option<Due>,
+    pub starred: bool,
+    pub repeat: Option<RepeatRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct TaskPatch {
+    pub title: Option<String>,
+    pub details: Option<String>,
+    pub due: Option<Option<Due>>,
+    pub starred: Option<bool>,
+    pub repeat: Option<Option<RepeatRule>>,
+}
+
+/// `after == None` means first position.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveTo {
+    pub list: ListKey,
+    pub parent: Option<TaskId>,
+    pub after: Option<TaskId>,
+}

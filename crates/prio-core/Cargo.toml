@@ -15,3 +15,8 @@ test-support = []
 
 [dependencies]
 taskchampion = { version = "3.2.0", default-features = false, features = ["server-sync"] }
+serde = { version = "1", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+chrono-tz = "0.10"
+uuid = { version = "1", features = ["v5", "serde"] }
+thiserror = "2"
