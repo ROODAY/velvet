@@ -11,7 +11,7 @@ use std::collections::HashMap;
 /// Normalised list identity: `None` is My Tasks (also empty/blank projects).
 type Norm = Option<String>;
 
-fn norm_key(k: &ListKey) -> Norm {
+pub(crate) fn norm_key(k: &ListKey) -> Norm {
     match k {
         ListKey::MyTasks => None,
         ListKey::Named(n) => norm_name(n),
@@ -146,7 +146,7 @@ fn item(t: &TaskRecord) -> TaskItem {
     }
 }
 
-fn my_order(a: &TaskRecord, b: &TaskRecord) -> Ordering {
+pub(crate) fn my_order(a: &TaskRecord, b: &TaskRecord) -> Ordering {
     match (&a.order, &b.order) {
         (Some(x), Some(y)) => x.cmp(y).then_with(|| a.id.0.cmp(&b.id.0)),
         (Some(_), None) => Ordering::Less,

@@ -14,7 +14,7 @@ use uuid::Uuid;
 const MAX_NAME_CHARS: usize = 200;
 
 /// Case-insensitive identity of a list name.
-fn norm(name: &str) -> String {
+pub(super) fn norm(name: &str) -> String {
     name.trim().to_lowercase()
 }
 
@@ -44,7 +44,7 @@ fn find_record<'a>(index: &'a crate::index::Index, name: &str) -> Option<&'a Lis
 
 /// Gives every `None` order a key that keeps the sequence sorted, and, when
 /// `insert_at` is set, also returns a key for a new entry at that position.
-fn assign_orders(
+pub(super) fn assign_orders(
     current: &[Option<String>],
     insert_at: Option<usize>,
 ) -> (Vec<String>, Option<String>) {
@@ -69,7 +69,7 @@ fn assign_orders(
 
 impl<S: Storage> Store<S> {
     /// The list summary `list` refers to (names match case-insensitively).
-    fn resolve_list(&self, list: &ListKey) -> Result<ListSummary> {
+    pub(super) fn resolve_list(&self, list: &ListKey) -> Result<ListSummary> {
         let found = match list {
             ListKey::MyTasks => views::lists(&self.index)
                 .into_iter()

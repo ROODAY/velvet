@@ -2,6 +2,7 @@
 //! index is refreshed after every commit.
 
 mod lists;
+mod tasks;
 
 use crate::error::Result;
 use crate::index::Index;
