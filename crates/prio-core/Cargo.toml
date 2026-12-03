@@ -26,4 +26,4 @@ rrule = "0.14.0"
 wasm-bindgen-test = "0.3"
 
 [dev-dependencies]
-proptest = "1"
+proptest = { version = "1", default-features = false, features = ["std"] }
