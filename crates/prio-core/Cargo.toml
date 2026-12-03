@@ -7,7 +7,7 @@ publish = false
 [features]
 default = ["native"]
 # Desktop/mobile: SQLite storage + HTTPS sync.
-native = ["taskchampion/storage-sqlite", "taskchampion/bundled", "taskchampion/tls-webpki-roots"]
+native = ["taskchampion/storage-sqlite", "taskchampion/bundled", "taskchampion/tls-webpki-roots", "dep:tokio"]
 # Browser: IndexedDB storage, sync via fetch.
 web = ["taskchampion/storage-indexeddb"]
 # Test helpers (always available under cfg(test)).
@@ -24,8 +24,12 @@ rrule = "0.14.0"
 serde_json = "1"
 base64 = "0.22"
 getrandom = "0.4"
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+iana-time-zone = "0.1"
+tokio = { version = "1", default-features = false, features = ["rt"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4"
 getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

@@ -65,3 +65,46 @@ fn sync_keys_are_random_and_roundtrip() {
     assert_eq!(a.secret.len(), 32);
     assert_eq!(SyncKey::decode(&a.encode()).unwrap(), a);
 }
+
+mod engine {
+    use super::*;
+    use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
+    use prio_core::{ListKey, NewTask};
+
+    fn cfg() -> EngineConfig {
+        EngineConfig { tz: chrono_tz::UTC }
+    }
+
+    fn task(title: &str) -> NewTask {
+        NewTask {
+            list: ListKey::MyTasks,
+            parent: None,
+            title: title.into(),
+            details: String::new(),
+            due: None,
+            starred: false,
+            repeat: None,
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn engine_in_memory_add_and_list() {
+        let e = Engine::open_in_memory(cfg()).await.unwrap();
+        let out = e.exec(Command::AddTask(task("one"))).await.unwrap();
+        assert!(matches!(out, CommandOutput::Task(_)));
+        assert_eq!(e.snapshot().tasks.len(), 1);
+        assert_eq!(e.revision(), 1);
+    }
+
+    #[wasm_bindgen_test]
+    async fn engine_indexeddb_persists() {
+        let name = format!("prio-test-{}", uuid::Uuid::new_v4());
+        let e = Engine::open_indexeddb(&name, cfg()).await.unwrap();
+        e.exec(Command::AddTask(task("kept"))).await.unwrap();
+        drop(e);
+        let e = Engine::open_indexeddb(&name, cfg()).await.unwrap();
+        let snap = e.snapshot();
+        assert_eq!(snap.tasks.len(), 1);
+        assert_eq!(snap.tasks.values().next().unwrap().title, "kept");
+    }
+}
