@@ -259,7 +259,6 @@ impl<S: Storage> Store<S> {
             if self.load_data(sid.0).await?.is_none() {
                 let s = TaskRecord {
                     id: sid,
-                    parent: None,
                     due: Some(next),
                     repeat_count: prev.repeat_count + 1,
                     entry: Some(now),
@@ -824,6 +823,28 @@ mod tests {
         assert_eq!(status(&s, a), TaskStatus::Deleted);
         assert_eq!(s.delete_completed(&ListKey::MyTasks).await.unwrap(), 0);
         assert_eq!(open_titles(&s, &ListKey::MyTasks), ["c"]);
+    }
+
+    #[tokio::test]
+    async fn repeating_subtask_successor_stays_under_parent() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s
+            .add_task(NewTask {
+                due: Some(day(5)),
+                repeat: Some(daily(RepeatEnd::Never)),
+                ..sub(p, "c")
+            })
+            .await
+            .unwrap();
+        let succ = s.complete(c).await.unwrap().unwrap();
+        let t = s.index().task(succ).unwrap();
+        assert_eq!(t.parent, Some(p));
+        assert_eq!(t.completed_with, None);
+        let view = views::list_view(s.index(), &ListKey::MyTasks).unwrap();
+        assert_eq!(view.open.len(), 1);
+        assert_eq!(view.open[0].subtasks.len(), 1);
+        assert_eq!(view.open[0].subtasks[0].id, succ);
     }
 
     #[tokio::test]
