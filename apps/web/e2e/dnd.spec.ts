@@ -5,6 +5,11 @@ import type { ListView } from "../src/core/generated/ListView";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import { expect, openApp, test } from "./fixtures";
 
+// Cards are 676px wide now; a wide window keeps them side by side, as these drags assume.
+test.beforeEach(async ({ freshPage }) => {
+  await freshPage.setViewportSize({ width: 2560, height: 1200 });
+});
+
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
 
 async function addTask(page: Page, title: string, extra: { parent?: string; repeat?: RepeatRule; list?: "MyTasks" | { Named: string } } = {}): Promise<string> {

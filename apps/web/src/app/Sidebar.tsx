@@ -19,7 +19,7 @@ const rowSx = {
   textDecoration: "none",
   color: "text.primary",
   fontSize: 14,
-  width: "100%",
+  width: "calc(100% - 8px)",
   textAlign: "left",
   "&:hover": { bgcolor: "action.hover" },
 } as const;
@@ -52,16 +52,17 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
   };
 
   return (
-    <Box component="nav" aria-label="Sidebar" sx={{ width: 232, flexShrink: 0, px: 1, pt: 0.5, overflowY: "auto" }}>
+    <Box component="nav" aria-label="Sidebar" sx={{ width: 256, flexShrink: 0, pl: 1, pr: 1, pt: 0.5, overflowY: "auto" }}>
       <ButtonBase
         onClick={onCreate}
         sx={(t) => ({
-          height: 48,
-          px: 2.5,
-          mb: 1,
+          width: 116,
+          height: 56,
+          mt: 1,
+          mb: 2,
           gap: 1,
-          borderRadius: 3,
-          bgcolor: t.palette.mode === "dark" ? "#37393b" : "#c2e7ff",
+          borderRadius: "16px",
+          bgcolor: t.custom.createButton,
           fontSize: 14,
           fontWeight: 500,
           color: "text.primary",
@@ -102,6 +103,7 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
                 <Checkbox
                   size="small"
                   checked={shown}
+                  sx={(t) => ({ color: "text.secondary", "&.Mui-checked": { color: t.custom.neutralCheck } })}
                   tabIndex={0}
                   slotProps={{ input: { "aria-label": l.name } }}
                   onClick={(e) => e.stopPropagation()}

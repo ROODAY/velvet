@@ -33,7 +33,7 @@ export function DateTimePicker({ anchorEl, onClosed, ...rest }: Props) {
       anchorEl={anchorEl}
       onClose={rest.onClose}
       anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-      slotProps={{ transition: { onExited: onClosed } }}
+      slotProps={{ transition: { onExited: onClosed }, paper: { sx: { maxHeight: "calc(100% - 32px)" } } }}
     >
       {/* Mounted per open, so each open starts from the current values. */}
       <Body {...rest} />

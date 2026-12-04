@@ -19,7 +19,7 @@ type Props = { open: boolean; lists: ListSummary[]; now: Date; tz: string; onClo
 export function CreateDialog(props: Props) {
   // Remount the body per open: fresh defaults (date, time, list) every time.
   return (
-    <Dialog open={props.open} onClose={props.onClose} slotProps={{ paper: { sx: { width: 360, maxWidth: "100%", borderRadius: 3 } } }}>
+    <Dialog open={props.open} onClose={props.onClose} slotProps={{ paper: { sx: { width: 540, maxWidth: "100%", borderRadius: 3 } } }}>
       <Body {...props} />
     </Dialog>
   );
@@ -102,6 +102,8 @@ function Body({ lists, now, tz, onClose }: Props) {
         />
         <TextField
           select
+          variant="filled"
+          hiddenLabel
           size="small"
           value={preset}
           onChange={(e) => {
@@ -125,12 +127,14 @@ function Body({ lists, now, tz, onClose }: Props) {
         <Box sx={{ mt: 1 }}>
           <Icon name="notes" size={20} />
         </Box>
-        <TextField multiline minRows={2} fullWidth placeholder="Add description" value={details} onChange={(e) => setDetails(e.target.value)} slotProps={{ htmlInput: { "aria-label": "Description" } }} />
+        <TextField variant="filled" hiddenLabel multiline minRows={3} fullWidth placeholder="Add description" value={details} onChange={(e) => setDetails(e.target.value)} slotProps={{ htmlInput: { "aria-label": "Description" } }} />
       </Box>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
         <Icon name="list_alt" size={20} />
         <TextField
           select
+          variant="filled"
+          hiddenLabel
           size="small"
           value={listId(list)}
           onChange={(e) => {

@@ -16,7 +16,7 @@ type Props = {
 /** A date-only calendar with Cancel and Done. */
 export function DeadlinePicker({ anchorEl, value, now, tz, onDone, onClose }: Props) {
   return (
-    <Popover open={anchorEl !== null} anchorEl={anchorEl} onClose={onClose} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
+    <Popover open={anchorEl !== null} anchorEl={anchorEl} onClose={onClose} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} slotProps={{ paper: { sx: { maxHeight: "calc(100% - 32px)" } } }}>
       <Body value={value} today={todayYmd(now, tz)} onDone={onDone} onClose={onClose} />
     </Popover>
   );

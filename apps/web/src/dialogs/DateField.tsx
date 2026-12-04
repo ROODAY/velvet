@@ -16,10 +16,10 @@ export function DateField({ value, onChange, thisYear, label, todayYmd }: Props)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   return (
     <>
-      <Button aria-label={label} onClick={(e) => setAnchor(e.currentTarget)} variant="outlined" color="inherit" sx={{ textTransform: "none", fontWeight: 400, minWidth: 0, whiteSpace: "nowrap" }}>
+      <Button aria-label={label} onClick={(e) => setAnchor(e.currentTarget)} variant="text" color="inherit" sx={(t) => ({ fontWeight: 400, minWidth: 110, height: 40, borderRadius: "4px", whiteSpace: "nowrap", bgcolor: t.custom.field, "&:hover": { bgcolor: t.custom.fieldHover } })}>
         {dateText(value, thisYear)}
       </Button>
-      <Popover open={anchor !== null} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
+      <Popover open={anchor !== null} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} slotProps={{ paper: { sx: { maxHeight: "calc(100% - 32px)" } } }}>
         <Calendar
           value={value}
           defaultYmd={todayYmd}

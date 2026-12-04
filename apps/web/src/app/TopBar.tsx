@@ -5,7 +5,7 @@ import { SyncStatus } from "./SyncStatus";
 
 function Logo() {
   return (
-    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+    <svg width="40" height="40" viewBox="0 0 28 28" aria-hidden="true">
       <circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" strokeWidth="2.5" />
       <path d="M8.5 14.5l3.8 3.8 7.2-7.6" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
@@ -15,13 +15,13 @@ function Logo() {
 export function TopBar({ onMenu, onShortcuts, onSettings }: { onMenu: () => void; onShortcuts: () => void; onSettings: () => void }) {
   const [help, setHelp] = useState<HTMLElement | null>(null);
   return (
-    <Box component="header" sx={{ height: 48, display: "flex", alignItems: "center", px: 1, gap: 0.5, flexShrink: 0 }}>
+    <Box component="header" sx={{ height: 64, display: "flex", alignItems: "center", px: 1, gap: 0.5, flexShrink: 0 }}>
       <IconButton aria-label="Main menu" onClick={onMenu}>
         <Icon name="menu" />
       </IconButton>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, color: "primary.main", ml: 0.5 }}>
         <Logo />
-        <Typography component="span" sx={{ fontSize: 20, color: "text.primary" }}>
+        <Typography component="span" sx={{ fontSize: 22, color: "text.primary" }}>
           Prio
         </Typography>
       </Box>

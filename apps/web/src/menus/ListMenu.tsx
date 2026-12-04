@@ -47,7 +47,7 @@ export function ListMenu({ list, index, completedCount, onPrint }: Props) {
       <IconButton aria-label="List options" aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)}>
         <Icon name="more_vert" />
       </IconButton>
-      <Menu anchorEl={anchor} open={anchor !== null} onClose={close} slotProps={{ list: { dense: true } }}>
+      <Menu anchorEl={anchor} open={anchor !== null} onClose={close} slotProps={{ list: { dense: true }, paper: { sx: { minWidth: 255 } } }}>
         <Typography sx={{ px: 2, py: 0.5, fontSize: 12, color: "text.secondary" }}>Sort by</Typography>
         {SORTS.map(([mode, label]) => (
           <MenuItem

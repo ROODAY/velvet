@@ -15,7 +15,7 @@ export function CompletedSection({ items }: { items: TaskItem[] }) {
       <ButtonBase
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        sx={{ width: "100%", justifyContent: "flex-start", gap: 1.5, pl: 2, pr: 1, height: 40, fontSize: 14, "&:hover": { bgcolor: "action.hover" } }}
+        sx={{ display: "flex", width: "100%", boxSizing: "border-box", justifyContent: "flex-start", gap: 1.5, pl: 2, pr: 1, height: 40, fontSize: 14, "&:hover": { bgcolor: "action.hover" } }}
       >
         <Icon name={open ? "arrow_drop_down" : "arrow_right"} size={20} />
         Completed ({items.length})

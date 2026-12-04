@@ -58,12 +58,13 @@ export function TimeField({ value, onChange, label = "Time", placeholder, cleara
       onChange={(_e, v) => commit(v)}
       onBlur={() => commit(text)}
       size="small"
-      sx={{ minWidth: 130 }}
+      sx={{ minWidth: 130, flex: 1 }}
       renderInput={(params) => (
         <TextField
           {...params}
-          label={placeholder ? undefined : label}
-          placeholder={placeholder}
+          variant="filled"
+          hiddenLabel
+          placeholder={placeholder ?? label}
           autoFocus={autoFocus}
           onKeyDown={(e) => {
             // Enter on a highlighted option is the dropdown's (it selects); otherwise it commits the typed text.

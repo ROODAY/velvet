@@ -215,8 +215,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
       sx={(t) => ({
         position: "relative",
         zIndex: isDragging ? 3 : 0,
-        width: 400,
-        maxWidth: "100%",
+        width: "min(676px, 100%)",
         bgcolor: t.custom.card,
         borderRadius: 3,
         pb: 1,

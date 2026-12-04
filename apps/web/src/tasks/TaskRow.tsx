@@ -173,7 +173,7 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography
           data-testid="task-title"
-          sx={{ fontSize: 14, lineHeight: "20px", overflowWrap: "anywhere", textDecoration: done ? "line-through" : "none", color: done ? "text.secondary" : "text.primary" }}
+          sx={{ fontSize: 14, lineHeight: "20px", overflowWrap: "anywhere", color: done ? "text.secondary" : "text.primary" }}
         >
           {item.title}
         </Typography>

@@ -123,7 +123,7 @@ test("completed section collapsed with count", async ({ freshPage: page }) => {
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(rows(c)).toHaveCount(2);
   await expect(row(c, "First")).toContainText(/Completed: \w{3}, \w{3} \d+/);
-  await expect(row(c, "First").getByTestId("task-title")).toHaveCSS("text-decoration-line", "line-through");
+  await expect(row(c, "First").getByTestId("task-title")).toHaveCSS("text-decoration-line", "none");
   // Unchecking brings it back with an Undo-able message.
   await row(c, "First").getByRole("button", { name: "Mark incomplete" }).click();
   await expect(snack(page, "Task marked uncompleted")).toBeVisible();

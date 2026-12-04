@@ -111,3 +111,28 @@ test("menu button collapses sidebar", async ({ freshPage: page }) => {
   await page.getByRole("button", { name: "Main menu" }).click();
   await expect(sidebar(page)).toBeVisible();
 });
+
+test("visual parity: card width, top bar, buttons, hidden drag handle", async ({ freshPage: page }) => {
+  await page.setViewportSize({ width: 2560, height: 1200 });
+  await openApp(page);
+  const card = page.getByTestId("list-card").first();
+  const box = (await card.boundingBox())!;
+  expect(Math.abs(box.width - 676)).toBeLessThan(2);
+  expect((await page.locator("header").boundingBox())!.height).toBe(64);
+  expect((await sidebar(page).boundingBox())!.width).toBe(256);
+  const create = sidebar(page).getByRole("button", { name: "Create", exact: true });
+  const cb = (await create.boundingBox())!;
+  expect([Math.round(cb.width), Math.round(cb.height)]).toEqual([116, 56]);
+  await expect(page.getByTestId("card-handle").first()).toHaveCSS("opacity", "0");
+  await create.click();
+  await expect(page.getByRole("button", { name: "Save" })).toHaveCSS("text-transform", "none");
+  const paper = page.getByRole("dialog").locator("xpath=ancestor-or-self::*[contains(@class,'MuiDialog-paper')]").first();
+  expect(Math.abs((await paper.boundingBox())!.width - 540)).toBeLessThan(2);
+});
+
+test("cards wrap in a narrow window", async ({ freshPage: page }) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await openApp(page);
+  const box = (await page.getByTestId("list-card").first().boundingBox())!;
+  expect(box.width).toBeLessThanOrEqual(800 - 256);
+});

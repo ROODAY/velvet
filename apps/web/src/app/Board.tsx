@@ -12,7 +12,7 @@ import { usePrefs } from "../state/prefs";
 import { ListCard } from "../tasks/ListCard";
 import { listId } from "../lib/listKey";
 
-const boardSx = { flex: 1, minWidth: 0, overflow: "auto", display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "flex-start", gap: 0.75, p: 0.5 } as const;
+const boardSx = { flex: 1, minWidth: 0, overflow: "auto", display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "flex-start", gap: "10px", p: 0.5 } as const;
 
 /** One card per visible list, all from a single `allTasks` call. */
 function AllBoard({ lists }: { lists: ListSummary[] }) {

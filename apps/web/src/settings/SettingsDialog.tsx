@@ -68,6 +68,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
         <Section title="This device">
           <TextField
             select
+            variant="filled"
             label="Reminder time for date-only tasks"
             size="small"
             value={prefs.reminderMinutes === null ? OFF : String(prefs.reminderMinutes)}
@@ -80,7 +81,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
               </MenuItem>
             ))}
           </TextField>
-          <TextField select label="Theme" size="small" value={prefs.theme} onChange={(e) => setPrefs({ theme: e.target.value as Prefs["theme"] })}>
+          <TextField select variant="filled" label="Theme" size="small" value={prefs.theme} onChange={(e) => setPrefs({ theme: e.target.value as Prefs["theme"] })}>
             <MenuItem value="system">System</MenuItem>
             <MenuItem value="light">Light</MenuItem>
             <MenuItem value="dark">Dark</MenuItem>

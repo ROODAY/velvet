@@ -64,7 +64,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
       >
         <Icon name="more_vert" size={20} />
       </IconButton>
-      <Menu anchorEl={anchor} open={anchor !== null && deadlineAt === null} onClose={close} slotProps={{ list: { dense: true } }}>
+      <Menu anchorEl={anchor} open={anchor !== null && deadlineAt === null} onClose={close} slotProps={{ list: { dense: true }, paper: { sx: { minWidth: 190 } } }}>
         {!repeating && (
           <MenuItem
             onClick={() => {
@@ -72,6 +72,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
               close();
             }}
           >
+            <ListItemIcon sx={{ minWidth: 32 }}><Icon name="track_changes" size={20} /></ListItemIcon>
             Add deadline
           </MenuItem>
         )}
@@ -82,6 +83,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
               onAddSubtask();
             }}
           >
+            <ListItemIcon sx={{ minWidth: 32 }}><Icon name="subdirectory_arrow_right" size={20} /></ListItemIcon>
             Add a subtask
           </MenuItem>
         )}
@@ -92,6 +94,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
               void run({ MoveTask: { id: item.id, to: unindentOf(item) } });
             }}
           >
+            <ListItemIcon sx={{ minWidth: 32 }} />
             Unindent
           </MenuItem>
         )}
@@ -102,6 +105,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
               void run({ MoveTask: { id: item.id, to: topOf(item) } });
             }}
           >
+            <ListItemIcon sx={{ minWidth: 32 }}><Icon name="vertical_align_top" size={20} /></ListItemIcon>
             Move to top
           </MenuItem>
         )}
@@ -111,6 +115,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
             onDelete();
           }}
         >
+          <ListItemIcon sx={{ minWidth: 32 }}><Icon name="delete" size={20} /></ListItemIcon>
           Delete
         </MenuItem>
         <Divider />
@@ -126,7 +131,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
                 if (!current) void moveTo(l.key, l.name);
               }}
             >
-              <ListItemIcon sx={{ minWidth: 32 }}>{current && <Icon name="check" size={18} />}</ListItemIcon>
+              <ListItemIcon sx={{ minWidth: 32 }}>{current && <Icon name="check" size={20} />}</ListItemIcon>
               {l.name}
             </MenuItem>
           );
@@ -138,7 +143,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
           }}
         >
           <ListItemIcon sx={{ minWidth: 32 }}>
-            <Icon name="add" size={18} />
+            <Icon name="playlist_add" size={20} />
           </ListItemIcon>
           New list
         </MenuItem>

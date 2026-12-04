@@ -14,7 +14,10 @@ export function Calendar({ value, onChange, defaultYmd }: Props) {
       value={toDayjs(value)}
       referenceDate={dayjs(defaultYmd)}
       onChange={(d) => d && onChange(fromDayjs(d))}
-      sx={{ width: 300, height: "auto", maxHeight: 340 }}
+      showDaysOutsideCurrentMonth
+      views={["day"]}
+      slots={{ switchViewButton: () => null }}
+      sx={{ width: 300, height: "auto", maxHeight: 340, "& .MuiDayCalendar-weekContainer .MuiPickersDay-dayOutsideMonth": { color: "text.disabled" } }}
     />
   );
 }
