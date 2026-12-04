@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::order::key_between;
 use crate::record::write_task_fields;
 use crate::repeat::next_when;
-use crate::views::{my_order, norm_key};
+use crate::views::{my_order, my_tasks_norm, norm_with};
 use chrono::{DateTime, Utc};
 use taskchampion::Operations;
 use taskchampion::TaskData;
@@ -44,15 +44,14 @@ impl<S: Storage> Store<S> {
 
     /// Open tasks of `list` with the given parent, in My order.
     fn open_siblings(&self, list: &ListKey, parent: Option<TaskId>) -> Vec<TaskRecord> {
-        let n = norm_key(&self.index, list);
+        let mt = my_tasks_norm(&self.index);
+        let n = norm_with(&mt, list);
         let mut v: Vec<TaskRecord> = self
             .index
             .tasks
             .values()
             .filter(|t| {
-                t.status == TaskStatus::Open
-                    && t.parent == parent
-                    && norm_key(&self.index, &t.list) == n
+                t.status == TaskStatus::Open && t.parent == parent && norm_with(&mt, &t.list) == n
             })
             .cloned()
             .collect();
@@ -423,12 +422,13 @@ impl<S: Storage> Store<S> {
     /// Deletes every completed task of `list`; returns how many.
     pub async fn delete_completed(&mut self, list: &ListKey) -> Result<usize> {
         let key = self.resolve_list(list)?.key;
-        let n = norm_key(&self.index, &key);
+        let mt = my_tasks_norm(&self.index);
+        let n = norm_with(&mt, &key);
         let mut done: Vec<TaskRecord> = self
             .index
             .tasks
             .values()
-            .filter(|t| t.status == TaskStatus::Completed && norm_key(&self.index, &t.list) == n)
+            .filter(|t| t.status == TaskStatus::Completed && norm_with(&mt, &t.list) == n)
             .cloned()
             .collect();
         done.sort_by_key(|t| t.id.0);

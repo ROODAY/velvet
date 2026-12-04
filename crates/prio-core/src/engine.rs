@@ -66,6 +66,7 @@ impl EngineConfig {
 enum Msg {
     Exec(Command, oneshot::Sender<Result<CommandOutput>>),
     Sync(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
+    SetTz(Tz, oneshot::Sender<Result<()>>),
 }
 
 struct Shared {
@@ -77,9 +78,9 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(index: Index) -> Shared {
+    fn new(index: Arc<Index>) -> Shared {
         Shared {
-            snapshot: RwLock::new(Arc::new(index)),
+            snapshot: RwLock::new(index),
             revision: AtomicU64::new(0),
             subscribers: Mutex::new(Vec::new()),
             #[cfg(all(test, feature = "native"))]
@@ -88,8 +89,8 @@ impl Shared {
     }
 
     /// Replaces the snapshot, bumps the revision and tells subscribers.
-    fn publish(&self, index: &Index) {
-        *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(index.clone());
+    fn publish(&self, index: Arc<Index>) {
+        *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = index;
         let rev = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
         self.subscribers
             .lock()
@@ -147,6 +148,15 @@ impl Engine {
         let (tx, rx) = oneshot::channel();
         self.tx
             .unbounded_send(Msg::Sync(cfg, tx))
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
+    /// Switches the time zone. Republishes only if it differs from the current one.
+    pub async fn set_tz(&self, tz: Tz) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .unbounded_send(Msg::SetTz(tz, tx))
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
     }
@@ -213,7 +223,10 @@ impl Engine {
     fn from_parts_for_test(tx: mpsc::UnboundedSender<Msg>) -> Engine {
         Engine {
             tx,
-            shared: Arc::new(Shared::new(Index::from_records([], chrono_tz::UTC))),
+            shared: Arc::new(Shared::new(Arc::new(Index::from_records(
+                [],
+                chrono_tz::UTC,
+            )))),
         }
     }
 
@@ -266,7 +279,7 @@ async fn run_owner<S, F, Fut>(
     };
     match store {
         Ok(store) => {
-            let shared = Arc::new(Shared::new(store.index().clone()));
+            let shared = Arc::new(Shared::new(store.index_arc()));
             let _ = ready_tx.send(Ok(shared.clone()));
             owner_loop(store, rx, shared).await;
         }
@@ -283,27 +296,31 @@ async fn owner_loop<S: Storage>(
     shared: Arc<Shared>,
 ) {
     use futures::StreamExt;
+    // Publish only when the index really differs from the last published one,
+    // so a no-op command costs subscribers nothing.
+    let mut published = store.index_arc();
+    let mut publish_if_changed = |store: &Store<S>| {
+        let now = store.index_arc();
+        if !Arc::ptr_eq(&now, &published) && *now != *published {
+            published = now.clone();
+            shared.publish(now);
+        }
+    };
     while let Some(msg) = rx.next().await {
         match msg {
             Msg::Exec(cmd, reply) => {
-                let mutating = !matches!(cmd, Command::ExportJson | Command::Undo);
-                let is_undo = matches!(cmd, Command::Undo);
                 let out = run_command(&mut store, cmd).await;
-                let changed = match &out {
-                    Ok(CommandOutput::Undone(done)) if is_undo => *done,
-                    Ok(_) => mutating,
-                    Err(_) => false,
-                };
-                if changed {
-                    shared.publish(store.index());
-                }
+                publish_if_changed(&store);
                 let _ = reply.send(out);
             }
             Msg::Sync(cfg, reply) => {
                 let out = store.sync(&cfg).await;
-                if matches!(&out, Ok(o) if o.changed) {
-                    shared.publish(store.index());
-                }
+                publish_if_changed(&store);
+                let _ = reply.send(out);
+            }
+            Msg::SetTz(tz, reply) => {
+                let out = store.set_tz(tz).await;
+                publish_if_changed(&store);
                 let _ = reply.send(out);
             }
         }
@@ -392,6 +409,36 @@ mod tests {
         assert!(results.iter().all(|r| r.is_ok()));
         assert_eq!(e.snapshot().tasks.len(), 50);
         assert_eq!(e.revision(), 50);
+    }
+
+    #[tokio::test]
+    async fn set_tz_rebuilds_views() {
+        let e = Engine::open_in_memory(cfg()).await.unwrap();
+        let kiritimati: Tz = "Pacific/Kiritimati".parse().unwrap();
+        let today = chrono::Utc::now().with_timezone(&kiritimati).date_naive();
+        let mut t = new_task("dated");
+        t.when = Some(crate::When::AllDay(today));
+        e.exec(Command::AddTask(t)).await.unwrap();
+        let before = e.revision();
+        assert_eq!(e.snapshot().tz, chrono_tz::UTC);
+        e.set_tz(kiritimati).await.unwrap();
+        assert_eq!(e.snapshot().tz, kiritimati);
+        assert_eq!(e.revision(), before + 1);
+        e.set_tz(kiritimati).await.unwrap();
+        assert_eq!(e.revision(), before + 1, "same zone does not republish");
+    }
+
+    #[tokio::test]
+    async fn noop_command_does_not_publish() {
+        let e = Engine::open_in_memory(cfg()).await.unwrap();
+        let rename = || Command::RenameList {
+            list: ListKey::MyTasks,
+            name: "Inbox".into(),
+        };
+        e.exec(rename()).await.unwrap();
+        let before = e.revision();
+        e.exec(rename()).await.unwrap();
+        assert_eq!(e.revision(), before);
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ import {
   type ToWorker,
   toErrorBody,
 } from "./rpc";
-import { msUntilMidnight, todayIn } from "./time";
+import { currentTz, msUntilMidnight, todayIn, tzTracker } from "./time";
 
 const DB_NAME = "prio";
 const SETTINGS_DB = "prio-settings";
@@ -20,8 +20,6 @@ const EDIT_SYNC_DELAY_MS = 2000;
 const VISIBLE_SYNC_INTERVAL_MS = 60_000;
 const PORT_TIMEOUT_MS = 90_000;
 const SWEEP_INTERVAL_MS = 30_000;
-
-const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // Playwright's page.clock does not reach workers, so tests shift the worker's clock through
 // the `testNow` request. Only an e2e build (VITE_E2E=1, set by the e2e webServer) honours it;
@@ -89,6 +87,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   let rerun = false;
   let editTimer: ReturnType<typeof setTimeout> | undefined;
   let prio: PrioWasm;
+  let zone: ReturnType<typeof tzTracker>;
   // Bumped by setKey/clearKey so an in-flight sync cannot overwrite the newer state.
   let keyEpoch = 0;
 
@@ -150,10 +149,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   // ---- day rollover ----
 
-  let lastToday = todayIn(tz, now());
+  let lastToday = todayIn(currentTz(), now());
 
   function checkDay() {
-    const t = todayIn(tz, now());
+    const t = todayIn(currentTz(), now());
     if (t !== lastToday) {
       lastToday = t;
       broadcast({ type: "change", revision: prio.revision() });
@@ -164,13 +163,15 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     setTimeout(() => {
       checkDay();
       armMidnight();
-    }, msUntilMidnight(tz, now()) + 250);
+    }, msUntilMidnight(currentTz(), now()) + 250);
   }
 
   // ---- requests ----
 
   async function handle(req: Request): Promise<unknown> {
-    const today = () => todayIn(tz, now());
+    // The machine's zone can change while the worker lives: tell the engine before answering.
+    await zone.sync();
+    const today = () => todayIn(currentTz(), now());
     switch (req.op) {
       case "exec": {
         const before = prio.revision();
@@ -234,7 +235,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   // Resolves once the engine is set up; rejects if setup fails.
   const ready: Promise<void> = (async () => {
     await init();
-    prio = await PrioWasm.open(DB_NAME, tz);
+    const startTz = currentTz();
+    prio = await PrioWasm.open(DB_NAME, startTz);
+    zone = tzTracker(currentTz, startTz, (z) => prio.setTz(z));
     prio.onChange((revision: number) => {
       try {
         broadcast({ type: "change", revision });

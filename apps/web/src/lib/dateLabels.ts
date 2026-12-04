@@ -11,7 +11,7 @@ type Civil = { y: number; m: number; d: number };
 /** The machine's zone; the one place that reads it. */
 export const localTz = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-export type Zoned = Civil & { h: number; min: number };
+export type Zoned = Civil & { h: number; min: number; s: number };
 
 /** The wall-clock parts of the instant `ms` in `tz`. */
 export function zonedParts(ms: number, tz: string): Zoned {
@@ -24,9 +24,10 @@ export function zonedParts(ms: number, tz: string): Zoned {
     day: "numeric",
     hour: "numeric",
     minute: "numeric",
+    second: "numeric",
   });
   for (const p of fmt.formatToParts(new Date(ms))) if (p.type !== "literal") out[p.type] = Number(p.value);
-  return { y: out.year, m: out.month, d: out.day, h: out.hour, min: out.minute };
+  return { y: out.year, m: out.month, d: out.day, h: out.hour, min: out.minute, s: out.second };
 }
 
 /** Parses YYYY-MM-DD; null when malformed or not a real date. */

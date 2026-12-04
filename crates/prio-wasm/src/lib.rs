@@ -67,6 +67,15 @@ impl PrioWasm {
         })
     }
 
+    /// Switches the time zone (IANA name); republishes only if it changed.
+    #[wasm_bindgen(js_name = setTz)]
+    pub async fn set_tz(&self, tz: String) -> Res<()> {
+        let tz = tz
+            .parse::<chrono_tz::Tz>()
+            .map_err(|_| invalid(format!("unknown time zone {tz:?}")))?;
+        self.engine.set_tz(tz).await.map_err(js_err)
+    }
+
     pub async fn exec(&self, command_json: String) -> Res<String> {
         let cmd: Command = parse("command", &command_json)?;
         let out = self.engine.exec(cmd).await.map_err(js_err)?;

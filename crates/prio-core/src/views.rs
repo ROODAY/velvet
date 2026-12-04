@@ -16,13 +16,19 @@ type Norm = Option<String>;
 /// My Tasks itself, so a synced record or project spelled that way cannot
 /// shadow or duplicate it.
 pub(crate) fn norm_key(index: &Index, k: &ListKey) -> Norm {
+    norm_with(&my_tasks_norm(index), k)
+}
+
+/// [`norm_key`] with the My Tasks norm computed once by the caller, for loops
+/// over many tasks.
+pub(crate) fn norm_with(my_tasks: &str, k: &ListKey) -> Norm {
     match k {
         ListKey::MyTasks => None,
-        ListKey::Named(n) => norm_name(n).filter(|n| *n != my_tasks_norm(index)),
+        ListKey::Named(n) => norm_name(n).filter(|n| n != my_tasks),
     }
 }
 
-fn my_tasks_norm(index: &Index) -> String {
+pub(crate) fn my_tasks_norm(index: &Index) -> String {
     let name = index.meta.my_tasks_name.as_deref().unwrap_or("My Tasks");
     norm_name(name).unwrap_or_else(|| "my tasks".to_string())
 }
@@ -41,6 +47,7 @@ struct Entry {
 }
 
 fn entries(index: &Index) -> Vec<Entry> {
+    let mt = my_tasks_norm(index);
     let mut by_norm: HashMap<Norm, Entry> = HashMap::new();
     by_norm.insert(
         None,
@@ -60,7 +67,7 @@ fn entries(index: &Index) -> Vec<Entry> {
     let mut recs: Vec<&ListRecord> = index.lists.values().filter(|l| !l.deleted).collect();
     recs.sort_by_key(|l| l.uuid);
     for l in recs {
-        let Some(norm) = norm_key(index, &ListKey::Named(l.name.clone())) else {
+        let Some(norm) = norm_with(&mt, &ListKey::Named(l.name.clone())) else {
             continue;
         };
         by_norm.entry(Some(norm.clone())).or_insert_with(|| Entry {
@@ -78,7 +85,7 @@ fn entries(index: &Index) -> Vec<Entry> {
             continue;
         }
         if let ListKey::Named(n) = &t.list
-            && let Some(norm) = norm_key(index, &t.list)
+            && let Some(norm) = norm_with(&mt, &t.list)
             && !by_norm.contains_key(&Some(norm.clone()))
         {
             *spellings
@@ -141,16 +148,7 @@ fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate) -> bool {
             .is_some_and(|w| when_date(w, index.tz) > today)
 }
 
-fn summarize(index: &Index, e: &Entry, today: NaiveDate) -> ListSummary {
-    let open_count = index
-        .tasks
-        .values()
-        .filter(|t| {
-            t.status == TaskStatus::Open
-                && norm_key(index, &t.list) == e.norm
-                && !hidden(index, t, today)
-        })
-        .count();
+fn summarize(e: &Entry, open_count: usize) -> ListSummary {
     ListSummary {
         key: e.key.clone(),
         name: e.name.clone(),
@@ -159,10 +157,19 @@ fn summarize(index: &Index, e: &Entry, today: NaiveDate) -> ListSummary {
     }
 }
 
+/// One pass over the tasks counts the visible open ones per list; the cost is
+/// linear in tasks plus lists.
 pub fn lists(index: &Index, today: NaiveDate) -> Vec<ListSummary> {
+    let mt = my_tasks_norm(index);
+    let mut counts: HashMap<Norm, usize> = HashMap::new();
+    for t in index.tasks.values() {
+        if t.status == TaskStatus::Open && !hidden(index, t, today) {
+            *counts.entry(norm_with(&mt, &t.list)).or_default() += 1;
+        }
+    }
     entries(index)
         .iter()
-        .map(|e| summarize(index, e, today))
+        .map(|e| summarize(e, counts.get(&e.norm).copied().unwrap_or(0)))
         .collect()
 }
 
@@ -240,7 +247,8 @@ pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListV
 
 /// One view per given list, in synced list order; unknown keys are skipped.
 pub fn all_tasks(index: &Index, lists: &[ListKey], today: NaiveDate) -> Vec<ListView> {
-    let wanted: Vec<Norm> = lists.iter().map(|k| norm_key(index, k)).collect();
+    let mt = my_tasks_norm(index);
+    let wanted: Vec<Norm> = lists.iter().map(|k| norm_with(&mt, k)).collect();
     entries(index)
         .iter()
         .filter(|e| wanted.contains(&e.norm))
@@ -250,24 +258,25 @@ pub fn all_tasks(index: &Index, lists: &[ListKey], today: NaiveDate) -> Vec<List
 
 fn entry_view(index: &Index, entry: &Entry, today: NaiveDate) -> ListView {
     let norm = entry.norm.clone();
-    let summary = summarize(index, entry, today);
+    let mt = my_tasks_norm(index);
 
     let in_list: Vec<&TaskRecord> = index
         .tasks
         .values()
-        .filter(|t| t.status != TaskStatus::Deleted && norm_key(index, &t.list) == norm)
+        .filter(|t| t.status != TaskStatus::Deleted && norm_with(&mt, &t.list) == norm)
         .collect();
     let open: Vec<&TaskRecord> = in_list
         .iter()
         .copied()
         .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, today))
         .collect();
+    let summary = summarize(entry, open.len());
 
     // A subtask has an Open, same-list parent that is itself top-level.
     let parent_of = |t: &TaskRecord| -> Option<TaskId> {
         let pid = t.parent?;
         let p = index.tasks.get(&pid)?;
-        (p.status == TaskStatus::Open && p.parent.is_none() && norm_key(index, &p.list) == norm)
+        (p.status == TaskStatus::Open && p.parent.is_none() && norm_with(&mt, &p.list) == norm)
             .then_some(pid)
     };
     let mut children: HashMap<TaskId, Vec<&TaskRecord>> = HashMap::new();
@@ -527,6 +536,27 @@ mod tests {
         assert_eq!(v.open.len(), 2);
         let v = list_view(&idx, &named("my tasks"), td()).unwrap();
         assert_eq!(v.open.len(), 2);
+    }
+
+    #[test]
+    #[ignore = "performance budget; run with --release -- --ignored"]
+    fn lists_linear() {
+        let lists_n = 2000u128;
+        let tasks: Vec<TaskRecord> = (0..20_000u128)
+            .map(|i| task(100_000 + i, "t", named(&format!("List {}", i % lists_n))))
+            .collect();
+        let recs: Vec<ListRecord> = (0..lists_n)
+            .map(|i| list_rec(1 + i, &format!("List {i}"), None))
+            .collect();
+        let idx = build(tasks, recs, Some(meta()));
+        let start = std::time::Instant::now();
+        let ls = lists(&idx, td());
+        let took = start.elapsed();
+        eprintln!("lists(): {} entries in {took:?}", ls.len());
+        assert_eq!(ls.len(), lists_n as usize + 1);
+        assert_eq!(ls.iter().map(|l| l.open_count).sum::<usize>(), 20_000);
+        #[cfg(not(debug_assertions))]
+        assert!(took < std::time::Duration::from_millis(200), "{took:?}");
     }
 
     #[test]

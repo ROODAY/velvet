@@ -12,6 +12,7 @@ use crate::record::{Record, parse_record, write_meta_fields};
 use crate::sync::{SyncConfig, SyncOutcome, map_sync_error};
 use chrono_tz::Tz;
 use std::collections::HashMap;
+use std::sync::Arc;
 use taskchampion::server::Server;
 use taskchampion::storage::Storage;
 use taskchampion::{Operation, Operations, Replica, ServerConfig, TaskData};
@@ -19,7 +20,7 @@ use uuid::Uuid;
 
 pub struct Store<S: Storage> {
     replica: Replica<S>,
-    index: Index,
+    index: Arc<Index>,
     tz: Tz,
 }
 
@@ -31,7 +32,7 @@ impl<S: Storage> Store<S> {
         replica.expire_tasks().await?;
         let mut store = Store {
             replica,
-            index: Index::from_records([], tz),
+            index: Arc::new(Index::from_records([], tz)),
             tz,
         };
         store.ensure_meta().await?;
@@ -41,6 +42,21 @@ impl<S: Storage> Store<S> {
 
     pub fn index(&self) -> &Index {
         &self.index
+    }
+
+    /// The current index as a shared snapshot: publishing it is an `Arc` clone.
+    pub fn index_arc(&self) -> Arc<Index> {
+        self.index.clone()
+    }
+
+    /// Switches the time zone and rebuilds the index (dates and "today"
+    /// depend on it). Does nothing when the zone is unchanged.
+    pub async fn set_tz(&mut self, tz: Tz) -> Result<()> {
+        if tz == self.tz {
+            return Ok(());
+        }
+        self.tz = tz;
+        self.refresh().await
     }
 
     /// Today's date in the store's time zone.
@@ -131,7 +147,7 @@ impl<S: Storage> Store<S> {
                 data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             (uuid, parse_record(uuid, &map, tz))
         });
-        self.index = Index::from_records(records, tz);
+        self.index = Arc::new(Index::from_records(records, tz));
         Ok(())
     }
 
