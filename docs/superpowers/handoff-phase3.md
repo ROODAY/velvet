@@ -1,13 +1,13 @@
 # Handoff: Prio after phase 2 (start of phase 3, the Android app)
 
-Written 2026-12-03 for the next agent, who starts with a clean context. Read this first, then the spec.
+Written 2026-12-03 and updated 2026-12-04, after the deferred-items pass was merged, for the next agent, who starts with a clean context. Read this first, then the spec.
 
 ## What Prio is
 Unchanged from `handoff-phase2.md`: Prio replaces Google Tasks as the owner's daily task app, a faithful clone of its look, feel and behaviour, on TaskChampion, with end-to-end encrypted self-hosted sync. Each Google "list" is a Taskwarrior `project`. The owner won't switch off Google Tasks until **web and phone both work and sync**. Web is now done; the phone is next.
 
 ## Where the work stands
 - Phase 2 (the web app) is **complete and merged into `main`**. Branch phase 3 from `main`; don't work on `main` directly.
-- **The deferred-items pass is done** (`docs/superpowers/handoff-deferred-pass.md`, plan `plans/2026-12-04-deferred-pass.md`). It added local-only use and the three-way join (design: `specs/2026-12-04-local-only-design.md`), the reminder policy in the core, time-zone following, stricter RRULE parsing and the other fixes in `plans/2026-12-03-phase1-followups.md`. Phase 3 can start once it is merged into `main`.
+- **The deferred-items pass is done** (`docs/superpowers/handoff-deferred-pass.md`, plan `plans/2026-12-04-deferred-pass.md`). It added local-only use and the three-way join (design: `specs/2026-12-04-local-only-design.md`), the reminder policy in the core, time-zone following, stricter RRULE parsing and the other fixes in `plans/2026-12-03-phase1-followups.md`. It is **merged into `main`** (fast-forward, head `bb73317`), and phase 3 can start. All its commits are signed. Local `main` is ahead of `origin/main`; pushing is the owner's call.
 - The old Kotlin/Automerge app is archived at tag `legacy-kotlin-automerge`. The primary checkout `C:\Users\<you>\Code\Prio-Client` still sits on an old Kotlin branch (`rooday/phase-1`) with local changes. Leave it alone.
 
 ## Authority documents (read in this order)
@@ -69,7 +69,13 @@ The mobile app must behave the same as the web app, because they share one data 
 - The CLI has the same join: `prio join <key|-> [--merge|--keep-local|--keep-server]`; it is the quickest way to test the phone against.
 
 ## Known gaps and deferred items
-- Everything deferred is in `docs/superpowers/plans/2026-12-03-phase1-followups.md`, which has a "Resolved in phase 2" section and a "Deferred in phase 2" section grouped by area.
+- Everything deferred is in `docs/superpowers/plans/2026-12-03-phase1-followups.md`. It has a "Resolved in phase 2" section, a "Deferred in phase 2" section grouped by area, and a "Deferred from the deferred pass" section. The last covers:
+  - a timed repeat created inside a DST gap staying at the shifted time;
+  - the calendar-today e2e being unable to separate the page and engine clocks;
+  - the has-subtasks repeat refusal surfacing only at save;
+  - the 65 s local-mode e2e.
+- A cosmetic leftover: `repeat.rs` `next_when` builds its RRULE text with a literal newline inside `format!` rather than `
+`. It behaves correctly; tidy it when next in that file.
 - Differences from Google that remain on the web are in `docs/superpowers/phase2-differences.md`. Google's light theme was checked through Gmail's Tasks panel, and its narrow-window board was measured. The mobile phase has the Android emulator, so it can observe Google Tasks on Android directly.
 - Web reminders only fire while a Prio tab is open. Real background reminders and wake-up push are phase 3 (reminders, background sync) and phase 4 (prio-push).
 - There is no touch dragging on the web yet.
