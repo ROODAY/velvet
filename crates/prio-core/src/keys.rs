@@ -41,6 +41,10 @@ pub const STATUS_META: &str = "prio-meta";
 
 /// `Uuid::new_v5(&Uuid::NAMESPACE_URL, b"https://prio.app/ns")`
 pub const PRIO_NAMESPACE: Uuid = Uuid::from_u128(0x850280c8cbda5db3a354716f3e0ee7d5);
+/// The id of the next instance of repeating task `id`.
+pub(crate) fn successor_id(id: crate::model::TaskId) -> crate::model::TaskId {
+    crate::model::TaskId(Uuid::new_v5(&PRIO_NAMESPACE, id.0.as_bytes()))
+}
 /// `Uuid::new_v5(&PRIO_NAMESPACE, b"meta")`
 pub const META_UUID: Uuid = Uuid::from_u128(0x541ba0fa68a3541e86510ff9a98bcca1);
 

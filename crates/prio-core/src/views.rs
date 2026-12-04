@@ -2,13 +2,12 @@
 
 use crate::error::{PrioError, Result};
 use crate::index::Index;
-use crate::keys::PRIO_NAMESPACE;
+use crate::keys::successor_id;
 use crate::model::*;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use uuid::Uuid;
 
 /// Normalised list identity: `None` is My Tasks (also empty/blank projects).
 type Norm = Option<String>;
@@ -158,13 +157,12 @@ pub fn lists(index: &Index, today: NaiveDate) -> Vec<ListSummary> {
 }
 
 /// The date of a completed repeating task's successor while that is open.
+/// Successors created before `prio.prev` existed have no `prev` and are never hidden.
 fn next_of(index: &Index, t: &TaskRecord) -> Option<When> {
     if t.status != TaskStatus::Completed || t.repeat.is_none() {
         return None;
     }
-    let s = index
-        .tasks
-        .get(&TaskId(Uuid::new_v5(&PRIO_NAMESPACE, t.id.0.as_bytes())))?;
+    let s = index.tasks.get(&successor_id(t.id))?;
     (s.status == TaskStatus::Open && s.prev == Some(t.id))
         .then(|| s.when.clone())
         .flatten()

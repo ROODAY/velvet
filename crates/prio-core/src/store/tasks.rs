@@ -3,7 +3,7 @@
 use super::Store;
 use super::lists::assign_orders;
 use crate::error::{PrioError, Result};
-use crate::keys::PRIO_NAMESPACE;
+use crate::keys::successor_id;
 use crate::model::*;
 use crate::order::key_between;
 use crate::record::write_task_fields;
@@ -17,11 +17,6 @@ use uuid::Uuid;
 
 fn invalid<T>(msg: &str) -> Result<T> {
     Err(PrioError::InvalidInput(msg.to_string()))
-}
-
-/// The id of the next instance of repeating task `id`.
-fn successor_id(id: TaskId) -> TaskId {
-    TaskId(Uuid::new_v5(&PRIO_NAMESPACE, id.0.as_bytes()))
 }
 
 impl<S: Storage> Store<S> {
@@ -329,7 +324,6 @@ impl<S: Storage> Store<S> {
             c.completed_at = Some(now);
             c.completed_with = Some(id);
             self.put(&mut ops, &child, &c).await?;
-            self.push_successor(&mut ops, &child, now).await?;
         }
 
         let successor = self.push_successor(&mut ops, &prev, now).await?;
@@ -1161,5 +1155,35 @@ mod tests {
         let plain = s.add_task(new("plain")).await.unwrap();
         assert_eq!(s.complete(plain).await.unwrap(), None);
         assert_eq!(s.complete(plain).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn legacy_repeating_subtask_gets_no_successor_on_cascade() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s
+            .add_task(NewTask {
+                when: Some(day(5)),
+                ..sub(p, "c")
+            })
+            .await
+            .unwrap();
+        // Older synced data may hold a repeating subtask; write one directly.
+        let prev = s.index().task(c).unwrap().clone();
+        let mut rec = prev.clone();
+        rec.repeat = Some(daily(RepeatEnd::Never));
+        let mut ops = s.begin();
+        s.put(&mut ops, &prev, &rec).await.unwrap();
+        s.commit(ops).await.unwrap();
+
+        s.complete(p).await.unwrap();
+        assert_eq!(status(&s, c), TaskStatus::Completed);
+        assert!(s.index().task(crate::keys::successor_id(c)).is_none());
+        s.uncomplete(p).await.unwrap();
+        assert_eq!(open_instances(&s), {
+            let mut v = vec![p, c];
+            v.sort_by_key(|t| t.0);
+            v
+        });
     }
 }
