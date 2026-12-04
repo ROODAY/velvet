@@ -474,15 +474,14 @@ where
             // Cloned: the export must survive a failed import.
             fresh.import_as_new(records.clone()).await?;
         }
+        // The commit point. If it fails the wipe failed: `fresh` is dropped
+        // on the way out and the rollback below runs.
+        wipe(WipeStep::Commit).await?;
         Ok(fresh)
     }
     .await;
     match rebuilt {
-        Ok(fresh) => {
-            // A leftover backup is settled at the next open, so ignore errors.
-            let _ = wipe(WipeStep::Commit).await;
-            (Some(fresh), Ok(()))
-        }
+        Ok(fresh) => (Some(fresh), Ok(())),
         Err(e) => {
             // The failed rebuild's store is gone (dropped above). Put the
             // previous data back: storage that keeps it aside restores it
@@ -585,78 +584,134 @@ async fn fs_retry(op: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-/// The SQLite wipe. `Begin` moves the database and its journal files aside
-/// (`*.prio-wipe-bak`) rather than deleting them, so nothing is lost until
-/// `Commit` removes the backups. `Rollback` removes the new files and moves
-/// the backups back.
+/// Exists while a wipe is in progress and not yet committed. Its removal is
+/// the commit point: with the marker present the backups are the original data,
+/// without it any `*.prio-wipe-bak` is stale and must never be restored.
+#[cfg(feature = "native")]
+const WIPE_MARKER: &str = "taskchampion.prio-wipe-pending";
+
+/// Moves the backups back over whatever is there. Order matters for crashes
+/// part-way through `Begin`, which renames the auxiliary files first and the
+/// main database last:
+/// - main backup present: every original file was moved aside, so all files
+///   not backed up are new and are discarded, and every backup is restored;
+/// - main backup absent: the main database was never moved and is still the
+///   original; only the auxiliary backups that exist are put back.
+#[cfg(feature = "native")]
+fn restore_sqlite_backups(dir: &std::path::Path) -> std::io::Result<()> {
+    let backup = |name: &str| dir.join(format!("{name}{BACKUP_SUFFIX}"));
+    let remove = |path: &std::path::Path| match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    let all_moved = backup(SQLITE_FILES[0]).exists();
+    // Auxiliary files first, main database last.
+    for name in SQLITE_FILES.into_iter().rev() {
+        let (path, bak) = (dir.join(name), backup(name));
+        if bak.exists() {
+            remove(&path)?;
+            std::fs::rename(&bak, &path)?;
+        } else if all_moved {
+            remove(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// The SQLite wipe. `Begin` writes the marker, then moves the database and
+/// its journal files aside (`*.prio-wipe-bak`, auxiliary files first, the
+/// main database last) rather than deleting them. `Commit` removes the marker
+/// (the commit point; if that fails the wipe has failed) and then the backups
+/// best-effort. `Rollback` restores the backups and removes the marker last.
 #[cfg(feature = "native")]
 async fn sqlite_wipe(dir: std::path::PathBuf, step: WipeStep) -> Result<bool> {
     let io = |what: &str, path: &std::path::Path, e: std::io::Error| {
         PrioError::Storage(format!("cannot {what} {}: {e}", path.display()))
     };
     let bak = |name: &str| dir.join(format!("{name}{BACKUP_SUFFIX}"));
+    let marker = dir.join(WIPE_MARKER);
     match step {
         WipeStep::Begin => {
-            let mut failure = None;
-            for name in SQLITE_FILES {
-                let (path, backup) = (dir.join(name), bak(name));
-                // A stale backup would block the rename (and is older data).
-                if let Err(e) = fs_retry(|| std::fs::remove_file(&backup)).await {
-                    failure = Some(io("remove", &backup, e));
-                    break;
-                }
-                if path.exists()
-                    && let Err(e) = fs_retry(|| std::fs::rename(&path, &backup)).await
-                {
-                    failure = Some(io("move aside", &path, e));
-                    break;
-                }
-            }
-            // On failure the owner calls `Rollback`, which moves back
-            // whatever was already set aside.
-            failure.map_or(Ok(false), Err)
-        }
-        WipeStep::Commit => {
+            // Nothing older than this wipe may be mistaken for its backups.
             for name in SQLITE_FILES {
                 let backup = bak(name);
-                let _ = fs_retry(|| std::fs::remove_file(&backup)).await;
+                fs_retry(|| std::fs::remove_file(&backup))
+                    .await
+                    .map_err(|e| io("remove", &backup, e))?;
+            }
+            let file = std::fs::File::create(&marker).map_err(|e| io("create", &marker, e))?;
+            file.sync_all().map_err(|e| io("sync", &marker, e))?;
+            drop(file);
+            // On failure the owner calls `Rollback`, which moves back
+            // whatever was already set aside.
+            for name in SQLITE_FILES.into_iter().rev() {
+                let path = dir.join(name);
+                if path.exists() {
+                    let backup = bak(name);
+                    fs_retry(|| std::fs::rename(&path, &backup))
+                        .await
+                        .map_err(|e| io("move aside", &path, e))?;
+                }
+            }
+            Ok(false)
+        }
+        WipeStep::Commit => {
+            fs_retry(|| std::fs::remove_file(&marker))
+                .await
+                .map_err(|e| io("commit (remove marker)", &marker, e))?;
+            for name in SQLITE_FILES {
+                let backup = bak(name);
+                if let Err(e) = fs_retry(|| std::fs::remove_file(&backup)).await {
+                    // Harmless: without the marker it is deleted at next open.
+                    eprintln!("prio: cannot remove {}: {e}", backup.display());
+                }
             }
             Ok(false)
         }
         WipeStep::Rollback => {
-            // Restore the database file last, so a failure part-way never
-            // leaves a main file next to the wrong journal.
-            for name in SQLITE_FILES.into_iter().rev() {
-                let (path, backup) = (dir.join(name), bak(name));
-                if backup.exists() {
-                    fs_retry(|| std::fs::remove_file(&path))
-                        .await
-                        .map_err(|e| io("remove", &path, e))?;
-                    fs_retry(|| std::fs::rename(&backup, &path))
-                        .await
-                        .map_err(|e| io("restore", &path, e))?;
+            // The store using the new files is already dropped; Windows may
+            // still hold them for a moment, so retry.
+            let mut attempts = 0;
+            while let Err(e) = restore_sqlite_backups(&dir) {
+                attempts += 1;
+                if attempts > 40 {
+                    return Err(io("restore backups in", &dir, e));
                 }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
+            fs_retry(|| std::fs::remove_file(&marker))
+                .await
+                .map_err(|e| io("remove", &marker, e))?;
             Ok(true)
         }
     }
 }
 
-/// Settles backups left by a crash during a wipe. Backups are deleted only
-/// when a wipe commits, so any leftover means the wipe never finished: the
-/// backup is the authoritative data. The new (possibly half-imported) files
-/// are discarded and the backups are moved back.
+/// Settles what a crash during a wipe left behind. With the marker present
+/// the wipe never committed, so the backups are the data: they are restored
+/// and the marker removed. Without it, any backup is stale (a commit that
+/// could not delete it) and is deleted, never restored.
 #[cfg(feature = "native")]
 fn recover_sqlite_backups(dir: &std::path::Path) {
-    let backup = |name: &str| dir.join(format!("{name}{BACKUP_SUFFIX}"));
-    if !SQLITE_FILES.iter().any(|n| backup(n).exists()) {
+    let marker = dir.join(WIPE_MARKER);
+    if marker.exists() {
+        match restore_sqlite_backups(dir) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&marker);
+            }
+            // Keep the marker so the next start tries again.
+            Err(e) => eprintln!(
+                "prio: cannot restore wipe backups in {}: {e}",
+                dir.display()
+            ),
+        }
         return;
     }
     for name in SQLITE_FILES {
-        let (path, bak) = (dir.join(name), backup(name));
-        let _ = std::fs::remove_file(&path);
+        let bak = dir.join(format!("{name}{BACKUP_SUFFIX}"));
         if bak.exists() {
-            let _ = std::fs::rename(&bak, &path);
+            eprintln!("prio: removing stale wipe backup {}", bak.display());
+            let _ = std::fs::remove_file(&bak);
         }
     }
 }
@@ -1123,48 +1178,107 @@ mod tests {
     }
 
     #[cfg(feature = "native")]
+    async fn close_engine(e: Engine) {
+        let h = e.take_thread_for_test().unwrap();
+        drop(e);
+        h.join().unwrap();
+    }
+
+    #[cfg(feature = "native")]
+    fn titles_of(e: &Engine) -> Vec<String> {
+        let mut t: Vec<_> = e
+            .snapshot()
+            .tasks
+            .values()
+            .map(|t| t.title.clone())
+            .collect();
+        t.sort();
+        t
+    }
+
+    #[cfg(feature = "native")]
+    fn wipe_dir() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("prio-wipe3-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[cfg(feature = "native")]
     #[tokio::test]
-    async fn sqlite_crash_leftover_backups_are_settled_at_open() {
-        let dir = std::env::temp_dir().join(format!("prio-wipe3-{}", uuid::Uuid::new_v4()));
+    async fn sqlite_stale_backup_after_a_committed_wipe_is_never_restored() {
+        let dir = wipe_dir();
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        e.exec(Command::AddTask(new_task("old"))).await.unwrap();
+        e.wipe(false).await.unwrap();
+        e.exec(Command::AddTask(new_task("after"))).await.unwrap();
+        assert!(!dir.join(WIPE_MARKER).exists(), "commit removed the marker");
+        close_engine(e).await;
+        // A backup the commit could not delete (e.g. held by a scanner).
+        for name in SQLITE_FILES {
+            std::fs::write(dir.join(format!("{name}{BACKUP_SUFFIX}")), b"stale").unwrap();
+        }
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        assert_eq!(titles_of(&e), vec!["after".to_string()]);
+        assert!(
+            !dir.join(format!("taskchampion.sqlite3{BACKUP_SUFFIX}"))
+                .exists()
+        );
+        close_engine(e).await;
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn sqlite_crash_mid_rebuild_restores_the_original() {
+        let dir = wipe_dir();
         let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("kept"))).await.unwrap();
-        let h = e.take_thread_for_test().unwrap();
-        drop(e);
-        h.join().unwrap();
+        close_engine(e).await;
         let main = dir.join("taskchampion.sqlite3");
         let bak = dir.join(format!("taskchampion.sqlite3{BACKUP_SUFFIX}"));
+        let marker = dir.join(WIPE_MARKER);
 
-        // Crash after the database was moved aside: it is restored.
+        // Crash right after the database was moved aside.
+        std::fs::write(&marker, b"").unwrap();
         std::fs::rename(&main, &bak).unwrap();
         let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
-        assert_eq!(e.snapshot().tasks.len(), 1);
-        assert!(!bak.exists());
-        let h = e.take_thread_for_test().unwrap();
-        drop(e);
-        h.join().unwrap();
+        assert_eq!(titles_of(&e), vec!["kept".to_string()]);
+        assert!(!bak.exists() && !marker.exists());
+        close_engine(e).await;
 
-        // Crash mid-rebuild: a new, partly imported database and the backup
-        // both exist. The backup is the original, so it wins.
+        // Crash mid-rebuild: a new, partly imported database and the backup.
         let original = dir.join("original.copy");
         std::fs::copy(&main, &original).unwrap();
         let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("half-imported")))
             .await
             .unwrap();
-        let h = e.take_thread_for_test().unwrap();
-        drop(e);
-        h.join().unwrap();
+        close_engine(e).await;
+        std::fs::write(&marker, b"").unwrap();
         std::fs::rename(&original, &bak).unwrap();
         let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
-        let titles: Vec<_> = e
-            .snapshot()
-            .tasks
-            .values()
-            .map(|t| t.title.clone())
-            .collect();
-        assert_eq!(titles, vec!["kept".to_string()]);
-        assert!(!bak.exists() && main.exists());
-        drop(e);
+        assert_eq!(titles_of(&e), vec!["kept".to_string()]);
+        assert!(!bak.exists() && !marker.exists() && main.exists());
+        close_engine(e).await;
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn sqlite_crash_mid_begin_puts_back_what_was_moved() {
+        let dir = wipe_dir();
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        e.exec(Command::AddTask(new_task("kept"))).await.unwrap();
+        close_engine(e).await;
+        // Begin moves auxiliary files first and the main database last, so a
+        // crash in between leaves the marker, an auxiliary backup and the
+        // untouched main database.
+        let wal_bak = dir.join(format!("taskchampion.sqlite3-wal{BACKUP_SUFFIX}"));
+        std::fs::write(&wal_bak, b"").unwrap();
+        let marker = dir.join(WIPE_MARKER);
+        std::fs::write(&marker, b"").unwrap();
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        assert_eq!(titles_of(&e), vec!["kept".to_string()]);
+        assert!(!wal_bak.exists() && !marker.exists());
+        close_engine(e).await;
         std::fs::remove_dir_all(dir).ok();
     }
 
