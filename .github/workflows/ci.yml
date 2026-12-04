@@ -86,7 +86,7 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: cargo build -p prio-cli
       - name: Check generated types are current
-        run: cargo test -p prio-core --features ts export_bindings && git diff --exit-code apps/web/src/core/generated
+        run: cargo test -p prio-core --features ts export_bindings && git diff --exit-code apps/web/src/core/generated && test -z "$(git status --porcelain apps/web/src/core/generated)"
       - run: npm ci
         working-directory: apps/web
       - name: Build the wasm package (needed by typecheck)

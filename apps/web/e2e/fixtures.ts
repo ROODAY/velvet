@@ -50,24 +50,42 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     async ({}, use) => {
       let child: ChildProcess | undefined;
       let dir: string | undefined;
-      if (!(await reachable(syncTarget))) {
-        dir = mkdtempSync(path.join(tmpdir(), "prio-tcss-"));
-        child = spawn(syncServerBin(), ["--listen", `127.0.0.1:${syncPort}`, "--data-dir", dir], {
-          stdio: "ignore",
-        });
-        const failed = new Promise<never>((_, reject) => child!.once("error", reject));
-        const up = (async () => {
-          for (let i = 0; i < 50; i++) {
-            if (await reachable(syncTarget)) return;
-            await new Promise((r) => setTimeout(r, 200));
+      let exited: Promise<void> | undefined;
+      try {
+        if (!(await reachable(syncTarget))) {
+          dir = mkdtempSync(path.join(tmpdir(), "prio-tcss-"));
+          const proc = spawn(syncServerBin(), ["--listen", `127.0.0.1:${syncPort}`, "--data-dir", dir], {
+            stdio: ["ignore", "ignore", "pipe"],
+          });
+          child = proc;
+          let stderr = "";
+          proc.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+          let dead: string | null = null;
+          exited = new Promise<void>((resolve) => {
+            proc.once("error", (e) => {
+              dead = `failed to spawn: ${e.message}`;
+              resolve();
+            });
+            proc.once("exit", (code) => {
+              dead = `exited with code ${code}`;
+              resolve();
+            });
+          });
+          let up = false;
+          for (let i = 0; i < 50 && !up && dead === null; i++) {
+            up = await reachable(syncTarget);
+            if (!up) await new Promise((r) => setTimeout(r, 200));
           }
-          throw new Error(`sync server did not start on ${syncTarget}`);
-        })();
-        await Promise.race([up, failed]);
+          if (!up) throw new Error(`sync server did not start on ${syncTarget} (${dead ?? "timeout"}): ${stderr}`);
+        }
+        await use(syncTarget);
+      } finally {
+        if (child && exited) {
+          child.kill();
+          await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+        }
+        if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
       }
-      await use(syncTarget);
-      child?.kill();
-      if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     },
     { scope: "worker" },
   ],

@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/engine/worker.ts", "src/engine/rpc.ts", "src/engine/time.ts", "src/core/generated"]
+  "include": ["src/engine/worker.ts", "src/engine/dedicated-worker.ts", "src/engine/core.ts", "src/engine/rpc.ts", "src/engine/time.ts", "src/core/generated"]
 }

@@ -1,0 +1,265 @@
+// The engine host shared by the SharedWorker and dedicated-worker entry points.
+import init, { PrioWasm } from "../../pkg/prio_wasm.js";
+import type { KeyInfo } from "../core/generated/KeyInfo";
+import {
+  type Event,
+  type FromWorker,
+  type Request,
+  type SyncState,
+  type ToWorker,
+  toErrorBody,
+} from "./rpc";
+import { msUntilMidnight, todayIn } from "./time";
+
+const DB_NAME = "prio";
+const SETTINGS_DB = "prio-settings";
+const SETTINGS_STORE = "kv";
+const KEY_NAME = "syncKey";
+const EDIT_SYNC_DELAY_MS = 2000;
+const VISIBLE_SYNC_INTERVAL_MS = 60_000;
+const PORT_TIMEOUT_MS = 90_000;
+const SWEEP_INTERVAL_MS = 30_000;
+
+const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+// ---- settings (the sync key), owned by this worker only ----
+
+function openSettings(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SETTINGS_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(SETTINGS_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error("cannot open settings"));
+  });
+}
+
+async function kv<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await openSettings();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(SETTINGS_STORE, mode);
+      const r = f(tx.objectStore(SETTINGS_STORE));
+      tx.oncomplete = () => resolve(r.result);
+      tx.onerror = () => reject(tx.error ?? new Error("settings write failed"));
+      tx.onabort = () => reject(tx.error ?? new Error("settings write aborted"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function getKey(): Promise<string | null> {
+  const v = await kv("readonly", (s) => s.get(KEY_NAME) as IDBRequest<unknown>);
+  return typeof v === "string" ? v : null;
+}
+
+export interface PortLike {
+  postMessage(m: FromWorker): void;
+}
+
+/** Starts the engine (once per worker) and returns the connection handler. */
+export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) => void } {
+
+  type PortState = { visible: boolean; lastSeen: number };
+  const ports = new Map<PortLike, PortState>();
+
+  function post(port: PortLike, m: FromWorker) {
+    try {
+      port.postMessage(m);
+    } catch (e) {
+      console.error("prio worker: post failed", e);
+    }
+  }
+
+  function broadcast(e: Event) {
+    for (const port of ports.keys()) post(port, e);
+  }
+
+  // ---- sync scheduler ----
+
+  let syncState: SyncState = { status: "idle", lastSyncedMs: null };
+  let inflight: Promise<SyncState> | null = null;
+  let rerun = false;
+  let editTimer: ReturnType<typeof setTimeout> | undefined;
+  let prio: PrioWasm;
+  // Bumped by setKey/clearKey so an in-flight sync cannot overwrite the newer state.
+  let keyEpoch = 0;
+
+  function setSyncState(next: SyncState) {
+    syncState = next;
+    broadcast({ type: "sync", state: syncState });
+  }
+
+  async function syncOnce() {
+    const epoch = keyEpoch;
+    const key = await getKey();
+    if (epoch !== keyEpoch) return;
+    if (key === null) {
+      setSyncState({ status: "nokey", lastSyncedMs: syncState.lastSyncedMs });
+      return;
+    }
+    setSyncState({ status: "syncing", lastSyncedMs: syncState.lastSyncedMs });
+    try {
+      await prio.sync(key);
+      if (epoch !== keyEpoch) return;
+      setSyncState({ status: "idle", lastSyncedMs: Date.now() });
+    } catch (e) {
+      if (epoch !== keyEpoch) return;
+      const body = toErrorBody(e);
+      const status = body.kind === "sync_rejected" ? "rejected" : body.kind === "sync_unreachable" ? "offline" : "idle";
+      if (status === "idle") console.error("prio worker: sync failed", body);
+      setSyncState({ status, lastSyncedMs: syncState.lastSyncedMs });
+    }
+  }
+
+  /** Runs a sync; a request that arrives while one runs makes it run once more. */
+  function requestSync(): Promise<SyncState> {
+    if (inflight) {
+      rerun = true;
+      return inflight;
+    }
+    inflight = (async () => {
+      try {
+        do {
+          rerun = false;
+          await syncOnce();
+        } while (rerun);
+      } finally {
+        inflight = null;
+      }
+      return syncState;
+    })();
+    return inflight;
+  }
+
+  function backgroundSync() {
+    requestSync().catch((e: unknown) => console.error("prio worker: sync error", e));
+  }
+
+  function scheduleEditSync() {
+    clearTimeout(editTimer);
+    editTimer = setTimeout(backgroundSync, EDIT_SYNC_DELAY_MS);
+  }
+
+  // ---- day rollover ----
+
+  let lastToday = todayIn(tz);
+
+  function checkDay() {
+    const t = todayIn(tz);
+    if (t !== lastToday) {
+      lastToday = t;
+      broadcast({ type: "change", revision: prio.revision() });
+    }
+  }
+
+  function armMidnight() {
+    setTimeout(() => {
+      checkDay();
+      armMidnight();
+    }, msUntilMidnight(tz) + 250);
+  }
+
+  // ---- requests ----
+
+  async function handle(req: Request): Promise<unknown> {
+    const today = () => todayIn(tz);
+    switch (req.op) {
+      case "exec": {
+        const before = prio.revision();
+        const out: unknown = JSON.parse(await prio.exec(JSON.stringify(req.command)));
+        if (prio.revision() !== before) scheduleEditSync();
+        return out;
+      }
+      case "lists":
+        return JSON.parse(prio.lists(today()));
+      case "listView":
+        return JSON.parse(prio.listView(JSON.stringify(req.key), today()));
+      case "allTasks":
+        return JSON.parse(prio.allTasks(JSON.stringify(req.keys), today()));
+      case "starred":
+        return JSON.parse(prio.starred(today()));
+      case "task":
+        return JSON.parse(prio.task(req.id));
+      case "reminders":
+        return JSON.parse(prio.reminders(req.fromMs, req.toMs, req.allDayMinutes ?? undefined));
+      case "sync":
+        return requestSync();
+      case "setKey": {
+        PrioWasm.checkKey(req.key); // throws on a malformed key
+        keyEpoch++;
+        await kv("readwrite", (s) => s.put(req.key, KEY_NAME));
+        backgroundSync();
+        return null;
+      }
+      case "clearKey": {
+        keyEpoch++;
+        await kv("readwrite", (s) => s.delete(KEY_NAME));
+        setSyncState({ status: "nokey", lastSyncedMs: null });
+        return null;
+      }
+      case "keyInfo": {
+        const key = await getKey();
+        return key === null ? null : (JSON.parse(PrioWasm.checkKey(key)) as KeyInfo);
+      }
+      case "generateKey":
+        return PrioWasm.generateKey(`${self.location.origin}/sync`);
+      case "poke":
+        if (req.reason === "focus") backgroundSync();
+        else scheduleEditSync();
+        return null;
+    }
+  }
+
+  const ready: Promise<void> = (async () => {
+    await init();
+    prio = await PrioWasm.open(DB_NAME, tz);
+    prio.onChange((revision: number) => {
+      try {
+        broadcast({ type: "change", revision });
+      } catch (e) {
+        console.error("prio worker: change callback", e);
+      }
+    });
+    armMidnight();
+    setInterval(() => {
+      checkDay();
+      if ([...ports.values()].some((p) => p.visible)) backgroundSync();
+    }, VISIBLE_SYNC_INTERVAL_MS);
+    setInterval(() => {
+      const cutoff = Date.now() - PORT_TIMEOUT_MS;
+      for (const [port, st] of ports) if (st.lastSeen < cutoff) ports.delete(port);
+    }, SWEEP_INTERVAL_MS);
+    backgroundSync();
+  })();
+  ready.catch((e: unknown) => console.error("prio worker: failed to start", e));
+
+
+  /** Registers a page connection; returns the function that handles that page's messages. */
+  function attach(port: PortLike): (msg: ToWorker) => void {
+    ports.set(port, { visible: true, lastSeen: Date.now() });
+    post(port, { type: "sync", state: syncState });
+    return (msg) => {
+      // A page we dropped as silent is alive after all: take it back.
+      let st = ports.get(port);
+      if (!st && !("type" in msg && msg.type === "close")) {
+        st = { visible: true, lastSeen: Date.now() };
+        ports.set(port, st);
+      }
+      if (st) st.lastSeen = Date.now();
+      if ("type" in msg) {
+        if (msg.type === "close") ports.delete(port);
+        else if (msg.type === "visibility" && st) st.visible = msg.visible;
+        return;
+      }
+      ready
+        .then(() => handle(msg))
+        .then(
+          (result) => post(port, { id: msg.id, ok: true, result }),
+          (e: unknown) => post(port, { id: msg.id, ok: false, error: toErrorBody(e) }),
+        );
+    };
+  }
+
+  return { attach };
+}

@@ -28,17 +28,31 @@ export type RequestBody = Request extends infer R ? (R extends unknown ? Omit<R,
 
 export type Event = { type: "change"; revision: number } | { type: "sync"; state: SyncState };
 
-/** Page-to-worker message that is not a request: tab visibility, for the 60 s sync timer. */
-export type VisibilityMessage = { type: "visibility"; visible: boolean };
+/**
+ * Page-to-worker messages that are not requests: tab visibility (for the 60 s sync timer),
+ * a heartbeat (the worker drops ports silent for 90 s), and close (page is going away).
+ */
+export type PageMessage = { type: "visibility"; visible: boolean } | { type: "heartbeat" } | { type: "close" };
 
-export type ToWorker = Request | VisibilityMessage;
+export type ToWorker = Request | PageMessage;
+
+/** Dedicated-worker fallback handshake: the first message the page gets. */
+export type Handshake = { type: "ready" } | { type: "locked" };
 
 export type Response = { id: number } & ({ ok: true; result: unknown } | { ok: false; error: ErrorBody });
 
-export type FromWorker = Response | Event;
+export type FromWorker = Response | Event | Handshake;
 
 export function isResponse(m: FromWorker): m is Response {
   return "id" in m;
+}
+
+/** Another tab already runs the engine (only in the dedicated-worker fallback). */
+export class EngineBusyError extends Error {
+  constructor() {
+    super("Prio is open in another tab");
+    this.name = "EngineBusyError";
+  }
 }
 
 /** The error a failed call rejects with. */

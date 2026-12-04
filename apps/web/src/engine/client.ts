@@ -1,4 +1,5 @@
 import {
+  EngineBusyError,
   EngineError,
   type Event,
   type FromWorker,
@@ -16,21 +17,61 @@ export interface EngineClient {
   readonly syncState: SyncState;
 }
 
+const HEARTBEAT_MS = 30_000;
+
+type Endpoint = {
+  post(m: ToWorker): void;
+  onmessage: ((m: FromWorker) => void) | null;
+  onerror: ((message: string) => void) | null;
+};
+
+function sharedEndpoint(): Endpoint {
+  const worker = new SharedWorker(new URL("./worker.ts", import.meta.url), { type: "module", name: "prio-engine" });
+  const ep: Endpoint = { post: (m) => worker.port.postMessage(m), onmessage: null, onerror: null };
+  worker.port.onmessage = (m: MessageEvent<FromWorker>) => ep.onmessage?.(m.data);
+  worker.onerror = (e) => ep.onerror?.(e.message);
+  worker.port.start();
+  return ep;
+}
+
+function dedicatedEndpoint(): Endpoint {
+  const worker = new Worker(new URL("./dedicated-worker.ts", import.meta.url), { type: "module", name: "prio-engine" });
+  const ep: Endpoint = { post: (m) => worker.postMessage(m), onmessage: null, onerror: null };
+  worker.onmessage = (m: MessageEvent<FromWorker>) => ep.onmessage?.(m.data);
+  worker.onerror = (e) => ep.onerror?.(e.message);
+  return ep;
+}
+
 export async function connectEngine(): Promise<EngineClient> {
-  const worker = new SharedWorker(new URL("./worker.ts", import.meta.url), {
-    type: "module",
-    name: "prio-engine",
-  });
-  const port = worker.port;
-  const send = (m: ToWorker | (RequestBody & { id: number })) => port.postMessage(m);
+  const fallback = typeof SharedWorker === "undefined";
+  const ep = fallback ? dedicatedEndpoint() : sharedEndpoint();
 
   let nextId = 1;
+  let failure: Error | null = null;
   const pending = new Map<number, { resolve: (v: never) => void; reject: (e: unknown) => void }>();
   const listeners = new Set<(e: Event) => void>();
   let syncState: SyncState = { status: "idle", lastSyncedMs: null };
 
-  port.onmessage = (m: MessageEvent<FromWorker>) => {
-    const msg = m.data;
+  const fail = (err: Error) => {
+    failure ??= err;
+    for (const p of pending.values()) p.reject(err);
+    pending.clear();
+  };
+
+  // The fallback worker answers first with ready or locked.
+  const handshake = fallback
+    ? new Promise<void>((resolve, reject) => {
+        ep.onerror = (msg) => reject(new Error(`engine worker failed: ${msg}`));
+        ep.onmessage = (msg) => {
+          if ("type" in msg && msg.type === "ready") resolve();
+          else if ("type" in msg && msg.type === "locked") reject(new EngineBusyError());
+          else if ("type" in msg && msg.type === "sync") syncState = msg.state;
+        };
+      })
+    : Promise.resolve();
+  if (fallback) await handshake;
+
+  ep.onmessage = (msg) => {
     if (isResponse(msg)) {
       const p = pending.get(msg.id);
       if (!p) return;
@@ -39,31 +80,30 @@ export async function connectEngine(): Promise<EngineClient> {
       else p.reject(new EngineError(msg.error));
       return;
     }
+    if (msg.type === "ready" || msg.type === "locked") return;
     if (msg.type === "sync") syncState = msg.state;
     for (const cb of [...listeners]) cb(msg);
   };
-  worker.onerror = (e) => {
-    const err = new Error(`engine worker failed: ${e.message}`);
-    for (const p of pending.values()) p.reject(err);
-    pending.clear();
-  };
-  port.start();
+  ep.onerror = (message) => fail(new Error(`engine worker failed: ${message}`));
 
-  const reportVisibility = () => {
-    const visible = document.visibilityState === "visible";
-    send({ type: "visibility", visible });
-    if (visible) send({ id: nextId++, op: "poke", reason: "focus" });
-  };
-  document.addEventListener("visibilitychange", reportVisibility);
-  window.addEventListener("pagehide", () => send({ type: "visibility", visible: false }));
-  send({ type: "visibility", visible: document.visibilityState === "visible" });
+  const visible = () => document.visibilityState === "visible";
+  document.addEventListener("visibilitychange", () => {
+    ep.post({ type: "visibility", visible: visible() });
+    if (visible()) ep.post({ id: nextId++, op: "poke", reason: "focus" });
+  });
+  window.addEventListener("pagehide", () => ep.post({ type: "close" }));
+  window.addEventListener("pageshow", () => ep.post({ type: "visibility", visible: visible() }));
+  setInterval(() => ep.post({ type: "heartbeat" }), HEARTBEAT_MS);
+  ep.post({ type: "visibility", visible: visible() });
+  if (visible()) ep.post({ id: nextId++, op: "poke", reason: "focus" });
 
   return {
     call<R>(req: RequestBody): Promise<R> {
+      if (failure) return Promise.reject(failure);
       const id = nextId++;
       return new Promise<R>((resolve, reject) => {
         pending.set(id, { resolve: resolve as (v: never) => void, reject });
-        send({ ...req, id } as ToWorker);
+        ep.post({ ...req, id } as ToWorker);
       });
     },
     on(cb) {
