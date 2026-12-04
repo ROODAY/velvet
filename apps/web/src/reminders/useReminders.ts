@@ -9,14 +9,12 @@ import { useEngine } from "../state/EngineProvider";
 import { currentPrefs, usePrefs } from "../state/prefs";
 import { useSnack } from "../tasks/Snackbar";
 import { requestOpenTask } from "./openTask";
-import { LATE_WINDOW_MS, planReminders, reminderKey } from "./scheduler";
+import { LATE_WINDOW_MS, isLate, planReminders, reminderKey } from "./scheduler";
 import { loadShown, saveShown } from "./shown";
 
 const LOCK_NAME = "prio-reminders";
 const HORIZON_MS = 24 * 3_600_000;
 const REPLAN_EVERY_MS = 3_600_000;
-/** A reminder this far past its time is announced as late (smaller gaps are just timer delay). */
-const LATE_AFTER_MS = 60_000;
 
 export type Permission = NotificationPermission | "unsupported";
 
@@ -53,7 +51,7 @@ function show(r: Reminder, nowMs: number): void {
   const fireMs = Date.parse(r.fire_at);
   const when: When = r.all_day ? { AllDay: todayYmd(new Date(fireMs), tz) } : { At: r.fire_at };
   const label = whenLabel(when, new Date(nowMs), tz);
-  const body = nowMs - fireMs >= LATE_AFTER_MS ? `Late: ${label}` : label;
+  const body = isLate(fireMs, nowMs) ? `Late: ${label}` : label;
   const n = new Notification(r.title, { tag: reminderKey(r), body });
   n.onclick = () => {
     window.focus();
@@ -132,7 +130,8 @@ export function useReminders(): void {
       }
       saveShown(shown);
       // A timer re-plans rather than showing its own reminder: a task completed or moved meanwhile is not announced.
-      timers = plan.timers.map((t) => setTimeout(() => void replan(), t.inMs));
+      // One timer, for the earliest pending reminder (simultaneous ones are shown together by the re-plan).
+      if (plan.timers.length > 0) timers = [setTimeout(() => void replan(), Math.min(...plan.timers.map((t) => t.inMs)))];
     };
 
     void replan();
@@ -172,7 +171,7 @@ export function useReminders(): void {
       const hidden = currentPrefs().hiddenLists;
       if (hidden.includes(lid)) setPrefs({ hiddenLists: hidden.filter((h) => h !== lid) });
       navigate("/");
-      requestOpenTask(task.id, task.list);
+      requestOpenTask(task.id, task.list, () => snack("Couldn't find that task"));
     },
     [engine, snack, setPrefs],
   );

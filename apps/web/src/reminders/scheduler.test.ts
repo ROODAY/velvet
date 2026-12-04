@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Reminder } from "../core/generated/Reminder";
-import { planReminders, pruneShown, reminderKey } from "./scheduler";
+import { isLate, planReminders, pruneShown, reminderKey } from "./scheduler";
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 const MIN = 60_000;
@@ -44,5 +44,22 @@ describe("pruneShown", () => {
     const h = 3_600_000;
     const shown = { old: NOW - 49 * h, edge: NOW - 48 * h, fresh: NOW - h, future: NOW + h };
     expect(pruneShown(shown, NOW)).toEqual({ edge: NOW - 48 * h, fresh: NOW - h, future: NOW + h });
+  });
+});
+
+describe("isLate", () => {
+  it("is late from 5 minutes on, not before", () => {
+    expect(isLate(NOW - 5 * MIN + 1, NOW)).toBe(false);
+    expect(isLate(NOW - 5 * MIN, NOW)).toBe(true);
+    expect(isLate(NOW, NOW)).toBe(false);
+  });
+});
+
+describe("rescheduled task", () => {
+  it("notifies again at its new time (new key)", () => {
+    const before = at("a", -10 * MIN);
+    const after = at("a", 20 * MIN);
+    const plan = planReminders([after], NOW, new Set([reminderKey(before)]));
+    expect(plan.timers).toEqual([{ reminder: after, inMs: 20 * MIN }]);
   });
 });

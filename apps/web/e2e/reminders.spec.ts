@@ -51,7 +51,7 @@ async function startAt(page: Page, at: Date) {
 const settle = (page: Page) => page.evaluate(() => window.__prio!.call({ op: "reminders", fromMs: 0, toMs: 1, allDayMinutes: null }));
 
 const MIN = 60_000;
-/** Advancing the clock a minute or more past a reminder's time makes it a late one: stop just after it. */
+/** Advancing the clock five minutes or more past a reminder's time makes it a late one: stop just after it. */
 const JUST_AFTER = 5000;
 
 async function addTask(page: Page, title: string, when: { At: string } | { AllDay: string } | null, list: "MyTasks" | { Named: string } = "MyTasks"): Promise<string> {
@@ -164,7 +164,7 @@ test("banner requests permission", async ({ freshPage: page }) => {
   await expect.poll(async () => (await notes(page)).map((n) => n.title)).toEqual(["After grant"]);
 });
 
-test("banner can be dismissed for good, and is absent when denied or off", async ({ freshPage: page }) => {
+test("banner can be dismissed for good, and shows even when reminders are Off", async ({ freshPage: page }) => {
   await stubNotifications(page, { permission: "default" });
   await openApp(page);
   await expect(page.getByRole("button", { name: "Turn on reminders" })).toBeVisible();
@@ -181,7 +181,8 @@ test("banner can be dismissed for good, and is absent when denied or off", async
   await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ reminderMinutes: null })));
   await page.reload();
   await page.getByTestId("list-card").first().waitFor();
-  await expect(page.getByRole("button", { name: "Turn on reminders" })).toHaveCount(0);
+  // Off only disables date-only reminders: timed ones still need the permission, so the banner stays.
+  await expect(page.getByRole("button", { name: "Turn on reminders" })).toBeVisible();
 });
 
 test("no banner when permission is denied", async ({ freshPage: page }) => {
@@ -225,4 +226,19 @@ test("no Notification API: the app still works and nothing throws", async ({ fre
   await expect(page.getByTestId("list-card").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Turn on reminders" })).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("clicking a notification for a task that is no longer open says so", async ({ freshPage: page }) => {
+  await stubNotifications(page, { permission: "granted" });
+  await startAt(page, T0);
+  await openApp(page);
+  const id = await addTask(page, "Gone soon", at(10));
+  await settle(page);
+  await page.clock.runFor(10 * MIN + JUST_AFTER);
+  await expect.poll(async () => (await notes(page)).length).toBe(1);
+  await exec(page, { Complete: { id } });
+  await page.evaluate(() => window.__notes[0].onclick?.());
+  await settle(page); // the click has looked the task up and armed its open request
+  await page.clock.runFor(6000); // the request times out
+  await expect(page.getByTestId("snackbar")).toHaveText("Couldn't find that task");
 });

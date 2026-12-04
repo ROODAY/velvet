@@ -26,6 +26,12 @@ export function planReminders(list: Reminder[], nowMs: number, shown: Set<string
   return plan;
 }
 
+/** A reminder this far past its time is announced as late (smaller gaps are timer delay, e.g. a throttled background tab). */
+export const LATE_AFTER_MS = 5 * 60_000;
+
+/** Whether a reminder due at `fireMs` shown at `nowMs` is announced as late. */
+export const isLate = (fireMs: number, nowMs: number): boolean => nowMs - fireMs >= LATE_AFTER_MS;
+
 /** Shown keys with the fire time (ms) of each. */
 export type ShownMap = Record<string, number>;
 

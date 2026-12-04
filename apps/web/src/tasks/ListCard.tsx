@@ -79,7 +79,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
   }
   useEffect(() => {
     if (!openRequest || openRequest !== handledRequest) return;
-    card.current?.scrollIntoView({ block: "nearest" });
+    card.current?.querySelector("input[placeholder=Title]")?.scrollIntoView({ block: "nearest" });
     clearOpenRequest(openRequest);
   }, [openRequest, handledRequest]);
 

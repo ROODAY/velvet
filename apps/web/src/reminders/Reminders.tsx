@@ -7,7 +7,7 @@ export function Reminders() {
   useReminders();
   const [prefs, setPrefs] = usePrefs();
   const permission = useNotificationPermission();
-  if (permission !== "default" || prefs.reminderMinutes === null || prefs.remindersBannerDismissed) return null;
+  if (permission !== "default" || prefs.remindersBannerDismissed) return null;
   return (
     <Alert
       severity="info"

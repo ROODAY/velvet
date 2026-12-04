@@ -11,12 +11,17 @@ let pending: OpenRequest | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
-export function requestOpenTask(id: string, list: ListKey): void {
+/** `onExpire` runs when no card took the request in time (the task is completed, deleted or not shown). */
+export function requestOpenTask(id: string, list: ListKey, onExpire?: () => void): void {
   const req: OpenRequest = { id, list: listId(list) };
   pending = req;
   emit();
   // A request nobody can take (the task is gone or completed) must not open an editor later.
-  setTimeout(() => clearOpenRequest(req), REQUEST_TTL_MS);
+  setTimeout(() => {
+    if (pending !== req) return;
+    clearOpenRequest(req);
+    onExpire?.();
+  }, REQUEST_TTL_MS);
 }
 
 /** Called by the card that took the request (or found it expired). */
