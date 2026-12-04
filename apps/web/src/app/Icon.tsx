@@ -1,11 +1,12 @@
-/** A Material Symbols glyph (self-hosted variable font, ligature names). Decorative: hidden from assistive tech. */
-export function Icon({ name, size = 24 }: { name: string; size?: number }) {
+/** A Material Symbols glyph (self-hosted variable font with the FILL axis, ligature names). Decorative: hidden from assistive tech. */
+export function Icon({ name, size = 24, fill = false }: { name: string; size?: number; fill?: boolean }) {
   return (
     <span
       aria-hidden="true"
       style={{
         fontFamily: '"Material Symbols Outlined Variable"',
         fontWeight: 400,
+        fontVariationSettings: fill ? '"FILL" 1' : '"FILL" 0',
         fontSize: size,
         lineHeight: 1,
         fontFeatureSettings: '"liga"',

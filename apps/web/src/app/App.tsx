@@ -4,6 +4,7 @@ import type { ListSummary } from "../core/generated/ListSummary";
 import { useEngineError, useView } from "../state/EngineProvider";
 import { usePrefs } from "../state/prefs";
 import { makeTheme } from "../theme";
+import { SnackProvider } from "../tasks/Snackbar";
 import { Board } from "./Board";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
@@ -20,7 +21,9 @@ export function App() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <Shell sidebarOpen={prefs.sidebarOpen} onMenu={() => setPrefs({ sidebarOpen: !prefs.sidebarOpen })} />
+      <SnackProvider>
+        <Shell sidebarOpen={prefs.sidebarOpen} onMenu={() => setPrefs({ sidebarOpen: !prefs.sidebarOpen })} />
+      </SnackProvider>
     </ThemeProvider>
   );
 }

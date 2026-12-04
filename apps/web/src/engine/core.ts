@@ -22,6 +22,11 @@ const SWEEP_INTERVAL_MS = 30_000;
 
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+// Playwright's page.clock does not reach workers, so tests shift the worker's clock through
+// the `testNow` request. Always 0 in normal use.
+let nowOffset = 0;
+const now = () => Date.now() + nowOffset;
+
 // ---- settings (the sync key), owned by this worker only ----
 
 function openSettings(): Promise<IDBDatabase> {
@@ -143,10 +148,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   // ---- day rollover ----
 
-  let lastToday = todayIn(tz);
+  let lastToday = todayIn(tz, now());
 
   function checkDay() {
-    const t = todayIn(tz);
+    const t = todayIn(tz, now());
     if (t !== lastToday) {
       lastToday = t;
       broadcast({ type: "change", revision: prio.revision() });
@@ -157,13 +162,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     setTimeout(() => {
       checkDay();
       armMidnight();
-    }, msUntilMidnight(tz) + 250);
+    }, msUntilMidnight(tz, now()) + 250);
   }
 
   // ---- requests ----
 
   async function handle(req: Request): Promise<unknown> {
-    const today = () => todayIn(tz);
+    const today = () => todayIn(tz, now());
     switch (req.op) {
       case "exec": {
         const before = prio.revision();
@@ -204,6 +209,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       }
       case "generateKey":
         return PrioWasm.generateKey(`${self.location.origin}/sync`);
+      case "testNow":
+        nowOffset = req.ms === null ? 0 : req.ms - Date.now();
+        checkDay();
+        return null;
       case "poke":
         if (req.reason === "focus") backgroundSync();
         else scheduleEditSync();

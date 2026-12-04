@@ -11,7 +11,7 @@ async function addTask(page: Page, title: string) {
   await page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
 }
 
-// The board does not render tasks yet (Task 7), so read them through the engine.
+// Read tasks through the engine, independent of what the board renders.
 const titles = (page: Page) =>
   page.evaluate(async () => {
     const v = await window.__prio!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" });
@@ -35,6 +35,8 @@ test("two tabs share one engine", async ({ freshPage: a }) => {
   await openApp(b);
   await addTask(a, "From A");
   await expectTitles(b, ["From A"], 2000);
+  // The change broadcast also reaches the open view in tab B: no reload.
+  await expect(b.getByTestId("task-title").filter({ hasText: "From A" })).toBeVisible({ timeout: 2000 });
   await addTask(b, "From B");
   await expectTitles(a, ["From B", "From A"], 2000);
 });

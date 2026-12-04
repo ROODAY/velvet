@@ -65,6 +65,7 @@ export async function connectEngine(): Promise<EngineClient> {
         ep.onmessage = (msg) => {
           if ("type" in msg && msg.type === "ready") resolve();
           else if ("type" in msg && msg.type === "locked") reject(new EngineBusyError());
+          else if ("type" in msg && msg.type === "error") reject(new Error(`engine worker failed: ${msg.message}`));
           else if ("type" in msg && msg.type === "sync") syncState = msg.state;
         };
       })
@@ -80,7 +81,7 @@ export async function connectEngine(): Promise<EngineClient> {
       else p.reject(new EngineError(msg.error));
       return;
     }
-    if (msg.type === "ready" || msg.type === "locked") return;
+    if (msg.type === "ready" || msg.type === "locked" || msg.type === "error") return;
     if (msg.type === "sync") syncState = msg.state;
     for (const cb of [...listeners]) cb(msg);
   };

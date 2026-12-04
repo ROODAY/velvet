@@ -21,6 +21,8 @@ export type Request = { id: number } & (
   | { op: "keyInfo" }
   | { op: "generateKey" }
   | { op: "poke"; reason: "focus" | "edit" }
+  /** Test-only (reached through the `?test=1` hook): shifts the worker's notion of now; null restores the real clock. */
+  | { op: "testNow"; ms: number | null }
 );
 
 /** A request as the caller writes it: the client assigns the id. */
@@ -37,7 +39,7 @@ export type PageMessage = { type: "visibility"; visible: boolean } | { type: "he
 export type ToWorker = Request | PageMessage;
 
 /** Dedicated-worker fallback handshake: the first message the page gets. */
-export type Handshake = { type: "ready" } | { type: "locked" };
+export type Handshake = { type: "ready" } | { type: "locked" } | { type: "error"; message: string };
 
 export type Response = { id: number } & ({ ok: true; result: unknown } | { ok: false; error: ErrorBody });
 

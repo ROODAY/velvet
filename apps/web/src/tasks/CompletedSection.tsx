@@ -1,0 +1,32 @@
+import { useState } from "react";
+import { Box, ButtonBase } from "@mui/material";
+import type { TaskItem } from "../core/generated/TaskItem";
+import { Icon } from "../app/Icon";
+import { TaskRow } from "./TaskRow";
+
+const noop = () => {};
+
+/** "Completed (n)", collapsed by default; completed subtasks show flat. */
+export function CompletedSection({ items }: { items: TaskItem[] }) {
+  const [open, setOpen] = useState(false);
+  if (items.length === 0) return null;
+  return (
+    <Box>
+      <ButtonBase
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        sx={{ width: "100%", justifyContent: "flex-start", gap: 1.5, pl: 2, pr: 1, height: 40, fontSize: 14, "&:hover": { bgcolor: "action.hover" } }}
+      >
+        <Icon name={open ? "arrow_drop_down" : "arrow_right"} size={20} />
+        Completed ({items.length})
+      </ButtonBase>
+      {open && (
+        <Box role="list" aria-label="Completed tasks">
+          {items.map((t) => (
+            <TaskRow key={t.id} item={t} depth={0} onEdit={noop} />
+          ))}
+        </Box>
+      )}
+    </Box>
+  );
+}

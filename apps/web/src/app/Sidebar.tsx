@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Box, ButtonBase, Checkbox, IconButton, Snackbar, Typography } from "@mui/material";
+import { Box, ButtonBase, Checkbox, IconButton, Typography } from "@mui/material";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { useEngine } from "../state/EngineProvider";
 import { usePrefs } from "../state/prefs";
+import { useSnack } from "../tasks/Snackbar";
 import { Icon } from "./Icon";
 import { RouteLink, useRoute, type Route } from "./routes";
 
@@ -50,7 +51,7 @@ export function Sidebar({ lists }: { lists: ListSummary[] | undefined }) {
   const route = useRoute();
   const [prefs, setPrefs] = usePrefs();
   const [creating, setCreating] = useState(false);
-  const [toast, setToast] = useState(false);
+  const snack = useSnack();
 
   const toggle = (key: ListKey) => {
     const id = listId(key);
@@ -62,7 +63,7 @@ export function Sidebar({ lists }: { lists: ListSummary[] | undefined }) {
     if (!engine) throw new Error("Engine not ready");
     await engine.call({ op: "exec", command: { CreateList: { name } } });
     setCreating(false);
-    setToast(true);
+    snack("List created");
   };
 
   return (
@@ -139,7 +140,6 @@ export function Sidebar({ lists }: { lists: ListSummary[] | undefined }) {
       </ButtonBase>
 
       <ListNameDialog open={creating} title="Create new list" onSubmit={create} onClose={() => setCreating(false)} />
-      <Snackbar open={toast} autoHideDuration={4000} onClose={() => setToast(false)} message="List created" anchorOrigin={{ vertical: "bottom", horizontal: "left" }} />
     </Box>
   );
 }

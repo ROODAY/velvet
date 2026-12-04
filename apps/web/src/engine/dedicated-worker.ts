@@ -19,16 +19,29 @@ function run(): Promise<never> {
   return new Promise<never>(() => {}); // hold the lock until the worker is terminated
 }
 
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+
+function startupFailed(e: unknown) {
+  console.error("prio worker: failed to start", e);
+  say({ type: "error", message: e instanceof Error ? e.message : String(e) });
+}
+
 // After a reload the previous page's worker may still hold the lock for a moment, so when it is
 // not free right away, keep waiting for it (up to RETRY_MS) before reporting `locked`.
-void navigator.locks.request("prio-engine", { ifAvailable: true }, (lock) => {
-  if (lock) return run();
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), RETRY_MS);
-  navigator.locks
-    .request("prio-engine", { signal: abort.signal }, () => {
-      clearTimeout(timer);
-      return run();
-    })
-    .catch(() => say({ type: "locked" }));
-});
+void navigator.locks
+  .request("prio-engine", { ifAvailable: true }, (lock) => {
+    if (lock) return run();
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), RETRY_MS);
+    navigator.locks
+      .request("prio-engine", { signal: abort.signal }, () => {
+        clearTimeout(timer);
+        return run();
+      })
+      .catch((e: unknown) => {
+        // Only the timeout's abort means another tab still holds the lock.
+        if (isAbort(e)) say({ type: "locked" });
+        else startupFailed(e);
+      });
+  })
+  .catch(startupFailed);

@@ -1,0 +1,65 @@
+import { Box, IconButton } from "@mui/material";
+import type { When } from "../core/generated/When";
+import { Icon } from "../app/Icon";
+import { deadlineLabel, nextLabel, todayYmd, whenLabel } from "../lib/dateLabels";
+
+const chipSx = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 0.5,
+  height: 24,
+  px: 1,
+  maxWidth: "100%",
+  borderRadius: 3,
+  border: "1px solid",
+  fontSize: 12,
+  fontWeight: 500,
+  lineHeight: 1,
+  whiteSpace: "nowrap",
+} as const;
+
+type Common = { now: Date; tz: string; onClear?: () => void };
+
+function Clear({ onClear, label }: { onClear: () => void; label: string }) {
+  return (
+    <IconButton size="small" aria-label={label} onClick={onClear} sx={{ p: 0, ml: 0.25, color: "inherit" }}>
+      <Icon name="close" size={14} />
+    </IconButton>
+  );
+}
+
+/** The date (and time) chip; today's is accent-coloured, others neutral. */
+export function DateChip({ when, repeating, now, tz, onClear }: Common & { when: When; repeating?: boolean }) {
+  const today = "AllDay" in when ? when.AllDay === todayYmd(now, tz) : todayYmd(new Date(Date.parse(when.At)), tz) === todayYmd(now, tz);
+  return (
+    <Box
+      data-testid="date-chip"
+      sx={{ ...chipSx, color: today ? "primary.main" : "text.secondary", borderColor: today ? "primary.main" : "divider" }}
+    >
+      <Icon name="schedule" size={14} />
+      <span data-testid="chip-label">{whenLabel(when, now, tz)}</span>
+      {repeating && <Icon name="repeat" size={14} />}
+      {onClear && <Clear onClear={onClear} label="Clear date" />}
+    </Box>
+  );
+}
+
+export function DeadlineChip({ deadline, now, tz, onClear }: Common & { deadline: string }) {
+  return (
+    <Box data-testid="deadline-chip" sx={{ ...chipSx, color: "text.secondary", borderColor: "divider" }}>
+      <Icon name="target" size={14} />
+      <span data-testid="chip-label">{deadlineLabel(deadline, now, tz)}</span>
+      {onClear && <Clear onClear={onClear} label="Clear deadline" />}
+    </Box>
+  );
+}
+
+/** On a completed repeating task: when its successor is due. */
+export function NextChip({ next, now, tz }: Common & { next: When }) {
+  return (
+    <Box data-testid="next-chip" sx={{ ...chipSx, color: "text.secondary", borderColor: "divider" }}>
+      <Icon name="repeat" size={14} />
+      <span data-testid="chip-label">{nextLabel(next, now, tz)}</span>
+    </Box>
+  );
+}

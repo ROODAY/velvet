@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import type { When } from "../core/generated/When";
+import { completedLabel, deadlineLabel, nextLabel, whenLabel } from "./dateLabels";
+
+const LA = "America/Los_Angeles";
+const at = (iso: string) => new Date(iso);
+const day = (d: string): When => ({ AllDay: d });
+const time = (iso: string): When => ({ At: iso });
+
+// 2026-12-03 is a Thursday. 20:00Z is noon in Los Angeles (PST).
+const NOON = at("2026-12-03T20:00:00Z");
+
+describe("whenLabel", () => {
+  const cases: [string, When, Date, string, string][] = [
+    ["today", day("2026-12-03"), NOON, LA, "Today"],
+    ["tomorrow", day("2026-12-04"), NOON, LA, "Tomorrow"],
+    ["yesterday", day("2026-12-02"), NOON, LA, "Yesterday"],
+    ["weekday within 6 days", day("2026-12-05"), NOON, LA, "Saturday"],
+    ["6 days ahead is still a weekday", day("2026-12-09"), NOON, LA, "Wednesday"],
+    ["7 days ahead uses the date", day("2026-12-10"), NOON, LA, "Thu, Dec 10"],
+    ["older than yesterday uses the date", day("2026-11-30"), NOON, LA, "Mon, Nov 30"],
+    ["other year", day("2027-12-07"), NOON, LA, "Dec 7, 2027"],
+    ["earlier year", day("2025-12-07"), NOON, LA, "Dec 7, 2025"],
+    ["timed today", time("2026-12-04T02:00:00Z"), NOON, LA, "Today, 6:00 PM"],
+    ["timed far away", time("2026-12-23T17:00:00Z"), NOON, LA, "Wed, Dec 23, 9:00 AM"],
+    ["noon and midnight", time("2026-12-04T08:00:00Z"), NOON, LA, "Tomorrow, 12:00 AM"],
+    ["12 pm", time("2026-12-03T20:00:00Z"), NOON, LA, "Today, 12:00 PM"],
+    // The same instant is a different local day in another zone.
+    ["tz decides the day", day("2026-12-04"), at("2026-12-04T03:00:00Z"), "Asia/Tokyo", "Today"],
+    ["tz decides the day (LA)", day("2026-12-04"), at("2026-12-04T03:00:00Z"), LA, "Tomorrow"],
+    // Year boundary.
+    ["new year is tomorrow", day("2027-01-01"), at("2026-12-31T20:00:00Z"), LA, "Tomorrow"],
+    ["weekday across the year", day("2027-01-05"), at("2026-12-31T20:00:00Z"), LA, "Tuesday"],
+    ["date across the year", day("2027-01-09"), at("2026-12-31T20:00:00Z"), LA, "Jan 9, 2027"],
+    ["yesterday across the year", day("2026-12-31"), at("2027-01-01T20:00:00Z"), LA, "Yesterday"],
+    // DST starts 2026-03-08 at 02:00 local (10:00Z).
+    ["day before DST is tomorrow", day("2026-03-08"), at("2026-03-07T20:00:00Z"), LA, "Tomorrow"],
+    ["before the jump", time("2026-03-08T09:30:00Z"), at("2026-03-08T09:00:00Z"), LA, "Today, 1:30 AM"],
+    ["after the jump", time("2026-03-08T10:30:00Z"), at("2026-03-08T09:00:00Z"), LA, "Today, 3:30 AM"],
+    ["evening of the DST day", time("2026-03-09T02:00:00Z"), at("2026-03-07T20:00:00Z"), LA, "Tomorrow, 7:00 PM"],
+    ["day after DST is two days on", day("2026-03-09"), at("2026-03-07T20:00:00Z"), LA, "Monday"],
+    // DST ends 2026-11-01 at 02:00 local.
+    ["after fall back", time("2026-11-01T10:30:00Z"), at("2026-10-31T20:00:00Z"), LA, "Tomorrow, 2:30 AM"],
+  ];
+  it.each(cases)("%s", (_n, w, now, tz, want) => {
+    expect(whenLabel(w, now, tz)).toBe(want);
+  });
+});
+
+describe("deadlineLabel", () => {
+  const cases: [string, string][] = [
+    ["2026-12-03", "Due today"],
+    ["2026-12-04", "Due tomorrow"],
+    ["2026-12-02", "Due yesterday"],
+    ["2026-12-07", "Due Monday"],
+    ["2026-12-20", "Due Sun, Dec 20"],
+    ["2027-02-01", "Due Feb 1, 2027"],
+  ];
+  it.each(cases)("%s", (d, want) => {
+    expect(deadlineLabel(d, NOON, LA)).toBe(want);
+  });
+});
+
+describe("completedLabel", () => {
+  it("formats the completion day in the zone", () => {
+    expect(completedLabel(Date.parse("2026-12-03T20:00:00Z"), LA)).toBe("Completed: Thu, Dec 3");
+    // 02:00Z on Dec 4 is still Dec 3 in Los Angeles.
+    expect(completedLabel(Date.parse("2026-12-04T02:00:00Z"), LA)).toBe("Completed: Thu, Dec 3");
+    expect(completedLabel(Date.parse("2026-12-04T02:00:00Z"), "UTC")).toBe("Completed: Fri, Dec 4");
+  });
+});
+
+describe("nextLabel", () => {
+  it("prefixes the when label", () => {
+    expect(nextLabel(day("2026-12-04"), NOON, LA)).toBe("Next: Tomorrow");
+    expect(nextLabel(time("2026-12-04T17:00:00Z"), NOON, LA)).toBe("Next: Tomorrow, 9:00 AM");
+  });
+});
