@@ -12,7 +12,7 @@ export function keyServerUrl(key: string): string | null {
 }
 
 /** This site's own sync endpoint: the only server the CSP (`connect-src 'self'`) lets the app reach. */
-export const ownSyncUrl = (origin: string): string => `${origin}/sync`;
+const ownSyncUrl = (origin: string): string => `${origin}/sync`;
 
 /** The warning for a key whose server this site can't reach; null when the key uses this site's endpoint or the URL is unknown. */
 export function foreignKeyWarning(url: string | null, origin: string): string | null {

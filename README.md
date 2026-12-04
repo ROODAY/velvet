@@ -18,6 +18,8 @@ docs/                Design and plans.
 
 `crates/prio-core`, `crates/prio-cli` (phase 1), `crates/prio-wasm` and `apps/web` (phase 2) exist. The rest arrive in later phases; see `docs/superpowers/handoff-phase3.md`.
 
+A phase-1 CLI data dir (schema 1) is rejected with "schema 1 data: re-import" and must be re-imported.
+
 ## Development
 
 ```sh

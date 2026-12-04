@@ -42,7 +42,7 @@ function dedicatedEndpoint(): Endpoint {
   return ep;
 }
 
-export async function connectEngine(): Promise<EngineClient> {
+async function connectEngine(): Promise<EngineClient> {
   const fallback = typeof SharedWorker === "undefined";
   const ep = fallback ? dedicatedEndpoint() : sharedEndpoint();
 

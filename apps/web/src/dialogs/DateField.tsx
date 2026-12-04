@@ -4,7 +4,7 @@ import { Calendar } from "./calendar";
 import { MONTH_NAMES } from "../lib/repeat";
 
 /** "December 3", with the year when it is not `thisYear`. */
-export function dateText(ymd: string, thisYear: number): string {
+function dateText(ymd: string, thisYear: number): string {
   const [y, m, d] = ymd.split("-").map(Number);
   return `${MONTH_NAMES[m - 1]} ${d}${y === thisYear ? "" : `, ${y}`}`;
 }

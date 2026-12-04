@@ -10,8 +10,7 @@ import { useSnack } from "../tasks/Snackbar";
 import { DragStateContext, IDLE, type DragState } from "./DragState";
 import { computeDrop, flatRows } from "./drop";
 
-export const cardSortId = (list: ListKey) => `card:${listId(list)}`;
-export const cardDropId = (list: ListKey) => `drop:${listId(list)}`;
+const cardSortId = (list: ListKey) => `card:${listId(list)}`;
 
 /** Tasks are dropped on rows (or on the card, below its rows); cards only on cards. */
 const collision: CollisionDetection = (args) => {

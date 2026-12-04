@@ -117,3 +117,30 @@ test("reminder time and theme are saved per device", async ({ freshPage: page })
   const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem("prio.prefs")!) as { reminderMinutes: number | null; theme: string });
   expect(prefs).toMatchObject({ reminderMinutes: null, theme: "dark" });
 });
+
+test("forget key returns to welcome and the same key brings the tasks back", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Keepers" } });
+  const sidebar = page.getByRole("navigation", { name: "Sidebar" });
+  await expect(sidebar.getByText("Keepers")).toBeVisible();
+  const dialog = await openSettings(page);
+  await dialog.getByRole("button", { name: "Show key" }).click();
+  const key = await dialog.getByRole("textbox", { name: "Sync key" }).inputValue();
+
+  await dialog.getByRole("button", { name: "Forget key on this device" }).click();
+  const confirm = page.getByRole("dialog", { name: "Forget the sync key on this device?" });
+  await expect(confirm.getByText("Tasks stay on this device and on the server. You'll need your key to sync again.")).toBeVisible();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toBeHidden();
+  expect(await page.evaluate(() => window.__prio!.call({ op: "keyInfo" }))).not.toBeNull();
+
+  await dialog.getByRole("button", { name: "Forget key on this device" }).click();
+  await confirm.getByRole("button", { name: "Forget" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+  expect(await page.evaluate(() => window.__prio!.call({ op: "keyInfo" }))).toBeNull();
+
+  await page.getByRole("button", { name: "Join with existing key" }).click();
+  await page.getByRole("textbox", { name: "Sync key" }).fill(key);
+  await page.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(sidebar.getByText("Keepers")).toBeVisible();
+});

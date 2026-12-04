@@ -2,8 +2,8 @@ import dayjs, { type Dayjs } from "dayjs";
 import { DateCalendar } from "@mui/x-date-pickers/DateCalendar";
 
 /** YYYY-MM-DD to the calendar's value (a local civil date; the app's tz only matters when a time is attached). */
-export const toDayjs = (ymd: string | null): Dayjs | null => (ymd ? dayjs(ymd) : null);
-export const fromDayjs = (d: Dayjs): string => d.format("YYYY-MM-DD");
+const toDayjs = (ymd: string | null): Dayjs | null => (ymd ? dayjs(ymd) : null);
+const fromDayjs = (d: Dayjs): string => d.format("YYYY-MM-DD");
 
 /** A stable slot component (an inline arrow would remount the slot on every render). */
 const NoSwitchViewButton = () => null;

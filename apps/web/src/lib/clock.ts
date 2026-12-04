@@ -5,7 +5,7 @@ export type Clock = { h: number; min: number };
 export const formatClock = ({ h, min }: Clock): string => `${h % 12 || 12}:${String(min).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 
 /** "12:00 AM", "12:30 AM", ... "11:30 PM". */
-export const HALF_HOURS: Clock[] = Array.from({ length: 48 }, (_, i) => ({ h: Math.floor(i / 2), min: (i % 2) * 30 }));
+const HALF_HOURS: Clock[] = Array.from({ length: 48 }, (_, i) => ({ h: Math.floor(i / 2), min: (i % 2) * 30 }));
 export const HALF_HOUR_LABELS = HALF_HOURS.map(formatClock);
 
 /**

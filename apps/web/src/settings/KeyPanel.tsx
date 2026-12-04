@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, TextField } from "@mui/material";
 import QRCode from "qrcode";
+import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { useEngine } from "../state/EngineProvider";
 
 export const KEY_WARNING = "Save this key in your password manager. If you lose it and every device, your tasks can't be recovered.";
@@ -56,11 +57,12 @@ export function KeyDisplay({ value, qr = false }: { value: string; qr?: boolean 
   );
 }
 
-/** Settings: a button that reveals the stored key, its Copy button and its QR code. */
+/** Settings: a button that reveals the stored key, its Copy button and its QR code, and one that forgets the key on this device. */
 export function KeyPanel() {
   const engine = useEngine();
   const [key, setKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const reveal = async () => {
     try {
@@ -70,25 +72,46 @@ export function KeyPanel() {
     }
   };
 
-  if (key === null)
-    return (
-      <Box>
-        <Button variant="outlined" onClick={() => void reveal()} disabled={!engine}>
-          Show key
-        </Button>
-        {error && (
-          <Alert severity="error" sx={{ mt: 1 }}>
-            {error}
-          </Alert>
-        )}
-      </Box>
-    );
+  // Only the key is forgotten; the tasks stay. With no key the app shows Welcome again (useKeyInfo re-reads on the status change).
+  const forget = async () => {
+    setConfirming(false);
+    try {
+      await engine!.call({ op: "clearKey" });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   return (
-    <Box>
-      <KeyDisplay value={key} qr />
-      <Button onClick={() => setKey(null)} sx={{ mt: 1 }}>
-        Hide key
-      </Button>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+      {key === null ? (
+        <Box>
+          <Button variant="outlined" onClick={() => void reveal()} disabled={!engine}>
+            Show key
+          </Button>
+        </Box>
+      ) : (
+        <Box>
+          <KeyDisplay value={key} qr />
+          <Button onClick={() => setKey(null)} sx={{ mt: 1 }}>
+            Hide key
+          </Button>
+        </Box>
+      )}
+      <Box>
+        <Button color="error" onClick={() => setConfirming(true)} disabled={!engine}>
+          Forget key on this device
+        </Button>
+      </Box>
+      {error && <Alert severity="error">{error}</Alert>}
+      <ConfirmDialog
+        open={confirming}
+        title="Forget the sync key on this device?"
+        message="Tasks stay on this device and on the server. You'll need your key to sync again."
+        confirmLabel="Forget"
+        onConfirm={() => void forget()}
+        onClose={() => setConfirming(false)}
+      />
     </Box>
   );
 }

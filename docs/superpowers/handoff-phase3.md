@@ -7,7 +7,7 @@ Unchanged from `handoff-phase2.md`: Prio replaces Google Tasks as the owner's da
 
 ## Where the work stands
 - Phase 2 (the web app) is **complete, pending merge**. It lives on branch `phase2-web` in the worktree `C:\Users\<you>\Code\worktrees\prio-main`. Branch phase 3 from there (or from `main` once the owner has merged phase 2); don't work on `main` directly.
-- **Some commits on `phase2-web` are unsigned** (from `d246b7c` onward; 1Password was locked). The owner will re-sign them before anything is pushed. Don't push `phase2-web`, and don't rebase or amend those commits.
+- **Some commits on `phase2-web` are unsigned** (a range starting at `d246b7c`; the last two wrap-up commits are signed; 1Password was locked). The owner will re-sign them before anything is pushed. Don't push `phase2-web`, and don't rebase or amend those commits.
 - The old Kotlin/Automerge app is archived at tag `legacy-kotlin-automerge`. The primary checkout `C:\Users\<you>\Code\Prio-Client` still sits on an old Kotlin branch (`rooday/phase-1`) with local changes. Leave it alone.
 
 ## Authority documents (read in this order)
@@ -23,7 +23,8 @@ Unchanged from `handoff-phase2.md`: Prio replaces Google Tasks as the owner's da
   - deadlines, and the `Deadline` and `Title` sorts;
   - view functions that take `today` (hidden successors, the "Next" date);
   - subtask promotion, no repeating subtasks, uncheck-deletes-successor;
-  - tri-state `TaskPatch` over JSON (absent = unchanged, `null` = clear, value = set).
+  - tri-state `TaskPatch` over JSON (absent = unchanged, `null` = clear, value = set);
+  - a phase-1 CLI data dir (schema 1) is rejected with "schema 1 data: re-import" and must be re-imported.
 - **`crates/prio-wasm`**: the wasm-bindgen wrapper over the engine (IndexedDB). TypeScript types are generated with ts-rs into `apps/web/src/core/generated` (CI checks they are fresh). Phase 3's Dart bridge should wrap the same `Engine` API in the same JSON-command style where that fits.
 - **`crates/prio-cli`**: the dev CLI `prio` (also the second device in sync tests). It now has `--deadline`.
 - **`apps/web`**: React 19, Vite, MUI, dnd-kit. The engine runs in a SharedWorker (with a dedicated-worker plus Web Locks fallback for browsers without SharedWorker). The app has the Google-style board, cards, inline editing, Create dialog, menus, pickers, drag and keyboard, welcome and pairing, settings (key with QR, import, export, reminders, theme), sync status and tab-open reminders. It was compared with Google Tasks in two rounds.
