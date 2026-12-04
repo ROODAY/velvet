@@ -212,7 +212,7 @@ fn when_instant(d: &When, tz: Tz) -> DateTime<Utc> {
     }
 }
 
-fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<DateTime<Utc>> {
+pub(crate) fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<DateTime<Utc>> {
     let naive = date.and_time(time);
     tz.from_local_datetime(&naive)
         .earliest()

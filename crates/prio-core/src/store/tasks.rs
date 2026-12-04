@@ -3,7 +3,7 @@
 use super::Store;
 use super::lists::assign_orders;
 use crate::error::{PrioError, Result};
-use crate::keys::successor_id;
+use crate::keys::{AUTO_DELETED, successor_id};
 use crate::model::*;
 use crate::order::key_between;
 use crate::record::write_task_fields;
@@ -252,9 +252,24 @@ impl<S: Storage> Store<S> {
         self.commit(ops).await
     }
 
+    /// The live (not deleted) next instance of repeating task `id`. The first
+    /// successor id is deterministic; when the user deleted that one, the
+    /// replacement's id derives from it in turn.
+    fn live_successor(&self, id: TaskId) -> Option<TaskRecord> {
+        let mut sid = successor_id(id);
+        while let Some(t) = self.index.task(sid) {
+            if t.status != TaskStatus::Deleted {
+                return Some(t.clone());
+            }
+            sid = successor_id(sid);
+        }
+        None
+    }
+
     /// Adds the next instance of repeating task `prev` to `ops`, unless one
-    /// exists already or the series has ended. A deleted one (left by an
-    /// uncomplete) is reopened.
+    /// exists already or the series has ended. A successor that `uncomplete`
+    /// deleted is reopened (keeping the user's edits to it); one the user
+    /// deleted stays deleted and a new successor is created instead.
     async fn push_successor(
         &mut self,
         ops: &mut Operations,
@@ -267,35 +282,52 @@ impl<S: Storage> Store<S> {
         let Some(next) = next_when(rule, when, prev.repeat_count, self.tz) else {
             return Ok(None);
         };
-        let sid = successor_id(prev.id);
-        let existing = self.index.task(sid).cloned();
-        let deleted = existing
-            .as_ref()
-            .is_some_and(|t| t.status == TaskStatus::Deleted);
-        if deleted || (existing.is_none() && self.load_data(sid.0).await?.is_none()) {
-            let s = TaskRecord {
-                id: sid,
-                when: Some(next),
-                deadline: None,
-                repeat_count: prev.repeat_count + 1,
-                prev: Some(prev.id),
-                entry: Some(now),
-                status: TaskStatus::Open,
-                completed_at: None,
-                completed_with: None,
-                google_id: None,
-                ..prev.clone()
-            };
-            match existing {
-                // Its predecessor was uncompleted earlier: bring it back.
-                Some(old) => self.put(ops, &old, &s).await?,
-                None => {
+        let mut sid = successor_id(prev.id);
+        loop {
+            let Some(old) = self.index.task(sid).cloned() else {
+                if self.load_data(sid.0).await?.is_none() {
+                    let s = TaskRecord {
+                        id: sid,
+                        when: Some(next),
+                        deadline: None,
+                        repeat_count: prev.repeat_count + 1,
+                        prev: Some(prev.id),
+                        entry: Some(now),
+                        status: TaskStatus::Open,
+                        completed_at: None,
+                        completed_with: None,
+                        google_id: None,
+                        ..prev.clone()
+                    };
                     let mut data = TaskData::create(sid.0, ops);
                     write_task_fields(&mut data, &s, None, self.tz, ops);
                 }
+                return Ok(Some(sid));
+            };
+            if old.status != TaskStatus::Deleted {
+                return Ok(Some(sid));
             }
+            let flagged = self
+                .load_data(sid.0)
+                .await?
+                .is_some_and(|d| d.has(AUTO_DELETED));
+            if !flagged {
+                // The user deleted it: leave it, and look at the next id.
+                sid = successor_id(sid);
+                continue;
+            }
+            // Only status, date and `prev` are restored; the rest is the
+            // successor's own (it may have been edited).
+            let mut rec = old.clone();
+            rec.status = TaskStatus::Open;
+            rec.when = Some(next);
+            rec.prev = Some(prev.id);
+            self.put(ops, &old, &rec).await?;
+            if let Some(mut data) = self.load_data(sid.0).await? {
+                data.update(AUTO_DELETED, None, ops);
+            }
+            return Ok(Some(sid));
         }
-        Ok(Some(sid))
     }
 
     /// Completes a task (and its open subtasks). Returns the id of the next
@@ -303,13 +335,10 @@ impl<S: Storage> Store<S> {
     pub async fn complete(&mut self, id: TaskId) -> Result<Option<TaskId>> {
         let prev = self.live_task(id)?;
         if prev.status == TaskStatus::Completed {
-            return Ok(prev.repeat.as_ref().and_then(|_| {
-                let sid = successor_id(id);
-                self.index
-                    .task(sid)
-                    .filter(|t| t.status != TaskStatus::Deleted)
-                    .map(|t| t.id)
-            }));
+            return Ok(prev
+                .repeat
+                .as_ref()
+                .and_then(|_| self.live_successor(id).map(|t| t.id)));
         }
         let now = Utc::now();
         let mut ops = self.begin();
@@ -361,14 +390,16 @@ impl<S: Storage> Store<S> {
         // The next instance of a repeating task goes away if nobody touched it.
         if prev.repeat.is_some()
             && let Some(succ) = self
-                .index
-                .task(successor_id(id))
+                .live_successor(id)
                 .filter(|t| t.status == TaskStatus::Open)
-                .cloned()
         {
             let mut gone = succ.clone();
             gone.status = TaskStatus::Deleted;
             self.put(&mut ops, &succ, &gone).await?;
+            // Mark it as deleted by us, so completing again reopens it.
+            if let Some(mut data) = self.load_data(succ.id.0).await? {
+                data.update(AUTO_DELETED, Some("1".to_string()), &mut ops);
+            }
         }
         for child in self.subtasks_of(id) {
             if child.status == TaskStatus::Completed && child.completed_with == Some(id) {
@@ -1083,6 +1114,52 @@ mod tests {
         s.uncomplete(id).await.unwrap();
         assert_eq!(status(&s, succ), TaskStatus::Completed);
         assert_eq!(status(&s, third), TaskStatus::Open);
+    }
+
+    #[tokio::test]
+    async fn reopen_successor_keeps_its_edits() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        s.update_task(
+            succ,
+            TaskPatch {
+                title: Some("edited".into()),
+                details: Some("notes".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        assert_eq!(s.complete(id).await.unwrap(), Some(succ));
+        let t = s.index().task(succ).unwrap();
+        assert_eq!(t.status, TaskStatus::Open);
+        assert_eq!(t.title, "edited");
+        assert_eq!(t.details, "notes");
+        assert_eq!(t.prev, Some(id));
+        assert_eq!(t.when, Some(day(6)));
+    }
+
+    #[tokio::test]
+    async fn user_deleted_successor_not_reopened() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        s.delete_task(succ).await.unwrap();
+        s.uncomplete(id).await.unwrap();
+        let again = s.complete(id).await.unwrap().unwrap();
+        assert_ne!(again, succ);
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        assert_eq!(status(&s, again), TaskStatus::Open);
+        assert_eq!(s.index().task(again).unwrap().prev, Some(id));
+        // The replacement is the live successor: uncomplete removes it and
+        // completing again brings it back.
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(status(&s, again), TaskStatus::Deleted);
+        assert_eq!(s.complete(id).await.unwrap(), Some(again));
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
     }
 
     #[tokio::test]

@@ -23,6 +23,10 @@ pub const ALLDAY: &str = "prio.allday";
 pub const STARRED_AT: &str = "prio.starred_at";
 /// The completed repeating task this one succeeds.
 pub const PREV: &str = "prio.prev";
+/// `"1"` on a repeating task's successor that `uncomplete` deleted (as opposed
+/// to one the user deleted). Only such successors are reopened by `complete`.
+/// Written alongside the status change; cleared on reopen.
+pub const AUTO_DELETED: &str = "prio.auto_deleted";
 pub const COMPLETED_WITH: &str = "prio.completed_with";
 pub const REPEAT: &str = "prio.repeat";
 pub const REPEAT_COUNT: &str = "prio.repeat_count";

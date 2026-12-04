@@ -308,7 +308,9 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 when: date.map(|d| parse_when(&d, tz)).transpose()?,
                 deadline: deadline.map(|d| parse_deadline(&d)).transpose()?,
                 starred: star,
-                repeat: repeat.map(|r| RepeatRule::from_rrule(&r)).transpose()?,
+                repeat: repeat
+                    .map(|r| RepeatRule::from_rrule_in(&r, tz))
+                    .transpose()?,
             }))
             .await?;
             report(out, "added")?;
@@ -351,7 +353,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     Some(None)
                 } else {
                     repeat
-                        .map(|r| RepeatRule::from_rrule(&r).map(Some))
+                        .map(|r| RepeatRule::from_rrule_in(&r, tz).map(Some))
                         .transpose()?
                 },
             };
