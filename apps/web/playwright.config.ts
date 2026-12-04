@@ -1,8 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Screenshot baselines are generated on Windows; CI runs Linux, where fonts render differently, so the visual
-// project runs on CI only when PRIO_VISUAL=1 (see e2e/visual.spec.ts).
-const visual = !process.env.CI || process.env.PRIO_VISUAL === "1";
+// Screenshot baselines are generated on Windows; other platforms render fonts differently. The visual project runs
+// locally on Windows (outside CI), and anywhere else only with PRIO_VISUAL=1 (see e2e/visual.spec.ts).
+const visual = (!process.env.CI && process.platform === "win32") || process.env.PRIO_VISUAL === "1";
 
 export default defineConfig({
   testDir: "e2e",

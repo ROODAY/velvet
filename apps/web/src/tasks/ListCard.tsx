@@ -60,8 +60,8 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
   useRestoreFocus(`card:${cid}`, header);
 
   const myOrder = !starred && summary?.sort === "MyOrder";
-  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, transform, transition, isDragging } = useSortable({ id: `card:${cid}`, disabled: !summary, data: { type: "card", card: cid, key: list } });
-  const { setNodeRef: setDropRef } = useDroppable({ id: `drop:${cid}`, disabled: !summary, data: { type: "cardDrop", card: cid } });
+  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, transform, transition, isDragging, isOver: sortOver } = useSortable({ id: `card:${cid}`, disabled: !summary, data: { type: "card", card: cid, key: list } });
+  const { setNodeRef: setDropRef, isOver: dropOver } = useDroppable({ id: `drop:${cid}`, disabled: !summary, data: { type: "cardDrop", card: cid } });
   const setCardRef = (el: HTMLElement | null) => {
     card.current = el;
     setSortRef(el);
@@ -211,6 +211,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
       ref={setCardRef}
       aria-label={title}
       data-testid="list-card"
+      data-drop-over={sortOver || dropOver ? "" : undefined}
       style={{ transform: CSS.Transform.toString(transform), transition: transition }}
       sx={(t) => ({
         position: "relative",

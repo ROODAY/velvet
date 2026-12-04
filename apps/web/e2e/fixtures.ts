@@ -87,7 +87,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
       }
     },
-    { scope: "worker" },
+    { scope: "worker", auto: true },
   ],
 
   freshPage: async ({ browser, syncServer }, use) => {

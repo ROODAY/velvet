@@ -31,34 +31,18 @@ const view = (page: Page, key: "MyTasks" | { Named: string } = "MyTasks") => pag
 
 /**
  * dnd-kit works out the drop target on animation frames after the pointer events; a release right after the last
- * move can land on the previous target (seen in WebKit). Everything it moves while dragging (the dragged row or card
- * and the rows and cards that make way for it) shows in the elements' transforms, so once those have not changed for
- * several frames in a row after the last pointer move, dnd-kit has caught up with the pointer.
+ * move can land on the previous target or use the previous pointer position (seen in WebKit). The product marks the
+ * row or card that is currently the drop target with `data-drop-over`, so wait for that mark on the expected target;
+ * then let two frames pass, so the drag state (pointer delta) that `onDragEnd` reads has caught up with the pointer.
  */
-async function settled(page: Page) {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        const signature = () =>
-          [...document.querySelectorAll<HTMLElement>('[data-testid="list-card"], [data-testid="task-row"]')]
-            .map((el) => [el, el.parentElement].map((e) => getComputedStyle(e!).transform).join("|"))
-            .join(";");
-        let last = signature();
-        let stable = 0;
-        const tick = () => {
-          const now = signature();
-          stable = now === last ? stable + 1 : 0;
-          last = now;
-          if (stable >= 6) resolve();
-          else requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      }),
-  );
+async function settled(target: Locator) {
+  // The mark is on the sortable wrapper around a row, or on the card itself.
+  await expect(target.locator("xpath=ancestor-or-self::*[@data-drop-over]")).toHaveCount(1);
+  await target.page().evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 }
 
 /** A mouse drag from a point inside `source` to a point inside `target`, offset by `dx`, in small steps. */
-async function drag(page: Page, source: Locator, target: Locator, opts: { dx?: number; yFrac?: number; sourceX?: number } = {}) {
+async function drag(page: Page, source: Locator, target: Locator, opts: { dx?: number; yFrac?: number; sourceX?: number; over?: Locator | null } = {}) {
   const s = (await source.boundingBox())!;
   const t = (await target.boundingBox())!;
   const sx = s.x + (opts.sourceX ?? 150);
@@ -69,7 +53,7 @@ async function drag(page: Page, source: Locator, target: Locator, opts: { dx?: n
   const ex = t.x + (opts.sourceX ?? 150) + (opts.dx ?? 0);
   const ey = t.y + t.height * (opts.yFrac ?? 0.5);
   await page.mouse.move(ex, ey, { steps: 20 });
-  await settled(page);
+  if (opts.over !== null) await settled(opts.over ?? target);
   await page.mouse.up();
 }
 
@@ -114,12 +98,13 @@ test("drag to another card moves list", async ({ freshPage: page }) => {
   const home = card(page);
   const errands = card(page, "Errands");
   await expect(rows(errands)).toHaveCount(1);
+  await expect(rowTitles(home)).toHaveText(["Stays", "Mover"]); // the rows are rendered before their positions are read
   await drag(page, row(home, "Mover"), row(errands, "Existing"), { yFrac: 0.8 });
   await expect(rowTitles(errands)).toHaveText(["Existing", "Mover"]);
   await expect(rowTitles(home)).toHaveText(["Stays"]);
   await expect(page.getByTestId("snackbar").filter({ hasText: "Task moved to Errands" })).toBeVisible();
   // Onto the card itself (below its rows) appends.
-  await drag(page, row(home, "Stays"), errands.getByTestId("card-title"));
+  await drag(page, row(home, "Stays"), errands.getByTestId("card-title"), { over: errands });
   await expect(rowTitles(errands)).toHaveText(["Existing", "Mover", "Stays"]);
 });
 
@@ -154,12 +139,14 @@ test("drag to a stacked card at the default laptop size moves list", async ({ fr
     )
     .toBe(true);
   const t = (await target.boundingBox())!;
-  await page.mouse.move(sx, t.y + t.height / 2, { steps: 10 });
-  await settled(page);
+  await page.mouse.move(sx, t.y + t.height * 0.75, { steps: 10 });
+  await settled(target);
   await page.mouse.up();
   await expect(rows(errands)).toHaveCount(4);
   await expect(rows(home)).toHaveCount(3);
-  await expect(rowTitles(errands)).toContainText(["M1"]);
+  // Released in the lower half of E2, M1 lands right after it.
+  await expect(rowTitles(errands)).toHaveText(["E1", "E2", "M1", "E3"]);
+  await expect(rowTitles(home)).toHaveText(["M2", "M3", "M4"]);
   await expect(page.getByTestId("snackbar").filter({ hasText: "Task moved to Errands" })).toBeVisible();
 });
 
@@ -181,7 +168,7 @@ test("rows are not draggable outside My order", async ({ freshPage: page }) => {
   await exec(page, { SetListSort: { list: "MyTasks", sort: "Title" } });
   const c = card(page);
   await expect(rowTitles(c)).toHaveText(["A", "B", "C"]);
-  await drag(page, row(c, "A"), row(c, "C"), { yFrac: 0.7 });
+  await drag(page, row(c, "A"), row(c, "C"), { yFrac: 0.7, over: null }); // nothing to wait for: no drag starts
   await expect(rowTitles(c)).toHaveText(["A", "B", "C"]);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await exec(page, { SetListSort: { list: "MyTasks", sort: "MyOrder" } });
@@ -205,7 +192,7 @@ test("reorder cards reorders sidebar", async ({ freshPage: page }) => {
   const ex = target.x + 40;
   const ey = target.y + target.height / 2;
   await page.mouse.move(ex, ey, { steps: 25 });
-  await settled(page);
+  await settled(card(page, "My Tasks"));
   await page.mouse.up();
   await expect(titles).toHaveText(["Reading", "My Tasks", "Errands"]);
   await expect(sidebarItems).toHaveText([/Reading/, /My Tasks/, /Errands/]);

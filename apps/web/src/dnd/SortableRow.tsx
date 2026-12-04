@@ -7,7 +7,7 @@ type Props = { id: string; card: string; depth: 0 | 1; /** Only in My order. */ 
 
 /** Makes a task row draggable (when the list is in My order) and droppable. */
 export function SortableRow({ id, card, depth, draggable, children }: Props) {
-  const { setNodeRef, transform, transition, listeners, isDragging } = useSortable({
+  const { setNodeRef, transform, transition, listeners, isDragging, isOver } = useSortable({
     id,
     data: { type: "task", card, depth },
     disabled: { draggable: !draggable, droppable: false },
@@ -17,6 +17,7 @@ export function SortableRow({ id, card, depth, draggable, children }: Props) {
       ref={setNodeRef}
       {...(draggable ? listeners : {})}
       data-dragging={isDragging ? "" : undefined}
+      data-drop-over={isOver ? "" : undefined}
       sx={(t) => ({
         transform: CSS.Transform.toString(transform),
         transition,

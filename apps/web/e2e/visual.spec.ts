@@ -8,14 +8,14 @@
  * the real clock, and generated sync keys) is masked.
  *
  * Baselines live in `e2e/__screenshots__/` and are generated on Windows. Fonts render differently on Linux, so on
- * CI this project is left out unless `PRIO_VISUAL=1` is set (see `playwright.config.ts`). Locally it runs with the
+ * CI (and any non-Windows machine) this project is left out unless `PRIO_VISUAL=1` is set (see `playwright.config.ts`). On Windows outside CI it runs with the
  * rest of the e2e suite. To regenerate after an intended UI change (needs the wasm build tools on PATH, as for any
  * e2e run), from `apps/web`:
  *
  *   npx playwright test --project=visual --update-snapshots
  *
  * and review the changed images before committing them. To run the check alone: `npx playwright test --project=visual`.
- * Setting `PRIO_VISUAL=1` is only needed to run the project on CI (or any machine that sets `CI`).
+ * Set `PRIO_VISUAL=1` to run the project on CI or on a non-Windows machine.
  */
 import type { Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
@@ -86,8 +86,7 @@ type Opts = { viewport?: { width: number; height: number }; paired?: boolean; se
 /** Registers `name` once per theme. */
 function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
   for (const theme of THEMES) {
-    test(`${name} (${theme})`, async ({ browser, syncServer }) => {
-      void syncServer;
+    test(`${name} (${theme})`, async ({ browser }) => {
       test.skip(browser.browserType().name() !== "chromium", "baselines are Chromium only");
       const context = await browser.newContext({
         viewport: opts.viewport ?? { width: 1512, height: 900 },
@@ -113,6 +112,14 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
         const mask = (p: Page) => [p.locator('[aria-label^="Sync"], [aria-label^="Not synced"], [aria-label^="Offline"]'), p.getByText(/^Completed: /)];
         const settle = async () => {
           await page.evaluate(() => document.fonts.ready);
+          // "Completed: Fri, Dec 4" varies in width with the real day; give the caption a fixed-size box, then mask it.
+          await page.evaluate(() => {
+            for (const el of document.querySelectorAll<HTMLElement>("*")) {
+              if (el.children.length === 0 && /^Completed: /.test(el.textContent ?? "")) {
+                Object.assign(el.style, { display: "inline-block", width: "160px", overflow: "hidden", whiteSpace: "nowrap", verticalAlign: "bottom" });
+              }
+            }
+          });
           await page.waitForTimeout(250); // transitions of menus and dialogs
         };
         const options = { animations: "disabled", caret: "hide", maxDiffPixelRatio: 0.01, mask: mask(page) } as const;
@@ -293,8 +300,7 @@ visual("welcome", { paired: false }, async ({ page, shot }) => {
   await shot("welcome");
 });
 
-visual("welcome, create a key", { paired: false }, async ({ page, theme, shotOf }) => {
-  void shotOf;
+visual("welcome, create a key", { paired: false }, async ({ page, theme }) => {
   await page.getByRole("button", { name: "Create new key" }).click();
   const field = page.getByRole("textbox", { name: "Sync key" });
   await expect(field).toHaveValue(/^prio1:/);
@@ -309,9 +315,8 @@ visual("welcome, join", { paired: false }, async ({ page, shot }) => {
   await shot("welcome-join");
 });
 
-visual("empty list", { seed: false }, async ({ page, shot }) => {
+visual("empty list", { seed: false }, async ({ shot }) => {
   await shot("empty-board");
-  void page;
 });
 
 visual("all tasks complete", { seed: false }, async ({ page, shot }) => {
