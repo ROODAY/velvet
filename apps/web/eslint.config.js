@@ -1,0 +1,14 @@
+import js from "@eslint/js";
+import reactHooks from "eslint-plugin-react-hooks";
+import globals from "globals";
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(
+  { ignores: ["dist", "pkg", "test-results", "playwright-report", "src/core/generated"] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  { ...reactHooks.configs.flat.recommended, files: ["src/**/*.{ts,tsx}"] },
+  { files: ["src/**/*.{ts,tsx}"], languageOptions: { globals: globals.browser } },
+  { files: ["src/engine/worker.ts"], languageOptions: { globals: globals.worker } },
+  { files: ["*.ts", "e2e/**/*.ts"], languageOptions: { globals: globals.node } },
+);

@@ -34,3 +34,10 @@ Tasks.json
 # Rust
 target/
 .spike-data/
+
+# Web app
+apps/web/node_modules/
+apps/web/pkg/
+apps/web/dist/
+apps/web/playwright-report/
+test-results/

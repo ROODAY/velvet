@@ -1,0 +1,94 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { getEngine, type EngineClient } from "../engine/client";
+import type { SyncState } from "../engine/rpc";
+
+type EngineContextValue = { engine: EngineClient | null; error: Error | null; syncState: SyncState };
+
+const EngineContext = createContext<EngineContextValue | null>(null);
+
+export function EngineProvider({ children }: { children: ReactNode }) {
+  const [engine, setEngine] = useState<EngineClient | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const [syncState, setSyncState] = useState<SyncState>({ status: "idle", lastSyncedMs: null });
+
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let cancelled = false;
+    getEngine().then(
+      (e) => {
+        if (cancelled) return;
+        setEngine(e);
+        setSyncState(e.syncState);
+        off = e.on((ev) => {
+          if (ev.type === "sync") setSyncState(ev.state);
+        });
+      },
+      (e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+    return () => {
+      cancelled = true;
+      off?.();
+    };
+  }, []);
+
+  return <EngineContext value={{ engine, error, syncState }}>{children}</EngineContext>;
+}
+
+function useEngineContext(): EngineContextValue {
+  const ctx = useContext(EngineContext);
+  if (!ctx) throw new Error("useEngine must be used inside EngineProvider");
+  return ctx;
+}
+
+/** The engine client, or null until the worker connection is up. */
+export function useEngine(): EngineClient | null {
+  return useEngineContext().engine;
+}
+
+export function useSyncState(): SyncState {
+  return useEngineContext().syncState;
+}
+
+export function useEngineError(): Error | null {
+  return useEngineContext().error;
+}
+
+export type ViewResult<T> = { data: T | undefined; error: Error | null };
+
+/**
+ * Fetches a view model and re-fetches it on every `change` event.
+ * `fetch` must be stable (module-level or `useCallback`); a new identity re-fetches.
+ */
+export function useView<T>(fetch: (c: EngineClient) => Promise<T>): ViewResult<T> {
+  const engine = useEngine();
+  const [state, setState] = useState<ViewResult<T>>({ data: undefined, error: null });
+
+  useEffect(() => {
+    if (!engine) return;
+    let stale = false;
+    let seq = 0;
+    const load = () => {
+      const mine = ++seq;
+      fetch(engine).then(
+        (data) => {
+          if (!stale && mine === seq) setState({ data, error: null });
+        },
+        (e: unknown) => {
+          if (!stale && mine === seq) setState((s) => ({ data: s.data, error: e instanceof Error ? e : new Error(String(e)) }));
+        },
+      );
+    };
+    load();
+    const off = engine.on((ev) => {
+      if (ev.type === "change") load();
+    });
+    return () => {
+      stale = true;
+      off();
+    };
+  }, [engine, fetch]);
+
+  return state;
+}
