@@ -400,7 +400,7 @@ The exact layout follows `prio-reference/android/checklist.md` (Task 0). The des
   - `task_test.dart`:
     - `add_sheet_creates_task_at_top`: sends `AddTask` with the list and fields;
     - `checkbox_completes_with_undo_snackbar`: `Complete`, then Undo sends `Undo`;
-    - `swipe_completes` (direction per checklist);
+    - `sideways_swipe_switches_tabs_not_complete`: a horizontal fling on a row changes the selected tab and sends no `Complete`;
     - `back_saves_and_empty_title_keeps_previous`: edit details and clear the title, then pop by system back. One `UpdateTask` carries `details` set and `title` null.
     - `repeat_dialog_shows_core_refusal`: the fake `checkRepeat` throws `invalid_input` "a repeating task can't have a deadline"; the dialog stays open with that text.
     - `subtask_add_and_no_repeat_on_subtask`: the repeat control is disabled for a subtask, as the checklist and core rules say.
@@ -433,7 +433,7 @@ The exact layout follows `prio-reference/android/checklist.md` (Task 0). The des
     - `delete_list_confirms_and_my_tasks_cannot_be_deleted`;
     - `sort_menu_sets_sort`;
     - `delete_all_completed_confirms`;
-    - `list_reorder_sends_move_list` (only if Task 0 found Android can reorder lists; otherwise delete this test and note it in the differences doc).
+    - `tab_long_press_opens_reorder_sheet_and_sends_move_list`: the "Reorder lists" sheet (drag handles, "Open list" buttons) sends `MoveList`.
 - [ ] **Step 2:** `flutter test`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `flutter analyze && flutter test` and a manual drag check on the emulator. Expected: PASS.
@@ -531,7 +531,7 @@ Modify `settings_screen.dart` (Permissions row) and `main.dart`.
     - at local midnight;
     - from WorkManager (Task 9).
   - Notification tap (payload = task id) opens `/task/:id`. A cold start reads `getNotificationAppLaunchDetails`.
-  - The notification action "Mark completed" (or what the checklist shows Google offers) runs `Complete` through the background handler in Task 9.
+  - Notifications show the title only, with two actions: "Mark completed" (runs `Complete` through the background handler in Task 9) and "Reschedule" (opens the app on a chooser sheet: "Later today (5 PM)", "Tomorrow", "Next week", "Custom" → the date/time picker; it sends `UpdateTask` with the new `when`, keeping the time of day for timed tasks; "Later today (5 PM)" sets today 17:00 local). Channel "Timed tasks" for timed reminders and "Tasks due" for date-only ones.
   - `Permissions`:
     - `ensureNotifications()` asks on Android 13+, once, at the first schedule;
     - `ensureExact()` shows an in-app explanation, then opens the exact-alarm settings, once;

@@ -97,12 +97,15 @@ At the end of phase 3 the owner can use Prio daily on phone and web. Phase 4 the
 The exact look and behaviour follow the real Google Tasks app as observed on the emulator (§7); the v1 spec's "Mobile UI" list is the minimum:
 - Starred tab plus one tab per list, with "+ New list"; list order is the synced order (`MoveList`).
 - An add button opening a bottom sheet (title, details, date, star).
-- Swipe to complete; drag to reorder; drag right/left to indent/outdent. Drag only in "My order"; other sorts are not draggable (ruling 6).
+- **No swipe to complete** (amends the v1 spec's mobile list, after observing Google, 2026-12-04): the list pages are a horizontal pager, so a sideways swipe switches tabs, as in Google Tasks for Android. Completing is by the circle. Long-press drags a row to reorder; drag right/left to indent/outdent. Drag only in "My order"; other sorts are not draggable (ruling 6).
+- **Reorder lists:** long-press a list tab to open the "Reorder lists" sheet (drag handles, "Open list" buttons), which sends `MoveList`.
+- **Deadlines:** Google Android has them. The detail screen shows "Add deadline" above the date row (hidden for repeating tasks); the add sheet has no deadline control.
+- **Notifications** show the task title only, with the actions "Mark completed" and "Reschedule" (Later today 5 PM, Tomorrow, Next week, Custom); tapping opens the task.
 - A full task-detail screen. Leaving it by back gesture or navigation **saves** (ruling 3).
 - Completed section per list (collapsed by default, "Delete all completed").
 - Sorts, list menu (rename, delete with confirmation, sort), task menu (move to list, delete), undo snackbars, as Google has them.
 - Dark mode and Android dynamic colour.
-- **Fields Google Android lacks but the data has** (for example deadlines, if the Android app has none) still show and are editable, using the web's rules, so a task edited on the web is complete on the phone. The builder places them where they fit Google's detail screen best and records it in the differences doc (§7).
+- **Fields Google Android lacks but the data has** still show and are editable, using the web's rules, so a task edited on the web is complete on the phone. The builder places them where they fit Google's detail screen best and records it in the differences doc (§7).
 - Phase-2 web-only features with no Android counterpart (All tasks board, Print, keyboard shortcuts) are not built.
 
 ### 5.5 Onboarding, pairing and settings
