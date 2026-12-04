@@ -6,6 +6,7 @@ use chrono_tz::Tz;
 use clap::{Parser, Subcommand};
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use prio_core::index::Index;
+use prio_core::join::JoinMode;
 use prio_core::sync::SyncKey;
 use prio_core::views;
 use prio_core::{
@@ -14,6 +15,7 @@ use prio_core::{
 use std::path::{Path, PathBuf};
 
 const KEY_FILE: &str = "sync.key";
+const LAST_CLIENT_FILE: &str = "last_client_id";
 const MIN_ID_PREFIX: usize = 6;
 
 #[derive(Parser)]
@@ -130,6 +132,23 @@ enum Cmd {
         /// visible to other users and in shell history.
         #[arg(long, env = "PRIO_SYNC_KEY", hide_env_values = true)]
         key: Option<String>,
+    },
+    /// Join a sync key (first sync of a device that already has tasks).
+    ///
+    /// Use this instead of `sync` for the first sync with existing data on
+    /// both sides. With no flag it succeeds only when no question is needed.
+    Join {
+        /// The key, or `-` to read it from stdin (recommended).
+        key: String,
+        /// Keep both sides' tasks.
+        #[arg(long, conflicts_with_all = ["keep_local", "keep_server"])]
+        merge: bool,
+        /// Replace the tasks on the server and your other devices with this device's.
+        #[arg(long, conflicts_with = "keep_server")]
+        keep_local: bool,
+        /// Discard this device's tasks and take the server's.
+        #[arg(long)]
+        keep_server: bool,
     },
     /// Generate a new sync key, save it and print it once.
     KeyGenerate {
@@ -297,7 +316,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 (None, Some(p)) => idx
                     .task(p)
                     .map(|t| t.list.clone())
-                    .unwrap_or(ListKey::MyTasks),
+                    .ok_or_else(|| anyhow!("no task matches the parent"))?,
                 (None, None) => ListKey::MyTasks,
             };
             let out = exec(Command::AddTask(NewTask {
@@ -442,16 +461,11 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
         Cmd::Sync { key } => {
             let encoded = match key {
                 Some(k) => k,
-                None => match std::fs::read_to_string(dir.join(KEY_FILE)) {
-                    Ok(s) => s.trim().to_string(),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        bail!("no sync key: use --key, PRIO_SYNC_KEY, or key-set")
-                    }
-                    Err(e) => bail!("could not read sync key file: {:?}", e.kind()),
-                },
+                None => read_key_file(dir)?,
             };
             let key = SyncKey::decode(&encoded)?;
             let outcome = engine.sync(key.config(false)).await?;
+            write_last_client(dir, key.client_id)?;
             if json {
                 return print_json(&serde_json::json!({ "changed": outcome.changed }));
             }
@@ -463,6 +477,52 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     "synced (no changes)"
                 }
             );
+        }
+        Cmd::Join {
+            key,
+            merge,
+            keep_local,
+            keep_server,
+        } => {
+            let encoded = if key == "-" {
+                let mut buf = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+                    .context("cannot read the key from stdin")?;
+                buf.trim().to_string()
+            } else {
+                key
+            };
+            let key = SyncKey::decode(&encoded)?;
+            let mode = if merge {
+                Some(JoinMode::Merge)
+            } else if keep_local {
+                Some(JoinMode::KeepLocal)
+            } else if keep_server {
+                Some(JoinMode::KeepRemote)
+            } else {
+                None
+            };
+            let last = read_last_client(dir);
+            let cfg = key.config(false);
+            if mode.is_none() && engine.check_join(cfg.clone(), last).await?.ask {
+                bail!(
+                    "this key already has tasks and so does this device: rerun with --merge, --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)"
+                );
+            }
+            if keep_server {
+                // The wipe is not undoable: a retry after a failure must be an
+                // ordinary sync, so the key is saved first.
+                write_key(dir, &encoded, false)?;
+            }
+            let outcome = engine.join(cfg, last, mode).await?;
+            if !keep_server {
+                write_key(dir, &encoded, false)?;
+            }
+            write_last_client(dir, key.client_id)?;
+            if json {
+                return print_json(&serde_json::json!({ "changed": outcome.changed }));
+            }
+            println!("joined");
         }
         Cmd::ImportGoogle { file } => {
             let text = std::fs::read_to_string(&file)
@@ -510,6 +570,27 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
         Cmd::KeyGenerate { .. } | Cmd::KeySet { .. } => unreachable!("handled in run"),
     }
     Ok(())
+}
+
+fn read_key_file(dir: &Path) -> Result<String> {
+    match std::fs::read_to_string(dir.join(KEY_FILE)) {
+        Ok(s) => Ok(s.trim().to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            bail!("no sync key: use --key, PRIO_SYNC_KEY, or key-set")
+        }
+        Err(e) => bail!("could not read sync key file: {:?}", e.kind()),
+    }
+}
+
+/// The client id of the account this data dir last synced with, if known.
+fn read_last_client(dir: &Path) -> Option<uuid::Uuid> {
+    let s = std::fs::read_to_string(dir.join(LAST_CLIENT_FILE)).ok()?;
+    uuid::Uuid::parse_str(s.trim()).ok()
+}
+
+fn write_last_client(dir: &Path, id: uuid::Uuid) -> Result<()> {
+    std::fs::write(dir.join(LAST_CLIENT_FILE), id.to_string())
+        .map_err(|e| anyhow!("cannot write {LAST_CLIENT_FILE}: {:?}", e.kind()))
 }
 
 /// Parent to keep when moving to `list` without `--parent`/`--top`: the
@@ -591,11 +672,14 @@ fn format_task(t: &TaskItem, tz: Tz) -> String {
 
 /// `YYYY-MM-DD` (all day) or `YYYY-MM-DDTHH:MM` (local time in `tz`).
 fn parse_when(s: &str, tz: Tz) -> Result<When> {
-    if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+    let bad = || anyhow!("invalid date; use YYYY-MM-DD or YYYY-MM-DDTHH:MM (zero-padded)");
+    if let Some(d) = strict_date(s) {
         return Ok(When::AllDay(d));
     }
-    let naive = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M")
-        .map_err(|_| anyhow!("invalid date; use YYYY-MM-DD or YYYY-MM-DDTHH:MM"))?;
+    if !s.is_char_boundary(10) || strict_date(&s[..10]).is_none() {
+        return Err(bad());
+    }
+    let naive = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").map_err(|_| bad())?;
     let at: DateTime<Utc> = match tz.from_local_datetime(&naive) {
         LocalResult::Single(t) => t.with_timezone(&Utc),
         LocalResult::Ambiguous(..) => bail!("that local time is ambiguous (DST overlap)"),
@@ -604,22 +688,33 @@ fn parse_when(s: &str, tz: Tz) -> Result<When> {
     Ok(When::At(at))
 }
 
+/// Exactly `YYYY-MM-DD`: 10 chars with `-` at 4 and 7, then a real date.
+fn strict_date(s: &str) -> Option<NaiveDate> {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+}
+
 fn parse_deadline(s: &str) -> Result<NaiveDate> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .map_err(|_| anyhow!("invalid deadline; use YYYY-MM-DD"))
+    strict_date(s).ok_or_else(|| anyhow!("invalid deadline; use YYYY-MM-DD (zero-padded)"))
 }
 
 fn resolve_list(idx: &Index, arg: &str) -> Result<ListKey> {
     let want = arg.trim().to_lowercase();
-    if want == "my tasks" {
-        return Ok(ListKey::MyTasks);
-    }
     let today = Utc::now().with_timezone(&idx.tz).date_naive();
-    views::lists(idx, today)
+    let mut found = views::lists(idx, today)
         .into_iter()
-        .find(|l| l.name.to_lowercase() == want)
-        .map(|l| l.key)
-        .ok_or_else(|| anyhow!("no list named \"{}\"", arg.trim()))
+        .filter(|l| l.name.to_lowercase() == want);
+    match (found.next(), found.next()) {
+        (None, _) => Err(anyhow!("no list named \"{}\"", arg.trim())),
+        (Some(l), None) => Ok(l.key),
+        (Some(_), Some(_)) => Err(anyhow!(
+            "ambiguous list name \"{}\": several lists match",
+            arg.trim()
+        )),
+    }
 }
 
 fn resolve_id(idx: &Index, arg: &str) -> Result<TaskId> {

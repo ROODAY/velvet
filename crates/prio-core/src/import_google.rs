@@ -255,7 +255,8 @@ fn assign_orders(preps: &mut [Prep]) {
 
 fn clip_name(name: &str, suffix: &str) -> String {
     let keep = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
-    format!("{}{suffix}", name.chars().take(keep).collect::<String>())
+    let head: String = name.chars().take(keep).collect();
+    format!("{}{suffix}", head.trim_end())
 }
 
 impl<S: Storage> Store<S> {
@@ -456,6 +457,14 @@ mod tests {
             &PRIO_NAMESPACE,
             format!("google:{g}").as_bytes(),
         ))
+    }
+
+    #[test]
+    fn clip_name_trims_trailing_space() {
+        let name = format!("{} tail", "a".repeat(195));
+        let clipped = super::clip_name(&name, " (2)");
+        assert_eq!(clipped, format!("{} (2)", "a".repeat(195)));
+        assert_eq!(super::clip_name("abc ", ""), "abc");
     }
 
     #[tokio::test]

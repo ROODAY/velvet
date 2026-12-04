@@ -6,6 +6,7 @@
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use futures::StreamExt;
 use prio_core::engine::{Command, Engine, EngineConfig};
+use prio_core::join::JoinMode;
 use prio_core::reminders;
 use prio_core::sync::SyncKey;
 use prio_core::views;
@@ -30,6 +31,19 @@ fn parse<T: serde::de::DeserializeOwned>(what: &str, json: &str) -> Res<T> {
 
 fn today(s: &str) -> Res<NaiveDate> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|e| invalid(format!("bad date {s:?}: {e}")))
+}
+
+fn last_client(id: Option<String>) -> Res<Option<uuid::Uuid>> {
+    id.map(|s| uuid::Uuid::parse_str(&s).map_err(|e| invalid(format!("bad client id {s:?}: {e}"))))
+        .transpose()
+}
+
+fn join_mode(mode: Option<String>) -> Res<Option<JoinMode>> {
+    mode.map(|m| {
+        serde_json::from_value(serde_json::Value::String(m.clone()))
+            .map_err(|_| invalid(format!("bad join mode {m:?}")))
+    })
+    .transpose()
 }
 
 fn to_json<T: serde::Serialize>(v: &T) -> Res<String> {
@@ -152,7 +166,9 @@ impl PrioWasm {
             while let Some(rev) = rx.next().await {
                 let cb = slot.borrow().clone();
                 if let Some(cb) = cb {
-                    let _ = cb.call1(&JsValue::NULL, &JsValue::from_f64(rev as f64));
+                    if let Err(e) = cb.call1(&JsValue::NULL, &JsValue::from_f64(rev as f64)) {
+                        web_sys::console::error_1(&e);
+                    }
                 }
             }
         });
@@ -163,6 +179,39 @@ impl PrioWasm {
         let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
         let out = self.engine.sync(cfg).await.map_err(js_err)?;
         Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// Whether joining `key` needs a question: a `JoinCheck`. `last_client_id`
+    /// is the uuid of the account this replica last synced with, or null.
+    #[wasm_bindgen(js_name = checkJoin)]
+    pub async fn check_join(&self, key: String, last_client_id: Option<String>) -> Res<String> {
+        let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
+        let last = last_client(last_client_id)?;
+        let check = self.engine.check_join(cfg, last).await.map_err(js_err)?;
+        to_json(&check)
+    }
+
+    /// Joins `key` and syncs; returns `{"changed": bool}`. `mode` is
+    /// "Merge", "KeepLocal", "KeepRemote" or null. Retry with the same
+    /// arguments after a failure.
+    pub async fn join(
+        &self,
+        key: String,
+        last_client_id: Option<String>,
+        mode: Option<String>,
+    ) -> Res<String> {
+        let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
+        let last = last_client(last_client_id)?;
+        let mode = join_mode(mode)?;
+        let out = self.engine.join(cfg, last, mode).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// The client id (uuid string) a valid key identifies its account by;
+    /// store it as `lastClientId` after a successful join or sync.
+    #[wasm_bindgen(js_name = keyClientId)]
+    pub fn key_client_id(key: String) -> Res<String> {
+        Ok(SyncKey::decode(&key).map_err(js_err)?.client_id.to_string())
     }
 
     #[wasm_bindgen(js_name = generateKey)]

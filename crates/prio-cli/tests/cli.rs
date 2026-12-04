@@ -49,6 +49,7 @@ fn cli_roundtrip() {
         assert!(key.starts_with("prio1:"), "{key}");
         let out = prio(a, &["sync"]);
         assert!(!out.contains(&key));
+        assert!(a.join("last_client_id").exists());
 
         let b = tempfile::tempdir().unwrap();
         let b = b.path();
@@ -57,7 +58,161 @@ fn cli_roundtrip() {
         prio(b, &["sync"]);
         let shown = prio(b, &["show", "Work"]);
         assert!(shown.contains("Buy milk"), "{shown}");
+        let v = json(b, &["show", "Work"]);
+        assert_eq!(v["open"][0]["task"]["starred"], true);
+        assert_eq!(v["open"].as_array().unwrap().len(), 1);
+        assert_eq!(v["completed"].as_array().unwrap().len(), 0);
+
+        // The PRIO_SYNC_KEY path, with no saved key; no key material on stderr.
+        let c = tempfile::tempdir().unwrap();
+        let assert = Command::cargo_bin("prio")
+            .unwrap()
+            .env("PRIO_DATA", c.path())
+            .env("PRIO_SYNC_KEY", &key)
+            .arg("sync")
+            .assert()
+            .success();
+        let o = assert.get_output();
+        let stderr = String::from_utf8_lossy(&o.stderr).to_string();
+        let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+        let secret = key.trim_start_matches("prio1:");
+        assert!(!stderr.contains(secret) && !stdout.contains(secret));
+        assert!(prio(c.path(), &["show", "Work"]).contains("Buy milk"));
     }
+}
+
+fn fail(data: &Path, args: &[&str]) -> String {
+    let out = Command::cargo_bin("prio")
+        .unwrap()
+        .env("PRIO_DATA", data)
+        .env_remove("PRIO_SYNC_KEY")
+        .args(args)
+        .assert()
+        .code(1)
+        .get_output()
+        .stderr
+        .clone();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn join_without_flag_errors_when_both_have_data() {
+    let Some(url) = prio_core::test_support::sync_url() else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    prio(a.path(), &["add", "from a"]);
+    let key = prio(a.path(), &["key-generate", &url]).trim().to_string();
+    prio(a.path(), &["sync"]);
+    prio(b.path(), &["add", "from b"]);
+    let err = fail(b.path(), &["join", &key]);
+    assert!(
+        err.contains("this key already has tasks and so does this device: rerun with --merge, --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)"),
+        "{err}"
+    );
+    assert!(!err.contains(key.trim_start_matches("prio1:")));
+    assert!(!b.path().join("sync.key").exists());
+}
+
+#[test]
+fn join_merge_flag_merges() {
+    let Some(url) = prio_core::test_support::sync_url() else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    prio(a.path(), &["add", "from a"]);
+    let key = prio(a.path(), &["key-generate", &url]).trim().to_string();
+    prio(a.path(), &["sync"]);
+    prio(b.path(), &["add", "from b"]);
+    let out = Command::cargo_bin("prio")
+        .unwrap()
+        .env("PRIO_DATA", b.path())
+        .env_remove("PRIO_SYNC_KEY")
+        .args(["join", "-", "--merge"])
+        .write_stdin(format!(
+            "{key}
+"
+        ))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert!(!String::from_utf8(out).unwrap().contains(&key));
+    let shown = prio(b.path(), &["show"]);
+    assert!(
+        shown.contains("from a") && shown.contains("from b"),
+        "{shown}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(b.path().join("sync.key")).unwrap(),
+        key
+    );
+    assert!(b.path().join("last_client_id").exists());
+    // A later plain sync works and propagates to a.
+    prio(b.path(), &["sync"]);
+    prio(a.path(), &["sync"]);
+    assert!(prio(a.path(), &["show"]).contains("from b"));
+}
+
+#[test]
+fn join_flags_are_mutually_exclusive() {
+    let a = tempfile::tempdir().unwrap();
+    Command::cargo_bin("prio")
+        .unwrap()
+        .env("PRIO_DATA", a.path())
+        .args(["join", "x", "--merge", "--keep-local"])
+        .assert()
+        .code(1);
+}
+
+/// The views collapse same-name lists, so two matches cannot be reached by
+/// name alone. What was reachable: a hard-coded "my tasks" shortcut that
+/// shadowed a real list of that name after My Tasks was renamed.
+#[test]
+fn resolve_list_my_tasks_shortcut_does_not_shadow_named_list() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    prio(a, &["list-rename", "My Tasks", "Inbox"]);
+    prio(a, &["list-create", "My Tasks"]);
+    prio(a, &["add", "--list", "my tasks", "x"]);
+    assert_eq!(
+        json(a, &["show", "My Tasks"])["open"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        json(a, &["show", "Inbox"])["open"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn add_parent_unknown_errors() {
+    let a = tempfile::tempdir().unwrap();
+    prio(a.path(), &["add", "real"]);
+    let err = fail(a.path(), &["add", "--parent", "abcdef12", "x"]);
+    assert!(err.contains("no task matches"), "{err}");
+    assert!(!prio(a.path(), &["show"]).contains(" x"));
+}
+
+#[test]
+fn date_must_be_zero_padded() {
+    let a = tempfile::tempdir().unwrap();
+    for flag in ["--date", "--deadline"] {
+        let err = fail(a.path(), &["add", "x", flag, "2026-1-5"]);
+        assert!(err.contains("invalid"), "{err}");
+        prio(a.path(), &["add", "x", flag, "2026-01-05"]);
+    }
+    fail(a.path(), &["add", "y", "--date", "2026-01-5T09:00"]);
+    prio(a.path(), &["add", "z", "--date", "2026-01-05T09:00"]);
 }
 
 #[test]
