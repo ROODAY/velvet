@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import '../core/engine.dart';
 import '../rust/api/types.dart';
 import '../state/clock.dart';
+import '../state/key_store.dart';
 import '../state/settings.dart';
 import '../state/sync_controller.dart';
 import '../state/views.dart';
 import 'common/run_command.dart';
 import 'common/undo_snackbar.dart';
+import 'device_io.dart';
 import 'lists/list_menu_sheet.dart';
 import 'lists/sort_sheet.dart';
 import 'task/add_task_sheet.dart';
@@ -95,6 +97,9 @@ class PrioScope extends InheritedWidget {
     required this.views,
     required this.sync,
     required this.clock,
+    required this.keys,
+    this.io = const PlatformIo(),
+    this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
     required super.child,
   });
@@ -104,6 +109,13 @@ class PrioScope extends InheritedWidget {
   final ViewsController views;
   final SyncController sync;
   final Clock clock;
+  final KeyStore keys;
+
+  /// Camera, file picker and share sheet; tests replace it.
+  final DeviceIo io;
+
+  /// Places later tasks plug into (see [AppHooks]).
+  final AppHooks hooks;
   final TaskActions actions;
 
   static PrioScope of(BuildContext context) {
@@ -119,5 +131,8 @@ class PrioScope extends InheritedWidget {
       views != old.views ||
       sync != old.sync ||
       clock != old.clock ||
+      keys != old.keys ||
+      io != old.io ||
+      hooks != old.hooks ||
       actions != old.actions;
 }

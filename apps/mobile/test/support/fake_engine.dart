@@ -26,6 +26,18 @@ class FakeEngineApi implements EngineApi {
   String generatedKey = 'prio1:generated';
   KeyInfoDto keyInfoResult = const KeyInfoDto(url: 'http://127.0.0.1:8080');
 
+  /// Replaces [checkKey]'s answer; throw to reject a key.
+  KeyInfoDto Function(String key)? checkKeyFn;
+
+  /// Arguments of every [checkJoin] and [join] call.
+  final List<({String key, String? lastClientId})> checkJoinArgs = [];
+  final List<({String key, String? lastClientId, JoinModeDto? mode})> joinArgs =
+      [];
+
+  /// Thrown by the next [join] / [sync] only.
+  PrioException? failJoinNext;
+  PrioException? failSyncNext;
+
   /// When set, every [checkRepeat] throws it (the core's refusal).
   PrioException? checkRepeatError;
 
@@ -108,18 +120,37 @@ class FakeEngineApi implements EngineApi {
   }
 
   @override
-  Future<SyncResultDto> sync(String key) => _async('sync', () => syncResult);
+  Future<SyncResultDto> sync(String key) => _async('sync', () {
+    final f = failSyncNext;
+    if (f != null) {
+      failSyncNext = null;
+      throw f;
+    }
+    return syncResult;
+  });
 
   @override
-  Future<JoinCheckDto> checkJoin(String key, String? lastClientId) =>
-      _async('checkJoin', () => joinCheckResult!);
+  Future<JoinCheckDto> checkJoin(String key, String? lastClientId) {
+    checkJoinArgs.add((key: key, lastClientId: lastClientId));
+    return _async('checkJoin', () => joinCheckResult!);
+  }
 
   @override
   Future<SyncResultDto> join(
     String key,
     String? lastClientId,
     JoinModeDto? mode,
-  ) => _async('join', () => syncResult);
+  ) {
+    joinArgs.add((key: key, lastClientId: lastClientId, mode: mode));
+    return _async('join', () {
+      final f = failJoinNext;
+      if (f != null) {
+        failJoinNext = null;
+        throw f;
+      }
+      return syncResult;
+    });
+  }
 
   @override
   String keyClientId(String key) {
@@ -136,7 +167,7 @@ class FakeEngineApi implements EngineApi {
   @override
   KeyInfoDto checkKey(String key) {
     calls.add('checkKey');
-    return keyInfoResult;
+    return checkKeyFn?.call(key) ?? keyInfoResult;
   }
 
   @override

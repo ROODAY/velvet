@@ -8,6 +8,7 @@ import 'package:prio/src/state/key_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 import 'package:prio/src/state/views.dart';
+import 'package:prio/src/ui/device_io.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_engine.dart';
@@ -17,12 +18,22 @@ import 'fakes.dart';
 final testNow = DateTime.utc(2026, 12, 4, 10);
 
 class TestApp {
-  TestApp(this.engine, this.settings, this.views, this.sync, this.clock);
+  TestApp(
+    this.engine,
+    this.settings,
+    this.views,
+    this.sync,
+    this.clock,
+    this.keys,
+    this.backend,
+  );
   final FakeEngineApi engine;
   final AppSettings settings;
   final ViewsController views;
   final SyncController sync;
   final FakeClock clock;
+  final KeyStore keys;
+  final MemoryKeyBackend backend;
 }
 
 ListSummaryDto summary(String name, {int open = 0, ListKeyDto? key}) =>
@@ -81,22 +92,24 @@ Future<TestApp> pumpPrio(
 
   /// The stored sync key; without one a synced app never reaches the engine.
   String? syncKey,
+  String? lastClientId,
+  DeviceIo io = const PlatformIo(),
+  AppHooks hooks = const AppHooks(),
+  MemoryKeyBackend? backend,
 }) async {
   tzdata.initializeTimeZones();
   tz.setLocalLocation(tz.UTC);
   SharedPreferences.setMockInitialValues({
     'mode': mode.name,
     'theme': theme.name,
+    'lastClientId': ?lastClientId,
   });
   final settings = await AppSettings.load();
   final clock = FakeClock(testNow);
   final views = ViewsController(engine, clock);
-  final sync = SyncController(
-    engine,
-    settings,
-    KeyStore(MemoryKeyBackend(syncKey)),
-    clock,
-  );
+  final store = backend ?? MemoryKeyBackend(syncKey);
+  final keys = KeyStore(store);
+  final sync = SyncController(engine, settings, keys, clock);
   if (status != null) sync.status = status;
   await tester.pumpWidget(
     _Owner(
@@ -110,11 +123,14 @@ Future<TestApp> pumpPrio(
         views: views,
         sync: sync,
         clock: clock,
+        keys: keys,
+        io: io,
+        hooks: hooks,
       ),
     ),
   );
   await tester.pumpAndSettle();
-  return TestApp(engine, settings, views, sync, clock);
+  return TestApp(engine, settings, views, sync, clock, keys, store);
 }
 
 /// Disposes the controllers with the tree: the test binding fails on timers

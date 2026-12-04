@@ -18,7 +18,11 @@ import 'src/state/sync_controller.dart';
 import 'src/state/views.dart';
 import 'src/ui/home/home_screen.dart';
 import 'src/ui/lists/new_list_screen.dart';
-import 'src/ui/placeholders.dart';
+import 'src/ui/onboarding/create_key_screen.dart';
+import 'src/ui/onboarding/join_flow.dart';
+import 'src/ui/onboarding/welcome_screen.dart';
+import 'src/ui/settings/settings_screen.dart';
+import 'src/ui/device_io.dart';
 import 'src/ui/scope.dart';
 import 'src/ui/task/task_detail_screen.dart';
 import 'src/ui/theme.dart';
@@ -71,6 +75,7 @@ Future<void> main() async {
       views: views,
       sync: sync,
       clock: clock,
+      keys: keys,
     ),
   );
 }
@@ -81,6 +86,9 @@ class PrioApp extends StatefulWidget {
   final ViewsController views;
   final SyncController sync;
   final Clock clock;
+  final KeyStore keys;
+  final DeviceIo io;
+  final AppHooks hooks;
   final TaskActions actions;
 
   const PrioApp({
@@ -90,6 +98,9 @@ class PrioApp extends StatefulWidget {
     required this.views,
     required this.sync,
     this.clock = const Clock(),
+    required this.keys,
+    this.io = const PlatformIo(),
+    this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
   });
 
@@ -97,13 +108,42 @@ class PrioApp extends StatefulWidget {
   State<PrioApp> createState() => _PrioAppState();
 }
 
+/// Notifies only when the device mode changes. The router re-reads its
+/// location on every notification, which must not happen for each unrelated
+/// setting (a page popped at the same time would come back).
+class _ModeListenable extends ChangeNotifier {
+  _ModeListenable(this._settings) : _mode = _settings.mode {
+    _settings.addListener(_changed);
+  }
+
+  final AppSettings _settings;
+  DeviceMode _mode;
+
+  void _changed() {
+    if (_settings.mode == _mode) return;
+    _mode = _settings.mode;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _settings.removeListener(_changed);
+    super.dispose();
+  }
+}
+
 class _PrioAppState extends State<PrioApp> {
+  late final _ModeListenable _mode = _ModeListenable(widget.settings);
   late final GoRouter _router = GoRouter(
-    refreshListenable: widget.settings,
+    refreshListenable: _mode,
     redirect: (context, state) {
       final welcome = widget.settings.mode == DeviceMode.welcome;
       final at = state.matchedLocation;
-      if (welcome && at != '/welcome') return '/welcome';
+      // While no mode is chosen only the welcome page and the Create / Join
+      // pages it opens are reachable.
+      if (welcome && at != '/welcome' && !at.startsWith('/pair/')) {
+        return '/welcome';
+      }
       if (!welcome && at == '/welcome') return '/';
       return null;
     },
@@ -114,17 +154,17 @@ class _PrioAppState extends State<PrioApp> {
         path: '/task/:id',
         builder: (_, s) => TaskDetailScreen(s.pathParameters['id']!),
       ),
-      GoRoute(
-        path: '/settings',
-        builder: (_, _) => const SettingsPlaceholder(),
-      ),
-      GoRoute(path: '/welcome', builder: (_, _) => const WelcomePlaceholder()),
+      GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+      GoRoute(path: '/welcome', builder: (_, _) => const WelcomeScreen()),
+      GoRoute(path: '/pair/create', builder: (_, _) => const CreateKeyScreen()),
+      GoRoute(path: '/pair/join', builder: (_, _) => const JoinFlow()),
     ],
   );
 
   @override
   void dispose() {
     _router.dispose();
+    _mode.dispose();
     super.dispose();
   }
 
@@ -149,6 +189,9 @@ class _PrioAppState extends State<PrioApp> {
             views: widget.views,
             sync: widget.sync,
             clock: widget.clock,
+            keys: widget.keys,
+            io: widget.io,
+            hooks: widget.hooks,
             actions: widget.actions,
             child: child!,
           ),
