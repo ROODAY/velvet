@@ -6,6 +6,7 @@ import '../scope.dart';
 import '../theme.dart';
 import 'completed_section.dart';
 import 'empty_state.dart';
+import 'reorderable_tasks.dart';
 import 'task_row.dart';
 
 /// One list: the card with its header and open tasks (subtasks indented), then
@@ -31,14 +32,7 @@ class ListPage extends StatelessWidget {
           // The list went away under us (deleted on another device).
           return const SizedBox.shrink();
         }
-        final open = <Widget>[
-          for (final node in view.open) ...[
-            TaskRow(node.task, key: ValueKey(node.task.id)),
-            for (final sub in node.subtasks)
-              TaskRow(sub, key: ValueKey(sub.id), isSubtask: true),
-          ],
-        ];
-        final nothingOpen = open.isEmpty;
+        final nothingOpen = view.open.isEmpty;
         return _PageScroll(
           card: _ListCard(
             title: view.list.name,
@@ -61,7 +55,13 @@ class ListPage extends StatelessWidget {
                             body: 'Nice work!',
                           ),
                   ]
-                : open,
+                : [
+                    ReorderableTasks(
+                      listKey: listKey,
+                      open: view.open,
+                      enabled: view.list.sort == SortModeDto.myOrder,
+                    ),
+                  ],
           ),
           completed: view.completed.isEmpty
               ? null

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/engine.dart';
 import '../../rust/api/types.dart';
+import '../common/run_command.dart';
 import '../scope.dart';
 
 /// Full-screen "Create new list". Pops with the new list's key.
@@ -34,29 +34,21 @@ class _NewListScreenState extends State<NewListScreen> {
       _busy = true;
       _error = null;
     });
-    try {
-      final out = await scope.engine.exec(
-        CommandDto.createList(name: _name.text.trim()),
-      );
-      scope.sync.onLocalEdit();
-      scope.views.refresh();
-      if (!mounted) return;
-      router.pop(out is CommandOutputDto_List ? out.field0 : null);
-    } on PrioException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = e.kind == 'duplicate_list_name'
-            ? 'A list with this name already exists'
-            : 'Couldn\'t create the list';
-      });
-    } on Object {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = 'Couldn\'t create the list';
-      });
-    }
+    final out = await runCommand(
+      scope,
+      CommandDto.createList(name: _name.text.trim()),
+      failed: (f) {
+        if (!mounted) return;
+        setState(() {
+          _busy = false;
+          _error = f.kind == 'duplicate_list_name'
+              ? 'A list with this name already exists'
+              : "Couldn't create the list";
+        });
+      },
+    );
+    if (out == null || !mounted) return;
+    router.pop(out is CommandOutputDto_List ? out.field0 : null);
   }
 
   @override

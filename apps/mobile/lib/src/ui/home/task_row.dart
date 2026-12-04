@@ -10,18 +10,10 @@ import 'chips.dart';
 /// One task: circle, title, chips, star. It shows what the engine's view says
 /// and nothing more; completing and starring go through [TaskActions].
 class TaskRow extends StatelessWidget {
-  const TaskRow(
-    this.task, {
-    super.key,
-    this.isSubtask = false,
-
-    /// Task 6 makes the row draggable; until then this changes nothing.
-    this.draggable = false,
-  });
+  const TaskRow(this.task, {super.key, this.isSubtask = false});
 
   final TaskItemDto task;
   final bool isSubtask;
-  final bool draggable;
 
   @override
   Widget build(BuildContext context) {

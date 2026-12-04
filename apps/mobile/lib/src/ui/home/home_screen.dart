@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../rust/api/types.dart';
+import '../lists/reorder_lists_sheet.dart';
 import '../scope.dart';
 import 'list_page.dart';
 import 'sync_indicator.dart';
@@ -110,6 +111,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     setState(() => _selected = key);
   }
 
+  Future<void> _reorderLists() async {
+    final key = await showReorderListsSheet(context);
+    if (key == null || !mounted) return;
+    setState(() => _selected = key);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = PrioScope.of(context);
@@ -164,7 +171,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       child: Icon(Icons.star, semanticLabel: 'Starred'),
                     ),
                     for (var i = 0; i < lists.length; i++)
-                      _ListTab(lists[i], selected: bar.index == i + 1),
+                      _ListTab(
+                        lists[i],
+                        selected: bar.index == i + 1,
+                        onLongPress: _reorderLists,
+                      ),
                     const Tab(
                       height: 48,
                       child: Row(
@@ -215,45 +226,57 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 }
 
 class _ListTab extends StatelessWidget {
-  const _ListTab(this.list, {required this.selected});
+  const _ListTab(
+    this.list, {
+    required this.selected,
+    required this.onLongPress,
+  });
 
   final ListSummaryDto list;
   final bool selected;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
     return Tab(
       height: 48,
-      child: Semantics(
-        label: '${list.name}, ${list.openCount} active tasks',
-        excludeSemantics: true,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 180),
-              child: Text(
-                list.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            if (!selected && list.openCount > 0) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: s.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
-                ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: onLongPress,
+        child: Semantics(
+          label: '${list.name}, ${list.openCount} active tasks',
+          excludeSemantics: true,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
                 child: Text(
-                  '${list.openCount}',
-                  style: TextStyle(fontSize: 13, color: s.onSurface),
+                  list.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (!selected && list.openCount > 0) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: s.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${list.openCount}',
+                    style: TextStyle(fontSize: 13, color: s.onSurface),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
