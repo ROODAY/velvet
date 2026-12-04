@@ -9,7 +9,7 @@ import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { Reminders } from "../reminders/Reminders";
 import { Welcome } from "../onboarding/Welcome";
 import { SettingsDialog } from "../settings/SettingsDialog";
-import { useKeyInfo } from "../state/useKeyInfo";
+import { useDeviceMode } from "../state/useDeviceMode";
 import { GlobalShortcuts } from "../keyboard/GlobalShortcuts";
 import { ShortcutsDialog } from "../keyboard/ShortcutsDialog";
 import { localTz } from "../lib/dateLabels";
@@ -42,12 +42,12 @@ export function App() {
   );
 }
 
-/** The board once a sync key is stored; the welcome screen until then. */
+/** The board once this device is local or synced; the welcome screen until then. */
 function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
-  const { info, error, refresh } = useKeyInfo();
+  const { mode, error, refresh } = useDeviceMode();
   const failure = useEngineError() ?? error;
-  if (info === undefined) return failure ? <Alert severity="error">{failure.message}</Alert> : null;
-  if (info === null) return <Welcome onPaired={refresh} />;
+  if (mode === undefined) return failure ? <Alert severity="error">{failure.message}</Alert> : null;
+  if (mode === "welcome") return <Welcome onPaired={refresh} />;
   return <Shell sidebarOpen={sidebarOpen} onMenu={onMenu} />;
 }
 

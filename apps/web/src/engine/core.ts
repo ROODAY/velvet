@@ -3,8 +3,11 @@
 import init, { PrioWasm } from "../../pkg/prio_wasm.js";
 import type { KeyInfo } from "../core/generated/KeyInfo";
 import {
+  type DeviceMode,
   type Event,
   type FromWorker,
+  type JoinCheck,
+  type JoinMode,
   type Request,
   type SyncState,
   type ToWorker,
@@ -16,6 +19,8 @@ const DB_NAME = "prio";
 const SETTINGS_DB = "prio-settings";
 const SETTINGS_STORE = "kv";
 const KEY_NAME = "syncKey";
+const MODE_NAME = "mode";
+const LAST_CLIENT_NAME = "lastClientId";
 const EDIT_SYNC_DELAY_MS = 2000;
 const VISIBLE_SYNC_INTERVAL_MS = 60_000;
 const PORT_TIMEOUT_MS = 90_000;
@@ -58,6 +63,19 @@ async function getKey(): Promise<string | null> {
   return typeof v === "string" ? v : null;
 }
 
+async function getString(name: string): Promise<string | null> {
+  const v = await kv("readonly", (s) => s.get(name) as IDBRequest<unknown>);
+  return typeof v === "string" ? v : null;
+}
+
+const putString = (name: string, value: string) => kv("readwrite", (s) => s.put(value, name));
+
+/** The device mode: a stored key means synced; otherwise `mode = "local"` means local; otherwise nothing is chosen yet. */
+async function getMode(): Promise<DeviceMode> {
+  if ((await getKey()) !== null) return "synced";
+  return (await getString(MODE_NAME)) === "local" ? "local" : "welcome";
+}
+
 export interface PortLike {
   postMessage(m: FromWorker): void;
 }
@@ -90,6 +108,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   let zone: ReturnType<typeof tzTracker> | undefined;
   // Bumped by setKey/clearKey so an in-flight sync cannot overwrite the newer state.
   let keyEpoch = 0;
+  // True while a join runs: the scheduler stays off the engine until it is done.
+  let joining = false;
 
   function setSyncState(next: SyncState) {
     syncState = next;
@@ -100,10 +120,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     const epoch = keyEpoch;
     const key = await getKey();
     if (epoch !== keyEpoch) return;
+    // No key (local only, or nothing chosen yet): never touch the network.
     if (key === null) {
-      setSyncState({ status: "nokey", lastSyncedMs: syncState.lastSyncedMs });
+      setSyncState({ status: "local", lastSyncedMs: syncState.lastSyncedMs });
       return;
     }
+    if (joining) return; // the join syncs by itself
     setSyncState({ status: "syncing", lastSyncedMs: syncState.lastSyncedMs });
     try {
       await prio.sync(key);
@@ -145,6 +167,35 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   function scheduleEditSync() {
     clearTimeout(editTimer);
     editTimer = setTimeout(backgroundSync, EDIT_SYNC_DELAY_MS);
+  }
+
+  /**
+   * Joins `key`. Retrying passes the same mode and the same lastClientId. The key and the account's client id are
+   * stored only after success, except for KeepRemote: it wipes this device's storage, so the key goes in first and
+   * a retry after a failure is then an ordinary sync.
+   */
+  async function join(key: string, mode: JoinMode | null) {
+    PrioWasm.checkKey(key);
+    const clientId = PrioWasm.keyClientId(key);
+    const last = await getString(LAST_CLIENT_NAME);
+    if (inflight) await inflight.catch(() => undefined);
+    joining = true;
+    keyEpoch++;
+    const before = syncState;
+    setSyncState({ status: "syncing", lastSyncedMs: before.lastSyncedMs });
+    try {
+      if (mode === "KeepRemote") await putString(KEY_NAME, key);
+      await prio.join(key, last, mode);
+      if (mode !== "KeepRemote") await putString(KEY_NAME, key);
+      await putString(LAST_CLIENT_NAME, clientId);
+    } catch (e) {
+      setSyncState(mode === "KeepRemote" ? { status: "idle", lastSyncedMs: null } : before);
+      throw e;
+    } finally {
+      joining = false;
+    }
+    setSyncState({ status: "idle", lastSyncedMs: Date.now() });
+    backgroundSync();
   }
 
   // ---- day rollover ----
@@ -209,17 +260,36 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "setKey": {
         const key = req.key.trim(); // pasted keys often carry a newline or spaces
         PrioWasm.checkKey(key); // throws on a malformed key
+        const clientId = PrioWasm.keyClientId(key);
         keyEpoch++;
         await kv("readwrite", (s) => s.put(key, KEY_NAME));
+        await putString(LAST_CLIENT_NAME, clientId);
         backgroundSync();
         return null;
       }
       case "clearKey": {
         keyEpoch++;
         await kv("readwrite", (s) => s.delete(KEY_NAME));
-        setSyncState({ status: "nokey", lastSyncedMs: null });
+        await putString(MODE_NAME, "local"); // lastClientId stays: turning sync on again with the same key is a plain sync
+        setSyncState({ status: "local", lastSyncedMs: null });
         return null;
       }
+      case "deviceMode":
+        return getMode();
+      case "setLocalOnly": {
+        keyEpoch++;
+        await putString(MODE_NAME, "local");
+        setSyncState({ status: "local", lastSyncedMs: null });
+        return null;
+      }
+      case "checkJoin": {
+        const key = req.key.trim();
+        PrioWasm.checkKey(key);
+        return JSON.parse(await prio.checkJoin(key, await getString(LAST_CLIENT_NAME))) as JoinCheck;
+      }
+      case "join":
+        await join(req.key.trim(), req.mode);
+        return null;
       case "keyInfo": {
         const key = await getKey();
         return key === null ? null : (JSON.parse(PrioWasm.checkKey(key)) as KeyInfo);
@@ -259,6 +329,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         console.error("prio worker: change callback", e);
       }
     });
+    // Installs from before the last-account memory have a key and no lastClientId: take it from the key.
+    try {
+      const key = await getKey();
+      if (key !== null && (await getString(LAST_CLIENT_NAME)) === null) await putString(LAST_CLIENT_NAME, PrioWasm.keyClientId(key));
+    } catch (e) {
+      console.error("prio worker: cannot record the last account", e);
+    }
     armMidnight();
     setInterval(() => {
       void checkDay();

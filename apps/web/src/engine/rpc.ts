@@ -2,11 +2,18 @@ import type { Command } from "../core/generated/Command";
 import type { ErrorBody } from "../core/generated/ErrorBody";
 import type { Reminder } from "../core/generated/Reminder";
 import type { ListKey } from "../core/generated/ListKey";
+import type { JoinCheck } from "../core/generated/JoinCheck";
+import type { JoinMode } from "../core/generated/JoinMode";
+
+/** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has a sync key. */
+export type DeviceMode = "welcome" | "local" | "synced";
 
 export type SyncState = {
-  status: "idle" | "syncing" | "offline" | "rejected" | "nokey";
+  status: "idle" | "syncing" | "offline" | "rejected" | "local";
   lastSyncedMs: number | null;
 };
+
+export type { JoinCheck, JoinMode };
 
 export type Request = { id: number } & (
   | { op: "exec"; command: Command }
@@ -21,7 +28,15 @@ export type Request = { id: number } & (
   | { op: "pruneShown"; shown: Record<string, number>; nowMs: number }
   | { op: "sync" }
   | { op: "setKey"; key: string }
+  /** Turns sync off on this device: forgets the key, keeps the tasks and `lastClientId`, and sets the mode to local. */
   | { op: "clearKey" }
+  | { op: "deviceMode" }
+  /** Welcome's "Use on this device only". */
+  | { op: "setLocalOnly" }
+  /** Whether joining `key` needs a question (resolves to a `JoinCheck`). */
+  | { op: "checkJoin"; key: string }
+  /** Joins `key`; the key is stored after success (for `KeepRemote`, before the call). `mode` is null when no question was asked. */
+  | { op: "join"; key: string; mode: JoinMode | null }
   | { op: "keyInfo" }
   /** The stored sync key itself (the secret), for the Settings "Show key" panel; null when there is none. */
   | { op: "showKey" }
