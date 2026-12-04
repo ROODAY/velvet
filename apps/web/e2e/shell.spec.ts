@@ -76,6 +76,7 @@ test("create list dialog: Done is disabled while empty", async ({ freshPage: pag
 });
 
 test("starred route is served and shows the starred card", async ({ freshPage: page }) => {
+  await openApp(page);
   await page.goto("/starred?test=1");
   await expect(cards(page)).toHaveText(["Starred"]);
   await expect(sidebar(page).getByRole("link", { name: "Starred" })).toHaveAttribute("aria-current", "page");

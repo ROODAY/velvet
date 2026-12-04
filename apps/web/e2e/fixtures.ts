@@ -119,10 +119,21 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 
 export { expect };
 
-/** Opens the app with the test hook and waits for the engine. */
-export async function openApp(page: Page): Promise<void> {
+/**
+ * Opens the app with the test hook and waits for the engine and the board.
+ * Unless `paired: false`, a fresh sync key for this test's sync server is stored first (when the browser has none),
+ * so the app shows the board and not the welcome screen. Onboarding tests pass `paired: false`.
+ */
+export async function openApp(page: Page, opts: { paired?: boolean } = {}): Promise<void> {
   await page.goto("/?test=1");
   await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
+  if (opts.paired === false) return;
+  await page.evaluate(async () => {
+    const prio = window.__prio!;
+    if ((await prio.call({ op: "keyInfo" })) !== null) return;
+    const key = await prio.call<string>({ op: "generateKey" });
+    await prio.call({ op: "setKey", key });
+  });
   // The engine can be ready before the app has rendered its lists. Until then the sidebar is still growing (its
   // "Create new list" button moves down when the rows arrive, so a click can miss it) and the board is a placeholder
   // that is replaced by the real one: wait for both.

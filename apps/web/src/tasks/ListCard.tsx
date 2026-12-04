@@ -80,7 +80,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     if (out === undefined) return false;
     const created = typeof out === "object" && "Task" in out ? out.Task : null;
     const justSaved = (e: NonNullable<Editing>) => e.kind === "new" && e.key === key;
-    if (how === "subtask" && created !== null && parent === null && v.repeat === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: created });
+    if (how === "subtask" && created !== null && parent === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: created });
     else if (how === "close") closeIf(justSaved);
     else replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent });
     return true;
@@ -96,12 +96,13 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     if (JSON.stringify(v.repeat) !== JSON.stringify(base.repeat)) patch.repeat = v.repeat;
     if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } })) === undefined) return false;
     const justSaved = (e: NonNullable<Editing>) => e.kind === "edit" && e.id === item.id;
-    if (how === "subtask" && item.parent === null && v.repeat === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
+    if (how === "subtask" && item.parent === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
     else closeIf(justSaved);
     return true;
   };
 
   const moveTask = (id: string, action: MoveAction) => {
+    if (!myOrder) return; // like dragging, keyboard moves only apply in My order
     const to = keyMove(open, id, action);
     if (!to) return;
     requestFocus(id);

@@ -22,9 +22,33 @@ const rowTitles = (scope: Locator) => scope.getByTestId("task-title");
 const row = (scope: Locator, title: string) => rows(scope).filter({ has: scope.page().getByTestId("task-title").filter({ hasText: new RegExp(`^${title}$`) }) });
 const view = (page: Page, key: "MyTasks" | { Named: string } = "MyTasks") => page.evaluate((k) => window.__prio!.call<ListView>({ op: "listView", key: k }), key);
 
-// dnd-kit works out the drop target on animation frames after the pointer events; a release right after the
-// last move can land on the previous target (seen in WebKit). People pause before releasing; so do we.
-const SETTLE_MS = 150;
+/**
+ * dnd-kit works out the drop target on animation frames after the pointer events; a release right after the last
+ * move can land on the previous target (seen in WebKit). Everything it moves while dragging (the dragged row or card
+ * and the rows and cards that make way for it) shows in the elements' transforms, so once those have not changed for
+ * several frames in a row after the last pointer move, dnd-kit has caught up with the pointer.
+ */
+async function settled(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const signature = () =>
+          [...document.querySelectorAll<HTMLElement>('[data-testid="list-card"], [data-testid="task-row"]')]
+            .map((el) => [el, el.parentElement].map((e) => getComputedStyle(e!).transform).join("|"))
+            .join(";");
+        let last = signature();
+        let stable = 0;
+        const tick = () => {
+          const now = signature();
+          stable = now === last ? stable + 1 : 0;
+          last = now;
+          if (stable >= 6) resolve();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+}
 
 /** A mouse drag from a point inside `source` to a point inside `target`, offset by `dx`, in small steps. */
 async function drag(page: Page, source: Locator, target: Locator, opts: { dx?: number; yFrac?: number; sourceX?: number } = {}) {
@@ -35,8 +59,10 @@ async function drag(page: Page, source: Locator, target: Locator, opts: { dx?: n
   await page.mouse.move(sx, sy);
   await page.mouse.down();
   await page.mouse.move(sx, sy + 8, { steps: 4 });
-  await page.mouse.move(t.x + (opts.sourceX ?? 150) + (opts.dx ?? 0), t.y + t.height * (opts.yFrac ?? 0.5), { steps: 20 });
-  await page.waitForTimeout(SETTLE_MS);
+  const ex = t.x + (opts.sourceX ?? 150) + (opts.dx ?? 0);
+  const ey = t.y + t.height * (opts.yFrac ?? 0.5);
+  await page.mouse.move(ex, ey, { steps: 20 });
+  await settled(page);
   await page.mouse.up();
 }
 
@@ -129,8 +155,10 @@ test("reorder cards reorders sidebar", async ({ freshPage: page }) => {
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
   await page.mouse.down();
   await page.mouse.move(h.x + h.width / 2 - 5, h.y + h.height / 2 + 5, { steps: 3 });
-  await page.mouse.move(target.x + 40, target.y + target.height / 2, { steps: 25 });
-  await page.waitForTimeout(SETTLE_MS);
+  const ex = target.x + 40;
+  const ey = target.y + target.height / 2;
+  await page.mouse.move(ex, ey, { steps: 25 });
+  await settled(page);
   await page.mouse.up();
   await expect(titles).toHaveText(["Reading", "My Tasks", "Errands"]);
   await expect(sidebarItems).toHaveText([/Reading/, /My Tasks/, /Errands/]);

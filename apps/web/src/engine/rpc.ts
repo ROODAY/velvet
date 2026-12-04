@@ -19,6 +19,8 @@ export type Request = { id: number } & (
   | { op: "setKey"; key: string }
   | { op: "clearKey" }
   | { op: "keyInfo" }
+  /** The stored sync key itself (the secret), for the Settings "Show key" panel; null when there is none. */
+  | { op: "showKey" }
   | { op: "generateKey" }
   | { op: "poke"; reason: "focus" | "edit" }
   /** Test-only (reached through the `?test=1` hook): shifts the worker's notion of now; null restores the real clock. */

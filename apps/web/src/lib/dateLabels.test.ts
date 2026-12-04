@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { When } from "../core/generated/When";
-import { civilToIso, completedLabel, deadlineLabel, nextHalfHour, nextLabel, whenLabel } from "./dateLabels";
+import { civilToIso, completedLabel, deadlineLabel, nextHalfHour, nextLabel, relativeTime, whenLabel } from "./dateLabels";
 
 const LA = "America/Los_Angeles";
 const at = (iso: string) => new Date(iso);
@@ -111,5 +111,33 @@ describe("civilToIso", () => {
   it("is stable across DST changes", () => {
     expect(civilToIso("2026-03-08", 1, 30, LA)).toBe("2026-03-08T09:30:00Z");
     expect(civilToIso("2026-03-08", 3, 30, LA)).toBe("2026-03-08T10:30:00Z");
+  });
+});
+
+describe("relativeTime", () => {
+  const now = Date.UTC(2026, 11, 3, 15, 0, 0);
+  const ago = (ms: number) => relativeTime(now - ms, now, "UTC");
+  it("says just now under a minute (and for clock skew into the future)", () => {
+    expect(ago(0)).toBe("just now");
+    expect(ago(59_999)).toBe("just now");
+    expect(ago(-5_000)).toBe("just now");
+  });
+  it("counts minutes under an hour", () => {
+    expect(ago(60_000)).toBe("1 min ago");
+    expect(ago(5 * 60_000)).toBe("5 min ago");
+    expect(ago(59 * 60_000 + 59_000)).toBe("59 min ago");
+  });
+  it("counts hours under a day", () => {
+    expect(ago(60 * 60_000)).toBe("1 hr ago");
+    expect(ago(2 * 3_600_000 + 1)).toBe("2 hr ago");
+    expect(ago(23 * 3_600_000 + 59 * 60_000)).toBe("23 hr ago");
+  });
+  it("falls back to a date, with the year when it is not this year", () => {
+    expect(ago(24 * 3_600_000)).toBe("Dec 2");
+    expect(relativeTime(Date.UTC(2026, 0, 5, 12), now, "UTC")).toBe("Jan 5");
+    expect(relativeTime(Date.UTC(2025, 11, 30, 12), now, "UTC")).toBe("Dec 30, 2025");
+  });
+  it("uses the given zone for the date", () => {
+    expect(relativeTime(Date.UTC(2026, 10, 1, 23, 30), now, "Asia/Tokyo")).toBe("Nov 2");
   });
 });

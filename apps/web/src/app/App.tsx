@@ -6,6 +6,9 @@ import type { EngineClient } from "../engine/client";
 import type { ListSummary } from "../core/generated/ListSummary";
 import { CreateDialog } from "../dialogs/CreateDialog";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
+import { Welcome } from "../onboarding/Welcome";
+import { SettingsDialog } from "../settings/SettingsDialog";
+import { useKeyInfo } from "../state/useKeyInfo";
 import { GlobalShortcuts } from "../keyboard/GlobalShortcuts";
 import { ShortcutsDialog } from "../keyboard/ShortcutsDialog";
 import { localTz } from "../lib/dateLabels";
@@ -31,11 +34,20 @@ export function App() {
       <CssBaseline />
       <LocalizationProvider dateAdapter={AdapterDayjs}>
         <SnackProvider>
-          <Shell sidebarOpen={prefs.sidebarOpen} onMenu={() => setPrefs({ sidebarOpen: !prefs.sidebarOpen })} />
+          <Gate sidebarOpen={prefs.sidebarOpen} onMenu={() => setPrefs({ sidebarOpen: !prefs.sidebarOpen })} />
         </SnackProvider>
       </LocalizationProvider>
     </ThemeProvider>
   );
+}
+
+/** The board once a sync key is stored; the welcome screen until then. */
+function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
+  const { info, refresh } = useKeyInfo();
+  const engineError = useEngineError();
+  if (info === undefined) return engineError ? <Alert severity="error">{engineError.message}</Alert> : null;
+  if (info === null) return <Welcome onPaired={refresh} />;
+  return <Shell sidebarOpen={sidebarOpen} onMenu={onMenu} />;
 }
 
 function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
@@ -49,6 +61,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   const [createOpenedAt, setCreateOpenedAt] = useState<Date | null>(null);
   const [creatingList, setCreatingList] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
+  const [settings, setSettings] = useState(false);
 
   const createList = async (name: string) => {
     if (!engine) throw new Error("Engine not ready");
@@ -61,7 +74,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   return (
     <Box sx={{ height: "100vh", display: "flex", flexDirection: "column" }}>
       <GlobalShortcuts onCreate={openCreate} onNewList={() => setCreatingList(true)} onShortcuts={() => setShortcuts(true)} />
-      <TopBar onMenu={onMenu} onShortcuts={() => setShortcuts(true)} />
+      <TopBar onMenu={onMenu} onShortcuts={() => setShortcuts(true)} onSettings={() => setSettings(true)} />
       {failure && <Alert severity="error">{failure.message}</Alert>}
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
         {sidebarOpen && <Sidebar lists={lists} onCreate={openCreate} onNewList={() => setCreatingList(true)} />}
@@ -70,6 +83,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
       <CreateDialog open={createOpenedAt !== null} lists={lists ?? []} now={createOpenedAt ?? new Date()} tz={localTz()} onClose={() => setCreateOpenedAt(null)} />
       <ListNameDialog open={creatingList} title="Create new list" onSubmit={createList} onClose={() => setCreatingList(false)} />
       <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
+      <SettingsDialog open={settings} onClose={() => setSettings(false)} />
     </Box>
   );
 }

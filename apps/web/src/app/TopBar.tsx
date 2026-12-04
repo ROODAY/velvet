@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Box, IconButton, Menu, MenuItem, Typography } from "@mui/material";
 import { Icon } from "./Icon";
+import { SyncStatus } from "./SyncStatus";
 
 function Logo() {
   return (
@@ -11,7 +12,7 @@ function Logo() {
   );
 }
 
-export function TopBar({ onMenu, onShortcuts }: { onMenu: () => void; onShortcuts: () => void }) {
+export function TopBar({ onMenu, onShortcuts, onSettings }: { onMenu: () => void; onShortcuts: () => void; onSettings: () => void }) {
   const [help, setHelp] = useState<HTMLElement | null>(null);
   return (
     <Box component="header" sx={{ height: 48, display: "flex", alignItems: "center", px: 1, gap: 0.5, flexShrink: 0 }}>
@@ -38,11 +39,8 @@ export function TopBar({ onMenu, onShortcuts }: { onMenu: () => void; onShortcut
           Keyboard shortcuts
         </MenuItem>
       </Menu>
-      {/* Task 10 wires the real sync status here. */}
-      <IconButton aria-label="Sync status">
-        <Icon name="cloud" />
-      </IconButton>
-      <IconButton aria-label="Settings">
+      <SyncStatus />
+      <IconButton aria-label="Settings" onClick={onSettings}>
         <Icon name="settings" />
       </IconButton>
     </Box>

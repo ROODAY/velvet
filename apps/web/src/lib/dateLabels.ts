@@ -129,3 +129,14 @@ export function weekdayOf(ymdStr: string): number {
   const c = parseYmd(ymdStr);
   return c ? weekday(c) : 0;
 }
+
+/** "just now", "5 min ago", "2 hr ago", else the date ("Dec 2", or "Dec 30, 2025" in another year). */
+export function relativeTime(ms: number, nowMs: number, tz: string): string {
+  const age = nowMs - ms;
+  if (age < 60_000) return "just now";
+  if (age < 3_600_000) return `${Math.floor(age / 60_000)} min ago`;
+  if (age < 86_400_000) return `${Math.floor(age / 3_600_000)} hr ago`;
+  const c = zonedParts(ms, tz);
+  const label = `${MONTHS[c.m - 1]} ${c.d}`;
+  return c.y === zonedParts(nowMs, tz).y ? label : `${label}, ${c.y}`;
+}

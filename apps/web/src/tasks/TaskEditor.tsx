@@ -43,7 +43,7 @@ const quickChipSx = (selected: boolean) =>
     fontWeight: 500,
   }) as const;
 
-/** Inline editor for adding or editing a task: saves on Enter or a click outside, cancels on Escape or an empty title. */
+/** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
 export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
   const [base] = useState<EditorValues>(() => ({
@@ -133,11 +133,11 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
       data-testid="task-editor"
       sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1.5, py: 1, bgcolor: "action.hover", ml: isSubtask ? 6.5 : 0 }}
       onKeyDown={(e) => {
-        // Escape in a picker or dialog (rendered in a portal) must not cancel the editor.
+        // Escape is "Exit edit mode", same as Shift+Enter: it saves (an empty draft is discarded).
+        // Escape in a picker or dialog (rendered in a portal) is not for the editor.
         if (e.key === "Escape" && box.current?.contains(e.target as Node)) {
           e.preventDefault();
-          finished.current = true;
-          onCancel();
+          finish("close");
         }
       }}
     >
@@ -148,6 +148,7 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
           fullWidth
           value={values.title}
           // The title is a single line: Enter saves, Shift+Enter inserts nothing, pasted line breaks become spaces.
+          // (Escape, handled on the editor box, saves too.)
           onChange={(e) => set({ title: e.target.value.replace(/[\r\n]+/g, " ") })}
           inputRef={titleInput}
           placeholder="Title"

@@ -121,6 +121,21 @@ test("ctrl+up and ctrl+down move a task", async ({ freshPage: page }) => {
   expect(await order(page)).toEqual(["One", "Three", "Two"]);
 });
 
+test("keyboard moves do nothing outside My order", async ({ freshPage: page }) => {
+  await openApp(page);
+  await seed(page, ["One", "Two", "Three"]);
+  await exec(page, { SetListSort: { list: "MyTasks", sort: "Title" } });
+  const c = card(page);
+  await row(c, "Two").focus();
+  await page.keyboard.press("Control+ArrowUp");
+  await page.keyboard.press("Control+Shift+ArrowDown");
+  await page.keyboard.press("Control+]");
+  await expect(row(c, "Two")).toHaveAttribute("data-depth", "0");
+  await exec(page, { SetListSort: { list: "MyTasks", sort: "MyOrder" } });
+  await expect(rowTitles(c)).toHaveText(["One", "Two", "Three"]);
+  expect(await order(page)).toEqual(["One", "Two", "Three"]);
+});
+
 test("ctrl+shift+up and ctrl+shift+down move a task to the top and bottom", async ({ freshPage: page }) => {
   await openApp(page);
   await seed(page, ["One", "Two", "Three"]);
@@ -209,13 +224,20 @@ test("escape and shift+enter exit edit mode, enter adds, ctrl+alt+enter adds a s
   await row(c, "One").click();
   await page.keyboard.press("Escape");
   await expect(page.getByPlaceholder("Title")).toHaveCount(0);
-  // Shift+Enter saves and exits.
+  // Escape saves what was typed, like Shift+Enter.
   await row(c, "One").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("?");
+  await page.keyboard.press("Escape");
+  await expect(page.getByPlaceholder("Title")).toHaveCount(0);
+  await expect(rowTitles(c)).toHaveText(["One?"]);
+  // Shift+Enter saves and exits.
+  await row(c, "One\\?").click();
   await page.keyboard.press("End"); // the editor opens with the title selected
   await page.keyboard.type("!");
   await page.keyboard.press("Shift+Enter");
   await expect(page.getByPlaceholder("Title")).toHaveCount(0);
-  await expect(rowTitles(c)).toHaveText(["One!"]);
+  await expect(rowTitles(c)).toHaveText(["One?!"]);
   // Enter while adding saves and opens another editor.
   await c.getByRole("button", { name: "Add a task" }).click();
   await page.keyboard.type("Two");
@@ -224,12 +246,12 @@ test("escape and shift+enter exit edit mode, enter adds, ctrl+alt+enter adds a s
   // Ctrl+Alt+Enter saves and opens a subtask editor under the new task.
   await page.keyboard.type("Three");
   await page.keyboard.press("Control+Alt+Enter");
-  await expect(rowTitles(c)).toHaveText(["Three", "Two", "One!"]);
+  await expect(rowTitles(c)).toHaveText(["Three", "Two", "One?!"]);
   await expect(page.getByPlaceholder("Title")).toHaveValue("");
   await expect(page.getByPlaceholder("Title")).toBeFocused();
   await page.keyboard.type("Sub");
   await page.keyboard.press("Enter");
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // the new empty draft is discarded
   await expect(row(c, "Sub")).toHaveAttribute("data-depth", "1");
   const v = await view(page);
   expect(v.open[0].task.title).toBe("Three");

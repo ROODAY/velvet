@@ -42,10 +42,12 @@ test("two tabs share one engine", async ({ freshPage: a }) => {
 });
 
 test("syncs with the CLI", async ({ freshPage: page, cli }) => {
-  await openApp(page);
+  // Unpaired: a replica that already synced against another key cannot switch to the CLI's.
+  await openApp(page, { paired: false });
   const key = await page.evaluate(() => window.__prio!.call<string>({ op: "generateKey" }));
   expect(key).toMatch(/^prio1:/);
   await page.evaluate((k) => window.__prio!.call({ op: "setKey", key: k }), key);
+  await page.getByTestId("list-card").first().waitFor();
 
   await cli(["key-set", "-"], { key });
   await cli(["add", "From CLI"]);

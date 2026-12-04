@@ -193,9 +193,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "sync":
         return requestSync();
       case "setKey": {
-        PrioWasm.checkKey(req.key); // throws on a malformed key
+        const key = req.key.trim(); // pasted keys often carry a newline or spaces
+        PrioWasm.checkKey(key); // throws on a malformed key
         keyEpoch++;
-        await kv("readwrite", (s) => s.put(req.key, KEY_NAME));
+        await kv("readwrite", (s) => s.put(key, KEY_NAME));
         backgroundSync();
         return null;
       }
@@ -209,6 +210,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         const key = await getKey();
         return key === null ? null : (JSON.parse(PrioWasm.checkKey(key)) as KeyInfo);
       }
+      case "showKey":
+        return getKey();
       case "generateKey":
         return PrioWasm.generateKey(`${self.location.origin}/sync`);
       case "testNow":
