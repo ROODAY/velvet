@@ -160,12 +160,17 @@ fn join_merge_flag_merges() {
 #[test]
 fn join_flags_are_mutually_exclusive() {
     let a = tempfile::tempdir().unwrap();
-    Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", a.path())
-        .args(["join", "x", "--merge", "--keep-local"])
-        .assert()
-        .code(1);
+    let key = prio(a.path(), &["key-generate", "http://127.0.0.1:1"])
+        .trim()
+        .to_string();
+    for pair in [
+        ["--merge", "--keep-local"],
+        ["--keep-local", "--keep-server"],
+        ["--merge", "--keep-server"],
+    ] {
+        let err = fail(a.path(), &["join", &key, pair[0], pair[1]]);
+        assert!(err.contains("cannot be used with"), "{pair:?}: {err}");
+    }
 }
 
 /// The views collapse same-name lists, so two matches cannot be reached by

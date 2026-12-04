@@ -465,7 +465,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             };
             let key = SyncKey::decode(&encoded)?;
             let outcome = engine.sync(key.config(false)).await?;
-            write_last_client(dir, key.client_id)?;
+            write_last_client(dir, key.client_id);
             if json {
                 return print_json(&serde_json::json!({ "changed": outcome.changed }));
             }
@@ -518,7 +518,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             if !keep_server {
                 write_key(dir, &encoded, false)?;
             }
-            write_last_client(dir, key.client_id)?;
+            write_last_client(dir, key.client_id);
             if json {
                 return print_json(&serde_json::json!({ "changed": outcome.changed }));
             }
@@ -588,9 +588,11 @@ fn read_last_client(dir: &Path) -> Option<uuid::Uuid> {
     uuid::Uuid::parse_str(s.trim()).ok()
 }
 
-fn write_last_client(dir: &Path, id: uuid::Uuid) -> Result<()> {
-    std::fs::write(dir.join(LAST_CLIENT_FILE), id.to_string())
-        .map_err(|e| anyhow!("cannot write {LAST_CLIENT_FILE}: {:?}", e.kind()))
+/// Best effort: the sync already happened, so a failure only warns.
+fn write_last_client(dir: &Path, id: uuid::Uuid) {
+    if let Err(e) = std::fs::write(dir.join(LAST_CLIENT_FILE), id.to_string()) {
+        eprintln!("warning: cannot write {LAST_CLIENT_FILE}: {:?}", e.kind());
+    }
 }
 
 /// Parent to keep when moving to `list` without `--parent`/`--top`: the
