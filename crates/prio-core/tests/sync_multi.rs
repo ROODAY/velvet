@@ -49,6 +49,7 @@ fn new_task(list: ListKey, title: &str) -> NewTask {
         title: title.into(),
         details: String::new(),
         when: None,
+        deadline: None,
         starred: false,
         repeat: None,
     }

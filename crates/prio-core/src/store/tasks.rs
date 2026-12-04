@@ -98,6 +98,9 @@ impl<S: Storage> Store<S> {
                 return invalid("a repeating task needs a date");
             }
             rule.validate()?;
+            if t.deadline.is_some() {
+                return invalid("a repeating task can't have a deadline");
+            }
         }
         let (list, parent) = match t.parent {
             Some(p) => (self.check_parent(p)?.list, Some(p)),
@@ -120,6 +123,7 @@ impl<S: Storage> Store<S> {
             parent,
             order: Some(order),
             when: t.when,
+            deadline: t.deadline,
             starred_at: t.starred.then_some(now),
             status: TaskStatus::Open,
             repeat: t.repeat,
@@ -139,7 +143,7 @@ impl<S: Storage> Store<S> {
     pub async fn update_task(&mut self, id: TaskId, p: TaskPatch) -> Result<()> {
         let prev = self.live_task(id)?;
         let mut rec = prev.clone();
-        let touches_schedule = p.repeat.is_some() || p.when.is_some();
+        let touches_schedule = p.repeat.is_some() || p.when.is_some() || p.deadline.is_some();
         if let Some(title) = p.title {
             let title = title.trim();
             if title.is_empty() {
@@ -153,6 +157,9 @@ impl<S: Storage> Store<S> {
         if let Some(when) = p.when {
             rec.when = when;
         }
+        if let Some(deadline) = p.deadline {
+            rec.deadline = deadline;
+        }
         let repeat_patched = matches!(p.repeat, Some(Some(_)));
         if let Some(repeat) = p.repeat {
             rec.repeat = repeat;
@@ -163,6 +170,9 @@ impl<S: Storage> Store<S> {
             rule.validate()?;
             if rec.when.is_none() {
                 return invalid("a repeating task needs a date");
+            }
+            if rec.deadline.is_some() {
+                return invalid("a repeating task can't have a deadline");
             }
         }
         if repeat_patched && !self.subtasks_of(id).is_empty() {
@@ -249,6 +259,7 @@ impl<S: Storage> Store<S> {
             let s = TaskRecord {
                 id: sid,
                 when: Some(next),
+                deadline: None,
                 repeat_count: prev.repeat_count + 1,
                 entry: Some(now),
                 status: TaskStatus::Open,
@@ -374,6 +385,7 @@ mod tests {
             title: title.into(),
             details: String::new(),
             when: None,
+            deadline: None,
             starred: false,
             repeat: None,
         }
@@ -948,5 +960,71 @@ mod tests {
             )
             .await;
         assert!(e.is_err());
+    }
+
+    #[tokio::test]
+    async fn deadline_rules() {
+        let mut s = mem_store(TZ).await;
+        let dl = NaiveDate::from_ymd_opt(2026, 1, 20).unwrap();
+        let a = s.add_task(new("a")).await.unwrap();
+        let set = |d| TaskPatch {
+            deadline: Some(d),
+            ..Default::default()
+        };
+        s.update_task(a, set(Some(dl))).await.unwrap();
+        assert_eq!(s.index().task(a).unwrap().deadline, Some(dl));
+        let data = s.load_data(a.0).await.unwrap().unwrap();
+        assert_eq!(data.get("prio.deadline"), Some("2026-01-20"));
+        assert!(data.get("due").is_some());
+        s.update_task(a, set(None)).await.unwrap();
+        assert_eq!(s.index().task(a).unwrap().deadline, None);
+        let data = s.load_data(a.0).await.unwrap().unwrap();
+        assert!(data.get("prio.deadline").is_none() && data.get("due").is_none());
+
+        // Deadline then repeat, and repeat then deadline, are both rejected.
+        s.update_task(a, set(Some(dl))).await.unwrap();
+        let rep = TaskPatch {
+            when: Some(Some(day(1))),
+            repeat: Some(Some(daily(RepeatEnd::Never))),
+            ..Default::default()
+        };
+        assert!(matches!(
+            s.update_task(a, rep).await,
+            Err(PrioError::InvalidInput(_))
+        ));
+        let b = s
+            .add_task(NewTask {
+                when: Some(day(1)),
+                repeat: Some(daily(RepeatEnd::Never)),
+                ..new("b")
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            s.update_task(b, set(Some(dl))).await,
+            Err(PrioError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            s.add_task(NewTask {
+                when: Some(day(1)),
+                repeat: Some(daily(RepeatEnd::Never)),
+                deadline: Some(dl),
+                ..new("c")
+            })
+            .await,
+            Err(PrioError::InvalidInput(_))
+        ));
+        // Clearing the deadline while setting a repeat is fine.
+        s.update_task(
+            a,
+            TaskPatch {
+                when: Some(Some(day(1))),
+                repeat: Some(Some(daily(RepeatEnd::Never))),
+                deadline: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     }
 }

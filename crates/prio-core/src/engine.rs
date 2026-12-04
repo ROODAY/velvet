@@ -370,6 +370,7 @@ mod tests {
             title: title.into(),
             details: String::new(),
             when: None,
+            deadline: None,
             starred: false,
             repeat: None,
         }

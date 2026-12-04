@@ -139,6 +139,7 @@ fn item(t: &TaskRecord) -> TaskItem {
         list: t.list.clone(),
         parent: t.parent,
         when: t.when.clone(),
+        deadline: t.deadline,
         starred: t.starred_at.is_some(),
         completed: t.status == TaskStatus::Completed,
         completed_at: t.completed_at,
@@ -228,6 +229,21 @@ pub fn list_view(index: &Index, key: &ListKey) -> Result<ListView> {
                 (None, None) => Ordering::Equal,
             }
             .then_with(|| my_order(a, b))
+        }),
+        SortMode::Deadline => top.sort_by(|a, b| {
+            match (a.deadline, b.deadline) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+            .then_with(|| my_order(a, b))
+        }),
+        SortMode::Title => top.sort_by(|a, b| {
+            a.title
+                .to_lowercase()
+                .cmp(&b.title.to_lowercase())
+                .then_with(|| my_order(a, b))
         }),
         SortMode::StarredRecently => top.sort_by(|a, b| {
             match (a.starred_at, b.starred_at) {
@@ -346,6 +362,7 @@ mod tests {
             parent: None,
             order: None,
             when: None,
+            deadline: None,
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,
@@ -729,5 +746,67 @@ mod tests {
         let r = reminders(&idx, from, to, None);
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].title, "timed");
+    }
+
+    #[test]
+    fn sort_deadline_and_title() {
+        let l = |s: SortMode| {
+            let mut r = list_rec(100, "L", None);
+            r.sort = s;
+            r
+        };
+        let d = |day: u32| Some(NaiveDate::from_ymd_opt(2026, 3, day).unwrap());
+        let mk = |n: u128, title: &str, order: &str, deadline| {
+            let mut t = task(n, title, named("L"));
+            t.order = Some(order.into());
+            t.deadline = deadline;
+            t
+        };
+        // My order: a, b, c, d, e.
+        let tasks = vec![
+            mk(1, "banana", "a", d(9)),
+            mk(2, "Apple", "b", None),
+            mk(3, "cherry", "c", d(2)),
+            mk(4, "apple pie", "d", d(9)),
+            mk(5, "Zed", "e", None),
+        ];
+        let idx = build(tasks.clone(), vec![l(SortMode::Deadline)], None);
+        // Earliest first; ties and no-deadline tasks fall back to my order.
+        assert_eq!(
+            titles(&list_view(&idx, &named("L")).unwrap()),
+            vec!["cherry", "banana", "apple pie", "Apple", "Zed"]
+        );
+        let idx = build(tasks.clone(), vec![l(SortMode::Title)], None);
+        assert_eq!(
+            titles(&list_view(&idx, &named("L")).unwrap()),
+            vec!["Apple", "apple pie", "banana", "cherry", "Zed"]
+        );
+        // Subtasks stay in my order under their parent.
+        let mut s1 = mk(6, "z-sub", "a", d(20));
+        s1.parent = Some(TaskId(u(1)));
+        let mut s2 = mk(7, "a-sub", "b", d(1));
+        s2.parent = Some(TaskId(u(1)));
+        let mut all = tasks;
+        all.extend([s1, s2]);
+        for mode in [SortMode::Deadline, SortMode::Title] {
+            let idx = build(all.clone(), vec![l(mode)], None);
+            let v = list_view(&idx, &named("L")).unwrap();
+            let banana = v.open.iter().find(|n| n.task.title == "banana").unwrap();
+            let subs: Vec<_> = banana.subtasks.iter().map(|t| t.title.as_str()).collect();
+            assert_eq!(subs, vec!["z-sub", "a-sub"]);
+        }
+        // The view model carries the deadline.
+        let idx = build(all, vec![l(SortMode::Deadline)], None);
+        assert_eq!(task_lookup(&idx, 3).unwrap().deadline, d(2));
+    }
+
+    #[test]
+    fn deadline_never_reminds() {
+        let mut t = task(1, "due soon", ListKey::MyTasks);
+        t.deadline = Some(NaiveDate::from_ymd_opt(2026, 12, 5).unwrap());
+        let idx = Index::from_records([(t.id.0, Record::Task(t))], Los_Angeles);
+        let from = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let to = Utc.with_ymd_and_hms(2026, 12, 10, 0, 0, 0).unwrap();
+        assert!(reminders(&idx, from, to, NaiveTime::from_hms_opt(9, 0, 0)).is_empty());
     }
 }

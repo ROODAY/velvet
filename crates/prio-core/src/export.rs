@@ -47,6 +47,7 @@ mod tests {
             title: t.into(),
             details: "d".into(),
             when: None,
+            deadline: None,
             starred: false,
             repeat: None,
         };

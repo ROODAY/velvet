@@ -80,6 +80,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         parent: task_id(data, PARENT),
         order,
         when: decode_when(nonempty(data, SCHEDULED), nonempty(data, ALLDAY), tz),
+        deadline: decode_deadline(nonempty(data, DEADLINE)),
         starred_at,
         status,
         repeat: nonempty(data, REPEAT).and_then(|s| RepeatRule::from_rrule(s).ok()),
@@ -108,6 +109,13 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
         }
         None => (None, None),
     };
+    let (due, deadline) = match r.deadline {
+        Some(d) => {
+            let (due, deadline) = encode_deadline(d, tz);
+            (Some(due), Some(deadline))
+        }
+        None => (None, None),
+    };
     vec![
         (DESCRIPTION, Some(r.title.clone())),
         (
@@ -133,6 +141,8 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
         (ORDER, r.order.clone().filter(|s| !s.is_empty())),
         (SCHEDULED, scheduled),
         (ALLDAY, allday),
+        (DUE, due),
+        (DEADLINE, deadline),
         // Taskwarrior tag convention: presence with an empty value.
         (TAG_STARRED, r.starred_at.map(|_| String::new())),
         (STARRED_AT, r.starred_at.map(encode_ts)),
@@ -265,6 +275,7 @@ mod tests {
             parent: Some(TaskId(u(2))),
             order: Some("a0".into()),
             when: Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 3, 8).unwrap())),
+            deadline: None,
             starred_at: Some(ts(1_700_000_100)),
             status: TaskStatus::Completed,
             repeat: Some(RepeatRule {
@@ -430,6 +441,7 @@ mod tests {
             parent: None,
             order: None,
             when: Some(When::At(ts(1_700_000_000))),
+            deadline: None,
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,

@@ -8,6 +8,7 @@ use uuid::Uuid;
 pub const DESCRIPTION: &str = "description";
 pub const STATUS: &str = "status";
 pub const PROJECT: &str = "project";
+/// Mirror of `prio.deadline` (end of that day, local) for Taskwarrior; never read back.
 pub const DUE: &str = "due";
 pub const SCHEDULED: &str = "scheduled";
 pub const END: &str = "end";
@@ -17,6 +18,7 @@ pub const TAG_STARRED: &str = "tag_starred";
 pub const DETAILS: &str = "prio.details";
 pub const PARENT: &str = "prio.parent";
 pub const ORDER: &str = "prio.order";
+pub const DEADLINE: &str = "prio.deadline";
 pub const ALLDAY: &str = "prio.allday";
 pub const STARRED_AT: &str = "prio.starred_at";
 pub const COMPLETED_WITH: &str = "prio.completed_with";
@@ -68,6 +70,22 @@ pub fn decode_when(scheduled: Option<&str>, allday: Option<&str>, _tz: Tz) -> Op
     decode_ts(scheduled?).map(When::At)
 }
 
+/// Returns `(due, prio.deadline)`: `due` is 23:59:59 local on `d` in `tz`;
+/// `prio.deadline` (the `YYYY-MM-DD` date) is authoritative.
+pub fn encode_deadline(d: NaiveDate, tz: Tz) -> (String, String) {
+    let eod = d.and_hms_opt(23, 59, 59).expect("23:59:59 is valid");
+    let due = match tz.from_local_datetime(&eod) {
+        LocalResult::Single(t) => t.with_timezone(&Utc),
+        LocalResult::Ambiguous(t, _) => t.with_timezone(&Utc),
+        LocalResult::None => eod.and_utc(),
+    };
+    (encode_ts(due), d.format("%Y-%m-%d").to_string())
+}
+
+pub fn decode_deadline(deadline: Option<&str>) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(deadline?.trim(), "%Y-%m-%d").ok()
+}
+
 fn local_noon(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
     let noon = d.and_hms_opt(12, 0, 0).expect("12:00:00 is valid");
     match tz.from_local_datetime(&noon) {
@@ -83,7 +101,9 @@ impl SortMode {
         match self {
             SortMode::MyOrder => "my_order",
             SortMode::Date => "date",
+            SortMode::Deadline => "deadline",
             SortMode::StarredRecently => "starred_recently",
+            SortMode::Title => "title",
         }
     }
 
@@ -91,6 +111,8 @@ impl SortMode {
     pub fn parse(s: &str) -> SortMode {
         match s {
             "date" => SortMode::Date,
+            "deadline" => SortMode::Deadline,
+            "title" => SortMode::Title,
             "starred_recently" => SortMode::StarredRecently,
             _ => SortMode::MyOrder,
         }
@@ -201,15 +223,36 @@ mod tests {
 
     #[test]
     fn sort_mode_strings() {
-        for m in [SortMode::MyOrder, SortMode::Date, SortMode::StarredRecently] {
+        for m in [
+            SortMode::MyOrder,
+            SortMode::Date,
+            SortMode::Deadline,
+            SortMode::StarredRecently,
+            SortMode::Title,
+        ] {
             assert_eq!(SortMode::parse(m.as_str()), m);
         }
         assert_eq!(SortMode::parse("???"), SortMode::MyOrder);
     }
 
     #[test]
-    fn malformed_due_is_ignored() {
+    fn malformed_when_is_ignored() {
         assert_eq!(decode_when(Some("x"), Some("bad"), LA), None);
         assert_eq!(decode_when(None, Some("1"), LA), None);
+    }
+
+    #[test]
+    fn deadline_mirror_end_of_day() {
+        let (due, dl) = encode_deadline(mar8(), LA);
+        assert_eq!(
+            decode_ts(&due).unwrap(),
+            DateTime::parse_from_rfc3339("2026-03-08T23:59:59-07:00")
+                .unwrap()
+                .with_timezone(&Utc)
+        );
+        assert_eq!(dl, "2026-03-08");
+        assert_eq!(decode_deadline(Some(&dl)), Some(mar8()));
+        assert_eq!(decode_deadline(Some("bad")), None);
+        assert_eq!(decode_deadline(None), None);
     }
 }

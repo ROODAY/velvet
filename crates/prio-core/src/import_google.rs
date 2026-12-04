@@ -306,6 +306,7 @@ impl<S: Storage> Store<S> {
                     parent: None,
                     order: None,
                     when: None,
+                    deadline: None,
                     starred_at: None,
                     status: TaskStatus::Open,
                     repeat: None,

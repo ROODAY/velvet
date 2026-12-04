@@ -9,7 +9,7 @@ use prio_core::index::Index;
 use prio_core::sync::SyncKey;
 use prio_core::views;
 use prio_core::{
-    ListKey, MoveTo, NewTask, RepeatRule, TaskId, TaskItem, TaskPatch, TaskStatus, When,
+    ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch, TaskStatus, When,
 };
 use std::path::{Path, PathBuf};
 
@@ -51,6 +51,9 @@ enum Cmd {
         /// YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time).
         #[arg(long)]
         date: Option<String>,
+        /// YYYY-MM-DD.
+        #[arg(long)]
+        deadline: Option<String>,
         #[arg(long)]
         star: bool,
         #[arg(long)]
@@ -67,6 +70,11 @@ enum Cmd {
         date: Option<String>,
         #[arg(long)]
         no_date: bool,
+        /// YYYY-MM-DD.
+        #[arg(long, conflicts_with = "no_deadline")]
+        deadline: Option<String>,
+        #[arg(long)]
+        no_deadline: bool,
         #[arg(long, conflicts_with = "unstar")]
         star: bool,
         #[arg(long)]
@@ -101,6 +109,11 @@ enum Cmd {
         list: Option<String>,
     },
     Undo,
+    /// Set a list's sort: my_order, date, deadline, starred_recently or title.
+    Sort {
+        list: String,
+        mode: String,
+    },
     ListCreate {
         name: String,
     },
@@ -273,6 +286,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             parent,
             details,
             date,
+            deadline,
             star,
             repeat,
         } => {
@@ -291,6 +305,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 title,
                 details,
                 when: date.map(|d| parse_when(&d, tz)).transpose()?,
+                deadline: deadline.map(|d| parse_deadline(&d)).transpose()?,
                 starred: star,
                 repeat: repeat.map(|r| RepeatRule::from_rrule(&r)).transpose()?,
             }))
@@ -303,6 +318,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             details,
             date,
             no_date,
+            deadline,
+            no_deadline,
             star,
             unstar,
             repeat,
@@ -316,6 +333,11 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     Some(None)
                 } else {
                     date.map(|d| parse_when(&d, tz).map(Some)).transpose()?
+                },
+                deadline: if no_deadline {
+                    Some(None)
+                } else {
+                    deadline.map(|d| parse_deadline(&d).map(Some)).transpose()?
                 },
                 starred: if star {
                     Some(true)
@@ -386,6 +408,18 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 exec(Command::DeleteCompleted { list }).await?,
                 "completed tasks cleared",
             )?;
+        }
+        Cmd::Sort { list, mode } => {
+            let list = resolve_list(&idx, &list)?;
+            let sort = match mode.trim() {
+                "my_order" => SortMode::MyOrder,
+                "date" => SortMode::Date,
+                "deadline" => SortMode::Deadline,
+                "starred_recently" => SortMode::StarredRecently,
+                "title" => SortMode::Title,
+                _ => bail!("unknown sort; use my_order, date, deadline, starred_recently or title"),
+            };
+            report(exec(Command::SetListSort { list, sort }).await?, "sort set")?;
         }
         Cmd::Undo => {
             report(exec(Command::Undo).await?, "undone")?;
@@ -545,6 +579,9 @@ fn format_task(t: &TaskItem, tz: Tz) -> String {
     if let Some(d) = &t.when {
         s.push_str(&format!(" ({})", format_when(d, tz)));
     }
+    if let Some(d) = t.deadline {
+        s.push_str(&format!(" [due {}]", d.format("%Y-%m-%d")));
+    }
     if t.starred {
         s.push_str(" \u{2605}");
     }
@@ -564,6 +601,11 @@ fn parse_when(s: &str, tz: Tz) -> Result<When> {
         LocalResult::None => bail!("that local time does not exist in the time zone"),
     };
     Ok(When::At(at))
+}
+
+fn parse_deadline(s: &str) -> Result<NaiveDate> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .map_err(|_| anyhow!("invalid deadline; use YYYY-MM-DD"))
 }
 
 fn resolve_list(idx: &Index, arg: &str) -> Result<ListKey> {

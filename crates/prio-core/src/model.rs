@@ -24,7 +24,9 @@ pub enum ListKey {
 pub enum SortMode {
     MyOrder,
     Date,
+    Deadline,
     StarredRecently,
+    Title,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,6 +85,8 @@ pub struct TaskRecord {
     pub parent: Option<TaskId>,
     pub order: Option<String>,
     pub when: Option<When>,
+    /// Date-only; never repeats and never reminds.
+    pub deadline: Option<NaiveDate>,
     pub starred_at: Option<DateTime<Utc>>,
     pub status: TaskStatus,
     pub repeat: Option<RepeatRule>,
@@ -140,6 +144,7 @@ pub struct TaskItem {
     pub list: ListKey,
     pub parent: Option<TaskId>,
     pub when: Option<When>,
+    pub deadline: Option<NaiveDate>,
     pub starred: bool,
     pub completed: bool,
     pub completed_at: Option<DateTime<Utc>>,
@@ -184,6 +189,7 @@ pub struct NewTask {
     pub title: String,
     pub details: String,
     pub when: Option<When>,
+    pub deadline: Option<NaiveDate>,
     pub starred: bool,
     pub repeat: Option<RepeatRule>,
 }
@@ -193,6 +199,7 @@ pub struct TaskPatch {
     pub title: Option<String>,
     pub details: Option<String>,
     pub when: Option<Option<When>>,
+    pub deadline: Option<Option<NaiveDate>>,
     pub starred: Option<bool>,
     pub repeat: Option<Option<RepeatRule>>,
 }

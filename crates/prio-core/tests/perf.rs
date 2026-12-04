@@ -122,6 +122,7 @@ async fn generate(dir: &std::path::Path) {
             parent,
             order: Some(order),
             when,
+            deadline: None,
             starred_at: rng.pct(20).then_some(at),
             status: if completed {
                 TaskStatus::Completed
@@ -210,6 +211,7 @@ async fn perf_5000_tasks() {
             title: format!("Perf task {n}"),
             details: String::new(),
             when: None,
+            deadline: None,
             starred: false,
             repeat: None,
         })
