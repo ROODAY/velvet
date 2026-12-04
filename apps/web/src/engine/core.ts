@@ -87,7 +87,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   let rerun = false;
   let editTimer: ReturnType<typeof setTimeout> | undefined;
   let prio: PrioWasm;
-  let zone: ReturnType<typeof tzTracker>;
+  let zone: ReturnType<typeof tzTracker> | undefined;
   // Bumped by setKey/clearKey so an in-flight sync cannot overwrite the newer state.
   let keyEpoch = 0;
 
@@ -151,7 +151,14 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   let lastToday = todayIn(currentTz(), now());
 
-  function checkDay() {
+  // Follows a time-zone change (travel) while idle: the engine's republish broadcasts a change,
+  // and the midnight timer moves to the new zone.
+  async function syncZone() {
+    if (zone && (await zone.sync())) armMidnight();
+  }
+
+  async function checkDay() {
+    await syncZone();
     const t = todayIn(currentTz(), now());
     if (t !== lastToday) {
       lastToday = t;
@@ -159,9 +166,11 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     }
   }
 
+  let midnightTimer: ReturnType<typeof setTimeout> | undefined;
   function armMidnight() {
-    setTimeout(() => {
-      checkDay();
+    clearTimeout(midnightTimer);
+    midnightTimer = setTimeout(() => {
+      void checkDay();
       armMidnight();
     }, msUntilMidnight(currentTz(), now()) + 250);
   }
@@ -170,7 +179,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   async function handle(req: Request): Promise<unknown> {
     // The machine's zone can change while the worker lives: tell the engine before answering.
-    await zone.sync();
+    await syncZone();
     const today = () => todayIn(currentTz(), now());
     switch (req.op) {
       case "exec": {
@@ -223,7 +232,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testNow is only available in e2e builds");
         if (req.ms !== null && !Number.isFinite(req.ms)) throw new Error("testNow needs a finite ms or null");
         nowOffset = req.ms === null ? 0 : req.ms - Date.now();
-        checkDay();
+        await checkDay();
         return null;
       case "poke":
         if (req.reason === "focus") backgroundSync();
@@ -237,7 +246,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     await init();
     const startTz = currentTz();
     prio = await PrioWasm.open(DB_NAME, startTz);
-    zone = tzTracker(currentTz, startTz, (z) => prio.setTz(z));
+    zone = tzTracker(
+      currentTz,
+      startTz,
+      (z) => prio.setTz(z),
+      (e, z) => console.error(`prio worker: cannot switch to time zone ${z}; keeping the previous one`, e),
+    );
     prio.onChange((revision: number) => {
       try {
         broadcast({ type: "change", revision });
@@ -247,7 +261,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     });
     armMidnight();
     setInterval(() => {
-      checkDay();
+      void checkDay();
       if ([...ports.values()].some((p) => p.visible)) backgroundSync();
     }, VISIBLE_SYNC_INTERVAL_MS);
     setInterval(() => {

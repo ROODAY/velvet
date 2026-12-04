@@ -15,9 +15,10 @@ describe("time", () => {
     expect(msUntilMidnight("Asia/Tokyo", t)).toBe(15.5 * 3600 * 1000);
   });
 
-  it("applies a changed zone once, and retries after a failure", async () => {
+  it("applies a changed zone once; a failing zone is reported once and the old zone stays", async () => {
     let now = "UTC";
     const applied: string[] = [];
+    const errors: string[] = [];
     let fail = true;
     const t = tzTracker(
       () => now,
@@ -26,15 +27,18 @@ describe("time", () => {
         if (fail) throw new Error("boom");
         applied.push(z);
       },
+      (_e, z) => errors.push(z),
     );
-    await t.sync();
-    expect(applied).toEqual([]);
-    now = "Asia/Tokyo";
-    await expect(t.sync()).rejects.toThrow("boom");
+    expect(await t.sync()).toBe(false);
+    now = "Bad/Zone";
+    expect(await t.sync()).toBe(false);
+    expect(await t.sync()).toBe(false);
+    expect(errors).toEqual(["Bad/Zone"]);
     expect(t.current()).toBe("UTC");
     fail = false;
-    await t.sync();
-    await t.sync();
+    now = "Asia/Tokyo";
+    expect(await t.sync()).toBe(true);
+    expect(await t.sync()).toBe(false);
     expect(applied).toEqual(["Asia/Tokyo"]);
     expect(t.current()).toBe("Asia/Tokyo");
   });

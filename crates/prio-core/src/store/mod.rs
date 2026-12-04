@@ -55,8 +55,13 @@ impl<S: Storage> Store<S> {
         if tz == self.tz {
             return Ok(());
         }
-        self.tz = tz;
-        self.refresh().await
+        let previous = std::mem::replace(&mut self.tz, tz);
+        let rebuilt = self.refresh().await;
+        if rebuilt.is_err() {
+            // Keep the zone and the index in agreement.
+            self.tz = previous;
+        }
+        rebuilt
     }
 
     /// Today's date in the store's time zone.

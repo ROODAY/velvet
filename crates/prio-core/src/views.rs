@@ -15,12 +15,8 @@ type Norm = Option<String>;
 /// A list name equal (normalised) to the current My Tasks display name is
 /// My Tasks itself, so a synced record or project spelled that way cannot
 /// shadow or duplicate it.
-pub(crate) fn norm_key(index: &Index, k: &ListKey) -> Norm {
-    norm_with(&my_tasks_norm(index), k)
-}
-
-/// [`norm_key`] with the My Tasks norm computed once by the caller, for loops
-/// over many tasks.
+/// The normalised identity of `k`, given the My Tasks norm (computed once by
+/// the caller with [`my_tasks_norm`]).
 pub(crate) fn norm_with(my_tasks: &str, k: &ListKey) -> Norm {
     match k {
         ListKey::MyTasks => None,
@@ -232,7 +228,8 @@ pub(crate) fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<
 }
 
 pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListView> {
-    let norm = norm_key(index, key);
+    let mt = my_tasks_norm(index);
+    let norm = norm_with(&mt, key);
     let entry = entries(index)
         .into_iter()
         .find(|e| e.norm == norm)
@@ -242,7 +239,7 @@ pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListV
                 ListKey::Named(n) => n.clone(),
             })
         })?;
-    Ok(entry_view(index, &entry, today))
+    Ok(entry_view(index, &entry, &mt, today))
 }
 
 /// One view per given list, in synced list order; unknown keys are skipped.
@@ -252,18 +249,17 @@ pub fn all_tasks(index: &Index, lists: &[ListKey], today: NaiveDate) -> Vec<List
     entries(index)
         .iter()
         .filter(|e| wanted.contains(&e.norm))
-        .map(|e| entry_view(index, e, today))
+        .map(|e| entry_view(index, e, &mt, today))
         .collect()
 }
 
-fn entry_view(index: &Index, entry: &Entry, today: NaiveDate) -> ListView {
+fn entry_view(index: &Index, entry: &Entry, mt: &str, today: NaiveDate) -> ListView {
     let norm = entry.norm.clone();
-    let mt = my_tasks_norm(index);
 
     let in_list: Vec<&TaskRecord> = index
         .tasks
         .values()
-        .filter(|t| t.status != TaskStatus::Deleted && norm_with(&mt, &t.list) == norm)
+        .filter(|t| t.status != TaskStatus::Deleted && norm_with(mt, &t.list) == norm)
         .collect();
     let open: Vec<&TaskRecord> = in_list
         .iter()
@@ -276,7 +272,7 @@ fn entry_view(index: &Index, entry: &Entry, today: NaiveDate) -> ListView {
     let parent_of = |t: &TaskRecord| -> Option<TaskId> {
         let pid = t.parent?;
         let p = index.tasks.get(&pid)?;
-        (p.status == TaskStatus::Open && p.parent.is_none() && norm_with(&mt, &p.list) == norm)
+        (p.status == TaskStatus::Open && p.parent.is_none() && norm_with(mt, &p.list) == norm)
             .then_some(pid)
     };
     let mut children: HashMap<TaskId, Vec<&TaskRecord>> = HashMap::new();

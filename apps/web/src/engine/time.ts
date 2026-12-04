@@ -16,18 +16,38 @@ export function msUntilMidnight(tz: string, now: number = Date.now()): number {
 }
 
 /**
- * Remembers the zone the engine last used. `sync()` reads the zone and, when it differs,
- * calls `apply` first; a failed apply is retried on the next call.
+ * Remembers the zone the engine last used. `sync()` reads the zone and, when it differs, calls
+ * `apply` first; resolves true when the zone changed. A failing `apply` is reported once to
+ * `onError` and the old zone stays; it is retried only when the reported zone changes again.
+ * `sync()` never throws.
  */
-export function tzTracker(read: () => string, initial: string, apply: (tz: string) => Promise<void> | void) {
+export function tzTracker(
+  read: () => string,
+  initial: string,
+  apply: (tz: string) => Promise<void> | void,
+  onError: (e: unknown, tz: string) => void = () => {},
+) {
   let last = initial;
+  let failed: string | null = null;
   return {
     current: () => last,
-    async sync(): Promise<void> {
+    async sync(): Promise<boolean> {
       const tz = read();
-      if (tz === last) return;
-      await apply(tz);
+      if (tz === last) {
+        failed = null;
+        return false;
+      }
+      if (tz === failed) return false;
+      try {
+        await apply(tz);
+      } catch (e) {
+        failed = tz;
+        onError(e, tz);
+        return false;
+      }
       last = tz;
+      failed = null;
+      return true;
     },
   };
 }

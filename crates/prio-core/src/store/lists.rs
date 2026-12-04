@@ -72,10 +72,11 @@ impl<S: Storage> Store<S> {
     pub(super) fn resolve_list(&self, list: &ListKey) -> Result<ListSummary> {
         // Same identity rule as `views::list_view`: a name equal to the
         // current My Tasks name is My Tasks.
-        let want = views::norm_key(&self.index, list);
+        let mt = views::my_tasks_norm(&self.index);
+        let want = views::norm_with(&mt, list);
         let found = views::lists(&self.index, self.today())
             .into_iter()
-            .find(|l| views::norm_key(&self.index, &l.key) == want);
+            .find(|l| views::norm_with(&mt, &l.key) == want);
         found.ok_or_else(|| PrioError::NotFound(format!("list {list:?}")))
     }
 
