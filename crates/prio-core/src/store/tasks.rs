@@ -9,7 +9,7 @@ use crate::order::key_between;
 use crate::record::write_task_fields;
 use crate::repeat::next_due;
 use crate::views::{my_order, norm_key};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use taskchampion::Operations;
 use taskchampion::TaskData;
 use taskchampion::storage::Storage;
@@ -139,6 +139,7 @@ impl<S: Storage> Store<S> {
     pub async fn update_task(&mut self, id: TaskId, p: TaskPatch) -> Result<()> {
         let prev = self.live_task(id)?;
         let mut rec = prev.clone();
+        let touches_schedule = p.repeat.is_some() || p.due.is_some();
         if let Some(title) = p.title {
             let title = title.trim();
             if title.is_empty() {
@@ -156,14 +157,16 @@ impl<S: Storage> Store<S> {
         if let Some(repeat) = p.repeat {
             rec.repeat = repeat;
         }
-        if let Some(rule) = &rec.repeat {
+        // Only validate what this patch sets; stored state may have been
+        // changed by another device.
+        if touches_schedule && let Some(rule) = &rec.repeat {
             rule.validate()?;
             if rec.due.is_none() {
                 return invalid("a repeating task needs a due date");
             }
-            if repeat_patched && !self.subtasks_of(id).is_empty() {
-                return invalid("a task with subtasks can't repeat");
-            }
+        }
+        if repeat_patched && !self.subtasks_of(id).is_empty() {
+            return invalid("a task with subtasks can't repeat");
         }
         if let Some(star) = p.starred {
             match (star, rec.starred_at) {
@@ -227,6 +230,39 @@ impl<S: Storage> Store<S> {
         self.commit(ops).await
     }
 
+    /// Adds the next instance of repeating task `prev` to `ops`, unless one
+    /// exists already (in any status) or the series has ended.
+    async fn push_successor(
+        &mut self,
+        ops: &mut Operations,
+        prev: &TaskRecord,
+        now: DateTime<Utc>,
+    ) -> Result<Option<TaskId>> {
+        let (Some(rule), Some(due)) = (&prev.repeat, &prev.due) else {
+            return Ok(None);
+        };
+        let Some(next) = next_due(rule, due, prev.repeat_count, self.tz) else {
+            return Ok(None);
+        };
+        let sid = TaskId(Uuid::new_v5(&PRIO_NAMESPACE, prev.id.0.as_bytes()));
+        if self.load_data(sid.0).await?.is_none() {
+            let s = TaskRecord {
+                id: sid,
+                due: Some(next),
+                repeat_count: prev.repeat_count + 1,
+                entry: Some(now),
+                status: TaskStatus::Open,
+                completed_at: None,
+                completed_with: None,
+                google_id: None,
+                ..prev.clone()
+            };
+            let mut data = TaskData::create(sid.0, ops);
+            write_task_fields(&mut data, &s, None, self.tz, ops);
+        }
+        Ok(Some(sid))
+    }
+
     /// Completes a task (and its open subtasks). Returns the id of the next
     /// instance when the task repeats.
     pub async fn complete(&mut self, id: TaskId) -> Result<Option<TaskId>> {
@@ -249,30 +285,10 @@ impl<S: Storage> Store<S> {
             c.completed_at = Some(now);
             c.completed_with = Some(id);
             self.put(&mut ops, &child, &c).await?;
+            self.push_successor(&mut ops, &child, now).await?;
         }
 
-        let mut successor = None;
-        if let (Some(rule), Some(due)) = (&prev.repeat, &prev.due)
-            && let Some(next) = next_due(rule, due, prev.repeat_count, self.tz)
-        {
-            let sid = TaskId(Uuid::new_v5(&PRIO_NAMESPACE, id.0.as_bytes()));
-            if self.load_data(sid.0).await?.is_none() {
-                let s = TaskRecord {
-                    id: sid,
-                    due: Some(next),
-                    repeat_count: prev.repeat_count + 1,
-                    entry: Some(now),
-                    status: TaskStatus::Open,
-                    completed_at: None,
-                    completed_with: None,
-                    google_id: None,
-                    ..prev.clone()
-                };
-                let mut data = TaskData::create(sid.0, &mut ops);
-                write_task_fields(&mut data, &s, None, self.tz, &mut ops);
-            }
-            successor = Some(sid);
-        }
+        let successor = self.push_successor(&mut ops, &prev, now).await?;
         self.commit(ops).await?;
         Ok(successor)
     }
@@ -863,5 +879,74 @@ mod tests {
         assert_eq!(status(&s, id), TaskStatus::Open);
         assert!(views::task(s.index(), succ).is_none());
         assert_eq!(s.index().tasks.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn completing_parent_continues_repeating_subtask_series() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s
+            .add_task(NewTask {
+                due: Some(day(5)),
+                repeat: Some(daily(RepeatEnd::Never)),
+                ..sub(p, "c")
+            })
+            .await
+            .unwrap();
+        s.complete(p).await.unwrap();
+        let sid = TaskId(Uuid::new_v5(&PRIO_NAMESPACE, c.0.as_bytes()));
+        let t = s.index().task(sid).expect("successor exists").clone();
+        assert_eq!(t.status, TaskStatus::Open);
+        assert_eq!(t.due, Some(day(6)));
+        assert_eq!(t.parent, Some(p));
+        assert_eq!(t.completed_with, None);
+        assert_eq!(status(&s, c), TaskStatus::Completed);
+
+        assert!(s.undo().await.unwrap());
+        assert_eq!(status(&s, p), TaskStatus::Open);
+        assert_eq!(status(&s, c), TaskStatus::Open);
+        assert!(s.index().task(sid).is_none());
+        assert_eq!(s.index().tasks.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn update_ignores_stored_state_it_does_not_patch() {
+        let mut s = mem_store(TZ).await;
+        let id = s
+            .add_task(NewTask {
+                due: Some(day(5)),
+                repeat: Some(daily(RepeatEnd::Never)),
+                ..new("r")
+            })
+            .await
+            .unwrap();
+        // Simulate a synced edit that removed the due date.
+        let prev = s.live_task(id).unwrap();
+        let mut rec = prev.clone();
+        rec.due = None;
+        let mut ops = s.begin();
+        s.put(&mut ops, &prev, &rec).await.unwrap();
+        s.commit(ops).await.unwrap();
+        s.update_task(
+            id,
+            TaskPatch {
+                title: Some("renamed".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(s.index().task(id).unwrap().title, "renamed");
+        // Patching the due or repeat is still validated.
+        let e = s
+            .update_task(
+                id,
+                TaskPatch {
+                    repeat: Some(Some(daily(RepeatEnd::Never))),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(e.is_err());
     }
 }
