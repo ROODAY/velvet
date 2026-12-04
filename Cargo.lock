@@ -1080,6 +1080,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "iana-time-zone",
+ "idb",
  "prio-core",
  "proptest",
  "rrule",

@@ -248,6 +248,19 @@ pub fn write_meta_fields(
     apply(data, meta_fields(rec), prev.map(meta_fields), ops);
 }
 
+/// Writes every meta field as a fresh operation, even where the value is
+/// unchanged, so the new timestamps win a later merge. Absent values that are
+/// already absent are skipped.
+pub(crate) fn force_meta_fields(data: &mut TaskData, rec: &MetaRecord, ops: &mut Operations) {
+    for (key, val) in meta_fields(rec) {
+        let val = val.filter(|v| !v.is_empty());
+        if val.is_none() && !data.has(key) {
+            continue;
+        }
+        data.update(key, val, ops);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

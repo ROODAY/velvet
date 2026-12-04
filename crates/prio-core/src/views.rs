@@ -125,6 +125,16 @@ fn entries(index: &Index) -> Vec<Entry> {
     v
 }
 
+/// The named lists of `index` as `(normalised name, order)`, as `entries`
+/// collapses them (My Tasks excluded, deleted records excluded, names used
+/// only by tasks included).
+pub(crate) fn named_entries(index: &Index) -> Vec<(String, Option<String>)> {
+    entries(index)
+        .into_iter()
+        .filter_map(|e| e.norm.map(|n| (n, e.order)))
+        .collect()
+}
+
 /// The local calendar day of a task's date, in `tz`.
 fn when_date(when: &When, tz: Tz) -> NaiveDate {
     match when {

@@ -327,3 +327,80 @@ async fn sync_complete_uncomplete_repeating_converges() {
     assert_eq!(st(&a, id), st(&b, id));
     assert_eq!(st(&a, succ), st(&b, succ));
 }
+
+#[tokio::test]
+async fn probe_new_key_is_empty_and_uploads_nothing() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    for _ in 0..2 {
+        let p = prio_core::join::probe_remote(&k.config(false))
+            .await
+            .unwrap();
+        assert!(!p.has_data);
+        assert!(p.record_uuids.is_empty());
+        assert!(p.meta.is_none());
+    }
+    // Nothing was uploaded: a new device's first sync pulls nothing and,
+    // having only its default meta, sees no change.
+    let mut d = Device::new(&k).await;
+    let out = d.store.sync(&d.cfg).await.unwrap();
+    assert!(!out.changed);
+    // The probe did not leave a version behind that a device's own
+    // state differs from: the server has only this device's meta.
+    let p = prio_core::join::probe_remote(&k.config(false))
+        .await
+        .unwrap();
+    assert!(!p.has_data);
+    assert!(p.record_uuids.is_empty(), "meta is excluded from the uuids");
+}
+
+#[tokio::test]
+async fn probe_sees_tasks_and_deletes() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let mut a = Device::new(&k).await;
+    let id = a
+        .store
+        .add_task(new_task(ListKey::MyTasks, "t"))
+        .await
+        .unwrap();
+    a.sync().await;
+    let p = prio_core::join::probe_remote(&k.config(false))
+        .await
+        .unwrap();
+    assert!(p.has_data);
+    assert_eq!((p.tasks, p.lists), (1, 0));
+    assert!(p.record_uuids.contains(&id.0));
+    a.store.delete_task(id).await.unwrap();
+    a.sync().await;
+    let p = prio_core::join::probe_remote(&k.config(false))
+        .await
+        .unwrap();
+    assert!(!p.has_data);
+    assert_eq!((p.tasks, p.lists), (0, 0));
+    assert!(p.record_uuids.contains(&id.0), "deleted records are listed");
+}
+
+#[tokio::test]
+async fn probe_reports_meta_and_lists() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let mut a = Device::new(&k).await;
+    a.store
+        .rename_list(&ListKey::MyTasks, "Inbox")
+        .await
+        .unwrap();
+    a.store.create_list("Work").await.unwrap();
+    a.sync().await;
+    let p = prio_core::join::probe_remote(&k.config(false))
+        .await
+        .unwrap();
+    assert_eq!(
+        p.meta.as_ref().unwrap().my_tasks_name.as_deref(),
+        Some("Inbox")
+    );
+    assert_eq!(p.lists, 1);
+    let names: Vec<&str> = p.list_entries.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(names.contains(&"work"), "{names:?}");
+    assert_eq!(names.len(), 1);
+}

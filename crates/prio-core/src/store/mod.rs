@@ -8,10 +8,10 @@ use crate::error::{PrioError, Result};
 use crate::index::Index;
 use crate::keys::META_UUID;
 use crate::model::MetaRecord;
-use crate::record::{Record, parse_record, write_meta_fields};
+use crate::record::{Record, force_meta_fields, parse_record, write_meta_fields};
 use crate::sync::{SyncConfig, SyncOutcome, map_sync_error};
 use chrono_tz::Tz;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taskchampion::server::Server;
 use taskchampion::storage::Storage;
@@ -183,6 +183,92 @@ impl<S: Storage> Store<S> {
         write_meta_fields(&mut data, &MetaRecord::default(), None, &mut ops);
         self.replica.commit_operations(ops).await?;
         Ok(())
+    }
+}
+
+/// Whether `records` hold at least one task or list that is not deleted.
+/// Completed tasks count; the meta record never does.
+#[allow(dead_code)] // used by the join flow
+pub(crate) fn has_data(records: &HashMap<Uuid, TaskData>) -> bool {
+    records.iter().any(|(uuid, data)| {
+        let map: HashMap<String, String> =
+            data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        match parse_record(*uuid, &map, chrono_tz::UTC) {
+            Record::Task(t) => t.status != crate::model::TaskStatus::Deleted,
+            Record::List(l) => !l.deleted,
+            Record::Meta(_) | Record::Ignored => false,
+        }
+    })
+}
+
+/// Building blocks for joining a sync key (see `join`).
+#[allow(dead_code)] // used by the join flow
+impl<S: Storage> Store<S> {
+    /// Local records whose uuid is not in `remote`, excluding the meta record.
+    pub(crate) async fn own_records(
+        &mut self,
+        remote: &HashSet<Uuid>,
+    ) -> Result<HashMap<Uuid, TaskData>> {
+        let mut all = self.all_data().await?;
+        all.retain(|uuid, _| *uuid != META_UUID && !remote.contains(uuid));
+        Ok(all)
+    }
+
+    /// Every record, meta and deleted ones included, as plain property maps.
+    pub(crate) async fn export_all(&mut self) -> Result<Vec<(Uuid, HashMap<String, String>)>> {
+        Ok(self
+            .all_data()
+            .await?
+            .into_iter()
+            .map(|(uuid, data)| {
+                (
+                    uuid,
+                    data.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                )
+            })
+            .collect())
+    }
+
+    /// Commits each record as new, unsynced operations (a Create unless the
+    /// record exists here already, then one Update per property), with no
+    /// undo point.
+    pub(crate) async fn import_as_new(
+        &mut self,
+        recs: Vec<(Uuid, HashMap<String, String>)>,
+    ) -> Result<()> {
+        let mut ops = Operations::new();
+        for (uuid, props) in recs {
+            let mut data = match self.load_data(uuid).await? {
+                Some(existing) => existing,
+                None => TaskData::create(uuid, &mut ops),
+            };
+            for (k, v) in props {
+                data.update(k, Some(v), &mut ops);
+            }
+        }
+        self.commit(ops).await
+    }
+
+    /// Writes every meta field as a fresh operation, with no undo point.
+    pub(crate) async fn write_meta(&mut self, meta: &MetaRecord) -> Result<()> {
+        let mut ops = Operations::new();
+        let mut data = match self.load_data(META_UUID).await? {
+            Some(existing) => existing,
+            None => TaskData::create(META_UUID, &mut ops),
+        };
+        force_meta_fields(&mut data, meta, &mut ops);
+        self.commit(ops).await
+    }
+
+    /// The time zone the store currently uses.
+    pub(crate) fn tz(&self) -> Tz {
+        self.tz
+    }
+
+    /// Unsynced local operations (for tests).
+    #[cfg(test)]
+    pub(crate) async fn num_local_operations(&mut self) -> Result<usize> {
+        Ok(self.replica.num_local_operations().await?)
     }
 }
 

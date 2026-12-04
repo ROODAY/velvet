@@ -67,6 +67,12 @@ enum Msg {
     Exec(Command, oneshot::Sender<Result<CommandOutput>>),
     Sync(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
     SetTz(Tz, oneshot::Sender<Result<()>>),
+    /// Destroys the storage and starts over. With `keep_data` the records are
+    /// re-imported as new, unsynced operations.
+    Wipe {
+        keep_data: bool,
+        reply: oneshot::Sender<Result<()>>,
+    },
 }
 
 struct Shared {
@@ -161,27 +167,55 @@ impl Engine {
         rx.await.map_err(|_| stopped())?
     }
 
+    /// Destroys the storage and reopens it empty, keeping the time zone.
+    /// With `keep_data` every record is re-imported as new unsynced
+    /// operations (undo history is lost). If the wipe fails, the old store
+    /// stays open and the error is returned. Always publishes on success.
+    #[allow(dead_code)] // the join flow is its only caller
+    pub(crate) async fn wipe(&self, keep_data: bool) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .unbounded_send(Msg::Wipe {
+                keep_data,
+                reply: tx,
+            })
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
     /// Engine over fresh in-memory storage (tests, previews).
     pub async fn open_in_memory(cfg: EngineConfig) -> Result<Engine> {
-        Self::start(cfg.tz, || async {
-            Ok(taskchampion::storage::inmemory::InMemoryStorage::new())
-        })
+        Self::start(
+            cfg.tz,
+            || async { Ok(taskchampion::storage::inmemory::InMemoryStorage::new()) },
+            // Memory is replaced by the factory alone.
+            || async { Ok(()) },
+        )
         .await
     }
 
     /// Engine over SQLite storage in `dir`, owned by a dedicated thread.
     #[cfg(feature = "native")]
     pub async fn open_sqlite(dir: std::path::PathBuf, cfg: EngineConfig) -> Result<Engine> {
-        Self::start(cfg.tz, move || async move {
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| PrioError::Storage(format!("cannot create {}: {e}", dir.display())))?;
-            Ok(taskchampion::SqliteStorage::new(
-                dir,
-                taskchampion::storage::AccessMode::ReadWrite,
-                true,
-            )
-            .await?)
-        })
+        let wipe_dir = dir.clone();
+        Self::start(
+            cfg.tz,
+            move || {
+                let dir = dir.clone();
+                async move {
+                    std::fs::create_dir_all(&dir).map_err(|e| {
+                        PrioError::Storage(format!("cannot create {}: {e}", dir.display()))
+                    })?;
+                    Ok(taskchampion::SqliteStorage::new(
+                        dir,
+                        taskchampion::storage::AccessMode::ReadWrite,
+                        true,
+                    )
+                    .await?)
+                }
+            },
+            move || delete_sqlite_files(wipe_dir.clone()),
+        )
         .await
     }
 
@@ -189,26 +223,41 @@ impl Engine {
     #[cfg(target_arch = "wasm32")]
     pub async fn open_indexeddb(db_name: &str, cfg: EngineConfig) -> Result<Engine> {
         let name = db_name.to_string();
-        Self::start(cfg.tz, move || async move {
-            Ok(taskchampion::IndexedDbStorage::new(name).await?)
-        })
+        let wipe_name = name.clone();
+        Self::start(
+            cfg.tz,
+            move || {
+                let name = name.clone();
+                async move { Ok(taskchampion::IndexedDbStorage::new(name).await?) }
+            },
+            move || {
+                let name = wipe_name.clone();
+                async move { clear_indexeddb(&name).await }
+            },
+        )
         .await
     }
 
     /// Spawns the owner, which creates the storage and store itself (they
     /// need not be `Send`), and waits until opening succeeded or failed.
-    async fn start<S, F, Fut>(tz: Tz, make: F) -> Result<Engine>
+    ///
+    /// `make` opens the storage and may be called again after a wipe; `wipe`
+    /// destroys the stored data while no store is open on it (it does nothing
+    /// for storage that `make` creates empty each time).
+    async fn start<S, F, Fut, W, WFut>(tz: Tz, make: F, wipe: W) -> Result<Engine>
     where
         S: Storage + 'static,
-        F: FnOnce() -> Fut + MaybeSend + 'static,
+        F: Fn() -> Fut + MaybeSend + 'static,
         Fut: Future<Output = Result<S>> + 'static,
+        W: Fn() -> WFut + MaybeSend + 'static,
+        WFut: Future<Output = Result<()>> + 'static,
     {
         let (tx, rx) = mpsc::unbounded();
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Shared>>>();
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(run_owner(make, tz, rx, ready_tx));
+        wasm_bindgen_futures::spawn_local(run_owner(make, wipe, tz, rx, ready_tx));
         #[cfg(not(target_arch = "wasm32"))]
-        let thread = spawn_thread(move || run_owner(make, tz, rx, ready_tx))?;
+        let thread = spawn_thread(move || run_owner(make, wipe, tz, rx, ready_tx))?;
         let shared = ready_rx.await.map_err(|_| stopped())??;
         #[cfg(all(test, feature = "native"))]
         {
@@ -263,15 +312,18 @@ fn spawn_thread<Fut: Future<Output = ()>>(
 }
 
 /// Opens the store, reports the outcome, then serves messages.
-async fn run_owner<S, F, Fut>(
+async fn run_owner<S, F, Fut, W, WFut>(
     make: F,
+    wipe: W,
     tz: Tz,
     rx: mpsc::UnboundedReceiver<Msg>,
     ready_tx: oneshot::Sender<Result<Arc<Shared>>>,
 ) where
     S: Storage,
-    F: FnOnce() -> Fut,
+    F: Fn() -> Fut,
     Fut: Future<Output = Result<S>>,
+    W: Fn() -> WFut,
+    WFut: Future<Output = Result<()>>,
 {
     let store = match make().await {
         Ok(storage) => Store::open(storage, tz).await,
@@ -281,7 +333,7 @@ async fn run_owner<S, F, Fut>(
         Ok(store) => {
             let shared = Arc::new(Shared::new(store.index_arc()));
             let _ = ready_tx.send(Ok(shared.clone()));
-            owner_loop(store, rx, shared).await;
+            owner_loop(store, rx, shared, &make, &wipe).await;
         }
         Err(e) => {
             let _ = ready_tx.send(Err(e));
@@ -290,18 +342,26 @@ async fn run_owner<S, F, Fut>(
 }
 
 /// Handles messages in arrival order until every `Engine` handle is gone.
-async fn owner_loop<S: Storage>(
+async fn owner_loop<S, F, Fut, W, WFut>(
     mut store: Store<S>,
     mut rx: mpsc::UnboundedReceiver<Msg>,
     shared: Arc<Shared>,
-) {
+    make: &F,
+    wipe: &W,
+) where
+    S: Storage,
+    F: Fn() -> Fut,
+    Fut: Future<Output = Result<S>>,
+    W: Fn() -> WFut,
+    WFut: Future<Output = Result<()>>,
+{
     use futures::StreamExt;
     // Publish only when the index really differs from the last published one,
-    // so a no-op command costs subscribers nothing.
+    // so a no-op command costs subscribers nothing. `force` publishes anyway.
     let mut published = store.index_arc();
-    let mut publish_if_changed = |store: &Store<S>| {
+    let mut publish = |store: &Store<S>, force: bool| {
         let now = store.index_arc();
-        if !Arc::ptr_eq(&now, &published) && *now != *published {
+        if force || (!Arc::ptr_eq(&now, &published) && *now != *published) {
             published = now.clone();
             shared.publish(now);
         }
@@ -310,19 +370,95 @@ async fn owner_loop<S: Storage>(
         match msg {
             Msg::Exec(cmd, reply) => {
                 let out = run_command(&mut store, cmd).await;
-                publish_if_changed(&store);
+                publish(&store, false);
                 let _ = reply.send(out);
             }
             Msg::Sync(cfg, reply) => {
                 let out = store.sync(&cfg).await;
-                publish_if_changed(&store);
+                publish(&store, false);
                 let _ = reply.send(out);
             }
             Msg::SetTz(tz, reply) => {
                 let out = store.set_tz(tz).await;
-                publish_if_changed(&store);
+                publish(&store, false);
                 let _ = reply.send(out);
             }
+            Msg::Wipe { keep_data, reply } => {
+                let (reopened, out) = wipe_store(store, keep_data, make, wipe).await;
+                match reopened {
+                    Some(s) => store = s,
+                    None => {
+                        // No store could be reopened: stop, so callers see
+                        // "engine stopped" rather than a half-working engine.
+                        let _ = reply.send(out);
+                        return;
+                    }
+                }
+                publish(&store, out.is_ok());
+                let _ = reply.send(out);
+            }
+        }
+    }
+}
+
+/// Exports (if asked), drops the store, wipes the storage, reopens it empty
+/// and re-imports. On failure the old data is reopened (the export is kept in
+/// memory only) and the error returned; `None` means nothing could be
+/// reopened.
+async fn wipe_store<S, F, Fut, W, WFut>(
+    mut store: Store<S>,
+    keep_data: bool,
+    make: &F,
+    wipe: &W,
+) -> (Option<Store<S>>, Result<()>)
+where
+    S: Storage,
+    F: Fn() -> Fut,
+    Fut: Future<Output = Result<S>>,
+    W: Fn() -> WFut,
+    WFut: Future<Output = Result<()>>,
+{
+    let tz = store.tz();
+    let records = if keep_data {
+        match store.export_all().await {
+            Ok(r) => r,
+            Err(e) => return (Some(store), Err(e)),
+        }
+    } else {
+        Vec::new()
+    };
+    // An open SQLite handle would block deleting its file, so close the
+    // store first.
+    drop(store);
+
+    let wiped = wipe().await;
+
+    let rebuilt = match &wiped {
+        Ok(()) => {
+            let reopened = match make().await {
+                Ok(storage) => Store::open(storage, tz).await,
+                Err(e) => Err(e),
+            };
+            match reopened {
+                Ok(mut fresh) if keep_data => match fresh.import_as_new(records).await {
+                    Ok(()) => Ok(fresh),
+                    Err(e) => Err(e),
+                },
+                other => other,
+            }
+        }
+        Err(e) => Err(e.clone()),
+    };
+    match rebuilt {
+        Ok(fresh) => (Some(fresh), Ok(())),
+        Err(e) => {
+            // Reopen whatever is stored (the old data, if the wipe failed
+            // before destroying it).
+            let back = match make().await {
+                Ok(storage) => Store::open(storage, tz).await.ok(),
+                Err(_) => None,
+            };
+            (back, Err(e))
         }
     }
 }
@@ -367,6 +503,72 @@ async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<C
         Command::ImportGoogle { json } => O::Import(store.import_google(&json).await?),
         Command::ExportJson => O::Export(store.export_json().await?),
     })
+}
+
+/// Deletes the SQLite database (and its journal files) in `dir`. The store
+/// is dropped first, but its connection may close a moment later, and
+/// Windows refuses to delete an open file, so retry briefly.
+#[cfg(feature = "native")]
+async fn delete_sqlite_files(dir: std::path::PathBuf) -> Result<()> {
+    for name in [
+        "taskchampion.sqlite3",
+        "taskchampion.sqlite3-wal",
+        "taskchampion.sqlite3-shm",
+        "taskchampion.sqlite3-journal",
+    ] {
+        let path = dir.join(name);
+        let mut attempts = 0;
+        loop {
+            match std::fs::remove_file(&path) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) if attempts >= 40 => {
+                    return Err(PrioError::Storage(format!(
+                        "cannot delete {}: {e}",
+                        path.display()
+                    )));
+                }
+                Err(_) => {
+                    attempts += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Empties every object store of the IndexedDB database `name`.
+///
+/// The database itself is not deleted: TaskChampion's storage never closes
+/// its connection when dropped (it is only released by garbage collection), so
+/// `deleteDatabase` would stay blocked on our own old connection. Clearing the
+/// stores works while other connections are open and leaves the same schema
+/// behind, which `IndexedDbStorage::new` reopens as an empty database.
+#[cfg(target_arch = "wasm32")]
+async fn clear_indexeddb(name: &str) -> Result<()> {
+    let fail = |e: idb::Error| PrioError::Storage(format!("cannot wipe IndexedDB {name}: {e}"));
+    let db = idb::Factory::new()
+        .map_err(fail)?
+        .open(name, None)
+        .map_err(fail)?
+        .await
+        .map_err(fail)?;
+    let wiped = async {
+        let stores = db.store_names();
+        if stores.is_empty() {
+            return Ok(());
+        }
+        let tx = db.transaction(&stores, idb::TransactionMode::ReadWrite)?;
+        for store in &stores {
+            tx.object_store(store)?.clear()?;
+        }
+        tx.await?;
+        Ok(())
+    }
+    .await;
+    db.close();
+    wiped.map_err(fail)
 }
 
 #[cfg(test)]
@@ -572,6 +774,143 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wipe_empties_store() {
+        let e = Engine::open_in_memory(cfg()).await.unwrap();
+        e.exec(Command::AddTask(new_task("x"))).await.unwrap();
+        e.exec(Command::CreateList { name: "L".into() })
+            .await
+            .unwrap();
+        let tz: Tz = "Pacific/Kiritimati".parse().unwrap();
+        e.set_tz(tz).await.unwrap();
+        let before = e.revision();
+        e.wipe(false).await.unwrap();
+        let snap = e.snapshot();
+        assert!(snap.tasks.is_empty() && snap.lists.is_empty());
+        assert_eq!(snap.meta, crate::MetaRecord::default());
+        assert_eq!(snap.tz, tz, "the zone survives a wipe");
+        assert_eq!(e.revision(), before + 1);
+        // An already empty store still publishes.
+        e.wipe(false).await.unwrap();
+        assert_eq!(e.revision(), before + 2);
+        // Still usable.
+        e.exec(Command::AddTask(new_task("again"))).await.unwrap();
+        assert_eq!(e.snapshot().tasks.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn wipe_keep_data_rebuilds_unsynced() {
+        use crate::sync::SyncKey;
+        let Some(url) = crate::test_support::sync_url() else {
+            return;
+        };
+        let e = Engine::open_in_memory(cfg()).await.unwrap();
+        let CommandOutput::Task(a) = e.exec(Command::AddTask(new_task("a"))).await.unwrap() else {
+            panic!()
+        };
+        let CommandOutput::Task(b) = e.exec(Command::AddTask(new_task("b"))).await.unwrap() else {
+            panic!()
+        };
+        e.exec(Command::CreateList {
+            name: "Work".into(),
+        })
+        .await
+        .unwrap();
+        e.sync(SyncKey::generate(&url).config(false)).await.unwrap();
+        let before = e.snapshot();
+        let rev = e.revision();
+        e.wipe(true).await.unwrap();
+        let after = e.snapshot();
+        assert_eq!(after.tasks, before.tasks);
+        assert_eq!(after.lists, before.lists);
+        assert!(after.tasks.contains_key(&a) && after.tasks.contains_key(&b));
+        assert_eq!(e.revision(), rev + 1);
+        // Everything is unsynced again, so a different account gets it all.
+        let other = SyncKey::generate(&url).config(false);
+        let probe = crate::join::probe_remote(&other).await.unwrap();
+        assert!(!probe.has_data);
+        e.sync(other.clone()).await.unwrap();
+        let probe = crate::join::probe_remote(&other).await.unwrap();
+        assert_eq!(probe.tasks, 2);
+        assert_eq!(probe.lists, 1);
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn wipe_sqlite_deletes_file() {
+        let dir = std::env::temp_dir().join(format!("prio-wipe-{}", uuid::Uuid::new_v4()));
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        e.exec(Command::AddTask(new_task("x"))).await.unwrap();
+        let file = dir.join("taskchampion.sqlite3");
+        assert!(file.exists());
+        let before = std::fs::metadata(&file).unwrap().modified().unwrap();
+        e.wipe(false).await.unwrap();
+        assert!(e.snapshot().tasks.is_empty());
+        // A fresh database was created in its place.
+        assert!(file.exists());
+        assert!(std::fs::metadata(&file).unwrap().modified().unwrap() >= before);
+        // And it persists: reopen sees no tasks, new work is stored.
+        e.exec(Command::AddTask(new_task("y"))).await.unwrap();
+        let h = e.take_thread_for_test().unwrap();
+        drop(e);
+        h.join().unwrap();
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        let titles: Vec<_> = e
+            .snapshot()
+            .tasks
+            .values()
+            .map(|t| t.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["y".to_string()]);
+        drop(e);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn failed_wipe_keeps_the_old_store() {
+        use std::sync::atomic::AtomicBool;
+        let fail = Arc::new(AtomicBool::new(true));
+        // A file-backed engine whose wipe fails: the data must survive.
+        let dir = std::env::temp_dir().join(format!("prio-wipefail-{}", uuid::Uuid::new_v4()));
+        let d2 = dir.clone();
+        let f2 = fail.clone();
+        let e = Engine::start(
+            chrono_tz::UTC,
+            move || {
+                let dir = d2.clone();
+                async move {
+                    std::fs::create_dir_all(&dir).unwrap();
+                    Ok(taskchampion::SqliteStorage::new(
+                        dir,
+                        taskchampion::storage::AccessMode::ReadWrite,
+                        true,
+                    )
+                    .await?)
+                }
+            },
+            move || {
+                let f = f2.clone();
+                async move {
+                    if f.load(Ordering::SeqCst) {
+                        Err(PrioError::Storage("nope".into()))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        e.exec(Command::AddTask(new_task("keep"))).await.unwrap();
+        assert_eq!(e.wipe(true).await, Err(PrioError::Storage("nope".into())));
+        assert_eq!(e.snapshot().tasks.len(), 1);
+        e.exec(Command::AddTask(new_task("more"))).await.unwrap();
+        assert_eq!(e.snapshot().tasks.len(), 2);
+        drop(e);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
     async fn stopped_owner_gives_error() {
         let (tx, rx) = futures::channel::mpsc::unbounded();
         drop(rx);
@@ -585,5 +924,48 @@ mod tests {
     #[test]
     fn local_config_has_a_zone() {
         let _ = EngineConfig::local().tz;
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod wasm_tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test]
+    async fn wipe_indexeddb_deletes_and_recreates() {
+        let name = format!("prio-wipe-{}", uuid::Uuid::new_v4());
+        let cfg = || EngineConfig { tz: chrono_tz::UTC };
+        let task = |t: &str| {
+            Command::AddTask(NewTask {
+                list: crate::ListKey::MyTasks,
+                parent: None,
+                title: t.into(),
+                details: String::new(),
+                when: None,
+                deadline: None,
+                starred: false,
+                repeat: None,
+            })
+        };
+        let e = Engine::open_indexeddb(&name, cfg()).await.unwrap();
+        e.exec(task("a")).await.unwrap();
+        e.exec(task("b")).await.unwrap();
+        e.wipe(true).await.unwrap();
+        assert_eq!(e.snapshot().tasks.len(), 2, "keep_data rebuilds");
+        e.wipe(false).await.unwrap();
+        assert!(e.snapshot().tasks.is_empty());
+        e.exec(task("c")).await.unwrap();
+        drop(e);
+        let e = Engine::open_indexeddb(&name, cfg()).await.unwrap();
+        let titles: Vec<_> = e
+            .snapshot()
+            .tasks
+            .values()
+            .map(|t| t.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["c".to_string()]);
     }
 }
