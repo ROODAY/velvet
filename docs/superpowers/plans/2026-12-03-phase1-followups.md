@@ -83,3 +83,10 @@ Web: drag and drop, keyboard
 - No touch dragging.
 - `ListCard` size is not covered by a test.
 - More ignore-while-typing keyboard tests are wanted.
+
+From the final phase-2 review
+- SharedWorker version skew: after a deploy, an old engine keeps serving new tabs until every tab closes (phase 4, with the deploy story).
+- `navigator.storage.persist()` is never requested, so the browser may evict the local replica under storage pressure (phase 4).
+- Time-zone helpers are duplicated between the engine and the date labels.
+- The reminder policy (5-minute late label, 1-hour late window, 48 h prune of `prio.shown`) lives in TypeScript; the phone will need it too, so move it to the core.
+- Pairing the CLI with a key generated on the web needs the key copied by hand (documented in the README).
