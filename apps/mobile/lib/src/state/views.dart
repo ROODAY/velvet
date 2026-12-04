@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 
 import '../core/engine.dart';
 import '../rust/api/types.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+import '../util/date_labels.dart';
 import 'clock.dart';
 
 /// Holds the engine's view models for the UI, refetched when anything changes.
@@ -24,11 +27,9 @@ class ViewsController extends ChangeNotifier {
     _armMidnight();
   }
 
-  static String _ymd(DateTime t) =>
-      '${t.year.toString().padLeft(4, '0')}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
-
   void _load() {
-    today = _ymd(_clock.now().toLocal());
+    // The zone DeviceTz keeps equal to the engine's, not the VM's local zone.
+    today = todayYmd(_clock.now(), tz.local);
     lists = _engine.lists(today);
     starred = _engine.starred(today);
     _cache.clear();
@@ -48,8 +49,11 @@ class ViewsController extends ChangeNotifier {
 
   void _armMidnight() {
     _midnight?.cancel();
-    final now = _clock.now().toLocal();
-    final next = DateTime(now.year, now.month, now.day + 1);
+    final now = tz.TZDateTime.fromMillisecondsSinceEpoch(
+      tz.local,
+      _clock.now().millisecondsSinceEpoch,
+    );
+    final next = tz.TZDateTime(tz.local, now.year, now.month, now.day + 1);
     _midnight = Timer(next.difference(now), () {
       refresh();
       _armMidnight();

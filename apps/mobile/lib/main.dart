@@ -38,8 +38,12 @@ Future<void> main() async {
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
 
   AppLifecycleListener(
-    onResume: () {
-      deviceTz.apply();
+    onResume: () async {
+      try {
+        await deviceTz.apply();
+      } on Object {
+        // Keep the old zone; refresh anyway.
+      }
       views.refresh();
       sync.onResume();
     },

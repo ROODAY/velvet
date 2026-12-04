@@ -90,19 +90,19 @@ class SyncController extends ChangeNotifier {
   }
 
   Future<void> _run() async {
-    final key = await _keys.read();
-    if (key == null) {
-      _setStatus(SyncStatus.error);
-      return;
-    }
-    _setStatus(SyncStatus.syncing);
     try {
+      final key = await _keys.read();
+      if (key == null) {
+        _setStatus(SyncStatus.error);
+        return;
+      }
+      _setStatus(SyncStatus.syncing);
       final result = await _engine.sync(key);
       lastSynced = _clock.now();
       try {
         final id = _engine.keyClientId(key);
         if (_settings.lastClientId != id) _settings.lastClientId = id;
-      } on PrioException {
+      } on Object {
         // Leave lastClientId as it was.
       }
       _setStatus(SyncStatus.idle);
@@ -114,6 +114,10 @@ class SyncController extends ChangeNotifier {
         'sync_rejected' => SyncStatus.rejected,
         _ => SyncStatus.error,
       });
+    } on Object {
+      // Anything else (e.g. a secure-storage platform error). The error text
+      // is dropped on purpose: it could carry the key.
+      _setStatus(SyncStatus.error);
     }
   }
 

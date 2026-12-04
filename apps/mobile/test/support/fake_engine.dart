@@ -29,6 +29,9 @@ class FakeEngineApi implements EngineApi {
   /// When set, the next call to a Future method throws it.
   PrioException? failNext;
 
+  /// Like [failNext] but any object, for non-PrioException failures.
+  Object? failNextRaw;
+
   final StreamController<int> _changes = StreamController<int>.broadcast();
 
   /// Emits a revision to listeners of [changes].
@@ -36,6 +39,11 @@ class FakeEngineApi implements EngineApi {
 
   Future<T> _async<T>(String call, T Function() result) async {
     calls.add(call);
+    final raw = failNextRaw;
+    if (raw != null) {
+      failNextRaw = null;
+      throw raw;
+    }
     final f = failNext;
     if (f != null) {
       failNext = null;

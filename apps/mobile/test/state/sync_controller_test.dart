@@ -112,6 +112,26 @@ void main() {
     expect(r.sync.status, SyncStatus.error);
   });
 
+  test('non_prio_error_sets_error_and_does_not_throw', () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.failNextRaw = Exception('platform said prio1:secret');
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.error);
+
+    final r2 = Rig();
+    SharedPreferences.setMockInitialValues({'mode': 'synced'});
+    r2.settings = await AppSettings.load();
+    r2.sync = SyncController(
+      r2.engine,
+      r2.settings,
+      KeyStore(ThrowingKeyBackend()),
+      r2.clock,
+    );
+    await r2.sync.syncNow();
+    expect(r2.sync.status, SyncStatus.error);
+    expect(r2.syncs, 0);
+  });
+
   test('join_holds_syncs', () async {
     final r = Rig();
     SharedPreferences.setMockInitialValues({'mode': 'synced'});

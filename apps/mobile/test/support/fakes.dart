@@ -26,3 +26,15 @@ class FakeClock implements Clock {
   @override
   DateTime now() => _now;
 }
+
+/// A [KeyBackend] whose reads fail like a broken platform channel.
+class ThrowingKeyBackend implements KeyBackend {
+  @override
+  Future<String?> read() async => throw Exception('platform error');
+
+  @override
+  Future<void> write(String key) async {}
+
+  @override
+  Future<void> clear() async {}
+}
