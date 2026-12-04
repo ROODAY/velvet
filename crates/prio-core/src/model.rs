@@ -55,6 +55,7 @@ pub enum MonthlyBy {
     /// `n` in 1..=4 or -1 (last).
     NthWeekday {
         n: i8,
+        #[cfg_attr(feature = "ts", ts(as = "crate::ts::Weekday"))]
         weekday: Weekday,
     },
 }
@@ -72,6 +73,7 @@ pub enum RepeatEnd {
 pub struct RepeatRule {
     pub freq: Freq,
     pub interval: u32,
+    #[cfg_attr(feature = "ts", ts(as = "Vec<crate::ts::Weekday>"))]
     pub weekdays: Vec<Weekday>,
     pub monthly: Option<MonthlyBy>,
     pub end: RepeatEnd,
@@ -241,14 +243,14 @@ pub struct TaskPatch {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "double_option"
     )]
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<When>"))]
     pub when: Option<Option<When>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "double_option"
     )]
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<NaiveDate>"))]
     pub deadline: Option<Option<NaiveDate>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -258,7 +260,7 @@ pub struct TaskPatch {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "double_option"
     )]
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<RepeatRule>"))]
     pub repeat: Option<Option<RepeatRule>>,
 }
 

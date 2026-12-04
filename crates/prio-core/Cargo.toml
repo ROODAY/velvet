@@ -30,7 +30,9 @@ getrandom = "0.4"
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 iana-time-zone = "0.1"
 tokio = { version = "1", default-features = false, features = ["rt", "time", "net"], optional = true }
-ts-rs = { version = "10", features = ["chrono-impl", "uuid-impl", "serde-compat"], optional = true }
+# no-serde-warnings: ts-rs cannot parse `skip_serializing_if` / `deserialize_with` on
+# `TaskPatch`; its `ts(optional ...)` attributes already describe those fields.
+ts-rs = { version = "10", features = ["chrono-impl", "uuid-impl", "serde-compat", "no-serde-warnings"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

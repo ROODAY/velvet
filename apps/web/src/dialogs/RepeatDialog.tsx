@@ -20,6 +20,7 @@ import type { When } from "../core/generated/When";
 import { todayYmd, weekdayOf } from "../lib/dateLabels";
 import { partsToWhen, whenToParts } from "../lib/whenParts";
 import type { Clock } from "../lib/clock";
+import type { Weekday } from "../core/generated/Weekday";
 import { WEEKDAY_CODES, WEEKDAY_NAMES, defaultForm, formToRule, nthLabel, ruleToForm, type RepeatForm } from "../lib/repeat";
 import { DateField } from "./DateField";
 import { TimeField } from "./TimeField";
@@ -118,7 +119,7 @@ function Body({ rule, when, now, tz, onDone, onRemove, onClose }: Props) {
           <ToggleButtonGroup
             size="small"
             value={form.weekdays}
-            onChange={(_e, v: string[]) => set({ weekdays: v })}
+            onChange={(_e, v: Weekday[]) => set({ weekdays: v })}
             aria-label="Repeat on"
             sx={{ flexWrap: "wrap" }}
           >

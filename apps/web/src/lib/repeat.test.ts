@@ -17,7 +17,7 @@ describe("rule/form mapping", () => {
     expect(formToRule(ruleToForm(rule, START), START)).toEqual(rule);
   });
   it("drops options that do not apply to the frequency", () => {
-    const f = { ...defaultForm(START), freq: "Daily" as const, weekdays: ["Mon"], monthlyKind: "nth" as const };
+    const f = { ...defaultForm(START), freq: "Daily" as const, weekdays: ["Mon" as const], monthlyKind: "nth" as const };
     expect(formToRule(f, START)).toEqual({ freq: "Daily", interval: 1, weekdays: [], monthly: null, end: "Never" });
   });
   it("defaults the On date to a month after the start and After to 30", () => {
