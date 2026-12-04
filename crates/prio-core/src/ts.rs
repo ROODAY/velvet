@@ -71,5 +71,7 @@ mod tests {
         ErrorBody::export_all().unwrap();
         SyncResult::export_all().unwrap();
         KeyInfo::export_all().unwrap();
+        crate::join::JoinMode::export_all().unwrap();
+        crate::join::JoinCheck::export_all().unwrap();
     }
 }

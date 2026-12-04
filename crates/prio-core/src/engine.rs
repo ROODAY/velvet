@@ -4,8 +4,9 @@
 
 use crate::error::{PrioError, Result};
 use crate::index::Index;
+use crate::join::{JoinCheck, JoinMode, RemoteSummary, probe_remote};
 use crate::model::{ImportReport, ListKey, MoveTo, NewTask, SortMode, TaskId, TaskPatch};
-use crate::store::Store;
+use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, SyncOutcome};
 use chrono_tz::Tz;
 use futures::channel::{mpsc, oneshot};
@@ -13,6 +14,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use taskchampion::storage::Storage;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -82,9 +84,19 @@ enum Msg {
     SetTz(Tz, oneshot::Sender<Result<()>>),
     /// Destroys the storage and starts over. With `keep_data` the records are
     /// re-imported as new, unsynced operations.
+    #[cfg(test)]
     Wipe {
         keep_data: bool,
         reply: oneshot::Sender<Result<()>>,
+    },
+    /// Probes the key and counts both sides (see [`Engine::check_join`]).
+    CheckJoin(SyncConfig, Option<Uuid>, oneshot::Sender<Result<JoinCheck>>),
+    /// The whole join, run in the owner so no command interleaves.
+    Join {
+        cfg: SyncConfig,
+        last: Option<Uuid>,
+        mode: Option<JoinMode>,
+        reply: oneshot::Sender<Result<SyncOutcome>>,
     },
     #[cfg(test)]
     LocalOps(oneshot::Sender<Result<usize>>),
@@ -186,12 +198,52 @@ impl Engine {
     /// With `keep_data` every record is re-imported as new unsynced
     /// operations (undo history is lost). If the wipe fails, the old store
     /// stays open and the error is returned. Always publishes on success.
-    #[allow(dead_code)] // the join flow is its only caller
+    #[cfg(test)]
     pub(crate) async fn wipe(&self, keep_data: bool) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .unbounded_send(Msg::Wipe {
                 keep_data,
+                reply: tx,
+            })
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
+    /// Whether joining `cfg` needs a question. Probes the server (nothing is
+    /// uploaded) and counts what is only on this device. `last_client_id` is
+    /// the client id of the account the replica last synced with, if any.
+    pub async fn check_join(
+        &self,
+        cfg: SyncConfig,
+        last_client_id: Option<Uuid>,
+    ) -> Result<JoinCheck> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .unbounded_send(Msg::CheckJoin(cfg, last_client_id, tx))
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
+    /// Joins the sync key and syncs, in one step that no other command can
+    /// interleave with. `mode` may be `None` only when [`Engine::check_join`]
+    /// would say `ask == false` (else `InvalidInput("choose how to join")`);
+    /// when no question is needed it is ignored. The caller stores
+    /// `last_client_id` (this key's client id) after this succeeds; the core
+    /// keeps nothing. A failure leaves this device's data intact, and
+    /// repeating the join converges.
+    pub async fn join(
+        &self,
+        cfg: SyncConfig,
+        last_client_id: Option<Uuid>,
+        mode: Option<JoinMode>,
+    ) -> Result<SyncOutcome> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .unbounded_send(Msg::Join {
+                cfg,
+                last: last_client_id,
+                mode,
                 reply: tx,
             })
             .map_err(|_| stopped())?;
@@ -419,6 +471,27 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             Msg::LocalOps(reply) => {
                 let _ = reply.send(store.num_local_operations().await);
             }
+            Msg::CheckJoin(cfg, last, reply) => {
+                let _ = reply.send(check_join(&mut store, &cfg, last).await);
+            }
+            Msg::Join {
+                cfg,
+                last,
+                mode,
+                reply,
+            } => {
+                let (reopened, out) = join_store(store, &cfg, last, mode, make, wipe).await;
+                match reopened {
+                    Some(s) => store = s,
+                    None => {
+                        let _ = reply.send(out);
+                        return;
+                    }
+                }
+                publish(&store, false);
+                let _ = reply.send(out);
+            }
+            #[cfg(test)]
             Msg::Wipe { keep_data, reply } => {
                 let (reopened, out) = wipe_store(store, keep_data, make, wipe).await;
                 match reopened {
@@ -435,6 +508,120 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             }
         }
     }
+}
+
+async fn check_join<S: Storage>(
+    store: &mut Store<S>,
+    cfg: &SyncConfig,
+    last: Option<Uuid>,
+) -> Result<JoinCheck> {
+    let remote = probe_remote(cfg).await?;
+    let (own_has, local_tasks) = store.own_summary(&remote.record_uuids).await?;
+    let same_account = last == Some(cfg.client_id);
+    Ok(JoinCheck {
+        ask: !same_account && remote.has_data && own_has,
+        same_account,
+        remote_tasks: remote.tasks,
+        local_tasks,
+    })
+}
+
+/// The join (design 5.3). Probes again, so a retry works from the server's
+/// current state. Returns the store to keep using (`None`: nothing could be
+/// reopened after a failed wipe).
+async fn join_store<S, F, Fut, W, WFut>(
+    mut store: Store<S>,
+    cfg: &SyncConfig,
+    last: Option<Uuid>,
+    mode: Option<JoinMode>,
+    make: &F,
+    wipe: &W,
+) -> (Option<Store<S>>, Result<SyncOutcome>)
+where
+    S: Storage,
+    F: Fn() -> Fut,
+    Fut: Future<Output = Result<S>>,
+    W: Fn(WipeStep) -> WFut,
+    WFut: Future<Output = Result<bool>>,
+{
+    let before = store.index_arc();
+    // Same account: the replica already belongs to it, so this is a sync.
+    if last == Some(cfg.client_id) {
+        let out = store.sync(cfg).await;
+        return (Some(store), out);
+    }
+    let remote: RemoteSummary = match probe_remote(cfg).await {
+        Ok(r) => r,
+        Err(e) => return (Some(store), Err(e)),
+    };
+    let own_has = match store.own_records(&remote.record_uuids).await {
+        Ok(own) => has_data(&own),
+        Err(e) => return (Some(store), Err(e)),
+    };
+    // The question is only asked when both sides have data; otherwise there
+    // is nothing to choose and `mode` is ignored.
+    let mode = if remote.has_data && own_has {
+        match mode {
+            Some(m) => Some(m),
+            None => {
+                return (
+                    Some(store),
+                    Err(PrioError::InvalidInput("choose how to join".into())),
+                );
+            }
+        }
+    } else {
+        None
+    };
+    // A replica that synced with another account carries no pending
+    // operations and the other account's base version: rebuild it so
+    // everything uploads. Keep-remote (or nothing of its own) discards it.
+    let wipe_keeps_data = match mode {
+        Some(JoinMode::KeepRemote) => Some(false),
+        _ if last.is_some() => Some(own_has),
+        _ => None,
+    };
+    if let Some(keep) = wipe_keeps_data {
+        let (reopened, out) = wipe_store(store, keep, make, wipe).await;
+        store = match reopened {
+            Some(s) => s,
+            None => return (None, out.map(|()| SyncOutcome { changed: true })),
+        };
+        if let Err(e) = out {
+            return (Some(store), Err(e));
+        }
+    }
+    let mut keep_local_meta = None;
+    let fixed = match mode {
+        Some(JoinMode::Merge) => store.merge_fixup(&remote).await,
+        Some(JoinMode::KeepLocal) => {
+            keep_local_meta = Some(store.index().meta.clone());
+            Ok(())
+        }
+        // Write the account's meta first so its fresh timestamps beat this
+        // device's defaults. (An empty server has none: this device's meta
+        // uploads.)
+        Some(JoinMode::KeepRemote) | None => match &remote.meta {
+            Some(meta) => store.write_meta(meta).await,
+            None => Ok(()),
+        },
+    };
+    if let Err(e) = fixed {
+        return (Some(store), Err(e));
+    }
+    let mut synced = store.sync(cfg).await.map(|_| ());
+    if let (Ok(()), Some(meta)) = (&synced, &keep_local_meta) {
+        // Keep-local's second round (see `keep_local_delete`).
+        synced = async {
+            store.keep_local_delete(&remote, meta).await?;
+            store.sync(cfg).await.map(|_| ())
+        }
+        .await;
+    }
+    let out = synced.map(|()| SyncOutcome {
+        changed: *store.index_arc() != *before,
+    });
+    (Some(store), out)
 }
 
 /// Exports (if asked), drops the store, wipes the storage, reopens it empty
@@ -632,6 +819,14 @@ async fn sqlite_wipe(dir: std::path::PathBuf, step: WipeStep) -> Result<bool> {
     let marker = dir.join(WIPE_MARKER);
     match step {
         WipeStep::Begin => {
+            // A marker means an earlier wipe has not settled: its backups are
+            // the real data, so touch nothing.
+            if marker.exists() {
+                return Err(PrioError::Storage(format!(
+                    "a previous wipe is unfinished ({} exists)",
+                    marker.display()
+                )));
+            }
             // Nothing older than this wipe may be mistaken for its backups.
             for name in SQLITE_FILES {
                 let backup = bak(name);
@@ -659,7 +854,9 @@ async fn sqlite_wipe(dir: std::path::PathBuf, step: WipeStep) -> Result<bool> {
             fs_retry(|| std::fs::remove_file(&marker))
                 .await
                 .map_err(|e| io("commit (remove marker)", &marker, e))?;
-            for name in SQLITE_FILES {
+            // Auxiliary backups first, the main one last: a leftover main
+            // backup is the one that is still correct to restore.
+            for name in SQLITE_FILES.into_iter().rev() {
                 let backup = bak(name);
                 if let Err(e) = fs_retry(|| std::fs::remove_file(&backup)).await {
                     // Harmless: without the marker it is deleted at next open.
