@@ -25,3 +25,8 @@ pub async fn mem_store(
         .await
         .expect("open in-memory store")
 }
+
+/// A "today" far in the future, so no repeat successor is hidden.
+pub fn today() -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(2100, 1, 1).expect("valid date")
+}

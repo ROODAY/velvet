@@ -134,6 +134,7 @@ async fn generate(dir: &std::path::Path) {
             entry: Some(at),
             completed_at: completed.then_some(at),
             completed_with: None,
+            prev: None,
             google_id: None,
         };
         let mut data = TaskData::create(id.0, &mut ops);
@@ -189,11 +190,11 @@ async fn perf_5000_tasks() {
         .max_by_key(|k| index.tasks.values().filter(|t| &t.list == k).count())
         .unwrap();
     let size = index.tasks.values().filter(|t| t.list == largest).count();
-    list_view(index, &largest).unwrap(); // warm-up
+    list_view(index, &largest, prio_core::test_support::today()).unwrap(); // warm-up
     let mut view = Vec::new();
     for _ in 0..5 {
         let t = Instant::now();
-        let v = list_view(index, &largest).unwrap();
+        let v = list_view(index, &largest, prio_core::test_support::today()).unwrap();
         view.push(t.elapsed());
         assert!(!v.open.is_empty());
     }

@@ -71,10 +71,10 @@ impl<S: Storage> Store<S> {
     /// The list summary `list` refers to (names match case-insensitively).
     pub(super) fn resolve_list(&self, list: &ListKey) -> Result<ListSummary> {
         let found = match list {
-            ListKey::MyTasks => views::lists(&self.index)
+            ListKey::MyTasks => views::lists(&self.index, self.today())
                 .into_iter()
                 .find(|l| l.key == ListKey::MyTasks),
-            ListKey::Named(n) => views::lists(&self.index)
+            ListKey::Named(n) => views::lists(&self.index, self.today())
                 .into_iter()
                 .find(|l| matches!(&l.key, ListKey::Named(k) if norm(k) == norm(n))),
         };
@@ -83,7 +83,7 @@ impl<S: Storage> Store<S> {
 
     /// Errors if another list already uses `name` (`except` is the list being renamed).
     fn check_name_free(&self, name: &str, except: Option<&ListKey>) -> Result<()> {
-        let taken = views::lists(&self.index)
+        let taken = views::lists(&self.index, self.today())
             .iter()
             .any(|l| Some(&l.key) != except && norm(&l.name) == norm(name));
         if taken {
@@ -192,7 +192,7 @@ impl<S: Storage> Store<S> {
         let name = validate_name(name)?;
         self.check_name_free(&name, None)?;
         let mut ops = self.begin();
-        let others = views::lists(&self.index);
+        let others = views::lists(&self.index, self.today());
         let order = self
             .assign_list_orders(&mut ops, &others, others.len())
             .await?;
@@ -284,7 +284,7 @@ impl<S: Storage> Store<S> {
     /// Lists without an order key get one in the same commit.
     pub async fn move_list(&mut self, list: &ListKey, to_index: usize) -> Result<()> {
         let current = self.resolve_list(list)?;
-        let mut others = views::lists(&self.index);
+        let mut others = views::lists(&self.index, self.today());
         others.retain(|l| l.key != current.key);
         let at = to_index.min(others.len());
         let mut ops = self.begin();
@@ -327,7 +327,7 @@ mod tests {
     const TZ: Tz = chrono_tz::UTC;
 
     fn names(store: &Store<InMemoryStorage>) -> Vec<String> {
-        views::lists(store.index())
+        views::lists(store.index(), crate::test_support::today())
             .into_iter()
             .map(|l| l.name)
             .collect()
@@ -354,6 +354,7 @@ mod tests {
             entry: None,
             completed_at: None,
             completed_with: None,
+            prev: None,
             google_id: None,
         };
         write_task_fields(&mut data, &rec, None, TZ, &mut ops);
@@ -534,7 +535,7 @@ mod tests {
         s.set_list_sort(&ListKey::MyTasks, SortMode::StarredRecently)
             .await
             .unwrap();
-        let sorts: Vec<_> = views::lists(s.index())
+        let sorts: Vec<_> = views::lists(s.index(), crate::test_support::today())
             .into_iter()
             .map(|l| l.sort)
             .collect();
@@ -544,6 +545,9 @@ mod tests {
         s.set_list_sort(&named("Zed"), SortMode::Date)
             .await
             .unwrap();
-        assert_eq!(views::lists(s.index())[2].sort, SortMode::Date);
+        assert_eq!(
+            views::lists(s.index(), crate::test_support::today())[2].sort,
+            SortMode::Date
+        );
     }
 }

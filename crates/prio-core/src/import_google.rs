@@ -314,6 +314,7 @@ impl<S: Storage> Store<S> {
                     entry: Some(p.created.unwrap_or(now)),
                     completed_at: None,
                     completed_with: None,
+                    prev: None,
                     google_id: None,
                 },
             };
@@ -368,10 +369,11 @@ impl<S: Storage> Store<S> {
                     .is_some_and(|t| t.trim().eq_ignore_ascii_case("my tasks"))
             })
             .unwrap_or(0);
-        let mut taken: HashSet<String> = views::lists(index)
-            .iter()
-            .map(|l| l.name.trim().to_lowercase())
-            .collect();
+        let mut taken: HashSet<String> =
+            views::lists(index, Utc::now().with_timezone(&index.tz).date_naive())
+                .iter()
+                .map(|l| l.name.trim().to_lowercase())
+                .collect();
         let mut last_order: Option<String> = index
             .lists
             .values()
@@ -533,7 +535,7 @@ mod tests {
         assert!(ord("p-parent") < ord("p-orphan"));
         assert!(ord("p-orphan") < ord("p-last"));
         // the view shows the subtasks under their parent
-        let view = views::list_view(ix, &ListKey::MyTasks).unwrap();
+        let view = views::list_view(ix, &ListKey::MyTasks, crate::test_support::today()).unwrap();
         let parent = view
             .open
             .iter()
@@ -616,7 +618,7 @@ mod tests {
             s.index().task(tid("t-allday")).unwrap().list,
             ListKey::Named("Chores".into())
         );
-        let names: Vec<String> = views::lists(s.index())
+        let names: Vec<String> = views::lists(s.index(), crate::test_support::today())
             .into_iter()
             .map(|l| l.name)
             .collect();
@@ -696,7 +698,7 @@ mod tests {
         let r = s.import_google(&json).await.unwrap();
         eprintln!("first import: {r:?} in {:?}", t.elapsed());
         let ix = s.index();
-        let mut counts: Vec<usize> = views::lists(ix)
+        let mut counts: Vec<usize> = views::lists(ix, crate::test_support::today())
             .iter()
             .map(|l| ix.tasks.values().filter(|t| t.list == l.key).count())
             .collect();

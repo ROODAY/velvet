@@ -226,6 +226,7 @@ async fn run(cli: Cli) -> Result<()> {
 async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result<()> {
     let idx = engine.snapshot();
     let tz = idx.tz;
+    let today = Utc::now().with_timezone(&tz).date_naive();
     let exec = |c: Command| async move { engine.exec(c).await };
     // Runs a command and prints its output.
     let report = |out: CommandOutput, human: &str| -> Result<()> {
@@ -241,7 +242,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
     };
     match cmd {
         Cmd::Lists => {
-            let lists = views::lists(&idx);
+            let lists = views::lists(&idx, today);
             if json {
                 return print_json(&lists);
             }
@@ -254,7 +255,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 Some(l) => resolve_list(&idx, &l)?,
                 None => ListKey::MyTasks,
             };
-            let view = views::list_view(&idx, &key)?;
+            let view = views::list_view(&idx, &key, today)?;
             if json {
                 return print_json(&view);
             }
@@ -272,7 +273,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             }
         }
         Cmd::Starred => {
-            let tasks = views::starred_view(&idx);
+            let tasks = views::starred_view(&idx, today);
             if json {
                 return print_json(&tasks);
             }
@@ -613,7 +614,8 @@ fn resolve_list(idx: &Index, arg: &str) -> Result<ListKey> {
     if want == "my tasks" {
         return Ok(ListKey::MyTasks);
     }
-    views::lists(idx)
+    let today = Utc::now().with_timezone(&idx.tz).date_naive();
+    views::lists(idx, today)
         .into_iter()
         .find(|l| l.name.to_lowercase() == want)
         .map(|l| l.key)

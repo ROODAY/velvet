@@ -56,7 +56,7 @@ fn new_task(list: ListKey, title: &str) -> NewTask {
 }
 
 fn titles(d: &Device, list: &ListKey) -> Vec<String> {
-    list_view(d.store.index(), list)
+    list_view(d.store.index(), list, prio_core::test_support::today())
         .unwrap()
         .open
         .iter()
@@ -135,7 +135,12 @@ async fn offline_complete_same_repeating_instance_yields_one_successor() {
     b.sync().await;
     a.sync().await;
     for d in [&a, &b] {
-        let v = list_view(d.store.index(), &ListKey::MyTasks).unwrap();
+        let v = list_view(
+            d.store.index(),
+            &ListKey::MyTasks,
+            prio_core::test_support::today(),
+        )
+        .unwrap();
         assert_eq!(v.open.len(), 1);
         assert_eq!(v.open[0].task.id, sa);
     }
@@ -204,7 +209,10 @@ async fn rename_with_offline_add_surfaces_old_name() {
     b.sync().await;
     a.sync().await;
     for d in [&a, &b] {
-        let names: Vec<String> = lists(d.store.index()).into_iter().map(|l| l.name).collect();
+        let names: Vec<String> = lists(d.store.index(), prio_core::test_support::today())
+            .into_iter()
+            .map(|l| l.name)
+            .collect();
         assert!(names.contains(&"Job".to_string()), "{names:?}");
         assert!(names.contains(&"Work".to_string()), "{names:?}");
         let t = prio_core::views::task(d.store.index(), id).unwrap();
@@ -224,7 +232,7 @@ async fn concurrent_same_list_name_collapses() {
     b.sync().await;
     a.sync().await;
     for d in [&a, &b] {
-        let n = lists(d.store.index())
+        let n = lists(d.store.index(), prio_core::test_support::today())
             .into_iter()
             .filter(|l| l.name == "Shopping")
             .count();
@@ -260,7 +268,62 @@ async fn sync_errors_are_typed_and_harmless() {
     // A correct sync still works.
     let out = b.store.sync(&k.config(false)).await.unwrap();
     assert!(out.changed);
-    assert_eq!(lists(b.store.index()).len(), 2);
+    assert_eq!(
+        lists(b.store.index(), prio_core::test_support::today()).len(),
+        2
+    );
     // Nothing new: unchanged.
     assert!(!b.store.sync(&k.config(false)).await.unwrap().changed);
+}
+
+#[tokio::test]
+async fn sync_complete_uncomplete_repeating_converges() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
+    let id = a
+        .store
+        .add_task(NewTask {
+            when: Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 5, 4).unwrap())),
+            repeat: Some(RepeatRule {
+                freq: Freq::Daily,
+                interval: 1,
+                weekdays: vec![],
+                monthly: None,
+                end: RepeatEnd::Never,
+            }),
+            ..new_task(ListKey::MyTasks, "water plants")
+        })
+        .await
+        .unwrap();
+    a.sync().await;
+    b.sync().await;
+    // Both complete it offline; A then changes its mind.
+    let succ = a.store.complete(id).await.unwrap().unwrap();
+    assert_eq!(b.store.complete(id).await.unwrap(), Some(succ));
+    a.store.uncomplete(id).await.unwrap();
+    a.sync().await;
+    b.sync().await;
+    a.sync().await;
+    b.sync().await;
+
+    // Far-future "today" so a surviving successor is visible.
+    let today = prio_core::test_support::today();
+    let open_ids = |d: &Device| -> Vec<TaskId> {
+        let mut v: Vec<TaskId> = list_view(d.store.index(), &ListKey::MyTasks, today)
+            .unwrap()
+            .open
+            .iter()
+            .map(|n| n.task.id)
+            .collect();
+        v.sort_by_key(|t| t.0);
+        v
+    };
+    let (oa, ob) = (open_ids(&a), open_ids(&b));
+    assert_eq!(oa, ob, "replicas disagree");
+    // Exactly one open instance of the series, whichever way the race went.
+    assert_eq!(oa.len(), 1, "open instances: {oa:?}");
+    let st = |d: &Device, t: TaskId| d.store.index().task(t).map(|r| r.status);
+    assert_eq!(st(&a, id), st(&b, id));
+    assert_eq!(st(&a, succ), st(&b, succ));
 }

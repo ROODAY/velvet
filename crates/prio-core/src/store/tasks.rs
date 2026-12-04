@@ -19,6 +19,11 @@ fn invalid<T>(msg: &str) -> Result<T> {
     Err(PrioError::InvalidInput(msg.to_string()))
 }
 
+/// The id of the next instance of repeating task `id`.
+fn successor_id(id: TaskId) -> TaskId {
+    TaskId(Uuid::new_v5(&PRIO_NAMESPACE, id.0.as_bytes()))
+}
+
 impl<S: Storage> Store<S> {
     /// The task, if it exists and is not deleted.
     fn live_task(&self, id: TaskId) -> Result<TaskRecord> {
@@ -101,6 +106,9 @@ impl<S: Storage> Store<S> {
             if t.deadline.is_some() {
                 return invalid("a repeating task can't have a deadline");
             }
+            if t.parent.is_some() {
+                return invalid("a subtask can't repeat");
+            }
         }
         let (list, parent) = match t.parent {
             Some(p) => (self.check_parent(p)?.list, Some(p)),
@@ -131,6 +139,7 @@ impl<S: Storage> Store<S> {
             entry: Some(now),
             completed_at: None,
             completed_with: None,
+            prev: None,
             google_id: None,
         };
         let mut ops = self.begin();
@@ -178,6 +187,9 @@ impl<S: Storage> Store<S> {
         if repeat_patched && !self.subtasks_of(id).is_empty() {
             return invalid("a task with subtasks can't repeat");
         }
+        if repeat_patched && rec.parent.is_some() {
+            return invalid("a subtask can't repeat");
+        }
         if let Some(star) = p.starred {
             match (star, rec.starred_at) {
                 (true, None) => rec.starred_at = Some(Utc::now()),
@@ -199,6 +211,9 @@ impl<S: Storage> Store<S> {
                 }
                 if !self.subtasks_of(id).is_empty() {
                     return invalid("a task with subtasks can't become a subtask");
+                }
+                if prev.repeat.is_some() {
+                    return invalid("a repeating task can't become a subtask");
                 }
                 self.check_parent(p)?.list
             }
@@ -241,7 +256,8 @@ impl<S: Storage> Store<S> {
     }
 
     /// Adds the next instance of repeating task `prev` to `ops`, unless one
-    /// exists already (in any status) or the series has ended.
+    /// exists already or the series has ended. A deleted one (left by an
+    /// uncomplete) is reopened.
     async fn push_successor(
         &mut self,
         ops: &mut Operations,
@@ -254,13 +270,18 @@ impl<S: Storage> Store<S> {
         let Some(next) = next_when(rule, when, prev.repeat_count, self.tz) else {
             return Ok(None);
         };
-        let sid = TaskId(Uuid::new_v5(&PRIO_NAMESPACE, prev.id.0.as_bytes()));
-        if self.load_data(sid.0).await?.is_none() {
+        let sid = successor_id(prev.id);
+        let existing = self.index.task(sid).cloned();
+        let deleted = existing
+            .as_ref()
+            .is_some_and(|t| t.status == TaskStatus::Deleted);
+        if deleted || (existing.is_none() && self.load_data(sid.0).await?.is_none()) {
             let s = TaskRecord {
                 id: sid,
                 when: Some(next),
                 deadline: None,
                 repeat_count: prev.repeat_count + 1,
+                prev: Some(prev.id),
                 entry: Some(now),
                 status: TaskStatus::Open,
                 completed_at: None,
@@ -268,8 +289,14 @@ impl<S: Storage> Store<S> {
                 google_id: None,
                 ..prev.clone()
             };
-            let mut data = TaskData::create(sid.0, ops);
-            write_task_fields(&mut data, &s, None, self.tz, ops);
+            match existing {
+                // Its predecessor was uncompleted earlier: bring it back.
+                Some(old) => self.put(ops, &old, &s).await?,
+                None => {
+                    let mut data = TaskData::create(sid.0, ops);
+                    write_task_fields(&mut data, &s, None, self.tz, ops);
+                }
+            }
         }
         Ok(Some(sid))
     }
@@ -279,7 +306,13 @@ impl<S: Storage> Store<S> {
     pub async fn complete(&mut self, id: TaskId) -> Result<Option<TaskId>> {
         let prev = self.live_task(id)?;
         if prev.status == TaskStatus::Completed {
-            return Ok(None);
+            return Ok(prev.repeat.as_ref().and_then(|_| {
+                let sid = successor_id(id);
+                self.index
+                    .task(sid)
+                    .filter(|t| t.status != TaskStatus::Deleted)
+                    .map(|t| t.id)
+            }));
         }
         let now = Utc::now();
         let mut ops = self.begin();
@@ -315,7 +348,32 @@ impl<S: Storage> Store<S> {
         rec.status = TaskStatus::Open;
         rec.completed_at = None;
         rec.completed_with = None;
+        // A subtask can't stay under a completed parent: it goes to the top.
+        let parent_done = prev
+            .parent
+            .and_then(|p| self.index.task(p))
+            .is_some_and(|p| p.status == TaskStatus::Completed);
+        if parent_done {
+            rec.parent = None;
+            let siblings = self.open_siblings(&prev.list, None);
+            rec.order = Some(key_between(
+                None,
+                siblings.iter().filter_map(|s| s.order.as_deref()).min(),
+            ));
+        }
         self.put(&mut ops, &prev, &rec).await?;
+        // The next instance of a repeating task goes away if nobody touched it.
+        if prev.repeat.is_some()
+            && let Some(succ) = self
+                .index
+                .task(successor_id(id))
+                .filter(|t| t.status == TaskStatus::Open)
+                .cloned()
+        {
+            let mut gone = succ.clone();
+            gone.status = TaskStatus::Deleted;
+            self.put(&mut ops, &succ, &gone).await?;
+        }
         for child in self.subtasks_of(id) {
             if child.status == TaskStatus::Completed && child.completed_with == Some(id) {
                 let mut c = child.clone();
@@ -421,7 +479,7 @@ mod tests {
     }
 
     fn open_titles(s: &Store<InMemoryStorage>, list: &ListKey) -> Vec<String> {
-        views::list_view(s.index(), list)
+        views::list_view(s.index(), list, crate::test_support::today())
             .unwrap()
             .open
             .into_iter()
@@ -430,7 +488,7 @@ mod tests {
     }
 
     fn sub_titles(s: &Store<InMemoryStorage>, list: &ListKey) -> Vec<Vec<String>> {
-        views::list_view(s.index(), list)
+        views::list_view(s.index(), list, crate::test_support::today())
             .unwrap()
             .open
             .into_iter()
@@ -592,7 +650,12 @@ mod tests {
         assert!(t.starred_at.is_some());
         assert_eq!(t.order, s.index().task(id).unwrap().order);
         assert_eq!(t.parent, None);
-        let view = views::list_view(s.index(), &ListKey::Named("Work".into())).unwrap();
+        let view = views::list_view(
+            s.index(),
+            &ListKey::Named("Work".into()),
+            crate::test_support::today(),
+        )
+        .unwrap();
         assert!(view.open.iter().any(|n| n.task.id == succ));
 
         s.uncomplete(id).await.unwrap();
@@ -734,7 +797,10 @@ mod tests {
         assert!(s.index().task(a).unwrap().starred_at.is_some());
         let d = s.load_data(a.0).await.unwrap().unwrap();
         assert!(d.has("tag_starred"));
-        assert_eq!(views::starred_view(s.index()).len(), 1);
+        assert_eq!(
+            views::starred_view(s.index(), crate::test_support::today()).len(),
+            1
+        );
         s.update_task(a, patch(false)).await.unwrap();
         assert!(s.index().task(a).unwrap().starred_at.is_none());
         let d = s.load_data(a.0).await.unwrap().unwrap();
@@ -854,28 +920,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn repeating_subtask_successor_stays_under_parent() {
-        let mut s = mem_store(TZ).await;
-        let p = s.add_task(new("p")).await.unwrap();
-        let c = s
-            .add_task(NewTask {
-                when: Some(day(5)),
-                repeat: Some(daily(RepeatEnd::Never)),
-                ..sub(p, "c")
-            })
-            .await
-            .unwrap();
-        let succ = s.complete(c).await.unwrap().unwrap();
-        let t = s.index().task(succ).unwrap();
-        assert_eq!(t.parent, Some(p));
-        assert_eq!(t.completed_with, None);
-        let view = views::list_view(s.index(), &ListKey::MyTasks).unwrap();
-        assert_eq!(view.open.len(), 1);
-        assert_eq!(view.open[0].subtasks.len(), 1);
-        assert_eq!(view.open[0].subtasks[0].id, succ);
-    }
-
-    #[tokio::test]
     async fn undo_reverts_complete_including_successor() {
         let mut s = mem_store(TZ).await;
         let id = s
@@ -891,34 +935,6 @@ mod tests {
         assert_eq!(status(&s, id), TaskStatus::Open);
         assert!(views::task(s.index(), succ).is_none());
         assert_eq!(s.index().tasks.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn completing_parent_continues_repeating_subtask_series() {
-        let mut s = mem_store(TZ).await;
-        let p = s.add_task(new("p")).await.unwrap();
-        let c = s
-            .add_task(NewTask {
-                when: Some(day(5)),
-                repeat: Some(daily(RepeatEnd::Never)),
-                ..sub(p, "c")
-            })
-            .await
-            .unwrap();
-        s.complete(p).await.unwrap();
-        let sid = TaskId(Uuid::new_v5(&PRIO_NAMESPACE, c.0.as_bytes()));
-        let t = s.index().task(sid).expect("successor exists").clone();
-        assert_eq!(t.status, TaskStatus::Open);
-        assert_eq!(t.when, Some(day(6)));
-        assert_eq!(t.parent, Some(p));
-        assert_eq!(t.completed_with, None);
-        assert_eq!(status(&s, c), TaskStatus::Completed);
-
-        assert!(s.undo().await.unwrap());
-        assert_eq!(status(&s, p), TaskStatus::Open);
-        assert_eq!(status(&s, c), TaskStatus::Open);
-        assert!(s.index().task(sid).is_none());
-        assert_eq!(s.index().tasks.len(), 2);
     }
 
     #[tokio::test]
@@ -1026,5 +1042,124 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    fn open_instances(s: &Store<InMemoryStorage>) -> Vec<TaskId> {
+        let mut v: Vec<TaskId> = s
+            .index()
+            .tasks
+            .values()
+            .filter(|t| t.status == TaskStatus::Open)
+            .map(|t| t.id)
+            .collect();
+        v.sort_by_key(|t| t.0);
+        v
+    }
+
+    fn repeating(title: &str) -> NewTask {
+        NewTask {
+            when: Some(day(5)),
+            repeat: Some(daily(RepeatEnd::Never)),
+            ..new(title)
+        }
+    }
+
+    #[tokio::test]
+    async fn uncomplete_repeating_deletes_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(s.index().task(succ).unwrap().prev, Some(id));
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(open_instances(&s), [id]);
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        // Completing again brings the same successor back.
+        assert_eq!(s.complete(id).await.unwrap(), Some(succ));
+        assert_eq!(status(&s, succ), TaskStatus::Open);
+    }
+
+    #[tokio::test]
+    async fn uncomplete_keeps_a_completed_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        let third = s.complete(succ).await.unwrap().unwrap();
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(status(&s, succ), TaskStatus::Completed);
+        assert_eq!(status(&s, third), TaskStatus::Open);
+    }
+
+    #[tokio::test]
+    async fn uncomplete_subtask_under_completed_parent_promotes() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        s.add_task(new("other")).await.unwrap();
+        let c = s.add_task(sub(p, "c")).await.unwrap();
+        s.complete(p).await.unwrap();
+        assert_eq!(status(&s, c), TaskStatus::Completed);
+        s.uncomplete(c).await.unwrap();
+        let t = s.index().task(c).unwrap();
+        assert_eq!(t.status, TaskStatus::Open);
+        assert_eq!(t.parent, None);
+        assert_eq!(t.completed_with, None);
+        assert_eq!(open_titles(&s, &ListKey::MyTasks), ["c", "other"]);
+        // Uncompleting the parent leaves it top-level.
+        s.uncomplete(p).await.unwrap();
+        assert_eq!(s.index().task(c).unwrap().parent, None);
+        assert_eq!(open_titles(&s, &ListKey::MyTasks), ["c", "other", "p"]);
+    }
+
+    #[tokio::test]
+    async fn subtasks_cannot_repeat() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        // add_task
+        let err = s
+            .add_task(NewTask {
+                when: Some(day(5)),
+                repeat: Some(daily(RepeatEnd::Never)),
+                ..sub(p, "c")
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PrioError::InvalidInput(_)), "{err:?}");
+        // update_task
+        let c = s
+            .add_task(NewTask {
+                when: Some(day(5)),
+                ..sub(p, "c")
+            })
+            .await
+            .unwrap();
+        let err = s
+            .update_task(
+                c,
+                TaskPatch {
+                    repeat: Some(Some(daily(RepeatEnd::Never))),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PrioError::InvalidInput(_)), "{err:?}");
+        // move_task
+        let r = s.add_task(repeating("r")).await.unwrap();
+        let err = s
+            .move_task(r, move_to(ListKey::MyTasks, Some(p), None))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PrioError::InvalidInput(_)), "{err:?}");
+        assert_eq!(s.index().task(r).unwrap().parent, None);
+    }
+
+    #[tokio::test]
+    async fn complete_twice_returns_existing_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let first = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(s.complete(id).await.unwrap(), Some(first));
+        let plain = s.add_task(new("plain")).await.unwrap();
+        assert_eq!(s.complete(plain).await.unwrap(), None);
+        assert_eq!(s.complete(plain).await.unwrap(), None);
     }
 }

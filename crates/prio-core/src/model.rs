@@ -95,6 +95,8 @@ pub struct TaskRecord {
     pub entry: Option<DateTime<Utc>>,
     pub completed_at: Option<DateTime<Utc>>,
     pub completed_with: Option<TaskId>,
+    /// The repeating task this one was spawned from.
+    pub prev: Option<TaskId>,
     pub google_id: Option<String>,
 }
 
@@ -149,6 +151,8 @@ pub struct TaskItem {
     pub completed: bool,
     pub completed_at: Option<DateTime<Utc>>,
     pub repeat: Option<RepeatRule>,
+    /// On a completed repeating task: the date of its successor while that is open.
+    pub next: Option<When>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

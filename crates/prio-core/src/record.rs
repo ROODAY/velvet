@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use taskchampion::{Operations, TaskData};
 use uuid::Uuid;
 
+// Records are short-lived parse results; boxing would only add noise at every use.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Record {
     Task(TaskRecord),
@@ -91,6 +93,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         entry,
         completed_at: ts(END),
         completed_with: task_id(data, COMPLETED_WITH),
+        prev: task_id(data, PREV),
         google_id: nonempty(data, GOOGLE_ID).map(str::to_string),
     })
 }
@@ -154,6 +157,7 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
         (ENTRY, r.entry.map(encode_ts)),
         (END, r.completed_at.map(encode_ts)),
         (COMPLETED_WITH, r.completed_with.map(|p| p.to_string())),
+        (PREV, r.prev.map(|p| p.to_string())),
         (GOOGLE_ID, r.google_id.clone().filter(|s| !s.is_empty())),
     ]
 }
@@ -289,6 +293,7 @@ mod tests {
             entry: Some(ts(1_700_000_000)),
             completed_at: Some(ts(1_700_000_200)),
             completed_with: Some(TaskId(u(3))),
+            prev: Some(TaskId(u(4))),
             google_id: Some("g123".into()),
         }
     }
@@ -313,6 +318,7 @@ mod tests {
             ("prio.allday", "2026-03-08"),
             ("prio.starred_at", "1700000100"),
             ("prio.completed_with", &u(3).to_string()),
+            ("prio.prev", &u(4).to_string()),
             (
                 "prio.repeat",
                 "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5;WKST=MO",
@@ -449,6 +455,7 @@ mod tests {
             entry: None,
             completed_at: None,
             completed_with: None,
+            prev: None,
             google_id: None,
         };
         let mut ops = Operations::new();
