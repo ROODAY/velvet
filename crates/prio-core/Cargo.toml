@@ -14,7 +14,8 @@ web = ["taskchampion/storage-indexeddb"]
 test-support = []
 
 [dependencies]
-taskchampion = { version = "3.2.0", default-features = false, features = ["server-sync"] }
+# Pinned exactly: sync error mapping matches taskchampion's error strings.
+taskchampion = { version = "=3.2.0", default-features = false, features = ["server-sync"] }
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 chrono-tz = "0.10"
@@ -26,7 +27,7 @@ base64 = "0.22"
 getrandom = "0.4"
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 iana-time-zone = "0.1"
-tokio = { version = "1", default-features = false, features = ["rt"], optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "time", "net"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"

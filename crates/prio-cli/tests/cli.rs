@@ -111,3 +111,29 @@ fn unreadable_key_file_is_not_reported_as_missing() {
         .code(1)
         .stderr(predicates::str::contains("could not read sync key file"));
 }
+
+#[test]
+fn key_set_reads_key_from_stdin() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let key = prio(a.path(), &["key-generate", "http://127.0.0.1:1"])
+        .trim()
+        .to_string();
+    assert!(key.starts_with("prio1:"), "{key}");
+    let out = Command::cargo_bin("prio")
+        .unwrap()
+        .env("PRIO_DATA", b.path())
+        .env_remove("PRIO_SYNC_KEY")
+        .args(["key-set", "-"])
+        .write_stdin(format!("  {key}\n"))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("sync key saved"), "{out}");
+    assert!(!out.contains(&key));
+    let saved = std::fs::read_to_string(b.path().join("sync.key")).unwrap();
+    assert_eq!(saved, key);
+}

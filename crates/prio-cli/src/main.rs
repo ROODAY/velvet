@@ -113,6 +113,8 @@ enum Cmd {
     },
     /// Sync with the server using the sync key.
     Sync {
+        /// Sync key. Prefer PRIO_SYNC_KEY or a saved key: arguments are
+        /// visible to other users and in shell history.
         #[arg(long, env = "PRIO_SYNC_KEY", hide_env_values = true)]
         key: Option<String>,
     },
@@ -122,6 +124,8 @@ enum Cmd {
     },
     /// Save an existing sync key.
     KeySet {
+        /// The key, or `-` to read it from stdin (recommended: arguments are
+        /// visible to other users and in shell history).
         key: String,
     },
     ImportGoogle {
@@ -184,12 +188,21 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::KeySet { key } => {
+            let key = if key == "-" {
+                let mut buf = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+                    .context("cannot read the key from stdin")?;
+                buf.trim().to_string()
+            } else {
+                key
+            };
             SyncKey::decode(&key)?;
             write_key(&dir, &key, false)?;
             println!("sync key saved");
             Ok(())
         }
         cmd => {
+            create_data_dir(&dir)?;
             let cfg = EngineConfig::local();
             let engine = Engine::open_sqlite(dir.clone(), cfg).await?;
             run_engine(&engine, &dir, json, cmd).await
