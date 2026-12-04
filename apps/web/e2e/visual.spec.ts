@@ -1,0 +1,334 @@
+/**
+ * Screenshot baselines of the main screens, in light and dark, taken with Chromium (the "visual" project).
+ *
+ * Determinism: each test runs in its own context with a fixed time zone (UTC), locale and colour scheme, a fixed
+ * viewport, a frozen page clock (`page.clock`) and the engine's own clock moved to the same instant with the
+ * test-only `testNow` request. Seeded data is created through the engine. The one time-relative or random bit of
+ * chrome (the sync-status button, whose label says "Synced 2 minutes ago", completion dates, which the core takes from
+ * the real clock, and generated sync keys) is masked.
+ *
+ * Baselines live in `e2e/__screenshots__/` and are generated on Windows. Fonts render differently on Linux, so on
+ * CI this project is left out unless `PRIO_VISUAL=1` is set (see `playwright.config.ts`). Locally it runs with the
+ * rest of the e2e suite. To regenerate after an intended UI change (needs the wasm build tools on PATH, as for any
+ * e2e run), from `apps/web`:
+ *
+ *   npx playwright test --project=visual --update-snapshots
+ *
+ * and review the changed images before committing them. To run the check alone: `npx playwright test --project=visual`.
+ * Setting `PRIO_VISUAL=1` is only needed to run the project on CI (or any machine that sets `CI`).
+ */
+import type { Locator, Page } from "@playwright/test";
+import type { Command } from "../src/core/generated/Command";
+import type { CommandOutput } from "../src/core/generated/CommandOutput";
+import type { RepeatRule } from "../src/core/generated/RepeatRule";
+import type { When } from "../src/core/generated/When";
+import { expect, openApp, test } from "./fixtures";
+
+/** Thursday 2026-12-03, 10:00 UTC. */
+const NOW = new Date(Date.UTC(2026, 11, 3, 10, 0));
+const THEMES = ["light", "dark"] as const;
+type Theme = (typeof THEMES)[number];
+
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+
+type Extra = { parent?: string | null; details?: string; when?: When | null; deadline?: string | null; starred?: boolean; repeat?: RepeatRule | null; list?: "MyTasks" | { Named: string } };
+
+async function addTask(page: Page, title: string, extra: Extra = {}): Promise<string> {
+  const out = await exec(page, {
+    AddTask: {
+      list: extra.list ?? "MyTasks",
+      parent: extra.parent ?? null,
+      title,
+      details: extra.details ?? "",
+      when: extra.when ?? null,
+      deadline: extra.deadline ?? null,
+      starred: extra.starred ?? false,
+      repeat: extra.repeat ?? null,
+    },
+  });
+  return (out as { Task: string }).Task;
+}
+
+const daily: RepeatRule = { freq: "Daily", interval: 1, weekdays: [], monthly: null, end: "Never" };
+const card = (page: Page, name = "My Tasks") => page.getByRole("region", { name });
+const row = (scope: Locator, title: string) => scope.getByTestId("task-row").filter({ has: scope.page().getByTestId("task-title").filter({ hasText: new RegExp(`^${title}$`) }) });
+
+/** A task of every chip type, a subtask pair, details, and a completed task of each kind; and a second, empty-ish list. */
+async function seed(page: Page) {
+  await exec(page, { CreateList: { name: "Errands" } });
+  await addTask(page, "Plan the week", { details: "Calendar, goals and a shopping list", when: { At: "2026-12-03T14:00:00Z" }, starred: true });
+  await addTask(page, "Pay rent", { deadline: "2026-12-05" });
+  await addTask(page, "Renew passport", { when: { AllDay: "2026-12-01" }, deadline: "2026-12-10" });
+  await addTask(page, "Water plants", { when: { AllDay: "2026-12-03" }, repeat: daily });
+  await addTask(page, "Weekly review", { when: { At: "2026-12-06T09:30:00Z" }, repeat: { ...daily, freq: "Weekly", weekdays: ["Sun"] } });
+  const parent = await addTask(page, "Plan the trip");
+  await addTask(page, "Book flights", { parent });
+  await addTask(page, "Reserve a hotel", { parent, when: { AllDay: "2026-12-04" } });
+  const done = await addTask(page, "Send invoices");
+  const doneRepeat = await addTask(page, "Take vitamins", { when: { AllDay: "2026-12-03" }, repeat: daily });
+  await exec(page, { Complete: { id: done } });
+  await exec(page, { Complete: { id: doneRepeat } });
+  await addTask(page, "Post parcel", { list: { Named: "Errands" }, when: { AllDay: "2026-12-04" } });
+  await addTask(page, "Buy stamps", { list: { Named: "Errands" } });
+}
+
+type Ctx = {
+  page: Page;
+  theme: Theme;
+  /** Compares the viewport with the baseline `<name>-<theme>.png`. */
+  shot(name: string): Promise<void>;
+  /** The same, for one element. */
+  shotOf(name: string, target: Locator): Promise<void>;
+};
+
+type Opts = { viewport?: { width: number; height: number }; paired?: boolean; seed?: boolean };
+
+/** Registers `name` once per theme. */
+function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
+  for (const theme of THEMES) {
+    test(`${name} (${theme})`, async ({ browser, syncServer }) => {
+      void syncServer;
+      test.skip(browser.browserType().name() !== "chromium", "baselines are Chromium only");
+      const context = await browser.newContext({
+        viewport: opts.viewport ?? { width: 1512, height: 900 },
+        deviceScaleFactor: 1,
+        timezoneId: "UTC",
+        locale: "en-US",
+        colorScheme: theme,
+      });
+      const page = await context.newPage();
+      try {
+        await page.addInitScript((t) => {
+          localStorage.setItem("prio.prefs", JSON.stringify({ theme: t, remindersBannerDismissed: true }));
+        }, theme);
+        await page.clock.setFixedTime(NOW);
+        await openApp(page, { paired: opts.paired });
+        await page.evaluate((ms) => window.__prio!.call({ op: "testNow", ms }), NOW.getTime());
+        if (opts.seed !== false && opts.paired !== false) {
+          await seed(page);
+          await page.getByTestId("list-card").nth(1).waitFor();
+        }
+        // The sync button's label is time-relative, and completion times come from the engine's real clock (which
+        // `testNow` does not move), so "Completed: Fri, Dec 4" is the real day.
+        const mask = (p: Page) => [p.locator('[aria-label^="Sync"], [aria-label^="Not synced"], [aria-label^="Offline"]'), p.getByText(/^Completed: /)];
+        const settle = async () => {
+          await page.evaluate(() => document.fonts.ready);
+          await page.waitForTimeout(250); // transitions of menus and dialogs
+        };
+        const options = { animations: "disabled", caret: "hide", maxDiffPixelRatio: 0.01, mask: mask(page) } as const;
+        await run({
+          page,
+          theme,
+          shot: async (n) => {
+            await settle();
+            await expect(page).toHaveScreenshot(`${n}-${theme}.png`, options);
+          },
+          shotOf: async (n, target) => {
+            await settle();
+            await expect(target).toHaveScreenshot(`${n}-${theme}.png`, options);
+          },
+        });
+      } finally {
+        await context.close();
+      }
+    });
+  }
+}
+
+const taskMenu = async (page: Page, title: string) => {
+  const r = row(card(page), title);
+  await r.hover();
+  await r.getByRole("button", { name: "Task options" }).click();
+  await page.getByRole("menu").waitFor();
+};
+
+// Board and cards
+
+visual("board", {}, async ({ shot }) => {
+  await shot("board");
+});
+
+visual("board wide", { viewport: { width: 2560, height: 1200 } }, async ({ shot }) => {
+  await shot("board-wide");
+});
+
+visual("card with every chip type", {}, async ({ page, shotOf }) => {
+  await shotOf("card-chips", card(page));
+});
+
+visual("completed section", {}, async ({ page, shotOf }) => {
+  await card(page).getByRole("button", { name: /Completed/ }).click();
+  await expect(card(page).getByTestId("next-chip")).toBeVisible();
+  await shotOf("card-completed", card(page));
+});
+
+visual("task editor", {}, async ({ page, shotOf }) => {
+  await row(card(page), "Plan the week").getByTestId("task-title").click();
+  await expect(page.getByTestId("task-editor")).toBeVisible();
+  await shotOf("card-editor", card(page));
+});
+
+visual("sidebar collapsed", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await shot("board-sidebar-collapsed");
+});
+
+// Menus
+
+visual("task menu", {}, async ({ page, shot }) => {
+  await taskMenu(page, "Plan the week");
+  await shot("menu-task");
+});
+
+visual("task menu, subtask", {}, async ({ page, shot }) => {
+  await taskMenu(page, "Book flights");
+  await shot("menu-task-subtask");
+});
+
+visual("list menu", {}, async ({ page, shot }) => {
+  await card(page).getByRole("button", { name: "List options" }).click();
+  await page.getByRole("menu").waitFor();
+  await shot("menu-list");
+});
+
+visual("support menu", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Support" }).click();
+  await page.getByRole("menu").waitFor();
+  await shot("menu-support");
+});
+
+// Dialogs
+
+visual("create dialog", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("dialog").getByPlaceholder("Add title").fill("Call the dentist");
+  await shot("dialog-create");
+});
+
+visual("create dialog, repeat menu", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("dialog").getByRole("combobox", { name: "Repeat" }).click();
+  await page.getByRole("listbox").waitFor();
+  await shot("dialog-create-repeat-options");
+});
+
+visual("custom repeat dialog", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  const create = page.getByRole("dialog");
+  await create.getByRole("combobox", { name: "Repeat" }).click();
+  await page.getByRole("option", { name: "Custom…" }).click();
+  await page.getByTestId("repeat-dialog").getByRole("combobox", { name: "Repeat unit" }).click();
+  await page.getByRole("option", { name: "week" }).click();
+  await page.getByTestId("repeat-dialog").getByRole("button", { name: "Monday" }).click();
+  await shot("dialog-repeat");
+});
+
+visual("new list dialog", {}, async ({ page, shot }) => {
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: "Create new list" }).click();
+  await page.getByLabel("Enter name").fill("Reading");
+  await shot("dialog-new-list");
+});
+
+visual("rename list dialog", {}, async ({ page, shot }) => {
+  await card(page, "Errands").getByRole("button", { name: "List options" }).click();
+  await page.getByRole("menuitem", { name: "Rename list" }).click();
+  await page.getByLabel("Enter name").waitFor();
+  await shot("dialog-rename-list");
+});
+
+visual("delete list dialog", {}, async ({ page, shot }) => {
+  await card(page, "Errands").getByRole("button", { name: "List options" }).click();
+  await page.getByRole("menuitem", { name: /Delete list/ }).click();
+  await page.getByRole("dialog").getByText("Delete this list?").waitFor();
+  await shot("dialog-delete-list");
+});
+
+visual("keyboard shortcuts dialog", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Support" }).click();
+  await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
+  await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
+  await shot("dialog-shortcuts");
+});
+
+visual("settings dialog", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("dialog", { name: "Settings" }).waitFor();
+  await shot("dialog-settings");
+});
+
+// Pickers
+
+visual("date picker in the create dialog", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Date" }).click();
+  await page.getByRole("grid").waitFor();
+  await shot("picker-create-date");
+});
+
+visual("time dropdown in the create dialog", {}, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("dialog").getByRole("combobox", { name: "Time" }).click();
+  await page.getByRole("listbox").waitFor();
+  await shot("picker-create-time");
+});
+
+visual("date and time picker from the editor", {}, async ({ page, shot }) => {
+  await row(card(page), "Plan the week").getByTestId("task-title").click();
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  await page.getByTestId("datetime-picker").waitFor();
+  await shot("picker-datetime");
+});
+
+visual("deadline picker", {}, async ({ page, shot }) => {
+  await taskMenu(page, "Pay rent");
+  await page.getByRole("menuitem", { name: "Add deadline" }).click();
+  await page.getByTestId("deadline-picker").waitFor();
+  await shot("picker-deadline");
+});
+
+// Welcome, settings with a key, empty states
+
+visual("welcome", { paired: false }, async ({ page, shot }) => {
+  await expect(page.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+  await shot("welcome");
+});
+
+visual("welcome, create a key", { paired: false }, async ({ page, theme, shotOf }) => {
+  void shotOf;
+  await page.getByRole("button", { name: "Create new key" }).click();
+  const field = page.getByRole("textbox", { name: "Sync key" });
+  await expect(field).toHaveValue(/^prio1:/);
+  await page.waitForTimeout(250);
+  // The generated key is random: mask it.
+  await expect(page).toHaveScreenshot(`welcome-new-key-${theme}.png`, { animations: "disabled", caret: "hide", maxDiffPixelRatio: 0.01, mask: [field] });
+});
+
+visual("welcome, join", { paired: false }, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Join with existing key" }).click();
+  await page.getByRole("textbox", { name: "Sync key" }).waitFor();
+  await shot("welcome-join");
+});
+
+visual("empty list", { seed: false }, async ({ page, shot }) => {
+  await shot("empty-board");
+  void page;
+});
+
+visual("all tasks complete", { seed: false }, async ({ page, shot }) => {
+  const id = await addTask(page, "Only task");
+  await exec(page, { Complete: { id } });
+  await expect(page.getByRole("button", { name: "Completed (1)" })).toBeVisible();
+  await shot("empty-done");
+});
+
+visual("starred, empty", { seed: false }, async ({ page, shot }) => {
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
+  await expect(page.getByText("No starred tasks")).toBeVisible();
+  await shot("empty-starred");
+});
+
+visual("starred, with tasks", {}, async ({ page, shot }) => {
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
+  await expect(page.getByTestId("task-row")).toHaveCount(1);
+  await shot("starred");
+});

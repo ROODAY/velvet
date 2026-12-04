@@ -5,8 +5,10 @@ import type { ListView } from "../src/core/generated/ListView";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import { expect, openApp, test } from "./fixtures";
 
-// Cards are 676px wide now; a wide window keeps them side by side, as these drags assume.
-test.beforeEach(async ({ freshPage }) => {
+// Cards are 676px wide now; a wide window keeps them side by side, as these drags assume. The stacked-cards test
+// below sets its own (default laptop) size.
+test.beforeEach(async ({ freshPage }, testInfo) => {
+  if (testInfo.title.includes("stacked")) return;
   await freshPage.setViewportSize({ width: 2560, height: 1200 });
 });
 
@@ -119,6 +121,46 @@ test("drag to another card moves list", async ({ freshPage: page }) => {
   // Onto the card itself (below its rows) appends.
   await drag(page, row(home, "Stays"), errands.getByTestId("card-title"));
   await expect(rowTitles(errands)).toHaveText(["Existing", "Mover", "Stays"]);
+});
+
+test("drag to a stacked card at the default laptop size moves list", async ({ freshPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  for (const t of ["E3", "E2", "E1"]) await addTask(page, t, { list: { Named: "Errands" } });
+  for (const t of ["M4", "M3", "M2", "M1"]) await addTask(page, t);
+  const home = card(page);
+  const errands = card(page, "Errands");
+  // At this size the cards are stacked, and the second starts below the first.
+  expect((await errands.boundingBox())!.y).toBeGreaterThan((await home.boundingBox())!.y + (await home.boundingBox())!.height - 2);
+  // Pick up M1 and carry it down into the second card; if the card is off-screen, dnd-kit's autoscroll brings it into view.
+  const s = (await row(home, "M1").boundingBox())!;
+  const sx = s.x + 150;
+  const sy = s.y + s.height / 2;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx, sy + 8, { steps: 4 });
+  const vh = page.viewportSize()!.height;
+  // Stay near the bottom edge so autoscroll runs until the second card's rows are under the pointer.
+  await page.mouse.move(sx, vh - 20, { steps: 10 });
+  const target = row(errands, "E2");
+  await expect
+    .poll(
+      async () => {
+        const b = await target.boundingBox();
+        return b !== null && b.y >= 0 && b.y + b.height <= vh - 40;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+  const t = (await target.boundingBox())!;
+  await page.mouse.move(sx, t.y + t.height / 2, { steps: 10 });
+  await settled(page);
+  await page.mouse.up();
+  await expect(rows(errands)).toHaveCount(4);
+  await expect(rows(home)).toHaveCount(3);
+  await expect(rowTitles(errands)).toContainText(["M1"]);
+  await expect(page.getByTestId("snackbar").filter({ hasText: "Task moved to Errands" })).toBeVisible();
 });
 
 test("invalid indent snaps back with message", async ({ freshPage: page }) => {

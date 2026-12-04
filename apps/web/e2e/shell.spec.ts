@@ -130,9 +130,20 @@ test("visual parity: card width, top bar, buttons, hidden drag handle", async ({
   expect(Math.abs((await paper.boundingBox())!.width - 540)).toBeLessThan(2);
 });
 
-test("cards wrap in a narrow window", async ({ freshPage: page }) => {
-  await page.setViewportSize({ width: 800, height: 800 });
-  await openApp(page);
-  const box = (await page.getByTestId("list-card").first().boundingBox())!;
-  expect(box.width).toBeLessThanOrEqual(800 - 256);
-});
+for (const width of [800, 1280]) {
+  test(`cards wrap without horizontal overflow at ${width}px wide`, async ({ freshPage: page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openApp(page);
+    await page.evaluate(() => window.__prio!.call({ op: "exec", command: { CreateList: { name: "Errands" } } }));
+    const cards = page.getByTestId("list-card");
+    await expect(cards).toHaveCount(2);
+    const board = page.getByRole("main");
+    const overflow = await board.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client);
+    // Neither card is wider than the room beside the sidebar, and the second wraps below the first.
+    const first = (await cards.nth(0).boundingBox())!;
+    const second = (await cards.nth(1).boundingBox())!;
+    expect(first.width).toBeLessThanOrEqual(width - 256);
+    expect(second.y).toBeGreaterThan(first.y);
+  });
+}

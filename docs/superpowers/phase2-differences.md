@@ -1,0 +1,49 @@
+# Phase 2 web app: differences from Google Tasks (web)
+
+This is the list of every difference that remains between the Prio web app (`apps/web`) and Google Tasks on the web, with the reason for each. Nothing here is an unnoticed gap: each item was seen and either chosen on purpose or accepted as not worth its cost.
+
+## What was compared, and how
+
+Prio (a production build served by `npm run preview`, with sample data matching the e2e seed, created through the CLI and synced) was opened in a Chrome tab next to Google Tasks, in a test Google account and browser profile. The two were compared screen by screen against `prio-reference/checklist.md`, in dark and light, over two rounds. Gaps from the first round were fixed in batches (shell, cards, menus and dialogs, pickers) and the second round compared again. What is listed below is what was still different after round 2.
+
+Two limits of the comparison: the test profile follows the OS dark setting, so Google's own light theme was never seen; and Google's narrow-window layout could not be observed.
+
+The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `apps/web/e2e/visual.spec.ts`) record how Prio looks today, in light and dark. See the header of that spec for how to regenerate them.
+
+## Deliberate: branding and assets
+
+- The app is named "Prio" and has its own check-in-circle logo, not Google's Tasks logo. Reason: no Google branding.
+- The empty-state illustrations and their subtitles are our own. Reason: no Google artwork.
+- The font is Roboto, not Google Sans, which is proprietary. Sizes and weights match: 14px titles and 12px chips.
+- The right side of the top bar holds a sync-status icon and a Settings gear, in place of Google's apps grid and account avatar. Reason: there are no Google accounts, and sync status matters for a self-hosted app.
+- A "Turn on reminders" banner shows under the top bar until the notification permission is decided. Reason: web reminders need Notification permission, and the app never asks for it on load.
+
+## Deliberate: features out of scope for phase 2
+
+- Attachments ("Add attachment" in the task menu) are not offered.
+- "Clean up old tasks" in the list menu is not offered.
+- The Help menu has no "Help" or "Send feedback", only "Keyboard shortcuts".
+- There are no Google Workspace integrations (Gmail, Docs or Calendar as task sources).
+- There is no "Report spam" shortcut.
+
+## Deliberate: behaviour choices
+
+- In a narrow window the board's cards wrap onto the next row, where Google scrolls horizontally. Reason: easier on laptops. Google's narrow-window behaviour could not be observed.
+- The light theme is our own approximation: the same layout with light surfaces. Google's light theme could not be observed (see above).
+- Esc in the inline editor saves, the same as Shift+Enter and clicking outside. Google treats all of these as "Exit edit mode" and saves edits live.
+- Reminders fire only while a Prio tab is open. There are no push or background reminders on the web in phase 2.
+- Sync, pairing, key and QR, Google import and JSON export are Prio-only features, in the Welcome and Settings screens.
+- Sort changes and the keyboard move shortcuts apply only in "My order", the same as dragging. In Google, how the keyboard moves behave under the other sorts was not observed.
+
+## Library limits (accepted)
+
+- The calendar is the MUI X DateCalendar. Spacing and the day-cell size differ slightly from Google's; the structure (month header, arrows, S-S grid, today ringed, selection filled) matches.
+- The time field is an MUI Autocomplete with 30-minute steps that also accepts typed times. On first open it does not scroll to 9:00 AM.
+- MUI menus, dialogs and snackbars have slightly different shadows and animations.
+- Dragging uses dnd-kit. The drag preview and the drop animation differ from Google's, and there is no touch dragging yet.
+
+## Minor visual differences seen in round 2 (not worth the cost)
+
+- In the Create dialog, the "Add title" field spans the icon column. In Google it starts at the field column.
+- The editor's drag handle (the six dots on the left edge) is not shown while editing.
+- At laptop widths (1280 to 1512 CSS px) the board shows one full-width card per row and scrolls vertically; Google keeps cards side by side and scrolls horizontally. Reason: this follows from the 676 px card width plus wrapping.

@@ -1,7 +1,13 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// Screenshot baselines are generated on Windows; CI runs Linux, where fonts render differently, so the visual
+// project runs on CI only when PRIO_VISUAL=1 (see e2e/visual.spec.ts).
+const visual = !process.env.CI || process.env.PRIO_VISUAL === "1";
+
 export default defineConfig({
   testDir: "e2e",
+  // One baseline per screenshot name and project, whatever the platform.
+  snapshotPathTemplate: "{testDir}/__screenshots__/{arg}{ext}",
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -16,8 +22,9 @@ export default defineConfig({
     timeout: 600_000,
   },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
-    { name: "webkit", use: { ...devices["Desktop Safari"] } },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: "visual.spec.ts" },
+    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testIgnore: "visual.spec.ts" },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testIgnore: "visual.spec.ts" },
+    ...(visual ? [{ name: "visual", use: { ...devices["Desktop Chrome"] }, testMatch: "visual.spec.ts" }] : []),
   ],
 });
