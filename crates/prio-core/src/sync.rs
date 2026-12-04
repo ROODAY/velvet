@@ -146,7 +146,7 @@ fn classify(e: &taskchampion::Error) -> Kind {
     use taskchampion::Error;
     match e {
         // `OutOfSync` means the server's version chain lost this replica's
-        // base, which a retry does not fix. Task 6's join rebuild is what
+        // base, which a retry does not fix. The join rebuild is what
         // avoids it when switching accounts.
         Error::OutOfSync | Error::ServerUnimplemented => Kind::Rejected,
         Error::Server(s) => {

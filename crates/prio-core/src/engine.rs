@@ -745,7 +745,15 @@ where
             Body::None => {
                 if keep_data {
                     // Cloned: the export must survive a failed import.
-                    fresh.import_as_new(records.clone()).await?;
+                    // Trashed records stay behind: a new account has no use for them.
+                    let live = records
+                        .iter()
+                        .filter(|(_, props)| {
+                            props.get("status").map(String::as_str) != Some("deleted")
+                        })
+                        .cloned()
+                        .collect();
+                    fresh.import_as_new(live).await?;
                 }
             }
             Body::KeepLocal { cfg, meta, fail } => {

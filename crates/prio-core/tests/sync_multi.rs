@@ -845,6 +845,31 @@ async fn switch_account_merge_uploads_everything() {
 }
 
 #[tokio::test]
+async fn switch_account_does_not_upload_trashed_tasks() {
+    let Some(url) = sync_url() else { return };
+    let x = key(&url);
+    let y = key(&url);
+    let a = J::new(&x).await;
+    let kept = a.add(ListKey::MyTasks, "kept").await;
+    let trashed = a.add(ListKey::MyTasks, "trashed").await;
+    a.sync().await;
+    a.run(Command::DeleteTask { id: trashed }).await;
+    let (_yd, _) = account_with_layout(&y).await;
+    let a_on_y = J {
+        cfg: y.config(false),
+        key: y.clone(),
+        ..a
+    };
+    a_on_y
+        .join(Some(JoinMode::Merge), Some(x.client_id))
+        .await
+        .unwrap();
+    let remote = remote_uuids(&y).await;
+    assert!(remote.contains(&kept.0));
+    assert!(!remote.contains(&trashed.0), "trashed task uploaded");
+}
+
+#[tokio::test]
 async fn fresh_join_keeps_account_meta() {
     let Some(url) = sync_url() else { return };
     let k = key(&url);
@@ -963,6 +988,12 @@ async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
             // Deleted after the last sync: an unsynced operation, but no data.
             a.run(Command::DeleteTask { id: t }).await;
         }
+        // An unsynced live task is kept; trashed ones never go to the new account.
+        let live = if pending {
+            Some(a.add(ListKey::MyTasks, "live").await)
+        } else {
+            None
+        };
         let a = J {
             cfg: y.config(false),
             key: y.clone(),
@@ -971,6 +1002,12 @@ async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
         assert!(!a.check(Some(x.client_id)).await.ask);
         a.join(None, Some(x.client_id)).await.unwrap();
         let remote = remote_uuids(&y).await;
-        assert_eq!(remote.contains(&t.0), pending, "pending={pending}");
+        assert!(
+            !remote.contains(&t.0),
+            "pending={pending}: trashed uploaded"
+        );
+        if let Some(live) = live {
+            assert!(remote.contains(&live.0), "unsynced live task lost");
+        }
     }
 }

@@ -341,7 +341,7 @@ mod tests {
             .collect()
     }
 
-    /// Adds a bare open task through the shared helpers (Task 7 has the real command).
+    /// Adds a bare open task through the shared helpers (the real add command lives in the engine).
     async fn add_task(store: &mut Store<InMemoryStorage>, title: &str, project: &str) -> TaskId {
         let id = TaskId(Uuid::new_v4());
         let mut ops = store.begin();
