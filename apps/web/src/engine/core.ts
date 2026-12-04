@@ -110,6 +110,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   let keyEpoch = 0;
   // True while a join runs: the scheduler stays off the engine until it is done.
   let joining = false;
+  // Test-only (e2e builds): makes the next join fail once.
+  let failNextJoin = false;
 
   function setSyncState(next: SyncState) {
     syncState = next;
@@ -171,8 +173,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   /**
    * Joins `key`. Retrying passes the same mode and the same lastClientId. The key and the account's client id are
-   * stored only after success, except for KeepRemote: it wipes this device's storage, so the key goes in first and
-   * a retry after a failure is then an ordinary sync.
+   * stored only after success, for every mode: a failure leaves the device in its previous mode (and, for a
+   * KeepRemote whose wipe already committed, an empty replica, so a retry is a plain sync that converges).
    */
   async function join(key: string, mode: JoinMode | null) {
     PrioWasm.checkKey(key);
@@ -184,12 +186,15 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     const before = syncState;
     setSyncState({ status: "syncing", lastSyncedMs: before.lastSyncedMs });
     try {
-      if (mode === "KeepRemote") await putString(KEY_NAME, key);
+      if (failNextJoin) {
+        failNextJoin = false;
+        throw new Error("injected join failure");
+      }
       await prio.join(key, last, mode);
-      if (mode !== "KeepRemote") await putString(KEY_NAME, key);
+      await putString(KEY_NAME, key);
       await putString(LAST_CLIENT_NAME, clientId);
     } catch (e) {
-      setSyncState(mode === "KeepRemote" ? { status: "idle", lastSyncedMs: null } : before);
+      setSyncState(before);
       throw e;
     } finally {
       joining = false;
@@ -263,11 +268,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         const clientId = PrioWasm.keyClientId(key);
         keyEpoch++;
         await kv("readwrite", (s) => s.put(key, KEY_NAME));
-        await putString(LAST_CLIENT_NAME, clientId);
+        // Only a first record: a join (or an earlier sync) already stored the account this replica belongs to.
+        if ((await getString(LAST_CLIENT_NAME)) === null) await putString(LAST_CLIENT_NAME, clientId);
         backgroundSync();
         return null;
       }
       case "clearKey": {
+        if (joining) throw new Error("A join is in progress");
         keyEpoch++;
         await kv("readwrite", (s) => s.delete(KEY_NAME));
         await putString(MODE_NAME, "local"); // lastClientId stays: turning sync on again with the same key is a plain sync
@@ -277,6 +284,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "deviceMode":
         return getMode();
       case "setLocalOnly": {
+        if (joining) throw new Error("A join is in progress");
         keyEpoch++;
         await putString(MODE_NAME, "local");
         setSyncState({ status: "local", lastSyncedMs: null });
@@ -298,6 +306,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return getKey();
       case "generateKey":
         return PrioWasm.generateKey(`${self.location.origin}/sync`);
+      case "testFailNextJoin":
+        if (import.meta.env.VITE_E2E !== "1") throw new Error("testFailNextJoin is only available in e2e builds");
+        failNextJoin = true;
+        return null;
       case "testNow":
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testNow is only available in e2e builds");
         if (req.ms !== null && !Number.isFinite(req.ms)) throw new Error("testNow needs a finite ms or null");

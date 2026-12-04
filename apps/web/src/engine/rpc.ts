@@ -42,6 +42,8 @@ export type Request = { id: number } & (
   | { op: "showKey" }
   | { op: "generateKey" }
   | { op: "poke"; reason: "focus" | "edit" }
+  /** Test-only (e2e builds): the next `join` fails once with an injected error. */
+  | { op: "testFailNextJoin" }
   /** Test-only (reached through the `?test=1` hook): shifts the worker's notion of now; null restores the real clock. */
   | { op: "testNow"; ms: number | null }
 );

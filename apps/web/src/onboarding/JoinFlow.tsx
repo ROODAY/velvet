@@ -73,7 +73,9 @@ export function CreateKey({ onDone, onBack }: { onDone(): void; onBack(): void }
       <FormControlLabel control={<Checkbox checked={saved} onChange={(e) => setSaved(e.target.checked)} />} label="I've saved it" />
       {error && <Alert severity="error">{error}</Alert>}
       <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
-        <Button onClick={onBack}>Back</Button>
+        <Button onClick={onBack} disabled={busy}>
+          Back
+        </Button>
         <Button variant="contained" disabled={!saved || busy || generated === null} onClick={() => void submit()}>
           Continue
         </Button>
@@ -127,8 +129,7 @@ export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void })
     try {
       const check = await engine.call<JoinCheck>({ op: "checkJoin", key: pasted });
       if (check.ask) {
-        setChoice("Merge");
-        setAsking(true);
+        setAsking(true); // the last choice stays selected, so a retry after a failure offers the same one
       } else {
         setChecking(false);
         await run(null);

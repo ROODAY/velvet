@@ -207,3 +207,26 @@ test("fresh device joining needs no choice", async ({ freshPage: a, browser }) =
   await expect(title(b, "Task A")).toBeVisible({ timeout: 15_000 });
   await b.context().close();
 });
+
+test("a join that fails shows the error, stays local, and a retry succeeds", async ({ freshPage: a, browser }) => {
+  const key = await syncedDevice(a, "Task A");
+  const b = await newPage(browser);
+  await localDevice(b, "Task B");
+  await b.evaluate(() => window.__prio!.call({ op: "testFailNextJoin" }));
+  await joinFromSettings(b, key);
+  const q = question(b);
+  await q.getByRole("radio", { name: /^Keep the server's tasks/ }).check();
+  await q.getByRole("button", { name: "Continue" }).click();
+  const dialog = b.getByRole("dialog", { name: "Settings" });
+  await expect(dialog.getByRole("alert")).toContainText("injected join failure");
+  expect(await deviceMode(b)).toBe("local");
+  expect(await b.evaluate(() => window.__prio!.call({ op: "keyInfo" }))).toBeNull();
+  await dialog.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(q.getByRole("radio", { name: /^Keep the server's tasks/ })).toBeChecked();
+  await q.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("button", { name: "Turn off sync on this device" })).toBeVisible({ timeout: 15_000 });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(title(b, "Task A")).toBeVisible();
+  await expect(title(b, "Task B")).toHaveCount(0);
+  await b.context().close();
+});
