@@ -48,7 +48,12 @@ async function startAt(page: Page, at: Date) {
 }
 
 /** A round trip to the engine: when it returns, the scheduler has handled every change event sent before it. */
-const settle = (page: Page) => page.evaluate(() => window.__prio!.call({ op: "reminders", fromMs: 0, toMs: 1, allDayMinutes: null }));
+const settle = async (page: Page) => {
+  await page.evaluate(() => window.__prio!.call({ op: "reminders", fromMs: 0, toMs: 1, allDayMinutes: null }));
+  // The re-plan that follows a change makes three more calls to the engine (reminders, prune, plan) before it arms its
+  // timer; three more round trips here let it finish before the test moves the clock.
+  for (let i = 0; i < 3; i++) await page.evaluate(() => window.__prio!.call({ op: "reminders", fromMs: 0, toMs: 1, allDayMinutes: null }));
+};
 
 const MIN = 60_000;
 /** Advancing the clock five minutes or more past a reminder's time makes it a late one: stop just after it. */

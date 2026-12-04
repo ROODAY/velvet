@@ -412,10 +412,14 @@ test("two quick Enter presses add two tasks", async ({ freshPage: page }) => {
   await c.getByRole("button", { name: "Add a task" }).click();
   const title = page.getByPlaceholder("Title");
   await title.fill("Quick one");
-  // No wait between the presses: the second Enter lands on an editor that may still be saving the first.
+  // Enter saves and opens the next editor; keys typed before that editor exists would go nowhere, so wait for it
+  // (as the chaining test does) and then type and press Enter at once, while the first save may still be in flight.
   await page.keyboard.press("Enter");
+  await expect(title).toHaveValue("");
+  await expect(title).toBeFocused();
   await page.keyboard.type("Quick two");
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter"); // a second Enter on the empty editor adds nothing
   await page.keyboard.press("Escape");
   await expect(rowTitles(c)).toHaveText(["Quick two", "Quick one"]);
   await expect(rows(c)).toHaveCount(2);
