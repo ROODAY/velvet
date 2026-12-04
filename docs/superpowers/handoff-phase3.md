@@ -6,8 +6,7 @@ Written 2026-12-03 for the next agent, who starts with a clean context. Read thi
 Unchanged from `handoff-phase2.md`: Prio replaces Google Tasks as the owner's daily task app, a faithful clone of its look, feel and behaviour, on TaskChampion, with end-to-end encrypted self-hosted sync. Each Google "list" is a Taskwarrior `project`. The owner won't switch off Google Tasks until **web and phone both work and sync**. Web is now done; the phone is next.
 
 ## Where the work stands
-- Phase 2 (the web app) is **complete, pending merge**. It lives on branch `phase2-web` in the worktree `C:\Users\<you>\Code\worktrees\prio-main`. Branch phase 3 from there (or from `main` once the owner has merged phase 2); don't work on `main` directly.
-- **Some commits on `phase2-web` are unsigned** (a range starting at `d246b7c`; the last two wrap-up commits are signed; 1Password was locked). The owner will re-sign them before anything is pushed. Don't push `phase2-web`, and don't rebase or amend those commits.
+- Phase 2 (the web app) is **complete and merged into `main`**. Branch phase 3 from `main`; don't work on `main` directly.
 - The old Kotlin/Automerge app is archived at tag `legacy-kotlin-automerge`. The primary checkout `C:\Users\<you>\Code\Prio-Client` still sits on an old Kotlin branch (`rooday/phase-1`) with local changes. Leave it alone.
 
 ## Authority documents (read in this order)
