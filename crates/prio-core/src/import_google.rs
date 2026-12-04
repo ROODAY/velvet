@@ -621,6 +621,122 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn non_google_fields_survive_a_reimport() {
+        let mut s = mem_store(TZ).await;
+        s.import_google(TAKEOUT).await.unwrap();
+        let dl = NaiveDate::from_ymd_opt(2026, 4, 1).unwrap();
+        s.update_task(
+            tid("t-notes"),
+            TaskPatch {
+                deadline: Some(Some(dl)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let rule = RepeatRule {
+            freq: Freq::Weekly,
+            interval: 1,
+            weekdays: vec![],
+            monthly: None,
+            end: RepeatEnd::Never,
+        };
+        s.update_task(
+            tid("t-allday"),
+            TaskPatch {
+                repeat: Some(Some(rule.clone())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let before = s.index().clone();
+        let r = s.import_google(TAKEOUT).await.unwrap();
+        assert_eq!(
+            (r.lists_created, r.tasks_created, r.tasks_updated),
+            (0, 0, 0)
+        );
+        assert_eq!(*s.index(), before);
+        assert_eq!(s.index().task(tid("t-notes")).unwrap().deadline, Some(dl));
+        assert_eq!(s.index().task(tid("t-allday")).unwrap().repeat, Some(rule));
+    }
+
+    #[tokio::test]
+    async fn starred_and_completed_fallbacks_are_kept_on_reimport() {
+        let json = r#"{"items":[{"id":"l","title":"My Tasks","items":[
+            {"id":"star-no-time","title":"s","status":"needsAction","starred":true},
+            {"id":"not-starred","title":"n","status":"needsAction","starred":false,
+             "star_time":"2026-01-02T07:30:15Z"},
+            {"id":"done-updated","title":"u","status":"completed",
+             "updated":"2026-02-01T10:00:00Z"},
+            {"id":"done-bare","title":"b","status":"completed"}]}]}"#;
+        let mut s = mem_store(TZ).await;
+        s.import_google(json).await.unwrap();
+        let ix = s.index().clone();
+        let star = ix.task(tid("star-no-time")).unwrap().starred_at;
+        let bare = ix.task(tid("done-bare")).unwrap().completed_at;
+        // Without a star time the import time is used, and a task that is not starred stays so.
+        assert!(star.is_some());
+        assert_eq!(ix.task(tid("not-starred")).unwrap().starred_at, None);
+        // Completion falls back to `updated`, then to the import time.
+        assert_eq!(
+            ix.task(tid("done-updated")).unwrap().completed_at,
+            Some(Utc.with_ymd_and_hms(2026, 2, 1, 10, 0, 0).unwrap())
+        );
+        assert!(bare.is_some());
+        // A re-import keeps those fallbacks instead of stamping a new time.
+        let r = s.import_google(json).await.unwrap();
+        assert_eq!(r.tasks_updated, 0);
+        assert_eq!(*s.index(), ix);
+        assert_eq!(
+            s.index().task(tid("star-no-time")).unwrap().starred_at,
+            star
+        );
+        assert_eq!(s.index().task(tid("done-bare")).unwrap().completed_at, bare);
+    }
+
+    #[tokio::test]
+    async fn api_fixture_import_is_idempotent() {
+        let mut s = mem_store(TZ).await;
+        let first = s.import_google(API).await.unwrap();
+        assert!(first.tasks_created > 0);
+        let before = s.index().clone();
+        let again = s.import_google(API).await.unwrap();
+        assert_eq!(
+            (
+                again.lists_created,
+                again.tasks_created,
+                again.tasks_updated
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(*s.index(), before);
+    }
+
+    #[tokio::test]
+    async fn a_bad_task_after_valid_ones_imports_nothing() {
+        let mut s = mem_store(TZ).await;
+        let before = s.index().clone();
+        let ops = s.num_local_operations().await.unwrap();
+        for bad in [
+            r#"{"id":"x","title":"x","status":"bogus"}"#,
+            r#"{"id":"x","title":"x","status":"needsAction","due":"not a date"}"#,
+            r#"{"id":"x","title":"x","status":"completed","completed":"nope"}"#,
+        ] {
+            let json = format!(
+                r#"{{"items":[{{"id":"a","title":"A","items":[
+                {{"id":"ok1","title":"one","status":"needsAction"}},
+                {{"id":"ok2","title":"two","status":"needsAction"}}]}},
+                {{"id":"b","title":"B","items":[{bad}]}}]}}"#
+            );
+            let err = s.import_google(&json).await.unwrap_err();
+            assert!(matches!(err, PrioError::InvalidInput(_)), "{err:?}");
+            assert_eq!(*s.index(), before, "{bad}");
+            assert_eq!(s.num_local_operations().await.unwrap(), ops, "{bad}");
+        }
+    }
+
+    #[tokio::test]
     async fn list_identity_and_name_collisions() {
         let mut s = mem_store(TZ).await;
         s.create_list("errands").await.unwrap();

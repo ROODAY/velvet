@@ -102,7 +102,7 @@ async fn generate(dir: &std::path::Path) {
         } else {
             None
         };
-        let repeat = (when.is_some() && parent.is_none() && rng.pct(17)).then(|| RepeatRule {
+        let repeat = (when.is_some() && parent.is_none() && rng.pct(20)).then(|| RepeatRule {
             freq: Freq::Weekly,
             interval: 1,
             weekdays: vec![],
@@ -149,6 +149,45 @@ async fn generate(dir: &std::path::Path) {
     replica.commit_operations(ops).await.unwrap();
 }
 
+/// The generator's distribution is part of what the budgets mean: if it
+/// drifts (say the repeat share falls from 5% to 4.3%), the numbers are not
+/// comparable any more, so check it. Shares are in percent of all tasks.
+fn assert_distribution(index: &prio_core::index::Index) {
+    let total = index.tasks.len() as f64;
+    let share = |f: &dyn Fn(&TaskRecord) -> bool| {
+        index.tasks.values().filter(|t| f(t)).count() as f64 * 100.0 / total
+    };
+    let completed = share(&|t| t.status == TaskStatus::Completed);
+    let dated = share(&|t| t.when.is_some());
+    let starred = share(&|t| t.starred_at.is_some());
+    let repeating = share(&|t| t.repeat.is_some());
+    let subtasks = share(&|t| t.parent.is_some());
+    let in_list0 = share(&|t| t.list == ListKey::Named("List 0".into()));
+    println!(
+        "distribution: completed {completed:.1}%, dated {dated:.1}%, starred {starred:.1}%,          repeating {repeating:.1}%, subtasks {subtasks:.1}%, list 0 {in_list0:.1}%"
+    );
+    let near = |what: &str, got: f64, want: f64, tol: f64| {
+        assert!(
+            (got - want).abs() <= tol,
+            "{what} share is {got:.1}%, expected about {want}% (+/- {tol})"
+        );
+    };
+    near("completed", completed, 30.0, 2.5);
+    near("dated", dated, 30.0, 2.5);
+    near("starred", starred, 20.0, 2.5);
+    near("repeating", repeating, 5.0, 0.5);
+    near("list 0", in_list0, 40.0 + 60.0 / LISTS as f64, 4.0);
+    assert!(subtasks > 10.0, "subtasks share is {subtasks:.1}%");
+    // Repeating tasks are always dated top-level tasks.
+    assert!(
+        index
+            .tasks
+            .values()
+            .filter(|t| t.repeat.is_some())
+            .all(|t| t.when.is_some() && t.parent.is_none())
+    );
+}
+
 fn median(mut v: Vec<StdDuration>) -> StdDuration {
     v.sort();
     v[v.len() / 2]
@@ -176,6 +215,9 @@ async fn perf_5000_tasks() {
         let store = Store::open(storage, TZ).await.unwrap();
         reopen.push(t.elapsed());
         assert_eq!(store.index().tasks.len(), TASKS);
+        if reopen.len() == 1 {
+            assert_distribution(store.index());
+        }
     }
     let reopen = median(reopen);
 
@@ -236,6 +278,8 @@ async fn perf_5000_tasks() {
     );
     println!("exec(AddTask) round-trip: {:.1} ms (budget 150)", ms(edit));
 
+    #[cfg(debug_assertions)]
+    println!("note: debug build, so the budgets are not asserted (use --release)");
     #[cfg(not(debug_assertions))]
     {
         assert!(ms(reopen) < 1500.0, "reopen over budget");

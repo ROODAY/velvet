@@ -403,11 +403,9 @@ pub fn reminders(
                 When::AllDay(d) => (local_instant(*d, all_day_at?, index.tz)?, true),
             };
             // A repeat successor is hidden from views until its day, but its
-            // reminder fires on time: judge it against the day it fires, not `from`.
-            let today = fire_at.with_timezone(&index.tz).date_naive();
-            if hidden(index, t, today) {
-                return None;
-            }
+            // reminder fires on time, so `hidden` is deliberately not consulted
+            // here: judged at the task's own fire date it can never be true
+            // (the fire date is the task's date, or later in a DST gap).
             (from <= fire_at && fire_at < to).then(|| Reminder {
                 task: t.id,
                 title: t.title.clone(),
@@ -519,6 +517,8 @@ mod tests {
         assert_eq!(names, vec!["My Tasks", "Work", "Errands"]);
         assert_eq!(ls[1].key, named("Work"));
         assert_eq!(ls[1].open_count, 1);
+        // Two spellings tie one-one: the lexicographically first wins, as the key too.
+        assert_eq!(ls[2].key, named("Errands"));
         assert_eq!(ls[2].open_count, 2);
         assert_eq!(ls[0].open_count, 1);
     }
@@ -946,6 +946,123 @@ mod tests {
         assert_eq!(reminders(&idx, at(2, 8), at(3, 8), nine).len(), 1);
     }
 
+    #[test]
+    fn parent_cycle_surfaces_both_tasks_at_top_level() {
+        let l = named("L");
+        let mut a = task(1, "a", l.clone());
+        let mut b = task(2, "b", l.clone());
+        a.order = Some("a".into());
+        b.order = Some("b".into());
+        a.parent = Some(b.id);
+        b.parent = Some(a.id);
+        let idx = build(vec![a, b], vec![], None);
+        let v = list_view(&idx, &l, td()).unwrap();
+        assert_eq!(titles(&v), vec!["a", "b"]);
+        assert!(v.open.iter().all(|n| n.subtasks.is_empty()));
+        assert_eq!(v.list.open_count, 2);
+    }
+
+    #[test]
+    fn date_sort_ties_fall_back_to_my_order() {
+        let mut r = list_rec(100, "L", None);
+        r.sort = SortMode::Date;
+        let mk = |n: u128, title: &str, order: &str, when: Option<When>| {
+            let mut t = task(n, title, named("L"));
+            t.order = Some(order.into());
+            t.when = when;
+            t
+        };
+        let same = Some(When::At(ts(500)));
+        let idx = build(
+            vec![
+                mk(1, "late-b", "b", same.clone()),
+                mk(2, "late-a", "a", same.clone()),
+                mk(3, "none-b", "d", None),
+                mk(4, "none-a", "c", None),
+                mk(5, "early", "z", Some(When::At(ts(1)))),
+            ],
+            vec![r],
+            None,
+        );
+        assert_eq!(
+            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            vec!["early", "late-a", "late-b", "none-a", "none-b"]
+        );
+    }
+
+    #[test]
+    fn subtasks_stay_nested_in_my_order_under_every_sort_mode() {
+        let mk = |n: u128, title: &str, order: &str, parent: Option<u128>| {
+            let mut t = task(n, title, named("L"));
+            t.order = Some(order.into());
+            t.parent = parent.map(|p| TaskId(u(p)));
+            t
+        };
+        for mode in [
+            SortMode::MyOrder,
+            SortMode::Date,
+            SortMode::Deadline,
+            SortMode::Title,
+            SortMode::StarredRecently,
+        ] {
+            let mut r = list_rec(100, "L", None);
+            r.sort = mode;
+            let idx = build(
+                vec![
+                    mk(1, "parent", "a", None),
+                    mk(2, "z-sub", "a", Some(1)),
+                    mk(3, "a-sub", "b", Some(1)),
+                ],
+                vec![r],
+                None,
+            );
+            let v = list_view(&idx, &named("L"), td()).unwrap();
+            assert_eq!(titles(&v), vec!["parent"], "{mode:?}");
+            let subs: Vec<_> = v.open[0]
+                .subtasks
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect();
+            assert_eq!(subs, vec!["z-sub", "a-sub"], "{mode:?}");
+            assert_eq!(v.list.open_count, 3, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn deadline_only_task_never_reminds_over_a_long_window() {
+        let mut t = task(1, "due", ListKey::MyTasks);
+        t.deadline = Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap());
+        let idx = Index::from_records([(t.id.0, Record::Task(t))], Los_Angeles);
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        let from = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let to = from + Duration::days(30);
+        assert!(reminders(&idx, from, to, nine).is_empty());
+        assert!(reminders(&idx, from, to, None).is_empty());
+    }
+
+    #[test]
+    fn reminders_fire_at_the_index_zone_local_time() {
+        // The same all-day task fires at 09:00 local in whichever zone the index uses.
+        let mk = |tz: Tz| {
+            let mut t = task(1, "x", ListKey::MyTasks);
+            t.when = Some(When::AllDay(date(10)));
+            Index::from_records([(t.id.0, Record::Task(t))], tz)
+        };
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        let from = Utc.with_ymd_and_hms(2026, 12, 9, 0, 0, 0).unwrap();
+        let to = from + Duration::days(3);
+        let la = reminders(&mk(Los_Angeles), from, to, nine);
+        let tokyo = reminders(&mk(chrono_tz::Asia::Tokyo), from, to, nine);
+        assert_eq!(
+            la[0].fire_at,
+            Utc.with_ymd_and_hms(2026, 12, 10, 17, 0, 0).unwrap()
+        );
+        assert_eq!(
+            tokyo[0].fire_at,
+            Utc.with_ymd_and_hms(2026, 12, 10, 0, 0, 0).unwrap()
+        );
+    }
+
     fn daily() -> RepeatRule {
         RepeatRule {
             freq: Freq::Daily,
@@ -996,7 +1113,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hidden_successor_does_not_remind_until_its_day() {
+    async fn successor_reminds_on_its_day_whatever_day_the_window_starts() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let id = s
             .add_task(NewTask {

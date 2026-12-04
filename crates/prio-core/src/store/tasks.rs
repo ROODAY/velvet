@@ -948,6 +948,188 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn undo_reverts_move_and_its_order_backfill() {
+        let mut s = mem_store(TZ).await;
+        let a = s.add_task(new("a")).await.unwrap();
+        let b = s.add_task(new("b")).await.unwrap();
+        let c = s.add_task(new("c")).await.unwrap();
+        // Make the siblings unordered, as imported or synced data can be.
+        for id in [a, b] {
+            let prev = s.live_task(id).unwrap();
+            let mut rec = prev.clone();
+            rec.order = None;
+            let mut ops = s.begin();
+            s.put(&mut ops, &prev, &rec).await.unwrap();
+            s.commit(ops).await.unwrap();
+        }
+        let before = s.index().clone();
+        let w = s.create_list("W").await.unwrap();
+        let after_list = s.index().clone();
+        s.move_task(a, move_to(w.clone(), None, None))
+            .await
+            .unwrap();
+        assert_eq!(open_titles(&s, &w), ["a"]);
+        assert!(s.undo().await.unwrap());
+        assert_eq!(*s.index(), after_list);
+        assert_eq!(s.index().task(a).unwrap().list, ListKey::MyTasks);
+        // Moving within the list backfills the unordered sibling `b`; undo
+        // takes the backfill back too.
+        s.move_task(c, move_to(ListKey::MyTasks, None, Some(a)))
+            .await
+            .unwrap();
+        assert!(s.index().task(b).unwrap().order.is_some());
+        assert!(s.undo().await.unwrap());
+        assert_eq!(s.index().task(b).unwrap().order, None);
+        assert_eq!(
+            s.index().task(c).unwrap().order,
+            before.task(c).unwrap().order
+        );
+    }
+
+    #[tokio::test]
+    async fn move_backfills_orders_of_unordered_siblings() {
+        let mut s = mem_store(TZ).await;
+        let a = s.add_task(new("a")).await.unwrap();
+        let b = s.add_task(new("b")).await.unwrap();
+        let c = s.add_task(new("c")).await.unwrap();
+        let d = s.add_task(new("d")).await.unwrap();
+        for id in [a, b, c] {
+            let prev = s.live_task(id).unwrap();
+            let mut rec = prev.clone();
+            rec.order = None;
+            let mut ops = s.begin();
+            s.put(&mut ops, &prev, &rec).await.unwrap();
+            s.commit(ops).await.unwrap();
+        }
+        // The ordered task sorts first; unordered ones follow in a stable order.
+        let before = open_titles(&s, &ListKey::MyTasks);
+        assert_eq!(before[0], "d");
+        let by_title = |t: &str| [a, b, c][["a", "b", "c"].iter().position(|x| *x == t).unwrap()];
+        let second = by_title(&before[2]);
+        s.move_task(d, move_to(ListKey::MyTasks, None, Some(second)))
+            .await
+            .unwrap();
+        for id in [a, b, c, d] {
+            assert!(s.index().task(id).unwrap().order.is_some(), "{id:?}");
+        }
+        // Unordered siblings keep their display order around the moved task.
+        assert_eq!(
+            open_titles(&s, &ListKey::MyTasks),
+            [&before[1], &before[2], "d", &before[3]]
+        );
+        let orders: Vec<_> = [&before[1], &before[2], "d", &before[3]]
+            .iter()
+            .map(|t| {
+                let id = if **t == *"d" { d } else { by_title(t) };
+                s.index().task(id).unwrap().order.clone().unwrap()
+            })
+            .collect();
+        assert!(orders.windows(2).all(|w| w[0] < w[1]), "{orders:?}");
+    }
+
+    #[tokio::test]
+    async fn undo_reverts_delete_with_subtasks() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        s.add_task(sub(p, "c1")).await.unwrap();
+        s.add_task(sub(p, "c2")).await.unwrap();
+        let before = s.index().clone();
+        s.delete_task(p).await.unwrap();
+        assert!(open_titles(&s, &ListKey::MyTasks).is_empty());
+        assert!(s.undo().await.unwrap());
+        assert_eq!(*s.index(), before);
+        assert_eq!(sub_titles(&s, &ListKey::MyTasks), [["c1", "c2"]]);
+    }
+
+    #[tokio::test]
+    async fn undo_reverts_uncomplete_including_the_removed_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        let completed = s.index().clone();
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        assert!(s.undo().await.unwrap());
+        assert_eq!(*s.index(), completed);
+        assert_eq!(status(&s, id), TaskStatus::Completed);
+        assert_eq!(status(&s, succ), TaskStatus::Open);
+        // The undone uncomplete left no "we deleted it" marker behind: a later
+        // uncomplete and complete still behave.
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(s.complete(id).await.unwrap(), Some(succ));
+    }
+
+    #[tokio::test]
+    async fn undo_reverts_cascaded_completion() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let a = s.add_task(sub(p, "a")).await.unwrap();
+        let b = s.add_task(sub(p, "b")).await.unwrap();
+        s.complete(b).await.unwrap();
+        let before = s.index().clone();
+        s.complete(p).await.unwrap();
+        assert_eq!(status(&s, a), TaskStatus::Completed);
+        assert!(s.undo().await.unwrap());
+        assert_eq!(*s.index(), before);
+        for id in [p, a] {
+            let t = s.index().task(id).unwrap();
+            assert_eq!(t.status, TaskStatus::Open);
+            assert_eq!((t.completed_at, t.completed_with), (None, None));
+        }
+        // The subtask completed earlier stays completed by itself.
+        assert_eq!(status(&s, b), TaskStatus::Completed);
+        assert_eq!(s.index().task(b).unwrap().completed_with, None);
+    }
+
+    #[tokio::test]
+    async fn rejected_update_leaves_state_and_undo_unchanged() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(new("t")).await.unwrap();
+        s.add_task(new("u")).await.unwrap();
+        let before = s.index().clone();
+        let ops_before = s.num_local_operations().await.unwrap();
+        let bad = [
+            TaskPatch {
+                title: Some("  ".into()),
+                ..Default::default()
+            },
+            TaskPatch {
+                title: Some("renamed".into()),
+                repeat: Some(Some(daily(RepeatEnd::Never))),
+                ..Default::default()
+            },
+        ];
+        for patch in bad {
+            assert!(matches!(
+                s.update_task(id, patch).await,
+                Err(PrioError::InvalidInput(_))
+            ));
+            assert_eq!(*s.index(), before);
+            assert_eq!(s.num_local_operations().await.unwrap(), ops_before);
+        }
+        // Undo still reverts the last good command, not a phantom one.
+        assert!(s.undo().await.unwrap());
+        assert_eq!(s.index().tasks.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn deleted_successor_is_not_recreated_by_another_complete_or_undo() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        s.delete_task(succ).await.unwrap();
+        let n = s.index().tasks.len();
+        // Completing the already completed task finds no live successor and makes none.
+        assert_eq!(s.complete(id).await.unwrap(), None);
+        assert_eq!(s.index().tasks.len(), n);
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        // Undoing the delete brings back that same successor, not a copy.
+        assert!(s.undo().await.unwrap());
+        assert_eq!(s.index().tasks.len(), n);
+        assert_eq!(status(&s, succ), TaskStatus::Open);
+    }
+
+    #[tokio::test]
     async fn update_ignores_stored_state_it_does_not_patch() {
         let mut s = mem_store(TZ).await;
         let id = s
@@ -986,6 +1168,44 @@ mod tests {
             )
             .await;
         assert!(e.is_err());
+    }
+
+    #[tokio::test]
+    async fn clearing_the_date_leaves_the_deadline_alone() {
+        let mut s = mem_store(TZ).await;
+        let dl = NaiveDate::from_ymd_opt(2026, 1, 20).unwrap();
+        let a = s
+            .add_task(NewTask {
+                when: Some(day(3)),
+                deadline: Some(dl),
+                ..new("a")
+            })
+            .await
+            .unwrap();
+        s.update_task(
+            a,
+            TaskPatch {
+                when: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let t = s.index().task(a).unwrap();
+        assert_eq!((t.when.clone(), t.deadline), (None, Some(dl)));
+        let data = s.load_data(a.0).await.unwrap().unwrap();
+        assert_eq!(data.get("prio.deadline"), Some("2026-01-20"));
+        // And setting a date again leaves it alone too.
+        s.update_task(
+            a,
+            TaskPatch {
+                when: Some(Some(day(4))),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(s.index().task(a).unwrap().deadline, Some(dl));
     }
 
     #[tokio::test]

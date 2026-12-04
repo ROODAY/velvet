@@ -1324,6 +1324,120 @@ mod tests {
         assert_eq!(e.revision(), before + 1, "same zone does not republish");
     }
 
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn failed_open_is_a_typed_error() {
+        // A plain file where the data directory should be.
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+        let err = Engine::open_sqlite(file, cfg()).await.err().unwrap();
+        assert!(matches!(err, PrioError::Storage(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn sync_and_set_tz_after_stop_give_the_stopped_error() {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        drop(rx);
+        let e = Engine::from_parts_for_test(tx);
+        let stopped: Result<()> = Err(PrioError::Storage("engine stopped".into()));
+        let k = crate::sync::SyncKey::generate("http://127.0.0.1:9");
+        assert_eq!(e.sync(k.config(false)).await.map(|_| ()), stopped);
+        assert_eq!(e.set_tz(chrono_tz::Asia::Tokyo).await, stopped);
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn sync_publishes_only_when_it_changed_something() {
+        let Some(url) = crate::test_support::sync_url() else {
+            return;
+        };
+        let k = crate::sync::SyncKey::generate(&url);
+        let a = Engine::open_in_memory(cfg()).await.unwrap();
+        let b = Engine::open_in_memory(cfg()).await.unwrap();
+        a.exec(Command::AddTask(new_task("from a"))).await.unwrap();
+        assert!(a.sync(k.config(false)).await.is_ok());
+        // Nothing new for `a`: no publish.
+        let rev = a.revision();
+        assert!(!a.sync(k.config(false)).await.unwrap().changed);
+        assert_eq!(a.revision(), rev);
+        // `b` pulls the task: one publish, and the snapshot has it.
+        let mut rx = b.subscribe();
+        let before = b.revision();
+        assert!(b.sync(k.config(false)).await.unwrap().changed);
+        assert_eq!(b.revision(), before + 1);
+        assert_eq!(rx.next().await, Some(before + 1));
+        assert!(b.snapshot().tasks.values().any(|t| t.title == "from a"));
+        // Syncing again changes nothing and publishes nothing.
+        assert!(!b.sync(k.config(false)).await.unwrap().changed);
+        assert_eq!(b.revision(), before + 1);
+    }
+
+    #[tokio::test]
+    async fn after_set_tz_reminders_and_new_tasks_use_the_new_zone() {
+        use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
+        let e = Engine::open_in_memory(cfg()).await.unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        let (from, to) = (
+            Utc.with_ymd_and_hms(2026, 12, 8, 0, 0, 0).unwrap(),
+            Utc.with_ymd_and_hms(2026, 12, 12, 0, 0, 0).unwrap(),
+        );
+        let mut early = new_task("before the change");
+        early.when = Some(crate::When::AllDay(day));
+        e.exec(Command::AddTask(early)).await.unwrap();
+        let fire = |e: &Engine| {
+            crate::views::reminders(&e.snapshot(), from, to, nine)
+                .into_iter()
+                .map(|r| (r.title, r.fire_at))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fire(&e),
+            [(
+                "before the change".to_string(),
+                Utc.with_ymd_and_hms(2026, 12, 10, 9, 0, 0).unwrap()
+            )]
+        );
+
+        let tokyo = chrono_tz::Asia::Tokyo;
+        e.set_tz(tokyo).await.unwrap();
+        // The all-day task now fires at 09:00 Tokyo time (00:00 UTC), same date.
+        assert_eq!(
+            fire(&e),
+            [(
+                "before the change".to_string(),
+                Utc.with_ymd_and_hms(2026, 12, 10, 0, 0, 0).unwrap()
+            )]
+        );
+        // A task created afterwards with a date-only `when` is stored against
+        // local noon in the new zone, and reads back as the same date.
+        let mut late = new_task("after the change");
+        late.when = Some(crate::When::AllDay(day));
+        let CommandOutput::Task(id) = e.exec(Command::AddTask(late)).await.unwrap() else {
+            panic!("expected a task id")
+        };
+        let t = e.snapshot().task(id).unwrap().clone();
+        assert_eq!(t.when, Some(crate::When::AllDay(day)));
+        let CommandOutput::Export(out) = e.exec(Command::ExportJson).await.unwrap() else {
+            panic!("expected an export")
+        };
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let rec = v["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["uuid"] == id.to_string().as_str())
+            .unwrap();
+        let scheduled = crate::keys::decode_ts(rec["data"]["scheduled"].as_str().unwrap());
+        assert_eq!(
+            scheduled,
+            Some(Utc.with_ymd_and_hms(2026, 12, 10, 3, 0, 0).unwrap()),
+            "local noon in Tokyo, not noon UTC"
+        );
+        assert_eq!(fire(&e).len(), 2);
+    }
+
     #[tokio::test]
     async fn noop_command_does_not_publish() {
         let e = Engine::open_in_memory(cfg()).await.unwrap();
@@ -1411,6 +1525,15 @@ mod tests {
     #[tokio::test]
     async fn snapshot_readable_during_sync() {
         use std::net::TcpListener;
+        // The test's "server" is a bare local listener; a proxy in the
+        // environment would intercept the connection and the test would hang.
+        if ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|p| !p.is_empty()))
+        {
+            eprintln!("HTTP(S)_PROXY is set; skipping the slow-sync test");
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());

@@ -7,7 +7,7 @@ use prio_core::store::Store;
 use prio_core::sync::{SyncConfig, SyncKey};
 use prio_core::test_support::sync_url;
 use prio_core::views::{list_view, lists};
-use prio_core::{Freq, ListKey, MoveTo, NewTask, PrioError, RepeatEnd, RepeatRule, When};
+use prio_core::{Freq, ListKey, MoveTo, NewTask, PrioError, RepeatEnd, RepeatRule, SortMode, When};
 use prio_core::{TaskId, TaskPatch};
 use taskchampion::SqliteStorage;
 use taskchampion::storage::AccessMode;
@@ -226,17 +226,60 @@ async fn concurrent_same_list_name_collapses() {
     let Some(url) = sync_url() else { return };
     let k = key(&url);
     let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
-    a.store.create_list("Shopping").await.unwrap();
-    b.store.create_list("Shopping").await.unwrap();
+    // A has one list before "Shopping", B has three, so the two "Shopping"
+    // records get different orders; the sorts differ too.
+    a.store.create_list("Pre").await.unwrap();
+    let sa = a.store.create_list("Shopping").await.unwrap();
+    a.store.set_list_sort(&sa, SortMode::Title).await.unwrap();
+    b.store.create_list("E1").await.unwrap();
+    b.store.create_list("E2").await.unwrap();
+    b.store.create_list("E3").await.unwrap();
+    let sb = b.store.create_list("Shopping").await.unwrap();
+    b.store
+        .set_list_sort(&sb, SortMode::Deadline)
+        .await
+        .unwrap();
     a.sync().await;
     b.sync().await;
     a.sync().await;
     for d in [&a, &b] {
-        let n = lists(d.store.index(), prio_core::test_support::today())
-            .into_iter()
+        let shopping: Vec<_> = d
+            .store
+            .index()
+            .lists
+            .values()
             .filter(|l| l.name == "Shopping")
-            .count();
-        assert_eq!(n, 1);
+            .collect();
+        assert_eq!(shopping.len(), 2, "both records exist after the sync");
+        assert_ne!(shopping[0].sort, shopping[1].sort);
+        assert_ne!(shopping[0].order, shopping[1].order);
+        let winner = shopping.iter().min_by_key(|l| l.uuid).unwrap();
+        let e3 = d
+            .store
+            .index()
+            .lists
+            .values()
+            .find(|l| l.name == "E3")
+            .unwrap();
+        // The premise: E3 sorts strictly between the two "Shopping" orders.
+        let (lo, hi) = (
+            shopping.iter().map(|l| &l.order).min().unwrap(),
+            shopping.iter().map(|l| &l.order).max().unwrap(),
+        );
+        assert!(
+            lo < &e3.order && &e3.order < hi,
+            "{lo:?} {:?} {hi:?}",
+            e3.order
+        );
+
+        let all = lists(d.store.index(), prio_core::test_support::today());
+        let mine: Vec<_> = all.iter().filter(|l| l.name == "Shopping").collect();
+        assert_eq!(mine.len(), 1);
+        // The lowest uuid supplies the sort ...
+        assert_eq!(mine[0].sort, winner.sort);
+        // ... and the order: Shopping lands before E3 exactly when the winner's order does.
+        let pos = |n: &str| all.iter().position(|l| l.name == n).unwrap();
+        assert_eq!(pos("Shopping") < pos("E3"), winner.order < e3.order);
     }
 }
 
@@ -407,9 +450,9 @@ async fn probe_reports_meta_and_lists() {
 
 // ---- joining a key (design 5.3) ----
 
+use prio_core::TaskStatus;
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use prio_core::join::{JoinMode, probe_remote};
-use prio_core::{SortMode, TaskStatus};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 

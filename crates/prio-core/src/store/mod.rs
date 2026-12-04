@@ -302,9 +302,10 @@ mod tests {
         use crate::store::Store;
         use taskchampion::SqliteStorage;
         use taskchampion::storage::AccessMode;
-        let dir = std::env::temp_dir().join(format!("prio-meta-once-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let open = || SqliteStorage::new(&dir, AccessMode::ReadWrite, true);
+        // `TempDir` removes the directory even if an assertion panics.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let open = || SqliteStorage::new(dir, AccessMode::ReadWrite, true);
 
         let mut first = Store::open(open().await.unwrap(), TZ).await.unwrap();
         let n1 = first.replica.num_local_operations().await.unwrap();
@@ -325,22 +326,27 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
-        drop(second);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]
-    async fn schema1_is_rejected() {
+    #[cfg(feature = "native")]
+    async fn schema1_is_rejected_at_open() {
         use crate::error::PrioError;
         use crate::keys::{META_UUID, SCHEMA};
-        let mut s = mem_store(TZ).await;
+        use crate::store::Store;
+        use taskchampion::SqliteStorage;
+        use taskchampion::storage::AccessMode;
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || SqliteStorage::new(tmp.path(), AccessMode::ReadWrite, true);
+        let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
         assert_eq!(s.index().meta.schema, 2);
-        // Rewrite the meta record as schema 1.
+        // Rewrite the stored meta record as schema 1, then reopen through `Store::open`.
         let mut ops = taskchampion::Operations::new();
         let mut data = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
         data.update(SCHEMA, Some("1".to_string()), &mut ops);
         s.replica.commit_operations(ops).await.unwrap();
-        let err = s.ensure_meta().await.unwrap_err();
+        drop(s);
+        let err = Store::open(open().await.unwrap(), TZ).await.err().unwrap();
         assert!(
             matches!(&err, PrioError::Corrupt(m) if m == "schema 1 data: re-import"),
             "{err:?}"
@@ -479,6 +485,7 @@ mod tests {
         // TaskChampion syncs in one transaction, so the failure rolls back;
         // the index must match storage either way.
         let all = b.replica.all_task_data().await.unwrap().len();
+        // `all` also counts the meta record, which is in neither map.
         assert_eq!(b.index().tasks.len() + b.index().lists.len() + 1, all);
         assert_eq!(*b.index(), before);
         // Recovers once the server accepts pushes, and gets A's data.
