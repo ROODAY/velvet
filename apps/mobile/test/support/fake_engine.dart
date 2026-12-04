@@ -1,0 +1,107 @@
+import 'dart:async';
+
+import 'package:prio/src/core/engine.dart';
+import 'package:prio/src/rust/api/types.dart';
+
+/// Scripted [EngineApi] for widget and unit tests. It computes nothing: tests
+/// set the view models it returns, and read [calls] for what the UI asked.
+class FakeEngineApi implements EngineApi {
+  /// Every call as `name` or `name:arg`, in order.
+  final List<String> calls = [];
+
+  /// Every command passed to [exec].
+  final List<CommandDto> commands = [];
+
+  List<ListSummaryDto> listsResult = const [];
+  final Map<ListKeyDto, ListViewDto> views = {};
+  List<TaskItemDto> starredResult = const [];
+  final Map<String, TaskItemDto> tasks = {};
+  List<ReminderDto> remindersResult = const [];
+  CommandOutputDto execResult = const CommandOutputDto.done();
+  SyncResultDto syncResult = const SyncResultDto(changed: false);
+  JoinCheckDto? joinCheckResult;
+
+  /// When set, the next call to a Future method throws it.
+  PrioException? failNext;
+
+  final StreamController<int> _changes = StreamController<int>.broadcast();
+
+  /// Emits a revision to listeners of [changes].
+  void emitChange(int revision) => _changes.add(revision);
+
+  Future<T> _async<T>(String call, T Function() result) async {
+    calls.add(call);
+    final f = failNext;
+    if (f != null) {
+      failNext = null;
+      throw f;
+    }
+    return result();
+  }
+
+  @override
+  Future<void> open(String dir, String tz) => _async('open', () {});
+
+  @override
+  Future<void> setTz(String tz) => _async('setTz:$tz', () {});
+
+  @override
+  Future<CommandOutputDto> exec(CommandDto cmd) {
+    commands.add(cmd);
+    return _async('exec', () => execResult);
+  }
+
+  @override
+  List<ListSummaryDto> lists(String today) {
+    calls.add('lists:$today');
+    return listsResult;
+  }
+
+  @override
+  ListViewDto listView(ListKeyDto key, String today) {
+    calls.add('listView:$today');
+    final v = views[key];
+    if (v == null) {
+      throw const PrioException('not_found', 'no scripted view');
+    }
+    return v;
+  }
+
+  @override
+  List<TaskItemDto> starred(String today) {
+    calls.add('starred:$today');
+    return starredResult;
+  }
+
+  @override
+  TaskItemDto? task(String id) {
+    calls.add('task:$id');
+    return tasks[id];
+  }
+
+  @override
+  List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes) {
+    calls.add('reminders:$fromMs-$toMs');
+    return remindersResult;
+  }
+
+  @override
+  Stream<int> changes() {
+    calls.add('changes');
+    return _changes.stream;
+  }
+
+  @override
+  Future<SyncResultDto> sync(String key) => _async('sync', () => syncResult);
+
+  @override
+  Future<JoinCheckDto> checkJoin(String key, String? lastClientId) =>
+      _async('checkJoin', () => joinCheckResult!);
+
+  @override
+  Future<SyncResultDto> join(
+    String key,
+    String? lastClientId,
+    JoinModeDto? mode,
+  ) => _async('join', () => syncResult);
+}

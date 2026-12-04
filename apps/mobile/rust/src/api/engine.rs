@@ -1,6 +1,7 @@
 //! The engine singleton and everything that reads or drives it.
 
 use super::types::*;
+use crate::frb_generated::StreamSink;
 use chrono::NaiveTime;
 use futures::StreamExt;
 use once_cell::sync::OnceCell;
@@ -136,16 +137,17 @@ pub(crate) fn forward_changes(
 
 /// Subscribes to engine changes and forwards each revision to `emit` on a
 /// new thread, until `emit` returns `false`. Each call adds a subscriber.
-///
-/// Task 2 adds the frb-facing wrapper once codegen provides `StreamSink`:
-/// `pub fn watch_changes(sink: StreamSink<u64>) -> BridgeResult<()> {
-///     spawn_watch(move |rev| sink.add(rev).is_ok())
-/// }`
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn spawn_watch(emit: impl FnMut(u64) -> bool + Send + 'static) -> BridgeResult<()> {
     let rx = engine()?.subscribe();
     std::thread::spawn(move || forward_changes(rx, emit));
     Ok(())
+}
+
+/// Streams the engine revision after every change. The Dart side subscribes
+/// once and fans out. The forwarding thread ends at the first revision after
+/// the listener is gone.
+pub fn watch_changes(sink: StreamSink<u64>) -> BridgeResult<()> {
+    spawn_watch(move |rev| sink.add(rev).is_ok())
 }
 
 /// Syncs with the server named in `key` (phones avoid snapshots).

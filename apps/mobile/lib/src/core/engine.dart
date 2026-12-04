@@ -1,0 +1,145 @@
+import 'dart:async';
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+
+import '../rust/api/engine.dart' as rust;
+import '../rust/api/types.dart';
+import '../rust/frb_generated.dart';
+
+/// An error from the Rust core. Match on [kind], never on [message].
+class PrioException implements Exception {
+  final String kind;
+  final String message;
+
+  const PrioException(this.kind, this.message);
+
+  @override
+  String toString() => 'PrioException($kind): $message';
+}
+
+/// The engine as the UI sees it. It computes nothing itself: every view model
+/// comes from the Rust core.
+abstract class EngineApi {
+  Future<void> open(String dir, String tz);
+  Future<void> setTz(String tz);
+  Future<CommandOutputDto> exec(CommandDto cmd);
+  List<ListSummaryDto> lists(String today);
+  ListViewDto listView(ListKeyDto key, String today);
+  List<TaskItemDto> starred(String today);
+  TaskItemDto? task(String id);
+  List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes);
+
+  /// A broadcast stream of engine revisions, one per change.
+  Stream<int> changes();
+  Future<SyncResultDto> sync(String key);
+  Future<JoinCheckDto> checkJoin(String key, String? lastClientId);
+  Future<SyncResultDto> join(
+    String key,
+    String? lastClientId,
+    JoinModeDto? mode,
+  );
+}
+
+Future<void>? _rustInit;
+
+/// Loads the Rust library once per isolate. [externalLibrary] is for host
+/// tests only.
+Future<void> initRust({ExternalLibrary? externalLibrary}) =>
+    _rustInit ??= RustLib.init(externalLibrary: externalLibrary);
+
+/// Runs [f], turning a [BridgeError] into a [PrioException].
+T _guard<T>(T Function() f) {
+  try {
+    return f();
+  } on BridgeError catch (e) {
+    throw PrioException(e.kind, e.message);
+  }
+}
+
+Future<T> _guardAsync<T>(Future<T> Function() f) async {
+  try {
+    return await f();
+  } on BridgeError catch (e) {
+    throw PrioException(e.kind, e.message);
+  }
+}
+
+class RustEngineApi implements EngineApi {
+  StreamController<int>? _changes;
+  StreamSubscription<BigInt>? _source;
+
+  @override
+  Future<void> open(String dir, String tz) =>
+      _guardAsync(() => rust.openEngine(dir: dir, tz: tz));
+
+  @override
+  Future<void> setTz(String tz) => _guardAsync(() => rust.setTz(tz: tz));
+
+  @override
+  Future<CommandOutputDto> exec(CommandDto cmd) =>
+      _guardAsync(() => rust.exec(cmd: cmd));
+
+  @override
+  List<ListSummaryDto> lists(String today) =>
+      _guard(() => rust.lists(today: today));
+
+  @override
+  ListViewDto listView(ListKeyDto key, String today) =>
+      _guard(() => rust.listView(key: key, today: today));
+
+  @override
+  List<TaskItemDto> starred(String today) =>
+      _guard(() => rust.starred(today: today));
+
+  @override
+  TaskItemDto? task(String id) => _guard(() => rust.task(id: id));
+
+  @override
+  List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes) =>
+      _guard(
+        () => rust.reminders(
+          fromMs: fromMs,
+          toMs: toMs,
+          allDayMinutes: allDayMinutes,
+        ),
+      );
+
+  /// One native subscription per [RustEngineApi], shared by all listeners.
+  /// Needs the engine open; if it was not, the error reaches the listeners
+  /// and the next call subscribes again.
+  @override
+  Stream<int> changes() {
+    final existing = _changes;
+    if (existing != null && _source != null) return existing.stream;
+    final controller = _changes ??= StreamController<int>.broadcast();
+    _source = rust.watchChanges().listen(
+      (rev) => controller.add(rev.toInt()),
+      onError: (Object e, StackTrace st) {
+        _source = null;
+        controller.addError(
+          e is BridgeError ? PrioException(e.kind, e.message) : e,
+          st,
+        );
+      },
+      onDone: () => _source = null,
+    );
+    return controller.stream;
+  }
+
+  @override
+  Future<SyncResultDto> sync(String key) =>
+      _guardAsync(() => rust.sync_(key: key));
+
+  @override
+  Future<JoinCheckDto> checkJoin(String key, String? lastClientId) =>
+      _guardAsync(() => rust.checkJoin(key: key, lastClientId: lastClientId));
+
+  @override
+  Future<SyncResultDto> join(
+    String key,
+    String? lastClientId,
+    JoinModeDto? mode,
+  ) => _guardAsync(
+    () => rust.join(key: key, lastClientId: lastClientId, mode: mode),
+  );
+}

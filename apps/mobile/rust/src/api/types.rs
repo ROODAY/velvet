@@ -372,6 +372,7 @@ impl From<core::TaskItem> for TaskItemDto {
     }
 }
 
+#[cfg(test)]
 impl TryFrom<TaskItemDto> for core::TaskItem {
     type Error = BridgeError;
     fn try_from(t: TaskItemDto) -> BridgeResult<Self> {
@@ -486,6 +487,7 @@ impl TryFrom<NewTaskDto> for core::model::NewTask {
     }
 }
 
+#[cfg(test)]
 impl From<core::model::NewTask> for NewTaskDto {
     fn from(n: core::model::NewTask) -> Self {
         NewTaskDto {
@@ -562,6 +564,7 @@ impl TryFrom<TaskPatchDto> for core::TaskPatch {
     }
 }
 
+#[cfg(test)]
 impl From<core::TaskPatch> for TaskPatchDto {
     fn from(p: core::TaskPatch) -> Self {
         TaskPatchDto {
@@ -606,6 +609,7 @@ impl TryFrom<MoveToDto> for core::MoveTo {
     }
 }
 
+#[cfg(test)]
 impl From<core::MoveTo> for MoveToDto {
     fn from(m: core::MoveTo) -> Self {
         MoveToDto {
@@ -679,6 +683,7 @@ impl TryFrom<CommandDto> for Command {
     }
 }
 
+#[cfg(test)]
 impl From<Command> for CommandDto {
     fn from(c: Command) -> Self {
         match c {
