@@ -8,6 +8,8 @@ export type Prefs = {
   theme: "system" | "light" | "dark";
   /** Minutes after midnight for all-day reminders; null = off. */
   reminderMinutes: number | null;
+  /** The "Turn on reminders" banner was dismissed on this device. */
+  remindersBannerDismissed: boolean;
 };
 
 export const PREFS_KEY = "prio.prefs";
@@ -18,6 +20,7 @@ export const defaultPrefs: Prefs = {
   listsOpen: true,
   theme: "system",
   reminderMinutes: 540,
+  remindersBannerDismissed: false,
 };
 
 let cachedRaw: string | null | undefined;
@@ -36,6 +39,7 @@ function sanitize(value: unknown): Prefs {
     theme: o.theme === "system" || o.theme === "light" || o.theme === "dark" ? o.theme : d.theme,
     reminderMinutes:
       o.reminderMinutes === null || (typeof o.reminderMinutes === "number" && Number.isFinite(o.reminderMinutes)) ? o.reminderMinutes : d.reminderMinutes,
+    remindersBannerDismissed: typeof o.remindersBannerDismissed === "boolean" ? o.remindersBannerDismissed : d.remindersBannerDismissed,
   };
 }
 
@@ -84,6 +88,9 @@ function update(patch: Partial<Prefs>) {
   }
   for (const l of [...listeners]) l();
 }
+
+/** The current prefs, for code that runs outside React (event handlers that need the latest value). */
+export const currentPrefs = (): Prefs => read();
 
 /** Per-device preferences in localStorage, shared across components and tabs. */
 export function usePrefs(): [Prefs, (patch: Partial<Prefs>) => void] {

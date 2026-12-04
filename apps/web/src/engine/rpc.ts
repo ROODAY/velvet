@@ -13,7 +13,7 @@ export type Request = { id: number } & (
   | { op: "listView"; key: ListKey }
   | { op: "allTasks"; keys: ListKey[] }
   | { op: "starred" }
-  | { op: "task"; id: string }
+  | { op: "task"; taskId: string }
   | { op: "reminders"; fromMs: number; toMs: number; allDayMinutes: number | null }
   | { op: "sync" }
   | { op: "setKey"; key: string }

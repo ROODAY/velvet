@@ -33,6 +33,25 @@ const rowTitles = (scope: Locator) => scope.getByTestId("task-title");
 const row = (scope: Locator, title: string) => rows(scope).filter({ has: scope.page().getByTestId("task-title").filter({ hasText: new RegExp(`^${title}$`) }) });
 const snack = (page: Page, text: string) => page.getByTestId("snackbar").filter({ hasText: text });
 
+/** Resolves once the element's box has not moved for a few frames (Playwright's own "stable" check, which a forced action skips). */
+const settled = (target: Locator) =>
+  target.evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        let last = "";
+        let same = 0;
+        const tick = () => {
+          const r = el.getBoundingClientRect();
+          const now = `${r.x},${r.y},${r.width},${r.height}`;
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= 3) resolve();
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      }),
+  );
+
 async function taskMenu(page: Page, scope: Locator, title: string) {
   const r = row(scope, title);
   await r.hover();
@@ -234,6 +253,9 @@ test("my tasks cannot be deleted", async ({ freshPage: page }) => {
   const del = menu.getByRole("menuitem", { name: /Delete list/ });
   await expect(del).toHaveAttribute("aria-disabled", "true");
   await expect(menu.getByText("Default list can't be deleted")).toBeVisible();
+  // A forced click lands on the coordinates measured now. While the menu is still growing in, the item is smaller
+  // and elsewhere, so the click can hit "Rename list" instead: let the transition finish first.
+  await settled(del);
   await del.click({ force: true });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("Escape");

@@ -13,9 +13,14 @@ async function addTask(page: Page, title: string, extra: { parent?: string; list
   return (out as { Task: string }).Task;
 }
 
-/** Adds tasks so they display in the given order. */
+/**
+ * Adds tasks so they display in the given order, and waits until the card shows them all. Without that wait a test can
+ * focus a row while later rows have yet to appear above it (so a key press finds no neighbour).
+ */
 async function seed(page: Page, titles: string[]) {
   for (const t of [...titles].reverse()) await addTask(page, t);
+  const seeded = card(page).getByTestId("task-title").filter({ hasText: new RegExp(`^(${titles.join("|")})$`) });
+  await expect(seeded).toHaveText(titles);
 }
 
 const card = (page: Page, name = "My Tasks") => page.getByRole("region", { name });
@@ -126,6 +131,8 @@ test("keyboard moves do nothing outside My order", async ({ freshPage: page }) =
   await seed(page, ["One", "Two", "Three"]);
   await exec(page, { SetListSort: { list: "MyTasks", sort: "Title" } });
   const c = card(page);
+  // Wait for the card to show the new sort: keys pressed before it does would still move rows.
+  await expect(rowTitles(c)).toHaveText(["One", "Three", "Two"]);
   await row(c, "Two").focus();
   await page.keyboard.press("Control+ArrowUp");
   await page.keyboard.press("Control+Shift+ArrowDown");

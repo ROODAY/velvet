@@ -187,7 +187,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "starred":
         return JSON.parse(prio.starred(today()));
       case "task":
-        return JSON.parse(prio.task(req.id));
+        return JSON.parse(prio.task(req.taskId));
       case "reminders":
         return JSON.parse(prio.reminders(req.fromMs, req.toMs, req.allDayMinutes ?? undefined));
       case "sync":

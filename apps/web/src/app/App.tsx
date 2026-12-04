@@ -6,6 +6,7 @@ import type { EngineClient } from "../engine/client";
 import type { ListSummary } from "../core/generated/ListSummary";
 import { CreateDialog } from "../dialogs/CreateDialog";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
+import { Reminders } from "../reminders/Reminders";
 import { Welcome } from "../onboarding/Welcome";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { useKeyInfo } from "../state/useKeyInfo";
@@ -76,6 +77,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
       <GlobalShortcuts onCreate={openCreate} onNewList={() => setCreatingList(true)} onShortcuts={() => setShortcuts(true)} />
       <TopBar onMenu={onMenu} onShortcuts={() => setShortcuts(true)} onSettings={() => setSettings(true)} />
       {failure && <Alert severity="error">{failure.message}</Alert>}
+      <Reminders />
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
         {sidebarOpen && <Sidebar lists={lists} onCreate={openCreate} onNewList={() => setCreatingList(true)} />}
         <Board view={route === "/starred" ? "starred" : "all"} lists={lists} />

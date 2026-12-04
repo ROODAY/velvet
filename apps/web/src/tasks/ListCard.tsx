@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -17,6 +17,7 @@ import { localTz } from "../lib/dateLabels";
 import { listId } from "../lib/listKey";
 import { keyMove, type MoveAction } from "../lib/moves";
 import { ListMenu } from "../menus/ListMenu";
+import { clearOpenRequest, useOpenRequest, type OpenRequest } from "../reminders/openTask";
 import "../print.css";
 import { useRun } from "../state/useRun";
 import { CompletedSection } from "./CompletedSection";
@@ -67,6 +68,20 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     setDropRef(el);
   };
   const dropHint = drag.kind === "task" && drag.overCard === cid && drag.fromCard !== cid;
+
+  // A clicked reminder asks the card showing the task to open its editor (and scroll into view).
+  const openRequest = useOpenRequest();
+  const [handledRequest, setHandledRequest] = useState<OpenRequest | null>(null);
+  const takesRequest = openRequest !== null && openRequest.list === cid && open.some((n) => n.task.id === openRequest.id || n.subtasks.some((x) => x.id === openRequest.id));
+  if (takesRequest && openRequest !== handledRequest) {
+    setHandledRequest(openRequest);
+    setEditing({ kind: "edit", id: openRequest.id });
+  }
+  useEffect(() => {
+    if (!openRequest || openRequest !== handledRequest) return;
+    card.current?.scrollIntoView({ block: "nearest" });
+    clearOpenRequest(openRequest);
+  }, [openRequest, handledRequest]);
 
   const openNew = (parent: string | null) => setEditing({ kind: "new", key: keySeq.current++, parent });
 
