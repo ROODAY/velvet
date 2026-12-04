@@ -7,7 +7,7 @@ use crate::keys::PRIO_NAMESPACE;
 use crate::model::*;
 use crate::order::key_between;
 use crate::record::write_task_fields;
-use crate::repeat::next_due;
+use crate::repeat::next_when;
 use crate::views::{my_order, norm_key};
 use chrono::{DateTime, Utc};
 use taskchampion::Operations;
@@ -94,8 +94,8 @@ impl<S: Storage> Store<S> {
             return invalid("task title is empty");
         }
         if let Some(rule) = &t.repeat {
-            if t.due.is_none() {
-                return invalid("a repeating task needs a due date");
+            if t.when.is_none() {
+                return invalid("a repeating task needs a date");
             }
             rule.validate()?;
         }
@@ -119,7 +119,7 @@ impl<S: Storage> Store<S> {
             list,
             parent,
             order: Some(order),
-            due: t.due,
+            when: t.when,
             starred_at: t.starred.then_some(now),
             status: TaskStatus::Open,
             repeat: t.repeat,
@@ -139,7 +139,7 @@ impl<S: Storage> Store<S> {
     pub async fn update_task(&mut self, id: TaskId, p: TaskPatch) -> Result<()> {
         let prev = self.live_task(id)?;
         let mut rec = prev.clone();
-        let touches_schedule = p.repeat.is_some() || p.due.is_some();
+        let touches_schedule = p.repeat.is_some() || p.when.is_some();
         if let Some(title) = p.title {
             let title = title.trim();
             if title.is_empty() {
@@ -150,8 +150,8 @@ impl<S: Storage> Store<S> {
         if let Some(d) = p.details {
             rec.details = d;
         }
-        if let Some(due) = p.due {
-            rec.due = due;
+        if let Some(when) = p.when {
+            rec.when = when;
         }
         let repeat_patched = matches!(p.repeat, Some(Some(_)));
         if let Some(repeat) = p.repeat {
@@ -161,8 +161,8 @@ impl<S: Storage> Store<S> {
         // changed by another device.
         if touches_schedule && let Some(rule) = &rec.repeat {
             rule.validate()?;
-            if rec.due.is_none() {
-                return invalid("a repeating task needs a due date");
+            if rec.when.is_none() {
+                return invalid("a repeating task needs a date");
             }
         }
         if repeat_patched && !self.subtasks_of(id).is_empty() {
@@ -238,17 +238,17 @@ impl<S: Storage> Store<S> {
         prev: &TaskRecord,
         now: DateTime<Utc>,
     ) -> Result<Option<TaskId>> {
-        let (Some(rule), Some(due)) = (&prev.repeat, &prev.due) else {
+        let (Some(rule), Some(when)) = (&prev.repeat, &prev.when) else {
             return Ok(None);
         };
-        let Some(next) = next_due(rule, due, prev.repeat_count, self.tz) else {
+        let Some(next) = next_when(rule, when, prev.repeat_count, self.tz) else {
             return Ok(None);
         };
         let sid = TaskId(Uuid::new_v5(&PRIO_NAMESPACE, prev.id.0.as_bytes()));
         if self.load_data(sid.0).await?.is_none() {
             let s = TaskRecord {
                 id: sid,
-                due: Some(next),
+                when: Some(next),
                 repeat_count: prev.repeat_count + 1,
                 entry: Some(now),
                 status: TaskStatus::Open,
@@ -373,7 +373,7 @@ mod tests {
             parent: None,
             title: title.into(),
             details: String::new(),
-            due: None,
+            when: None,
             starred: false,
             repeat: None,
         }
@@ -386,8 +386,8 @@ mod tests {
         }
     }
 
-    fn day(d: u32) -> Due {
-        Due::AllDay(NaiveDate::from_ymd_opt(2026, 1, d).unwrap())
+    fn day(d: u32) -> When {
+        When::AllDay(NaiveDate::from_ymd_opt(2026, 1, d).unwrap())
     }
 
     fn daily(end: RepeatEnd) -> RepeatRule {
@@ -495,7 +495,7 @@ mod tests {
         let r = s
             .add_task(NewTask {
                 repeat: Some(bad),
-                due: Some(day(1)),
+                when: Some(day(1)),
                 ..new("r")
             })
             .await;
@@ -510,7 +510,7 @@ mod tests {
         let rep = s
             .add_task(NewTask {
                 repeat: Some(daily(RepeatEnd::Never)),
-                due: Some(day(1)),
+                when: Some(day(1)),
                 ..new("rep")
             })
             .await
@@ -561,7 +561,7 @@ mod tests {
             .add_task(NewTask {
                 list: ListKey::Named("Work".into()),
                 details: "d".into(),
-                due: Some(day(5)),
+                when: Some(day(5)),
                 starred: true,
                 repeat: Some(daily(RepeatEnd::Never)),
                 ..new("water")
@@ -571,7 +571,7 @@ mod tests {
         let succ = s.complete(id).await.unwrap().unwrap();
         assert_eq!(succ.0, Uuid::new_v5(&PRIO_NAMESPACE, id.0.as_bytes()));
         let t = s.index().task(succ).unwrap();
-        assert_eq!(t.due, Some(day(6)));
+        assert_eq!(t.when, Some(day(6)));
         assert_eq!(t.repeat_count, 2);
         assert_eq!(t.status, TaskStatus::Open);
         assert_eq!(t.title, "water");
@@ -600,7 +600,7 @@ mod tests {
         let mut s = mem_store(TZ).await;
         let id = s
             .add_task(NewTask {
-                due: Some(day(5)),
+                when: Some(day(5)),
                 repeat: Some(daily(RepeatEnd::After(2))),
                 ..new("r")
             })
@@ -738,7 +738,7 @@ mod tests {
             TaskPatch {
                 title: Some("  new ".into()),
                 details: Some("det".into()),
-                due: Some(Some(day(3))),
+                when: Some(Some(day(3))),
                 ..Default::default()
             },
         )
@@ -746,7 +746,7 @@ mod tests {
         .unwrap();
         let t = s.index().task(a).unwrap();
         assert_eq!((t.title.as_str(), t.details.as_str()), ("new", "det"));
-        assert_eq!(t.due, Some(day(3)));
+        assert_eq!(t.when, Some(day(3)));
         assert!(matches!(
             s.update_task(
                 a,
@@ -759,7 +759,7 @@ mod tests {
             Err(PrioError::InvalidInput(_))
         ));
 
-        // Repeat on, then clearing the due is rejected; clearing repeat is fine.
+        // Repeat on, then clearing the date is rejected; clearing repeat is fine.
         let rep = |r| TaskPatch {
             repeat: Some(r),
             ..Default::default()
@@ -771,7 +771,7 @@ mod tests {
             s.update_task(
                 a,
                 TaskPatch {
-                    due: Some(None),
+                    when: Some(None),
                     ..Default::default()
                 }
             )
@@ -782,13 +782,13 @@ mod tests {
         s.update_task(
             a,
             TaskPatch {
-                due: Some(None),
+                when: Some(None),
                 ..Default::default()
             },
         )
         .await
         .unwrap();
-        // Repeat needs a due.
+        // Repeat needs a date.
         assert!(matches!(
             s.update_task(a, rep(Some(daily(RepeatEnd::Never)))).await,
             Err(PrioError::InvalidInput(_))
@@ -798,7 +798,7 @@ mod tests {
         s.update_task(
             a,
             TaskPatch {
-                due: Some(Some(day(1))),
+                when: Some(Some(day(1))),
                 ..Default::default()
             },
         )
@@ -847,7 +847,7 @@ mod tests {
         let p = s.add_task(new("p")).await.unwrap();
         let c = s
             .add_task(NewTask {
-                due: Some(day(5)),
+                when: Some(day(5)),
                 repeat: Some(daily(RepeatEnd::Never)),
                 ..sub(p, "c")
             })
@@ -868,7 +868,7 @@ mod tests {
         let mut s = mem_store(TZ).await;
         let id = s
             .add_task(NewTask {
-                due: Some(day(5)),
+                when: Some(day(5)),
                 repeat: Some(daily(RepeatEnd::Never)),
                 ..new("r")
             })
@@ -887,7 +887,7 @@ mod tests {
         let p = s.add_task(new("p")).await.unwrap();
         let c = s
             .add_task(NewTask {
-                due: Some(day(5)),
+                when: Some(day(5)),
                 repeat: Some(daily(RepeatEnd::Never)),
                 ..sub(p, "c")
             })
@@ -897,7 +897,7 @@ mod tests {
         let sid = TaskId(Uuid::new_v5(&PRIO_NAMESPACE, c.0.as_bytes()));
         let t = s.index().task(sid).expect("successor exists").clone();
         assert_eq!(t.status, TaskStatus::Open);
-        assert_eq!(t.due, Some(day(6)));
+        assert_eq!(t.when, Some(day(6)));
         assert_eq!(t.parent, Some(p));
         assert_eq!(t.completed_with, None);
         assert_eq!(status(&s, c), TaskStatus::Completed);
@@ -914,16 +914,16 @@ mod tests {
         let mut s = mem_store(TZ).await;
         let id = s
             .add_task(NewTask {
-                due: Some(day(5)),
+                when: Some(day(5)),
                 repeat: Some(daily(RepeatEnd::Never)),
                 ..new("r")
             })
             .await
             .unwrap();
-        // Simulate a synced edit that removed the due date.
+        // Simulate a synced edit that removed the date.
         let prev = s.live_task(id).unwrap();
         let mut rec = prev.clone();
-        rec.due = None;
+        rec.when = None;
         let mut ops = s.begin();
         s.put(&mut ops, &prev, &rec).await.unwrap();
         s.commit(ops).await.unwrap();
@@ -937,7 +937,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(s.index().task(id).unwrap().title, "renamed");
-        // Patching the due or repeat is still validated.
+        // Patching the date or repeat is still validated.
         let e = s
             .update_task(
                 id,

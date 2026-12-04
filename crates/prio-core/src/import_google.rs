@@ -89,20 +89,20 @@ fn parse_ts(s: &str, what: &str, id: &str) -> Result<(DateTime<Utc>, bool)> {
 }
 
 /// All-day iff the UTC time is exactly midnight.
-fn to_due(s: &str, what: &str, id: &str) -> Result<Due> {
+fn to_when(s: &str, what: &str, id: &str) -> Result<When> {
     let (t, whole) = parse_ts(s, what, id)?;
     let midnight = t.time() == chrono::NaiveTime::MIN;
     Ok(if midnight && whole {
-        Due::AllDay(t.date_naive())
+        When::AllDay(t.date_naive())
     } else {
-        Due::At(t)
+        When::At(t)
     })
 }
 
-fn due_instant(d: &Due) -> DateTime<Utc> {
+fn when_instant(d: &When) -> DateTime<Utc> {
     match d {
-        Due::AllDay(day) => day.and_time(chrono::NaiveTime::MIN).and_utc(),
-        Due::At(t) => *t,
+        When::AllDay(day) => day.and_time(chrono::NaiveTime::MIN).and_utc(),
+        When::At(t) => *t,
     }
 }
 
@@ -111,7 +111,7 @@ struct Prep<'a> {
     g: &'a GTask,
     list: usize,
     uuid: Uuid,
-    due: Option<Due>,
+    when: Option<When>,
     status: TaskStatus,
     starred_time: Option<DateTime<Utc>>,
     completed: Option<DateTime<Utc>>,
@@ -155,16 +155,16 @@ fn prepare<'a>(file: &'a GFile, report: &mut ImportReport) -> Result<Vec<Prep<'a
                 Some(other) => return Err(bad(format!("task {id}: unknown status {other:?}"))),
             };
             let current = g.scheduled_time.iter().flatten().rfind(|s| s.current);
-            let due = match (current, &g.due) {
-                (Some(s), _) => Some(to_due(&s.start, "scheduled_time", id)?),
-                (None, Some(d)) => Some(to_due(d, "due", id)?),
+            let when = match (current, &g.due) {
+                (Some(s), _) => Some(to_when(&s.start, "scheduled_time", id)?),
+                (None, Some(d)) => Some(to_when(d, "due", id)?),
                 (None, None) => None,
             };
             out.push(Prep {
                 g,
                 list: li,
                 uuid: google_uuid(id),
-                due,
+                when,
                 status,
                 starred_time: ts(&g.star_time, "star_time")?,
                 completed: ts(&g.completed, "completed")?,
@@ -200,8 +200,8 @@ fn resolve_parents(preps: &mut [Prep]) {
 }
 
 fn fallback_cmp(a: &Prep, b: &Prep) -> Ordering {
-    let da = a.due.as_ref().map(due_instant);
-    let db = b.due.as_ref().map(due_instant);
+    let da = a.when.as_ref().map(when_instant);
+    let db = b.when.as_ref().map(when_instant);
     match (da, db) {
         (Some(x), Some(y)) => x.cmp(&y),
         (Some(_), None) => Ordering::Less,
@@ -305,7 +305,7 @@ impl<S: Storage> Store<S> {
                     list: list.clone(),
                     parent: None,
                     order: None,
-                    due: None,
+                    when: None,
                     starred_at: None,
                     status: TaskStatus::Open,
                     repeat: None,
@@ -321,7 +321,7 @@ impl<S: Storage> Store<S> {
             rec.list = list;
             rec.parent = parent;
             rec.order = Some(p.order.clone());
-            rec.due = p.due.clone();
+            rec.when = p.when.clone();
             rec.starred_at = starred_at;
             rec.status = p.status;
             rec.completed_at = completed_at;
@@ -496,13 +496,13 @@ mod tests {
         let ad = ix.task(tid("t-allday")).unwrap();
         assert_eq!(ad.list, ListKey::Named("Errands".into()));
         assert_eq!(
-            ad.due,
-            Some(Due::AllDay(NaiveDate::from_ymd_opt(2026, 3, 8).unwrap()))
+            ad.when,
+            Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 3, 8).unwrap()))
         );
         let ti = ix.task(tid("t-timed")).unwrap();
         assert_eq!(
-            ti.due,
-            Some(Due::At(
+            ti.when,
+            Some(When::At(
                 Utc.with_ymd_and_hms(2026, 3, 9, 15, 30, 0).unwrap()
             ))
         );
@@ -523,8 +523,8 @@ mod tests {
         assert_eq!(get("p-orphan").parent, None, "missing parent");
         assert_eq!(get("p-parent").list, ListKey::MyTasks);
         assert_eq!(
-            get("p-parent").due,
-            Some(Due::AllDay(NaiveDate::from_ymd_opt(2026, 4, 1).unwrap()))
+            get("p-parent").when,
+            Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 4, 1).unwrap()))
         );
         let ord = |g: &str| get(g).order.clone().unwrap();
         assert!(ord("p-child-a") < ord("p-child-b"));
@@ -660,14 +660,16 @@ mod tests {
         let g = |i: &str| ix.task(tid(i)).unwrap();
         // last current entry wins, sub-second kept as instant (truncated to seconds)
         assert_eq!(
-            g("e").due,
-            Some(Due::At(Utc.with_ymd_and_hms(2026, 4, 2, 10, 0, 0).unwrap()))
+            g("e").when,
+            Some(When::At(
+                Utc.with_ymd_and_hms(2026, 4, 2, 10, 0, 0).unwrap()
+            ))
         );
         // fractional zero is all-day; nonzero fraction is timed
-        assert!(matches!(g("c").due, Some(Due::AllDay(_))));
-        assert!(matches!(g("b").due, Some(Due::AllDay(_))));
-        assert!(matches!(g("f").due, Some(Due::At(_))));
-        assert_eq!(g("stale").due, None);
+        assert!(matches!(g("c").when, Some(When::AllDay(_))));
+        assert!(matches!(g("b").when, Some(When::AllDay(_))));
+        assert!(matches!(g("f").when, Some(When::At(_))));
+        assert_eq!(g("stale").when, None);
         assert_eq!(
             g("d1").completed_at,
             Some(Utc.with_ymd_and_hms(2026, 1, 9, 1, 2, 3).unwrap())

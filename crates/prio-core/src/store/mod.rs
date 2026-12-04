@@ -4,7 +4,7 @@
 mod lists;
 mod tasks;
 
-use crate::error::Result;
+use crate::error::{PrioError, Result};
 use crate::index::Index;
 use crate::keys::META_UUID;
 use crate::model::MetaRecord;
@@ -130,19 +130,21 @@ impl<S: Storage> Store<S> {
         Ok(())
     }
 
-    /// Creates the meta record (schema 1) if absent. Deliberately has no undo
+    /// Creates the meta record (schema 2) if absent; rejects schema 1 data.
+    /// Deliberately has no undo
     /// point, so it is never undoable.
     async fn ensure_meta(&mut self) -> Result<()> {
         if let Some(data) = self.load_data(META_UUID).await?
-            && matches!(
-                parse_record(
-                    META_UUID,
-                    &data.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-                    self.tz
-                ),
-                Record::Meta(_)
+            && let Record::Meta(meta) = parse_record(
+                META_UUID,
+                &data.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                self.tz,
             )
         {
+            // Schema 1 stored the date in `due`; there is no migration.
+            if meta.schema == 1 {
+                return Err(PrioError::Corrupt("schema 1 data: re-import".into()));
+            }
             return Ok(());
         }
         let mut ops = Operations::new();
@@ -178,7 +180,7 @@ mod tests {
         let mut second = Store::open(open().await.unwrap(), TZ).await.unwrap();
         let n2 = second.replica.num_local_operations().await.unwrap();
         assert_eq!(n1, n2, "reopening must not write the meta record again");
-        assert_eq!(second.index().meta.schema, 1);
+        assert_eq!(second.index().meta.schema, 2);
         // Setup is not undoable.
         assert!(!second.undo().await.unwrap());
         assert!(
@@ -191,6 +193,24 @@ mod tests {
         );
         drop(second);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn schema1_is_rejected() {
+        use crate::error::PrioError;
+        use crate::keys::{META_UUID, SCHEMA};
+        let mut s = mem_store(TZ).await;
+        assert_eq!(s.index().meta.schema, 2);
+        // Rewrite the meta record as schema 1.
+        let mut ops = taskchampion::Operations::new();
+        let mut data = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
+        data.update(SCHEMA, Some("1".to_string()), &mut ops);
+        s.replica.commit_operations(ops).await.unwrap();
+        let err = s.ensure_meta().await.unwrap_err();
+        assert!(
+            matches!(&err, PrioError::Corrupt(m) if m == "schema 1 data: re-import"),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]

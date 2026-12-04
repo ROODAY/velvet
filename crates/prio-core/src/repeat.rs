@@ -63,7 +63,7 @@ impl RepeatRule {
     }
 
     /// RRULE text. `UNTIL` is written as the end date at 23:59:59 with a `Z`
-    /// suffix for storage; `next_due` re-derives the true UTC instant from the
+    /// suffix for storage; `next_when` re-derives the true UTC instant from the
     /// date and the user's timezone.
     pub fn to_rrule(&self) -> String {
         let freq = match self.freq {
@@ -170,7 +170,7 @@ fn local_noon() -> NaiveTime {
 
 /// The next occurrence strictly after `current`, keeping local wall-clock time
 /// in `tz`. `repeat_count` is the 1-based index of the current occurrence.
-pub fn next_due(rule: &RepeatRule, current: &Due, repeat_count: u32, tz: Tz) -> Option<Due> {
+pub fn next_when(rule: &RepeatRule, current: &When, repeat_count: u32, tz: Tz) -> Option<When> {
     if rule.validate().is_err() {
         return None;
     }
@@ -180,8 +180,8 @@ pub fn next_due(rule: &RepeatRule, current: &Due, repeat_count: u32, tz: Tz) -> 
         return None;
     }
     let start = match current {
-        Due::AllDay(d) => d.and_time(local_noon()),
-        Due::At(t) => t.with_timezone(&tz).naive_local(),
+        When::AllDay(d) => d.and_time(local_noon()),
+        When::At(t) => t.with_timezone(&tz).naive_local(),
     };
     // COUNT is tracked by the caller, so strip it; UNTIL gets its true UTC instant.
     let mut body = RepeatRule {
@@ -207,8 +207,8 @@ pub fn next_due(rule: &RepeatRule, current: &Due, repeat_count: u32, tz: Tz) -> 
         .into_iter()
         .find(|o| o.naive_local() > start)?;
     Some(match current {
-        Due::AllDay(_) => Due::AllDay(found.date_naive()),
-        Due::At(_) => Due::At(found.with_timezone(&Utc)),
+        When::AllDay(_) => When::AllDay(found.date_naive()),
+        When::At(_) => When::At(found.with_timezone(&Utc)),
     })
 }
 
@@ -292,9 +292,9 @@ mod tests {
     fn weekly_two_days_across_dst() {
         let cur = LA.with_ymd_and_hms_helper(2026, 3, 4, 9);
         assert_eq!(cur.to_rfc3339(), "2026-03-04T17:00:00+00:00");
-        let next = next_due(&weekly_mo_we(), &Due::At(cur), 1, LA).unwrap();
-        assert_eq!(next, Due::At(LA.with_ymd_and_hms_helper(2026, 3, 16, 9)));
-        let Due::At(t) = next else { panic!() };
+        let next = next_when(&weekly_mo_we(), &When::At(cur), 1, LA).unwrap();
+        assert_eq!(next, When::At(LA.with_ymd_and_hms_helper(2026, 3, 16, 9)));
+        let When::At(t) = next else { panic!() };
         assert_eq!(t.to_rfc3339(), "2026-03-16T16:00:00+00:00");
     }
 
@@ -311,8 +311,8 @@ mod tests {
 
     #[test]
     fn daily_allday_stays_allday() {
-        let n = next_due(&rule(Freq::Daily), &Due::AllDay(d(2026, 3, 7)), 1, LA);
-        assert_eq!(n, Some(Due::AllDay(d(2026, 3, 8))));
+        let n = next_when(&rule(Freq::Daily), &When::AllDay(d(2026, 3, 7)), 1, LA);
+        assert_eq!(n, Some(When::AllDay(d(2026, 3, 8))));
     }
 
     #[test]
@@ -325,8 +325,8 @@ mod tests {
             ..rule(Freq::Monthly)
         };
         assert_eq!(
-            next_due(&second_tue, &Due::AllDay(d(2026, 1, 13)), 1, LA),
-            Some(Due::AllDay(d(2026, 2, 10)))
+            next_when(&second_tue, &When::AllDay(d(2026, 1, 13)), 1, LA),
+            Some(When::AllDay(d(2026, 2, 10)))
         );
         let last_fri = RepeatRule {
             monthly: Some(MonthlyBy::NthWeekday {
@@ -336,8 +336,8 @@ mod tests {
             ..rule(Freq::Monthly)
         };
         assert_eq!(
-            next_due(&last_fri, &Due::AllDay(d(2026, 1, 30)), 1, LA),
-            Some(Due::AllDay(d(2026, 2, 27)))
+            next_when(&last_fri, &When::AllDay(d(2026, 1, 30)), 1, LA),
+            Some(When::AllDay(d(2026, 2, 27)))
         );
     }
 
@@ -348,8 +348,8 @@ mod tests {
             ..rule(Freq::Monthly)
         };
         assert_eq!(
-            next_due(&r, &Due::AllDay(d(2026, 1, 31)), 1, LA),
-            Some(Due::AllDay(d(2026, 3, 31)))
+            next_when(&r, &When::AllDay(d(2026, 1, 31)), 1, LA),
+            Some(When::AllDay(d(2026, 3, 31)))
         );
     }
 
@@ -359,9 +359,9 @@ mod tests {
             end: RepeatEnd::After(3),
             ..rule(Freq::Daily)
         };
-        let cur = Due::AllDay(d(2026, 3, 7));
-        assert_eq!(next_due(&r, &cur, 3, LA), None);
-        assert!(next_due(&r, &cur, 2, LA).is_some());
+        let cur = When::AllDay(d(2026, 3, 7));
+        assert_eq!(next_when(&r, &cur, 3, LA), None);
+        assert!(next_when(&r, &cur, 2, LA).is_some());
     }
 
     #[test]
@@ -370,10 +370,10 @@ mod tests {
             end: RepeatEnd::On(d(2026, 3, 10)),
             ..rule(Freq::Daily)
         };
-        assert_eq!(next_due(&r, &Due::AllDay(d(2026, 3, 10)), 1, LA), None);
+        assert_eq!(next_when(&r, &When::AllDay(d(2026, 3, 10)), 1, LA), None);
         assert_eq!(
-            next_due(&r, &Due::AllDay(d(2026, 3, 9)), 1, LA),
-            Some(Due::AllDay(d(2026, 3, 10)))
+            next_when(&r, &When::AllDay(d(2026, 3, 9)), 1, LA),
+            Some(When::AllDay(d(2026, 3, 10)))
         );
     }
 
@@ -397,8 +397,8 @@ mod tests {
         }));
         // Weekly with no weekdays is allowed (DTSTART weekday).
         assert!(rule(Freq::Weekly).validate().is_ok());
-        let n = next_due(&rule(Freq::Weekly), &Due::AllDay(d(2026, 3, 4)), 1, LA);
-        assert_eq!(n, Some(Due::AllDay(d(2026, 3, 11))));
+        let n = next_when(&rule(Freq::Weekly), &When::AllDay(d(2026, 3, 4)), 1, LA);
+        assert_eq!(n, Some(When::AllDay(d(2026, 3, 11))));
     }
 
     #[test]

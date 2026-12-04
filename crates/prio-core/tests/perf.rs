@@ -10,8 +10,8 @@ use prio_core::record::{write_list_fields, write_task_fields};
 use prio_core::store::Store;
 use prio_core::views::list_view;
 use prio_core::{
-    Due, Freq, ListKey, ListRecord, NewTask, RepeatEnd, RepeatRule, SortMode, TaskId, TaskRecord,
-    TaskStatus,
+    Freq, ListKey, ListRecord, NewTask, RepeatEnd, RepeatRule, SortMode, TaskId, TaskRecord,
+    TaskStatus, When,
 };
 use std::time::{Duration as StdDuration, Instant};
 use taskchampion::storage::AccessMode;
@@ -91,18 +91,18 @@ async fn generate(dir: &std::path::Path) {
         let order = key_between(last_order[list_idx].as_deref(), None);
         last_order[list_idx] = Some(order.clone());
         let completed = rng.pct(30);
-        let due = if rng.pct(30) {
+        let when = if rng.pct(30) {
             let d = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
                 + Duration::days(rng.below(400) as i64);
             Some(if rng.pct(50) {
-                Due::AllDay(d)
+                When::AllDay(d)
             } else {
-                Due::At(Utc.from_utc_datetime(&d.and_hms_opt(rng.below(24) as u32, 0, 0).unwrap()))
+                When::At(Utc.from_utc_datetime(&d.and_hms_opt(rng.below(24) as u32, 0, 0).unwrap()))
             })
         } else {
             None
         };
-        let repeat = (due.is_some() && parent.is_none() && rng.pct(17)).then(|| RepeatRule {
+        let repeat = (when.is_some() && parent.is_none() && rng.pct(17)).then(|| RepeatRule {
             freq: Freq::Weekly,
             interval: 1,
             weekdays: vec![],
@@ -121,7 +121,7 @@ async fn generate(dir: &std::path::Path) {
             list: ListKey::Named(names[list_idx].clone()),
             parent,
             order: Some(order),
-            due,
+            when,
             starred_at: rng.pct(20).then_some(at),
             status: if completed {
                 TaskStatus::Completed
@@ -209,7 +209,7 @@ async fn perf_5000_tasks() {
             parent: None,
             title: format!("Perf task {n}"),
             details: String::new(),
-            due: None,
+            when: None,
             starred: false,
             repeat: None,
         })

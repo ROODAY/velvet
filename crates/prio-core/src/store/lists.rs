@@ -345,7 +345,7 @@ mod tests {
             list: ListKey::Named(project.into()),
             parent: None,
             order: None,
-            due: None,
+            when: None,
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,

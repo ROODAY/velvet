@@ -46,7 +46,7 @@ mod tests {
             parent: None,
             title: t.into(),
             details: "d".into(),
-            due: None,
+            when: None,
             starred: false,
             repeat: None,
         };

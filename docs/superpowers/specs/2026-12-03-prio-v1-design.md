@@ -106,6 +106,8 @@ The spike showed calls into the core must be serialized. On the phone, the core'
 
 **Starred** view across all lists.
 
+**Added in phase 2 (design §9):** All tasks board with list checkboxes; Create button and dialog; inline editing instead of a details panel; deadlines; sorts Deadline and Title; Print list; Clean up old tasks; the repeat display rules of the phase-2 design §6; subtasks can't repeat; unchecking a subtask under a completed parent promotes it.
+
 **Completed section** per list: collapsed by default, with "Delete all completed tasks".
 
 **Repeat**
@@ -153,8 +155,11 @@ Each task is a TaskChampion task, a string-to-string map. **Prio reads and write
 | Starred | tag `starred` + `prio.starred_at` (timestamp) | The timestamp drives "Starred recently" |
 | Subtask | `prio.parent` = parent uuid | Not Taskwarrior's `parent`, which belongs to its recurrence |
 | Manual order | `prio.order` = fractional-index string, scoped to (list, parent) | Ties (concurrent inserts) break by uuid; the UI must tolerate ties |
-| Date / time | `due` timestamp; for date-only tasks `prio.allday` = the date (`YYYY-MM-DD`, authoritative) and `due` = **12:00 local** on that date | The stored date never depends on time zones. Taskwarrior-native `due` keeps the CLI useful |
+| Date / time | `scheduled` timestamp; for date-only tasks `prio.allday` = the date (`YYYY-MM-DD`, authoritative) and `scheduled` = **12:00 local** on that date | The stored date never depends on time zones. Taskwarrior-native `scheduled` keeps the CLI useful. Amended by the phase-2 design §5.1 (was `due`) |
+| Deadline | `prio.deadline` = `YYYY-MM-DD` (authoritative) and `due` = **23:59:59 local** on that day | Date only. Added in phase 2 (design §5.1) |
+| Repeat link | `prio.prev` = predecessor's uuid, on a successor | Added in phase 2 (design §6) |
 | Repeat | `prio.repeat` = RRULE (no DTSTART); `prio.repeat_count` = position in the series (starts at 1) | Prio creates successors itself; see below |
+| Schema | `prio.schema` = 2 on the meta record | Schema 1 stored the date in `due`; there is no migration (phase-2 design §5.4) |
 | Complete / delete | status `completed` + `end`; status `deleted` | Taskwarrior-native |
 
 **Lists** = list records ∪ distinct `project` values in use (∪ "My Tasks").
@@ -164,7 +169,7 @@ Each task is a TaskChampion task, a string-to-string map. **Prio reads and write
 **Repeating tasks** are handled by prio-core, not TaskChampion's `iterative-tasks` feature. On WASM, that feature computes dates in UTC, which would shift timed repeats by an hour across DST on the web. Prio borrows its design:
 - **Completing** a repeating task immediately creates its successor.
 - The successor's uuid is **UUIDv5 of the predecessor's uuid** in a fixed Prio namespace. Two devices completing the same instance offline therefore create the same successor, and sync merges them into one.
-- The successor copies the task's fields, gets the next `due`, and gets `prio.repeat_count + 1`.
+- The successor copies the task's fields, gets the next `scheduled`, and gets `prio.repeat_count + 1`.
 - **Computing the next date** uses the `rrule` crate in the user's time zone with the repeat semantics: next occurrence strictly after the current one's scheduled time.
 - **Series end:** "ends after N times" stops when `repeat_count` reaches N, and "ends on" uses `UNTIL`.
 - Successors are plain `pending` tasks, so the stock `task` CLI sees them.
@@ -257,7 +262,7 @@ The app picks UnifiedPush when a distributor is installed and falls back to FCM 
 1. Name-based list membership (`project` = name) over id-based. It stays Taskwarrior-native, at the cost of the rename-while-offline edge case in §7.
 2. List and meta records stored as TaskChampion records with custom statuses.
 3. Details stored in `prio.details`, not annotations.
-4. Date-only tasks store their date in `prio.allday` (authoritative) and mirror it as local noon in `due`.
+4. Date-only tasks store their date in `prio.allday` (authoritative) and mirror it as local noon in `scheduled` (was `due`; amended in phase 2).
 5. Date-only reminders default to 9:00 and can be turned off. Unverified whether Google notifies for date-only tasks; match Google if the owner knows.
 6. Prio creates repeat successors itself (deterministic UUIDv5, rrule crate, local time zone) rather than using TaskChampion's iterative tasks, which use UTC on WASM.
 7. Web reminders only while a tab is open.
@@ -267,6 +272,8 @@ The app picks UnifiedPush when a distributor is installed and falls back to FCM 
 11. Timed tasks are absolute instants (§7.4).
 12. Late reminders under 1 h old fire immediately, marked late (§6).
 13. prio-push implemented as a proxy on `/sync/` (§8.2), and the owner's ntfy self-hosted behind Tailscale.
+
+14. The phase-2 design's calls (`2026-12-03-phase2-web-design.md` §10) also apply.
 
 **Decided by the owner:** Android is the switching phone, and iOS distribution comes later. Wake-up push is in v1, supporting FCM and UnifiedPush, with the owner using ntfy. Import uses Takeout during development and the Google Tasks API at cut-over.
 

@@ -369,7 +369,7 @@ mod tests {
             parent: None,
             title: title.into(),
             details: String::new(),
-            due: None,
+            when: None,
             starred: false,
             repeat: None,
         }

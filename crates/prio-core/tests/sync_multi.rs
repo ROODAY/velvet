@@ -7,7 +7,7 @@ use prio_core::store::Store;
 use prio_core::sync::{SyncConfig, SyncKey};
 use prio_core::test_support::sync_url;
 use prio_core::views::{list_view, lists};
-use prio_core::{Due, Freq, ListKey, MoveTo, NewTask, PrioError, RepeatEnd, RepeatRule};
+use prio_core::{Freq, ListKey, MoveTo, NewTask, PrioError, RepeatEnd, RepeatRule, When};
 use prio_core::{TaskId, TaskPatch};
 use taskchampion::SqliteStorage;
 use taskchampion::storage::AccessMode;
@@ -48,7 +48,7 @@ fn new_task(list: ListKey, title: &str) -> NewTask {
         parent: None,
         title: title.into(),
         details: String::new(),
-        due: None,
+        when: None,
         starred: false,
         repeat: None,
     }
@@ -113,7 +113,7 @@ async fn offline_complete_same_repeating_instance_yields_one_successor() {
     let id = a
         .store
         .add_task(NewTask {
-            due: Some(Due::AllDay(NaiveDate::from_ymd_opt(2026, 5, 4).unwrap())),
+            when: Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 5, 4).unwrap())),
             repeat: Some(RepeatRule {
                 freq: Freq::Daily,
                 interval: 1,

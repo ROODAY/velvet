@@ -9,7 +9,7 @@ use prio_core::index::Index;
 use prio_core::sync::SyncKey;
 use prio_core::views;
 use prio_core::{
-    Due, ListKey, MoveTo, NewTask, RepeatRule, TaskId, TaskItem, TaskPatch, TaskStatus,
+    ListKey, MoveTo, NewTask, RepeatRule, TaskId, TaskItem, TaskPatch, TaskStatus, When,
 };
 use std::path::{Path, PathBuf};
 
@@ -50,7 +50,7 @@ enum Cmd {
         details: String,
         /// YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time).
         #[arg(long)]
-        due: Option<String>,
+        date: Option<String>,
         #[arg(long)]
         star: bool,
         #[arg(long)]
@@ -63,10 +63,10 @@ enum Cmd {
         title: Option<String>,
         #[arg(long)]
         details: Option<String>,
-        #[arg(long, conflicts_with = "no_due")]
-        due: Option<String>,
+        #[arg(long, conflicts_with = "no_date")]
+        date: Option<String>,
         #[arg(long)]
-        no_due: bool,
+        no_date: bool,
         #[arg(long, conflicts_with = "unstar")]
         star: bool,
         #[arg(long)]
@@ -272,7 +272,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             list,
             parent,
             details,
-            due,
+            date,
             star,
             repeat,
         } => {
@@ -290,7 +290,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 parent,
                 title,
                 details,
-                due: due.map(|d| parse_due(&d, tz)).transpose()?,
+                when: date.map(|d| parse_when(&d, tz)).transpose()?,
                 starred: star,
                 repeat: repeat.map(|r| RepeatRule::from_rrule(&r)).transpose()?,
             }))
@@ -301,8 +301,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             id,
             title,
             details,
-            due,
-            no_due,
+            date,
+            no_date,
             star,
             unstar,
             repeat,
@@ -312,10 +312,10 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             let patch = TaskPatch {
                 title,
                 details,
-                due: if no_due {
+                when: if no_date {
                     Some(None)
                 } else {
-                    due.map(|d| parse_due(&d, tz).map(Some)).transpose()?
+                    date.map(|d| parse_when(&d, tz).map(Some)).transpose()?
                 },
                 starred: if star {
                     Some(true)
@@ -528,10 +528,10 @@ fn short_id(id: TaskId) -> String {
     id.to_string().chars().take(8).collect()
 }
 
-fn format_due(d: &Due, tz: Tz) -> String {
+fn format_when(d: &When, tz: Tz) -> String {
     match d {
-        Due::AllDay(date) => date.format("%Y-%m-%d").to_string(),
-        Due::At(at) => at.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string(),
+        When::AllDay(date) => date.format("%Y-%m-%d").to_string(),
+        When::At(at) => at.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string(),
     }
 }
 
@@ -542,8 +542,8 @@ fn format_task(t: &TaskItem, tz: Tz) -> String {
         if t.completed { "x" } else { " " },
         t.title
     );
-    if let Some(d) = &t.due {
-        s.push_str(&format!(" ({})", format_due(d, tz)));
+    if let Some(d) = &t.when {
+        s.push_str(&format!(" ({})", format_when(d, tz)));
     }
     if t.starred {
         s.push_str(" \u{2605}");
@@ -552,18 +552,18 @@ fn format_task(t: &TaskItem, tz: Tz) -> String {
 }
 
 /// `YYYY-MM-DD` (all day) or `YYYY-MM-DDTHH:MM` (local time in `tz`).
-fn parse_due(s: &str, tz: Tz) -> Result<Due> {
+fn parse_when(s: &str, tz: Tz) -> Result<When> {
     if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        return Ok(Due::AllDay(d));
+        return Ok(When::AllDay(d));
     }
     let naive = NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M")
-        .map_err(|_| anyhow!("invalid due date; use YYYY-MM-DD or YYYY-MM-DDTHH:MM"))?;
+        .map_err(|_| anyhow!("invalid date; use YYYY-MM-DD or YYYY-MM-DDTHH:MM"))?;
     let at: DateTime<Utc> = match tz.from_local_datetime(&naive) {
         LocalResult::Single(t) => t.with_timezone(&Utc),
         LocalResult::Ambiguous(..) => bail!("that local time is ambiguous (DST overlap)"),
         LocalResult::None => bail!("that local time does not exist in the time zone"),
     };
-    Ok(Due::At(at))
+    Ok(When::At(at))
 }
 
 fn resolve_list(idx: &Index, arg: &str) -> Result<ListKey> {
@@ -640,20 +640,20 @@ mod tests {
     }
 
     #[test]
-    fn parse_due_table() {
+    fn parse_when_table() {
         let tz: Tz = chrono_tz::America::New_York;
         assert_eq!(
-            parse_due("2026-06-01", tz).unwrap(),
-            Due::AllDay(NaiveDate::from_ymd_opt(2026, 6, 1).unwrap())
+            parse_when("2026-06-01", tz).unwrap(),
+            When::AllDay(NaiveDate::from_ymd_opt(2026, 6, 1).unwrap())
         );
         // 09:30 EDT = 13:30 UTC
         assert_eq!(
-            parse_due("2026-06-01T09:30", tz).unwrap(),
-            Due::At(Utc.with_ymd_and_hms(2026, 6, 1, 13, 30, 0).unwrap())
+            parse_when("2026-06-01T09:30", tz).unwrap(),
+            When::At(Utc.with_ymd_and_hms(2026, 6, 1, 13, 30, 0).unwrap())
         );
-        let gap = parse_due("2026-03-08T02:30", tz).unwrap_err().to_string();
+        let gap = parse_when("2026-03-08T02:30", tz).unwrap_err().to_string();
         assert!(gap.contains("does not exist"), "{gap}");
-        let overlap = parse_due("2026-11-01T01:30", tz).unwrap_err().to_string();
+        let overlap = parse_when("2026-11-01T01:30", tz).unwrap_err().to_string();
         assert!(overlap.contains("ambiguous"), "{overlap}");
         for bad in [
             "",
@@ -662,7 +662,7 @@ mod tests {
             "2026-06-01T25:00",
             "2026-06-01 09:30",
         ] {
-            assert!(parse_due(bad, tz).is_err(), "{bad}");
+            assert!(parse_when(bad, tz).is_err(), "{bad}");
         }
     }
 }

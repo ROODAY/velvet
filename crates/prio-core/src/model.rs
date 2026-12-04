@@ -28,7 +28,7 @@ pub enum SortMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum Due {
+pub enum When {
     AllDay(NaiveDate),
     At(DateTime<Utc>),
 }
@@ -82,7 +82,7 @@ pub struct TaskRecord {
     pub list: ListKey,
     pub parent: Option<TaskId>,
     pub order: Option<String>,
-    pub due: Option<Due>,
+    pub when: Option<When>,
     pub starred_at: Option<DateTime<Utc>>,
     pub status: TaskStatus,
     pub repeat: Option<RepeatRule>,
@@ -114,7 +114,7 @@ pub struct MetaRecord {
 impl Default for MetaRecord {
     fn default() -> Self {
         MetaRecord {
-            schema: 1,
+            schema: 2,
             my_tasks_name: None,
             my_tasks_order: None,
             my_tasks_sort: SortMode::MyOrder,
@@ -139,7 +139,7 @@ pub struct TaskItem {
     pub details: String,
     pub list: ListKey,
     pub parent: Option<TaskId>,
-    pub due: Option<Due>,
+    pub when: Option<When>,
     pub starred: bool,
     pub completed: bool,
     pub completed_at: Option<DateTime<Utc>>,
@@ -183,7 +183,7 @@ pub struct NewTask {
     pub parent: Option<TaskId>,
     pub title: String,
     pub details: String,
-    pub due: Option<Due>,
+    pub when: Option<When>,
     pub starred: bool,
     pub repeat: Option<RepeatRule>,
 }
@@ -192,7 +192,7 @@ pub struct NewTask {
 pub struct TaskPatch {
     pub title: Option<String>,
     pub details: Option<String>,
-    pub due: Option<Option<Due>>,
+    pub when: Option<Option<When>>,
     pub starred: Option<bool>,
     pub repeat: Option<Option<RepeatRule>>,
 }

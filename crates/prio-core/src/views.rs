@@ -138,7 +138,7 @@ fn item(t: &TaskRecord) -> TaskItem {
         details: t.details.clone(),
         list: t.list.clone(),
         parent: t.parent,
-        due: t.due.clone(),
+        when: t.when.clone(),
         starred: t.starred_at.is_some(),
         completed: t.status == TaskStatus::Completed,
         completed_at: t.completed_at,
@@ -155,10 +155,10 @@ pub(crate) fn my_order(a: &TaskRecord, b: &TaskRecord) -> Ordering {
     }
 }
 
-fn due_instant(d: &Due, tz: Tz) -> DateTime<Utc> {
+fn when_instant(d: &When, tz: Tz) -> DateTime<Utc> {
     match d {
-        Due::At(t) => *t,
-        Due::AllDay(date) => local_instant(*date, NaiveTime::MIN, tz)
+        When::At(t) => *t,
+        When::AllDay(date) => local_instant(*date, NaiveTime::MIN, tz)
             .unwrap_or_else(|| date.and_time(NaiveTime::MIN).and_utc()),
     }
 }
@@ -219,8 +219,8 @@ pub fn list_view(index: &Index, key: &ListKey) -> Result<ListView> {
     match entry.sort {
         SortMode::MyOrder => top.sort_by(|a, b| my_order(a, b)),
         SortMode::Date => top.sort_by(|a, b| {
-            let da = a.due.as_ref().map(|d| due_instant(d, tz));
-            let db = b.due.as_ref().map(|d| due_instant(d, tz));
+            let da = a.when.as_ref().map(|d| when_instant(d, tz));
+            let db = b.when.as_ref().map(|d| when_instant(d, tz));
             match (da, db) {
                 (Some(x), Some(y)) => x.cmp(&y),
                 (Some(_), None) => Ordering::Less,
@@ -302,9 +302,9 @@ pub fn reminders(
         .values()
         .filter(|t| t.status == TaskStatus::Open)
         .filter_map(|t| {
-            let (fire_at, all_day) = match t.due.as_ref()? {
-                Due::At(at) => (*at, false),
-                Due::AllDay(d) => (local_instant(*d, all_day_at?, index.tz)?, true),
+            let (fire_at, all_day) = match t.when.as_ref()? {
+                When::At(at) => (*at, false),
+                When::AllDay(d) => (local_instant(*d, all_day_at?, index.tz)?, true),
             };
             (from <= fire_at && fire_at < to).then(|| Reminder {
                 task: t.id,
@@ -345,7 +345,7 @@ mod tests {
             list,
             parent: None,
             order: None,
-            due: None,
+            when: None,
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,
@@ -367,7 +367,7 @@ mod tests {
     }
     fn meta() -> MetaRecord {
         MetaRecord {
-            schema: 1,
+            schema: 2,
             my_tasks_name: None,
             my_tasks_order: None,
             my_tasks_sort: SortMode::MyOrder,
@@ -492,10 +492,10 @@ mod tests {
         );
 
         // Date
-        a.due = Some(Due::At(ts(300)));
-        b.due = None;
-        c.due = Some(Due::At(ts(100)));
-        d.due = Some(Due::At(ts(200)));
+        a.when = Some(When::At(ts(300)));
+        b.when = None;
+        c.when = Some(When::At(ts(100)));
+        d.when = Some(When::At(ts(200)));
         let idx = build(
             vec![a.clone(), b.clone(), c.clone(), d.clone()],
             vec![l(SortMode::Date)],
@@ -507,9 +507,9 @@ mod tests {
         );
 
         // StarredRecently
-        a.due = None;
-        c.due = None;
-        d.due = None;
+        a.when = None;
+        c.when = None;
+        d.when = None;
         a.starred_at = Some(ts(5));
         c.starred_at = Some(ts(50));
         let idx = build(vec![a, b, c, d], vec![l(SortMode::StarredRecently)], None);
@@ -691,21 +691,21 @@ mod tests {
     fn reminders_window_allday_and_timed() {
         let nine = NaiveTime::from_hms_opt(9, 0, 0);
         let mut allday = task(1, "allday", ListKey::MyTasks);
-        allday.due = Some(Due::AllDay(NaiveDate::from_ymd_opt(2026, 12, 5).unwrap()));
+        allday.when = Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 12, 5).unwrap()));
         let at = Los_Angeles
             .with_ymd_and_hms(2026, 12, 5, 9, 0, 0)
             .unwrap()
             .with_timezone(&Utc);
         let mut timed = task(2, "timed", ListKey::MyTasks);
-        timed.due = Some(Due::At(at - chrono::Duration::hours(2)));
+        timed.when = Some(When::At(at - chrono::Duration::hours(2)));
         let mut done = task(3, "done", ListKey::MyTasks);
-        done.due = Some(Due::At(at));
+        done.when = Some(When::At(at));
         done.status = TaskStatus::Completed;
-        let nodue = task(4, "nodue", ListKey::MyTasks);
+        let nodate = task(4, "nodate", ListKey::MyTasks);
         let mut late = task(5, "late", ListKey::MyTasks);
-        late.due = Some(Due::At(at + chrono::Duration::days(3)));
+        late.when = Some(When::At(at + chrono::Duration::days(3)));
         let idx = Index::from_records(
-            [allday, timed, done, nodue, late]
+            [allday, timed, done, nodate, late]
                 .into_iter()
                 .map(|t| (t.id.0, Record::Task(t))),
             Los_Angeles,

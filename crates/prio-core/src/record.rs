@@ -49,7 +49,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         return Record::Meta(MetaRecord {
             schema: nonempty(data, SCHEMA)
                 .and_then(|s| s.parse().ok())
-                .unwrap_or(1),
+                .unwrap_or(2),
             my_tasks_name: nonempty(data, MY_TASKS_NAME).map(str::to_string),
             my_tasks_order: order,
             my_tasks_sort: sort,
@@ -79,7 +79,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         },
         parent: task_id(data, PARENT),
         order,
-        due: decode_due(nonempty(data, DUE), nonempty(data, ALLDAY), tz),
+        when: decode_when(nonempty(data, SCHEDULED), nonempty(data, ALLDAY), tz),
         starred_at,
         status,
         repeat: nonempty(data, REPEAT).and_then(|s| RepeatRule::from_rrule(s).ok()),
@@ -101,10 +101,10 @@ fn some_nonempty(s: &str) -> Option<String> {
 }
 
 fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
-    let (due, allday) = match &r.due {
+    let (scheduled, allday) = match &r.when {
         Some(d) => {
-            let (due, allday) = encode_due(d, tz);
-            (Some(due), allday)
+            let (scheduled, allday) = encode_when(d, tz);
+            (Some(scheduled), allday)
         }
         None => (None, None),
     };
@@ -131,7 +131,7 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
         (DETAILS, some_nonempty(&r.details)),
         (PARENT, r.parent.map(|p| p.to_string())),
         (ORDER, r.order.clone().filter(|s| !s.is_empty())),
-        (DUE, due),
+        (SCHEDULED, scheduled),
         (ALLDAY, allday),
         // Taskwarrior tag convention: presence with an empty value.
         (TAG_STARRED, r.starred_at.map(|_| String::new())),
@@ -264,7 +264,7 @@ mod tests {
             list: ListKey::Named("Home".into()),
             parent: Some(TaskId(u(2))),
             order: Some("a0".into()),
-            due: Some(Due::AllDay(NaiveDate::from_ymd_opt(2026, 3, 8).unwrap())),
+            when: Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 3, 8).unwrap())),
             starred_at: Some(ts(1_700_000_100)),
             status: TaskStatus::Completed,
             repeat: Some(RepeatRule {
@@ -292,7 +292,7 @@ mod tests {
             ("description", "Buy milk"),
             ("status", "completed"),
             ("project", "Home"),
-            ("due", "1772985600"),
+            ("scheduled", "1772985600"),
             ("entry", "1700000000"),
             ("end", "1700000200"),
             ("tag_starred", ""),
@@ -320,7 +320,7 @@ mod tests {
             ("prio.order", ""),
             ("prio.repeat", "NOT A RULE"),
             ("prio.repeat_count", "x"),
-            ("due", "garbage"),
+            ("scheduled", "garbage"),
         ]);
         let Record::Task(t) = parse_record(u(1), &m, LA) else {
             panic!("expected task")
@@ -328,8 +328,21 @@ mod tests {
         assert_eq!(t.order, None);
         assert_eq!(t.repeat, None);
         assert_eq!(t.repeat_count, 1);
-        assert_eq!(t.due, None);
+        assert_eq!(t.when, None);
         assert_eq!(t.title, "t");
+    }
+
+    #[test]
+    fn date_not_read_from_due() {
+        let m = map(&[
+            ("description", "t"),
+            ("status", "pending"),
+            ("due", "1772985600"),
+        ]);
+        let Record::Task(t) = parse_record(u(1), &m, LA) else {
+            panic!("expected task")
+        };
+        assert_eq!(t.when, None);
     }
 
     #[test]
@@ -416,7 +429,7 @@ mod tests {
             list: ListKey::MyTasks,
             parent: None,
             order: None,
-            due: Some(Due::At(ts(1_700_000_000))),
+            when: Some(When::At(ts(1_700_000_000))),
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,
@@ -431,7 +444,7 @@ mod tests {
         write_task_fields(&mut d, &rec, None, LA, &mut ops);
         let mut keys: Vec<_> = d.properties().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["description", "due", "status"]);
+        assert_eq!(keys, ["description", "scheduled", "status"]);
         assert_eq!(parse_record(u(1), &to_map(&d), LA), Record::Task(rec));
     }
 
@@ -444,7 +457,7 @@ mod tests {
 
         let mut next = prev.clone();
         next.title = "Buy oat milk".into();
-        next.due = None;
+        next.when = None;
         next.starred_at = None;
         next.list = ListKey::MyTasks;
         let mut ops2 = Operations::new();
@@ -462,10 +475,10 @@ mod tests {
             touched,
             [
                 "description",
-                "due",
                 "prio.allday",
                 "prio.starred_at",
                 "project",
+                "scheduled",
                 "tag_starred"
             ]
         );
@@ -503,7 +516,7 @@ mod tests {
     #[test]
     fn meta_roundtrip() {
         let rec = MetaRecord {
-            schema: 1,
+            schema: 2,
             my_tasks_name: Some("Inbox".into()),
             my_tasks_order: Some("c".into()),
             my_tasks_sort: SortMode::Date,

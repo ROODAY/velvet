@@ -2,7 +2,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use chrono::{NaiveDate, TimeZone, Utc, Weekday};
-use prio_core::{Due, Freq, MonthlyBy, RepeatEnd, RepeatRule, next_due};
+use prio_core::{Freq, MonthlyBy, RepeatEnd, RepeatRule, When, next_when};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -35,7 +35,7 @@ fn weekly_two_days_across_dst() {
         .unwrap()
         .with_timezone(&Utc);
     assert_eq!(want.to_rfc3339(), "2026-03-16T16:00:00+00:00");
-    assert_eq!(next_due(&r, &Due::At(cur), 1, LA), Some(Due::At(want)));
+    assert_eq!(next_when(&r, &When::At(cur), 1, LA), Some(When::At(want)));
 }
 
 #[wasm_bindgen_test]
@@ -49,8 +49,8 @@ fn monthly_nth_weekday() {
         ..rule(Freq::Monthly)
     };
     assert_eq!(
-        next_due(&r, &Due::AllDay(d(2026, 1, 13)), 1, LA),
-        Some(Due::AllDay(d(2026, 2, 10)))
+        next_when(&r, &When::AllDay(d(2026, 1, 13)), 1, LA),
+        Some(When::AllDay(d(2026, 2, 10)))
     );
 }
 
@@ -81,7 +81,7 @@ mod engine {
             parent: None,
             title: title.into(),
             details: String::new(),
-            due: None,
+            when: None,
             starred: false,
             repeat: None,
         }
