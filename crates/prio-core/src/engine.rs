@@ -642,23 +642,21 @@ async fn sqlite_wipe(dir: std::path::PathBuf, step: WipeStep) -> Result<bool> {
     }
 }
 
-/// Settles backups left by a crash during a wipe. If the database is missing
-/// but its backup exists, the backups are restored; otherwise the database
-/// stays and the backups are removed.
+/// Settles backups left by a crash during a wipe. Backups are deleted only
+/// when a wipe commits, so any leftover means the wipe never finished: the
+/// backup is the authoritative data. The new (possibly half-imported) files
+/// are discarded and the backups are moved back.
 #[cfg(feature = "native")]
 fn recover_sqlite_backups(dir: &std::path::Path) {
     let backup = |name: &str| dir.join(format!("{name}{BACKUP_SUFFIX}"));
-    let restore = !dir.join(SQLITE_FILES[0]).exists() && backup(SQLITE_FILES[0]).exists();
+    if !SQLITE_FILES.iter().any(|n| backup(n).exists()) {
+        return;
+    }
     for name in SQLITE_FILES {
         let (path, bak) = (dir.join(name), backup(name));
-        if !bak.exists() {
-            continue;
-        }
-        if restore {
-            let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&path);
+        if bak.exists() {
             let _ = std::fs::rename(&bak, &path);
-        } else {
-            let _ = std::fs::remove_file(&bak);
         }
     }
 }
@@ -1145,10 +1143,26 @@ mod tests {
         drop(e);
         h.join().unwrap();
 
-        // Both exist: the database stays, the backup goes.
-        std::fs::write(&bak, b"old").unwrap();
+        // Crash mid-rebuild: a new, partly imported database and the backup
+        // both exist. The backup is the original, so it wins.
+        let original = dir.join("original.copy");
+        std::fs::copy(&main, &original).unwrap();
         let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
-        assert_eq!(e.snapshot().tasks.len(), 1);
+        e.exec(Command::AddTask(new_task("half-imported")))
+            .await
+            .unwrap();
+        let h = e.take_thread_for_test().unwrap();
+        drop(e);
+        h.join().unwrap();
+        std::fs::rename(&original, &bak).unwrap();
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        let titles: Vec<_> = e
+            .snapshot()
+            .tasks
+            .values()
+            .map(|t| t.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["kept".to_string()]);
         assert!(!bak.exists() && main.exists());
         drop(e);
         std::fs::remove_dir_all(dir).ok();
