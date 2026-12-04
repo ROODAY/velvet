@@ -159,6 +159,24 @@ class SyncController extends ChangeNotifier {
     }
   }
 
+  /// Holds syncing, like [holdForJoin] but for a caller that decides when to
+  /// stop (the Undo snackbar: the core's undo only reverts what has not been
+  /// synced yet). Call the returned function to release; it is safe to call
+  /// twice. A sync requested meanwhile runs once when the last hold ends.
+  VoidCallback hold() {
+    _holds++;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _holds--;
+      if (_holds == 0 && _pending && !_disposed) {
+        _pending = false;
+        unawaited(syncNow(reason: 'after-hold'));
+      }
+    };
+  }
+
   @override
   void dispose() {
     _disposed = true;

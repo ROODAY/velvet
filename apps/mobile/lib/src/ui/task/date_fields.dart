@@ -18,9 +18,11 @@ DateTime clampPickable(DateTime d) => d.isBefore(firstPickable)
     : d;
 
 /// The next whole hour after [now] (3:00 PM at 2:10 PM), the time pickers'
-/// starting point.
-TimeOfDay nextWholeHour(DateTime now) =>
-    TimeOfDay(hour: (now.hour + 1) % 24, minute: 0);
+/// starting point. From 23:00 on there is no whole hour left in the day and a
+/// time picker cannot move the date, so it starts at 23:59.
+TimeOfDay nextWholeHour(DateTime now) => now.hour >= 23
+    ? const TimeOfDay(hour: 23, minute: 59)
+    : TimeOfDay(hour: now.hour + 1, minute: 0);
 
 /// A read-only field that opens the Material date picker.
 class DateField extends StatelessWidget {

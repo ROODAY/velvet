@@ -78,6 +78,9 @@ Future<TestApp> pumpPrio(
   DeviceMode mode = DeviceMode.local,
   SyncStatus? status,
   ThemeChoice theme = ThemeChoice.light,
+
+  /// The stored sync key; without one a synced app never reaches the engine.
+  String? syncKey,
 }) async {
   tzdata.initializeTimeZones();
   tz.setLocalLocation(tz.UTC);
@@ -91,7 +94,7 @@ Future<TestApp> pumpPrio(
   final sync = SyncController(
     engine,
     settings,
-    KeyStore(MemoryKeyBackend()),
+    KeyStore(MemoryKeyBackend(syncKey)),
     clock,
   );
   if (status != null) sync.status = status;

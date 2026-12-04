@@ -97,11 +97,13 @@ class _AddSheetState extends State<_AddSheet> {
           repeat: _repeat,
         ),
       ),
-      failed: (_) {
+      failed: (f) {
         if (mounted) {
           setState(() {
             _busy = false;
-            _error = 'Couldn\'t add the task';
+            _error = f.kind == 'invalid_input'
+                ? f.message
+                : "Couldn't add the task";
           });
         }
       },

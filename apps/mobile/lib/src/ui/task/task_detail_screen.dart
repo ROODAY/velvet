@@ -37,7 +37,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   bool _starred = false;
   bool _init = false;
   bool _leaving = false;
-  bool _saveFailed = false;
+
+  /// The draft as it was when a save failed; the next leave discards it only
+  /// if it is still exactly that (an edit since means try saving again).
+  int? _failedDraft;
 
   /// The values the screen opened with, to send only what the user changed.
   TaskItemDto? _base;
@@ -101,6 +104,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     return unchanged ? null : patch;
   }
 
+  int _draftHash() => Object.hash(
+    _title.text,
+    _details.text,
+    _when,
+    _deadline,
+    _repeat == null ? null : repeatSummary(_repeat!),
+    _starred,
+  );
+
+  bool get _draftUnchangedSinceFailure =>
+      _failedDraft != null && _failedDraft == _draftHash();
+
   /// Saves the draft. True when there was nothing to save or it was saved.
   Future<bool> _save() async {
     final patch = _patch();
@@ -110,12 +125,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final out = await runCommand(
       scope,
       CommandDto.updateTask(id: widget.id, patch: patch),
-      failed: (f) => showNote(
-        messenger,
-        f.kind == 'invalid_input'
-            ? f.message
-            : "Couldn't save changes. Go back again to discard them.",
-      ),
+      failed: (f) {
+        _failedDraft = _draftHash();
+        showNote(
+          messenger,
+          f.kind == 'invalid_input'
+              ? "${f.message} Go back again to discard your changes."
+              : "Couldn't save changes. Go back again to discard your changes.",
+        );
+      },
     );
     return out != null;
   }
@@ -125,10 +143,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     _leaving = true;
     // After a failed save the next leave discards the draft, so the screen
     // can never trap the user.
-    final ok = _saveFailed || await _save();
+    final ok = _draftUnchangedSinceFailure || await _save();
     if (!mounted) return;
     if (!ok) {
-      _saveFailed = true;
       _leaving = false;
       return;
     }
@@ -141,8 +158,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final task = _task!;
     final scope = PrioScope.of(context);
     final navigator = Navigator.of(context);
-    if (!_saveFailed && !await _save()) {
-      _saveFailed = true;
+    if (!_draftUnchangedSinceFailure && !await _save()) {
       _leaving = false;
       return;
     }
@@ -173,6 +189,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (mounted) navigator.pop();
     showUndoSnackbar(
       messenger,
+      scope.sync,
       'Task deleted',
       () => scope.actions.undo(scope, messenger),
     );

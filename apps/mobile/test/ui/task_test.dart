@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
+import 'package:prio/src/state/settings.dart';
+import 'package:prio/src/ui/task/date_fields.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -667,5 +669,92 @@ void main() {
       CommandDto.renameList(list: _errandsKey, name: 'Chores'),
     );
     expect(find.text('Rename list'), findsNothing);
+  });
+
+  testWidgets('sync_waits_while_undo_snackbar_visible', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine, mode: DeviceMode.synced, syncKey: 'k');
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Task completed'), findsOneWidget);
+    // Past the 2 s edit debounce, snackbar still up: no sync yet.
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Task completed'), findsOneWidget);
+    expect(engine.calls.where((c) => c == 'sync'), isEmpty);
+    // It closes by timeout: the held sync runs once.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Task completed'), findsNothing);
+    expect(engine.calls.where((c) => c == 'sync'), hasLength(1));
+  });
+
+  testWidgets('new_command_dismisses_undo_snackbar', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Undo'), findsOneWidget);
+    await tester.tap(find.byTooltip('Not starred').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Undo'), findsNothing);
+    expect(engine.commands, hasLength(2));
+  });
+
+  testWidgets('undo_false_shows_couldnt_undo', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    engine.execResult = const CommandOutputDto.undone(false);
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(engine.commands.last, const CommandDto.undo());
+    expect(find.text("Couldn't undo"), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('fixed_draft_after_failed_save_saves_on_back', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(find.widgetWithText(TextField, 'Add details'), 'x');
+    engine.failNext = const PrioException('invalid_input', 'bad thing.');
+    await _back(tester);
+    expect(
+      find.textContaining('bad thing. Go back again to discard'),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Create new task'), findsNothing);
+    await tester.enterText(find.widgetWithText(TextField, 'x'), 'xy');
+    await _back(tester);
+    final ups = _updates(engine);
+    expect(ups, hasLength(2));
+    expect((ups.last as CommandDto_UpdateTask).patch.details, 'xy');
+    expect(find.byTooltip('Create new task'), findsOneWidget);
+  });
+
+  testWidgets('add_sheet_shows_core_message_for_invalid_input', (tester) async {
+    final engine = _setup()
+      ..failNext = const PrioException('invalid_input', 'nope, not valid');
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'T');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('nope, not valid'), findsOneWidget);
+  });
+
+  test('next_whole_hour_clamps_at_23', () {
+    expect(nextWholeHour(DateTime(2026, 12, 4, 14, 10)).hour, 15);
+    final late = nextWholeHour(DateTime(2026, 12, 4, 23, 30));
+    expect((late.hour, late.minute), (23, 59));
   });
 }

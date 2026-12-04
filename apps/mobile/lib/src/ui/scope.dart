@@ -27,7 +27,12 @@ class TaskActions {
       failed: (_) => showNote(messenger, 'Couldn\'t complete the task'),
     );
     if (out == null) return;
-    showUndoSnackbar(messenger, 'Task completed', () => undo(scope, messenger));
+    showUndoSnackbar(
+      messenger,
+      scope.sync,
+      'Task completed',
+      () => undo(scope, messenger),
+    );
   }
 
   /// A completed task's filled tick.
@@ -60,13 +65,8 @@ class TaskActions {
   }
 
   /// Sends `Undo` for the last command.
-  Future<void> undo(PrioScope scope, ScaffoldMessengerState messenger) async {
-    await runCommand(
-      scope,
-      const CommandDto.undo(),
-      failed: (_) => showNote(messenger, 'Couldn\'t undo'),
-    );
-  }
+  Future<void> undo(PrioScope scope, ScaffoldMessengerState messenger) =>
+      undoLast(scope, messenger);
 
   /// The FAB. [list] is null on the Starred tab: the task is added to the
   /// default list, starred.

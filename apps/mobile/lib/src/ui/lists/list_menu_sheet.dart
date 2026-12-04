@@ -88,13 +88,12 @@ Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
         failed: (_) => showNote(messenger, 'Couldn\'t delete completed tasks'),
       );
       if (out != null) {
-        showUndoSnackbar(messenger, 'Completed tasks deleted', () async {
-          await runCommand(
-            scope,
-            const CommandDto.undo(),
-            failed: (_) => showNote(messenger, 'Couldn\'t undo'),
-          );
-        });
+        showUndoSnackbar(
+          messenger,
+          scope.sync,
+          'Completed tasks deleted',
+          () => undoLast(scope, messenger),
+        );
       }
       return null;
   }
