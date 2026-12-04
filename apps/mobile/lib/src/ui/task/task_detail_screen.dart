@@ -107,23 +107,17 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (patch == null) return true;
     final scope = PrioScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    var ok = true;
-    await runCommand(
+    final out = await runCommand(
       scope,
       CommandDto.updateTask(id: widget.id, patch: patch),
-      failed: (f) {
-        ok = false;
-        showNote(
-          messenger,
-          f.kind == 'invalid_input'
-              ? f.message
-              : 'Couldn\'t save changes. Go back again to discard them.',
-        );
-      },
-    ).then((out) {
-      if (out == null) ok = false;
-    });
-    return ok;
+      failed: (f) => showNote(
+        messenger,
+        f.kind == 'invalid_input'
+            ? f.message
+            : "Couldn't save changes. Go back again to discard them.",
+      ),
+    );
+    return out != null;
   }
 
   Future<void> _leave() async {
