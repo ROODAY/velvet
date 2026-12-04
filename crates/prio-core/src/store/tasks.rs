@@ -44,13 +44,15 @@ impl<S: Storage> Store<S> {
 
     /// Open tasks of `list` with the given parent, in My order.
     fn open_siblings(&self, list: &ListKey, parent: Option<TaskId>) -> Vec<TaskRecord> {
-        let n = norm_key(list);
+        let n = norm_key(&self.index, list);
         let mut v: Vec<TaskRecord> = self
             .index
             .tasks
             .values()
             .filter(|t| {
-                t.status == TaskStatus::Open && t.parent == parent && norm_key(&t.list) == n
+                t.status == TaskStatus::Open
+                    && t.parent == parent
+                    && norm_key(&self.index, &t.list) == n
             })
             .cloned()
             .collect();
@@ -395,12 +397,12 @@ impl<S: Storage> Store<S> {
     /// Deletes every completed task of `list`; returns how many.
     pub async fn delete_completed(&mut self, list: &ListKey) -> Result<usize> {
         let key = self.resolve_list(list)?.key;
-        let n = norm_key(&key);
+        let n = norm_key(&self.index, &key);
         let mut done: Vec<TaskRecord> = self
             .index
             .tasks
             .values()
-            .filter(|t| t.status == TaskStatus::Completed && norm_key(&t.list) == n)
+            .filter(|t| t.status == TaskStatus::Completed && norm_key(&self.index, &t.list) == n)
             .cloned()
             .collect();
         done.sort_by_key(|t| t.id.0);

@@ -153,7 +153,12 @@ impl<S: Storage> Store<S> {
             return Ok(());
         }
         let mut ops = Operations::new();
-        let mut data = TaskData::create(META_UUID, &mut ops);
+        // A synced record may already sit at `META_UUID` without being a meta
+        // record: write onto it rather than creating it a second time.
+        let mut data = match self.load_data(META_UUID).await? {
+            Some(existing) => existing,
+            None => TaskData::create(META_UUID, &mut ops),
+        };
         write_meta_fields(&mut data, &MetaRecord::default(), None, &mut ops);
         self.replica.commit_operations(ops).await?;
         Ok(())
@@ -216,6 +221,36 @@ mod tests {
             matches!(&err, PrioError::Corrupt(m) if m == "schema 1 data: re-import"),
             "{err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn ensure_meta_with_non_meta_record_at_meta_uuid() {
+        use crate::keys::{KIND, KIND_META, META_UUID, STATUS};
+        let mut s = mem_store(TZ).await;
+        // Turn the meta record into a plain pending task titled "x".
+        let mut ops = taskchampion::Operations::new();
+        let mut data = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
+        data.update(KIND, None, &mut ops);
+        data.update(STATUS, Some("pending".to_string()), &mut ops);
+        data.update("description", Some("x".to_string()), &mut ops);
+        s.replica.commit_operations(ops).await.unwrap();
+        let before = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
+        assert_eq!(before.get(KIND), None);
+
+        s.ensure_meta().await.unwrap();
+        s.refresh().await.unwrap();
+        let after = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
+        assert_eq!(after.get(KIND), Some(KIND_META));
+        assert_eq!(s.index().meta.schema, 2);
+        let creates = s
+            .replica
+            .get_task_operations(META_UUID)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|o| matches!(o, taskchampion::Operation::Create { .. }))
+            .count();
+        assert_eq!(creates, 1, "the existing record must not be created again");
     }
 
     #[tokio::test]

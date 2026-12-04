@@ -36,28 +36,38 @@ fn digits(s: &str) -> Vec<u8> {
 /// Midpoint of fractions `a < b` (`b == None` is 1.0). Result ends in a
 /// nonzero digit and is strictly between them. `a` has no trailing zeros.
 fn midpoint(a: &[u8], b: Option<&[u8]>) -> Vec<u8> {
-    if let Some(b) = b {
-        let mut n = 0;
-        while n < b.len() && a.get(n).copied().unwrap_or(0) == b[n] {
-            n += 1;
+    // Iterative: synced keys can be arbitrarily long.
+    let (mut a, mut b) = (a, b);
+    let mut out = Vec::new();
+    loop {
+        if let Some(bs) = b {
+            let mut n = 0;
+            while n < bs.len() && a.get(n).copied().unwrap_or(0) == bs[n] {
+                n += 1;
+            }
+            if n > 0 {
+                out.extend_from_slice(&bs[..n]);
+                a = a.get(n..).unwrap_or(&[]);
+                b = Some(&bs[n..]);
+                continue;
+            }
         }
-        if n > 0 {
-            let mut out = b[..n].to_vec();
-            out.extend(midpoint(a.get(n..).unwrap_or(&[]), Some(&b[n..])));
+        let da = a.first().copied().unwrap_or(0);
+        let db = b.map_or(BASE, |b| b[0]);
+        if db - da > 1 {
+            out.push((da + db) / 2);
             return out;
         }
-    }
-    let da = a.first().copied().unwrap_or(0);
-    let db = b.map_or(BASE, |b| b[0]);
-    if db - da > 1 {
-        return vec![(da + db) / 2];
-    }
-    match b {
-        Some(b) if b.len() > 1 => vec![b[0]],
-        _ => {
-            let mut out = vec![da];
-            out.extend(midpoint(a.get(1..).unwrap_or(&[]), None));
-            out
+        match b {
+            Some(bs) if bs.len() > 1 => {
+                out.push(bs[0]);
+                return out;
+            }
+            _ => {
+                out.push(da);
+                a = a.get(1..).unwrap_or(&[]);
+                b = None;
+            }
         }
     }
 }
@@ -115,5 +125,29 @@ mod tests {
         assert!(k.as_str() > "b");
         let _ = key_between(None, Some("0"));
         let _ = key_between(Some("!!"), Some("é"));
+    }
+
+    #[test]
+    fn midpoint_long_keys_no_stack_overflow() {
+        let a = "a".repeat(100_000);
+        let b = a.clone() + "b";
+        let k = key_between(Some(&a), Some(&b));
+        assert!(a < k && k < b);
+        let z = "z".repeat(100_000);
+        let k = key_between(Some(&z), None);
+        assert!(k > z);
+    }
+
+    #[test]
+    fn midpoint_handles_adversarial_synced_keys() {
+        let keys = ["", "\u{0}", "0", "00", "z", "zz", "a", "ab", "!!", "é"];
+        for a in keys {
+            for b in keys {
+                let k = key_between(Some(a), Some(b));
+                assert!(!k.is_empty() && !k.ends_with('0'), "{a:?} {b:?} -> {k:?}");
+            }
+            assert!(!key_between(Some(a), None).is_empty());
+            assert!(!key_between(None, Some(a)).is_empty());
+        }
     }
 }

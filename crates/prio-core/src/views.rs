@@ -12,11 +12,19 @@ use std::collections::HashMap;
 /// Normalised list identity: `None` is My Tasks (also empty/blank projects).
 type Norm = Option<String>;
 
-pub(crate) fn norm_key(k: &ListKey) -> Norm {
+/// A list name equal (normalised) to the current My Tasks display name is
+/// My Tasks itself, so a synced record or project spelled that way cannot
+/// shadow or duplicate it.
+pub(crate) fn norm_key(index: &Index, k: &ListKey) -> Norm {
     match k {
         ListKey::MyTasks => None,
-        ListKey::Named(n) => norm_name(n),
+        ListKey::Named(n) => norm_name(n).filter(|n| *n != my_tasks_norm(index)),
     }
+}
+
+fn my_tasks_norm(index: &Index) -> String {
+    let name = index.meta.my_tasks_name.as_deref().unwrap_or("My Tasks");
+    norm_name(name).unwrap_or_else(|| "my tasks".to_string())
 }
 
 fn norm_name(n: &str) -> Norm {
@@ -52,7 +60,7 @@ fn entries(index: &Index) -> Vec<Entry> {
     let mut recs: Vec<&ListRecord> = index.lists.values().filter(|l| !l.deleted).collect();
     recs.sort_by_key(|l| l.uuid);
     for l in recs {
-        let Some(norm) = norm_name(&l.name) else {
+        let Some(norm) = norm_key(index, &ListKey::Named(l.name.clone())) else {
             continue;
         };
         by_norm.entry(Some(norm.clone())).or_insert_with(|| Entry {
@@ -70,7 +78,7 @@ fn entries(index: &Index) -> Vec<Entry> {
             continue;
         }
         if let ListKey::Named(n) = &t.list
-            && let Some(norm) = norm_name(n)
+            && let Some(norm) = norm_key(index, &t.list)
             && !by_norm.contains_key(&Some(norm.clone()))
         {
             *spellings
@@ -138,7 +146,9 @@ fn summarize(index: &Index, e: &Entry, today: NaiveDate) -> ListSummary {
         .tasks
         .values()
         .filter(|t| {
-            t.status == TaskStatus::Open && norm_key(&t.list) == e.norm && !hidden(index, t, today)
+            t.status == TaskStatus::Open
+                && norm_key(index, &t.list) == e.norm
+                && !hidden(index, t, today)
         })
         .count();
     ListSummary {
@@ -215,7 +225,7 @@ fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<DateTime<Ut
 }
 
 pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListView> {
-    let norm = norm_key(key);
+    let norm = norm_key(index, key);
     let entry = entries(index)
         .into_iter()
         .find(|e| e.norm == norm)
@@ -230,7 +240,7 @@ pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListV
 
 /// One view per given list, in synced list order; unknown keys are skipped.
 pub fn all_tasks(index: &Index, lists: &[ListKey], today: NaiveDate) -> Vec<ListView> {
-    let wanted: Vec<Norm> = lists.iter().map(norm_key).collect();
+    let wanted: Vec<Norm> = lists.iter().map(|k| norm_key(index, k)).collect();
     entries(index)
         .iter()
         .filter(|e| wanted.contains(&e.norm))
@@ -245,7 +255,7 @@ fn entry_view(index: &Index, entry: &Entry, today: NaiveDate) -> ListView {
     let in_list: Vec<&TaskRecord> = index
         .tasks
         .values()
-        .filter(|t| t.status != TaskStatus::Deleted && norm_key(&t.list) == norm)
+        .filter(|t| t.status != TaskStatus::Deleted && norm_key(index, &t.list) == norm)
         .collect();
     let open: Vec<&TaskRecord> = in_list
         .iter()
@@ -257,7 +267,7 @@ fn entry_view(index: &Index, entry: &Entry, today: NaiveDate) -> ListView {
     let parent_of = |t: &TaskRecord| -> Option<TaskId> {
         let pid = t.parent?;
         let p = index.tasks.get(&pid)?;
-        (p.status == TaskStatus::Open && p.parent.is_none() && norm_key(&p.list) == norm)
+        (p.status == TaskStatus::Open && p.parent.is_none() && norm_key(index, &p.list) == norm)
             .then_some(pid)
     };
     let mut children: HashMap<TaskId, Vec<&TaskRecord>> = HashMap::new();
@@ -491,6 +501,27 @@ mod tests {
         assert_eq!(ls[1].open_count, 1);
         assert_eq!(ls[2].open_count, 2);
         assert_eq!(ls[0].open_count, 1);
+    }
+
+    #[test]
+    fn synced_record_named_my_tasks_does_not_duplicate() {
+        let idx = build(
+            vec![
+                task(1, "a", named("my tasks")),
+                task(2, "b", ListKey::MyTasks),
+            ],
+            vec![list_rec(10, "my tasks ", Some("a"))],
+            Some(meta()),
+        );
+        let ls = lists(&idx, td());
+        assert_eq!(ls.len(), 1, "{ls:?}");
+        assert_eq!(ls[0].name, "My Tasks");
+        assert_eq!(ls[0].key, ListKey::MyTasks);
+        assert_eq!(ls[0].open_count, 2);
+        let v = list_view(&idx, &ListKey::MyTasks, td()).unwrap();
+        assert_eq!(v.open.len(), 2);
+        let v = list_view(&idx, &named("my tasks"), td()).unwrap();
+        assert_eq!(v.open.len(), 2);
     }
 
     #[test]
