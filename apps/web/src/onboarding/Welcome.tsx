@@ -1,7 +1,15 @@
 import { useState } from "react";
 import { Alert, Box, Button, Checkbox, FormControlLabel, FormHelperText, Paper, TextField, Typography } from "@mui/material";
+import { foreignKeyWarning, keyServerUrl } from "../lib/keyUrl";
 import { KeyDisplay } from "../settings/KeyPanel";
 import { useEngine } from "../state/EngineProvider";
+
+/** "invalid sync key: prefix" becomes "That isn't a valid Prio sync key (prefix)."; other failures keep their message. */
+function invalidKeyMessage(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  const reason = /^(?:invalid input: )?invalid sync key: (.*)$/s.exec(m)?.[1];
+  return reason === undefined ? m : `That isn't a valid Prio sync key (${reason}).`;
+}
 
 type Mode = "choose" | "create" | "join";
 
@@ -23,7 +31,7 @@ export function Welcome({ onPaired }: { onPaired(): void }) {
       await engine.call({ op: "setKey", key });
       onPaired();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(invalidKeyMessage(e));
     } finally {
       setBusy(false);
     }
@@ -40,6 +48,8 @@ export function Welcome({ onPaired }: { onPaired(): void }) {
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+
+  const foreign = foreignKeyWarning(keyServerUrl(pasted), location.origin);
 
   const back = () => {
     setMode("choose");
@@ -94,6 +104,11 @@ export function Welcome({ onPaired }: { onPaired(): void }) {
                 spellCheck={false}
                 slotProps={{ input: { sx: { fontFamily: "monospace", fontSize: 12, overflowWrap: "anywhere" } } }}
               />
+              {foreign && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  {foreign}
+                </Alert>
+              )}
               {error && (
                 <FormHelperText error role="alert">
                   {error}

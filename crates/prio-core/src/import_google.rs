@@ -21,9 +21,9 @@ use uuid::Uuid;
 
 const MAX_NAME_CHARS: usize = 200;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 struct GFile {
-    #[serde(default)]
+    /// Required: a JSON object without `items` is not a Google Tasks export (an empty array is a valid, empty one).
     items: Vec<GList>,
 }
 
@@ -566,6 +566,20 @@ mod tests {
         );
 
         let before = s.index().clone();
+        // Valid JSON that is not a takeout: no `items` at all.
+        for not_takeout in ["{}", r#"{"kind":"tasks#taskLists"}"#, "[]", "null"] {
+            let err = s.import_google(not_takeout).await.unwrap_err();
+            assert!(
+                matches!(err, PrioError::InvalidInput(_)),
+                "{not_takeout}: {err:?}"
+            );
+        }
+        // An explicit empty `items` is an empty takeout.
+        let r = s.import_google(r#"{"items":[]}"#).await.unwrap();
+        assert_eq!(
+            (r.lists_created, r.tasks_created, r.tasks_updated, r.skipped),
+            (0, 0, 0, 0)
+        );
         let err = s.import_google("{ not json").await.unwrap_err();
         assert!(matches!(err, PrioError::InvalidInput(_)), "{err:?}");
         let err = s

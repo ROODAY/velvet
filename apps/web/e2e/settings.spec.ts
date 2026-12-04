@@ -70,6 +70,18 @@ test("import shows an error for a bad file", async ({ freshPage: page }) => {
   await expect(dialog.getByTestId("import-report")).toHaveCount(0);
 });
 
+test("importing json that is not a takeout shows an error and imports nothing", async ({ freshPage: page }) => {
+  await openApp(page);
+  const before = await page.evaluate(() => window.__prio!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
+  const dialog = await openSettings(page);
+  await dialog.getByLabel("Google Tasks export file").setInputFiles({ name: "other.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog.getByTestId("import-report")).toHaveCount(0);
+  const after = await page.evaluate(() => window.__prio!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
+  expect(after.open).toEqual(before.open);
+  expect(await page.evaluate(() => window.__prio!.call<unknown[]>({ op: "lists" }))).toHaveLength(1);
+});
+
 test("export downloads json", async ({ freshPage: page }) => {
   await openApp(page);
   await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Exported task", details: "", when: null, deadline: null, starred: false, repeat: null } });

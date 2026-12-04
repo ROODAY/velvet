@@ -44,15 +44,15 @@ test("join rejects bad keys", async ({ freshPage: page }) => {
   const rejected = async (value: string) => {
     await field.fill(value);
     await join.click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText("That isn't a valid Prio sync key (");
+    // No alert ever shows part of the secret.
+    await expect(page.getByRole("alert").filter({ hasText: good.slice(6, 26) })).toHaveCount(0);
     expect(await keyInfo(page)).toBeNull();
     await expect(welcome(page)).toBeVisible();
   };
   await rejected(""); // empty
   await rejected("prio2:" + good.slice("prio1:".length)); // wrong prefix
   await rejected(good.slice(0, good.length - 12)); // truncated
-  // An error never contains the secret.
-  await expect(page.getByRole("alert")).not.toContainText(good.slice(-20));
 
   // Whitespace around a valid key is fine.
   await field.fill(`  \n${good}\n  `);
@@ -72,4 +72,32 @@ test("join with CLI key syncs existing tasks", async ({ freshPage: page, cli }) 
   await page.getByRole("textbox", { name: "Sync key" }).fill(key);
   await page.getByRole("button", { name: "Join", exact: true }).click();
   await expect(page.getByTestId("task-title").filter({ hasText: "Made by the CLI" })).toBeVisible({ timeout: 15_000 });
+});
+
+/** The same key pointed at another server (wire format: URL-safe base64 of JSON {u, c, s}). */
+function withUrl(key: string, url: string): string {
+  const wire = JSON.parse(Buffer.from(key.slice("prio1:".length), "base64url").toString("utf8")) as Record<string, string>;
+  return "prio1:" + Buffer.from(JSON.stringify({ ...wire, u: url })).toString("base64url");
+}
+
+test("a key for another server is accepted with a warning", async ({ freshPage: page }) => {
+  await openApp(page, { paired: false });
+  const foreign = withUrl(await generate(page), "http://127.0.0.1:9/sync");
+  await page.getByRole("button", { name: "Join with existing key" }).click();
+  await page.getByRole("textbox", { name: "Sync key" }).fill(foreign);
+  const warning = "This key syncs with http://127.0.0.1:9/sync, which this site can't reach.";
+  await expect(page.getByText(warning)).toBeVisible();
+  await page.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(page.getByTestId("list-card").first()).toBeVisible();
+  expect((await keyInfo(page))!.url).toBe("http://127.0.0.1:9/sync");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("dialog", { name: "Settings" }).getByText(warning)).toBeVisible();
+});
+
+test("a key for this site shows no warning", async ({ freshPage: page }) => {
+  await openApp(page, { paired: false });
+  await page.getByRole("button", { name: "Join with existing key" }).click();
+  await page.getByRole("textbox", { name: "Sync key" }).fill(await generate(page));
+  await expect(page.getByRole("button", { name: "Join", exact: true })).toBeVisible();
+  await expect(page.getByText(/which this site can't reach/)).toHaveCount(0);
 });

@@ -43,9 +43,9 @@ export function App() {
 
 /** The board once a sync key is stored; the welcome screen until then. */
 function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
-  const { info, refresh } = useKeyInfo();
-  const engineError = useEngineError();
-  if (info === undefined) return engineError ? <Alert severity="error">{engineError.message}</Alert> : null;
+  const { info, error, refresh } = useKeyInfo();
+  const failure = useEngineError() ?? error;
+  if (info === undefined) return failure ? <Alert severity="error">{failure.message}</Alert> : null;
   if (info === null) return <Welcome onPaired={refresh} />;
   return <Shell sidebarOpen={sidebarOpen} onMenu={onMenu} />;
 }

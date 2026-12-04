@@ -1,7 +1,10 @@
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from "@mui/material";
+import { useEffect, useState } from "react";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from "@mui/material";
 import { syncText, useNow } from "../app/SyncStatus";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { usePrefs, type Prefs } from "../state/prefs";
+import type { KeyInfo } from "../core/generated/KeyInfo";
+import { foreignKeyWarning } from "../lib/keyUrl";
 import { ImportExport } from "./ImportExport";
 import { KeyPanel } from "./KeyPanel";
 
@@ -29,6 +32,21 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
   const state = useSyncState();
   const now = useNow();
   const [prefs, setPrefs] = usePrefs();
+  const [keyUrl, setKeyUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || !engine) return;
+    let stale = false;
+    engine.call<KeyInfo | null>({ op: "keyInfo" }).then(
+      (k) => {
+        if (!stale) setKeyUrl(k?.url ?? null);
+      },
+      () => undefined, // the warning is optional
+    );
+    return () => {
+      stale = true;
+    };
+  }, [open, engine]);
+  const foreign = foreignKeyWarning(keyUrl, location.origin);
   const choices = prefs.reminderMinutes !== null && !REMINDER_CHOICES.includes(prefs.reminderMinutes) ? [...REMINDER_CHOICES, prefs.reminderMinutes].sort((a, b) => a - b) : REMINDER_CHOICES;
 
   return (
@@ -44,6 +62,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
               Sync now
             </Button>
           </Box>
+          {foreign && <Alert severity="warning">{foreign}</Alert>}
           <KeyPanel />
         </Section>
         <Section title="This device">
