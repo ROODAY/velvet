@@ -6,6 +6,7 @@ use std::fmt;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskId(pub Uuid);
 
 impl fmt::Display for TaskId {
@@ -15,12 +16,14 @@ impl fmt::Display for TaskId {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum ListKey {
     MyTasks,
     Named(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum SortMode {
     MyOrder,
     Date,
@@ -30,12 +33,14 @@ pub enum SortMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum When {
     AllDay(NaiveDate),
     At(DateTime<Utc>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum Freq {
     Daily,
     Weekly,
@@ -44,6 +49,7 @@ pub enum Freq {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum MonthlyBy {
     DayOfMonth(u8),
     /// `n` in 1..=4 or -1 (last).
@@ -54,6 +60,7 @@ pub enum MonthlyBy {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum RepeatEnd {
     Never,
     On(NaiveDate),
@@ -61,6 +68,7 @@ pub enum RepeatEnd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RepeatRule {
     pub freq: Freq,
     pub interval: u32,
@@ -70,6 +78,7 @@ pub struct RepeatRule {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum TaskStatus {
     Open,
     Completed,
@@ -77,6 +86,7 @@ pub enum TaskStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskRecord {
     pub id: TaskId,
     pub title: String,
@@ -101,6 +111,7 @@ pub struct TaskRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ListRecord {
     pub uuid: Uuid,
     pub name: String,
@@ -110,6 +121,7 @@ pub struct ListRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct MetaRecord {
     pub schema: u32,
     pub my_tasks_name: Option<String>,
@@ -131,6 +143,7 @@ impl Default for MetaRecord {
 // ---- view models ----
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ListSummary {
     pub key: ListKey,
     pub name: String,
@@ -139,6 +152,7 @@ pub struct ListSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskItem {
     pub id: TaskId,
     pub title: String,
@@ -156,12 +170,14 @@ pub struct TaskItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskNode {
     pub task: TaskItem,
     pub subtasks: Vec<TaskItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ListView {
     pub list: ListSummary,
     pub open: Vec<TaskNode>,
@@ -169,6 +185,7 @@ pub struct ListView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Reminder {
     pub task: TaskId,
     pub title: String,
@@ -177,6 +194,7 @@ pub struct Reminder {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ImportReport {
     pub lists_created: usize,
     pub tasks_created: usize,
@@ -187,6 +205,7 @@ pub struct ImportReport {
 // ---- commands ----
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct NewTask {
     pub list: ListKey,
     pub parent: Option<TaskId>,
@@ -199,6 +218,7 @@ pub struct NewTask {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskPatch {
     pub title: Option<String>,
     pub details: Option<String>,
@@ -210,6 +230,7 @@ pub struct TaskPatch {
 
 /// `after == None` means first position.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct MoveTo {
     pub list: ListKey,
     pub parent: Option<TaskId>,

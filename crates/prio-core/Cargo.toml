@@ -12,6 +12,8 @@ native = ["taskchampion/storage-sqlite", "taskchampion/bundled", "taskchampion/t
 web = ["taskchampion/storage-indexeddb"]
 # Test helpers (always available under cfg(test)).
 test-support = []
+# Generates TypeScript types for the web app (cargo test --features ts export_bindings).
+ts = ["dep:ts-rs"]
 
 [dependencies]
 # Pinned exactly: sync error mapping matches taskchampion's error strings.
@@ -28,6 +30,7 @@ getrandom = "0.4"
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 iana-time-zone = "0.1"
 tokio = { version = "1", default-features = false, features = ["rt", "time", "net"], optional = true }
+ts-rs = { version = "10", features = ["chrono-impl", "uuid-impl", "serde-compat"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"

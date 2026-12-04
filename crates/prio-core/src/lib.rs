@@ -12,6 +12,8 @@ pub mod record;
 pub mod repeat;
 pub mod store;
 pub mod sync;
+#[cfg(feature = "ts")]
+pub mod ts;
 pub mod views;
 
 pub use error::{PrioError, Result};

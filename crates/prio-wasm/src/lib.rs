@@ -1,0 +1,169 @@
+//! Browser wrapper over prio-core. Everything crosses the boundary as JSON
+//! strings in the core's serde shapes; errors are thrown as `JsError` whose
+//! message is `{"kind": ..., "message": ...}`.
+#![cfg(target_arch = "wasm32")]
+
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use futures::StreamExt;
+use prio_core::engine::{Command, Engine, EngineConfig};
+use prio_core::sync::SyncKey;
+use prio_core::views;
+use prio_core::{ListKey, PrioError, TaskId};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use wasm_bindgen::prelude::*;
+
+type Res<T> = std::result::Result<T, JsError>;
+
+fn js_err(e: PrioError) -> JsError {
+    JsError::new(&serde_json::json!({"kind": e.kind(), "message": e.to_string()}).to_string())
+}
+
+fn invalid(msg: impl std::fmt::Display) -> JsError {
+    js_err(PrioError::InvalidInput(msg.to_string()))
+}
+
+fn parse<T: serde::de::DeserializeOwned>(what: &str, json: &str) -> Res<T> {
+    serde_json::from_str(json).map_err(|e| invalid(format!("bad {what}: {e}")))
+}
+
+fn today(s: &str) -> Res<NaiveDate> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|e| invalid(format!("bad date {s:?}: {e}")))
+}
+
+fn to_json<T: serde::Serialize>(v: &T) -> Res<String> {
+    serde_json::to_string(v).map_err(|e| js_err(PrioError::Corrupt(e.to_string())))
+}
+
+fn instant(ms: f64) -> Res<DateTime<Utc>> {
+    if !ms.is_finite() {
+        return Err(invalid("bad timestamp"));
+    }
+    DateTime::from_timestamp_millis(ms as i64).ok_or_else(|| invalid("timestamp out of range"))
+}
+
+#[wasm_bindgen]
+pub struct PrioWasm {
+    engine: Engine,
+    callback: Rc<RefCell<Option<js_sys::Function>>>,
+    listening: Cell<bool>,
+}
+
+#[wasm_bindgen]
+impl PrioWasm {
+    /// Opens (or creates) the IndexedDB database `db_name`; `tz` is an IANA name.
+    pub async fn open(db_name: String, tz: String) -> Res<PrioWasm> {
+        let tz = tz
+            .parse::<chrono_tz::Tz>()
+            .map_err(|_| invalid(format!("unknown time zone {tz:?}")))?;
+        let engine = Engine::open_indexeddb(&db_name, EngineConfig { tz })
+            .await
+            .map_err(js_err)?;
+        Ok(PrioWasm {
+            engine,
+            callback: Rc::new(RefCell::new(None)),
+            listening: Cell::new(false),
+        })
+    }
+
+    pub async fn exec(&self, command_json: String) -> Res<String> {
+        let cmd: Command = parse("command", &command_json)?;
+        let out = self.engine.exec(cmd).await.map_err(js_err)?;
+        to_json(&out)
+    }
+
+    pub fn lists(&self, today_str: String) -> Res<String> {
+        to_json(&views::lists(&self.engine.snapshot(), today(&today_str)?))
+    }
+
+    #[wasm_bindgen(js_name = listView)]
+    pub fn list_view(&self, key_json: String, today_str: String) -> Res<String> {
+        let key: ListKey = parse("list key", &key_json)?;
+        let v =
+            views::list_view(&self.engine.snapshot(), &key, today(&today_str)?).map_err(js_err)?;
+        to_json(&v)
+    }
+
+    #[wasm_bindgen(js_name = allTasks)]
+    pub fn all_tasks(&self, keys_json: String, today_str: String) -> Res<String> {
+        let keys: Vec<ListKey> = parse("list keys", &keys_json)?;
+        to_json(&views::all_tasks(
+            &self.engine.snapshot(),
+            &keys,
+            today(&today_str)?,
+        ))
+    }
+
+    pub fn starred(&self, today_str: String) -> Res<String> {
+        to_json(&views::starred_view(
+            &self.engine.snapshot(),
+            today(&today_str)?,
+        ))
+    }
+
+    /// A `TaskItem` or `null`.
+    pub fn task(&self, id: String) -> Res<String> {
+        let id: TaskId = parse("task id", &to_json(&id)?)?;
+        to_json(&views::task(&self.engine.snapshot(), id))
+    }
+
+    pub fn reminders(&self, from_ms: f64, to_ms: f64, all_day_minutes: Option<u32>) -> Res<String> {
+        let all_day_at = match all_day_minutes {
+            None => None,
+            Some(m) => Some(
+                NaiveTime::from_hms_opt(m / 60, m % 60, 0)
+                    .ok_or_else(|| invalid("bad all-day minutes"))?,
+            ),
+        };
+        let v = views::reminders(
+            &self.engine.snapshot(),
+            instant(from_ms)?,
+            instant(to_ms)?,
+            all_day_at,
+        );
+        to_json(&v)
+    }
+
+    pub fn revision(&self) -> f64 {
+        self.engine.revision() as f64
+    }
+
+    /// Calls `cb(revision)` after every published snapshot. One listener per
+    /// instance: calling again replaces the callback.
+    #[wasm_bindgen(js_name = onChange)]
+    pub fn on_change(&self, cb: js_sys::Function) {
+        *self.callback.borrow_mut() = Some(cb);
+        if self.listening.replace(true) {
+            return;
+        }
+        let mut rx = self.engine.subscribe();
+        let slot = self.callback.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            while let Some(rev) = rx.next().await {
+                let cb = slot.borrow().clone();
+                if let Some(cb) = cb {
+                    let _ = cb.call1(&JsValue::NULL, &JsValue::from_f64(rev as f64));
+                }
+            }
+        });
+    }
+
+    /// Syncs with the server named in `key`; returns `{"changed": bool}`.
+    pub async fn sync(&self, key: String) -> Res<String> {
+        let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
+        let out = self.engine.sync(cfg).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    #[wasm_bindgen(js_name = generateKey)]
+    pub fn generate_key(url: String) -> String {
+        SyncKey::generate(&url).encode()
+    }
+
+    /// Validates a key and returns `{"url": ...}` only; the secret never leaves.
+    #[wasm_bindgen(js_name = checkKey)]
+    pub fn check_key(key: String) -> Res<String> {
+        let k = SyncKey::decode(&key).map_err(js_err)?;
+        Ok(serde_json::json!({"url": k.url}).to_string())
+    }
+}

@@ -25,3 +25,18 @@ impl From<taskchampion::Error> for PrioError {
         PrioError::Storage(e.to_string())
     }
 }
+
+impl PrioError {
+    /// Stable machine-readable kind, used by the web wrapper.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            PrioError::InvalidInput(_) => "invalid_input",
+            PrioError::NotFound(_) => "not_found",
+            PrioError::DuplicateListName(_) => "duplicate_list_name",
+            PrioError::SyncUnreachable(_) => "sync_unreachable",
+            PrioError::SyncRejected(_) => "sync_rejected",
+            PrioError::Storage(_) => "storage",
+            PrioError::Corrupt(_) => "corrupt",
+        }
+    }
+}
