@@ -7,6 +7,7 @@ Unchanged from `handoff-phase2.md`: Prio replaces Google Tasks as the owner's da
 
 ## Where the work stands
 - Phase 2 (the web app) is **complete and merged into `main`**. Branch phase 3 from `main`; don't work on `main` directly.
+- **Before phase 3, the deferred-items pass runs** (`docs/superpowers/handoff-deferred-pass.md`). Start phase 3 only once that pass is merged; it adds local-only use, which the phone's onboarding must offer too.
 - The old Kotlin/Automerge app is archived at tag `legacy-kotlin-automerge`. The primary checkout `C:\Users\<you>\Code\Prio-Client` still sits on an old Kotlin branch (`rooday/phase-1`) with local changes. Leave it alone.
 
 ## Authority documents (read in this order)
@@ -55,11 +56,11 @@ The mobile app must behave the same as the web app, because they share one data 
 6. **My-order-only moves.** Drag, the keyboard move shortcuts and "Move to top" apply only in "My order"; other sorts show rows as non-draggable. Moving a parent moves its subtasks; moving a subtask alone to another list makes it top-level there.
 7. **Key handling.** The `prio1:` key is `{server URL, client id, 32-byte secret}`. It is never logged (`Debug` is redacted; tests check stderr and logs), shown only on explicit request with the "save this in a password manager" warning, and stored in the platform secret store (Android Keystore through flutter_secure_storage; IndexedDB on web). Settings shows it with a QR code, which is what phase 3's phone scans to pair.
 8. **No single-list route; list order is synced.** The sidebar order and the All tasks card order are the same synced order (`MoveList`).
-9. **Mobile layout vs web.** Cards wrap on narrow web windows (Google scrolls horizontally). The mobile layout follows the v1 spec's "Mobile UI" section, not the web one.
+9. **Mobile layout vs web.** The web board follows Google's: cards side by side, 300 to 680 px wide, scrolling sideways when they don't fit. The mobile layout follows the v1 spec's "Mobile UI" section, not the web one.
 
 ## Known gaps and deferred items
 - Everything deferred is in `docs/superpowers/plans/2026-12-03-phase1-followups.md`, which has a "Resolved in phase 2" section and a "Deferred in phase 2" section grouped by area.
-- Differences from Google that remain on the web are in `docs/superpowers/phase2-differences.md`. Google's light theme and narrow-window layout were never observed. The mobile phase has the Android emulator, so it can observe Google Tasks on Android directly.
+- Differences from Google that remain on the web are in `docs/superpowers/phase2-differences.md`. Google's light theme was checked through Gmail's Tasks panel, and its narrow-window board was measured. The mobile phase has the Android emulator, so it can observe Google Tasks on Android directly.
 - Web reminders only fire while a Prio tab is open. Real background reminders and wake-up push are phase 3 (reminders, background sync) and phase 4 (prio-push).
 - There is no touch dragging on the web yet.
 - Phase 4 must send a Content-Security-Policy header (the meta CSP does not govern the worker).
