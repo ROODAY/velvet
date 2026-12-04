@@ -179,13 +179,15 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   async function join(key: string, mode: JoinMode | null) {
     PrioWasm.checkKey(key);
     const clientId = PrioWasm.keyClientId(key);
-    const last = await getString(LAST_CLIENT_NAME);
-    if (inflight) await inflight.catch(() => undefined);
+    if (joining) throw new Error("A join is in progress");
+    // Before any await, so a sync cannot start in the gap; the bumped epoch also voids one already running.
     joining = true;
     keyEpoch++;
     const before = syncState;
-    setSyncState({ status: "syncing", lastSyncedMs: before.lastSyncedMs });
     try {
+      const last = await getString(LAST_CLIENT_NAME);
+      if (inflight) await inflight.catch(() => undefined);
+      setSyncState({ status: "syncing", lastSyncedMs: before.lastSyncedMs });
       if (failNextJoin) {
         failNextJoin = false;
         throw new Error("injected join failure");
@@ -262,7 +264,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return JSON.parse(PrioWasm.pruneShown(JSON.stringify(req.shown), req.nowMs));
       case "sync":
         return requestSync();
+      // Tests and fixtures only: stores a key without joining. The UI goes through "join".
       case "setKey": {
+        if (joining) throw new Error("A join is in progress");
         const key = req.key.trim(); // pasted keys often carry a newline or spaces
         PrioWasm.checkKey(key); // throws on a malformed key
         const clientId = PrioWasm.keyClientId(key);
@@ -285,6 +289,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return getMode();
       case "setLocalOnly": {
         if (joining) throw new Error("A join is in progress");
+        if ((await getKey()) !== null) throw new Error("A sync key is stored: remove it before choosing local only");
         await putString(MODE_NAME, "local");
         keyEpoch++;
         setSyncState({ status: "local", lastSyncedMs: null });

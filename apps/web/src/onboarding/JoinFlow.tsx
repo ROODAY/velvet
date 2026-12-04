@@ -173,6 +173,11 @@ export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void })
             Checking your key…
           </FormHelperText>
         )}
+        {busy && (
+          <FormHelperText role="status" sx={{ mx: 0 }}>
+            Joining…
+          </FormHelperText>
+        )}
         {error && (
           <FormHelperText error role="alert">
             {error}
@@ -198,7 +203,7 @@ export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void })
                   key={c.mode}
                   value={c.mode}
                   sx={{ alignItems: "flex-start", mb: 1 }}
-                  control={<Radio autoFocus={c.mode === "Merge"} sx={{ pt: 0.5 }} />}
+                  control={<Radio autoFocus={c.mode === choice} sx={{ pt: 0.5 }} />}
                   label={
                     <Box>
                       <Typography>{c.label}</Typography>
