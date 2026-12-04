@@ -125,3 +125,39 @@ jobs:
           path: |
             apps/web/playwright-report
             apps/web/test-results
+
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.38.6
+          channel: stable
+          cache: true
+      - name: Install frb codegen (same version as the runtime)
+        run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      - run: flutter pub get
+        working-directory: apps/mobile
+      - name: Check generated bindings are current
+        run: |
+          bash tool/codegen.sh
+          git diff --exit-code apps/mobile
+          test -z "$(git status --porcelain apps/mobile)"
+        working-directory: apps/mobile
+      - run: cargo build -p prio-mobile
+      - run: flutter analyze
+        working-directory: apps/mobile
+      - run: flutter test
+        working-directory: apps/mobile
+      - name: Build unsigned release APKs
+        run: flutter build apk --release --split-per-abi
+        working-directory: apps/mobile
