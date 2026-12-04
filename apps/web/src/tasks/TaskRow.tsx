@@ -1,10 +1,12 @@
-import type { MouseEvent } from "react";
+import { useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
+import { neighbourRow, successorRow, useRestoreFocus } from "../keyboard/focus";
 import { completedLabel, localTz } from "../lib/dateLabels";
+import type { MoveAction } from "../lib/moves";
 import { TaskMenu } from "../menus/TaskMenu";
 import { useRun } from "../state/useRun";
 import { DateChip, DeadlineChip, NextChip } from "./DateChip";
@@ -17,7 +19,16 @@ type Props = {
   /** Open subtasks shown under this row (for the "N tasks completed" message). */
   subtaskCount?: number;
   /** Open rows only: the lists the task can move to, whether it is first among its siblings, and how to start a subtask. */
-  menu?: { lists: ListSummary[]; isFirst: boolean; onAddSubtask(): void };
+  menu?: {
+    lists: ListSummary[];
+    isFirst: boolean;
+    onAddSubtask(): void;
+    /** Whether this is the board's roving tab stop, and the report that it took focus. */
+    tabStop: boolean;
+    onFocused(): void;
+    /** Keyboard moves; absent where order means nothing (the Starred card). */
+    onMove?(action: MoveAction): void;
+  };
 };
 
 const stop = (e: MouseEvent) => e.stopPropagation();
@@ -42,10 +53,70 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
     else snack("Task completed", { undo: true });
   };
 
-  const toggleStar = () => void run({ UpdateTask: { id: item.id, patch: { starred: !item.starred } } });
+  const setStar = (starred: boolean) => void run({ UpdateTask: { id: item.id, patch: { starred } } });
+  const toggleStar = () => setStar(!item.starred);
 
   const remove = async () => {
     if ((await run({ DeleteTask: { id: item.id } })) !== undefined) snack("Task deleted", { undo: true });
+  };
+
+  const el = useRef<HTMLDivElement>(null);
+  useRestoreFocus(item.id, el);
+
+  /** Task shortcuts, when the row itself (not a button or field inside it) has focus. */
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (done || !menu || e.target !== e.currentTarget || e.nativeEvent.isComposing) return;
+    const row = e.currentTarget;
+    const act = (fn: () => void) => {
+      e.preventDefault();
+      fn();
+    };
+    if (e.ctrlKey || e.metaKey) {
+      if (e.altKey) return;
+      if (e.key === "ArrowUp") act(() => menu.onMove?.(e.shiftKey ? "top" : "up"));
+      else if (e.key === "ArrowDown") act(() => menu.onMove?.(e.shiftKey ? "bottom" : "down"));
+      else if (e.key === "]") act(() => menu.onMove?.("indent"));
+      else if (e.key === "[") act(() => menu.onMove?.("unindent"));
+      return;
+    }
+    if (e.altKey) return;
+    switch (e.key) {
+      case "ArrowUp":
+        return act(() => neighbourRow(row, "prev").focus());
+      case "ArrowDown":
+        return act(() => neighbourRow(row, "next").focus());
+      case "Home":
+        return act(() => neighbourRow(row, "first").focus());
+      case "End":
+        return act(() => neighbourRow(row, "last").focus());
+      case "ArrowLeft":
+        return act(() => row.closest("[data-testid=list-card]")?.querySelector<HTMLElement>("[data-card-header]")?.focus());
+      case " ":
+        return act(() => {
+          successorRow(row)?.focus();
+          void toggleDone();
+        });
+      case "Enter":
+        return act(onEdit);
+      case "Backspace":
+      case "Delete":
+        return act(() => {
+          successorRow(row)?.focus();
+          void remove();
+        });
+      case "s":
+      case "S":
+        return act(toggleStar);
+      case "+":
+      case "=":
+        return act(() => setStar(true));
+      case "-":
+        return act(() => setStar(false));
+      case ".":
+      case "v":
+      case "V":
+        return act(() => row.querySelector<HTMLElement>("[aria-label='Task options']")?.click());
+    }
   };
 
   const completedAt = item.completed_at ? Date.parse(item.completed_at) : NaN;
@@ -55,11 +126,15 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
       role="listitem"
       data-testid="task-row"
       data-depth={depth}
-      tabIndex={done ? undefined : 0}
-      onClick={done ? undefined : onEdit}
-      onKeyDown={(e) => {
-        if (!done && e.target === e.currentTarget && e.key === "Enter") onEdit();
+      ref={el}
+      data-task-id={item.id}
+      data-focus-row={!done && menu ? "" : undefined}
+      tabIndex={done ? undefined : menu && !menu.tabStop ? -1 : 0}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) menu?.onFocused();
       }}
+      onClick={done ? undefined : onEdit}
+      onKeyDown={onKeyDown}
       sx={{
         display: "flex",
         alignItems: "flex-start",
@@ -70,6 +145,7 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
         cursor: done ? "default" : "pointer",
         outline: "none",
         "&:hover, &:focus-visible": { bgcolor: "action.hover" },
+        "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 },
         "&:hover .row-hover, &:focus-within .row-hover": { opacity: 1 },
       }}
     >

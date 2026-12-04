@@ -10,10 +10,15 @@ type Props = {
   /** Allow clearing to "no time". */
   clearable?: boolean;
   autoFocus?: boolean;
+  /**
+   * Enter in the field: called with the time it commits, so the caller can act on it at once (submit a form)
+   * without waiting for a re-render. Without it Enter just commits.
+   */
+  onEnter?(v: Clock | null): void;
 };
 
 /** A 30-minute-step dropdown that also accepts typed times ("6pm", "18:30"). */
-export function TimeField({ value, onChange, label = "Time", placeholder, clearable = false, autoFocus }: Props) {
+export function TimeField({ value, onChange, label = "Time", placeholder, clearable = false, autoFocus, onEnter }: Props) {
   const shown = value ? formatClock(value) : "";
   const [text, setText] = useState(shown);
   const [prev, setPrev] = useState(shown);
@@ -23,14 +28,21 @@ export function TimeField({ value, onChange, label = "Time", placeholder, cleara
     setText(shown);
   }
 
-  const commit = (raw: string) => {
+  /** Commits what was typed; returns the resulting value. */
+  const commit = (raw: string): Clock | null => {
     const t = raw.trim();
-    if (t === "" && clearable) return onChange(null);
+    if (t === "" && clearable) {
+      onChange(null);
+      return null;
+    }
     const parsed = parseClock(t);
     if (parsed) {
       onChange(parsed);
       setText(formatClock(parsed));
-    } else setText(shown); // not a time: back to the current value
+      return parsed;
+    }
+    setText(shown); // not a time: back to the current value
+    return value;
   };
 
   return (
@@ -53,6 +65,13 @@ export function TimeField({ value, onChange, label = "Time", placeholder, cleara
           label={placeholder ? undefined : label}
           placeholder={placeholder}
           autoFocus={autoFocus}
+          onKeyDown={(e) => {
+            // Enter on a highlighted option is the dropdown's (it selects); otherwise it commits the typed text.
+            if (!onEnter || e.key !== "Enter" || e.nativeEvent.isComposing || e.currentTarget.querySelector("[aria-activedescendant]")) return;
+            e.preventDefault(); // no native form submit with a stale time
+            (e as unknown as { defaultMuiPrevented: boolean }).defaultMuiPrevented = true;
+            onEnter(commit(text));
+          }}
           slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, "aria-label": label } }}
         />
       )}

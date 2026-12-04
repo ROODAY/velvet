@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Box, ButtonBase, IconButton, InputBase } from "@mui/material";
 import type { RepeatRule } from "../core/generated/RepeatRule";
 import type { TaskItem } from "../core/generated/TaskItem";
@@ -9,6 +9,9 @@ import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
 import { DateChip, DeadlineChip } from "./DateChip";
 
+/** How a save ends: close the editor, open a new one below (Enter while adding), or open a subtask editor (Ctrl+Alt+Enter). */
+export type SaveHow = "close" | "chain" | "subtask";
+
 export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null };
 
 type Props = {
@@ -18,11 +21,11 @@ type Props = {
   now: Date;
   tz: string;
   /**
-   * `chain`: Enter while adding, so the caller opens a fresh editor. `base` holds the values the editor
+   * `how` says what to open next. `base` holds the values the editor
    * opened with, so the caller can send only what the user changed. Resolves false when the save failed:
    * the editor then stays open with what was typed.
    */
-  onSave(v: EditorValues, chain: boolean, base: EditorValues): Promise<boolean>;
+  onSave(v: EditorValues, how: SaveHow, base: EditorValues): Promise<boolean>;
   onCancel(): void;
 };
 
@@ -60,29 +63,31 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
 
   // The document listener is installed once, so it reads the latest state and callbacks via a ref.
   const latest = useRef({ values, onSave, onCancel });
-  useEffect(() => {
+  // A layout effect: a passive one can lag a frame behind, and a fast Enter after typing would save the old text.
+  useLayoutEffect(() => {
     latest.current = { values, onSave, onCancel };
   });
 
-  const finish = (chain: boolean) => {
+  const finish = (how: SaveHow) => {
     if (finished.current) return;
     const { values: v, onSave: save, onCancel: cancel } = latest.current;
     const title = v.title.trim();
     if (title === "") {
-      if (chain) return; // Enter on an empty title does nothing
+      if (how !== "close") return; // Enter on an empty title does nothing
       finished.current = true;
       cancel();
       return;
     }
     finished.current = true;
     setBusy(true);
-    void save({ ...v, title }, chain, base).then((ok) => {
+    void save({ ...v, title }, how, base).then((ok) => {
       if (!ok) finished.current = false; // keep the editor and the typed text
       setBusy(false);
     });
   };
 
-  useEffect(() => {
+  // A layout effect so the field has focus as soon as the editor shows (typing right after a shortcut must not be lost).
+  useLayoutEffect(() => {
     const el = titleInput.current;
     el?.focus();
     if (initial) el?.select();
@@ -100,7 +105,7 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
       const wasInside = pressedInside;
       pressedInside = false;
       if (wasInside || isInside(e.target as Element | null)) return;
-      finish(false);
+      finish("close");
     };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("click", onClick, true);
@@ -150,7 +155,8 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              if (!e.shiftKey) finish(initial === undefined);
+              // Shift+Enter leaves edit mode (saving); Ctrl+Alt+Enter continues with a subtask.
+              finish(e.shiftKey ? "close" : e.ctrlKey && e.altKey ? "subtask" : initial === undefined ? "chain" : "close");
             }
           }}
           sx={{ fontSize: 14, p: 0, "& textarea": { overflowWrap: "anywhere" } }}

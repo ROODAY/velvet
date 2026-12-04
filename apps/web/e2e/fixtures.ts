@@ -123,4 +123,9 @@ export { expect };
 export async function openApp(page: Page): Promise<void> {
   await page.goto("/?test=1");
   await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
+  // The engine can be ready before the app has rendered its lists. Until then the sidebar is still growing (its
+  // "Create new list" button moves down when the rows arrive, so a click can miss it) and the board is a placeholder
+  // that is replaced by the real one: wait for both.
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("listitem").first().waitFor();
+  await page.getByTestId("list-card").first().waitFor();
 }

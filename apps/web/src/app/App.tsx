@@ -1,12 +1,18 @@
+import { useState } from "react";
 import { Alert, Box, CssBaseline, ThemeProvider, useMediaQuery } from "@mui/material";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import type { EngineClient } from "../engine/client";
 import type { ListSummary } from "../core/generated/ListSummary";
-import { useEngineError, useView } from "../state/EngineProvider";
+import { CreateDialog } from "../dialogs/CreateDialog";
+import { ListNameDialog } from "../dialogs/ListNameDialog";
+import { GlobalShortcuts } from "../keyboard/GlobalShortcuts";
+import { ShortcutsDialog } from "../keyboard/ShortcutsDialog";
+import { localTz } from "../lib/dateLabels";
+import { useEngine, useEngineError, useView } from "../state/EngineProvider";
 import { usePrefs } from "../state/prefs";
 import { makeTheme } from "../theme";
-import { SnackProvider } from "../tasks/Snackbar";
+import { SnackProvider, useSnack } from "../tasks/Snackbar";
 import { Board } from "./Board";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
@@ -37,14 +43,33 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   const engineError = useEngineError();
   const route = useRoute();
   const failure = engineError ?? error;
+  const engine = useEngine();
+  const snack = useSnack();
+  // The moment the create-task dialog was opened (its date and time defaults come from it); null when closed.
+  const [createOpenedAt, setCreateOpenedAt] = useState<Date | null>(null);
+  const [creatingList, setCreatingList] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
+
+  const createList = async (name: string) => {
+    if (!engine) throw new Error("Engine not ready");
+    await engine.call({ op: "exec", command: { CreateList: { name } } });
+    setCreatingList(false);
+    snack("List created");
+  };
+  const openCreate = () => setCreateOpenedAt(new Date());
+
   return (
     <Box sx={{ height: "100vh", display: "flex", flexDirection: "column" }}>
-      <TopBar onMenu={onMenu} />
+      <GlobalShortcuts onCreate={openCreate} onNewList={() => setCreatingList(true)} onShortcuts={() => setShortcuts(true)} />
+      <TopBar onMenu={onMenu} onShortcuts={() => setShortcuts(true)} />
       {failure && <Alert severity="error">{failure.message}</Alert>}
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
-        {sidebarOpen && <Sidebar lists={lists} />}
+        {sidebarOpen && <Sidebar lists={lists} onCreate={openCreate} onNewList={() => setCreatingList(true)} />}
         <Board view={route === "/starred" ? "starred" : "all"} lists={lists} />
       </Box>
+      <CreateDialog open={createOpenedAt !== null} lists={lists ?? []} now={createOpenedAt ?? new Date()} tz={localTz()} onClose={() => setCreateOpenedAt(null)} />
+      <ListNameDialog open={creatingList} title="Create new list" onSubmit={createList} onClose={() => setCreatingList(false)} />
+      <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
     </Box>
   );
 }

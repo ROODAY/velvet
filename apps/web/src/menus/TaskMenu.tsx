@@ -8,6 +8,7 @@ import { Icon } from "../app/Icon";
 import { DeadlinePicker } from "../dialogs/DeadlinePicker";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { listId } from "../lib/listKey";
+import { topOf, unindentOf } from "../lib/moves";
 import { useEngine } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { useSnack } from "../tasks/Snackbar";
@@ -88,7 +89,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
           <MenuItem
             onClick={() => {
               close();
-              void run({ MoveTask: { id: item.id, to: { list: item.list, parent: null, after: item.parent } } });
+              void run({ MoveTask: { id: item.id, to: unindentOf(item) } });
             }}
           >
             Unindent
@@ -98,7 +99,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
           <MenuItem
             onClick={() => {
               close();
-              void run({ MoveTask: { id: item.id, to: { list: item.list, parent: item.parent, after: null } } });
+              void run({ MoveTask: { id: item.id, to: topOf(item) } });
             }}
           >
             Move to top

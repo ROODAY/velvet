@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { useEngine } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
+import { useSnack } from "../tasks/Snackbar";
 
 const SORTS: [SortMode, string][] = [
   ["MyOrder", "My order"],
@@ -28,6 +29,7 @@ type Props = {
 export function ListMenu({ list, index, completedCount, onPrint }: Props) {
   const engine = useEngine();
   const run = useRun();
+  const snack = useSnack();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -102,7 +104,9 @@ export function ListMenu({ list, index, completedCount, onPrint }: Props) {
           disabled={completedCount === 0}
           onClick={() => {
             close();
-            void run({ DeleteCompleted: { list: list.key } });
+            void run({ DeleteCompleted: { list: list.key } }).then((out) => {
+              if (out !== undefined) snack("Completed tasks deleted", { undo: true });
+            });
           }}
         >
           Delete all completed tasks

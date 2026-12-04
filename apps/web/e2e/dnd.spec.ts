@@ -1,0 +1,137 @@
+import type { Locator, Page } from "@playwright/test";
+import type { Command } from "../src/core/generated/Command";
+import type { CommandOutput } from "../src/core/generated/CommandOutput";
+import type { ListView } from "../src/core/generated/ListView";
+import type { RepeatRule } from "../src/core/generated/RepeatRule";
+import { expect, openApp, test } from "./fixtures";
+
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+
+async function addTask(page: Page, title: string, extra: { parent?: string; repeat?: RepeatRule; list?: "MyTasks" | { Named: string } } = {}): Promise<string> {
+  const when = extra.repeat ? { AllDay: "2030-01-01" } : null;
+  const out = await exec(page, {
+    AddTask: { list: extra.list ?? "MyTasks", parent: extra.parent ?? null, title, details: "", when, deadline: null, starred: false, repeat: extra.repeat ?? null },
+  });
+  return (out as { Task: string }).Task;
+}
+
+const daily: RepeatRule = { freq: "Daily", interval: 1, weekdays: [], monthly: null, end: "Never" };
+const card = (page: Page, name = "My Tasks") => page.getByRole("region", { name });
+const rows = (scope: Locator) => scope.getByTestId("task-row");
+const rowTitles = (scope: Locator) => scope.getByTestId("task-title");
+const row = (scope: Locator, title: string) => rows(scope).filter({ has: scope.page().getByTestId("task-title").filter({ hasText: new RegExp(`^${title}$`) }) });
+const view = (page: Page, key: "MyTasks" | { Named: string } = "MyTasks") => page.evaluate((k) => window.__prio!.call<ListView>({ op: "listView", key: k }), key);
+
+// dnd-kit works out the drop target on animation frames after the pointer events; a release right after the
+// last move can land on the previous target (seen in WebKit). People pause before releasing; so do we.
+const SETTLE_MS = 150;
+
+/** A mouse drag from a point inside `source` to a point inside `target`, offset by `dx`, in small steps. */
+async function drag(page: Page, source: Locator, target: Locator, opts: { dx?: number; yFrac?: number; sourceX?: number } = {}) {
+  const s = (await source.boundingBox())!;
+  const t = (await target.boundingBox())!;
+  const sx = s.x + (opts.sourceX ?? 150);
+  const sy = s.y + s.height / 2;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx, sy + 8, { steps: 4 });
+  await page.mouse.move(t.x + (opts.sourceX ?? 150) + (opts.dx ?? 0), t.y + t.height * (opts.yFrac ?? 0.5), { steps: 20 });
+  await page.waitForTimeout(SETTLE_MS);
+  await page.mouse.up();
+}
+
+test("reorder within list persists", async ({ freshPage: page }) => {
+  await openApp(page);
+  for (const t of ["C", "B", "A"]) await addTask(page, t); // shown A, B, C
+  const c = card(page);
+  await expect(rowTitles(c)).toHaveText(["A", "B", "C"]);
+  await drag(page, row(c, "A"), row(c, "C"), { yFrac: 0.7 });
+  await expect(rowTitles(c)).toHaveText(["B", "C", "A"]);
+  expect((await view(page)).open.map((n) => n.task.title)).toEqual(["B", "C", "A"]);
+  await page.reload();
+  await page.waitForFunction(() => window.__prio !== undefined);
+  await expect(rowTitles(card(page))).toHaveText(["B", "C", "A"]);
+  // Dragging up works too.
+  await drag(page, row(card(page), "A"), row(card(page), "B"), { yFrac: 0.3 });
+  await expect(rowTitles(card(page))).toHaveText(["A", "B", "C"]);
+});
+
+test("drag right indents, left outdents", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Child");
+  await addTask(page, "Parent"); // Parent, Child
+  const c = card(page);
+  await expect(rowTitles(c)).toHaveText(["Parent", "Child"]);
+  await drag(page, row(c, "Child"), row(c, "Child"), { dx: 40 });
+  await expect(row(c, "Child")).toHaveAttribute("data-depth", "1");
+  const v = await view(page);
+  expect(v.open).toHaveLength(1);
+  expect(v.open[0].subtasks.map((s) => s.title)).toEqual(["Child"]);
+  await drag(page, row(c, "Child"), row(c, "Child"), { dx: -40 });
+  await expect(row(c, "Child")).toHaveAttribute("data-depth", "0");
+  expect((await view(page)).open.map((n) => n.task.title)).toEqual(["Parent", "Child"]);
+});
+
+test("drag to another card moves list", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  await addTask(page, "Existing", { list: { Named: "Errands" } });
+  await addTask(page, "Mover");
+  await addTask(page, "Stays");
+  const home = card(page);
+  const errands = card(page, "Errands");
+  await expect(rows(errands)).toHaveCount(1);
+  await drag(page, row(home, "Mover"), row(errands, "Existing"), { yFrac: 0.8 });
+  await expect(rowTitles(errands)).toHaveText(["Existing", "Mover"]);
+  await expect(rowTitles(home)).toHaveText(["Stays"]);
+  await expect(page.getByTestId("snackbar").filter({ hasText: "Task moved to Errands" })).toBeVisible();
+  // Onto the card itself (below its rows) appends.
+  await drag(page, row(home, "Stays"), errands.getByTestId("card-title"));
+  await expect(rowTitles(errands)).toHaveText(["Existing", "Mover", "Stays"]);
+});
+
+test("invalid indent snaps back with message", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Repeater", { repeat: daily });
+  await addTask(page, "Parent"); // Parent, Repeater
+  const c = card(page);
+  await expect(rowTitles(c)).toHaveText(["Parent", "Repeater"]);
+  await drag(page, row(c, "Repeater"), row(c, "Repeater"), { dx: 40 });
+  await expect(page.getByTestId("snackbar").filter({ hasText: /repeating task can't become a subtask/ })).toBeVisible();
+  await expect(row(c, "Repeater")).toHaveAttribute("data-depth", "0");
+  await expect(rowTitles(c)).toHaveText(["Parent", "Repeater"]);
+});
+
+test("rows are not draggable outside My order", async ({ freshPage: page }) => {
+  await openApp(page);
+  for (const t of ["C", "B", "A"]) await addTask(page, t);
+  await exec(page, { SetListSort: { list: "MyTasks", sort: "Title" } });
+  const c = card(page);
+  await expect(rowTitles(c)).toHaveText(["A", "B", "C"]);
+  await drag(page, row(c, "A"), row(c, "C"), { yFrac: 0.7 });
+  await expect(rowTitles(c)).toHaveText(["A", "B", "C"]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await exec(page, { SetListSort: { list: "MyTasks", sort: "MyOrder" } });
+  expect((await view(page)).open.map((n) => n.task.title)).toEqual(["A", "B", "C"]);
+});
+
+test("reorder cards reorders sidebar", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  await exec(page, { CreateList: { name: "Reading" } });
+  const titles = page.getByTestId("card-title");
+  const sidebarItems = page.getByRole("navigation", { name: "Sidebar" }).getByRole("listitem");
+  await expect(titles).toHaveText(["My Tasks", "Errands", "Reading"]);
+  const handle = card(page, "Reading").getByTestId("card-handle");
+  await card(page, "Reading").hover();
+  const h = (await handle.boundingBox())!;
+  const target = (await card(page, "My Tasks").getByTestId("card-title").boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + h.width / 2 - 5, h.y + h.height / 2 + 5, { steps: 3 });
+  await page.mouse.move(target.x + 40, target.y + target.height / 2, { steps: 25 });
+  await page.waitForTimeout(SETTLE_MS);
+  await page.mouse.up();
+  await expect(titles).toHaveText(["Reading", "My Tasks", "Errands"]);
+  await expect(sidebarItems).toHaveText([/Reading/, /My Tasks/, /Errands/]);
+});

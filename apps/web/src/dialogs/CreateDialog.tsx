@@ -47,15 +47,17 @@ function Body({ lists, now, tz, onClose }: Props) {
   const rule: RepeatRule | null = preset === "none" ? null : preset === "custom" ? custom : presetRule(preset, ymd);
   const canSave = title.trim() !== "" && (allDay || time !== null) && !busy;
 
-  const save = async () => {
-    if (!canSave || !engine) return;
+  // `typed`: the time just committed by Enter in the time field, which the state has not caught up with yet.
+  const save = async (typed?: Clock | null) => {
+    const at = typed === undefined ? time : typed;
+    if (!(title.trim() !== "" && (allDay || at !== null)) || busy || !engine) return;
     setBusy(true);
     setError(null);
     try {
       await engine.call({
         op: "exec",
         command: {
-          AddTask: { list, parent: null, title: title.trim(), details, when: partsToWhen({ ymd, time: allDay ? null : time }, tz), deadline: null, starred: false, repeat: rule },
+          AddTask: { list, parent: null, title: title.trim(), details, when: partsToWhen({ ymd, time: allDay ? null : at }, tz), deadline: null, starred: false, repeat: rule },
         },
       });
       onClose();
@@ -91,7 +93,7 @@ function Body({ lists, now, tz, onClose }: Props) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
           <Icon name="schedule" size={20} />
           <DateField label="Date" value={ymd} onChange={setYmd} thisYear={thisYear} todayYmd={todayYmd(now, tz)} />
-          {!allDay && <TimeField value={time} onChange={setTime} label="Time" />}
+          {!allDay && <TimeField value={time} onChange={setTime} label="Time" onEnter={(t) => void save(t)} />}
         </Box>
         <FormControlLabel
           sx={{ ml: 4.5 }}

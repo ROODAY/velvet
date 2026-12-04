@@ -8,6 +8,8 @@ async function createList(page: Page, name: string) {
   await sidebar(page).getByRole("button", { name: "Create new list" }).click();
   await page.getByLabel("Enter name").fill(name);
   await page.getByRole("button", { name: "Done" }).click();
+  // The dialog's close transition must finish before the next step, or it can still hold the click.
+  await expect(page.getByRole("dialog", { name: "Create new list" })).toBeHidden();
 }
 
 const bodyBg = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -58,7 +60,9 @@ test("duplicate list name shows inline error", async ({ freshPage: page }) => {
   await openApp(page);
   await createList(page, "Groceries");
   await expect(cards(page)).toHaveText(["My Tasks", "Groceries"]);
-  await createList(page, "Groceries");
+  await sidebar(page).getByRole("button", { name: "Create new list" }).click();
+  await page.getByLabel("Enter name").fill("Groceries");
+  await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("dialog")).toContainText("A list with that name already exists");
   await expect(cards(page)).toHaveCount(2);
   await page.getByRole("button", { name: "Cancel" }).click();

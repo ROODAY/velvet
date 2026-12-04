@@ -1,20 +1,27 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
+import { useDroppable } from "@dnd-kit/core";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { Command } from "../core/generated/Command";
+import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { TaskNode } from "../core/generated/TaskNode";
 import { Icon } from "../app/Icon";
+import { useDragState } from "../dnd/DragState";
+import { SortableRow } from "../dnd/SortableRow";
+import { focusSidebar, requestFocus, useRestoreFocus } from "../keyboard/focus";
 import { localTz } from "../lib/dateLabels";
 import { listId } from "../lib/listKey";
+import { keyMove, type MoveAction } from "../lib/moves";
 import { ListMenu } from "../menus/ListMenu";
 import "../print.css";
-import { useEngine } from "../state/EngineProvider";
+import { useRun } from "../state/useRun";
 import { CompletedSection } from "./CompletedSection";
 import { EmptyState } from "./EmptyState";
-import { useSnack } from "./Snackbar";
-import { TaskEditor, type EditorValues } from "./TaskEditor";
+import { TaskEditor, type EditorValues, type SaveHow } from "./TaskEditor";
 import { TaskRow } from "./TaskRow";
 
 /** `parent` is set when adding a subtask under that task. */
@@ -33,49 +40,53 @@ type Props = {
   lists: ListSummary[];
   /** This card's list, for its menu; absent on the Starred card, which has no list menu. */
   summary?: ListSummary;
+  /** Keyboard list moves, decided by the board (it knows which cards are shown). */
+  onMoveList?(action: "up" | "down" | "top" | "bottom"): void;
 };
 
-export function ListCard({ title, addLabel, list, open, completed, starred = false, lists, summary }: Props) {
-  const engine = useEngine();
-  const snack = useSnack();
+export function ListCard({ title, addLabel, list, open, completed, starred = false, lists, summary, onMoveList }: Props) {
+  const run = useRun();
   const [editing, setEditing] = useState<Editing>(null);
-  const [nextKey, setNextKey] = useState(1);
+  const keySeq = useRef(1);
+  const [roving, setRoving] = useState<string | null>(null);
+  const drag = useDragState();
   const now = new Date();
   const tz = localTz();
 
-  const card = useRef<HTMLElement>(null);
+  const cid = starred ? "starred" : listId(list);
+  const card = useRef<HTMLElement | null>(null);
+  const header = useRef<HTMLDivElement>(null);
+  useRestoreFocus(`card:${cid}`, header);
 
-  /** Runs a command; false (after showing the error) when it failed. */
-  const send = async (command: Command): Promise<boolean> => {
-    if (!engine) return false;
-    try {
-      await engine.call({ op: "exec", command });
-      return true;
-    } catch (e) {
-      snack(e instanceof Error ? e.message : String(e));
-      return false;
-    }
+  const myOrder = !starred && summary?.sort === "MyOrder";
+  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, transform, transition, isDragging } = useSortable({ id: `card:${cid}`, disabled: !summary, data: { type: "card", card: cid, key: list } });
+  const { setNodeRef: setDropRef } = useDroppable({ id: `drop:${cid}`, disabled: !summary, data: { type: "cardDrop", card: cid } });
+  const setCardRef = (el: HTMLElement | null) => {
+    card.current = el;
+    setSortRef(el);
+    setDropRef(el);
   };
+  const dropHint = drag.kind === "task" && drag.overCard === cid && drag.fromCard !== cid;
 
-  const openNew = (parent: string | null) => {
-    setEditing({ kind: "new", key: nextKey, parent });
-    setNextKey(nextKey + 1);
-  };
+  const openNew = (parent: string | null) => setEditing({ kind: "new", key: keySeq.current++, parent });
 
   // A save that finishes after the user moved on to another editor must not close that one.
   const closeIf = (same: (e: NonNullable<Editing>) => boolean) => setEditing((cur) => (cur && same(cur) ? null : cur));
+  /** Replaces the editor that was just saved with `next`, unless the user opened another meanwhile. */
+  const replaceIf = (same: (e: NonNullable<Editing>) => boolean, next: Editing) => setEditing((cur) => (cur && same(cur) ? next : cur));
 
-  const saveNew = async (parent: string | null, key: number, v: EditorValues, chain: boolean): Promise<boolean> => {
-    const ok = await send({ AddTask: { list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat } });
-    if (!ok) return false;
-    if (chain) {
-      setEditing({ kind: "new", key: nextKey, parent });
-      setNextKey(nextKey + 1);
-    } else closeIf((e) => e.kind === "new" && e.key === key);
+  const saveNew = async (parent: string | null, key: number, v: EditorValues, how: SaveHow): Promise<boolean> => {
+    const out = await run<CommandOutput>({ AddTask: { list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat } });
+    if (out === undefined) return false;
+    const created = typeof out === "object" && "Task" in out ? out.Task : null;
+    const justSaved = (e: NonNullable<Editing>) => e.kind === "new" && e.key === key;
+    if (how === "subtask" && created !== null && parent === null && v.repeat === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: created });
+    else if (how === "close") closeIf(justSaved);
+    else replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent });
     return true;
   };
 
-  const saveEdit = async (item: TaskItem, v: EditorValues, base: EditorValues): Promise<boolean> => {
+  const saveEdit = async (item: TaskItem, v: EditorValues, base: EditorValues, how: SaveHow): Promise<boolean> => {
     // Only what the user changed since the editor opened; fields that changed elsewhere (sync) stay as they are.
     const patch: Extract<Command, { UpdateTask: unknown }>["UpdateTask"]["patch"] = {};
     if (v.title !== base.title) patch.title = v.title;
@@ -83,9 +94,45 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     if (JSON.stringify(v.when) !== JSON.stringify(base.when)) patch.when = v.when;
     if (v.deadline !== base.deadline) patch.deadline = v.deadline;
     if (JSON.stringify(v.repeat) !== JSON.stringify(base.repeat)) patch.repeat = v.repeat;
-    if (Object.keys(patch).length > 0 && !(await send({ UpdateTask: { id: item.id, patch } }))) return false;
-    closeIf((e) => e.kind === "edit" && e.id === item.id);
+    if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } })) === undefined) return false;
+    const justSaved = (e: NonNullable<Editing>) => e.kind === "edit" && e.id === item.id;
+    if (how === "subtask" && item.parent === null && v.repeat === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
+    else closeIf(justSaved);
     return true;
+  };
+
+  const moveTask = (id: string, action: MoveAction) => {
+    const to = keyMove(open, id, action);
+    if (!to) return;
+    requestFocus(id);
+    void run({ MoveTask: { id, to } });
+  };
+
+  const onHeaderKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      requestFocus(`card:${cid}`);
+      onMoveList?.(e.key === "ArrowUp" ? (e.shiftKey ? "top" : "up") : e.shiftKey ? "bottom" : "down");
+    } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      print();
+    } else if (!mod && !e.altKey) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        openNew(null);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        card.current?.querySelector<HTMLElement>("[data-focus-row]")?.focus();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        focusSidebar();
+      } else if (e.key === "." || e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        card.current?.querySelector<HTMLElement>("[aria-label='List options']")?.click();
+      }
+    }
   };
 
   /** Prints this card only: print.css shows just the card marked `data-printing`. */
@@ -98,23 +145,46 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     window.print();
   };
 
-  const renderTask = (item: TaskItem, depth: 0 | 1, subtaskCount: number, isFirst: boolean) =>
-    editing?.kind === "edit" && editing.id === item.id ? (
-      <TaskEditor key={`edit-${item.id}`} initial={item} isSubtask={depth === 1} now={now} tz={tz} onSave={(v, _chain, base) => saveEdit(item, v, base)} onCancel={() => setEditing(null)} />
-    ) : (
+  // The row that is the tab stop: the last one focused, else the first.
+  const ids = open.flatMap((n) => [n.task.id, ...n.subtasks.map((x) => x.id)]);
+  const tabStopId = roving !== null && ids.includes(roving) ? roving : ids[0];
+  // While a task is dragged its subtasks travel with it: they are hidden and not part of the sort.
+  const dragged = drag.kind === "task" ? drag.activeId : null;
+  const shown = (node: TaskNode) => (node.task.id === dragged ? [] : node.subtasks);
+  const sortIds = open.flatMap((n) => [n.task.id, ...shown(n).map((x) => x.id)]).filter((id) => !(editing?.kind === "edit" && editing.id === id));
+
+  const renderTask = (item: TaskItem, depth: 0 | 1, subtaskCount: number, isFirst: boolean) => {
+    if (editing?.kind === "edit" && editing.id === item.id)
+      return <TaskEditor key={`edit-${item.id}`} initial={item} isSubtask={depth === 1} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => setEditing(null)} />;
+    const row = (
       <TaskRow
         key={item.id}
         item={item}
         depth={depth}
         subtaskCount={subtaskCount}
         onEdit={() => setEditing({ kind: "edit", id: item.id })}
-        menu={{ lists, isFirst: isFirst || starred, onAddSubtask: () => openNew(item.id) }}
+        menu={{
+          lists,
+          isFirst: isFirst || starred,
+          onAddSubtask: () => openNew(item.id),
+          tabStop: item.id === tabStopId,
+          onFocused: () => setRoving(item.id),
+          onMove: starred ? undefined : (action) => moveTask(item.id, action),
+        }}
       />
     );
+    return starred ? (
+      row
+    ) : (
+      <SortableRow key={item.id} id={item.id} card={cid} depth={depth} draggable={myOrder}>
+        {row}
+      </SortableRow>
+    );
+  };
 
   const newEditor = (parent: string | null) =>
     editing?.kind === "new" && editing.parent === parent ? (
-      <TaskEditor key={`new-${editing.key}`} isSubtask={parent !== null} now={now} tz={tz} onSave={(v, chain) => saveNew(parent, editing.key, v, chain)} onCancel={() => setEditing(null)} />
+      <TaskEditor key={`new-${editing.key}`} isSubtask={parent !== null} now={now} tz={tz} onSave={(v, how) => saveNew(parent, editing.key, v, how)} onCancel={() => setEditing(null)} />
     ) : null;
 
   const empty = open.length === 0 ? (completed.length > 0 ? "done" : starred ? "starred" : "empty") : null;
@@ -122,12 +192,45 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
   return (
     <Box
       component="section"
-      ref={card}
+      ref={setCardRef}
       aria-label={title}
       data-testid="list-card"
-      sx={(t) => ({ width: 400, maxWidth: "100%", bgcolor: t.custom.card, borderRadius: 3, pb: 1, flexShrink: 0, overflow: "hidden" })}
+      style={{ transform: CSS.Transform.toString(transform), transition: transition }}
+      sx={(t) => ({
+        position: "relative",
+        zIndex: isDragging ? 3 : 0,
+        width: 400,
+        maxWidth: "100%",
+        bgcolor: t.custom.card,
+        borderRadius: 3,
+        pb: 1,
+        flexShrink: 0,
+        overflow: "hidden",
+        outline: dropHint ? "2px solid" : "none",
+        outlineColor: "primary.main",
+        boxShadow: isDragging ? t.shadows[8] : "none",
+        "&:hover .card-handle": { opacity: 1 },
+      })}
     >
-      <Box sx={{ display: "flex", alignItems: "center", pl: 2, pr: 0.5, height: 52 }}>
+      {summary && (
+        <Box
+          ref={setActivatorNodeRef}
+          {...listeners}
+          className="card-handle"
+          data-testid="card-handle"
+          title="Drag to reorder list"
+          sx={{ position: "absolute", top: 0, left: "50%", ml: "-24px", width: 48, height: 16, display: "flex", alignItems: "center", justifyContent: "center", cursor: "grab", opacity: isDragging ? 1 : 0, color: "text.secondary", touchAction: "none" }}
+        >
+          <Icon name="drag_handle" size={18} />
+        </Box>
+      )}
+      <Box
+        ref={header}
+        data-card-header
+        tabIndex={0}
+        onKeyDown={onHeaderKey}
+        sx={{ display: "flex", alignItems: "center", pl: 2, pr: 0.5, height: 52, outline: "none", "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}
+      >
         <Typography component="h2" data-testid="card-title" sx={{ flex: 1, fontSize: 16, minWidth: 0, overflowWrap: "anywhere" }}>
           {title}
         </Typography>
@@ -147,16 +250,18 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
         <Icon name="add_task" size={20} />
         {addLabel}
       </ButtonBase>
-      <Box role="list" aria-label={`${title} tasks`}>
-        {newEditor(null)}
-        {open.map((node, i) => (
-          <Box key={node.task.id}>
-            {renderTask(node.task, 0, node.subtasks.length, i === 0)}
-            {newEditor(node.task.id)}
-            {node.subtasks.map((s, j) => renderTask(s, 1, 0, j === 0))}
-          </Box>
-        ))}
-      </Box>
+      <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
+        <Box role="list" aria-label={`${title} tasks`}>
+          {newEditor(null)}
+          {open.map((node, i) => (
+            <Box key={node.task.id}>
+              {renderTask(node.task, 0, node.subtasks.length, i === 0)}
+              {newEditor(node.task.id)}
+              {shown(node).map((s, j) => renderTask(s, 1, 0, j === 0))}
+            </Box>
+          ))}
+        </Box>
+      </SortableContext>
       {empty && <EmptyState kind={empty} />}
       <CompletedSection items={completed} />
     </Box>

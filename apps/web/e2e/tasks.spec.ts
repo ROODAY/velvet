@@ -316,12 +316,12 @@ test("a failed save keeps the editor and the typed text", async ({ freshPage: pa
   await expect(page.getByPlaceholder("Title")).toHaveValue("Due, renamed");
 });
 
-test("the title is single-line: Shift+Enter inserts nothing", async ({ freshPage: page }) => {
+test("the title is single-line: Shift+Enter leaves edit mode instead of inserting a line", async ({ freshPage: page }) => {
   await openApp(page);
   const c = card(page);
   await c.getByRole("button", { name: "Add a task" }).click();
   await page.keyboard.type("ab");
   await page.keyboard.press("Shift+Enter");
-  await page.keyboard.type("cd");
-  await expect(page.getByPlaceholder("Title")).toHaveValue("abcd");
+  await expect(page.getByPlaceholder("Title")).toHaveCount(0);
+  await expect(rowTitles(c)).toHaveText(["ab"]);
 });

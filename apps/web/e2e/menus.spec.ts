@@ -281,6 +281,9 @@ test("delete all completed", async ({ freshPage: page }) => {
   await (await listMenu(page)).getByRole("menuitem", { name: "Delete all completed tasks" }).click();
   await expect(c.getByRole("button", { name: /Completed/ })).toHaveCount(0);
   await expect(rowTitles(c)).toHaveText(["Open"]);
+  await expect(snack(page, "Completed tasks deleted")).toBeVisible();
+  await snack(page, "Completed tasks deleted").getByRole("button", { name: "Undo" }).click();
+  await expect(c.getByRole("button", { name: "Completed (2)" })).toBeVisible();
 });
 
 test("create dialog creates timed repeating task in chosen list", async ({ freshPage: page }) => {
@@ -330,6 +333,18 @@ test("create dialog: all day hides the time, a typed time is accepted", async ({
   await dialog.getByPlaceholder("Add title").fill("All day thing");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(row(card(page), "All day thing").getByTestId("chip-label")).toHaveText("Today");
+});
+
+test("create dialog: Enter in the time field saves with the typed time", async ({ freshPage: page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 3, 17, 50));
+  await openApp(page);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByPlaceholder("Add title").fill("Typed time");
+  await dialog.getByRole("combobox", { name: "Time" }).fill("7:15pm");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(row(card(page), "Typed time").getByTestId("chip-label")).toHaveText("Today, 7:15 PM");
 });
 
 test("repeat dialog roundtrip for monthly nth weekday ending after 3", async ({ freshPage: page }) => {

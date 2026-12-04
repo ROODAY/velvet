@@ -1,4 +1,5 @@
-import { Box, IconButton, Typography } from "@mui/material";
+import { useState } from "react";
+import { Box, IconButton, Menu, MenuItem, Typography } from "@mui/material";
 import { Icon } from "./Icon";
 
 function Logo() {
@@ -10,7 +11,8 @@ function Logo() {
   );
 }
 
-export function TopBar({ onMenu }: { onMenu: () => void }) {
+export function TopBar({ onMenu, onShortcuts }: { onMenu: () => void; onShortcuts: () => void }) {
+  const [help, setHelp] = useState<HTMLElement | null>(null);
   return (
     <Box component="header" sx={{ height: 48, display: "flex", alignItems: "center", px: 1, gap: 0.5, flexShrink: 0 }}>
       <IconButton aria-label="Main menu" onClick={onMenu}>
@@ -23,6 +25,19 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
         </Typography>
       </Box>
       <Box sx={{ flex: 1 }} />
+      <IconButton aria-label="Support" aria-haspopup="menu" onClick={(e) => setHelp(e.currentTarget)}>
+        <Icon name="help" />
+      </IconButton>
+      <Menu anchorEl={help} open={help !== null} onClose={() => setHelp(null)} slotProps={{ list: { dense: true } }}>
+        <MenuItem
+          onClick={() => {
+            setHelp(null);
+            onShortcuts();
+          }}
+        >
+          Keyboard shortcuts
+        </MenuItem>
+      </Menu>
       {/* Task 10 wires the real sync status here. */}
       <IconButton aria-label="Sync status">
         <Icon name="cloud" />
