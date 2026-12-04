@@ -64,9 +64,9 @@ impl RepeatRule {
         Ok(())
     }
 
-    /// RRULE text. `UNTIL` is written as the end date at 23:59:59 with a `Z`
-    /// suffix for storage; `next_when` re-derives the true UTC instant from the
-    /// date and the user's timezone.
+    /// RRULE text. `UNTIL` is the plain end date (local); `next_when` derives
+    /// the true UTC instant from it and the user's timezone. Older versions
+    /// wrote `YYYYMMDDT235959Z`, which `from_rrule` still reads.
     pub fn to_rrule(&self) -> String {
         let freq = match self.freq {
             Freq::Daily => "DAILY",
@@ -88,24 +88,19 @@ impl RepeatRule {
         }
         match &self.end {
             RepeatEnd::Never => {}
-            RepeatEnd::On(d) => s.push_str(&format!(";UNTIL={}T235959Z", d.format("%Y%m%d"))),
+            RepeatEnd::On(d) => s.push_str(&format!(";UNTIL={}", d.format("%Y%m%d"))),
             RepeatEnd::After(n) => s.push_str(&format!(";COUNT={n}")),
         }
         s.push_str(";WKST=MO");
         s
     }
 
-    /// Parses stored RRULE text (as written by `to_rrule`). A `Z` on `UNTIL`
-    /// is read as part of the storage format: the date is kept as is. Use
-    /// `from_rrule_in` for text from outside, where `Z` is a real UTC instant.
-    pub fn from_rrule(s: &str) -> Result<RepeatRule> {
-        Self::from_rrule_in(s, Tz::UTC)
-    }
-
-    /// Like `from_rrule`, but a UTC `UNTIL` (`...Z`) is converted to the
-    /// local date in `tz`. Parts must be unique and `UNTIL` must be exactly
-    /// `YYYYMMDD`, `YYYYMMDDTHHMMSS` or `YYYYMMDDTHHMMSSZ`.
-    pub fn from_rrule_in(s: &str, tz: Tz) -> Result<RepeatRule> {
+    /// Parses RRULE text, stored or foreign. `UNTIL` is exactly `YYYYMMDD`,
+    /// `YYYYMMDDTHHMMSS` (both a local date) or `YYYYMMDDTHHMMSSZ`. A `Z` value
+    /// is a UTC instant and becomes the local date in `tz`, except `T235959Z`,
+    /// which older Prio versions wrote as a local-date marker: that keeps its
+    /// date. Parts must be unique.
+    pub fn from_rrule(s: &str, tz: Tz) -> Result<RepeatRule> {
         let mut seen = HashSet::new();
         let mut freq = None;
         let mut interval = 1u32;
@@ -175,8 +170,7 @@ impl RepeatRule {
     }
 }
 
-/// `YYYYMMDD`, `YYYYMMDDTHHMMSS` (local) or `YYYYMMDDTHHMMSSZ` (UTC, converted
-/// to the local date in `tz`). Anything else is rejected.
+/// See `RepeatRule::from_rrule`. Anything but the three exact shapes is rejected.
 fn parse_until(v: &str, tz: Tz) -> Result<NaiveDate> {
     let err = || bad(format!("bad UNTIL {v:?}"));
     if v.len() == 8 {
@@ -190,11 +184,14 @@ fn parse_until(v: &str, tz: Tz) -> Result<NaiveDate> {
         return Err(err());
     }
     let dt = NaiveDateTime::parse_from_str(local, "%Y%m%dT%H%M%S").map_err(|_| err())?;
-    Ok(if utc {
-        dt.and_utc().with_timezone(&tz).date_naive()
-    } else {
-        dt.date()
-    })
+    // `T235959Z` is the legacy storage marker for "this local date".
+    Ok(
+        if utc && dt.time() != NaiveTime::from_hms_opt(23, 59, 59).expect("valid time") {
+            dt.and_utc().with_timezone(&tz).date_naive()
+        } else {
+            dt.date()
+        },
+    )
 }
 
 fn local_noon() -> NaiveTime {
@@ -333,7 +330,7 @@ mod tests {
         for r in rules {
             let text = r.to_rrule();
             assert!(text.ends_with(";WKST=MO"), "{text}");
-            assert_eq!(RepeatRule::from_rrule(&text).unwrap(), r, "{text}");
+            assert_eq!(RepeatRule::from_rrule(&text, LA).unwrap(), r, "{text}");
         }
         assert_eq!(
             weekly_mo_we().to_rrule(),
@@ -463,25 +460,25 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    RepeatRule::from_rrule(text),
+                    RepeatRule::from_rrule(text, LA),
                     Err(PrioError::InvalidInput(_))
                 ),
                 "{text}"
             );
         }
-        let canonical = RepeatRule::from_rrule("FREQ=MONTHLY;BYDAY=2TU").unwrap();
+        let canonical = RepeatRule::from_rrule("FREQ=MONTHLY;BYDAY=2TU", LA).unwrap();
         assert_eq!(
-            RepeatRule::from_rrule("BYDAY=2TU;FREQ=MONTHLY").unwrap(),
+            RepeatRule::from_rrule("BYDAY=2TU;FREQ=MONTHLY", LA).unwrap(),
             canonical
         );
         assert_eq!(
-            RepeatRule::from_rrule("BYMONTHDAY=5;FREQ=MONTHLY")
+            RepeatRule::from_rrule("BYMONTHDAY=5;FREQ=MONTHLY", LA)
                 .unwrap()
                 .monthly,
             Some(MonthlyBy::DayOfMonth(5))
         );
         assert_eq!(
-            RepeatRule::from_rrule("BYDAY=MO,WE;FREQ=WEEKLY")
+            RepeatRule::from_rrule("BYDAY=MO,WE;FREQ=WEEKLY", LA)
                 .unwrap()
                 .weekdays,
             vec![Weekday::Mon, Weekday::Wed]
@@ -490,7 +487,7 @@ mod tests {
 
     fn malformed(text: &str) -> bool {
         matches!(
-            RepeatRule::from_rrule(text),
+            RepeatRule::from_rrule(text, LA),
             Err(PrioError::InvalidInput(_))
         )
     }
@@ -514,7 +511,7 @@ mod tests {
             "FREQ=DAILY;UNTIL=20270101T235959Z",
         ] {
             assert_eq!(
-                RepeatRule::from_rrule(ok).unwrap().end,
+                RepeatRule::from_rrule(ok, LA).unwrap().end,
                 RepeatEnd::On(d(2027, 1, 1)),
                 "{ok}"
             );
@@ -523,7 +520,7 @@ mod tests {
 
     #[test]
     fn rrule_utc_until_converted_to_local() {
-        let parse = |text: &str, tz: Tz| RepeatRule::from_rrule_in(text, tz).unwrap();
+        let parse = |text: &str, tz: Tz| RepeatRule::from_rrule(text, tz).unwrap();
         let last_date = |r: &RepeatRule, tz: Tz, start: NaiveDate| {
             let mut cur = When::AllDay(start);
             let mut last = start;
@@ -549,6 +546,22 @@ mod tests {
         // Local (no Z) UNTIL values are taken as the date.
         let local = parse("FREQ=DAILY;UNTIL=20270101T230000", nz);
         assert_eq!(local.end, RepeatEnd::On(d(2027, 1, 1)));
+    }
+
+    #[test]
+    fn until_written_as_plain_date_and_legacy_marker_read() {
+        let r = RepeatRule {
+            end: RepeatEnd::On(d(2026, 6, 30)),
+            ..rule(Freq::Daily)
+        };
+        assert_eq!(r.to_rrule(), "FREQ=DAILY;INTERVAL=1;UNTIL=20260630;WKST=MO");
+        let nz = chrono_tz::Pacific::Auckland;
+        for tz in [LA, nz] {
+            assert_eq!(RepeatRule::from_rrule(&r.to_rrule(), tz).unwrap(), r);
+            // Legacy storage form keeps its date in any zone.
+            let legacy = "FREQ=DAILY;INTERVAL=1;UNTIL=20260630T235959Z;WKST=MO";
+            assert_eq!(RepeatRule::from_rrule(legacy, tz).unwrap(), r);
+        }
     }
 
     #[test]

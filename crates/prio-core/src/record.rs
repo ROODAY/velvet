@@ -85,7 +85,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         deadline: decode_deadline(nonempty(data, DEADLINE)),
         starred_at,
         status,
-        repeat: nonempty(data, REPEAT).and_then(|s| RepeatRule::from_rrule(s).ok()),
+        repeat: nonempty(data, REPEAT).and_then(|s| RepeatRule::from_rrule(s, tz).ok()),
         repeat_count: nonempty(data, REPEAT_COUNT)
             .and_then(|s| s.parse().ok())
             .filter(|n| *n >= 1)
@@ -327,6 +327,27 @@ mod tests {
             ("prio.google_id", "g123"),
         ]);
         assert_eq!(parse_record(u(1), &m, LA), Record::Task(full_record()));
+    }
+
+    #[test]
+    fn stored_repeat_until_is_read_in_the_record_tz() {
+        let until = |rule: &str, tz: Tz| {
+            let m = map(&[
+                ("description", "t"),
+                ("status", "pending"),
+                ("prio.repeat", rule),
+            ]);
+            let Record::Task(t) = parse_record(u(1), &m, tz) else {
+                panic!("expected task")
+            };
+            t.repeat.expect("rule parsed").end
+        };
+        let jan = |day| RepeatEnd::On(NaiveDate::from_ymd_opt(2027, 1, day).unwrap());
+        // A foreign UTC UNTIL is 2027-01-01 21:00 in Los Angeles.
+        assert_eq!(until("FREQ=DAILY;UNTIL=20270102T050000Z", LA), jan(1));
+        // Prio's legacy marker and plain dates keep their date.
+        assert_eq!(until("FREQ=DAILY;UNTIL=20270101T235959Z", LA), jan(1));
+        assert_eq!(until("FREQ=DAILY;UNTIL=20270101", LA), jan(1));
     }
 
     #[test]

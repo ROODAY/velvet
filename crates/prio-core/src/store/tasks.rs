@@ -307,15 +307,12 @@ impl<S: Storage> Store<S> {
             if old.status != TaskStatus::Deleted {
                 return Ok(Some(sid));
             }
-            let flagged = self
-                .load_data(sid.0)
-                .await?
-                .is_some_and(|d| d.has(AUTO_DELETED));
-            if !flagged {
+            let data = self.load_data(sid.0).await?;
+            let Some(mut data) = data.filter(|d| d.has(AUTO_DELETED)) else {
                 // The user deleted it: leave it, and look at the next id.
                 sid = successor_id(sid);
                 continue;
-            }
+            };
             // Only status, date and `prev` are restored; the rest is the
             // successor's own (it may have been edited).
             let mut rec = old.clone();
@@ -323,9 +320,7 @@ impl<S: Storage> Store<S> {
             rec.when = Some(next);
             rec.prev = Some(prev.id);
             self.put(ops, &old, &rec).await?;
-            if let Some(mut data) = self.load_data(sid.0).await? {
-                data.update(AUTO_DELETED, None, ops);
-            }
+            data.update(AUTO_DELETED, None, ops);
             return Ok(Some(sid));
         }
     }
