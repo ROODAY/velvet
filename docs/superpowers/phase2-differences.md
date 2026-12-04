@@ -32,6 +32,7 @@ The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `app
 - Esc in the inline editor saves, the same as Shift+Enter and clicking outside. Google treats all of these as "Exit edit mode" and saves edits live.
 - Reminders fire only while a Prio tab is open. There are no push or background reminders on the web in phase 2.
 - Sync, pairing, key and QR, Google import and JSON export are Prio-only features, in the Welcome and Settings screens.
+- **Local-only use.** Google Tasks is always signed in to an account. Prio can run on one device with no sync at all ("Use on this device only" in Welcome, or "Turn off sync on this device" in Settings), and sync can be turned on later with a three-way choice (merge, keep this device's tasks, keep the server's) when both sides already have tasks. Reason: a person who only uses one device should not need a key or a server (see `specs/2026-12-04-local-only-design.md`).
 - Sort changes and the keyboard move shortcuts apply only in "My order", the same as dragging. In Google, how the keyboard moves behave under the other sorts was not observed.
 
 ## Library limits (accepted)

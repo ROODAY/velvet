@@ -60,6 +60,8 @@ Observed in the throwaway test account (Chrome profile "Test Chrome Profile", ac
 - Empty states: "No tasks yet" and "All tasks complete / Nice work!", each with an illustration.
 - Snackbar at bottom left with **Undo** after complete, uncomplete and delete ("2 tasks completed", "Task marked uncompleted", "Task completed and will reappear on its next scheduled day").
 
+**Global undo.** Undo is one stack for the whole device, not per list or per card. The snackbar's Undo button and Ctrl+Z (when no text field has focus) both run the same engine command, which reverts the most recent command made anywhere (a complete, a move, a delete, a drag, a list rename), even if its snackbar has gone. It commits the reverse operations, so it syncs like any edit. A cascade (completing a parent that completes its subtasks) is one command and so one undo. What can be undone reaches back to the last sync: TaskChampion keeps the undo points only for operations not yet synced, so after a sync (which runs at least every minute while the tab is visible) there is nothing older to undo. A command the core rejects leaves the state and the undo point unchanged, and undoing a delete or an uncomplete never recreates a repeat successor the person deleted.
+
 **Task ⋮ menu:** Add deadline, Add a subtask, Add attachment (out of scope), Delete, then the lists (move to list, current one checked) and "New list".
 
 **List ⋮ menu:** Sort by **My order / Date / Deadline / Starred recently / Title**; Rename list; Delete list (disabled for the default list: "Default list can't be deleted"); Print list; Delete all completed tasks; Clean up old tasks.

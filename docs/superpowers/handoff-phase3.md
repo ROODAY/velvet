@@ -7,7 +7,7 @@ Unchanged from `handoff-phase2.md`: Prio replaces Google Tasks as the owner's da
 
 ## Where the work stands
 - Phase 2 (the web app) is **complete and merged into `main`**. Branch phase 3 from `main`; don't work on `main` directly.
-- **Before phase 3, the deferred-items pass runs** (`docs/superpowers/handoff-deferred-pass.md`). Start phase 3 only once that pass is merged; it adds local-only use, which the phone's onboarding must offer too.
+- **The deferred-items pass is done** (`docs/superpowers/handoff-deferred-pass.md`, plan `plans/2026-12-04-deferred-pass.md`). It added local-only use and the three-way join (design: `specs/2026-12-04-local-only-design.md`), the reminder policy in the core, time-zone following, stricter RRULE parsing and the other fixes in `plans/2026-12-03-phase1-followups.md`. Phase 3 can start once it is merged into `main`.
 - The old Kotlin/Automerge app is archived at tag `legacy-kotlin-automerge`. The primary checkout `C:\Users\<you>\Code\Prio-Client` still sits on an old Kotlin branch (`rooday/phase-1`) with local changes. Leave it alone.
 
 ## Authority documents (read in this order)
@@ -57,6 +57,14 @@ The mobile app must behave the same as the web app, because they share one data 
 7. **Key handling.** The `prio1:` key is `{server URL, client id, 32-byte secret}`. It is never logged (`Debug` is redacted; tests check stderr and logs), shown only on explicit request with the "save this in a password manager" warning, and stored in the platform secret store (Android Keystore through flutter_secure_storage; IndexedDB on web). Settings shows it with a QR code, which is what phase 3's phone scans to pair.
 8. **No single-list route; list order is synced.** The sidebar order and the All tasks card order are the same synced order (`MoveList`).
 9. **Mobile layout vs web.** The web board follows Google's: cards side by side, 300 to 680 px wide, scrolling sideways when they don't fit. The mobile layout follows the v1 spec's "Mobile UI" section, not the web one.
+
+## What the phone must do from the deferred pass
+- **Onboarding offers the same three choices as the web Welcome screen:** create a new key, join with an existing key, and use the phone only. Settings has "Turn on sync" (create or join) and "Turn off sync on this device" (keeps the tasks). Joining goes through the core, exposed over flutter_rust_bridge: `check_join(cfg, last_client_id)` returns whether the person must be asked; `join(cfg, last_client_id, mode)` with `mode` one of `Merge`, `KeepLocal`, `KeepRemote` (the mode is ignored when no question was needed, and a retry passes the same mode and `last_client_id`). The probe of the server never writes to the real replica. The dialog texts and the extra confirmation for "keep this device's tasks" are in the design, §5.4. Store the key only after `join` succeeds (for "keep the server's tasks" the key may be stored just before, as on the web, because the join has then already wiped the device).
+- **The phone stores `mode` (`welcome`, `local` or `synced`) and `lastClientId` in its settings.** The key stays in the secret store. `lastClientId` is not secret; keep it when sync is turned off, set it after each successful join or sync, and give installs that already have a key the client id from the key (`keyClientId`).
+- **No sync in local mode:** no network request, no sync error, no "no key" warning.
+- **Reminders use the core's policy** (`prio_core::reminders`: `plan`, `prune_shown`, `reminder_key`; late window 1 hour, a reminder over 5 minutes old is labelled late, 48 hours of "shown" memory). Do not reimplement it: the plan says what to fire now and what to arm a timer for.
+- **Time-zone changes:** call `Engine::set_tz` when the device zone changes (on resume and on the platform's zone-change broadcast). It rebuilds the views for the new zone; "today", reminders and the dates of new tasks follow it.
+- The CLI has the same join: `prio join <key|-> [--merge|--keep-local|--keep-server]`; it is the quickest way to test the phone against.
 
 ## Known gaps and deferred items
 - Everything deferred is in `docs/superpowers/plans/2026-12-03-phase1-followups.md`, which has a "Resolved in phase 2" section and a "Deferred in phase 2" section grouped by area.
