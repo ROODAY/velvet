@@ -2,7 +2,7 @@ import { createTheme, type Theme } from "@mui/material/styles";
 
 const fontFamily = '"Roboto", "Helvetica", "Arial", sans-serif';
 
-/** Dark approximates Google Tasks' dark theme; light is the matching Google-like light palette. */
+/** Dark follows Google Tasks' dark theme; light follows the Tasks panel in Gmail (light), the same Material 3 colours. */
 export function makeTheme(mode: "light" | "dark"): Theme {
   const dark = mode === "dark";
   const menuSurface = dark ? "rgb(40,42,44)" : "#ffffff";
@@ -16,6 +16,8 @@ export function makeTheme(mode: "light" | "dark"): Theme {
       background: { default: dark ? "#1f1f1f" : "#f8fafd", paper: dark ? "#2b2b2b" : "#ffffff" },
       text: { primary: dark ? "#e3e3e3" : "#1f1f1f", secondary: dark ? "#c4c7c5" : "#444746" },
       divider: dark ? "#444746" : "#c4c7c5",
+      // Google's light hover/selected row colour (Tasks panel in Gmail); dark keeps MUI's default.
+      ...(dark ? {} : { action: { hover: "#f0f4f9" } }),
     },
     typography: { fontFamily },
     shape: { borderRadius: 12 },
