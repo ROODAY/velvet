@@ -1,7 +1,14 @@
 import { localTz, todayYmd, zonedParts } from "../lib/dateLabels";
 
+let tzOverride: string | null = null;
+
+/** Test-only (e2e builds, through the `testTz` request): makes `currentTz` report `tz`; null restores the machine's zone. */
+export function setTzOverride(tz: string | null): void {
+  tzOverride = tz;
+}
+
 /** The machine's zone, read fresh (it can change while the worker lives). */
-export const currentTz = localTz;
+export const currentTz = (): string => tzOverride ?? localTz();
 
 /** The calendar date in `tz` as YYYY-MM-DD. */
 export function todayIn(tz: string, now: number = Date.now()): string {

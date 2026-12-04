@@ -13,7 +13,7 @@ import {
   type ToWorker,
   toErrorBody,
 } from "./rpc";
-import { currentTz, msUntilMidnight, todayIn, tzTracker } from "./time";
+import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
 const DB_NAME = "prio";
 const SETTINGS_DB = "prio-settings";
@@ -317,6 +317,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testNow is only available in e2e builds");
         if (req.ms !== null && !Number.isFinite(req.ms)) throw new Error("testNow needs a finite ms or null");
         nowOffset = req.ms === null ? 0 : req.ms - Date.now();
+        await checkDay();
+        return null;
+      case "testTz":
+        if (import.meta.env.VITE_E2E !== "1") throw new Error("testTz is only available in e2e builds");
+        // Stands in for the machine's zone changing (travel); the day check then follows it the way it does in real use.
+        setTzOverride(req.tz);
         await checkDay();
         return null;
       case "poke":

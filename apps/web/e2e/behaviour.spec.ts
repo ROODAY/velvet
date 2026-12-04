@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
+import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import { expect, openApp, test } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
@@ -78,4 +79,72 @@ test("calendar today follows engine clock", async ({ freshPage: page }) => {
   const today = picker.locator("[aria-current=date]");
   await expect(today).toHaveCount(1);
   await expect(today).toHaveText("1");
+});
+
+test("the date picker steps over spring-forward in New York", async ({ browser, syncServer }) => {
+  void syncServer;
+  const context = await browser.newContext({ timezoneId: "America/New_York" });
+  const page = await context.newPage();
+  await page.clock.setFixedTime(new Date("2027-03-10T15:00:00Z"));
+  await openApp(page);
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await page.getByPlaceholder("Title").fill("Clocks forward");
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  const picker = page.getByTestId("datetime-picker");
+  await expect(picker.getByText("March 2027")).toBeVisible();
+  await picker.getByRole("gridcell", { name: "14", exact: true }).click();
+  await picker.getByRole("combobox", { name: "Set time" }).fill("9:30am");
+  await picker.getByRole("button", { name: "Done" }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByPlaceholder("Title")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await c.getByTestId("card-title").click();
+  await expect(c.getByTestId("task-row").filter({ hasText: "Clocks forward" }).getByTestId("chip-label")).toHaveText("Sunday, 9:30 AM");
+  // 9:30 on the 14th is after the jump (EDT, UTC-4), not 9:30 EST.
+  const v = await page.evaluate(() => window.__prio!.call<{ open: { task: { when: { At?: string } | null } }[] }>({ op: "listView", key: "MyTasks" }));
+  expect(v.open[0].task.when).toEqual({ At: "2027-03-14T13:30:00Z" });
+  await context.close();
+});
+
+test("time zone change applies without reload", async ({ freshPage: page }) => {
+  // The page cannot change its zone mid-test, and its clock cannot reach the worker, so the e2e-only `testNow` and
+  // `testTz` requests stand in for time passing and for the machine's zone changing. `testTz` replaces only what the
+  // worker reads as the machine's zone; the worker's own check (the one that runs before every request and every
+  // minute) then finds the change and calls the engine's set_tz, exactly as for a real trip.
+  // 2027-06-14 23:30 UTC: still the 14th in Los Angeles (16:30), already the 15th in Auckland (11:30).
+  const instant = Date.UTC(2027, 5, 14, 23, 30);
+  await page.clock.setFixedTime(new Date(instant));
+  await openApp(page);
+  const setZone = (tz: string | null) => page.evaluate((z) => window.__prio!.call({ op: "testTz", tz: z }), tz);
+  await page.evaluate((ms) => window.__prio!.call({ op: "testNow", ms }), instant);
+  await setZone("America/Los_Angeles");
+
+  // A daily task due "today" in Los Angeles; completing it hides the successor (tomorrow) until its day comes.
+  const add = (title: string, when: { AllDay: string }, repeat: RepeatRule | null) =>
+    exec(page, { AddTask: { list: "MyTasks", parent: null, title, details: "", when, deadline: null, starred: false, repeat } });
+  await add("Daily", { AllDay: "2027-06-14" }, { freq: "Daily", interval: 1, weekdays: [], monthly: null, end: "Never" });
+  await add("Plain", { AllDay: "2027-06-20" }, null);
+  const c = card(page);
+  await row(c, "Daily").getByRole("button", { name: "Mark complete" }).click();
+  await expect(rows(c)).toHaveCount(1);
+  // When the all-day task reminds depends on the engine's zone: 9:00 local.
+  const reminderAt = () =>
+    page.evaluate(async () => {
+      const out = await window.__prio!.call<{ title: string; fire_at: string }[]>({ op: "reminders", fromMs: Date.UTC(2027, 5, 18), toMs: Date.UTC(2027, 5, 22), allDayMinutes: 540 });
+      return out.find((r) => r.title === "Plain")?.fire_at;
+    });
+  const la = await reminderAt();
+  expect(la).toMatch(/^2027-06-20T16:00:00/); // 9:00 PDT
+
+  // Travel with the tab open and no reload: the hidden successor is now due today, and the reminder moves with the zone.
+  await setZone("Pacific/Auckland");
+  await expect(rows(c)).toHaveCount(2);
+  await expect(row(c, "Daily")).toBeVisible();
+  expect(await reminderAt()).toMatch(/^2027-06-19T21:00:00/); // 9:00 NZST on the 20th is 21:00 UTC on the 19th
+  // And back again.
+  await setZone("America/Los_Angeles");
+  await expect(rows(c)).toHaveCount(1);
+  expect(await reminderAt()).toMatch(/^2027-06-20T16:00:00/);
+  await setZone(null);
 });

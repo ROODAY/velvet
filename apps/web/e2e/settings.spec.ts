@@ -146,3 +146,23 @@ test("turn off sync returns to the local board and the same key turns it back on
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(sidebar.getByText("Keepers")).toBeVisible();
 });
+
+test("offline shows in the status with the shared engine worker", async ({ freshPage: page }) => {
+  // This is the SharedWorker path (no noShared), which neither page.route nor setOffline reaches. So the stored key
+  // names a server that refuses connections: the engine's own request fails the way a lost network does.
+  await openApp(page, { paired: false });
+  await page.evaluate(async () => {
+    const prio = window.__prio!;
+    const key = await prio.call<string>({ op: "generateKey" });
+    const wire = JSON.parse(atob(key.slice("prio1:".length).replace(/-/g, "+").replace(/_/g, "/") + "=="));
+    wire.u = "http://127.0.0.1:1/sync";
+    const b64 = btoa(JSON.stringify(wire)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    await prio.call({ op: "setKey", key: `prio1:${b64}` });
+  });
+  await page.getByTestId("list-card").first().waitFor();
+  await syncNow(page);
+  await expect(syncButton(page, "Offline. Changes will sync when you're back online")).toBeVisible({ timeout: 15_000 });
+  // Still usable offline.
+  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "While offline", details: "", when: null, deadline: null, starred: false, repeat: null } });
+  await expect(page.getByTestId("task-title").filter({ hasText: "While offline" })).toBeVisible();
+});

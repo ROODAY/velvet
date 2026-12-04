@@ -51,6 +51,8 @@ export type Request = { id: number } & (
   | { op: "testFailNextJoin" }
   /** Test-only (reached through the `?test=1` hook): shifts the worker's notion of now; null restores the real clock. */
   | { op: "testNow"; ms: number | null }
+  /** Test-only (e2e builds): makes the worker see this IANA zone as the machine's (a trip); null restores the real one. */
+  | { op: "testTz"; tz: string | null }
 );
 
 /** A request as the caller writes it: the client assigns the id. */

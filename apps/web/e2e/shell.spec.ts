@@ -170,3 +170,19 @@ test("cards stop at 300 px and the board scrolls sideways in a narrow window", a
   const after = (await cards.nth(1).boundingBox())!;
   expect(after.x + after.width).toBeLessThanOrEqual(800);
 });
+
+test("back and forward move between My Tasks and Starred", async ({ freshPage: page }) => {
+  await openApp(page);
+  await expect(cards(page)).toHaveText(["My Tasks"]);
+  await sidebar(page).getByRole("link", { name: "Starred" }).click();
+  await expect(cards(page)).toHaveText(["Starred"]);
+  await expect(page).toHaveURL(/\/starred/);
+  await page.goBack();
+  await expect(cards(page)).toHaveText(["My Tasks"]);
+  await expect(sidebar(page).getByRole("link", { name: "All tasks" })).toHaveAttribute("aria-current", "page");
+  await page.goForward();
+  await expect(cards(page)).toHaveText(["Starred"]);
+  await expect(sidebar(page).getByRole("link", { name: "Starred" })).toHaveAttribute("aria-current", "page");
+  await page.goBack();
+  await expect(cards(page)).toHaveText(["My Tasks"]);
+});

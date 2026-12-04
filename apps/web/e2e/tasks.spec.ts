@@ -405,3 +405,35 @@ test("the title is single-line: Shift+Enter leaves edit mode instead of insertin
   await expect(page.getByPlaceholder("Title")).toHaveCount(0);
   await expect(rowTitles(c)).toHaveText(["ab"]);
 });
+
+test("two quick Enter presses add two tasks", async ({ freshPage: page }) => {
+  await openApp(page);
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  const title = page.getByPlaceholder("Title");
+  await title.fill("Quick one");
+  // No wait between the presses: the second Enter lands on an editor that may still be saving the first.
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Quick two");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(rowTitles(c)).toHaveText(["Quick two", "Quick one"]);
+  await expect(rows(c)).toHaveCount(2);
+});
+
+test("a list card keeps its size between empty and filled", async ({ freshPage: page }) => {
+  await openApp(page);
+  const c = page.getByTestId("list-card").first();
+  const empty = (await c.boundingBox())!;
+  await addTask(page, "A fairly long title that would widen a card if its width followed its content, repeated to be sure");
+  await expect(rows(card(page))).toHaveCount(1);
+  const filled = (await c.boundingBox())!;
+  expect(filled.width).toBe(empty.width);
+  expect(filled.x).toBe(empty.x);
+  expect(filled.y).toBe(empty.y);
+  const header = (await c.locator("[data-card-header]").boundingBox())!;
+  await addTask(page, "Another");
+  await expect(rows(card(page))).toHaveCount(2);
+  expect((await c.locator("[data-card-header]").boundingBox())!.height).toBe(header.height);
+  expect((await c.boundingBox())!.width).toBe(empty.width);
+});
