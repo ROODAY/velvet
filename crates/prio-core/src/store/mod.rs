@@ -187,7 +187,9 @@ impl<S: Storage> Store<S> {
 }
 
 /// Whether `records` hold at least one task or list that is not deleted.
-/// Completed tasks count; the meta record never does.
+/// Completed tasks count; the meta record never does. The time zone passed to
+/// `parse_record` is irrelevant here: it affects only date fields, never
+/// whether a record is a live task or list.
 #[allow(dead_code)] // used by the join flow
 pub(crate) fn has_data(records: &HashMap<Uuid, TaskData>) -> bool {
     records.iter().any(|(uuid, data)| {

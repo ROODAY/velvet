@@ -63,6 +63,19 @@ impl EngineConfig {
     }
 }
 
+/// The phases of a storage wipe. The wipe must stay undoable until the
+/// rebuilt store is known to be good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WipeStep {
+    /// Make the stored data unreachable (move it aside, or clear it).
+    Begin,
+    /// The rebuild succeeded: drop anything kept for recovery.
+    Commit,
+    /// The rebuild failed: undo `Begin` if the storage can. Returns whether
+    /// the previous data is back (storage that cannot, returns `false`).
+    Rollback,
+}
+
 enum Msg {
     Exec(Command, oneshot::Sender<Result<CommandOutput>>),
     Sync(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
@@ -73,6 +86,8 @@ enum Msg {
         keep_data: bool,
         reply: oneshot::Sender<Result<()>>,
     },
+    #[cfg(test)]
+    LocalOps(oneshot::Sender<Result<usize>>),
 }
 
 struct Shared {
@@ -189,7 +204,7 @@ impl Engine {
             cfg.tz,
             || async { Ok(taskchampion::storage::inmemory::InMemoryStorage::new()) },
             // Memory is replaced by the factory alone.
-            || async { Ok(()) },
+            |_| async { Ok(false) },
         )
         .await
     }
@@ -198,6 +213,9 @@ impl Engine {
     #[cfg(feature = "native")]
     pub async fn open_sqlite(dir: std::path::PathBuf, cfg: EngineConfig) -> Result<Engine> {
         let wipe_dir = dir.clone();
+        // A crash in the middle of a wipe leaves backups behind: settle them
+        // before opening.
+        recover_sqlite_backups(&dir);
         Self::start(
             cfg.tz,
             move || {
@@ -214,7 +232,7 @@ impl Engine {
                     .await?)
                 }
             },
-            move || delete_sqlite_files(wipe_dir.clone()),
+            move |step| sqlite_wipe(wipe_dir.clone(), step),
         )
         .await
     }
@@ -230,9 +248,15 @@ impl Engine {
                 let name = name.clone();
                 async move { Ok(taskchampion::IndexedDbStorage::new(name).await?) }
             },
-            move || {
+            move |step| {
                 let name = wipe_name.clone();
-                async move { clear_indexeddb(&name).await }
+                async move {
+                    // Cleared stores cannot be put back; the owner re-imports.
+                    match step {
+                        WipeStep::Begin => clear_indexeddb(&name).await.map(|()| false),
+                        _ => Ok(false),
+                    }
+                }
             },
         )
         .await
@@ -249,8 +273,8 @@ impl Engine {
         S: Storage + 'static,
         F: Fn() -> Fut + MaybeSend + 'static,
         Fut: Future<Output = Result<S>> + 'static,
-        W: Fn() -> WFut + MaybeSend + 'static,
-        WFut: Future<Output = Result<()>> + 'static,
+        W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
+        WFut: Future<Output = Result<bool>> + 'static,
     {
         let (tx, rx) = mpsc::unbounded();
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Shared>>>();
@@ -266,6 +290,14 @@ impl Engine {
         #[cfg(all(not(test), not(target_arch = "wasm32")))]
         drop(thread);
         Ok(Engine { tx, shared })
+    }
+
+    /// Unsynced local operations in the store.
+    #[cfg(test)]
+    async fn local_operations_for_test(&self) -> usize {
+        let (tx, rx) = oneshot::channel();
+        self.tx.unbounded_send(Msg::LocalOps(tx)).unwrap();
+        rx.await.unwrap().unwrap()
     }
 
     #[cfg(test)]
@@ -322,8 +354,8 @@ async fn run_owner<S, F, Fut, W, WFut>(
     S: Storage,
     F: Fn() -> Fut,
     Fut: Future<Output = Result<S>>,
-    W: Fn() -> WFut,
-    WFut: Future<Output = Result<()>>,
+    W: Fn(WipeStep) -> WFut,
+    WFut: Future<Output = Result<bool>>,
 {
     let store = match make().await {
         Ok(storage) => Store::open(storage, tz).await,
@@ -352,8 +384,8 @@ async fn owner_loop<S, F, Fut, W, WFut>(
     S: Storage,
     F: Fn() -> Fut,
     Fut: Future<Output = Result<S>>,
-    W: Fn() -> WFut,
-    WFut: Future<Output = Result<()>>,
+    W: Fn(WipeStep) -> WFut,
+    WFut: Future<Output = Result<bool>>,
 {
     use futures::StreamExt;
     // Publish only when the index really differs from the last published one,
@@ -382,6 +414,10 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 let out = store.set_tz(tz).await;
                 publish(&store, false);
                 let _ = reply.send(out);
+            }
+            #[cfg(test)]
+            Msg::LocalOps(reply) => {
+                let _ = reply.send(store.num_local_operations().await);
             }
             Msg::Wipe { keep_data, reply } => {
                 let (reopened, out) = wipe_store(store, keep_data, make, wipe).await;
@@ -415,8 +451,8 @@ where
     S: Storage,
     F: Fn() -> Fut,
     Fut: Future<Output = Result<S>>,
-    W: Fn() -> WFut,
-    WFut: Future<Output = Result<()>>,
+    W: Fn(WipeStep) -> WFut,
+    WFut: Future<Output = Result<bool>>,
 {
     let tz = store.tz();
     let records = if keep_data {
@@ -427,38 +463,54 @@ where
     } else {
         Vec::new()
     };
-    // An open SQLite handle would block deleting its file, so close the
-    // store first.
+    // An open SQLite handle would block moving its file, so close the store
+    // first.
     drop(store);
 
-    let wiped = wipe().await;
-
-    let rebuilt = match &wiped {
-        Ok(()) => {
-            let reopened = match make().await {
-                Ok(storage) => Store::open(storage, tz).await,
-                Err(e) => Err(e),
-            };
-            match reopened {
-                Ok(mut fresh) if keep_data => match fresh.import_as_new(records).await {
-                    Ok(()) => Ok(fresh),
-                    Err(e) => Err(e),
-                },
-                other => other,
-            }
+    let rebuilt: Result<Store<S>> = async {
+        wipe(WipeStep::Begin).await?;
+        let mut fresh = Store::open(make().await?, tz).await?;
+        if keep_data {
+            // Cloned: the export must survive a failed import.
+            fresh.import_as_new(records.clone()).await?;
         }
-        Err(e) => Err(e.clone()),
-    };
+        Ok(fresh)
+    }
+    .await;
     match rebuilt {
-        Ok(fresh) => (Some(fresh), Ok(())),
+        Ok(fresh) => {
+            // A leftover backup is settled at the next open, so ignore errors.
+            let _ = wipe(WipeStep::Commit).await;
+            (Some(fresh), Ok(()))
+        }
         Err(e) => {
-            // Reopen whatever is stored (the old data, if the wipe failed
-            // before destroying it).
+            // The failed rebuild's store is gone (dropped above). Put the
+            // previous data back: storage that keeps it aside restores it
+            // itself; otherwise re-import the export into whatever opens.
+            let by_storage = wipe(WipeStep::Rollback).await.unwrap_or(false);
             let back = match make().await {
                 Ok(storage) => Store::open(storage, tz).await.ok(),
                 Err(_) => None,
             };
-            (back, Err(e))
+            let (back, restored) = match back {
+                Some(mut s) if !by_storage && keep_data => {
+                    let ok = s.import_as_new(records).await.is_ok();
+                    (Some(s), ok)
+                }
+                Some(s) => (Some(s), by_storage),
+                None => (None, false),
+            };
+            let note = if restored {
+                "; previous data restored"
+            } else if keep_data || by_storage {
+                "; previous data could NOT be restored"
+            } else {
+                ""
+            };
+            (
+                back,
+                Err(PrioError::Storage(format!("wipe failed: {e}{note}"))),
+            )
         }
     }
 }
@@ -505,37 +557,110 @@ async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<C
     })
 }
 
-/// Deletes the SQLite database (and its journal files) in `dir`. The store
-/// is dropped first, but its connection may close a moment later, and
-/// Windows refuses to delete an open file, so retry briefly.
 #[cfg(feature = "native")]
-async fn delete_sqlite_files(dir: std::path::PathBuf) -> Result<()> {
-    for name in [
-        "taskchampion.sqlite3",
-        "taskchampion.sqlite3-wal",
-        "taskchampion.sqlite3-shm",
-        "taskchampion.sqlite3-journal",
-    ] {
-        let path = dir.join(name);
-        let mut attempts = 0;
-        loop {
-            match std::fs::remove_file(&path) {
-                Ok(()) => break,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-                Err(e) if attempts >= 40 => {
-                    return Err(PrioError::Storage(format!(
-                        "cannot delete {}: {e}",
-                        path.display()
-                    )));
-                }
-                Err(_) => {
-                    attempts += 1;
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                }
+const SQLITE_FILES: [&str; 4] = [
+    "taskchampion.sqlite3",
+    "taskchampion.sqlite3-wal",
+    "taskchampion.sqlite3-shm",
+    "taskchampion.sqlite3-journal",
+];
+#[cfg(feature = "native")]
+const BACKUP_SUFFIX: &str = ".prio-wipe-bak";
+
+/// Runs `op`, retrying briefly: a dropped store's connection may close a
+/// moment later, and Windows refuses to move or delete an open file.
+#[cfg(feature = "native")]
+async fn fs_retry(op: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut attempts = 0;
+    loop {
+        match op() {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if attempts >= 40 => return Err(e),
+            Err(_) => {
+                attempts += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
         }
     }
-    Ok(())
+}
+
+/// The SQLite wipe. `Begin` moves the database and its journal files aside
+/// (`*.prio-wipe-bak`) rather than deleting them, so nothing is lost until
+/// `Commit` removes the backups. `Rollback` removes the new files and moves
+/// the backups back.
+#[cfg(feature = "native")]
+async fn sqlite_wipe(dir: std::path::PathBuf, step: WipeStep) -> Result<bool> {
+    let io = |what: &str, path: &std::path::Path, e: std::io::Error| {
+        PrioError::Storage(format!("cannot {what} {}: {e}", path.display()))
+    };
+    let bak = |name: &str| dir.join(format!("{name}{BACKUP_SUFFIX}"));
+    match step {
+        WipeStep::Begin => {
+            let mut failure = None;
+            for name in SQLITE_FILES {
+                let (path, backup) = (dir.join(name), bak(name));
+                // A stale backup would block the rename (and is older data).
+                if let Err(e) = fs_retry(|| std::fs::remove_file(&backup)).await {
+                    failure = Some(io("remove", &backup, e));
+                    break;
+                }
+                if path.exists()
+                    && let Err(e) = fs_retry(|| std::fs::rename(&path, &backup)).await
+                {
+                    failure = Some(io("move aside", &path, e));
+                    break;
+                }
+            }
+            // On failure the owner calls `Rollback`, which moves back
+            // whatever was already set aside.
+            failure.map_or(Ok(false), Err)
+        }
+        WipeStep::Commit => {
+            for name in SQLITE_FILES {
+                let backup = bak(name);
+                let _ = fs_retry(|| std::fs::remove_file(&backup)).await;
+            }
+            Ok(false)
+        }
+        WipeStep::Rollback => {
+            // Restore the database file last, so a failure part-way never
+            // leaves a main file next to the wrong journal.
+            for name in SQLITE_FILES.into_iter().rev() {
+                let (path, backup) = (dir.join(name), bak(name));
+                if backup.exists() {
+                    fs_retry(|| std::fs::remove_file(&path))
+                        .await
+                        .map_err(|e| io("remove", &path, e))?;
+                    fs_retry(|| std::fs::rename(&backup, &path))
+                        .await
+                        .map_err(|e| io("restore", &path, e))?;
+                }
+            }
+            Ok(true)
+        }
+    }
+}
+
+/// Settles backups left by a crash during a wipe. If the database is missing
+/// but its backup exists, the backups are restored; otherwise the database
+/// stays and the backups are removed.
+#[cfg(feature = "native")]
+fn recover_sqlite_backups(dir: &std::path::Path) {
+    let backup = |name: &str| dir.join(format!("{name}{BACKUP_SUFFIX}"));
+    let restore = !dir.join(SQLITE_FILES[0]).exists() && backup(SQLITE_FILES[0]).exists();
+    for name in SQLITE_FILES {
+        let (path, bak) = (dir.join(name), backup(name));
+        if !bak.exists() {
+            continue;
+        }
+        if restore {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::rename(&bak, &path);
+        } else {
+            let _ = std::fs::remove_file(&bak);
+        }
+    }
 }
 
 /// Empties every object store of the IndexedDB database `name`.
@@ -824,7 +949,11 @@ mod tests {
         assert_eq!(after.lists, before.lists);
         assert!(after.tasks.contains_key(&a) && after.tasks.contains_key(&b));
         assert_eq!(e.revision(), rev + 1);
-        // Everything is unsynced again, so a different account gets it all.
+        // Everything is unsynced again (the base version is NIL: the wipe
+        // started from empty storage, and the upload below to a fresh
+        // account only succeeds from a NIL parent).
+        assert!(e.local_operations_for_test().await > 0);
+        // So a different account gets it all.
         let other = SyncKey::generate(&url).config(false);
         let probe = crate::join::probe_remote(&other).await.unwrap();
         assert!(!probe.has_data);
@@ -842,12 +971,16 @@ mod tests {
         e.exec(Command::AddTask(new_task("x"))).await.unwrap();
         let file = dir.join("taskchampion.sqlite3");
         assert!(file.exists());
-        let before = std::fs::metadata(&file).unwrap().modified().unwrap();
         e.wipe(false).await.unwrap();
         assert!(e.snapshot().tasks.is_empty());
         // A fresh database was created in its place.
         assert!(file.exists());
-        assert!(std::fs::metadata(&file).unwrap().modified().unwrap() >= before);
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(BACKUP_SUFFIX))
+            .collect();
+        assert!(leftovers.is_empty(), "backups removed: {leftovers:?}");
         // And it persists: reopen sees no tasks, new work is stored.
         e.exec(Command::AddTask(new_task("y"))).await.unwrap();
         let h = e.take_thread_for_test().unwrap();
@@ -888,13 +1021,16 @@ mod tests {
                     .await?)
                 }
             },
-            move || {
+            move |step| {
                 let f = f2.clone();
                 async move {
-                    if f.load(Ordering::SeqCst) {
-                        Err(PrioError::Storage("nope".into()))
-                    } else {
-                        Ok(())
+                    match step {
+                        WipeStep::Begin if f.load(Ordering::SeqCst) => {
+                            Err(PrioError::Storage("nope".into()))
+                        }
+                        // Nothing was touched, so the storage is as it was.
+                        WipeStep::Rollback => Ok(true),
+                        _ => Ok(false),
                     }
                 }
             },
@@ -902,12 +1038,158 @@ mod tests {
         .await
         .unwrap();
         e.exec(Command::AddTask(new_task("keep"))).await.unwrap();
-        assert_eq!(e.wipe(true).await, Err(PrioError::Storage("nope".into())));
+        let Err(PrioError::Storage(m)) = e.wipe(true).await else {
+            panic!("the wipe must fail")
+        };
+        assert!(
+            m.contains("nope") && m.contains("previous data restored"),
+            "{m}"
+        );
         assert_eq!(e.snapshot().tasks.len(), 1);
         e.exec(Command::AddTask(new_task("more"))).await.unwrap();
         assert_eq!(e.snapshot().tasks.len(), 2);
         drop(e);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A store factory that fails on the listed (1-based) calls.
+    #[cfg(feature = "native")]
+    fn failing_sqlite_make(
+        dir: std::path::PathBuf,
+        fail_on: &'static [usize],
+    ) -> impl Fn() -> std::pin::Pin<Box<dyn Future<Output = Result<taskchampion::SqliteStorage>>>>
+    + Send
+    + 'static {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        move || {
+            let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+            let dir = dir.clone();
+            Box::pin(async move {
+                if fail_on.contains(&n) {
+                    return Err(PrioError::Storage("injected open failure".into()));
+                }
+                Ok(taskchampion::SqliteStorage::new(
+                    dir,
+                    taskchampion::storage::AccessMode::ReadWrite,
+                    true,
+                )
+                .await?)
+            })
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn sqlite_wipe_failing_after_the_destroy_step_keeps_the_data() {
+        for keep_data in [true, false] {
+            let dir = std::env::temp_dir().join(format!("prio-wipe2-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let d = dir.clone();
+            // Call 1 opens; call 2 (the rebuild) fails; call 3 reopens.
+            let e = Engine::start(
+                chrono_tz::UTC,
+                failing_sqlite_make(dir.clone(), &[2]),
+                move |step| sqlite_wipe(d.clone(), step),
+            )
+            .await
+            .unwrap();
+            e.exec(Command::AddTask(new_task("precious")))
+                .await
+                .unwrap();
+            let rev = e.revision();
+            let Err(PrioError::Storage(m)) = e.wipe(keep_data).await else {
+                panic!("the wipe must fail")
+            };
+            assert!(
+                m.contains("injected") && m.contains("previous data restored"),
+                "{m}"
+            );
+            assert_eq!(e.snapshot().tasks.len(), 1, "keep_data={keep_data}");
+            assert_eq!(e.revision(), rev, "a failed wipe does not publish");
+            // The engine still works and nothing is left behind.
+            e.exec(Command::AddTask(new_task("more"))).await.unwrap();
+            assert_eq!(e.snapshot().tasks.len(), 2);
+            let h = e.take_thread_for_test().unwrap();
+            drop(e);
+            h.join().unwrap();
+            let names: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                !names.iter().any(|n| n.ends_with(BACKUP_SUFFIX)),
+                "{names:?}"
+            );
+            std::fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn sqlite_crash_leftover_backups_are_settled_at_open() {
+        let dir = std::env::temp_dir().join(format!("prio-wipe3-{}", uuid::Uuid::new_v4()));
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        e.exec(Command::AddTask(new_task("kept"))).await.unwrap();
+        let h = e.take_thread_for_test().unwrap();
+        drop(e);
+        h.join().unwrap();
+        let main = dir.join("taskchampion.sqlite3");
+        let bak = dir.join(format!("taskchampion.sqlite3{BACKUP_SUFFIX}"));
+
+        // Crash after the database was moved aside: it is restored.
+        std::fs::rename(&main, &bak).unwrap();
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        assert_eq!(e.snapshot().tasks.len(), 1);
+        assert!(!bak.exists());
+        let h = e.take_thread_for_test().unwrap();
+        drop(e);
+        h.join().unwrap();
+
+        // Both exist: the database stays, the backup goes.
+        std::fs::write(&bak, b"old").unwrap();
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        assert_eq!(e.snapshot().tasks.len(), 1);
+        assert!(!bak.exists() && main.exists());
+        drop(e);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn in_memory_wipe_failing_after_the_destroy_step_reimports() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = calls.clone();
+        // Call 1 opens; call 2 (the rebuild) fails; call 3 reopens (empty).
+        let e = Engine::start(
+            chrono_tz::UTC,
+            move || {
+                let n = c.fetch_add(1, Ordering::SeqCst) + 1;
+                async move {
+                    if n == 2 {
+                        Err(PrioError::Storage("injected open failure".into()))
+                    } else {
+                        Ok(taskchampion::storage::inmemory::InMemoryStorage::new())
+                    }
+                }
+            },
+            |_| async { Ok(false) },
+        )
+        .await
+        .unwrap();
+        e.exec(Command::AddTask(new_task("precious")))
+            .await
+            .unwrap();
+        let before = e.snapshot();
+        let Err(PrioError::Storage(m)) = e.wipe(true).await else {
+            panic!("the wipe must fail")
+        };
+        assert!(m.contains("previous data restored"), "{m}");
+        assert_eq!(e.snapshot().tasks, before.tasks);
+        // Without keep_data there is nothing to restore, and it says so by saying nothing.
+        calls.store(1, Ordering::SeqCst);
+        let Err(PrioError::Storage(m)) = e.wipe(false).await else {
+            panic!("the wipe must fail")
+        };
+        assert!(!m.contains("restored"), "{m}");
     }
 
     #[tokio::test]
