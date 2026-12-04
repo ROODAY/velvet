@@ -6,7 +6,7 @@ This is the list of every difference that remains between the Prio web app (`app
 
 The sample data was created with the CLI and synced into the web app. Prio (a production build served by `npm run preview`) was opened in a Chrome tab next to Google Tasks, in a test Google account and browser profile. The comparison followed `prio-reference/checklist.md`, screen by screen, over two rounds. Prio was checked in dark and light. Google could only be observed in dark, because the test profile follows the OS dark setting. Gaps from the first round were fixed in batches (shell, cards, menus and dialogs, pickers) and the second round compared again. What is listed below is what was still different after round 2.
 
-Google's light theme was checked against the Tasks panel in Gmail (light), which uses the same colours as Prio's light theme: accent #0B57D0, text #1F1F1F, secondary text and icons #444746, chip outlines #C4C7C5, hover rows #F0F4F9. Google's narrow-window layout could not be observed.
+Google's light theme was checked against the Tasks panel in Gmail (light), which uses the same colours as Prio's light theme: accent #0B57D0, text #1F1F1F, secondary text and icons #444746, chip outlines #C4C7C5, hover rows #F0F4F9. Google's board was measured at widths from 500 to 2560 px, and Prio's matches it: cards side by side, 300 to 680 px wide, scrolling sideways once they reach 300 px.
 
 The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `apps/web/e2e/visual.spec.ts`) record how Prio looks today, in light and dark. See the header of that spec for how to regenerate them.
 
@@ -28,7 +28,6 @@ The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `app
 
 ## Deliberate: behaviour choices
 
-- In a narrow window the board's cards wrap onto the next row, where Google scrolls horizontally. Reason: easier on laptops. Google's narrow-window behaviour could not be observed.
 - The light theme was checked against the Tasks panel in Gmail rather than tasks.google.com, whose light theme couldn't be shown in the test profile. Colours match; the Gmail panel strikes through completed titles, but Prio follows the full-page app, which doesn't.
 - Esc in the inline editor saves, the same as Shift+Enter and clicking outside. Google treats all of these as "Exit edit mode" and saves edits live.
 - Reminders fire only while a Prio tab is open. There are no push or background reminders on the web in phase 2.
@@ -46,4 +45,3 @@ The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `app
 
 - In the Create dialog, the "Add title" field spans the icon column. In Google it starts at the field column.
 - The editor's drag handle (the six dots on the left edge) is not shown while editing.
-- At laptop widths (1280 to 1512 CSS px) the board shows one full-width card per row and scrolls vertically; Google keeps cards side by side and scrolls horizontally. Reason: this follows from the 676 px card width plus wrapping.

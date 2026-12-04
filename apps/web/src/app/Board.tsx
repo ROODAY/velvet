@@ -12,7 +12,24 @@ import { usePrefs } from "../state/prefs";
 import { ListCard } from "../tasks/ListCard";
 import { listId } from "../lib/listKey";
 
-const boardSx = { flex: 1, minWidth: 0, overflow: "auto", display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "flex-start", gap: "10px", p: 0.5 } as const;
+/**
+ * Google's board: one row of cards that never wraps. Cards share the width between 300 and 680 px (see `ListCard`);
+ * once they reach 300 the board scrolls sideways. The row is at least as wide as the board, so few cards centre.
+ */
+const boardSx = { flex: 1, minWidth: 0, overflow: "auto", display: "flex", alignItems: "flex-start" } as const;
+// Centred with auto margins rather than `justify-content: center`, which would push an overflowing first card past
+// the left edge, out of scroll reach. The auto margins collapse to 0 once the row overflows.
+const rowSx = {
+  display: "flex",
+  flex: "0 1 auto",
+  minWidth: "100%",
+  boxSizing: "border-box",
+  alignItems: "flex-start",
+  pl: "16px",
+  pr: "8px",
+  "& > :first-of-type": { ml: "auto" },
+  "& > :last-of-type": { mr: "auto" },
+} as const;
 
 /** One card per visible list, all from a single `allTasks` call. */
 function AllBoard({ lists }: { lists: ListSummary[] }) {
@@ -34,23 +51,25 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
 
   return (
     <Box component="main" sx={boardSx}>
-      {data && (
-        <BoardDnd views={data} lists={lists}>
-          {data.map((v) => (
-            <ListCard
-              key={listId(v.list.key)}
-              title={v.list.name}
-              addLabel="Add a task"
-              list={v.list.key}
-              open={v.open}
-              completed={v.completed}
-              lists={lists}
-              summary={v.list}
-              onMoveList={(action) => moveList(v.list.key, action)}
-            />
-          ))}
-        </BoardDnd>
-      )}
+      <Box sx={rowSx}>
+        {data && (
+          <BoardDnd views={data} lists={lists}>
+            {data.map((v) => (
+              <ListCard
+                key={listId(v.list.key)}
+                title={v.list.name}
+                addLabel="Add a task"
+                list={v.list.key}
+                open={v.open}
+                completed={v.completed}
+                lists={lists}
+                summary={v.list}
+                onMoveList={(action) => moveList(v.list.key, action)}
+              />
+            ))}
+          </BoardDnd>
+        )}
+      </Box>
     </Box>
   );
 }
@@ -62,7 +81,9 @@ function StarredBoard({ lists }: { lists: ListSummary[] }) {
   const { data } = useView(fetchStarred);
   return (
     <Box component="main" sx={boardSx}>
-      {data && <ListCard title="Starred" addLabel="Add a starred task" list="MyTasks" starred open={data.map((task) => ({ task, subtasks: [] }))} completed={[]} lists={lists} />}
+      <Box sx={rowSx}>
+        {data && <ListCard title="Starred" addLabel="Add a starred task" list="MyTasks" starred open={data.map((task) => ({ task, subtasks: [] }))} completed={[]} lists={lists} />}
+      </Box>
     </Box>
   );
 }

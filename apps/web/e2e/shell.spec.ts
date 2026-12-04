@@ -117,7 +117,7 @@ test("visual parity: card width, top bar, buttons, hidden drag handle", async ({
   await openApp(page);
   const card = page.getByTestId("list-card").first();
   const box = (await card.boundingBox())!;
-  expect(Math.abs(box.width - 676)).toBeLessThan(2);
+  expect(Math.abs(box.width - 680)).toBeLessThan(2);
   expect((await page.locator("header").boundingBox())!.height).toBe(64);
   expect((await sidebar(page).boundingBox())!.width).toBe(256);
   const create = sidebar(page).getByRole("button", { name: "Create", exact: true });
@@ -130,20 +130,43 @@ test("visual parity: card width, top bar, buttons, hidden drag handle", async ({
   expect(Math.abs((await paper.boundingBox())!.width - 540)).toBeLessThan(2);
 });
 
-for (const width of [800, 1280]) {
-  test(`cards wrap without horizontal overflow at ${width}px wide`, async ({ freshPage: page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await openApp(page);
-    await page.evaluate(() => window.__prio!.call({ op: "exec", command: { CreateList: { name: "Errands" } } }));
-    const cards = page.getByTestId("list-card");
-    await expect(cards).toHaveCount(2);
-    const board = page.getByRole("main");
-    const overflow = await board.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
-    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client);
-    // Neither card is wider than the room beside the sidebar, and the second wraps below the first.
-    const first = (await cards.nth(0).boundingBox())!;
-    const second = (await cards.nth(1).boundingBox())!;
-    expect(first.width).toBeLessThanOrEqual(width - 256);
-    expect(second.y).toBeGreaterThan(first.y);
-  });
-}
+// Google's board: cards stay side by side in one row, sharing the width between 300 and 680 px, and the board
+// scrolls sideways once they reach 300.
+test("cards shrink side by side at the default laptop size", async ({ freshPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openApp(page);
+  await page.evaluate(() => window.__prio!.call({ op: "exec", command: { CreateList: { name: "Errands" } } }));
+  const cards = page.getByTestId("list-card");
+  await expect(cards).toHaveCount(2);
+  const first = (await cards.nth(0).boundingBox())!;
+  const second = (await cards.nth(1).boundingBox())!;
+  expect(second.y).toBe(first.y);
+  expect(second.x).toBeGreaterThan(first.x + first.width);
+  expect(Math.abs(first.width - second.width)).toBeLessThan(1);
+  expect(first.width).toBeGreaterThan(300);
+  expect(first.width).toBeLessThan(680);
+  const board = await page.getByRole("main").evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  expect(board.scroll).toBeLessThanOrEqual(board.client);
+});
+
+test("cards stop at 300 px and the board scrolls sideways in a narrow window", async ({ freshPage: page }) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await openApp(page);
+  await page.evaluate(() => window.__prio!.call({ op: "exec", command: { CreateList: { name: "Errands" } } }));
+  const cards = page.getByTestId("list-card");
+  await expect(cards).toHaveCount(2);
+  const first = (await cards.nth(0).boundingBox())!;
+  const second = (await cards.nth(1).boundingBox())!;
+  expect(Math.round(first.width)).toBe(300);
+  expect(Math.round(second.width)).toBe(300);
+  expect(second.y).toBe(first.y);
+  const main = page.getByRole("main");
+  const board = await main.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  expect(board.scroll).toBeGreaterThan(board.client);
+  // Scrolled fully to the right, the second card is in view and the first card's left edge is not cut off at the start.
+  await main.evaluate((el) => el.scrollTo({ left: 0 }));
+  expect((await cards.nth(0).boundingBox())!.x).toBeGreaterThanOrEqual((await main.boundingBox())!.x);
+  await main.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
+  const after = (await cards.nth(1).boundingBox())!;
+  expect(after.x + after.width).toBeLessThanOrEqual(800);
+});

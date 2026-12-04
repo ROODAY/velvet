@@ -125,7 +125,9 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
           });
           await page.waitForTimeout(250); // transitions of menus and dialogs
         };
-        const options = { animations: "disabled", caret: "hide", maxDiffPixelRatio: 0.01, mask: mask(page) } as const;
+        // A tight per-pixel colour threshold: Prio's card and page colours differ only slightly (#131313 on #1f1f1f in
+        // dark), so the default (0.2) treats them as equal and a whole layout change passes on text pixels alone.
+        const options = { animations: "disabled", caret: "hide", threshold: 0.01, maxDiffPixelRatio: 0.01, mask: mask(page) } as const;
         await run({
           page,
           theme,

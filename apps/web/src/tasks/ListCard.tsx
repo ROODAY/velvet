@@ -216,11 +216,15 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
       sx={(t) => ({
         position: "relative",
         zIndex: isDragging ? 3 : 0,
-        width: "min(676px, 100%)",
+        // Google's card: shares the row's width between 300 and 680 px, all cards alike.
+        flex: "1 1 680px",
+        minWidth: 300,
+        maxWidth: 680,
+        mx: "4px",
+        mb: "4px",
         bgcolor: t.custom.card,
         borderRadius: 3,
         pb: 1,
-        flexShrink: 0,
         overflow: "hidden",
         outline: dropHint ? "2px solid" : "none",
         outlineColor: "primary.main",
