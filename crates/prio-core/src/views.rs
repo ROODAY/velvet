@@ -378,16 +378,21 @@ pub fn reminders(
     to: DateTime<Utc>,
     all_day_at: Option<NaiveTime>,
 ) -> Vec<Reminder> {
-    let today = from.with_timezone(&index.tz).date_naive();
     let mut out: Vec<Reminder> = index
         .tasks
         .values()
-        .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, today))
+        .filter(|t| t.status == TaskStatus::Open)
         .filter_map(|t| {
             let (fire_at, all_day) = match t.when.as_ref()? {
                 When::At(at) => (*at, false),
                 When::AllDay(d) => (local_instant(*d, all_day_at?, index.tz)?, true),
             };
+            // A repeat successor is hidden from views until its day, but its
+            // reminder fires on time: judge it against the day it fires, not `from`.
+            let today = fire_at.with_timezone(&index.tz).date_naive();
+            if hidden(index, t, today) {
+                return None;
+            }
             (from <= fire_at && fire_at < to).then(|| Reminder {
                 task: t.id,
                 title: t.title.clone(),
@@ -973,10 +978,33 @@ mod tests {
         s.complete(id).await.unwrap();
         let nine = NaiveTime::from_hms_opt(9, 0, 0);
         let at = |d: u32, h: u32| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
-        // Window starting on the 3rd: successor (4th) is hidden.
-        assert!(reminders(s.index(), at(3, 0), at(5, 0), nine).is_empty());
-        // Window starting on the 4th: it is due.
+        // The successor (4th, 9:00) reminds on time whatever day the window starts.
+        assert_eq!(reminders(s.index(), at(3, 0), at(5, 0), nine).len(), 1);
         assert_eq!(reminders(s.index(), at(4, 0), at(5, 0), nine).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn successor_reminder_fires_on_time() {
+        let mut s = crate::test_support::mem_store(Tz::UTC).await;
+        let t = |d: u32, h: u32, m: u32| Utc.with_ymd_and_hms(2026, 6, d, h, m, 0).unwrap();
+        let id = s
+            .add_task(NewTask {
+                list: ListKey::MyTasks,
+                parent: None,
+                title: "pill".into(),
+                details: String::new(),
+                when: Some(When::At(t(1, 0, 15))),
+                deadline: None,
+                starred: false,
+                repeat: Some(daily()),
+            })
+            .await
+            .unwrap();
+        s.complete(id).await.unwrap();
+        // The successor fires 2026-06-02 00:15; `from` is on the previous day.
+        let r = reminders(s.index(), t(1, 23, 30), t(2, 12, 0), None);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!(r[0].fire_at, t(2, 0, 15));
     }
 
     fn task_lookup_id(idx: &Index, id: TaskId) -> Option<TaskItem> {

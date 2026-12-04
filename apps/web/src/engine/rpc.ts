@@ -1,5 +1,6 @@
 import type { Command } from "../core/generated/Command";
 import type { ErrorBody } from "../core/generated/ErrorBody";
+import type { Reminder } from "../core/generated/Reminder";
 import type { ListKey } from "../core/generated/ListKey";
 
 export type SyncState = {
@@ -15,6 +16,9 @@ export type Request = { id: number } & (
   | { op: "starred" }
   | { op: "task"; taskId: string }
   | { op: "reminders"; fromMs: number; toMs: number; allDayMinutes: number | null }
+  /** The core's reminder policy: what to show now and what to arm timers for. `shown` maps key to fire time (ms). */
+  | { op: "planReminders"; list: Reminder[]; nowMs: number; shown: Record<string, number> }
+  | { op: "pruneShown"; shown: Record<string, number>; nowMs: number }
   | { op: "sync" }
   | { op: "setKey"; key: string }
   | { op: "clearKey" }

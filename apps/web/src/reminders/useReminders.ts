@@ -9,7 +9,7 @@ import { useEngine } from "../state/EngineProvider";
 import { currentPrefs, usePrefs } from "../state/prefs";
 import { useSnack } from "../tasks/Snackbar";
 import { requestOpenTask } from "./openTask";
-import { LATE_WINDOW_MS, isLate, planReminders, reminderKey } from "./scheduler";
+import { LATE_WINDOW_MS, planReminders, pruneShown, type ReminderPlan, type ShownMap } from "./scheduler";
 import { loadShown, saveShown } from "./shown";
 
 const LOCK_NAME = "prio-reminders";
@@ -46,13 +46,13 @@ export async function requestNotificationPermission(): Promise<void> {
   }
 }
 
-function show(r: Reminder, nowMs: number): void {
+function show(r: Reminder, key: string, late: boolean, nowMs: number): void {
   const tz = localTz();
   const fireMs = Date.parse(r.fire_at);
   const when: When = r.all_day ? { AllDay: todayYmd(new Date(fireMs), tz) } : { At: r.fire_at };
   const label = whenLabel(when, new Date(nowMs), tz);
-  const body = isLate(fireMs, nowMs) ? `Late: ${label}` : label;
-  const n = new Notification(r.title, { tag: reminderKey(r), body });
+  const body = late ? `Late: ${label}` : label;
+  const n = new Notification(r.title, { tag: key, body });
   n.onclick = () => {
     window.focus();
     n.close();
@@ -118,12 +118,20 @@ export function useReminders(): void {
       if (stopped || mine !== seq) return;
       clearTimers();
       const now = Date.now();
-      const shown = loadShown(now);
-      const plan = planReminders(list, now, new Set(Object.keys(shown)));
-      for (const r of plan.fireNow) {
-        shown[reminderKey(r)] = Date.parse(r.fire_at);
+      let shown: ShownMap;
+      let plan: ReminderPlan;
+      try {
+        shown = await pruneShown(engine, loadShown(), now);
+        plan = await planReminders(engine, list, now, shown);
+      } catch (e) {
+        console.error("reminder plan failed", e);
+        return;
+      }
+      if (stopped || mine !== seq) return;
+      for (const { reminder: r, key, late } of plan.fire_now) {
+        shown[key] = Date.parse(r.fire_at);
         try {
-          show(r, now);
+          show(r, key, late, now);
         } catch (e) {
           console.error("notification failed", e);
         }
@@ -131,7 +139,7 @@ export function useReminders(): void {
       saveShown(shown);
       // A timer re-plans rather than showing its own reminder: a task completed or moved meanwhile is not announced.
       // One timer, for the earliest pending reminder (simultaneous ones are shown together by the re-plan).
-      if (plan.timers.length > 0) timers = [setTimeout(() => void replan(), Math.min(...plan.timers.map((t) => t.inMs)))];
+      if (plan.timers.length > 0) timers = [setTimeout(() => void replan(), Math.min(...plan.timers.map((t) => t.in_ms)))];
     };
 
     void replan();

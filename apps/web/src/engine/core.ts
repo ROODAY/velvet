@@ -190,6 +190,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return JSON.parse(prio.task(req.taskId));
       case "reminders":
         return JSON.parse(prio.reminders(req.fromMs, req.toMs, req.allDayMinutes ?? undefined));
+      case "planReminders":
+        return JSON.parse(PrioWasm.planReminders(JSON.stringify(req.list), req.nowMs, JSON.stringify(req.shown)));
+      case "pruneShown":
+        return JSON.parse(PrioWasm.pruneShown(JSON.stringify(req.shown), req.nowMs));
       case "sync":
         return requestSync();
       case "setKey": {
