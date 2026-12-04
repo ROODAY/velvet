@@ -1,4 +1,5 @@
 // The engine host shared by the SharedWorker and dedicated-worker entry points.
+/// <reference types="vite/client" />
 import init, { PrioWasm } from "../../pkg/prio_wasm.js";
 import type { KeyInfo } from "../core/generated/KeyInfo";
 import {
@@ -23,7 +24,8 @@ const SWEEP_INTERVAL_MS = 30_000;
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // Playwright's page.clock does not reach workers, so tests shift the worker's clock through
-// the `testNow` request. Always 0 in normal use.
+// the `testNow` request. Only an e2e build (VITE_E2E=1, set by the e2e webServer) honours it;
+// otherwise the offset is always 0.
 let nowOffset = 0;
 const now = () => Date.now() + nowOffset;
 
@@ -63,7 +65,7 @@ export interface PortLike {
 }
 
 /** Starts the engine (once per worker) and returns the connection handler. */
-export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) => void } {
+export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) => void; ready: Promise<void> } {
 
   type PortState = { visible: boolean; lastSeen: number };
   const ports = new Map<PortLike, PortState>();
@@ -210,6 +212,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "generateKey":
         return PrioWasm.generateKey(`${self.location.origin}/sync`);
       case "testNow":
+        if (import.meta.env.VITE_E2E !== "1") throw new Error("testNow is only available in e2e builds");
+        if (req.ms !== null && !Number.isFinite(req.ms)) throw new Error("testNow needs a finite ms or null");
         nowOffset = req.ms === null ? 0 : req.ms - Date.now();
         checkDay();
         return null;
@@ -220,6 +224,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     }
   }
 
+  // Resolves once the engine is set up; rejects if setup fails.
   const ready: Promise<void> = (async () => {
     await init();
     prio = await PrioWasm.open(DB_NAME, tz);
@@ -270,5 +275,5 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     };
   }
 
-  return { attach };
+  return { attach, ready };
 }

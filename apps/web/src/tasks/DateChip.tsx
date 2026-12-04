@@ -30,6 +30,8 @@ function Clear({ onClear, label }: { onClear: () => void; label: string }) {
 
 /** The date (and time) chip; today's is accent-coloured, others neutral. */
 export function DateChip({ when, repeating, now, tz, onClear }: Common & { when: When; repeating?: boolean }) {
+  const label = whenLabel(when, now, tz);
+  if (label === "") return null; // malformed value: the task still renders, without a chip
   const today = "AllDay" in when ? when.AllDay === todayYmd(now, tz) : todayYmd(new Date(Date.parse(when.At)), tz) === todayYmd(now, tz);
   return (
     <Box
@@ -37,7 +39,7 @@ export function DateChip({ when, repeating, now, tz, onClear }: Common & { when:
       sx={{ ...chipSx, color: today ? "primary.main" : "text.secondary", borderColor: today ? "primary.main" : "divider" }}
     >
       <Icon name="schedule" size={14} />
-      <span data-testid="chip-label">{whenLabel(when, now, tz)}</span>
+      <span data-testid="chip-label">{label}</span>
       {repeating && <Icon name="repeat" size={14} />}
       {onClear && <Clear onClear={onClear} label="Clear date" />}
     </Box>
@@ -45,10 +47,12 @@ export function DateChip({ when, repeating, now, tz, onClear }: Common & { when:
 }
 
 export function DeadlineChip({ deadline, now, tz, onClear }: Common & { deadline: string }) {
+  const label = deadlineLabel(deadline, now, tz);
+  if (label === "") return null;
   return (
     <Box data-testid="deadline-chip" sx={{ ...chipSx, color: "text.secondary", borderColor: "divider" }}>
       <Icon name="target" size={14} />
-      <span data-testid="chip-label">{deadlineLabel(deadline, now, tz)}</span>
+      <span data-testid="chip-label">{label}</span>
       {onClear && <Clear onClear={onClear} label="Clear deadline" />}
     </Box>
   );
@@ -56,10 +60,12 @@ export function DeadlineChip({ deadline, now, tz, onClear }: Common & { deadline
 
 /** On a completed repeating task: when its successor is due. */
 export function NextChip({ next, now, tz }: Common & { next: When }) {
+  const label = nextLabel(next, now, tz);
+  if (label === "") return null;
   return (
     <Box data-testid="next-chip" sx={{ ...chipSx, color: "text.secondary", borderColor: "divider" }}>
       <Icon name="repeat" size={14} />
-      <span data-testid="chip-label">{nextLabel(next, now, tz)}</span>
+      <span data-testid="chip-label">{label}</span>
     </Box>
   );
 }

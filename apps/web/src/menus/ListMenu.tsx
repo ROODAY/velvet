@@ -1,0 +1,128 @@
+import { useState } from "react";
+import { Box, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Typography } from "@mui/material";
+import type { ListSummary } from "../core/generated/ListSummary";
+import type { SortMode } from "../core/generated/SortMode";
+import { Icon } from "../app/Icon";
+import { ConfirmDialog } from "../dialogs/ConfirmDialog";
+import { ListNameDialog } from "../dialogs/ListNameDialog";
+import { useEngine } from "../state/EngineProvider";
+import { useRun } from "../state/useRun";
+
+const SORTS: [SortMode, string][] = [
+  ["MyOrder", "My order"],
+  ["Date", "Date"],
+  ["Deadline", "Deadline"],
+  ["StarredRecently", "Starred recently"],
+  ["Title", "Title"],
+];
+
+type Props = {
+  list: ListSummary;
+  /** Position among all lists; the first list has no "Move list to first position". */
+  index: number;
+  completedCount: number;
+  onPrint(): void;
+};
+
+/** The ⋮ menu in a list card's header. */
+export function ListMenu({ list, index, completedCount, onPrint }: Props) {
+  const engine = useEngine();
+  const run = useRun();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const close = () => setAnchor(null);
+  const isDefault = list.key === "MyTasks";
+
+  const rename = async (name: string) => {
+    if (!engine) throw new Error("Engine not ready");
+    await engine.call({ op: "exec", command: { RenameList: { list: list.key, name } } });
+    setRenaming(false);
+  };
+
+  return (
+    <>
+      <IconButton aria-label="List options" aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)}>
+        <Icon name="more_vert" />
+      </IconButton>
+      <Menu anchorEl={anchor} open={anchor !== null} onClose={close} slotProps={{ list: { dense: true } }}>
+        <Typography sx={{ px: 2, py: 0.5, fontSize: 12, color: "text.secondary" }}>Sort by</Typography>
+        {SORTS.map(([mode, label]) => (
+          <MenuItem
+            key={mode}
+            role="menuitemradio"
+            aria-checked={list.sort === mode}
+            onClick={() => {
+              close();
+              if (list.sort !== mode) void run({ SetListSort: { list: list.key, sort: mode } });
+            }}
+          >
+            <ListItemIcon sx={{ minWidth: 32 }}>{list.sort === mode && <Icon name="check" size={18} />}</ListItemIcon>
+            {label}
+          </MenuItem>
+        ))}
+        <Divider />
+        <MenuItem
+          onClick={() => {
+            close();
+            setRenaming(true);
+          }}
+        >
+          Rename list
+        </MenuItem>
+        <MenuItem
+          disabled={isDefault}
+          onClick={() => {
+            close();
+            setDeleting(true);
+          }}
+        >
+          <ListItemText primary="Delete list" secondary={isDefault ? "Default list can't be deleted" : undefined} />
+        </MenuItem>
+        {index > 0 && (
+          <MenuItem
+            onClick={() => {
+              close();
+              void run({ MoveList: { list: list.key, to_index: 0 } });
+            }}
+          >
+            Move list to first position
+          </MenuItem>
+        )}
+        <Divider />
+        <MenuItem
+          onClick={() => {
+            close();
+            onPrint();
+          }}
+        >
+          Print list
+        </MenuItem>
+        <MenuItem
+          disabled={completedCount === 0}
+          onClick={() => {
+            close();
+            void run({ DeleteCompleted: { list: list.key } });
+          }}
+        >
+          Delete all completed tasks
+        </MenuItem>
+      </Menu>
+      {/* Dialogs render in portals but React bubbles their events: keep them out of the card. */}
+      <Box component="span" onClick={(e) => e.stopPropagation()} sx={{ display: "contents" }}>
+        <ListNameDialog open={renaming} title="Rename list" initialName={list.name} onSubmit={rename} onClose={() => setRenaming(false)} />
+        <ConfirmDialog
+          open={deleting}
+          title="Delete this list?"
+          message="All tasks in this list will be permanently deleted"
+          confirmLabel="Delete"
+          onClose={() => setDeleting(false)}
+          onConfirm={() => {
+            setDeleting(false);
+            void run({ DeleteList: { list: list.key } });
+          }}
+        />
+      </Box>
+    </>
+  );
+}

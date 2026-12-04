@@ -1,0 +1,159 @@
+import { useState } from "react";
+import { Box, Divider, IconButton, ListItemIcon, Menu, MenuItem } from "@mui/material";
+import type { CommandOutput } from "../core/generated/CommandOutput";
+import type { ListKey } from "../core/generated/ListKey";
+import type { ListSummary } from "../core/generated/ListSummary";
+import type { TaskItem } from "../core/generated/TaskItem";
+import { Icon } from "../app/Icon";
+import { DeadlinePicker } from "../dialogs/DeadlinePicker";
+import { ListNameDialog } from "../dialogs/ListNameDialog";
+import { listId } from "../lib/listKey";
+import { useEngine } from "../state/EngineProvider";
+import { useRun } from "../state/useRun";
+import { useSnack } from "../tasks/Snackbar";
+
+type Props = {
+  item: TaskItem;
+  isSubtask: boolean;
+  /** First among its siblings: "Move to top" is hidden. */
+  isFirst: boolean;
+  lists: ListSummary[];
+  now: Date;
+  tz: string;
+  onAddSubtask(): void;
+  onDelete(): void;
+};
+
+const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
+
+/** The ⋮ menu of a task row. Items follow the task: no deadline or subtask for a repeating task, etc. */
+export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtask, onDelete }: Props) {
+  const engine = useEngine();
+  const run = useRun();
+  const snack = useSnack();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [deadlineAt, setDeadlineAt] = useState<HTMLElement | null>(null);
+  const [newList, setNewList] = useState(false);
+  const repeating = item.repeat !== null;
+  const close = () => setAnchor(null);
+
+  const moveTo = async (key: ListKey, name: string) => {
+    const out = await run({ MoveTask: { id: item.id, to: { list: key, parent: null, after: null } } });
+    if (out !== undefined) snack(`Task moved to ${name}`, { undo: true });
+  };
+
+  const createListAndMove = async (name: string) => {
+    if (!engine) throw new Error("Engine not ready");
+    const out = await engine.call<CommandOutput>({ op: "exec", command: { CreateList: { name } } });
+    if (typeof out !== "object" || !("List" in out)) throw new Error("Unexpected reply from the engine");
+    setNewList(false);
+    await moveTo(out.List, name);
+  };
+
+  return (
+    // Menus and dialogs render in portals but React still bubbles their events here: keep them away from the row.
+    <Box component="span" onClick={stop} onKeyDown={stop} sx={{ display: "contents" }}>
+      <IconButton
+        size="small"
+        className="row-hover"
+        aria-label="Task options"
+        aria-haspopup="menu"
+        onClick={(e) => setAnchor(e.currentTarget)}
+        sx={{ opacity: anchor ? 1 : 0, color: "text.secondary" }}
+      >
+        <Icon name="more_vert" size={20} />
+      </IconButton>
+      <Menu anchorEl={anchor} open={anchor !== null && deadlineAt === null} onClose={close} slotProps={{ list: { dense: true } }}>
+        {!repeating && (
+          <MenuItem
+            onClick={() => {
+              setDeadlineAt(anchor);
+              close();
+            }}
+          >
+            Add deadline
+          </MenuItem>
+        )}
+        {!isSubtask && !repeating && (
+          <MenuItem
+            onClick={() => {
+              close();
+              onAddSubtask();
+            }}
+          >
+            Add a subtask
+          </MenuItem>
+        )}
+        {isSubtask && (
+          <MenuItem
+            onClick={() => {
+              close();
+              void run({ MoveTask: { id: item.id, to: { list: item.list, parent: null, after: item.parent } } });
+            }}
+          >
+            Unindent
+          </MenuItem>
+        )}
+        {!isFirst && (
+          <MenuItem
+            onClick={() => {
+              close();
+              void run({ MoveTask: { id: item.id, to: { list: item.list, parent: item.parent, after: null } } });
+            }}
+          >
+            Move to top
+          </MenuItem>
+        )}
+        <MenuItem
+          onClick={() => {
+            close();
+            onDelete();
+          }}
+        >
+          Delete
+        </MenuItem>
+        <Divider />
+        {lists.map((l) => {
+          const current = listId(l.key) === listId(item.list);
+          return (
+            <MenuItem
+              key={listId(l.key)}
+              role="menuitemradio"
+              aria-checked={current}
+              onClick={() => {
+                close();
+                if (!current) void moveTo(l.key, l.name);
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: 32 }}>{current && <Icon name="check" size={18} />}</ListItemIcon>
+              {l.name}
+            </MenuItem>
+          );
+        })}
+        <MenuItem
+          onClick={() => {
+            close();
+            setNewList(true);
+          }}
+        >
+          <ListItemIcon sx={{ minWidth: 32 }}>
+            <Icon name="add" size={18} />
+          </ListItemIcon>
+          New list
+        </MenuItem>
+      </Menu>
+      <DeadlinePicker
+        anchorEl={deadlineAt}
+        value={item.deadline}
+        now={now}
+        tz={tz}
+        onClose={() => setDeadlineAt(null)}
+        onDone={(ymd) => {
+          setDeadlineAt(null);
+          void run({ UpdateTask: { id: item.id, patch: { deadline: ymd } } });
+        }}
+      />
+      <ListNameDialog open={newList} title="New list" onSubmit={createListAndMove} onClose={() => setNewList(false)} />
+    </Box>
+  );
+}

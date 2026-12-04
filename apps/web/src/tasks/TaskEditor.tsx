@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Box, ButtonBase, IconButton, InputBase } from "@mui/material";
+import type { RepeatRule } from "../core/generated/RepeatRule";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { When } from "../core/generated/When";
 import { Icon } from "../app/Icon";
 import { addDays, todayYmd } from "../lib/dateLabels";
+import { DateTimePicker } from "../dialogs/DateTimePicker";
+import { RepeatDialog } from "../dialogs/RepeatDialog";
 import { DateChip, DeadlineChip } from "./DateChip";
 
-export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null };
+export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null };
 
 type Props = {
   /** The task being edited; absent when adding. */
@@ -14,8 +17,12 @@ type Props = {
   isSubtask: boolean;
   now: Date;
   tz: string;
-  /** `chain`: Enter while adding, so the caller opens a fresh editor. */
-  onSave(v: EditorValues, chain: boolean): void;
+  /**
+   * `chain`: Enter while adding, so the caller opens a fresh editor. `base` holds the values the editor
+   * opened with, so the caller can send only what the user changed. Resolves false when the save failed:
+   * the editor then stays open with what was typed.
+   */
+  onSave(v: EditorValues, chain: boolean, base: EditorValues): Promise<boolean>;
   onCancel(): void;
 };
 
@@ -35,12 +42,18 @@ const quickChipSx = (selected: boolean) =>
 
 /** Inline editor for adding or editing a task: saves on Enter or a click outside, cancels on Escape or an empty title. */
 export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Props) {
-  const [values, setValues] = useState<EditorValues>({
+  // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
+  const [base] = useState<EditorValues>(() => ({
     title: initial?.title ?? "",
     details: initial?.details ?? "",
     when: initial?.when ?? null,
     deadline: initial?.deadline ?? null,
-  });
+    repeat: initial?.repeat ?? null,
+  }));
+  const [values, setValues] = useState<EditorValues>(base);
+  const [busy, setBusy] = useState(false);
+  const [pickerAt, setPickerAt] = useState<HTMLElement | null>(null);
+  const [repeatOpen, setRepeatOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
@@ -62,7 +75,11 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
       return;
     }
     finished.current = true;
-    save({ ...v, title }, chain);
+    setBusy(true);
+    void save({ ...v, title }, chain, base).then((ok) => {
+      if (!ok) finished.current = false; // keep the editor and the typed text
+      setBusy(false);
+    });
   };
 
   useEffect(() => {
@@ -71,15 +88,26 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
     if (initial) el?.select();
     // Clicks outside save. Capture phase, so this runs before the clicked element's own handler
     // (e.g. another row opening its editor). Popovers and dialogs opened from the editor render in
-    // portals and are not "outside".
+    // portals and are not "outside". A press that starts inside and ends elsewhere (a select inside a
+    // dialog opens a backdrop under the pointer; the click then lands on a common ancestor) is not outside either.
+    const isInside = (target: Element | null) =>
+      !target || !!box.current?.contains(target) || !!target.closest(".MuiPopover-root, .MuiModal-root, [data-keep-editor]");
+    let pressedInside = false;
+    const onDown = (e: PointerEvent) => {
+      pressedInside = isInside(e.target as Element | null);
+    };
     const onClick = (e: MouseEvent) => {
-      const target = e.target as Element | null;
-      if (!target || box.current?.contains(target)) return;
-      if (target.closest(".MuiPopover-root, .MuiModal-root, [data-keep-editor]")) return;
+      const wasInside = pressedInside;
+      pressedInside = false;
+      if (wasInside || isInside(e.target as Element | null)) return;
       finish(false);
     };
+    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("click", onClick, true);
-    return () => document.removeEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("click", onClick, true);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only; `finish` reads refs
   }, []);
 
@@ -100,7 +128,8 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
       data-testid="task-editor"
       sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1.5, py: 1, bgcolor: "action.hover", ml: isSubtask ? 6.5 : 0 }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        // Escape in a picker or dialog (rendered in a portal) must not cancel the editor.
+        if (e.key === "Escape" && box.current?.contains(e.target as Node)) {
           e.preventDefault();
           finished.current = true;
           onCancel();
@@ -113,13 +142,15 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
           multiline
           fullWidth
           value={values.title}
-          onChange={(e) => set({ title: e.target.value })}
+          // The title is a single line: Enter saves, Shift+Enter inserts nothing, pasted line breaks become spaces.
+          onChange={(e) => set({ title: e.target.value.replace(/[\r\n]+/g, " ") })}
           inputRef={titleInput}
           placeholder="Title"
+          readOnly={busy}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              finish(initial === undefined);
+              if (!e.shiftKey) finish(initial === undefined);
             }
           }}
           sx={{ fontSize: 14, p: 0, "& textarea": { overflowWrap: "anywhere" } }}
@@ -134,6 +165,7 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
             value={values.details}
             onChange={(e) => set({ details: e.target.value })}
             placeholder="Details"
+            readOnly={busy}
             sx={{ fontSize: 12, p: 0, "& textarea": { overflowWrap: "anywhere" } }}
           />
         </Box>
@@ -144,21 +176,52 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
           <ButtonBase onClick={() => quick(tomorrowWhen)} sx={quickChipSx(sameWhen(values.when, tomorrowWhen))}>
             Tomorrow
           </ButtonBase>
-          {/* Opens the date and time picker (wired in Task 8). */}
-          <IconButton size="small" aria-label="Set date and time" sx={{ p: 0.5, border: "1px solid", borderColor: "divider" }}>
+          <IconButton size="small" aria-label="Set date and time" onClick={(e) => setPickerAt(e.currentTarget)} sx={{ p: 0.5, border: "1px solid", borderColor: "divider" }}>
             <Icon name="schedule" size={16} />
           </IconButton>
-          {customWhen && values.when && <DateChip when={values.when} repeating={initial?.repeat != null} now={now} tz={tz} onClear={() => set({ when: null })} />}
+          {(customWhen || values.repeat !== null) && values.when && (
+            <DateChip when={values.when} repeating={values.repeat !== null} now={now} tz={tz} onClear={() => set({ when: null, repeat: null })} />
+          )}
           {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
           <Box sx={{ flex: 1 }} />
           {!isSubtask && (
-            // Opens the repeat dialog (wired in Task 8).
-            <IconButton size="small" aria-label="Repeat" sx={{ p: 0.5 }}>
+            <IconButton size="small" aria-label="Repeat" onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
               <Icon name="repeat" size={18} />
             </IconButton>
           )}
         </Box>
       </Box>
+      <DateTimePicker
+        anchorEl={pickerAt}
+        when={values.when}
+        rule={values.repeat}
+        canRepeat={!isSubtask}
+        now={now}
+        tz={tz}
+        onClose={() => setPickerAt(null)}
+        onClosed={() => titleInput.current?.focus()} // so Enter still saves
+        onDone={(when, repeat) => {
+          set({ when, repeat });
+          setPickerAt(null);
+        }}
+      />
+      <RepeatDialog
+        open={repeatOpen}
+        rule={values.repeat}
+        when={values.when}
+        now={now}
+        tz={tz}
+        onClose={() => setRepeatOpen(false)}
+        onClosed={() => titleInput.current?.focus()}
+        onDone={(repeat, when) => {
+          set({ when, repeat });
+          setRepeatOpen(false);
+        }}
+        onRemove={() => {
+          set({ repeat: null });
+          setRepeatOpen(false);
+        }}
+      />
     </Box>
   );
 }

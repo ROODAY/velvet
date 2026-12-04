@@ -46,6 +46,8 @@ export function SnackProvider({ children }: { children: ReactNode }) {
       >
         <SnackbarContent
           data-testid="snackbar"
+          // Clicking the snackbar (Undo) is not a click outside an open inline editor.
+          data-keep-editor=""
           message={toast?.message}
           action={
             toast?.undo ? (

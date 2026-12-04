@@ -81,4 +81,11 @@ test.describe("without SharedWorker", () => {
     await b.goto("/?test=1");
     await expect(b.getByRole("alert")).toHaveText("Prio is open in another tab", { timeout: 10_000 });
   });
+
+  test("a setup failure is reported as an error, not as ready", async ({ freshPage: a }) => {
+    await a.addInitScript(noShared);
+    await a.route("**/*.wasm", (r) => r.abort());
+    await a.goto("/?test=1");
+    await expect(a.getByRole("alert")).toContainText("engine worker failed", { timeout: 15_000 });
+  });
 });

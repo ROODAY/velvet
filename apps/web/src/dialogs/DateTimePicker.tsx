@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { Box, Button, ButtonBase, Popover, Typography } from "@mui/material";
+import type { RepeatRule } from "../core/generated/RepeatRule";
+import type { When } from "../core/generated/When";
+import { Icon } from "../app/Icon";
+import type { Clock } from "../lib/clock";
+import { todayYmd } from "../lib/dateLabels";
+import { repeatSummary } from "../lib/repeat";
+import { partsToWhen, whenToParts } from "../lib/whenParts";
+import { Calendar } from "./calendar";
+import { RepeatDialog } from "./RepeatDialog";
+import { TimeField } from "./TimeField";
+
+type Props = {
+  anchorEl: HTMLElement | null;
+  when: When | null;
+  rule: RepeatRule | null;
+  /** Subtasks have no repeat row. */
+  canRepeat: boolean;
+  now: Date;
+  tz: string;
+  onDone(when: When, rule: RepeatRule | null): void;
+  onClose(): void;
+  /** After the popover has finished closing (the caller can then move focus). */
+  onClosed?(): void;
+};
+
+/** Calendar, "Set time" and "Repeat", with Cancel and Done. */
+export function DateTimePicker({ anchorEl, onClosed, ...rest }: Props) {
+  return (
+    <Popover
+      open={anchorEl !== null}
+      anchorEl={anchorEl}
+      onClose={rest.onClose}
+      anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+      slotProps={{ transition: { onExited: onClosed } }}
+    >
+      {/* Mounted per open, so each open starts from the current values. */}
+      <Body {...rest} />
+    </Popover>
+  );
+}
+
+function Body({ when, rule: rule0, canRepeat, now, tz, onDone, onClose }: Omit<Props, "anchorEl">) {
+  const start = whenToParts(when, now, tz);
+  const [ymd, setYmd] = useState(start.ymd);
+  const [time, setTime] = useState<Clock | null>(start.time);
+  const [rule, setRule] = useState<RepeatRule | null>(rule0);
+  const [repeating, setRepeating] = useState(false);
+
+  return (
+    <Box sx={{ p: 1, width: 316 }} data-testid="datetime-picker">
+      <Calendar value={ymd} onChange={setYmd} defaultYmd={todayYmd(now, tz)} />
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 1.5, mt: 1 }}>
+        <Icon name="schedule" size={20} />
+        <TimeField value={time} onChange={setTime} label="Set time" placeholder="Set time" clearable />
+      </Box>
+      {canRepeat && (
+        <ButtonBase onClick={() => setRepeating(true)} aria-label="Repeat" sx={{ display: "flex", justifyContent: "flex-start", gap: 1.5, px: 1.5, mt: 1, height: 40, width: "100%", borderRadius: 1 }}>
+          <Icon name="repeat" size={20} />
+          <Typography component="span" sx={{ fontSize: 14 }}>
+            {rule ? repeatSummary(rule) : "Repeat"}
+          </Typography>
+        </ButtonBase>
+      )}
+      <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, p: 1 }}>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" onClick={() => onDone(partsToWhen({ ymd, time }, tz), rule)} sx={{ borderRadius: 5, boxShadow: "none" }}>
+          Done
+        </Button>
+      </Box>
+      <RepeatDialog
+        open={repeating}
+        rule={rule}
+        when={partsToWhen({ ymd, time }, tz)}
+        now={now}
+        tz={tz}
+        onDone={(r, w) => {
+          const p = whenToParts(w, now, tz);
+          setRule(r);
+          setYmd(p.ymd);
+          setTime(p.time);
+          setRepeating(false);
+        }}
+        onRemove={() => {
+          setRule(null);
+          setRepeating(false);
+        }}
+        onClose={() => setRepeating(false)}
+      />
+    </Box>
+  );
+}

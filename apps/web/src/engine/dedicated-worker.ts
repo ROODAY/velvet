@@ -12,9 +12,16 @@ const say = (m: Handshake) => self.postMessage(m);
 
 const RETRY_MS = 3000;
 
-function run(): Promise<never> {
+async function run(): Promise<void> {
+  const host = createEngineHost();
+  try {
+    await host.ready;
+  } catch (e) {
+    startupFailed(e); // `error` instead of `ready`; returning releases the lock
+    return;
+  }
   say({ type: "ready" });
-  const handle = createEngineHost().attach({ postMessage: (m) => self.postMessage(m) });
+  const handle = host.attach({ postMessage: (m) => self.postMessage(m) });
   self.onmessage = (m) => handle(m.data);
   return new Promise<never>(() => {}); // hold the lock until the worker is terminated
 }

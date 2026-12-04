@@ -1,4 +1,6 @@
 import { Alert, Box, CssBaseline, ThemeProvider, useMediaQuery } from "@mui/material";
+import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
+import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import type { EngineClient } from "../engine/client";
 import type { ListSummary } from "../core/generated/ListSummary";
 import { useEngineError, useView } from "../state/EngineProvider";
@@ -21,9 +23,11 @@ export function App() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <SnackProvider>
-        <Shell sidebarOpen={prefs.sidebarOpen} onMenu={() => setPrefs({ sidebarOpen: !prefs.sidebarOpen })} />
-      </SnackProvider>
+      <LocalizationProvider dateAdapter={AdapterDayjs}>
+        <SnackProvider>
+          <Shell sidebarOpen={prefs.sidebarOpen} onMenu={() => setPrefs({ sidebarOpen: !prefs.sidebarOpen })} />
+        </SnackProvider>
+      </LocalizationProvider>
     </ThemeProvider>
   );
 }

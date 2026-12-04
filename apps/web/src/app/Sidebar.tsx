@@ -2,6 +2,9 @@ import { useState } from "react";
 import { Box, ButtonBase, Checkbox, IconButton, Typography } from "@mui/material";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
+import { listId } from "../lib/listKey";
+import { CreateDialog } from "../dialogs/CreateDialog";
+import { localTz } from "../lib/dateLabels";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { useEngine } from "../state/EngineProvider";
 import { usePrefs } from "../state/prefs";
@@ -9,8 +12,7 @@ import { useSnack } from "../tasks/Snackbar";
 import { Icon } from "./Icon";
 import { RouteLink, useRoute, type Route } from "./routes";
 
-/** Stable per-device identifier for a list. */
-export const listId = (key: ListKey): string => JSON.stringify(key);
+export { listId };
 
 const rowSx = {
   display: "flex",
@@ -51,6 +53,8 @@ export function Sidebar({ lists }: { lists: ListSummary[] | undefined }) {
   const route = useRoute();
   const [prefs, setPrefs] = usePrefs();
   const [creating, setCreating] = useState(false);
+  // The moment the create-task dialog was opened (its date and time defaults come from it); null when closed.
+  const [createOpenedAt, setCreateOpenedAt] = useState<Date | null>(null);
   const snack = useSnack();
 
   const toggle = (key: ListKey) => {
@@ -69,7 +73,7 @@ export function Sidebar({ lists }: { lists: ListSummary[] | undefined }) {
   return (
     <Box component="nav" aria-label="Sidebar" sx={{ width: 232, flexShrink: 0, px: 1, pt: 0.5, overflowY: "auto" }}>
       <ButtonBase
-        // Task 8 opens the create-task dialog from here.
+        onClick={() => setCreateOpenedAt(new Date())}
         sx={(t) => ({
           height: 48,
           px: 2.5,
@@ -139,6 +143,7 @@ export function Sidebar({ lists }: { lists: ListSummary[] | undefined }) {
         Create new list
       </ButtonBase>
 
+      <CreateDialog open={createOpenedAt !== null} lists={lists ?? []} now={createOpenedAt ?? new Date()} tz={localTz()} onClose={() => setCreateOpenedAt(null)} />
       <ListNameDialog open={creating} title="Create new list" onSubmit={create} onClose={() => setCreating(false)} />
     </Box>
   );

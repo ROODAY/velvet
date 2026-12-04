@@ -1,0 +1,30 @@
+/* "Print list" marks one card with data-printing, calls window.print(), and removes the mark afterwards.
+   While marked, only that card is visible in print. */
+@media print {
+  body:has([data-printing]) * {
+    visibility: hidden !important;
+  }
+  /* Same prefix as the hiding rule, so these win on specificity. */
+  body:has([data-printing]) [data-printing],
+  body:has([data-printing]) [data-printing] * {
+    visibility: visible !important;
+    color: #000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  [data-printing] {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+  }
+  /* Controls make no sense on paper. */
+  [data-printing] [aria-label="List options"],
+  [data-printing] [aria-label="Task options"],
+  [data-printing] [aria-label="Star task"],
+  [data-printing] [aria-label="Delete task"],
+  [data-printing] [data-add-task] {
+    display: none !important;
+  }
+}

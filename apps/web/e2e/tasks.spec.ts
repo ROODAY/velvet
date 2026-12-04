@@ -150,6 +150,8 @@ test("repeating task completes with reappear message and Next chip", async ({ fr
 test("successor appears after midnight", async ({ freshPage: page }) => {
   const at = (h: number, m: number, d = 3) => new Date(2026, 11, d, h, m);
   // The worker has its own clock that page.clock cannot reach: shift it with the test hook.
+  // Note: `testNow` re-runs the day check itself, so this exercises checkDay (the rollover logic),
+  // not the midnight timer that triggers it in real use.
   const setNow = async (d: Date) => {
     await page.clock.setFixedTime(d);
     await page.evaluate(() => window.__prio!.call({ op: "testNow", ms: Date.now() }));
@@ -259,4 +261,67 @@ test("long and unicode titles", async ({ freshPage: page }) => {
   await page.keyboard.type("!");
   await c.getByTestId("card-title").click();
   await expect(rowTitles(c)).toHaveText([title + "!"]);
+});
+
+test("testNow rejects a non-finite time", async ({ freshPage: page }) => {
+  await openApp(page);
+  await expect(page.evaluate(() => window.__prio!.call({ op: "testNow", ms: Number.NaN }))).rejects.toThrow(/finite/);
+  await expect(page.evaluate(() => window.__prio!.call({ op: "testNow", ms: Number.POSITIVE_INFINITY }))).rejects.toThrow(/finite/);
+  // A valid shift still works, and null restores the real clock.
+  await page.evaluate(() => window.__prio!.call({ op: "testNow", ms: Date.now() }));
+  await page.evaluate(() => window.__prio!.call({ op: "testNow", ms: null }));
+});
+
+test("Undo in the snackbar while an editor is open undoes the toast and keeps the editor", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Other");
+  await addTask(page, "Finished");
+  const c = card(page);
+  await row(c, "Finished").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snack(page, "Task completed")).toBeVisible();
+  await rowTitles(c).filter({ hasText: "Other" }).click();
+  await page.getByPlaceholder("Title").fill("Other, unsaved");
+  await snack(page, "Task completed").getByRole("button", { name: "Undo" }).click();
+  // The completion is undone; the editor was neither saved nor closed.
+  await expect(rowTitles(c)).toHaveText(["Finished"]); // Other is in its editor, not a row
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Other, unsaved");
+  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" }));
+  expect(view.open.map((n) => n.task.title).sort()).toEqual(["Finished", "Other"]);
+});
+
+test("saving an edit does not revert a field that changed meanwhile", async ({ freshPage: page }) => {
+  await openApp(page);
+  const id = await addTask(page, "Zed");
+  const c = card(page);
+  await rowTitles(c).first().click();
+  // A change arrives (as from sync) while the editor is open.
+  await exec(page, { UpdateTask: { id, patch: { details: "from elsewhere" } } });
+  await page.keyboard.type("Zed 2");
+  await c.getByTestId("card-title").click();
+  await expect(rowTitles(c)).toHaveText(["Zed 2"]);
+  await expect(row(c, "Zed 2")).toContainText("from elsewhere");
+});
+
+test("a failed save keeps the editor and the typed text", async ({ freshPage: page }) => {
+  await openApp(page);
+  // A task with a deadline cannot repeat: the core refuses.
+  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Due", details: "", when: { AllDay: ymd(new Date()) }, deadline: ymd(new Date()), starred: false, repeat: null } });
+  const c = card(page);
+  await rowTitles(c).first().click();
+  await page.getByPlaceholder("Title").fill("Due, renamed");
+  await page.getByRole("button", { name: "Repeat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await c.getByTestId("card-title").click();
+  await expect(snack(page, "deadline")).toBeVisible();
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Due, renamed");
+});
+
+test("the title is single-line: Shift+Enter inserts nothing", async ({ freshPage: page }) => {
+  await openApp(page);
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await page.keyboard.type("ab");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("cd");
+  await expect(page.getByPlaceholder("Title")).toHaveValue("abcd");
 });

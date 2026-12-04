@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { When } from "../core/generated/When";
-import { completedLabel, deadlineLabel, nextLabel, whenLabel } from "./dateLabels";
+import { civilToIso, completedLabel, deadlineLabel, nextHalfHour, nextLabel, whenLabel } from "./dateLabels";
 
 const LA = "America/Los_Angeles";
 const at = (iso: string) => new Date(iso);
@@ -74,5 +74,42 @@ describe("nextLabel", () => {
   it("prefixes the when label", () => {
     expect(nextLabel(day("2026-12-04"), NOON, LA)).toBe("Next: Tomorrow");
     expect(nextLabel(time("2026-12-04T17:00:00Z"), NOON, LA)).toBe("Next: Tomorrow, 9:00 AM");
+  });
+});
+
+describe("malformed values", () => {
+  it("show nothing instead of throwing", () => {
+    expect(whenLabel({ At: "not a time" }, NOON, LA)).toBe("");
+    expect(whenLabel({ AllDay: "2026-13-45" }, NOON, LA)).toBe("");
+    expect(whenLabel({ AllDay: "garbage" }, NOON, LA)).toBe("");
+    expect(whenLabel({ AllDay: "" }, NOON, LA)).toBe("");
+    expect(whenLabel({ At: undefined } as unknown as When, NOON, LA)).toBe("");
+    expect(deadlineLabel("nope", NOON, LA)).toBe("");
+    expect(nextLabel({ At: "x" }, NOON, LA)).toBe("");
+  });
+});
+
+describe("nextHalfHour", () => {
+  it("rounds up to the next half hour in the zone", () => {
+    // 17:50 PST -> 6:00 PM
+    expect(nextHalfHour(at("2026-12-04T01:50:00Z"), LA)).toEqual({ ymd: "2026-12-03", h: 18, min: 0 });
+    expect(nextHalfHour(at("2026-12-04T01:10:00Z"), LA)).toEqual({ ymd: "2026-12-03", h: 17, min: 30 });
+    // Exactly on a boundary goes to the next one.
+    expect(nextHalfHour(at("2026-12-04T01:30:00Z"), LA)).toEqual({ ymd: "2026-12-03", h: 18, min: 0 });
+  });
+  it("rolls past midnight into tomorrow", () => {
+    expect(nextHalfHour(at("2026-12-04T07:45:00Z"), LA)).toEqual({ ymd: "2026-12-04", h: 0, min: 0 });
+  });
+});
+
+describe("civilToIso", () => {
+  it("converts wall clock time in a zone to UTC", () => {
+    expect(civilToIso("2026-12-03", 18, 0, LA)).toBe("2026-12-04T02:00:00Z");
+    expect(civilToIso("2026-07-03", 18, 0, LA)).toBe("2026-07-04T01:00:00Z");
+    expect(civilToIso("2026-12-03", 9, 30, "Asia/Kolkata")).toBe("2026-12-03T04:00:00Z");
+  });
+  it("is stable across DST changes", () => {
+    expect(civilToIso("2026-03-08", 1, 30, LA)).toBe("2026-03-08T09:30:00Z");
+    expect(civilToIso("2026-03-08", 3, 30, LA)).toBe("2026-03-08T10:30:00Z");
   });
 });

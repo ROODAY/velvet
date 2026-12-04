@@ -1,10 +1,12 @@
 import type { MouseEvent } from "react";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
+import type { ListSummary } from "../core/generated/ListSummary";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
 import { completedLabel, localTz } from "../lib/dateLabels";
-import { useEngine } from "../state/EngineProvider";
+import { TaskMenu } from "../menus/TaskMenu";
+import { useRun } from "../state/useRun";
 import { DateChip, DeadlineChip, NextChip } from "./DateChip";
 import { useSnack } from "./Snackbar";
 
@@ -14,26 +16,18 @@ type Props = {
   onEdit(): void;
   /** Open subtasks shown under this row (for the "N tasks completed" message). */
   subtaskCount?: number;
+  /** Open rows only: the lists the task can move to, whether it is first among its siblings, and how to start a subtask. */
+  menu?: { lists: ListSummary[]; isFirst: boolean; onAddSubtask(): void };
 };
 
 const stop = (e: MouseEvent) => e.stopPropagation();
 
-export function TaskRow({ item, depth, onEdit, subtaskCount = 0 }: Props) {
-  const engine = useEngine();
+export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) {
+  const run = useRun();
   const snack = useSnack();
   const now = new Date();
   const tz = localTz();
   const done = item.completed;
-
-  const run = async <R = unknown,>(command: unknown): Promise<R | undefined> => {
-    if (!engine) return undefined;
-    try {
-      return await engine.call<R>({ op: "exec", command: command as never });
-    } catch (e) {
-      snack(e instanceof Error ? e.message : String(e));
-      return undefined;
-    }
-  };
 
   const toggleDone = async () => {
     if (done) {
@@ -130,6 +124,10 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0 }: Props) {
           <Icon name="delete" size={20} />
         </IconButton>
       ) : (
+        <>
+          {menu && (
+            <TaskMenu item={item} isSubtask={depth === 1} isFirst={menu.isFirst} lists={menu.lists} now={now} tz={tz} onAddSubtask={menu.onAddSubtask} onDelete={() => void remove()} />
+          )}
         <IconButton
           size="small"
           className={item.starred ? undefined : "row-hover"}
@@ -143,6 +141,7 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0 }: Props) {
         >
           <Icon name="star" fill={item.starred} size={20} />
         </IconButton>
+        </>
       )}
     </Box>
   );
