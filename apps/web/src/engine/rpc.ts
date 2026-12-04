@@ -2,6 +2,9 @@ import type { Command } from "../core/generated/Command";
 import type { ErrorBody } from "../core/generated/ErrorBody";
 import type { Reminder } from "../core/generated/Reminder";
 import type { ListKey } from "../core/generated/ListKey";
+import type { RepeatRule } from "../core/generated/RepeatRule";
+import type { When } from "../core/generated/When";
+import type { ErrorKind } from "../core/generated/ErrorKind";
 import type { JoinCheck } from "../core/generated/JoinCheck";
 import type { JoinMode } from "../core/generated/JoinMode";
 
@@ -37,6 +40,8 @@ export type Request = { id: number } & (
   | { op: "checkJoin"; key: string }
   /** Joins `key`; the key is stored only after success, for every mode. `mode` is null when no question was asked. */
   | { op: "join"; key: string; mode: JoinMode | null }
+  /** Checks a repeat the way saving the task would (valid rule, a date, no deadline) without saving; rejects with the core's error. */
+  | { op: "checkRepeat"; rule: RepeatRule; when: When | null; deadline: string | null }
   | { op: "keyInfo" }
   /** The stored sync key itself (the secret), for the Settings "Show key" panel; null when there is none. */
   | { op: "showKey" }
@@ -90,14 +95,15 @@ export class EngineError extends Error {
   }
 }
 
-const ERROR_KINDS: readonly ErrorBody["kind"][] = ["invalid_input", "not_found", "duplicate_list_name", "sync_unreachable", "sync_rejected", "storage", "corrupt"];
+// A Record, so adding an ErrorKind in Rust (and regenerating) fails to compile until it is listed here.
+const KNOWN_KINDS: Record<ErrorKind, true> = { invalid_input: true, not_found: true, duplicate_list_name: true, sync_unreachable: true, sync_rejected: true, storage: true, corrupt: true };
 
 /** Parses the JSON body wasm errors carry; anything else (including an unknown `kind`) becomes a `storage` error. */
 export function toErrorBody(e: unknown): ErrorBody {
   const message = e instanceof Error ? e.message : String(e);
   try {
     const parsed = JSON.parse(message) as Partial<ErrorBody>;
-    if (typeof parsed.kind === "string" && ERROR_KINDS.includes(parsed.kind) && typeof parsed.message === "string") {
+    if (typeof parsed.kind === "string" && Object.hasOwn(KNOWN_KINDS, parsed.kind) && typeof parsed.message === "string") {
       return parsed as ErrorBody;
     }
   } catch {

@@ -7,6 +7,7 @@ import { Icon } from "../app/Icon";
 import { addDays, todayYmd } from "../lib/dateLabels";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
+import { useEngine } from "../state/EngineProvider";
 import { DateChip, DeadlineChip } from "./DateChip";
 
 /** How a save ends: close the editor, open a new one below (Enter while adding), or open a subtask editor (Ctrl+Alt+Enter). */
@@ -27,11 +28,6 @@ type Props = {
    */
   onSave(v: EditorValues, how: SaveHow, base: EditorValues): Promise<boolean>;
   onCancel(): void;
-  /**
-   * Saves a repeat chosen in the repeat dialog right away (when editing a task), so the core's refusal shows in the dialog.
-   * Resolves the error message, or null on success. Absent when adding: the repeat is saved with the new task.
-   */
-  onApplyRepeat?(repeat: RepeatRule, when: When): Promise<string | null>;
 };
 
 const sameWhen = (a: When | null, b: When | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -49,7 +45,7 @@ const quickChipSx = (selected: boolean) =>
   }) as const;
 
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
-export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel, onApplyRepeat }: Props) {
+export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
   const [base] = useState<EditorValues>(() => ({
     title: initial?.title ?? "",
@@ -59,6 +55,7 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel, onAp
     repeat: initial?.repeat ?? null,
   }));
   const [values, setValues] = useState<EditorValues>(base);
+  const engine = useEngine();
   const [busy, setBusy] = useState(false);
   const [pickerAt, setPickerAt] = useState<HTMLElement | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
@@ -226,8 +223,12 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel, onAp
         onClose={() => setRepeatOpen(false)}
         onClosed={() => titleInput.current?.focus()}
         onDone={async (repeat, when) => {
-          const error = onApplyRepeat ? await onApplyRepeat(repeat, when) : null;
-          if (error !== null) return error; // the dialog shows it and stays open
+          // Ask the core whether this would save (nothing is written: the repeat stays a draft until the editor saves).
+          try {
+            await engine?.call({ op: "checkRepeat", rule: repeat, when, deadline: values.deadline });
+          } catch (e) {
+            return e instanceof Error ? e.message : String(e); // the dialog shows it and stays open
+          }
           set({ when, repeat });
           setRepeatOpen(false);
         }}

@@ -7,7 +7,7 @@ use crate::keys::{AUTO_DELETED, successor_id};
 use crate::model::*;
 use crate::order::key_between;
 use crate::record::write_task_fields;
-use crate::repeat::next_when;
+use crate::repeat::{check_schedule, next_when};
 use crate::views::{my_order, my_tasks_norm, norm_with};
 use chrono::{DateTime, Utc};
 use taskchampion::Operations;
@@ -95,13 +95,7 @@ impl<S: Storage> Store<S> {
             return invalid("task title is empty");
         }
         if let Some(rule) = &t.repeat {
-            if t.when.is_none() {
-                return invalid("a repeating task needs a date");
-            }
-            rule.validate()?;
-            if t.deadline.is_some() {
-                return invalid("a repeating task can't have a deadline");
-            }
+            check_schedule(rule, t.when.as_ref(), t.deadline)?;
             if t.parent.is_some() {
                 return invalid("a subtask can't repeat");
             }
@@ -172,13 +166,7 @@ impl<S: Storage> Store<S> {
         // Only validate what this patch sets; stored state may have been
         // changed by another device.
         if touches_schedule && let Some(rule) = &rec.repeat {
-            rule.validate()?;
-            if rec.when.is_none() {
-                return invalid("a repeating task needs a date");
-            }
-            if rec.deadline.is_some() {
-                return invalid("a repeating task can't have a deadline");
-            }
+            check_schedule(rule, rec.when.as_ref(), rec.deadline)?;
         }
         if repeat_patched && !self.subtasks_of(id).is_empty() {
             return invalid("a task with subtasks can't repeat");

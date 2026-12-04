@@ -37,6 +37,23 @@ fn parse_wd(s: &str) -> Result<Weekday> {
     })
 }
 
+/// The rules a task's schedule must meet to repeat: a valid rule, a date, and no deadline. `add_task` and
+/// `update_task` apply it when saving; the web app's repeat dialog asks for it too, so a refusal shows before the save.
+pub fn check_schedule(
+    rule: &RepeatRule,
+    when: Option<&When>,
+    deadline: Option<NaiveDate>,
+) -> Result<()> {
+    rule.validate()?;
+    if when.is_none() {
+        return Err(bad("a repeating task needs a date"));
+    }
+    if deadline.is_some() {
+        return Err(bad("a repeating task can't have a deadline"));
+    }
+    Ok(())
+}
+
 impl RepeatRule {
     pub fn validate(&self) -> Result<()> {
         if self.interval < 1 {
@@ -421,6 +438,24 @@ mod tests {
             next_when(&r, &When::AllDay(d(2026, 3, 9)), 1, LA),
             Some(When::AllDay(d(2026, 3, 10)))
         );
+    }
+
+    #[test]
+    fn check_schedule_applies_the_save_rules() {
+        let r = rule(Freq::Daily);
+        let w = When::AllDay(d(2026, 3, 4));
+        assert!(check_schedule(&r, Some(&w), None).is_ok());
+        let msg = |res: Result<()>| match res {
+            Err(PrioError::InvalidInput(m)) => m,
+            other => panic!("expected InvalidInput, got {other:?}"),
+        };
+        assert!(msg(check_schedule(&r, None, None)).contains("needs a date"));
+        assert!(msg(check_schedule(&r, Some(&w), Some(d(2026, 3, 9)))).contains("deadline"));
+        let bad_rule = RepeatRule {
+            interval: 0,
+            ..rule(Freq::Daily)
+        };
+        assert!(msg(check_schedule(&bad_rule, Some(&w), None)).contains("interval"));
     }
 
     #[test]

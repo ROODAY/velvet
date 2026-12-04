@@ -298,6 +298,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "join":
         await join(req.key.trim(), req.mode);
         return null;
+      case "checkRepeat":
+        PrioWasm.checkRepeat(JSON.stringify(req.rule), JSON.stringify(req.when), req.deadline ?? undefined);
+        return null;
       case "keyInfo": {
         const key = await getKey();
         return key === null ? null : (JSON.parse(PrioWasm.checkKey(key)) as KeyInfo);

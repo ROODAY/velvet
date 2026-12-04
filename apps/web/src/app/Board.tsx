@@ -12,19 +12,36 @@ import { usePrefs } from "../state/prefs";
 import { ListCard } from "../tasks/ListCard";
 import { listId } from "../lib/listKey";
 
-/**
- * Google's board: one row of cards that never wraps. Cards share the width between 300 and 680 px (see `ListCard`);
- * once they reach 300 the board scrolls sideways. The row is at least as wide as the board, so few cards centre.
- */
 /** The page's one h1, for assistive tech only (Google's board has no visible heading). */
-const hiddenSx = { position: "absolute", width: 1, height: 1, p: 0, m: -1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 } as const;
+const hiddenSx = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  p: 0,
+  m: -1,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+} as const;
 const PageTitle = () => (
   <Typography component="h1" sx={hiddenSx}>
     Prio
   </Typography>
 );
 
-const boardSx = { position: "relative", flex: 1, minWidth: 0, overflow: "auto", display: "flex", alignItems: "flex-start" } as const;
+/**
+ * Google's board: one row of cards that never wraps. Cards share the width between 300 and 680 px (see `ListCard`);
+ * once they reach 300 the board scrolls sideways. The row is at least as wide as the board, so few cards centre.
+ */
+const boardSx = {
+  position: "relative",
+  flex: 1,
+  minWidth: 0,
+  overflow: "auto",
+  display: "flex",
+  alignItems: "flex-start",
+} as const;
 // Centred with auto margins rather than `justify-content: center`, which would push an overflowing first card past
 // the left edge, out of scroll reach. The auto margins collapse to 0 once the row overflows.
 const rowSx = {
@@ -42,8 +59,19 @@ const rowSx = {
 /** One card per visible list, all from a single `allTasks` call. */
 function AllBoard({ lists }: { lists: ListSummary[] }) {
   const [prefs] = usePrefs();
-  const keysJson = JSON.stringify(lists.filter((l) => !prefs.hiddenLists.includes(listId(l.key))).map((l) => l.key));
-  const fetchViews = useCallback((c: EngineClient) => c.call<ListView[]>({ op: "allTasks", keys: JSON.parse(keysJson) as ListKey[] }), [keysJson]);
+  const keysJson = JSON.stringify(
+    lists
+      .filter((l) => !prefs.hiddenLists.includes(listId(l.key)))
+      .map((l) => l.key)
+  );
+  const fetchViews = useCallback(
+    (c: EngineClient) =>
+      c.call<ListView[]>({
+        op: "allTasks",
+        keys: JSON.parse(keysJson) as ListKey[],
+      }),
+    [keysJson]
+  );
   const { data } = useView(fetchViews);
   const run = useRun();
 
@@ -51,9 +79,16 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
   const moveList = (key: ListKey, action: "up" | "down" | "top" | "bottom") => {
     if (!data) return;
     const at = data.findIndex((v) => listId(v.list.key) === listId(key));
-    const target = action === "top" ? 0 : action === "bottom" ? data.length - 1 : at + (action === "up" ? -1 : 1);
+    const target =
+      action === "top"
+        ? 0
+        : action === "bottom"
+          ? data.length - 1
+          : at + (action === "up" ? -1 : 1);
     if (at < 0 || target < 0 || target >= data.length || target === at) return;
-    const to = lists.findIndex((l) => listId(l.key) === listId(data[target].list.key));
+    const to = lists.findIndex(
+      (l) => listId(l.key) === listId(data[target].list.key)
+    );
     if (to >= 0) void run({ MoveList: { list: key, to_index: to } });
   };
 
@@ -96,15 +131,35 @@ function StarredBoard({ lists }: { lists: ListSummary[] }) {
     <Box component="main" sx={boardSx}>
       <PageTitle />
       <Box sx={rowSx}>
-        {data && <ListCard title="Starred" addLabel="Add a starred task" list="MyTasks" starred open={data.map((task) => ({ task, subtasks: [] }))} completed={[]} lists={lists} />}
+        {data && (
+          <ListCard
+            title="Starred"
+            addLabel="Add a starred task"
+            list="MyTasks"
+            starred
+            open={data.map((task) => ({ task, subtasks: [] }))}
+            completed={[]}
+            lists={lists}
+          />
+        )}
       </Box>
     </Box>
   );
 }
 
-export function Board({ view, lists }: { view: "all" | "starred"; lists: ListSummary[] | undefined }) {
+export function Board({
+  view,
+  lists,
+}: {
+  view: "all" | "starred";
+  lists: ListSummary[] | undefined;
+}) {
   if (view === "starred") return <StarredBoard lists={lists ?? []} />;
-  return lists ? <AllBoard lists={lists} /> : <Box component="main" sx={boardSx}>
+  return lists ? (
+    <AllBoard lists={lists} />
+  ) : (
+    <Box component="main" sx={boardSx}>
       <PageTitle />
-    </Box>;
+    </Box>
+  );
 }

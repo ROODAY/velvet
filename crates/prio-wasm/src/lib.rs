@@ -226,6 +226,16 @@ impl PrioWasm {
         Ok(serde_json::json!({"url": k.url}).to_string())
     }
 
+    /// Checks a repeat the way saving the task would (a valid rule, a date, no deadline) without saving anything.
+    /// `when_json` is a `When` or `null`; `deadline` is `YYYY-MM-DD` or absent. Throws the core's error.
+    #[wasm_bindgen(js_name = checkRepeat)]
+    pub fn check_repeat(rule_json: String, when_json: String, deadline: Option<String>) -> Res<()> {
+        let rule: prio_core::RepeatRule = parse("repeat rule", &rule_json)?;
+        let when: Option<prio_core::When> = parse("date", &when_json)?;
+        let deadline = deadline.as_deref().map(today).transpose()?;
+        prio_core::repeat::check_schedule(&rule, when.as_ref(), deadline).map_err(js_err)
+    }
+
     /// The reminder policy: `{fire_now, timers}` for `list` (reminders) at `now_ms`,
     /// skipping the keys in `shown` (key to fire time in ms).
     #[wasm_bindgen(js_name = planReminders)]

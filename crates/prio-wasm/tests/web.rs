@@ -212,3 +212,13 @@ async fn patch_null_clears_the_date() {
     assert!(t["when"].is_null(), "{t}");
     assert_eq!(t["title"], "dated");
 }
+
+#[wasm_bindgen_test]
+fn check_repeat_applies_the_save_rules() {
+    let rule = r#"{"freq":"Daily","interval":1,"weekdays":[],"monthly":null,"end":"Never"}"#;
+    let when = r#"{"AllDay":"2026-12-03"}"#;
+    assert!(PrioWasm::check_repeat(rule.into(), when.into(), None).is_ok());
+    // A deadline, or no date, makes the core refuse.
+    assert!(PrioWasm::check_repeat(rule.into(), when.into(), Some("2026-12-04".into())).is_err());
+    assert!(PrioWasm::check_repeat(rule.into(), "null".into(), None).is_err());
+}

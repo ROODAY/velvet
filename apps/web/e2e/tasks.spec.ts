@@ -332,10 +332,42 @@ test("repeat dialog shows error and stays open", async ({ freshPage: page }) => 
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog.getByRole("alert")).toContainText("deadline");
   await expect(dialog).toBeVisible();
-  // Cancel leaves the editor open and the task unchanged.
+  // Cancel leaves the editor open; nothing was saved.
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByPlaceholder("Title")).toHaveValue("Due");
+});
+
+test("Don't repeat after setting a repeat removes it on save", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Water", { when: { AllDay: ymd(new Date()) } });
+  const c = card(page);
+  await rowTitles(c).first().click();
+  const repeat = page.getByRole("button", { name: "Repeat", exact: true });
+  await repeat.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Reopen and remove it, then save the editor: the draft model means nothing was written before this.
+  await repeat.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Don't repeat" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await c.getByTestId("card-title").click();
+  await expect(page.getByPlaceholder("Title")).toHaveCount(0);
+  await expect(row(c, "Water").getByTestId("date-chip")).toBeVisible();
+  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  expect(view.open[0].task.repeat).toBeNull();
+});
+
+test("Cancel in the repeat dialog changes nothing", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Water", { when: { AllDay: ymd(new Date()) } });
+  const c = card(page);
+  await rowTitles(c).first().click();
+  await page.getByRole("button", { name: "Repeat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await c.getByTestId("card-title").click();
+  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  expect(view.open[0].task.repeat).toBeNull();
 });
 
 test("the title is single-line: Shift+Enter leaves edit mode instead of inserting a line", async ({ freshPage: page }) => {
