@@ -4,6 +4,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import '../rust/api/engine.dart' as rust;
 import '../rust/api/keys.dart' as keys;
+import '../rust/api/policy.dart' as policy;
 import '../rust/api/types.dart';
 import '../rust/frb_generated.dart';
 
@@ -48,6 +49,10 @@ abstract class EngineApi {
 
   /// Validates [key]; reveals the server URL only.
   KeyInfoDto checkKey(String key);
+
+  /// Asks the core whether saving [rule] on a task with [when] and [deadline]
+  /// would be accepted. Throws [PrioException] with the core's message if not.
+  void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline);
 }
 
 Future<void>? _rustInit;
@@ -161,4 +166,10 @@ class RustEngineApi implements EngineApi {
 
   @override
   KeyInfoDto checkKey(String key) => _guard(() => keys.checkKey(key: key));
+
+  @override
+  void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline) =>
+      _guard(
+        () => policy.checkRepeat(rule: rule, when: when, deadline: deadline),
+      );
 }

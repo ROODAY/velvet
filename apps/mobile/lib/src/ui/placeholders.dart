@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../state/settings.dart';
 import 'scope.dart';
 
-// Stand-ins until Task 7 (settings, welcome) and Task 5 (detail).
+// Stand-ins until Task 7 (settings, welcome).
 
 class SettingsPlaceholder extends StatelessWidget {
   const SettingsPlaceholder({super.key});
@@ -11,18 +11,6 @@ class SettingsPlaceholder extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Settings')),
-    body: const SizedBox.shrink(),
-  );
-}
-
-class TaskDetailPlaceholder extends StatelessWidget {
-  const TaskDetailPlaceholder(this.id, {super.key});
-
-  final String id;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Task')),
     body: const SizedBox.shrink(),
   );
 }

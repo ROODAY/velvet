@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
 import '../rust/api/types.dart';
@@ -6,30 +6,84 @@ import '../state/clock.dart';
 import '../state/settings.dart';
 import '../state/sync_controller.dart';
 import '../state/views.dart';
+import 'common/run_command.dart';
+import 'common/undo_snackbar.dart';
+import 'lists/list_menu_sheet.dart';
+import 'lists/sort_sheet.dart';
+import 'task/add_task_sheet.dart';
 
-/// What the rows and sheets do when touched. Task 5 supplies the real ones
-/// (complete with the Undo snackbar, star, add sheet, sort and list menus);
-/// until then each is a no-op, so the screens render without them.
+/// What the rows, the FAB and the sheets do when touched. The defaults are the
+/// real behaviour; tests subclass it to record or replace calls.
 class TaskActions {
-  const TaskActions({
-    this.onComplete,
-    this.onUncomplete,
-    this.onToggleStar,
-    this.onNewTask,
-    this.onSortOrder,
-    this.onListMenu,
-  });
+  const TaskActions();
 
-  final void Function(TaskItemDto task)? onComplete;
-  final void Function(TaskItemDto task)? onUncomplete;
-  final void Function(TaskItemDto task)? onToggleStar;
-  final VoidCallback? onNewTask;
+  /// The circle: Complete, then "Task completed" with Undo.
+  Future<void> complete(BuildContext context, TaskItemDto task) async {
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final out = await runCommand(
+      scope,
+      CommandDto.complete(id: task.id),
+      failed: (_) => showNote(messenger, 'Couldn\'t complete the task'),
+    );
+    if (out == null) return;
+    showUndoSnackbar(messenger, 'Task completed', () => undo(scope, messenger));
+  }
 
-  /// The "Change sort order" button; null key = the Starred tab.
-  final void Function(ListKeyDto? list)? onSortOrder;
+  /// A completed task's filled tick.
+  Future<void> uncomplete(BuildContext context, TaskItemDto task) async {
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await runCommand(
+      scope,
+      CommandDto.uncomplete(id: task.id),
+      failed: (_) => showNote(messenger, 'Couldn\'t update the task'),
+    );
+  }
 
-  /// The "More options" button.
-  final void Function(ListKeyDto list)? onListMenu;
+  Future<void> toggleStar(BuildContext context, TaskItemDto task) async {
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await runCommand(
+      scope,
+      CommandDto.updateTask(
+        id: task.id,
+        patch: TaskPatchDto(
+          when: const PatchWhen.keep(),
+          deadline: const PatchDate.keep(),
+          repeat: const PatchRepeat.keep(),
+          starred: !task.starred,
+        ),
+      ),
+      failed: (_) => showNote(messenger, 'Couldn\'t update the task'),
+    );
+  }
+
+  /// Sends `Undo` for the last command.
+  Future<void> undo(PrioScope scope, ScaffoldMessengerState messenger) async {
+    await runCommand(
+      scope,
+      const CommandDto.undo(),
+      failed: (_) => showNote(messenger, 'Couldn\'t undo'),
+    );
+  }
+
+  /// The FAB. [list] is null on the Starred tab: the task is added to the
+  /// default list, starred.
+  Future<void> newTask(BuildContext context, ListKeyDto? list) =>
+      showAddTaskSheet(
+        context,
+        list ?? const ListKeyDto.myTasks(),
+        starred: list == null,
+      );
+
+  /// The "Change sort order" button.
+  Future<void> sortOrder(BuildContext context, ListKeyDto list) =>
+      showSortSheet(context, list);
+
+  /// The "More options" button. Returns the list's key afterwards.
+  Future<ListKeyDto?> listMenu(BuildContext context, ListKeyDto list) =>
+      showListMenu(context, list);
 }
 
 /// The app's long-lived objects, for any widget below the router.

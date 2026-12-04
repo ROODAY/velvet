@@ -20,6 +20,7 @@ import 'src/ui/home/home_screen.dart';
 import 'src/ui/lists/new_list_screen.dart';
 import 'src/ui/placeholders.dart';
 import 'src/ui/scope.dart';
+import 'src/ui/task/task_detail_screen.dart';
 import 'src/ui/theme.dart';
 
 Future<void> main() async {
@@ -111,7 +112,7 @@ class _PrioAppState extends State<PrioApp> {
       GoRoute(path: '/lists/new', builder: (_, _) => const NewListScreen()),
       GoRoute(
         path: '/task/:id',
-        builder: (_, s) => TaskDetailPlaceholder(s.pathParameters['id']!),
+        builder: (_, s) => TaskDetailScreen(s.pathParameters['id']!),
       ),
       GoRoute(
         path: '/settings',

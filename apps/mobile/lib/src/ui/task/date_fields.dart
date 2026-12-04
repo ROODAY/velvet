@@ -1,0 +1,123 @@
+import 'package:flutter/material.dart';
+
+DateTime parseYmd(String ymd) {
+  final p = ymd.split('-').map(int.parse).toList();
+  return DateTime(p[0], p[1], p[2]);
+}
+
+String formatYmd(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+final DateTime firstPickable = DateTime(2000);
+final DateTime lastPickable = DateTime(2100, 12, 31);
+
+DateTime clampPickable(DateTime d) => d.isBefore(firstPickable)
+    ? firstPickable
+    : d.isAfter(lastPickable)
+    ? lastPickable
+    : d;
+
+/// The next whole hour after [now] (3:00 PM at 2:10 PM), the time pickers'
+/// starting point.
+TimeOfDay nextWholeHour(DateTime now) =>
+    TimeOfDay(hour: (now.hour + 1) % 24, minute: 0);
+
+/// A read-only field that opens the Material date picker.
+class DateField extends StatelessWidget {
+  const DateField({
+    super.key,
+    required this.label,
+    required this.ymd,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String ymd;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = MaterialLocalizations.of(context);
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: () async {
+          final picked = await showDatePicker(
+            context: context,
+            initialDate: clampPickable(parseYmd(ymd)),
+            firstDate: firstPickable,
+            lastDate: lastPickable,
+          );
+          if (picked != null) onChanged(formatYmd(picked));
+        },
+        child: InputDecorator(
+          decoration: InputDecoration(
+            isDense: true,
+            labelText: label,
+            border: const OutlineInputBorder(),
+          ),
+          child: Text(loc.formatMediumDate(parseYmd(ymd))),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Set time": a field showing the time with a clear button, or empty.
+class TimeField extends StatelessWidget {
+  const TimeField({
+    super.key,
+    required this.hour,
+    required this.minute,
+    required this.now,
+    required this.onChanged,
+  });
+
+  /// The wall clock now in the task zone, for the default time.
+  final DateTime now;
+  final int? hour;
+  final int? minute;
+  final ValueChanged<TimeOfDay?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = MaterialLocalizations.of(context);
+    final has = hour != null && minute != null;
+    return Semantics(
+      button: true,
+      label: 'Set time',
+      child: InkWell(
+        onTap: () async {
+          final t = await showTimePicker(
+            context: context,
+            helpText: 'Select time',
+            initialTime: has
+                ? TimeOfDay(hour: hour!, minute: minute!)
+                : nextWholeHour(now),
+          );
+          if (t != null) onChanged(t);
+        },
+        child: InputDecorator(
+          decoration: InputDecoration(
+            isDense: true,
+            labelText: 'Set time',
+            border: const OutlineInputBorder(),
+            suffixIcon: has
+                ? IconButton(
+                    tooltip: 'Clear time',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => onChanged(null),
+                  )
+                : null,
+          ),
+          child: Text(
+            has
+                ? loc.formatTimeOfDay(TimeOfDay(hour: hour!, minute: minute!))
+                : '',
+          ),
+        ),
+      ),
+    );
+  }
+}

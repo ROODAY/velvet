@@ -66,7 +66,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Star A'), findsOneWidget);
     expect(find.text('Star B'), findsOneWidget);
-    expect(find.byTooltip('Change sort order'), findsOneWidget);
+    // The engine offers no sort for starred tasks, so no sort button.
+    expect(find.byTooltip('Change sort order'), findsNothing);
   });
 
   testWidgets('starred_tab_empty_state', (tester) async {

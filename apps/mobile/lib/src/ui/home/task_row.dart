@@ -80,8 +80,8 @@ class TaskRow extends StatelessWidget {
               child: InkResponse(
                 radius: 24,
                 onTap: () => done
-                    ? actions.onUncomplete?.call(task)
-                    : actions.onComplete?.call(task),
+                    ? actions.uncomplete(context, task)
+                    : actions.complete(context, task),
                 child: SizedBox(
                   width: 48,
                   height: 48,
@@ -118,7 +118,7 @@ class TaskRow extends StatelessWidget {
             ),
             IconButton(
               tooltip: task.starred ? 'Starred' : 'Not starred',
-              onPressed: () => actions.onToggleStar?.call(task),
+              onPressed: () => actions.toggleStar(context, task),
               icon: Icon(
                 task.starred ? Icons.star : Icons.star_border,
                 color: task.starred ? s.primary : s.onSurfaceVariant,

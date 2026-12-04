@@ -50,6 +50,12 @@ class _NewListScreenState extends State<NewListScreen> {
             ? 'A list with this name already exists'
             : 'Couldn\'t create the list';
       });
+    } on Object {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Couldn\'t create the list';
+      });
     }
   }
 

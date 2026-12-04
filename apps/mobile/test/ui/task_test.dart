@@ -1,0 +1,671 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:prio/src/core/engine.dart';
+import 'package:prio/src/rust/api/types.dart';
+
+import '../support/fake_engine.dart';
+import '../support/pump_app.dart';
+
+const _daily = RepeatRuleDto(
+  freq: FreqDto.daily,
+  interval: 1,
+  weekdays: [],
+  end: RepeatEndDto.never(),
+);
+
+final _errandsKey = const ListKeyDto.named('Errands');
+
+/// Two lists; "Buy milk" (a) has a subtask "Oat" (a1).
+FakeEngineApi _setup({List<TaskItemDto> extra = const []}) {
+  final mine = summary('My Tasks', open: 2);
+  final errands = summary('Errands', open: 1);
+  final milk = item('Buy milk', id: 'a');
+  final oat = item('Oat', id: 'a1').withParent('a');
+  final engine = FakeEngineApi()
+    ..listsResult = [mine, errands]
+    ..views[mine.key] = view(
+      mine,
+      open: [
+        node(milk, [oat]),
+        node(item('Call mum', id: 'b')),
+        for (final t in extra) node(t),
+      ],
+    )
+    ..views[errands.key] = view(
+      errands,
+      open: [node(item('Post parcel', id: 'c', list: errands.key))],
+    );
+  engine.tasks['a'] = milk;
+  engine.tasks['a1'] = oat;
+  engine.tasks['b'] = item('Call mum', id: 'b');
+  for (final t in extra) {
+    engine.tasks[t.id] = t;
+  }
+  return engine;
+}
+
+extension on TaskItemDto {
+  TaskItemDto withParent(String parent) => TaskItemDto(
+    id: id,
+    title: title,
+    details: details,
+    list: list,
+    parent: parent,
+    when: when,
+    deadline: deadline,
+    starred: starred,
+    completed: completed,
+    completedAt: completedAt,
+    repeat: repeat,
+    next: next,
+  );
+}
+
+Future<void> _openDetail(WidgetTester tester, String title) async {
+  await tester.tap(find.text(title));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _back(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
+  await tester.pumpAndSettle();
+}
+
+List<CommandDto> _updates(FakeEngineApi e) =>
+    e.commands.whereType<CommandDto_UpdateTask>().toList();
+
+void main() {
+  testWidgets('add_sheet_creates_task_at_top', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    // Save is disabled until there is a title; there is no deadline control.
+    final save = find.widgetWithText(TextButton, 'Save');
+    expect(tester.widget<TextButton>(save).onPressed, isNull);
+    expect(find.byTooltip('Add deadline'), findsNothing);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'New task'),
+      ' Pay rent ',
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Add details'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Add details'),
+      'Flat 4',
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byTooltip('Not starred'),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final add = engine.commands.single as CommandDto_AddTask;
+    expect(add.field0.list, const ListKeyDto.myTasks());
+    expect(add.field0.title, 'Pay rent');
+    expect(add.field0.details, 'Flat 4');
+    expect(add.field0.starred, isTrue);
+    expect(add.field0.parent, isNull);
+    expect(add.field0.when, isNull);
+    expect(add.field0.deadline, isNull);
+    expect(find.text('New task'), findsNothing);
+  });
+
+  testWidgets('add_sheet_date_chip_and_next_whole_hour', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Call');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Set date/time'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set time'));
+    await tester.pumpAndSettle();
+    // Now is 10:00 UTC, so the picker starts at the next whole hour.
+    expect(find.text('Select time'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('11:00 AM'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Today, 11:00 AM'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+    final add = engine.commands.single as CommandDto_AddTask;
+    expect(
+      add.field0.when,
+      WhenDto.at(DateTime.utc(2026, 12, 4, 11).millisecondsSinceEpoch),
+    );
+  });
+
+  testWidgets('add_sheet_discards_draft_after_confirm', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Draft');
+    await tester.pump();
+    // Tapping outside the sheet asks first.
+    await tester.tapAt(const Offset(400, 20));
+    await tester.pumpAndSettle();
+    expect(find.text('Discard current task?'), findsOneWidget);
+    expect(
+      find.text('Are you sure that you want to discard the current draft?'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Draft'), findsOneWidget);
+    await tester.tapAt(const Offset(400, 20));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Draft'), findsNothing);
+    expect(engine.commands, isEmpty);
+  });
+
+  testWidgets('add_sheet_without_draft_closes_on_tap_outside', (tester) async {
+    await pumpPrio(tester, _setup());
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(400, 20));
+    await tester.pumpAndSettle();
+    expect(find.text('Discard current task?'), findsNothing);
+    expect(find.widgetWithText(TextField, 'New task'), findsNothing);
+  });
+
+  testWidgets('add_on_starred_tab_adds_starred_to_default_list', (
+    tester,
+  ) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byIcon(Icons.star).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Pin');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+    final add = engine.commands.single as CommandDto_AddTask;
+    expect(add.field0.list, const ListKeyDto.myTasks());
+    expect(add.field0.starred, isTrue);
+  });
+
+  testWidgets('add_failure_keeps_the_sheet_and_reports', (tester) async {
+    final engine = _setup()..failNextRaw = StateError('boom');
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Pay');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn\'t add the task'), findsOneWidget);
+    // Not stuck: Save works again.
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(engine.commands.whereType<CommandDto_AddTask>(), hasLength(2));
+    expect(find.text('Couldn\'t add the task'), findsNothing);
+  });
+
+  testWidgets('checkbox_completes_with_undo_snackbar', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump();
+    expect(engine.commands.single, const CommandDto.complete(id: 'a'));
+    expect(find.text('Task completed'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    expect(engine.commands.last, const CommandDto.undo());
+    expect(engine.commands, hasLength(2));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('snackbar_goes_after_four_seconds', (tester) async {
+    await pumpPrio(tester, _setup());
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Task completed'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Task completed'), findsNothing);
+  });
+
+  testWidgets('completed_tick_sends_uncomplete', (tester) async {
+    final mine = summary('My Tasks');
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        completed: [
+          item('Done thing', id: 'd', completed: true, completedAt: 0),
+        ],
+      );
+    await pumpPrio(tester, engine);
+    await tester.tap(find.text('Completed (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.check_circle));
+    await tester.pumpAndSettle();
+    expect(engine.commands.single, const CommandDto.uncomplete(id: 'd'));
+  });
+
+  testWidgets('failed_complete_does_not_stick', (tester) async {
+    final engine = _setup()..failNextRaw = StateError('boom');
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Couldn\'t complete the task'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    expect(engine.commands, hasLength(2));
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('star_button_updates_only_the_star', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Not starred').first);
+    await tester.pumpAndSettle();
+    final u = engine.commands.single as CommandDto_UpdateTask;
+    expect(u.id, 'a');
+    expect(u.patch.starred, isTrue);
+    expect(u.patch.title, isNull);
+    expect(u.patch.when, const PatchWhen.keep());
+  });
+
+  testWidgets('sideways_swipe_switches_tabs_not_complete', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.drag(find.text('Buy milk'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    expect(find.text('Buy milk'), findsNothing);
+    expect(engine.commands.whereType<CommandDto_Complete>(), isEmpty);
+    expect(engine.commands, isEmpty);
+  });
+
+  testWidgets('back_saves_and_empty_title_keeps_previous', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Add details'),
+      'at six',
+    );
+    await tester.enterText(find.widgetWithText(TextField, 'Call mum'), '');
+    await _back(tester);
+    final u = _updates(engine).single as CommandDto_UpdateTask;
+    expect(u.id, 'b');
+    expect(u.patch.details, 'at six');
+    expect(u.patch.title, isNull);
+    expect(u.patch.when, const PatchWhen.keep());
+    expect(u.patch.deadline, const PatchDate.keep());
+    expect(u.patch.repeat, const PatchRepeat.keep());
+    expect(u.patch.starred, isNull);
+    // Back on the list.
+    expect(find.text('Create new task'), findsNothing);
+    expect(find.byTooltip('Create new task'), findsOneWidget);
+  });
+
+  testWidgets('app_bar_back_saves_a_changed_title', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Call mum'),
+      'Call dad',
+    );
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    final u = _updates(engine).single as CommandDto_UpdateTask;
+    expect(u.patch.title, 'Call dad');
+  });
+
+  testWidgets('back_without_changes_sends_nothing', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await _back(tester);
+    expect(engine.commands, isEmpty);
+    expect(find.byTooltip('Create new task'), findsOneWidget);
+  });
+
+  testWidgets('failed_save_stays_then_second_back_discards', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(find.widgetWithText(TextField, 'Add details'), 'x');
+    engine.failNextRaw = StateError('boom');
+    await _back(tester);
+    expect(find.byTooltip('Create new task'), findsNothing);
+    expect(find.textContaining('Couldn\'t save changes'), findsOneWidget);
+    await _back(tester);
+    expect(find.byTooltip('Create new task'), findsOneWidget);
+  });
+
+  testWidgets('repeat_dialog_shows_core_refusal', (tester) async {
+    final engine = _setup()
+      ..checkRepeatError = const PrioException(
+        'invalid_input',
+        'a repeating task can\'t have a deadline',
+      );
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.tap(find.text('Add date/time'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Repeat'));
+    await tester.pumpAndSettle();
+    expect(find.text('Repeats'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    // The page stays open with the core's message inline.
+    expect(find.text('Repeats'), findsOneWidget);
+    expect(
+      find.text('a repeating task can\'t have a deadline'),
+      findsOneWidget,
+    );
+    expect(engine.calls.where((c) => c == 'checkRepeat'), hasLength(1));
+    // Back returns to the date dialog without discarding it.
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Set time'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+  });
+
+  testWidgets('repeat_done_returns_rule_and_saves_on_back', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.tap(find.text('Add date/time'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Repeat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    // Repeats page closed; the date dialog shows the rule. 2026-12-04 is a
+    // Friday: a new rule is weekly on that day.
+    expect(find.text('Weekly on Friday'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    // A repeating task has no deadline row and no subtasks.
+    expect(find.text('Add deadline'), findsNothing);
+    expect(find.text('Add subtasks'), findsNothing);
+    expect(find.byTooltip('End repeating'), findsOneWidget);
+    await _back(tester);
+    final u = _updates(engine).single as CommandDto_UpdateTask;
+    expect(u.patch.when, const PatchWhen.set_(WhenDto.allDay('2026-12-04')));
+    final rep = (u.patch.repeat as PatchRepeat_Set).field0;
+    expect(rep.freq, FreqDto.weekly);
+    expect(rep.weekdays, [WeekdayDto.fri]);
+  });
+
+  testWidgets('end_repeating_clears_the_repeat', (tester) async {
+    final t = item(
+      'Water plants',
+      id: 'w',
+      when: const WhenDto.allDay('2026-12-04'),
+      repeat: _daily,
+    );
+    final engine = _setup(extra: [t]);
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Water plants');
+    expect(find.text('Daily'), findsOneWidget);
+    expect(find.text('Add deadline'), findsNothing);
+    await tester.tap(find.byTooltip('End repeating'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add deadline'), findsOneWidget);
+    await _back(tester);
+    final u = _updates(engine).single as CommandDto_UpdateTask;
+    expect(u.patch.repeat, const PatchRepeat.clear());
+    expect(u.patch.when, const PatchWhen.keep());
+  });
+
+  testWidgets('subtask_add_and_no_repeat_on_subtask', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Buy milk');
+    expect(find.text('Oat'), findsOneWidget);
+    await tester.tap(find.text('Add subtasks'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Soy');
+    await tester.pump();
+    // A subtask's date dialog cannot repeat.
+    await tester.tap(find.byTooltip('Set date/time'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Repeat')).enabled,
+      isFalse,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+    final add = engine.commands.single as CommandDto_AddTask;
+    expect(add.field0.parent, 'a');
+    expect(add.field0.title, 'Soy');
+    expect(add.field0.list, const ListKeyDto.myTasks());
+
+    // The subtask's own screen: no subtasks, repeat disabled, no list change.
+    await _back(tester);
+    await _openDetail(tester, 'Oat');
+    expect(find.text('Add subtasks'), findsNothing);
+    await tester.tap(find.text('Add date/time'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Repeat')).enabled,
+      isFalse,
+    );
+  });
+
+  testWidgets('move_to_list_sends_move_task', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.tap(find.text('My Tasks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move task to'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Errands'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final m = engine.commands.single as CommandDto_MoveTask;
+    expect(m.id, 'b');
+    expect(m.to.list, _errandsKey);
+    expect(m.to.parent, isNull);
+  });
+
+  testWidgets('delete_with_undo', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(engine.commands.single, const CommandDto.deleteTask(id: 'b'));
+    expect(find.text('Task deleted'), findsOneWidget);
+    expect(find.byTooltip('Create new task'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    expect(engine.commands.last, const CommandDto.undo());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('mark_completed_completes_and_leaves', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(find.widgetWithText(TextField, 'Add details'), 'x');
+    await tester.tap(find.text('Mark completed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    // One save, then the completion.
+    expect(engine.commands[0], isA<CommandDto_UpdateTask>());
+    expect(engine.commands[1], const CommandDto.complete(id: 'b'));
+    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.byTooltip('Create new task'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('deadline_field_editable', (tester) async {
+    final t = item('Report', id: 'r', when: const WhenDto.allDay('2026-12-10'));
+    final engine = _setup(extra: [t]);
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Report');
+    // The deadline row sits above the date/time row.
+    expect(
+      tester.getTopLeft(find.text('Add deadline')).dy,
+      lessThan(tester.getTopLeft(find.text('Thursday')).dy),
+    );
+    await tester.tap(find.text('Add deadline'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select deadline'), findsOneWidget);
+    // Default: the day after the task's date.
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Due Fri, Dec 11'), findsOneWidget);
+    await _back(tester);
+    final u = _updates(engine).single as CommandDto_UpdateTask;
+    expect(u.patch.deadline, const PatchDate.set_('2026-12-11'));
+  });
+
+  testWidgets('deadline_can_be_cleared', (tester) async {
+    final d = item('Filed', id: 'f', deadline: '2026-12-20');
+    final engine2 = _setup(extra: [d]);
+    await pumpPrio(tester, engine2);
+    await _openDetail(tester, 'Filed');
+    await tester.tap(find.byTooltip('Clear deadline'));
+    await tester.pumpAndSettle();
+    await _back(tester);
+    final u2 = _updates(engine2).single as CommandDto_UpdateTask;
+    expect(u2.patch.deadline, const PatchDate.clear());
+  });
+
+  testWidgets('deadline_defaults_to_tomorrow_without_a_date', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.tap(find.text('Add deadline'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await _back(tester);
+    final u = _updates(engine).single as CommandDto_UpdateTask;
+    expect(u.patch.deadline, const PatchDate.set_('2026-12-05'));
+  });
+
+  testWidgets('sort_sheet_sets_list_sort', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Change sort order'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sort by'), findsOneWidget);
+    for (final l in [
+      'My order',
+      'Date',
+      'Deadline',
+      'Starred recently',
+      'Title',
+    ]) {
+      expect(find.text(l), findsOneWidget);
+    }
+    await tester.tap(find.text('Title'));
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.single,
+      const CommandDto.setListSort(
+        list: ListKeyDto.myTasks(),
+        sort: SortModeDto.title,
+      ),
+    );
+  });
+
+  testWidgets('list_menu_default_list_cannot_be_deleted', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Default list can\'t be deleted'), findsOneWidget);
+    await tester.tap(find.text('Delete list'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this list?'), findsNothing);
+    await tester.tap(find.text('Delete all completed tasks'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      engine.commands.single,
+      const CommandDto.deleteCompleted(list: ListKeyDto.myTasks()),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('list_menu_deletes_a_list_after_confirm', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.text('Errands').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete list'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this list?'), findsOneWidget);
+    expect(
+      find.text('All tasks in this list will be permanently deleted'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(engine.commands, isEmpty);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete list'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(engine.commands.single, CommandDto.deleteList(list: _errandsKey));
+  });
+
+  testWidgets('list_menu_rename_and_duplicate_error', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.text('Errands').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename list'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Errands').last,
+      'Chores',
+    );
+    engine.failNext = const PrioException('duplicate_list_name', 'dup');
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(find.text('A list with this name already exists'), findsOneWidget);
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.last,
+      CommandDto.renameList(list: _errandsKey, name: 'Chores'),
+    );
+    expect(find.text('Rename list'), findsNothing);
+  });
+}

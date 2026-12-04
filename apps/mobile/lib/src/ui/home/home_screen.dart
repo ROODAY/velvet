@@ -184,7 +184,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     children: [
                       const StarredPage(),
                       for (final l in lists)
-                        ListPage(l.key, key: ValueKey(l.key)),
+                        ListPage(
+                          l.key,
+                          key: ValueKey(l.key),
+                          onListChanged: (k) => setState(() => _selected = k),
+                        ),
                     ],
                   ),
                 ),
@@ -195,7 +199,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             tooltip: 'Create new task',
             backgroundColor: s.primaryContainer,
             foregroundColor: s.onPrimaryContainer,
-            onPressed: scope.actions.onNewTask,
+            onPressed: () {
+              final i = pager.index;
+              scope.actions.newTask(
+                context,
+                i == 0 || i > lists.length ? null : lists[i - 1].key,
+              );
+            },
             child: const Icon(Icons.add, size: 36),
           ),
         );

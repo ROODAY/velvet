@@ -11,9 +11,12 @@ import 'task_row.dart';
 /// One list: the card with its header and open tasks (subtasks indented), then
 /// the Completed card. Everything comes from the engine's view, in its order.
 class ListPage extends StatelessWidget {
-  const ListPage(this.listKey, {super.key});
+  const ListPage(this.listKey, {super.key, this.onListChanged});
 
   final ListKeyDto listKey;
+
+  /// Told the list's new key after a rename, so the pager keeps it selected.
+  final ValueChanged<ListKeyDto>? onListChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -39,8 +42,11 @@ class ListPage extends StatelessWidget {
         return _PageScroll(
           card: _ListCard(
             title: view.list.name,
-            onSort: () => scope.actions.onSortOrder?.call(listKey),
-            onMore: () => scope.actions.onListMenu?.call(listKey),
+            onSort: () => scope.actions.sortOrder(context, listKey),
+            onMore: () async {
+              final next = await scope.actions.listMenu(context, listKey);
+              if (next != null && next != listKey) onListChanged?.call(next);
+            },
             children: nothingOpen
                 ? [
                     view.completed.isEmpty
@@ -80,7 +86,8 @@ class StarredPage extends StatelessWidget {
         return _PageScroll(
           card: _ListCard(
             title: 'Starred',
-            onSort: () => scope.actions.onSortOrder?.call(null),
+            // The engine has one fixed order for starred tasks and no command
+            // to change it, so there is no sort button here.
             children: tasks.isEmpty
                 ? const [
                     EmptyState(
@@ -160,11 +167,12 @@ class _ListCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Change sort order',
-                    onPressed: onSort,
-                    icon: const Icon(Icons.swap_vert),
-                  ),
+                  if (onSort != null)
+                    IconButton(
+                      tooltip: 'Change sort order',
+                      onPressed: onSort,
+                      icon: const Icon(Icons.swap_vert),
+                    ),
                   if (onMore != null)
                     IconButton(
                       tooltip: 'More options',

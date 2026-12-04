@@ -1,0 +1,234 @@
+import 'package:flutter/material.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+import '../../rust/api/types.dart';
+import '../../util/date_labels.dart';
+import '../common/run_command.dart';
+import '../scope.dart';
+import 'date_time_picker.dart';
+
+/// The add-task bottom sheet: a title, an optional details field, a row of
+/// icons (details, date/time, star) and Save. There is no deadline here. Pops
+/// with true once the task is added. A draft asks before it is discarded.
+Future<bool> showAddTaskSheet(
+  BuildContext context,
+  ListKeyDto list, {
+  String? parent,
+  bool starred = false,
+}) async {
+  final added = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    enableDrag: false,
+    useSafeArea: true,
+    builder: (_) => _AddSheet(list: list, parent: parent, starred: starred),
+  );
+  return added ?? false;
+}
+
+class _AddSheet extends StatefulWidget {
+  const _AddSheet({required this.list, this.parent, required this.starred});
+
+  final ListKeyDto list;
+  final String? parent;
+  final bool starred;
+
+  @override
+  State<_AddSheet> createState() => _AddSheetState();
+}
+
+class _AddSheetState extends State<_AddSheet> {
+  final _title = TextEditingController();
+  final _details = TextEditingController();
+  bool _showDetails = false;
+  WhenDto? _when;
+  RepeatRuleDto? _repeat;
+  late bool _starred = widget.starred;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _details.dispose();
+    super.dispose();
+  }
+
+  bool get _canSave => _title.text.trim().isNotEmpty && !_busy;
+
+  bool get _hasDraft =>
+      _title.text.trim().isNotEmpty ||
+      _details.text.trim().isNotEmpty ||
+      _when != null ||
+      _starred != widget.starred;
+
+  Future<void> _pickDate() async {
+    final pick = await showDateTimePicker(
+      context,
+      when: _when,
+      repeat: _repeat,
+      canRepeat: widget.parent == null,
+    );
+    if (pick == null || !mounted) return;
+    setState(() {
+      _when = pick.when;
+      _repeat = pick.repeat;
+    });
+  }
+
+  Future<void> _save() async {
+    if (!_canSave) return;
+    final scope = PrioScope.of(context);
+    final navigator = Navigator.of(context);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final out = await runCommand(
+      scope,
+      CommandDto.addTask(
+        NewTaskDto(
+          list: widget.list,
+          parent: widget.parent,
+          title: _title.text.trim(),
+          details: _details.text.trim(),
+          when: _when,
+          starred: _starred,
+          repeat: _repeat,
+        ),
+      ),
+      failed: (_) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _error = 'Couldn\'t add the task';
+          });
+        }
+      },
+    );
+    if (out != null && mounted) navigator.pop(true);
+  }
+
+  Future<void> _confirmDiscard() async {
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Discard current task?'),
+        content: const Text(
+          'Are you sure that you want to discard the current draft?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) Navigator.of(context).pop(false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = PrioScope.of(context);
+    final s = Theme.of(context).colorScheme;
+    final now = scope.clock.now();
+    final when = _when;
+    return PopScope(
+      canPop: !_hasDraft,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmDiscard();
+      },
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _title,
+                autofocus: true,
+                textCapitalization: TextCapitalization.sentences,
+                textInputAction: TextInputAction.done,
+                onChanged: (_) => setState(() => _error = null),
+                onSubmitted: (_) => _save(),
+                style: const TextStyle(fontSize: 18),
+                decoration: const InputDecoration(
+                  hintText: 'New task',
+                  border: InputBorder.none,
+                ),
+              ),
+              if (_showDetails)
+                TextField(
+                  controller: _details,
+                  autofocus: true,
+                  minLines: 1,
+                  maxLines: 4,
+                  textCapitalization: TextCapitalization.sentences,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: 'Add details',
+                    border: InputBorder.none,
+                  ),
+                ),
+              if (when != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: InputChip(
+                    avatar: Icon(
+                      _repeat != null ? Icons.repeat : Icons.schedule,
+                      size: 18,
+                    ),
+                    label: Text(whenLabel(when, now, tz.local)),
+                    onPressed: _pickDate,
+                    onDeleted: () => setState(() {
+                      _when = null;
+                      _repeat = null;
+                    }),
+                    deleteButtonTooltipMessage: 'Clear date',
+                  ),
+                ),
+              if (_error != null)
+                Text(_error!, style: TextStyle(color: s.error)),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Add details',
+                    onPressed: () => setState(() => _showDetails = true),
+                    icon: const Icon(Icons.notes),
+                  ),
+                  IconButton(
+                    tooltip: 'Set date/time',
+                    onPressed: _pickDate,
+                    icon: const Icon(Icons.schedule),
+                  ),
+                  IconButton(
+                    tooltip: _starred ? 'Starred' : 'Not starred',
+                    onPressed: () => setState(() => _starred = !_starred),
+                    icon: Icon(
+                      _starred ? Icons.star : Icons.star_border,
+                      color: _starred ? s.primary : null,
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: _canSave ? _save : null,
+                    child: const Text('Save'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

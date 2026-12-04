@@ -26,6 +26,9 @@ class FakeEngineApi implements EngineApi {
   String generatedKey = 'prio1:generated';
   KeyInfoDto keyInfoResult = const KeyInfoDto(url: 'http://127.0.0.1:8080');
 
+  /// When set, every [checkRepeat] throws it (the core's refusal).
+  PrioException? checkRepeatError;
+
   /// When set, the next call to a Future method throws it.
   PrioException? failNext;
 
@@ -134,5 +137,12 @@ class FakeEngineApi implements EngineApi {
   KeyInfoDto checkKey(String key) {
     calls.add('checkKey');
     return keyInfoResult;
+  }
+
+  @override
+  void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline) {
+    calls.add('checkRepeat');
+    final e = checkRepeatError;
+    if (e != null) throw e;
   }
 }

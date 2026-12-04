@@ -1,0 +1,496 @@
+import 'package:flutter/material.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+import '../../core/engine.dart';
+import '../../rust/api/types.dart';
+import '../../util/date_labels.dart';
+import '../../util/repeat_presets.dart';
+import '../../util/when_parts.dart';
+import '../common/run_command.dart';
+import '../common/undo_snackbar.dart';
+import '../home/task_row.dart';
+import '../scope.dart';
+import 'add_task_sheet.dart';
+import 'date_fields.dart';
+import 'date_time_picker.dart';
+import 'move_to_list_sheet.dart';
+
+/// One task, edited as a draft: title, details, deadline, date/time, repeat,
+/// star. Leaving (back button, gesture, app bar) saves one `UpdateTask` with
+/// only what changed; a cleared title is not sent, so the old one stays.
+class TaskDetailScreen extends StatefulWidget {
+  const TaskDetailScreen(this.id, {super.key});
+
+  final String id;
+
+  @override
+  State<TaskDetailScreen> createState() => _TaskDetailScreenState();
+}
+
+class _TaskDetailScreenState extends State<TaskDetailScreen> {
+  TaskItemDto? _task;
+  late final TextEditingController _title;
+  late final TextEditingController _details;
+  WhenDto? _when;
+  String? _deadline;
+  RepeatRuleDto? _repeat;
+  bool _starred = false;
+  bool _init = false;
+  bool _leaving = false;
+  bool _saveFailed = false;
+
+  /// The values the screen opened with, to send only what the user changed.
+  TaskItemDto? _base;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_init) return;
+    _init = true;
+    final t = PrioScope.of(context).engine.task(widget.id);
+    _task = _base = t;
+    _title = TextEditingController(text: t?.title ?? '');
+    _details = TextEditingController(text: t?.details ?? '');
+    _when = t?.when;
+    _deadline = t?.deadline;
+    _repeat = t?.repeat;
+    _starred = t?.starred ?? false;
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _details.dispose();
+    super.dispose();
+  }
+
+  bool get _isSubtask => _task?.parent != null;
+
+  TaskPatchDto? _patch() {
+    final b = _base;
+    if (b == null) return null;
+    final title = _title.text.trim();
+    final details = _details.text;
+    final patch = TaskPatchDto(
+      title: title.isNotEmpty && title != b.title ? title : null,
+      details: details != b.details ? details : null,
+      when: _when == b.when
+          ? const PatchWhen.keep()
+          : _when == null
+          ? const PatchWhen.clear()
+          : PatchWhen.set_(_when!),
+      deadline: _deadline == b.deadline
+          ? const PatchDate.keep()
+          : _deadline == null
+          ? const PatchDate.clear()
+          : PatchDate.set_(_deadline!),
+      starred: _starred != b.starred ? _starred : null,
+      repeat: ruleEquals(_repeat, b.repeat)
+          ? const PatchRepeat.keep()
+          : _repeat == null
+          ? const PatchRepeat.clear()
+          : PatchRepeat.set_(_repeat!),
+    );
+    final unchanged =
+        patch.title == null &&
+        patch.details == null &&
+        patch.starred == null &&
+        patch.when is PatchWhen_Keep &&
+        patch.deadline is PatchDate_Keep &&
+        patch.repeat is PatchRepeat_Keep;
+    return unchanged ? null : patch;
+  }
+
+  /// Saves the draft. True when there was nothing to save or it was saved.
+  Future<bool> _save() async {
+    final patch = _patch();
+    if (patch == null) return true;
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    var ok = true;
+    await runCommand(
+      scope,
+      CommandDto.updateTask(id: widget.id, patch: patch),
+      failed: (f) {
+        ok = false;
+        showNote(
+          messenger,
+          f.kind == 'invalid_input'
+              ? f.message
+              : 'Couldn\'t save changes. Go back again to discard them.',
+        );
+      },
+    ).then((out) {
+      if (out == null) ok = false;
+    });
+    return ok;
+  }
+
+  Future<void> _leave() async {
+    if (_leaving) return;
+    _leaving = true;
+    // After a failed save the next leave discards the draft, so the screen
+    // can never trap the user.
+    final ok = _saveFailed || await _save();
+    if (!mounted) return;
+    if (!ok) {
+      _saveFailed = true;
+      _leaving = false;
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _complete() async {
+    if (_leaving) return;
+    _leaving = true;
+    final task = _task!;
+    final scope = PrioScope.of(context);
+    final navigator = Navigator.of(context);
+    if (!_saveFailed && !await _save()) {
+      _saveFailed = true;
+      _leaving = false;
+      return;
+    }
+    if (!mounted) return;
+    if (task.completed) {
+      await scope.actions.uncomplete(context, task);
+    } else {
+      await scope.actions.complete(context, task);
+    }
+    if (mounted) navigator.pop();
+  }
+
+  Future<void> _delete() async {
+    if (_leaving) return;
+    _leaving = true;
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final out = await runCommand(
+      scope,
+      CommandDto.deleteTask(id: widget.id),
+      failed: (_) => showNote(messenger, 'Couldn\'t delete the task'),
+    );
+    if (out == null) {
+      _leaving = false;
+      return;
+    }
+    if (mounted) navigator.pop();
+    showUndoSnackbar(
+      messenger,
+      'Task deleted',
+      () => scope.actions.undo(scope, messenger),
+    );
+  }
+
+  Future<void> _move() async {
+    final task = _task!;
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final to = await showMoveToListSheet(context, task.list);
+    if (to == null) return;
+    final out = await runCommand(
+      scope,
+      CommandDto.moveTask(
+        id: widget.id,
+        to: MoveToDto(list: to),
+      ),
+      failed: (_) => showNote(messenger, 'Couldn\'t move the task'),
+    );
+    if (out != null && mounted) {
+      setState(() => _task = scope.engine.task(widget.id) ?? task);
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final pick = await showDateTimePicker(
+      context,
+      when: _when,
+      repeat: _repeat,
+      canRepeat: !_isSubtask,
+      deadline: _deadline,
+    );
+    if (pick == null || !mounted) return;
+    setState(() {
+      _when = pick.when;
+      _repeat = pick.repeat;
+    });
+  }
+
+  Future<void> _pickDeadline() async {
+    final scope = PrioScope.of(context);
+    final today = todayYmd(scope.clock.now(), tz.local);
+    final String initial;
+    if (_deadline != null) {
+      initial = _deadline!;
+    } else if (_when != null) {
+      initial = addDays(whenToParts(_when, scope.clock.now(), tz.local).ymd, 1);
+    } else {
+      initial = addDays(today, 1);
+    }
+    final picked = await showDatePicker(
+      context: context,
+      helpText: 'Select deadline',
+      initialDate: clampPickable(parseYmd(initial)),
+      firstDate: firstPickable,
+      lastDate: lastPickable,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _deadline = formatYmd(picked));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = PrioScope.of(context);
+    final task = _task;
+    if (task == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Task not found')),
+      );
+    }
+    final s = Theme.of(context).colorScheme;
+    final now = scope.clock.now();
+    final today = scope.views.today;
+    final listName = scope.views.lists
+        .where((l) => l.key == task.list)
+        .map((l) => l.name)
+        .firstOrNull;
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: BackButton(onPressed: _leave),
+          actions: [
+            IconButton(
+              tooltip: _starred ? 'Starred' : 'Not starred',
+              onPressed: () => setState(() => _starred = !_starred),
+              icon: Icon(
+                _starred ? Icons.star : Icons.star_border,
+                color: _starred ? s.primary : null,
+              ),
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'More options',
+              onSelected: (v) {
+                if (v == 'delete') _delete();
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'delete', child: Text('Delete')),
+              ],
+            ),
+          ],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _isSubtask ? null : _move,
+                iconAlignment: IconAlignment.end,
+                icon: _isSubtask
+                    ? const SizedBox.shrink()
+                    : const Icon(Icons.arrow_drop_down),
+                label: Text(listName ?? 'My Tasks'),
+              ),
+            ),
+            TextField(
+              controller: _title,
+              minLines: 1,
+              maxLines: null,
+              textCapitalization: TextCapitalization.sentences,
+              style: const TextStyle(fontSize: 24),
+              decoration: const InputDecoration(
+                hintText: 'Title',
+                border: InputBorder.none,
+              ),
+            ),
+            _Row(
+              icon: Icons.notes,
+              child: TextField(
+                controller: _details,
+                minLines: 1,
+                maxLines: null,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  hintText: 'Add details',
+                  border: InputBorder.none,
+                ),
+              ),
+            ),
+            if (_repeat == null)
+              _Row(
+                icon: Icons.track_changes,
+                child: _deadline == null
+                    ? _Prompt('Add deadline', _pickDeadline)
+                    : _Chip(
+                        deadlineLabel(_deadline!, now, tz.local),
+                        onTap: _pickDeadline,
+                        onClear: () => setState(() => _deadline = null),
+                        clearTooltip: 'Clear deadline',
+                      ),
+              ),
+            _Row(
+              icon: Icons.schedule,
+              child: _when == null
+                  ? _Prompt('Add date/time', _pickDate)
+                  : _Chip(
+                      whenLabel(_when!, now, tz.local),
+                      onTap: _pickDate,
+                      onClear: () => setState(() {
+                        _when = null;
+                        _repeat = null;
+                      }),
+                      clearTooltip: 'Clear date',
+                    ),
+            ),
+            if (_repeat != null)
+              _Row(
+                icon: Icons.repeat,
+                child: _Chip(
+                  repeatLabel(_repeat!, whenToParts(_when, now, tz.local).ymd),
+                  onTap: _pickDate,
+                  onClear: () => setState(() => _repeat = null),
+                  clearTooltip: 'End repeating',
+                ),
+              ),
+            if (_repeat == null && !_isSubtask)
+              ..._subtasks(scope, task, today),
+          ],
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              heightFactor: 1,
+              child: FilledButton(
+                onPressed: _complete,
+                child: Text(
+                  task.completed ? 'Mark not completed' : 'Mark completed',
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _subtasks(PrioScope scope, TaskItemDto task, String today) {
+    return [
+      ListenableBuilder(
+        listenable: scope.views,
+        builder: (context, _) {
+          var subs = const <TaskItemDto>[];
+          try {
+            subs = scope.views
+                .viewOf(task.list)
+                .open
+                .where((n) => n.task.id == task.id)
+                .expand((n) => n.subtasks)
+                .toList();
+          } on PrioException {
+            // The list is gone; show none.
+          }
+          return Column(
+            children: [
+              for (final sub in subs) TaskRow(sub, key: ValueKey(sub.id)),
+              _Row(
+                icon: Icons.subdirectory_arrow_right,
+                child: _Prompt(
+                  'Add subtasks',
+                  () => showAddTaskSheet(context, task.list, parent: task.id),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    ];
+  }
+}
+
+class _Row extends StatelessWidget {
+  const _Row({required this.icon, required this.child});
+
+  final IconData icon;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 40,
+            child: Icon(
+              icon,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+}
+
+class _Prompt extends StatelessWidget {
+  const _Prompt(this.text, this.onTap);
+
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 16,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip(
+    this.label, {
+    required this.onTap,
+    required this.onClear,
+    required this.clearTooltip,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final VoidCallback onClear;
+  final String clearTooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: InputChip(
+        label: Text(label),
+        onPressed: onTap,
+        onDeleted: onClear,
+        deleteButtonTooltipMessage: clearTooltip,
+      ),
+    );
+  }
+}
