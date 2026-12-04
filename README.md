@@ -16,7 +16,7 @@ deploy/              docker-compose: taskchampion-sync-server + Caddy.
 docs/                Design and plans.
 ```
 
-Only `crates/prio-core` exists so far; the rest arrive in later tasks.
+`crates/prio-core` and `crates/prio-cli` exist (phase 1). The rest arrive in later phases; see `docs/superpowers/handoff-phase2.md`.
 
 ## Development
 
