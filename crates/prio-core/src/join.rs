@@ -206,30 +206,55 @@ impl<S: Storage> Store<S> {
         self.commit(ops).await
     }
 
-    /// Keep this device's, second half: hard-delete every record the account
-    /// had, then rewrite this device's `meta` (as captured before the first
-    /// sync, which may have pulled the account's) so its timestamps are fresh.
-    /// One commit.
-    ///
-    /// This runs between two syncs. Checked with
-    /// `keep_local_replaces_account`: a `Delete` of a uuid this replica does
-    /// not hold yet is recorded and uploaded, but it does not win against the
-    /// server's Create and Updates (other devices keep the records). So the
-    /// first sync downloads the account's records, they are deleted here
-    /// while they exist locally, and the second sync uploads the deletes.
-    /// Retrying after a failure converges: the deletes are pending
-    /// operations, and a plain sync uploads them.
-    pub(crate) async fn keep_local_delete(
+    /// Keep-local: makes this store hold exactly `recs` (this device's
+    /// records, exported before the wipe) and writes `meta` with fresh
+    /// timestamps. The store has just pulled the account's records, so every
+    /// record that is not in `recs` is hard-deleted (a `Delete` of a record
+    /// this replica holds wins over the server's Updates; of one it does not
+    /// hold it would not, which is why keep-local pulls first). Records in
+    /// both are made equal to `recs`. One commit, no undo point.
+    pub(crate) async fn replace_all_with(
         &mut self,
-        remote: &RemoteSummary,
+        recs: Vec<(Uuid, HashMap<String, String>)>,
         meta: &MetaRecord,
     ) -> Result<()> {
+        let mut want: HashMap<Uuid, HashMap<String, String>> = recs
+            .into_iter()
+            .filter(|(uuid, _)| *uuid != META_UUID)
+            .collect();
         let mut ops = Operations::new();
-        let mut uuids: Vec<Uuid> = remote.record_uuids.iter().copied().collect();
+        let mut uuids: Vec<Uuid> = self.all_data().await?.into_keys().collect();
         uuids.sort();
         for uuid in uuids {
-            if let Some(mut data) = self.load_data(uuid).await? {
-                data.delete(&mut ops);
+            if uuid == META_UUID {
+                continue;
+            }
+            let Some(mut data) = self.load_data(uuid).await? else {
+                continue;
+            };
+            match want.remove(&uuid) {
+                None => data.delete(&mut ops),
+                Some(props) => {
+                    let stale: Vec<String> = data
+                        .iter()
+                        .map(|(k, _)| k.clone())
+                        .filter(|k| !props.contains_key(k))
+                        .collect();
+                    for k in stale {
+                        data.update(k, None, &mut ops);
+                    }
+                    for (k, v) in props {
+                        if data.get(&k) != Some(v.as_str()) {
+                            data.update(k, Some(v), &mut ops);
+                        }
+                    }
+                }
+            }
+        }
+        for (uuid, props) in want {
+            let mut data = TaskData::create(uuid, &mut ops);
+            for (k, v) in props {
+                data.update(k, Some(v), &mut ops);
             }
         }
         let mut data = match self.load_data(META_UUID).await? {

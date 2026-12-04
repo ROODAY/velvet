@@ -5,7 +5,9 @@
 use crate::error::{PrioError, Result};
 use crate::index::Index;
 use crate::join::{JoinCheck, JoinMode, RemoteSummary, probe_remote};
-use crate::model::{ImportReport, ListKey, MoveTo, NewTask, SortMode, TaskId, TaskPatch};
+use crate::model::{
+    ImportReport, ListKey, MetaRecord, MoveTo, NewTask, SortMode, TaskId, TaskPatch,
+};
 use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, SyncOutcome};
 use chrono_tz::Tz;
@@ -96,6 +98,9 @@ enum Msg {
         cfg: SyncConfig,
         last: Option<Uuid>,
         mode: Option<JoinMode>,
+        /// Test hook: fail with an error at the named step (always `None`
+        /// outside tests).
+        fail: Option<&'static str>,
         reply: oneshot::Sender<Result<SyncOutcome>>,
     },
     #[cfg(test)]
@@ -228,7 +233,8 @@ impl Engine {
     /// Joins the sync key and syncs, in one step that no other command can
     /// interleave with. `mode` may be `None` only when [`Engine::check_join`]
     /// would say `ask == false` (else `InvalidInput("choose how to join")`);
-    /// when no question is needed it is ignored. The caller stores
+    /// when no question is needed it is ignored. On a retry pass the same
+    /// `mode` and `last_client_id` as the first call. The caller stores
     /// `last_client_id` (this key's client id) after this succeeds; the core
     /// keeps nothing. A failure leaves this device's data intact, and
     /// repeating the join converges.
@@ -238,16 +244,39 @@ impl Engine {
         last_client_id: Option<Uuid>,
         mode: Option<JoinMode>,
     ) -> Result<SyncOutcome> {
+        self.join_inner(cfg, last_client_id, mode, None).await
+    }
+
+    async fn join_inner(
+        &self,
+        cfg: SyncConfig,
+        last: Option<Uuid>,
+        mode: Option<JoinMode>,
+        fail: Option<&'static str>,
+    ) -> Result<SyncOutcome> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .unbounded_send(Msg::Join {
                 cfg,
-                last: last_client_id,
+                last,
                 mode,
+                fail,
                 reply: tx,
             })
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
+    }
+
+    /// [`Engine::join`] that fails at the named step (tests).
+    #[cfg(all(test, feature = "native"))]
+    pub(crate) async fn join_failing_at(
+        &self,
+        cfg: SyncConfig,
+        last: Option<Uuid>,
+        mode: Option<JoinMode>,
+        at: &'static str,
+    ) -> Result<SyncOutcome> {
+        self.join_inner(cfg, last, mode, Some(at)).await
     }
 
     /// Engine over fresh in-memory storage (tests, previews).
@@ -294,6 +323,8 @@ impl Engine {
     pub async fn open_indexeddb(db_name: &str, cfg: EngineConfig) -> Result<Engine> {
         let name = db_name.to_string();
         let wipe_name = name.clone();
+        // A wipe that never finished left a backup: put it back first.
+        idb_wipe::recover(&name).await?;
         Self::start(
             cfg.tz,
             move || {
@@ -303,10 +334,10 @@ impl Engine {
             move |step| {
                 let name = wipe_name.clone();
                 async move {
-                    // Cleared stores cannot be put back; the owner re-imports.
                     match step {
-                        WipeStep::Begin => clear_indexeddb(&name).await.map(|()| false),
-                        _ => Ok(false),
+                        WipeStep::Begin => idb_wipe::begin(&name).await.map(|()| false),
+                        WipeStep::Commit => idb_wipe::commit(&name).await.map(|()| false),
+                        WipeStep::Rollback => idb_wipe::rollback(&name).await.map(|()| true),
                     }
                 }
             },
@@ -478,9 +509,10 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 cfg,
                 last,
                 mode,
+                fail,
                 reply,
             } => {
-                let (reopened, out) = join_store(store, &cfg, last, mode, make, wipe).await;
+                let (reopened, out) = join_store(store, &cfg, last, mode, fail, make, wipe).await;
                 match reopened {
                     Some(s) => store = s,
                     None => {
@@ -493,7 +525,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             }
             #[cfg(test)]
             Msg::Wipe { keep_data, reply } => {
-                let (reopened, out) = wipe_store(store, keep_data, make, wipe).await;
+                let (reopened, out) = wipe_store(store, keep_data, make, wipe, Body::None).await;
                 match reopened {
                     Some(s) => store = s,
                     None => {
@@ -526,14 +558,25 @@ async fn check_join<S: Storage>(
     })
 }
 
+fn inject(fail: Option<&'static str>, at: &str) -> Result<()> {
+    match fail {
+        Some(f) if f == at => Err(PrioError::Storage(format!("injected failure at {at}"))),
+        _ => Ok(()),
+    }
+}
+
 /// The join (design 5.3). Probes again, so a retry works from the server's
 /// current state. Returns the store to keep using (`None`: nothing could be
 /// reopened after a failed wipe).
+///
+/// Retries: callers pass the same `mode` and `last` again. A mode that is not
+/// needed (no question) is ignored.
 async fn join_store<S, F, Fut, W, WFut>(
     mut store: Store<S>,
     cfg: &SyncConfig,
     last: Option<Uuid>,
     mode: Option<JoinMode>,
+    fail: Option<&'static str>,
     make: &F,
     wipe: &W,
 ) -> (Option<Store<S>>, Result<SyncOutcome>)
@@ -573,16 +616,49 @@ where
     } else {
         None
     };
+    let changed = |store: &Store<S>| SyncOutcome {
+        changed: *store.index_arc() != *before,
+    };
+
+    // Keep-local runs entirely inside a storage-wipe transaction: nothing of
+    // this device reaches the server until the very end, and any failure
+    // puts the original replica back, so a retry is a clean keep-local.
+    if mode == Some(JoinMode::KeepLocal) {
+        let meta = store.index().meta.clone();
+        let body = Body::KeepLocal {
+            cfg,
+            meta: &meta,
+            fail,
+        };
+        let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
+        return match reopened {
+            Some(s) => {
+                let out = out.map(|()| changed(&s));
+                (Some(s), out)
+            }
+            None => (None, out.map(|()| SyncOutcome { changed: true })),
+        };
+    }
+
     // A replica that synced with another account carries no pending
     // operations and the other account's base version: rebuild it so
-    // everything uploads. Keep-remote (or nothing of its own) discards it.
+    // everything uploads. Keep-remote discards it. With nothing of its own
+    // to keep it is discarded too, unless it holds unsynced operations
+    // (edits made since its last sync, or a retry of a join that already
+    // succeeded), which a rebuild preserves.
     let wipe_keeps_data = match mode {
         Some(JoinMode::KeepRemote) => Some(false),
-        _ if last.is_some() => Some(own_has),
+        _ if last.is_some() => match own_has {
+            true => Some(true),
+            false => match store.has_unsynced_ops().await {
+                Ok(pending) => Some(pending),
+                Err(e) => return (Some(store), Err(e)),
+            },
+        },
         _ => None,
     };
     if let Some(keep) = wipe_keeps_data {
-        let (reopened, out) = wipe_store(store, keep, make, wipe).await;
+        let (reopened, out) = wipe_store(store, keep, make, wipe, Body::None).await;
         store = match reopened {
             Some(s) => s,
             None => return (None, out.map(|()| SyncOutcome { changed: true })),
@@ -590,38 +666,40 @@ where
         if let Err(e) = out {
             return (Some(store), Err(e));
         }
+        if let Err(e) = inject(fail, "after_wipe") {
+            return (Some(store), Err(e));
+        }
     }
-    let mut keep_local_meta = None;
     let fixed = match mode {
         Some(JoinMode::Merge) => store.merge_fixup(&remote).await,
-        Some(JoinMode::KeepLocal) => {
-            keep_local_meta = Some(store.index().meta.clone());
-            Ok(())
-        }
         // Write the account's meta first so its fresh timestamps beat this
         // device's defaults. (An empty server has none: this device's meta
         // uploads.)
-        Some(JoinMode::KeepRemote) | None => match &remote.meta {
+        _ => match &remote.meta {
             Some(meta) => store.write_meta(meta).await,
             None => Ok(()),
         },
     };
-    if let Err(e) = fixed {
+    if let Err(e) = fixed.and_then(|()| inject(fail, "before_sync")) {
         return (Some(store), Err(e));
     }
-    let mut synced = store.sync(cfg).await.map(|_| ());
-    if let (Ok(()), Some(meta)) = (&synced, &keep_local_meta) {
-        // Keep-local's second round (see `keep_local_delete`).
-        synced = async {
-            store.keep_local_delete(&remote, meta).await?;
-            store.sync(cfg).await.map(|_| ())
-        }
-        .await;
-    }
-    let out = synced.map(|()| SyncOutcome {
-        changed: *store.index_arc() != *before,
-    });
+    let out = store.sync(cfg).await.map(|_| changed(&store));
     (Some(store), out)
+}
+
+/// What to do on the fresh store between the wipe's `Begin` and `Commit`.
+enum Body<'a> {
+    /// Nothing (a plain wipe or rebuild).
+    None,
+    /// Keep-local: pull the account's records into the empty store, replace
+    /// them with this device's records and meta, and push. Nothing reaches
+    /// the server before the final sync, so a failure anywhere rolls back to
+    /// the original replica.
+    KeepLocal {
+        cfg: &'a SyncConfig,
+        meta: &'a MetaRecord,
+        fail: Option<&'static str>,
+    },
 }
 
 /// Exports (if asked), drops the store, wipes the storage, reopens it empty
@@ -633,6 +711,7 @@ async fn wipe_store<S, F, Fut, W, WFut>(
     keep_data: bool,
     make: &F,
     wipe: &W,
+    body: Body<'_>,
 ) -> (Option<Store<S>>, Result<()>)
 where
     S: Storage,
@@ -656,10 +735,27 @@ where
 
     let rebuilt: Result<Store<S>> = async {
         wipe(WipeStep::Begin).await?;
-        let mut fresh = Store::open(make().await?, tz).await?;
-        if keep_data {
-            // Cloned: the export must survive a failed import.
-            fresh.import_as_new(records.clone()).await?;
+        let storage = make().await?;
+        let mut fresh = match body {
+            // No meta record of its own: nothing may upload on the pull.
+            Body::KeepLocal { .. } => Store::open_bare(storage, tz).await?,
+            Body::None => Store::open(storage, tz).await?,
+        };
+        match body {
+            Body::None => {
+                if keep_data {
+                    // Cloned: the export must survive a failed import.
+                    fresh.import_as_new(records.clone()).await?;
+                }
+            }
+            Body::KeepLocal { cfg, meta, fail } => {
+                fresh.sync(cfg).await?;
+                inject(fail, "after_pull")?;
+                fresh.replace_all_with(records.clone(), meta).await?;
+                inject(fail, "after_commit")?;
+                fresh.sync(cfg).await?;
+                inject(fail, "after_push")?;
+            }
         }
         // The commit point. If it fails the wipe failed: `fresh` is dropped
         // on the way out and the rollback below runs.
@@ -913,37 +1009,260 @@ fn recover_sqlite_backups(dir: &std::path::Path) {
     }
 }
 
-/// Empties every object store of the IndexedDB database `name`.
+/// The IndexedDB wipe, with the same protocol as the SQLite one: the stored
+/// data is copied into a backup database `<name>-wipe-bak`, whose `pending`
+/// flag is written in the same transaction as the copy, before the main
+/// database is cleared. `commit` clears the flag (the commit point) and then
+/// deletes the backup; `rollback` and `recover` (run at open, after a crash
+/// or a closed tab) copy a flagged backup back into the main database, and
+/// delete an unflagged one.
 ///
-/// The database itself is not deleted: TaskChampion's storage never closes
-/// its connection when dropped (it is only released by garbage collection), so
-/// `deleteDatabase` would stay blocked on our own old connection. Clearing the
-/// stores works while other connections are open and leaves the same schema
-/// behind, which `IndexedDbStorage::new` reopens as an empty database.
+/// TaskChampion's storage never closes its connection when dropped, so the
+/// main database is never deleted, only cleared. The backup is ours: every
+/// connection to it is closed here.
 #[cfg(target_arch = "wasm32")]
-async fn clear_indexeddb(name: &str) -> Result<()> {
-    let fail = |e: idb::Error| PrioError::Storage(format!("cannot wipe IndexedDB {name}: {e}"));
-    let db = idb::Factory::new()
-        .map_err(fail)?
-        .open(name, None)
-        .map_err(fail)?
-        .await
-        .map_err(fail)?;
-    let wiped = async {
-        let stores = db.store_names();
-        if stores.is_empty() {
+mod idb_wipe {
+    use crate::error::{PrioError, Result};
+    use idb::event::DatabaseEvent;
+    use wasm_bindgen::JsValue;
+
+    const FLAG_STORE: &str = "prio_wipe_flag";
+    const FLAG_KEY: &str = "pending";
+
+    /// `(store name, [(key, value)])` for every object store.
+    type Dump = Vec<(String, Vec<(JsValue, JsValue)>)>;
+
+    fn backup_name(name: &str) -> String {
+        format!("{name}-wipe-bak")
+    }
+
+    fn fail(what: &str) -> impl Fn(idb::Error) -> PrioError + '_ {
+        move |e| PrioError::Storage(format!("IndexedDB {what}: {e}"))
+    }
+
+    async fn open(name: &str) -> Result<idb::Database> {
+        let f = fail("open");
+        idb::Factory::new()
+            .map_err(&f)?
+            .open(name, None)
+            .map_err(&f)?
+            .await
+            .map_err(&f)
+    }
+
+    async fn delete(name: &str) -> Result<()> {
+        let f = fail("delete");
+        idb::Factory::new()
+            .map_err(&f)?
+            .delete(name)
+            .map_err(&f)?
+            .await
+            .map_err(&f)
+    }
+
+    /// The backup database, if it exists. (Opening a missing database creates
+    /// an empty one, which is removed again.)
+    async fn open_backup(name: &str) -> Result<Option<idb::Database>> {
+        let db = open(&backup_name(name)).await?;
+        if db.store_names().is_empty() {
+            db.close();
+            delete(&backup_name(name)).await?;
+            return Ok(None);
+        }
+        Ok(Some(db))
+    }
+
+    async fn flagged(db: &idb::Database) -> Result<bool> {
+        let f = fail("read flag");
+        if !db.store_names().iter().any(|n| n == FLAG_STORE) {
+            return Ok(false);
+        }
+        let tx = db
+            .transaction(&[FLAG_STORE], idb::TransactionMode::ReadOnly)
+            .map_err(&f)?;
+        let keys = tx
+            .object_store(FLAG_STORE)
+            .map_err(&f)?
+            .get_all_keys(None, None)
+            .map_err(&f)?
+            .await
+            .map_err(&f)?;
+        tx.await.map_err(&f)?;
+        Ok(!keys.is_empty())
+    }
+
+    /// Every record of every object store except `skip`.
+    async fn dump(db: &idb::Database, skip: Option<&str>) -> Result<Dump> {
+        let f = fail("read");
+        let names: Vec<String> = db
+            .store_names()
+            .into_iter()
+            .filter(|n| Some(n.as_str()) != skip)
+            .collect();
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let tx = db
+            .transaction(&names, idb::TransactionMode::ReadOnly)
+            .map_err(&f)?;
+        let mut out = Vec::new();
+        for n in &names {
+            let store = tx.object_store(n).map_err(&f)?;
+            let keys = store
+                .get_all_keys(None, None)
+                .map_err(&f)?
+                .await
+                .map_err(&f)?;
+            let vals = store.get_all(None, None).map_err(&f)?.await.map_err(&f)?;
+            out.push((n.clone(), keys.into_iter().zip(vals).collect()));
+        }
+        tx.await.map_err(&f)?;
+        Ok(out)
+    }
+
+    /// Writes `dump` into `db` in one transaction (clearing first when
+    /// `clear`), plus the pending flag when `flag`.
+    async fn fill(db: &idb::Database, dump: &Dump, clear: bool, flag: bool) -> Result<()> {
+        let f = fail("write");
+        let mut names: Vec<String> = dump.iter().map(|(n, _)| n.clone()).collect();
+        if flag {
+            names.push(FLAG_STORE.to_string());
+        }
+        if names.is_empty() {
             return Ok(());
         }
-        let tx = db.transaction(&stores, idb::TransactionMode::ReadWrite)?;
-        for store in &stores {
-            tx.object_store(store)?.clear()?;
+        let tx = db
+            .transaction(&names, idb::TransactionMode::ReadWrite)
+            .map_err(&f)?;
+        for (n, rows) in dump {
+            let store = tx.object_store(n).map_err(&f)?;
+            if clear {
+                store.clear().map_err(&f)?;
+            }
+            for (k, v) in rows {
+                store.put(v, Some(k)).map_err(&f)?;
+            }
         }
-        tx.await?;
+        if flag {
+            tx.object_store(FLAG_STORE)
+                .map_err(&f)?
+                .put(&JsValue::TRUE, Some(&JsValue::from_str(FLAG_KEY)))
+                .map_err(&f)?;
+        }
+        tx.await.map_err(&f)?;
         Ok(())
     }
-    .await;
-    db.close();
-    wiped.map_err(fail)
+
+    /// Copies the main database into a flagged backup, then clears it.
+    pub(super) async fn begin(name: &str) -> Result<()> {
+        // An earlier wipe that has not settled holds the real data: touch
+        // nothing.
+        if let Some(old) = open_backup(name).await? {
+            let pending = flagged(&old).await;
+            old.close();
+            if pending? {
+                return Err(PrioError::Storage(
+                    "a previous wipe is unfinished (backup flagged)".into(),
+                ));
+            }
+            delete(&backup_name(name)).await?;
+        }
+        let main = open(name).await?;
+        let data = dump(&main, None).await;
+        main.close();
+        let data = data?;
+
+        let f = fail("create backup");
+        let stores: Vec<String> = data.iter().map(|(n, _)| n.clone()).collect();
+        let mut req = idb::Factory::new()
+            .map_err(&f)?
+            .open(&backup_name(name), Some(1))
+            .map_err(&f)?;
+        req.on_upgrade_needed(move |ev| {
+            if let Ok(db) = ev.database() {
+                for n in stores.iter().map(String::as_str).chain([FLAG_STORE]) {
+                    let _ = db.create_object_store(n, idb::ObjectStoreParams::new());
+                }
+            }
+        });
+        let bak = req.await.map_err(&f)?;
+        let filled = fill(&bak, &data, false, true).await;
+        bak.close();
+        filled?;
+        clear(name).await
+    }
+
+    /// Empties every object store of the main database.
+    async fn clear(name: &str) -> Result<()> {
+        let f = fail("wipe");
+        let db = open(name).await?;
+        let wiped = async {
+            let stores = db.store_names();
+            if stores.is_empty() {
+                return Ok(());
+            }
+            let tx = db.transaction(&stores, idb::TransactionMode::ReadWrite)?;
+            for store in &stores {
+                tx.object_store(store)?.clear()?;
+            }
+            tx.await?;
+            Ok(())
+        }
+        .await;
+        db.close();
+        wiped.map_err(&f)
+    }
+
+    /// The commit point: clear the flag, then drop the backup (best effort,
+    /// an unflagged backup is deleted at the next open).
+    pub(super) async fn commit(name: &str) -> Result<()> {
+        let Some(bak) = open_backup(name).await? else {
+            return Ok(());
+        };
+        let f = fail("commit");
+        let cleared = async {
+            let tx = bak.transaction(&[FLAG_STORE], idb::TransactionMode::ReadWrite)?;
+            tx.object_store(FLAG_STORE)?.clear()?;
+            tx.await?;
+            Ok(())
+        }
+        .await;
+        bak.close();
+        cleared.map_err(&f)?;
+        let _ = delete(&backup_name(name)).await;
+        Ok(())
+    }
+
+    /// Puts a flagged backup back into the main database and removes it; an
+    /// unflagged or missing one is just removed (the main database was never
+    /// cleared).
+    async fn restore(name: &str) -> Result<()> {
+        let Some(bak) = open_backup(name).await? else {
+            return Ok(());
+        };
+        let data = match flagged(&bak).await {
+            Ok(true) => dump(&bak, Some(FLAG_STORE)).await.map(Some),
+            Ok(false) => Ok(None),
+            Err(e) => Err(e),
+        };
+        bak.close();
+        if let Some(data) = data? {
+            let main = open(name).await?;
+            let filled = fill(&main, &data, true, false).await;
+            main.close();
+            filled?;
+        }
+        delete(&backup_name(name)).await
+    }
+
+    pub(super) async fn rollback(name: &str) -> Result<()> {
+        restore(name).await
+    }
+
+    /// At open: settle whatever an interrupted wipe left behind.
+    pub(super) async fn recover(name: &str) -> Result<()> {
+        restore(name).await
+    }
 }
 
 #[cfg(test)]
@@ -1532,6 +1851,210 @@ mod tests {
     fn local_config_has_a_zone() {
         let _ = EngineConfig::local().tz;
     }
+
+    // ---- joining: retries after a failure at each step ----
+
+    #[cfg(feature = "native")]
+    use crate::join::{JoinMode, probe_remote};
+    #[cfg(feature = "native")]
+    use crate::sync::SyncKey;
+    #[cfg(feature = "native")]
+    use std::collections::BTreeSet;
+
+    #[cfg(feature = "native")]
+    async fn add(e: &Engine, title: &str) -> TaskId {
+        let CommandOutput::Task(id) = e.exec(Command::AddTask(new_task(title))).await.unwrap()
+        else {
+            panic!()
+        };
+        id
+    }
+
+    #[cfg(feature = "native")]
+    fn live_ids(e: &Engine) -> BTreeSet<uuid::Uuid> {
+        e.snapshot()
+            .tasks
+            .iter()
+            .filter(|(_, t)| t.status != crate::model::TaskStatus::Deleted)
+            .map(|(id, _)| id.0)
+            .collect()
+    }
+
+    /// An account with two tasks and a renamed My Tasks, plus a device on it.
+    #[cfg(feature = "native")]
+    async fn account(url: &str) -> (SyncKey, Engine, Vec<TaskId>) {
+        let k = SyncKey::generate(url);
+        let s = Engine::open_in_memory(cfg()).await.unwrap();
+        s.exec(Command::RenameList {
+            list: ListKey::MyTasks,
+            name: "Server".into(),
+        })
+        .await
+        .unwrap();
+        let ids = vec![add(&s, "s1").await, add(&s, "s2").await];
+        s.sync(k.config(false)).await.unwrap();
+        (k, s, ids)
+    }
+
+    #[cfg(feature = "native")]
+    async fn device(sqlite: bool) -> (Engine, Option<std::path::PathBuf>) {
+        if sqlite {
+            let dir = std::env::temp_dir().join(format!("prio-join-{}", uuid::Uuid::new_v4()));
+            (
+                Engine::open_sqlite(dir.clone(), cfg()).await.unwrap(),
+                Some(dir),
+            )
+        } else {
+            (Engine::open_in_memory(cfg()).await.unwrap(), None)
+        }
+    }
+
+    #[cfg(feature = "native")]
+    fn assert_clean(dir: &Option<std::path::PathBuf>) {
+        if let Some(dir) = dir {
+            let names: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                !names
+                    .iter()
+                    .any(|n| n.ends_with(BACKUP_SUFFIX) || n == WIPE_MARKER),
+                "{names:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn keep_local_retry_after_failure_between_steps_converges() {
+        let Some(url) = crate::test_support::sync_url() else {
+            return;
+        };
+        for sqlite in [false, true] {
+            for stage in ["after_pull", "after_commit", "after_push"] {
+                let (k, s, _) = account(&url).await;
+                let (b, dir) = device(sqlite).await;
+                let mine = add(&b, "mine").await;
+                b.exec(Command::RenameList {
+                    list: ListKey::MyTasks,
+                    name: "Mine".into(),
+                })
+                .await
+                .unwrap();
+                let own = live_ids(&b);
+                let server_before = probe_remote(&k.config(false)).await.unwrap();
+                let err = b
+                    .join_failing_at(k.config(false), None, Some(JoinMode::KeepLocal), stage)
+                    .await
+                    .unwrap_err();
+                let msg = err.to_string();
+                assert!(
+                    msg.contains("injected") && msg.contains("previous data restored"),
+                    "{stage}: {msg}"
+                );
+                // This device is exactly as it was.
+                assert_eq!(live_ids(&b), own, "{stage} sqlite={sqlite}");
+                assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Mine"));
+                assert_clean(&dir);
+                let server_after = probe_remote(&k.config(false)).await.unwrap();
+                if stage != "after_push" {
+                    // Nothing of this device reached the server.
+                    assert_eq!(server_after, server_before, "{stage}");
+                }
+                // A retry with the same arguments finishes the job (after
+                // `after_push` the server already has this device's data, so
+                // the retry sees nothing of its own and just syncs).
+                b.join(k.config(false), None, Some(JoinMode::KeepLocal))
+                    .await
+                    .unwrap();
+                s.sync(k.config(false)).await.unwrap();
+                s.sync(k.config(false)).await.unwrap();
+                assert_eq!(live_ids(&b), own, "{stage}");
+                assert_eq!(live_ids(&s), BTreeSet::from([mine.0]), "{stage}");
+                assert_eq!(s.snapshot().meta.my_tasks_name.as_deref(), Some("Mine"));
+                assert_clean(&dir);
+            }
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn keep_remote_retry_converges() {
+        let Some(url) = crate::test_support::sync_url() else {
+            return;
+        };
+        for sqlite in [false, true] {
+            let (k, s, s_ids) = account(&url).await;
+            let (b, _dir) = device(sqlite).await;
+            add(&b, "mine").await;
+            // The wipe is done (this device's data is discarded, as chosen)
+            // when the sync step fails.
+            let err = b
+                .join_failing_at(
+                    k.config(false),
+                    None,
+                    Some(JoinMode::KeepRemote),
+                    "after_wipe",
+                )
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("injected"));
+            assert!(live_ids(&b).is_empty());
+            b.join(k.config(false), None, Some(JoinMode::KeepRemote))
+                .await
+                .unwrap();
+            assert_eq!(live_ids(&b), s_ids.iter().map(|t| t.0).collect());
+            assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Server"));
+            // Retrying a join that already succeeded, with `last` not stored:
+            // an edit made since is kept.
+            let other = SyncKey::generate(&url).client_id;
+            let id = s_ids[0];
+            b.exec(Command::UpdateTask {
+                id,
+                patch: crate::TaskPatch {
+                    title: Some("edited".into()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+            b.join(k.config(false), Some(other), None).await.unwrap();
+            s.sync(k.config(false)).await.unwrap();
+            assert_eq!(s.snapshot().tasks[&id].title, "edited");
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn merge_retry_after_failed_sync_step_converges() {
+        let Some(url) = crate::test_support::sync_url() else {
+            return;
+        };
+        let (k, s, s_ids) = account(&url).await;
+        let (b, _dir) = device(true).await;
+        let mine = add(&b, "mine").await;
+        b.exec(Command::CreateList {
+            name: "Home".into(),
+        })
+        .await
+        .unwrap();
+        // The probe succeeds, the fix-up commits, then the sync step fails.
+        let err = b
+            .join_failing_at(k.config(false), None, Some(JoinMode::Merge), "before_sync")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("injected"));
+        assert!(live_ids(&b).contains(&mine.0));
+        b.join(k.config(false), None, Some(JoinMode::Merge))
+            .await
+            .unwrap();
+        s.sync(k.config(false)).await.unwrap();
+        let expect: BTreeSet<_> = s_ids.iter().map(|t| t.0).chain([mine.0]).collect();
+        assert_eq!(live_ids(&b), expect);
+        assert_eq!(live_ids(&s), expect);
+        assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Server"));
+    }
 }
 
 #[cfg(all(test, target_arch = "wasm32"))]
@@ -1574,5 +2097,64 @@ mod wasm_tests {
             .map(|t| t.title.clone())
             .collect();
         assert_eq!(titles, vec!["c".to_string()]);
+    }
+
+    async fn indexeddb_with_tasks(name: &str, titles: &[&str]) {
+        let e = Engine::open_indexeddb(name, EngineConfig { tz: chrono_tz::UTC })
+            .await
+            .unwrap();
+        for t in titles {
+            e.exec(Command::AddTask(NewTask {
+                list: crate::ListKey::MyTasks,
+                parent: None,
+                title: (*t).into(),
+                details: String::new(),
+                when: None,
+                deadline: None,
+                starred: false,
+                repeat: None,
+            }))
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn indexeddb_titles(name: &str) -> Vec<String> {
+        let e = Engine::open_indexeddb(name, EngineConfig { tz: chrono_tz::UTC })
+            .await
+            .unwrap();
+        let mut v: Vec<_> = e
+            .snapshot()
+            .tasks
+            .values()
+            .map(|t| t.title.clone())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[wasm_bindgen_test]
+    async fn interrupted_indexeddb_wipe_is_restored_at_open() {
+        let name = format!("prio-wipe-crash-{}", uuid::Uuid::new_v4());
+        indexeddb_with_tasks(&name, &["a", "b"]).await;
+        // The wipe starts (backup written, main cleared) and the tab closes.
+        idb_wipe::begin(&name).await.unwrap();
+        // A second wipe must refuse while the first is unfinished.
+        assert!(idb_wipe::begin(&name).await.is_err());
+        // The next open puts the data back.
+        assert_eq!(indexeddb_titles(&name).await, ["a", "b"]);
+        // And the backup is gone: a new wipe can start.
+        idb_wipe::begin(&name).await.unwrap();
+        idb_wipe::rollback(&name).await.unwrap();
+        assert_eq!(indexeddb_titles(&name).await, ["a", "b"]);
+    }
+
+    #[wasm_bindgen_test]
+    async fn committed_indexeddb_wipe_is_not_restored() {
+        let name = format!("prio-wipe-commit-{}", uuid::Uuid::new_v4());
+        indexeddb_with_tasks(&name, &["a", "b"]).await;
+        idb_wipe::begin(&name).await.unwrap();
+        idb_wipe::commit(&name).await.unwrap();
+        assert!(indexeddb_titles(&name).await.is_empty());
     }
 }

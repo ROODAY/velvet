@@ -838,3 +838,96 @@ async fn join_without_mode_when_asking_is_invalid_input() {
     );
     assert_eq!(b.ids(), before);
 }
+
+/// A device synced to account X with three tasks, now pointed at Y.
+async fn device_on_x_pointed_at_y(x: &SyncKey, y: &SyncKey) -> (J, Vec<TaskId>) {
+    let a = J::new(x).await;
+    let mine = vec![
+        a.add(ListKey::MyTasks, "1").await,
+        a.add(ListKey::MyTasks, "2").await,
+        a.add(ListKey::MyTasks, "3").await,
+    ];
+    a.sync().await;
+    (
+        J {
+            cfg: y.config(false),
+            key: y.clone(),
+            ..a
+        },
+        mine,
+    )
+}
+
+#[tokio::test]
+async fn keep_local_after_switching_account_replaces_the_new_account() {
+    let Some(url) = sync_url() else { return };
+    let (x, y) = (key(&url), key(&url));
+    let (yd, y_ids) = account_with_layout(&y).await;
+    let c = J::new(&y).await;
+    c.sync().await;
+    let (a, mine) = device_on_x_pointed_at_y(&x, &y).await;
+    assert!(a.check(Some(x.client_id)).await.ask);
+    a.join(Some(JoinMode::KeepLocal), Some(x.client_id))
+        .await
+        .unwrap();
+    assert_eq!(a.ids(), ids_of(&mine));
+    let remote = remote_uuids(&y).await;
+    for t in &mine {
+        assert!(remote.contains(&t.0));
+    }
+    for t in &y_ids {
+        assert!(!remote.contains(&t.0));
+    }
+    for _ in 0..2 {
+        yd.sync().await;
+        c.sync().await;
+    }
+    for d in [&yd, &c] {
+        assert_eq!(d.ids(), ids_of(&mine));
+    }
+}
+
+#[tokio::test]
+async fn keep_remote_after_switching_account_takes_the_new_account() {
+    let Some(url) = sync_url() else { return };
+    let (x, y) = (key(&url), key(&url));
+    let (_yd, y_ids) = account_with_layout(&y).await;
+    let (a, mine) = device_on_x_pointed_at_y(&x, &y).await;
+    a.join(Some(JoinMode::KeepRemote), Some(x.client_id))
+        .await
+        .unwrap();
+    assert_eq!(a.ids(), ids_of(&y_ids));
+    assert_eq!(a.my_tasks().0, "Inbox");
+    // None of this device's old records reached Y.
+    let remote = remote_uuids(&y).await;
+    for t in &mine {
+        assert!(!remote.contains(&t.0));
+    }
+}
+
+#[tokio::test]
+async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
+    let Some(url) = sync_url() else { return };
+    for pending in [true, false] {
+        let (x, y) = (key(&url), key(&url));
+        let a = J::new(&x).await;
+        let t = a.add(ListKey::MyTasks, "gone").await;
+        if !pending {
+            a.run(Command::DeleteTask { id: t }).await;
+        }
+        a.sync().await;
+        if pending {
+            // Deleted after the last sync: an unsynced operation, but no data.
+            a.run(Command::DeleteTask { id: t }).await;
+        }
+        let a = J {
+            cfg: y.config(false),
+            key: y.clone(),
+            ..a
+        };
+        assert!(!a.check(Some(x.client_id)).await.ask);
+        a.join(None, Some(x.client_id)).await.unwrap();
+        let remote = remote_uuids(&y).await;
+        assert_eq!(remote.contains(&t.0), pending, "pending={pending}");
+    }
+}

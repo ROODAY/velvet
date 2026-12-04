@@ -28,6 +28,16 @@ impl<S: Storage> Store<S> {
     /// Opens the store: expires old deleted tasks, makes sure the meta record
     /// exists, and builds the index.
     pub async fn open(storage: S, tz: Tz) -> Result<Store<S>> {
+        Self::open_with(storage, tz, true).await
+    }
+
+    /// Like [`Store::open`] but without creating the meta record, so a fresh
+    /// store holds no operations at all and a sync of it uploads nothing.
+    pub(crate) async fn open_bare(storage: S, tz: Tz) -> Result<Store<S>> {
+        Self::open_with(storage, tz, false).await
+    }
+
+    async fn open_with(storage: S, tz: Tz, with_meta: bool) -> Result<Store<S>> {
         let mut replica = Replica::new(storage);
         replica.expire_tasks().await?;
         let mut store = Store {
@@ -35,7 +45,9 @@ impl<S: Storage> Store<S> {
             index: Arc::new(Index::from_records([], tz)),
             tz,
         };
-        store.ensure_meta().await?;
+        if with_meta {
+            store.ensure_meta().await?;
+        }
         store.refresh().await?;
         Ok(store)
     }
@@ -263,6 +275,11 @@ impl<S: Storage> Store<S> {
     /// The time zone the store currently uses.
     pub(crate) fn tz(&self) -> Tz {
         self.tz
+    }
+
+    /// Whether the replica holds operations not yet synced.
+    pub(crate) async fn has_unsynced_ops(&mut self) -> Result<bool> {
+        Ok(self.replica.num_local_operations().await? > 0)
     }
 
     /// Unsynced local operations (for tests).

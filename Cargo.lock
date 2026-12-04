@@ -1092,6 +1092,7 @@ dependencies = [
  "tokio",
  "ts-rs",
  "uuid",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
 ]
