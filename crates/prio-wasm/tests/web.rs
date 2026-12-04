@@ -138,3 +138,24 @@ async fn reopen_persists() {
         .expect("view");
     assert!(v.contains("persist me"), "{v}");
 }
+
+#[wasm_bindgen_test]
+async fn patch_null_clears_the_date() {
+    let p = open(&db()).await;
+    let cmd = serde_json::json!({"AddTask": {
+        "list": "MyTasks", "parent": null, "title": "dated", "details": "",
+        "when": {"AllDay": "2026-12-05"}, "deadline": null, "starred": false, "repeat": null
+    }})
+    .to_string();
+    let out = p.exec(cmd).await.ok().expect("exec");
+    let id = serde_json::from_str::<serde_json::Value>(&out).unwrap()["Task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(p.task(id.clone()).ok().unwrap().contains("2026-12-05"));
+    let patch = serde_json::json!({"UpdateTask": {"id": id, "patch": {"when": null}}}).to_string();
+    p.exec(patch).await.ok().expect("patch");
+    let t: serde_json::Value = serde_json::from_str(&p.task(id).ok().unwrap()).unwrap();
+    assert!(t["when"].is_null(), "{t}");
+    assert_eq!(t["title"], "dated");
+}

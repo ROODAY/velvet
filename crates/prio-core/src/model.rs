@@ -217,14 +217,48 @@ pub struct NewTask {
     pub repeat: Option<RepeatRule>,
 }
 
+/// Tri-state over JSON: absent = unchanged (`None`), `null` = clear
+/// (`Some(None)`), a value = set (`Some(Some(v))`).
+fn double_option<'de, T, D>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub details: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub when: Option<Option<When>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub deadline: Option<Option<NaiveDate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub starred: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub repeat: Option<Option<RepeatRule>>,
 }
 
@@ -235,4 +269,30 @@ pub struct MoveTo {
     pub list: ListKey,
     pub parent: Option<TaskId>,
     pub after: Option<TaskId>,
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::*;
+
+    #[test]
+    fn patch_is_tri_state_over_json() {
+        let absent: TaskPatch = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.when, None);
+        let clear: TaskPatch = serde_json::from_str(r#"{"when":null}"#).unwrap();
+        assert_eq!(clear.when, Some(None));
+        let d = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let set: TaskPatch = serde_json::from_str(r#"{"when":{"AllDay":"2026-12-03"}}"#).unwrap();
+        assert_eq!(set.when, Some(Some(When::AllDay(d))));
+        for p in [absent, clear, set] {
+            let back: TaskPatch =
+                serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+            assert_eq!(back, p);
+        }
+        let only_title: TaskPatch = serde_json::from_str(r#"{"title":"x"}"#).unwrap();
+        assert_eq!(
+            serde_json::to_string(&only_title).unwrap(),
+            r#"{"title":"x"}"#
+        );
+    }
 }
