@@ -66,8 +66,11 @@ async function seed(page: Page) {
   await addTask(page, "Reserve a hotel", { parent, when: { AllDay: "2026-12-04" } });
   const done = await addTask(page, "Send invoices");
   const doneRepeat = await addTask(page, "Take vitamins", { when: { AllDay: "2026-12-03" }, repeat: daily });
-  await exec(page, { Complete: { id: done } });
+  // Completion times come from the engine's real clock at one-second resolution, and the completed list shows the
+  // newest first (ties broken by uuid, which is random). Complete them a second apart so the order is fixed.
   await exec(page, { Complete: { id: doneRepeat } });
+  await page.waitForTimeout(1100);
+  await exec(page, { Complete: { id: done } });
   await addTask(page, "Post parcel", { list: { Named: "Errands" }, when: { AllDay: "2026-12-04" } });
   await addTask(page, "Buy stamps", { list: { Named: "Errands" } });
 }
