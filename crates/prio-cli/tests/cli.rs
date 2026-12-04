@@ -297,3 +297,63 @@ fn key_set_reads_key_from_stdin() {
     let saved = std::fs::read_to_string(b.path().join("sync.key")).unwrap();
     assert_eq!(saved, key);
 }
+
+#[test]
+fn failed_keep_server_join_stores_no_key() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    prio(b.path(), &["add", "from b"]);
+    let key = prio(a.path(), &["key-generate", "http://127.0.0.1:1"])
+        .trim()
+        .to_string();
+    fail(b.path(), &["join", &key, "--keep-server"]);
+    assert!(!b.path().join("sync.key").exists());
+    assert!(!b.path().join("last_client_id").exists());
+    assert!(prio(b.path(), &["show"]).contains("from b"));
+}
+
+#[test]
+fn sync_refuses_a_key_from_a_different_account() {
+    let a = tempfile::tempdir().unwrap();
+    let c = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let k1 = prio(a.path(), &["key-generate", "http://127.0.0.1:1"])
+        .trim()
+        .to_string();
+    let k2 = prio(c.path(), &["key-generate", "http://127.0.0.1:1"])
+        .trim()
+        .to_string();
+    prio(b.path(), &["key-set", &k1]);
+    // Any engine command records the account of the stored key.
+    prio(b.path(), &["show"]);
+    assert!(b.path().join("last_client_id").exists());
+    prio(b.path(), &["key-set", &k2]);
+    let err = fail(b.path(), &["sync"]);
+    assert!(err.contains("prio join"), "{err}");
+}
+
+#[test]
+fn legacy_dir_without_last_client_rebuilds_on_account_switch() {
+    let Some(url) = prio_core::test_support::sync_url() else {
+        return;
+    };
+    let y = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let z = tempfile::tempdir().unwrap();
+    prio(y.path(), &["add", "on y"]);
+    let ky = prio(y.path(), &["key-generate", &url]).trim().to_string();
+    prio(y.path(), &["sync"]);
+    // A device that synced with account X before last_client_id existed.
+    prio(b.path(), &["add", "legacy task"]);
+    let kx = prio(z.path(), &["key-generate", &url]).trim().to_string();
+    prio(b.path(), &["key-set", &kx]);
+    assert!(!b.path().join("last_client_id").exists());
+    prio(b.path(), &["join", &ky, "--merge"]);
+    prio(b.path(), &["sync"]);
+    prio(y.path(), &["sync"]);
+    let shown = prio(y.path(), &["show"]);
+    assert!(
+        shown.contains("legacy task") && shown.contains("on y"),
+        "{shown}"
+    );
+}

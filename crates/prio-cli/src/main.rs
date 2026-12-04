@@ -210,6 +210,7 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 async fn run(cli: Cli) -> Result<()> {
     let dir = data_dir(&cli)?;
     let json = cli.json;
+    backfill_last_client(&dir);
     match cli.cmd {
         // Key commands never need the engine.
         Cmd::KeyGenerate { url } => {
@@ -464,6 +465,13 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 None => read_key_file(dir)?,
             };
             let key = SyncKey::decode(&encoded)?;
+            if let Some(last) = read_last_client(dir)
+                && last != key.client_id
+            {
+                bail!(
+                    "this key belongs to a different account than the one this device last synced with: use `prio join <key>` to switch accounts"
+                );
+            }
             let outcome = engine.sync(key.config(false)).await?;
             write_last_client(dir, key.client_id);
             if json {
@@ -509,15 +517,11 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     "this key already has tasks and so does this device: rerun with --merge, --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)"
                 );
             }
-            if keep_server {
-                // The wipe is not undoable: a retry after a failure must be an
-                // ordinary sync, so the key is saved first.
-                write_key(dir, &encoded, false)?;
-            }
+            // The key is stored only after the join succeeded, in every mode: a
+            // failed join (even a keep-server wipe) rolls back or leaves an
+            // emptied replica, and a retry converges.
             let outcome = engine.join(cfg, last, mode).await?;
-            if !keep_server {
-                write_key(dir, &encoded, false)?;
-            }
+            write_key(dir, &encoded, false)?;
             write_last_client(dir, key.client_id);
             if json {
                 return print_json(&serde_json::json!({ "changed": outcome.changed }));
@@ -586,6 +590,22 @@ fn read_key_file(dir: &Path) -> Result<String> {
 fn read_last_client(dir: &Path) -> Option<uuid::Uuid> {
     let s = std::fs::read_to_string(dir.join(LAST_CLIENT_FILE)).ok()?;
     uuid::Uuid::parse_str(s.trim()).ok()
+}
+
+/// Data dirs that synced before `last_client_id` existed have a key but no
+/// record of the account. Record it from the stored key, before any command
+/// can replace the key. Best effort: an unreadable or invalid key is left for
+/// the command that needs it to report.
+fn backfill_last_client(dir: &Path) {
+    if dir.join(LAST_CLIENT_FILE).exists() {
+        return;
+    }
+    let Ok(encoded) = std::fs::read_to_string(dir.join(KEY_FILE)) else {
+        return;
+    };
+    if let Ok(key) = SyncKey::decode(encoded.trim()) {
+        write_last_client(dir, key.client_id);
+    }
 }
 
 /// Best effort: the sync already happened, so a failure only warns.
