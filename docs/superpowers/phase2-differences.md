@@ -4,9 +4,9 @@ This is the list of every difference that remains between the Prio web app (`app
 
 ## What was compared, and how
 
-Prio (a production build served by `npm run preview`, with sample data matching the e2e seed, created through the CLI and synced) was opened in a Chrome tab next to Google Tasks, in a test Google account and browser profile. The two were compared screen by screen against `prio-reference/checklist.md`, in dark and light, over two rounds. Gaps from the first round were fixed in batches (shell, cards, menus and dialogs, pickers) and the second round compared again. What is listed below is what was still different after round 2.
+The sample data was created with the CLI and synced into the web app. Prio (a production build served by `npm run preview`) was opened in a Chrome tab next to Google Tasks, in a test Google account and browser profile. The comparison followed `prio-reference/checklist.md`, screen by screen, over two rounds. Prio was checked in dark and light. Google could only be observed in dark, because the test profile follows the OS dark setting. Gaps from the first round were fixed in batches (shell, cards, menus and dialogs, pickers) and the second round compared again. What is listed below is what was still different after round 2.
 
-Two limits of the comparison: the test profile follows the OS dark setting, so Google's own light theme was never seen; and Google's narrow-window layout could not be observed.
+Two limits of the comparison: Google's own light theme was never seen, so Prio's light theme is unchecked against it; and Google's narrow-window layout could not be observed.
 
 The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `apps/web/e2e/visual.spec.ts`) record how Prio looks today, in light and dark. See the header of that spec for how to regenerate them.
 

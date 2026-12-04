@@ -16,7 +16,7 @@ deploy/              docker-compose: taskchampion-sync-server + Caddy.
 docs/                Design and plans.
 ```
 
-`crates/prio-core` and `crates/prio-cli` exist (phase 1). The rest arrive in later phases; see `docs/superpowers/handoff-phase2.md`.
+`crates/prio-core`, `crates/prio-cli` (phase 1), `crates/prio-wasm` and `apps/web` (phase 2) exist. The rest arrive in later phases; see `docs/superpowers/handoff-phase3.md`.
 
 ## Development
 
@@ -32,3 +32,23 @@ PRIO_SYNC_URL=http://127.0.0.1:8080 cargo test --workspace
 ```
 
 Building for wasm32 needs clang. On Windows, put the Android NDK's `llvm/prebuilt/windows-x86_64/bin` on `PATH` and set `CC_wasm32_unknown_unknown=clang` and `AR_wasm32_unknown_unknown=llvm-ar`. On Ubuntu, `apt-get install clang llvm`.
+
+## Web app
+
+Prerequisites: Rust (the pinned toolchain installs itself), `wasm-pack`, Node 22+, and clang for the wasm build (see above), plus `cargo install taskchampion-sync-server`.
+
+1. Start a sync server: `taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir <tmp>`.
+2. From `apps/web`, `npm ci`, then either:
+   - `npm run dev`: Vite dev server, proxying `/sync` to the sync server, or
+   - `npm run build && npm run preview`: the production build. The proxy target defaults to `http://127.0.0.1:8080`; set `PRIO_SYNC_TARGET` to use another server.
+
+   Open the printed URL. `build` runs `wasm-pack` first, so it needs the clang setup.
+3. Pair with the CLI (the web app and the CLI must share a sync key):
+   - CLI first: `prio key-generate <origin>/sync` (for example `http://127.0.0.1:5173/sync`), then paste the key under "Join with existing key" in the web app.
+   - Web first: "Create new key" in the web app, then `prio key-set -` and paste the key on stdin. Then `prio sync`.
+
+Tests, from `apps/web`:
+
+- `npm test`: vitest unit tests. `npm run lint` and `npm run typecheck` are part of the check.
+- `npm run e2e`: Playwright in Chromium, Firefox and WebKit (`npx playwright install` once). It builds the app, starts a sync server if none listens on 127.0.0.1:8080, and uses the `prio` CLI binary (`cargo build -p prio-cli` first). Port 4173 must be free or already serving this build.
+- The `visual` project compares Chromium screenshots with the baselines in `e2e/__screenshots__/`. It runs by default only on Windows outside CI, or anywhere with `PRIO_VISUAL=1`. To regenerate after an intended UI change: `npx playwright test --project=visual --update-snapshots`, then review the changed images.

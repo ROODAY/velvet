@@ -2,10 +2,13 @@
 
 These are deferred minor findings from the phase-1 reviews, kept so the work isn't lost when the review workspace is deleted. The final whole-branch review triaged all of them as safe to defer.
 
-## Decide in phase 2 (UI toggles)
-- Uncompleting a repeating task's predecessor leaves its open successor, so two instances are open.
-- Uncompleting a subtask under a completed parent leaves an open child under a completed parent.
-- A cascaded repeating subtask's successor shows top-level while its parent is completed.
+## Resolved in phase 2
+
+Settled by phase-2 spec §6 and implemented in the core (`8e14c2a`, `e074b6b`), with core unit tests and e2e coverage in `apps/web/e2e/tasks.spec.ts`:
+- Uncompleting a repeating task's predecessor now deletes its open successor, so one instance stays open.
+- Uncompleting a subtask under a completed parent reopens it and promotes it to the top level.
+- A repeating subtask's successor showing top-level can no longer happen: the core rejects a repeat rule on a subtask and rejects indenting a repeating task.
+- T7: the parent-complete cascade completing a repeating subtask without a successor. The case is gone with the rule above; legacy repeating subtasks from older data get no successor and no duplicate (`e074b6b`).
 
 ## Deferred minors (from the review ledger)
 - T4: conflicting or duplicate RRULE parts are accepted silently (last one wins).
@@ -43,3 +46,40 @@ These are deferred minor findings from the phase-1 reviews, kept so the work isn
 - T11: add --parent falls back silently; %m and %d are lenient.
 - T11: the data dir 0700 applies only via key commands. Call create_data_dir before Engine::open_sqlite for all commands.
 - T12: assert the dataset distribution; fail the perf job if 0 tests ran; repeat share 4.3% vs 5%; print a note in debug.
+
+## Deferred in phase 2 (from the phase-2 review ledger)
+
+Core
+- Reminders hide a successor by its from-date; the web re-plans hourly, so a successor's reminder can be up to an hour late.
+- `push_successor` reopening an old successor overwrites edits made to it.
+- The convergence test for two devices completing the same repeating task checks counts, not ids.
+- No test covers undo of a cascaded completion.
+- `deadline_never_reminds` is a weak test; a rejected update's resulting state is not asserted; `(DUE, None)` clears a foreign `due` by ruling.
+- No test that clearing a date leaves the deadline alone; schema-1 test calls `ensure_meta` directly; stale test name `malformed_due_is_ignored`; `keys::DUE` doc comment is out of date.
+
+Wasm and generated types
+- ts-rs emits `T | null | null` for tri-state patch fields; serde-attribute warnings appear under `--features ts`; `Weekday` is typed as a string.
+- `onChange` swallows exceptions thrown by JS listeners.
+
+Web: engine, worker and sync
+- The meta CSP does not govern the worker: send a CSP header at deploy time (phase 4).
+- The time zone is fixed when the worker starts.
+- `toErrorBody` does not check `kind`; the context value is not memoised.
+- A revived port is marked visible; the epoch bumps before the IndexedDB write; the fixture timer is not cleared.
+- The sync icon does not distinguish idle-never-synced; the offline e2e uses only the fallback worker.
+- No back/forward navigation e2e; no count `aria` on cards; no `h1`.
+- The Material Symbols font is 756 KB (subset it).
+
+Web: tasks, editing and dialogs
+- The Starred card is flat (`subtasks: []`), which affects its count.
+- Global Undo semantics are not specified beyond the snackbar.
+- No e2e that a quick double add does not duplicate.
+- The repeat dialog reports errors after it has closed.
+- Print uses `display` rather than visibility rules.
+- No test for the spring-forward gap in the date picker; the calendar's today ring uses `dayjs()` now, not the engine clock.
+- "Move to top" works on display order, not My order.
+
+Web: drag and drop, keyboard
+- No touch dragging.
+- `ListCard` size is not covered by a test.
+- More ignore-while-typing keyboard tests are wanted.
