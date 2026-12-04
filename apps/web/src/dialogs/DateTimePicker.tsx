@@ -50,7 +50,7 @@ function Body({ when, rule: rule0, canRepeat, now, tz, onDone, onClose }: Omit<P
 
   return (
     <Box sx={{ p: 1, width: 316 }} data-testid="datetime-picker">
-      <Calendar value={ymd} onChange={setYmd} defaultYmd={todayYmd(now, tz)} />
+      <Calendar value={ymd} onChange={setYmd} today={todayYmd(now, tz)} />
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 1.5, mt: 1 }}>
         <Icon name="schedule" size={20} />
         <TimeField value={time} onChange={setTime} label="Set time" placeholder="Set time" clearable />

@@ -7,6 +7,8 @@ import type { Command } from "../core/generated/Command";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
+import type { RepeatRule } from "../core/generated/RepeatRule";
+import type { When } from "../core/generated/When";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { TaskNode } from "../core/generated/TaskNode";
 import { Icon } from "../app/Icon";
@@ -19,6 +21,7 @@ import { keyMove, type MoveAction } from "../lib/moves";
 import { ListMenu } from "../menus/ListMenu";
 import { clearOpenRequest, useOpenRequest, type OpenRequest } from "../reminders/openTask";
 import "../print.css";
+import { useEngine } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { CompletedSection } from "./CompletedSection";
 import { EmptyState } from "./EmptyState";
@@ -47,6 +50,7 @@ type Props = {
 
 export function ListCard({ title, addLabel, list, open, completed, starred = false, lists, summary, onMoveList }: Props) {
   const run = useRun();
+  const engine = useEngine();
   const [editing, setEditing] = useState<Editing>(null);
   const keySeq = useRef(1);
   const [roving, setRoving] = useState<string | null>(null);
@@ -116,6 +120,17 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     return true;
   };
 
+  /** Saves a repeat from the repeat dialog now; the core's refusal comes back as text for the dialog to show. */
+  const applyRepeat = async (item: TaskItem, repeat: RepeatRule, when: When): Promise<string | null> => {
+    if (!engine) return "Prio is not ready yet";
+    try {
+      await engine.call({ op: "exec", command: { UpdateTask: { id: item.id, patch: { repeat, when } } } });
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
+
   const moveTask = (id: string, action: MoveAction) => {
     if (!myOrder) return; // like dragging, keyboard moves only apply in My order
     const to = keyMove(open, id, action);
@@ -171,7 +186,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
 
   const renderTask = (item: TaskItem, depth: 0 | 1, subtaskCount: number, isFirst: boolean) => {
     if (editing?.kind === "edit" && editing.id === item.id)
-      return <TaskEditor key={`edit-${item.id}`} initial={item} isSubtask={depth === 1} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => setEditing(null)} />;
+      return <TaskEditor key={`edit-${item.id}`} initial={item} isSubtask={depth === 1} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => setEditing(null)} onApplyRepeat={(r, w) => applyRepeat(item, r, w)} />;
     const row = (
       <TaskRow
         key={item.id}
@@ -181,7 +196,8 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
         onEdit={() => setEditing({ kind: "edit", id: item.id })}
         menu={{
           lists,
-          isFirst: isFirst || starred,
+          // Google hides "Move to top" under any sort but My order (the keyboard path guards with `myOrder` too).
+          canMoveTop: myOrder && !isFirst,
           onAddSubtask: () => openNew(item.id),
           tabStop: item.id === tabStopId,
           onFocused: () => setRoving(item.id),
@@ -271,7 +287,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
         {addLabel}
       </ButtonBase>
       <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
-        <Box role="list" aria-label={`${title} tasks`}>
+        <Box role="list" aria-label={`${title}, ${open.length} ${open.length === 1 ? "task" : "tasks"}`}>
           {newEditor(null)}
           {open.map((node, i) => (
             <Box key={node.task.id}>

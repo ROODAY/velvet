@@ -304,16 +304,38 @@ test("saving an edit does not revert a field that changed meanwhile", async ({ f
 
 test("a failed save keeps the editor and the typed text", async ({ freshPage: page }) => {
   await openApp(page);
+  const id = await addTask(page, "Due");
+  const c = card(page);
+  await rowTitles(c).first().click();
+  await page.getByPlaceholder("Title").fill("Due, renamed");
+  // A repeat is only a draft in the date picker's repeat dialog; the save sends it.
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  const picker = page.getByTestId("datetime-picker");
+  await picker.getByRole("button", { name: "Repeat" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await picker.getByRole("button", { name: "Done" }).click();
+  // Meanwhile a deadline arrives (as from sync); a task with a deadline cannot repeat, so the core refuses the save.
+  await exec(page, { UpdateTask: { id, patch: { deadline: ymd(new Date()) } } });
+  await c.getByTestId("card-title").click();
+  await expect(snack(page, "deadline")).toBeVisible();
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Due, renamed");
+});
+
+test("repeat dialog shows error and stays open", async ({ freshPage: page }) => {
+  await openApp(page);
   // A task with a deadline cannot repeat: the core refuses.
   await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Due", details: "", when: { AllDay: ymd(new Date()) }, deadline: ymd(new Date()), starred: false, repeat: null } });
   const c = card(page);
   await rowTitles(c).first().click();
-  await page.getByPlaceholder("Title").fill("Due, renamed");
   await page.getByRole("button", { name: "Repeat", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
-  await c.getByTestId("card-title").click();
-  await expect(snack(page, "deadline")).toBeVisible();
-  await expect(page.getByPlaceholder("Title")).toHaveValue("Due, renamed");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("deadline");
+  await expect(dialog).toBeVisible();
+  // Cancel leaves the editor open and the task unchanged.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Due");
 });
 
 test("the title is single-line: Shift+Enter leaves edit mode instead of inserting a line", async ({ freshPage: page }) => {

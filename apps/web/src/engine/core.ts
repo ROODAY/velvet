@@ -266,8 +266,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         const key = req.key.trim(); // pasted keys often carry a newline or spaces
         PrioWasm.checkKey(key); // throws on a malformed key
         const clientId = PrioWasm.keyClientId(key);
-        keyEpoch++;
         await kv("readwrite", (s) => s.put(key, KEY_NAME));
+        keyEpoch++; // after the write: a sync that starts in between would read the old key under the new epoch
         // Only a first record: a join (or an earlier sync) already stored the account this replica belongs to.
         if ((await getString(LAST_CLIENT_NAME)) === null) await putString(LAST_CLIENT_NAME, clientId);
         backgroundSync();
@@ -275,9 +275,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       }
       case "clearKey": {
         if (joining) throw new Error("A join is in progress");
-        keyEpoch++;
         await kv("readwrite", (s) => s.delete(KEY_NAME));
         await putString(MODE_NAME, "local"); // lastClientId stays: turning sync on again with the same key is a plain sync
+        keyEpoch++;
         setSyncState({ status: "local", lastSyncedMs: null });
         return null;
       }
@@ -285,8 +285,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return getMode();
       case "setLocalOnly": {
         if (joining) throw new Error("A join is in progress");
-        keyEpoch++;
         await putString(MODE_NAME, "local");
+        keyEpoch++;
         setSyncState({ status: "local", lastSyncedMs: null });
         return null;
       }
@@ -367,16 +367,17 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     ports.set(port, { visible: true, lastSeen: Date.now() });
     post(port, { type: "sync", state: syncState });
     return (msg) => {
-      // A page we dropped as silent is alive after all: take it back.
+      // A page we dropped as silent is alive after all: take it back. Its visibility is unknown until its next
+      // heartbeat (which carries it), so assume hidden: a wrong "hidden" costs one interval, a wrong "visible" syncs for a hidden tab.
       let st = ports.get(port);
       if (!st && !("type" in msg && msg.type === "close")) {
-        st = { visible: true, lastSeen: Date.now() };
+        st = { visible: "type" in msg && (msg.type === "visibility" || msg.type === "heartbeat") ? msg.visible : false, lastSeen: Date.now() };
         ports.set(port, st);
       }
       if (st) st.lastSeen = Date.now();
       if ("type" in msg) {
         if (msg.type === "close") ports.delete(port);
-        else if (msg.type === "visibility" && st) st.visible = msg.visible;
+        else if ((msg.type === "visibility" || msg.type === "heartbeat") && st) st.visible = msg.visible;
         return;
       }
       ready

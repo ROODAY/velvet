@@ -16,8 +16,8 @@ import { useSnack } from "../tasks/Snackbar";
 type Props = {
   item: TaskItem;
   isSubtask: boolean;
-  /** First among its siblings: "Move to top" is hidden. */
-  isFirst: boolean;
+  /** Whether "Move to top" applies: the list is in My order and the task is not already first. */
+  canMoveTop: boolean;
   lists: ListSummary[];
   now: Date;
   tz: string;
@@ -28,7 +28,7 @@ type Props = {
 const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
 
 /** The ⋮ menu of a task row. Items follow the task: no deadline or subtask for a repeating task, etc. */
-export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtask, onDelete }: Props) {
+export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSubtask, onDelete }: Props) {
   const engine = useEngine();
   const run = useRun();
   const snack = useSnack();
@@ -98,7 +98,7 @@ export function TaskMenu({ item, isSubtask, isFirst, lists, now, tz, onAddSubtas
             Unindent
           </MenuItem>
         )}
-        {!isFirst && (
+        {canMoveTop && (
           <MenuItem
             onClick={() => {
               close();

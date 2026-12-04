@@ -35,7 +35,7 @@ export type Request = { id: number } & (
   | { op: "setLocalOnly" }
   /** Whether joining `key` needs a question (resolves to a `JoinCheck`). */
   | { op: "checkJoin"; key: string }
-  /** Joins `key`; the key is stored after success (for `KeepRemote`, before the call). `mode` is null when no question was asked. */
+  /** Joins `key`; the key is stored only after success, for every mode. `mode` is null when no question was asked. */
   | { op: "join"; key: string; mode: JoinMode | null }
   | { op: "keyInfo" }
   /** The stored sync key itself (the secret), for the Settings "Show key" panel; null when there is none. */
@@ -55,9 +55,9 @@ export type Event = { type: "change"; revision: number } | { type: "sync"; state
 
 /**
  * Page-to-worker messages that are not requests: tab visibility (for the 60 s sync timer),
- * a heartbeat (the worker drops ports silent for 90 s), and close (page is going away).
+ * a heartbeat that repeats the visibility (the worker drops ports silent for 90 s), and close (page is going away).
  */
-export type PageMessage = { type: "visibility"; visible: boolean } | { type: "heartbeat" } | { type: "close" };
+export type PageMessage = { type: "visibility"; visible: boolean } | { type: "heartbeat"; visible: boolean } | { type: "close" };
 
 export type ToWorker = Request | PageMessage;
 
@@ -90,12 +90,14 @@ export class EngineError extends Error {
   }
 }
 
-/** Parses the JSON body wasm errors carry; anything else becomes a `storage` error. */
+const ERROR_KINDS: readonly ErrorBody["kind"][] = ["invalid_input", "not_found", "duplicate_list_name", "sync_unreachable", "sync_rejected", "storage", "corrupt"];
+
+/** Parses the JSON body wasm errors carry; anything else (including an unknown `kind`) becomes a `storage` error. */
 export function toErrorBody(e: unknown): ErrorBody {
   const message = e instanceof Error ? e.message : String(e);
   try {
     const parsed = JSON.parse(message) as Partial<ErrorBody>;
-    if (typeof parsed.kind === "string" && typeof parsed.message === "string") {
+    if (typeof parsed.kind === "string" && ERROR_KINDS.includes(parsed.kind) && typeof parsed.message === "string") {
       return parsed as ErrorBody;
     }
   } catch {

@@ -45,6 +45,8 @@ export function SyncStatus() {
       <Icon name="cloud_off" />
     ) : state.status === "rejected" ? (
       <Icon name="error" />
+    ) : state.lastSyncedMs === null ? (
+      <Icon name="cloud" />
     ) : (
       <Icon name="cloud_done" />
     );

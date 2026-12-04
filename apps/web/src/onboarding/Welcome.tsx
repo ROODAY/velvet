@@ -33,7 +33,7 @@ export function Welcome({ onPaired }: { onPaired(): void }) {
         </Typography>
         {mode === "choose" && (
           <>
-            <Typography color="text.secondary">Your tasks are encrypted with a sync key that only you hold. Start a new one, or join with a key from another device.</Typography>
+            <Typography color="text.secondary">Your tasks are encrypted with a sync key that only you hold. Start a new one, join with a key from another device, or use Prio on this device only.</Typography>
             {error && <Alert severity="error">{error}</Alert>}
             <Button variant="contained" onClick={() => setMode("create")} disabled={!engine}>
               Create new key

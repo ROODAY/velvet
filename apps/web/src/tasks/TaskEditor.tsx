@@ -27,6 +27,11 @@ type Props = {
    */
   onSave(v: EditorValues, how: SaveHow, base: EditorValues): Promise<boolean>;
   onCancel(): void;
+  /**
+   * Saves a repeat chosen in the repeat dialog right away (when editing a task), so the core's refusal shows in the dialog.
+   * Resolves the error message, or null on success. Absent when adding: the repeat is saved with the new task.
+   */
+  onApplyRepeat?(repeat: RepeatRule, when: When): Promise<string | null>;
 };
 
 const sameWhen = (a: When | null, b: When | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -44,7 +49,7 @@ const quickChipSx = (selected: boolean) =>
   }) as const;
 
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
-export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Props) {
+export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel, onApplyRepeat }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
   const [base] = useState<EditorValues>(() => ({
     title: initial?.title ?? "",
@@ -220,7 +225,9 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
         tz={tz}
         onClose={() => setRepeatOpen(false)}
         onClosed={() => titleInput.current?.focus()}
-        onDone={(repeat, when) => {
+        onDone={async (repeat, when) => {
+          const error = onApplyRepeat ? await onApplyRepeat(repeat, when) : null;
+          if (error !== null) return error; // the dialog shows it and stays open
           set({ when, repeat });
           setRepeatOpen(false);
         }}

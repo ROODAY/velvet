@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { Box } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import type { EngineClient } from "../engine/client";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
@@ -16,7 +16,15 @@ import { listId } from "../lib/listKey";
  * Google's board: one row of cards that never wraps. Cards share the width between 300 and 680 px (see `ListCard`);
  * once they reach 300 the board scrolls sideways. The row is at least as wide as the board, so few cards centre.
  */
-const boardSx = { flex: 1, minWidth: 0, overflow: "auto", display: "flex", alignItems: "flex-start" } as const;
+/** The page's one h1, for assistive tech only (Google's board has no visible heading). */
+const hiddenSx = { position: "absolute", width: 1, height: 1, p: 0, m: -1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 } as const;
+const PageTitle = () => (
+  <Typography component="h1" sx={hiddenSx}>
+    Prio
+  </Typography>
+);
+
+const boardSx = { position: "relative", flex: 1, minWidth: 0, overflow: "auto", display: "flex", alignItems: "flex-start" } as const;
 // Centred with auto margins rather than `justify-content: center`, which would push an overflowing first card past
 // the left edge, out of scroll reach. The auto margins collapse to 0 once the row overflows.
 const rowSx = {
@@ -51,6 +59,7 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
 
   return (
     <Box component="main" sx={boardSx}>
+      <PageTitle />
       <Box sx={rowSx}>
         {data && (
           <BoardDnd views={data} lists={lists}>
@@ -76,11 +85,16 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
 
 const fetchStarred = (c: EngineClient) => c.call<TaskItem[]>({ op: "starred" });
 
-/** The single Starred card: flat open tasks, no completed section. */
+/**
+ * The single Starred card. The core's starred view is flat by design (`views::starred_view` returns `TaskItem[]`; the
+ * phase-2 design says "a single card of starred tasks across lists"), so there are no subtasks to pass and the card's
+ * count is the number of starred tasks it shows. No completed section.
+ */
 function StarredBoard({ lists }: { lists: ListSummary[] }) {
   const { data } = useView(fetchStarred);
   return (
     <Box component="main" sx={boardSx}>
+      <PageTitle />
       <Box sx={rowSx}>
         {data && <ListCard title="Starred" addLabel="Add a starred task" list="MyTasks" starred open={data.map((task) => ({ task, subtasks: [] }))} completed={[]} lists={lists} />}
       </Box>
@@ -90,5 +104,7 @@ function StarredBoard({ lists }: { lists: ListSummary[] }) {
 
 export function Board({ view, lists }: { view: "all" | "starred"; lists: ListSummary[] | undefined }) {
   if (view === "starred") return <StarredBoard lists={lists ?? []} />;
-  return lists ? <AllBoard lists={lists} /> : <Box component="main" sx={boardSx} />;
+  return lists ? <AllBoard lists={lists} /> : <Box component="main" sx={boardSx}>
+      <PageTitle />
+    </Box>;
 }
