@@ -11,14 +11,22 @@ async function addTask(page: Page, title: string) {
   await page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
 }
 
-const taskTitles = (page: Page) => page.getByTestId("task");
+// The board does not render tasks yet (Task 7), so read them through the engine.
+const titles = (page: Page) =>
+  page.evaluate(async () => {
+    const v = await window.__prio!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" });
+    return v.open.map((n) => n.task.title);
+  });
+const expectTitles = (page: Page, expected: string[], timeout = 5000) =>
+  expect.poll(() => titles(page), { timeout }).toEqual(expected);
 
 test("persists across reload", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Persist me");
-  await expect(taskTitles(page)).toHaveText(["Persist me"]);
+  await expectTitles(page, ["Persist me"]);
   await page.reload();
-  await expect(taskTitles(page)).toHaveText(["Persist me"], { timeout: 15_000 });
+  await openApp(page);
+  await expectTitles(page, ["Persist me"], 15_000);
 });
 
 test("two tabs share one engine", async ({ freshPage: a }) => {
@@ -26,9 +34,9 @@ test("two tabs share one engine", async ({ freshPage: a }) => {
   await openApp(a);
   await openApp(b);
   await addTask(a, "From A");
-  await expect(taskTitles(b)).toHaveText(["From A"], { timeout: 2000 });
+  await expectTitles(b, ["From A"], 2000);
   await addTask(b, "From B");
-  await expect(taskTitles(a)).toHaveText(["From B", "From A"], { timeout: 2000 });
+  await expectTitles(a, ["From B", "From A"], 2000);
 });
 
 test("syncs with the CLI", async ({ freshPage: page, cli }) => {
@@ -41,7 +49,7 @@ test("syncs with the CLI", async ({ freshPage: page, cli }) => {
   await cli(["add", "From CLI"]);
   await cli(["sync"]);
   await page.evaluate(() => window.__prio!.call({ op: "sync" }));
-  await expect(taskTitles(page)).toContainText(["From CLI"], { timeout: 10_000 });
+  await expect.poll(() => titles(page), { timeout: 10_000 }).toContain("From CLI");
 
   await addTask(page, "From page");
   await page.evaluate(() => window.__prio!.call({ op: "sync" }));
@@ -61,13 +69,14 @@ test.describe("without SharedWorker", () => {
     await a.addInitScript(noShared);
     await openApp(a);
     await addTask(a, "Fallback task");
-    await expect(taskTitles(a)).toHaveText(["Fallback task"]);
+    await expectTitles(a, ["Fallback task"]);
     await a.reload();
-    await expect(taskTitles(a)).toHaveText(["Fallback task"], { timeout: 15_000 });
+    await openApp(a);
+    await expectTitles(a, ["Fallback task"], 15_000);
 
     const b = await a.context().newPage();
     await b.addInitScript(noShared);
     await b.goto("/?test=1");
-    await expect(b.getByRole("alert")).toHaveText("Prio is open in another tab");
+    await expect(b.getByRole("alert")).toHaveText("Prio is open in another tab", { timeout: 10_000 });
   });
 });

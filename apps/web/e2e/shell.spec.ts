@@ -1,0 +1,108 @@
+import type { Page } from "@playwright/test";
+import { expect, openApp, test } from "./fixtures";
+
+const cards = (page: Page) => page.getByTestId("card-title");
+const sidebar = (page: Page) => page.getByRole("navigation", { name: "Sidebar" });
+
+async function createList(page: Page, name: string) {
+  await sidebar(page).getByRole("button", { name: "Create new list" }).click();
+  await page.getByLabel("Enter name").fill(name);
+  await page.getByRole("button", { name: "Done" }).click();
+}
+
+const bodyBg = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+test("sidebar lists with counts", async ({ freshPage: page }) => {
+  await openApp(page);
+  await page.evaluate(() =>
+    window.__prio!.call({
+      op: "exec",
+      command: { AddTask: { list: "MyTasks", parent: null, title: "One", details: "", when: null, deadline: null, starred: false, repeat: null } },
+    }),
+  );
+  await expect(sidebar(page).getByRole("link", { name: "All tasks" })).toBeVisible();
+  await expect(sidebar(page).getByRole("link", { name: "Starred" })).toBeVisible();
+  const row = sidebar(page).getByRole("listitem").first();
+  await expect(row).toContainText("My Tasks");
+  await expect(row.getByTestId("open-count")).toHaveText("1");
+  await expect(row.getByRole("checkbox")).toBeChecked();
+  await expect(cards(page)).toHaveText(["My Tasks"]);
+  // The Lists chevron collapses the section.
+  await sidebar(page).getByRole("button", { name: "Toggle collapsing lists" }).click();
+  await expect(sidebar(page).getByRole("listitem")).toHaveCount(0);
+});
+
+test("create list adds a card", async ({ freshPage: page }) => {
+  await openApp(page);
+  await createList(page, "Groceries");
+  await expect(page.getByText("List created")).toBeVisible();
+  await expect(cards(page)).toHaveText(["My Tasks", "Groceries"]);
+  await expect(sidebar(page).getByRole("checkbox", { name: "Groceries" })).toBeChecked();
+});
+
+test("unchecking a list hides its card and survives reload", async ({ freshPage: page }) => {
+  await openApp(page);
+  await createList(page, "Groceries");
+  await expect(cards(page)).toHaveText(["My Tasks", "Groceries"]);
+  // Clicking the row (not the checkbox itself) toggles too.
+  await sidebar(page).getByRole("listitem").filter({ hasText: "Groceries" }).getByText("Groceries").click();
+  await expect(cards(page)).toHaveText(["My Tasks"]);
+  await page.reload();
+  await expect(cards(page)).toHaveText(["My Tasks"]);
+  await expect(sidebar(page).getByRole("checkbox", { name: "Groceries" })).not.toBeChecked();
+  await sidebar(page).getByRole("checkbox", { name: "Groceries" }).check();
+  await expect(cards(page)).toHaveText(["My Tasks", "Groceries"]);
+});
+
+test("duplicate list name shows inline error", async ({ freshPage: page }) => {
+  await openApp(page);
+  await createList(page, "Groceries");
+  await expect(cards(page)).toHaveText(["My Tasks", "Groceries"]);
+  await createList(page, "Groceries");
+  await expect(page.getByRole("dialog")).toContainText("A list with that name already exists");
+  await expect(cards(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("create list dialog: Done is disabled while empty", async ({ freshPage: page }) => {
+  await openApp(page);
+  await sidebar(page).getByRole("button", { name: "Create new list" }).click();
+  await expect(page.getByRole("button", { name: "Done" })).toBeDisabled();
+});
+
+test("starred route is served and shows the starred card", async ({ freshPage: page }) => {
+  await page.goto("/starred?test=1");
+  await expect(cards(page)).toHaveText(["Starred"]);
+  await expect(sidebar(page).getByRole("link", { name: "Starred" })).toHaveAttribute("aria-current", "page");
+  await sidebar(page).getByRole("link", { name: "All tasks" }).click();
+  await expect(page).toHaveURL(/\/\?test=1$/);
+  await expect(cards(page)).toHaveText(["My Tasks"]);
+});
+
+test("theme follows system and can be forced", async ({ freshPage: page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openApp(page);
+  await expect.poll(() => bodyBg(page)).toBe("rgb(31, 31, 31)");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect.poll(() => bodyBg(page)).toBe("rgb(248, 250, 253)");
+  // Force dark while the system is light.
+  await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ theme: "dark" })));
+  await page.reload();
+  await expect.poll(() => bodyBg(page)).toBe("rgb(31, 31, 31)");
+  await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ theme: "light" })));
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await expect.poll(() => bodyBg(page)).toBe("rgb(248, 250, 253)");
+});
+
+test("menu button collapses sidebar", async ({ freshPage: page }) => {
+  await openApp(page);
+  await expect(sidebar(page)).toBeVisible();
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await expect(sidebar(page)).toHaveCount(0);
+  await page.reload();
+  await expect(sidebar(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await expect(sidebar(page)).toBeVisible();
+});

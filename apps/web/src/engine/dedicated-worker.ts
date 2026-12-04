@@ -10,13 +10,25 @@ declare const self: {
 
 const say = (m: Handshake) => self.postMessage(m);
 
-void navigator.locks.request("prio-engine", { ifAvailable: true }, (lock) => {
-  if (!lock) {
-    say({ type: "locked" });
-    return;
-  }
+const RETRY_MS = 3000;
+
+function run(): Promise<never> {
   say({ type: "ready" });
   const handle = createEngineHost().attach({ postMessage: (m) => self.postMessage(m) });
   self.onmessage = (m) => handle(m.data);
   return new Promise<never>(() => {}); // hold the lock until the worker is terminated
+}
+
+// After a reload the previous page's worker may still hold the lock for a moment, so when it is
+// not free right away, keep waiting for it (up to RETRY_MS) before reporting `locked`.
+void navigator.locks.request("prio-engine", { ifAvailable: true }, (lock) => {
+  if (lock) return run();
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), RETRY_MS);
+  navigator.locks
+    .request("prio-engine", { signal: abort.signal }, () => {
+      clearTimeout(timer);
+      return run();
+    })
+    .catch(() => say({ type: "locked" }));
 });
