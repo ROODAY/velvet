@@ -21,6 +21,11 @@ class FakeEngineApi implements EngineApi {
   SyncResultDto syncResult = const SyncResultDto(changed: false);
   JoinCheckDto? joinCheckResult;
 
+  /// Scripted results for the key helpers.
+  String Function(String key) keyClientIdResult = (key) => 'client-of-$key';
+  String generatedKey = 'prio1:generated';
+  KeyInfoDto keyInfoResult = const KeyInfoDto(url: 'http://127.0.0.1:8080');
+
   /// When set, the next call to a Future method throws it.
   PrioException? failNext;
 
@@ -104,4 +109,22 @@ class FakeEngineApi implements EngineApi {
     String? lastClientId,
     JoinModeDto? mode,
   ) => _async('join', () => syncResult);
+
+  @override
+  String keyClientId(String key) {
+    calls.add('keyClientId');
+    return keyClientIdResult(key);
+  }
+
+  @override
+  String generateKey(String url) {
+    calls.add('generateKey:$url');
+    return generatedKey;
+  }
+
+  @override
+  KeyInfoDto checkKey(String key) {
+    calls.add('checkKey');
+    return keyInfoResult;
+  }
 }

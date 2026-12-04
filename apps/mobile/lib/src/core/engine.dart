@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import '../rust/api/engine.dart' as rust;
+import '../rust/api/keys.dart' as keys;
 import '../rust/api/types.dart';
 import '../rust/frb_generated.dart';
 
@@ -38,6 +39,15 @@ abstract class EngineApi {
     String? lastClientId,
     JoinModeDto? mode,
   );
+
+  /// The account's client id (uuid) for a sync key.
+  String keyClientId(String key);
+
+  /// A new sync key for the server at [url].
+  String generateKey(String url);
+
+  /// Validates [key]; reveals the server URL only.
+  KeyInfoDto checkKey(String key);
 }
 
 Future<void>? _rustInit;
@@ -142,4 +152,13 @@ class RustEngineApi implements EngineApi {
   ) => _guardAsync(
     () => rust.join(key: key, lastClientId: lastClientId, mode: mode),
   );
+
+  @override
+  String keyClientId(String key) => _guard(() => keys.keyClientId(key: key));
+
+  @override
+  String generateKey(String url) => _guard(() => keys.generateKey(url: url));
+
+  @override
+  KeyInfoDto checkKey(String key) => _guard(() => keys.checkKey(key: key));
 }

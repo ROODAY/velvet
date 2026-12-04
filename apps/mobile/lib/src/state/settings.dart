@@ -1,0 +1,102 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'key_store.dart';
+
+enum DeviceMode { welcome, local, synced }
+
+enum ThemeChoice { system, light, dark }
+
+const defaultReminderMinutes = 540;
+
+/// Device-local settings. Setters update memory at once and write behind.
+class AppSettings extends ChangeNotifier {
+  final SharedPreferences _prefs;
+
+  AppSettings._(this._prefs);
+
+  static Future<AppSettings> load() async =>
+      AppSettings._(await SharedPreferences.getInstance());
+
+  void _put(String key, Object? value) {
+    if (value is String) {
+      _prefs.setString(key, value);
+    } else if (value is int) {
+      _prefs.setInt(key, value);
+    } else if (value is bool) {
+      _prefs.setBool(key, value);
+    } else {
+      _prefs.remove(key);
+    }
+    notifyListeners();
+  }
+
+  T _enum<T extends Enum>(List<T> values, String key, T fallback) {
+    final s = _prefs.getString(key);
+    return values.firstWhere((v) => v.name == s, orElse: () => fallback);
+  }
+
+  DeviceMode get mode => _enum(DeviceMode.values, 'mode', DeviceMode.welcome);
+  set mode(DeviceMode v) => _put('mode', v.name);
+
+  String? get lastClientId => _prefs.getString('lastClientId');
+  set lastClientId(String? v) => _put('lastClientId', v);
+
+  /// Minutes after midnight for all-day reminders; null means off.
+  int? get reminderMinutes {
+    final v = _prefs.getInt('reminderMinutes');
+    if (v == null) return defaultReminderMinutes;
+    return v < 0 ? null : v;
+  }
+
+  set reminderMinutes(int? v) => _put('reminderMinutes', v ?? -1);
+
+  ThemeChoice get theme =>
+      _enum(ThemeChoice.values, 'theme', ThemeChoice.system);
+  set theme(ThemeChoice v) => _put('theme', v.name);
+
+  Map<String, int> get shownReminders {
+    final raw = _prefs.getString('shownReminders');
+    if (raw == null) return {};
+    try {
+      return (jsonDecode(raw) as Map<String, dynamic>).map(
+        (k, v) => MapEntry(k, (v as num).toInt()),
+      );
+    } on Object {
+      return {};
+    }
+  }
+
+  Future<void> saveShown(Map<String, int> shown) async {
+    await _prefs.setString('shownReminders', jsonEncode(shown));
+    notifyListeners();
+  }
+
+  bool get askedExactAlarm => _prefs.getBool('askedExactAlarm') ?? false;
+  set askedExactAlarm(bool v) => _put('askedExactAlarm', v);
+
+  bool get askedBatteryOpt => _prefs.getBool('askedBatteryOpt') ?? false;
+  set askedBatteryOpt(bool v) => _put('askedBatteryOpt', v);
+
+  bool get askedNotifications => _prefs.getBool('askedNotifications') ?? false;
+  set askedNotifications(bool v) => _put('askedNotifications', v);
+}
+
+/// An install from before `lastClientId` existed has a stored key but no id.
+/// Derive it so a later join can tell "same account" from "different account".
+Future<void> backfillLastClientId(
+  AppSettings settings,
+  KeyStore keys,
+  String Function(String key) keyClientId,
+) async {
+  if (settings.lastClientId != null) return;
+  final key = await keys.read();
+  if (key == null) return;
+  try {
+    settings.lastClientId = keyClientId(key);
+  } on Object {
+    // A malformed stored key: leave it unset. Never report the key itself.
+  }
+}
