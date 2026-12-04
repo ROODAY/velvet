@@ -358,6 +358,32 @@ test("Don't repeat after setting a repeat removes it on save", async ({ freshPag
   expect(view.open[0].task.repeat).toBeNull();
 });
 
+test("Don't repeat on a task that already repeats removes the repeat on save", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Water", { when: { AllDay: ymd(new Date()) }, repeat: daily });
+  const c = card(page);
+  await rowTitles(c).first().click();
+  await page.getByRole("button", { name: "Repeat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Don't repeat" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await c.getByTestId("card-title").click();
+  await expect(page.getByPlaceholder("Title")).toHaveCount(0);
+  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  expect(view.open[0].task.repeat).toBeNull();
+});
+
+test("the date picker's repeat dialog shows the core's error and stays open", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Due", details: "", when: { AllDay: ymd(new Date()) }, deadline: ymd(new Date()), starred: false, repeat: null } });
+  await rowTitles(card(page)).first().click();
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  await page.getByTestId("datetime-picker").getByRole("button", { name: "Repeat" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("deadline");
+  await expect(dialog).toBeVisible();
+});
+
 test("Cancel in the repeat dialog changes nothing", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Water", { when: { AllDay: ymd(new Date()) } });
