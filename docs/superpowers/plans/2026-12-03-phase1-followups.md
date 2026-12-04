@@ -2,7 +2,7 @@
 
 These are deferred minor findings from the phase-1 reviews, kept so the work isn't lost when the review workspace is deleted. The final whole-branch review triaged all of them as safe to defer.
 
-**Status (deferred-items pass, 2026-12-04):** every entry below is marked **done** (with the short SHA of the commit that did it), **won't do**, **phase 4**, or **out of scope**. "Already fixed" means a commit before the pass did it; the SHA is given. The pass's commits are `0b8b05e` to `96f324a` on branch `deferred-pass`; the plan is `2026-12-04-deferred-pass.md`.
+**Status (deferred-items pass, 2026-12-04):** every entry below is marked **done** (with the short SHA of the commit that did it), **won't do**, **phase 4**, or **out of scope**. "Already fixed" means a commit before the pass did it; the SHA is given. The pass's commits are `0b8b05e` to `70261a3` on branch `deferred-pass`; the plan is `2026-12-04-deferred-pass.md`.
 
 ## Resolved in phase 2
 
@@ -74,7 +74,7 @@ Web: engine, worker and sync
 
 Web: tasks, editing and dialogs
 - The Starred card is flat (`subtasks: []`), which affects its count. **Done** `1c4f54b` (flat by design in the phase-2 design; the count is the number of top-level starred tasks shown, and a comment says so).
-- Global Undo semantics are not specified beyond the snackbar. **Done** in the docs commit that closes the pass (a "Global undo" paragraph in `specs/2026-12-03-phase2-web-design.md`).
+- Global Undo semantics are not specified beyond the snackbar. **Done** in the docs commit that closes the pass `6e735a8` (a "Global undo" paragraph in `specs/2026-12-03-phase2-web-design.md`).
 - No e2e that a quick double add does not duplicate. **Done** `96f324a`.
 - The repeat dialog reports errors after it has closed. **Done** `adbb7c4`, `313b510` (the dialogs validate through the core's `check_schedule` before closing).
 - Print uses `display` rather than visibility rules. **Already fixed** (print uses visibility, before the pass).
@@ -99,6 +99,6 @@ Known, deliberate leftovers from this pass's reviews. None blocks phase 3.
 - A timed repeat created inside a DST gap stays at the shifted time afterwards (each successor is computed from the previous instance, which is already shifted). The fix needs a stored wall time, which conflicts with the spirit of v1 §7.4.
 - The calendar-today e2e (`calendar today follows engine clock`) cannot separate the page clock from the engine clock, because there is no worker `today` op and `page.clock` moves both. It guards the ring and the month only.
 - The has-subtasks repeat refusal still surfaces at save (as a snackbar), not in the repeat dialog: the editor's `checkRepeat` does not know the task has subtasks.
-- The account-switch rebuild with unsynced edits uploads trashed (deleted) records too.
-- The "no sync requests in local mode" e2e waits 65 s (past the worker's 60 s timer), which adds a minute to every run.
+- The account-switch rebuild with unsynced edits uploads trashed (deleted) records too. **Done** `0a596c0` (the rebuild imports live records only).
+- The "no sync requests in local mode" e2e waits 65 s (past the worker's 60 s timer), which adds a minute to every run (`apps/web/e2e/join.spec.ts`).
 - The `testTz` e2e hook replaces what the worker reads as the machine's zone, so it does not cover the browser's own zone lookup (`Intl`), only the worker's follow-up.

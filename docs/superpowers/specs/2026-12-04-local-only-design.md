@@ -191,7 +191,7 @@ The UI warns before this mode runs (§5.5).
 4. **Otherwise,** no dialog.
 5. **Storing the key:**
    - The key is stored only after the join succeeds. If the join fails, the device stays in its previous mode with its tasks.
-   - Exception: a `KeepRemote` that has already wiped local storage. From that point on, store the key first, so that a later retry is an ordinary sync.
+   - Exception (superseded): this section once said to store the key first for a `KeepRemote` that had wiped local storage. The web and the CLI store it only after success in every mode; a failed `KeepRemote` leaves an emptied replica and a retry converges.
 
 ### 5.6 CLI (my call; owner to check)
 
