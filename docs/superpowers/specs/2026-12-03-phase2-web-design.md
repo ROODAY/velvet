@@ -76,7 +76,7 @@ Observed in the throwaway test account (Chrome profile "Test Chrome Profile", ac
 - **A repeating task's menu has no "Add deadline" and no "Add a subtask"**; it has **Move to top**, Add attachment, Delete and the lists. So repeating tasks can't have deadlines or subtasks.
 - "Clean up old tasks" stays disabled even with a freshly completed task, so it targets something older; its exact meaning isn't observable in a fresh account.
 
-**Still to capture during implementation** (first plan task, §8; done by the driving session, which has Claude in Chrome): keyboard shortcuts; drag to reorder and indent (including between lists on the board); the date-time picker; "Print list" output; what moving a subtask alone to another list does; the settings page; light theme; narrow-window behaviour; the default time in the Create dialog. None of these change the core rules in §5 and §6, so they don't block core work.
+**Captured in plan Task 0** (see `prio-reference/checklist.md` and `shortcuts.md`, outside the repo): there is no single-list page (sidebar list rows only toggle cards); keyboard indent is Ctrl+] / Ctrl+[ (not Tab); the list menu also has "Move list to first position"; a subtask's menu has "Unindent"; moving a subtask alone to another list makes it top-level there (confirms §7.8); the Create dialog defaults to the next half hour. Light theme and narrow-window behaviour could not be observed. Originally listed as still to capture: keyboard shortcuts; drag to reorder and indent (including between lists on the board); the date-time picker; "Print list" output; what moving a subtask alone to another list does; the settings page; light theme; narrow-window behaviour; the default time in the Create dialog. None of these change the core rules in §5 and §6, so they don't block core work.
 
 ## 5. Dates: the Taskwarrior remap and deadlines
 
@@ -153,11 +153,11 @@ A thin wasm-bindgen wrapper over `Engine`, built with `wasm-pack`. Its surface:
 - Clicking a notification focuses the tab and opens the task.
 
 ### 7.7 Keyboard and drag
-- Keyboard shortcuts copy Google's (to be captured): Enter adds the next task, Tab and Shift-Tab indent and outdent, plus complete, delete and navigation.
+- Keyboard shortcuts copy Google's list exactly (`prio-reference/shortcuts.md`): Enter adds the next task while editing, Ctrl+] and Ctrl+[ indent and outdent, Space completes, plus delete, star, move and navigation.
 - Drag to reorder within a list, drag right or left to indent or outdent, drag between list cards on the All tasks board to move a task to another list, and drag cards to reorder lists. Indenting obeys the core's rules (one level, no repeating subtasks).
 
 ### 7.8 Moves and list order
-- Moving a parent to another list (task menu or drag to another card) moves its subtasks with it (v1 spec §7.2). Moving a subtask alone to another list makes it a top-level task there (designer's call; confirm against Google during capture).
+- Moving a parent to another list (task menu or drag to another card) moves its subtasks with it (v1 spec §7.2). Moving a subtask alone to another list makes it a top-level task there (confirmed against Google).
 - List order is synced (v1 spec §6, phase-1 `MoveList`). The sidebar order and the All tasks card order are the same synced order; dragging a card or a sidebar list reorders it.
 
 ### 7.9 Things the web app may decide on its own
