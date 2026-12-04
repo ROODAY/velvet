@@ -300,4 +300,42 @@ void main() {
     await pumpPrio(tester, _twoLists(), mode: DeviceMode.welcome);
     expect(find.text('Welcome to Prio'), findsOneWidget);
   });
+
+  testWidgets('same_count_list_change_keeps_selection', (tester) async {
+    final engine = _twoLists();
+    final app = await pumpPrio(tester, engine);
+    // Select Errands (second list).
+    await tester.tap(find.text('Errands'));
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    // Sync reorders the lists: same count, Errands now first.
+    engine.listsResult = engine.listsResult.reversed.toList();
+    app.views.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    expect(find.text('Buy milk'), findsNothing);
+    // Replace Errands by another list, same count: falls back, no stale page.
+    final other = summary('Other');
+    engine.views[other.key] = view(
+      other,
+      open: [node(item('Other task', list: other.key))],
+    );
+    engine.listsResult = [summary('My Tasks', open: 2), other];
+    app.views.refresh();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Post parcel'), findsNothing);
+    expect(find.text('Buy milk'), findsOneWidget);
+  });
+
+  testWidgets('swipe_past_last_list_stays_on_last_list', (tester) async {
+    await pumpPrio(tester, _twoLists());
+    await tester.drag(find.text('Buy milk'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    await tester.drag(find.text('Post parcel'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    expect(find.text('Create new list'), findsNothing);
+  });
 }

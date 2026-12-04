@@ -7,10 +7,14 @@ import 'package:timezone/timezone.dart' as tz;
 /// Only when built with `--dart-define=PRIO_SEED=true` (never set for releases, so the compiler drops it): skips the welcome page
 /// and fills an empty store with sample tasks, so screens can be eyeballed.
 Future<void> seedForDebug(EngineApi engine, AppSettings settings) async {
-  if (settings.mode == DeviceMode.welcome) settings.mode = DeviceMode.local;
+  if (settings.mode != DeviceMode.welcome) return;
   final now = DateTime.now();
   final today = todayYmd(now, tz.local);
-  if (engine.lists(today).any((l) => l.openCount > 0)) return;
+  for (final l in engine.lists(today)) {
+    final v = engine.listView(l.key, today);
+    if (v.open.isNotEmpty || v.completed.isNotEmpty) return;
+  }
+  settings.mode = DeviceMode.local;
 
   Future<String> add(
     String title, {

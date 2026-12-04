@@ -20,15 +20,19 @@ final Object _starredTab = Object();
 final Object _firstList = Object();
 
 class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
-  TabController? _controller;
+  /// The pages: Starred, then one per list. "New list" is not a page.
+  TabController? _pager;
+
+  /// The tab bar: the pages' tabs plus the "New list" button-tab at the end.
+  TabController? _bar;
   Object _selected = _firstList;
-  int _count = -1;
   bool _opening = false;
   List<ListSummaryDto> _lists = const [];
 
   @override
   void dispose() {
-    _controller?.dispose();
+    _pager?.dispose();
+    _bar?.dispose();
     super.dispose();
   }
 
@@ -41,39 +45,61 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return lists.isEmpty ? 0 : 1;
   }
 
-  /// Keeps the controller's length at starred + lists + new-list.
-  void _ensureController(List<ListSummaryDto> lists) {
-    final n = lists.length + 2;
+  /// Keeps both controllers matching the lists and the selection.
+  void _ensureControllers(List<ListSummaryDto> lists) {
+    final n = lists.length + 1;
     final index = _indexOf(lists);
-    if (_controller != null && _count == n) return;
-    final old = _controller;
-    old?.removeListener(_onTab);
-    _count = n;
-    _controller = TabController(length: n, vsync: this, initialIndex: index)
-      ..addListener(_onTab);
-    if (old != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    final pager = _pager;
+    if (pager != null && pager.length == n) {
+      if (pager.index != index) {
+        // Same count, different lists (reordered, replaced): follow the
+        // selected list, not the old position.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final i = _indexOf(_lists);
+          if (i >= _pager!.length) return;
+          _pager!.index = i;
+          _bar!.index = i;
+        });
+      }
+      return;
     }
+    final oldPager = _pager, oldBar = _bar;
+    oldPager?.removeListener(_onPage);
+    oldBar?.removeListener(_onBar);
+    _pager = TabController(length: n, vsync: this, initialIndex: index)
+      ..addListener(_onPage);
+    _bar = TabController(length: n + 1, vsync: this, initialIndex: index)
+      ..addListener(_onBar);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      oldPager?.dispose();
+      oldBar?.dispose();
+    });
   }
 
-  void _onTab() {
-    final c = _controller!;
-    final lists = _lists;
-    if (c.index == c.length - 1) {
-      // "New list" is a button, not a page: step back and open the screen.
+  void _onPage() {
+    final i = _pager!.index;
+    if (_bar!.index != i) _bar!.animateTo(i);
+    final next = i == 0 || i > _lists.length ? _starredTab : _lists[i - 1].key;
+    if (next != _selected) setState(() => _selected = next);
+  }
+
+  void _onBar() {
+    final bar = _bar!, pager = _pager!;
+    final j = bar.index;
+    if (j == bar.length - 1) {
+      // "New list" is a button: put the tab back and open the screen.
       if (_opening) return;
       _opening = true;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
-        c.index = _indexOf(lists);
+        bar.index = pager.index;
         await _openNewList();
         _opening = false;
       });
-      return;
+    } else if (j != pager.index) {
+      pager.animateTo(j);
     }
-    final i = c.index;
-    final next = i == 0 ? _starredTab : lists[i - 1].key;
-    if (next != _selected) setState(() => _selected = next);
   }
 
   Future<void> _openNewList() async {
@@ -91,8 +117,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       listenable: scope.views,
       builder: (context, _) {
         final lists = _lists = scope.views.lists;
-        _ensureController(lists);
-        final c = _controller!;
+        _ensureControllers(lists);
+        final bar = _bar!, pager = _pager!;
         final s = Theme.of(context).colorScheme;
         return Scaffold(
           body: SafeArea(
@@ -109,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         child: const Text(
                           'Tasks',
                           style: TextStyle(
-                            fontSize: 24,
+                            fontSize: 22,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -130,7 +156,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
                 const SyncIndicator(),
                 TabBar(
-                  controller: c,
+                  controller: bar,
                   isScrollable: true,
                   tabs: [
                     const Tab(
@@ -138,7 +164,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       child: Icon(Icons.star, semanticLabel: 'Starred'),
                     ),
                     for (var i = 0; i < lists.length; i++)
-                      _ListTab(lists[i], selected: c.index == i + 1),
+                      _ListTab(lists[i], selected: bar.index == i + 1),
                     const Tab(
                       height: 48,
                       child: Row(
@@ -154,12 +180,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
                 Expanded(
                   child: TabBarView(
-                    controller: c,
+                    controller: pager,
                     children: [
                       const StarredPage(),
                       for (final l in lists)
                         ListPage(l.key, key: ValueKey(l.key)),
-                      const SizedBox.shrink(),
                     ],
                   ),
                 ),

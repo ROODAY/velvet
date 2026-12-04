@@ -40,6 +40,7 @@ class _NewListScreenState extends State<NewListScreen> {
       );
       scope.sync.onLocalEdit();
       scope.views.refresh();
+      if (!mounted) return;
       router.pop(out is CommandOutputDto_List ? out.field0 : null);
     } on PrioException catch (e) {
       if (!mounted) return;
