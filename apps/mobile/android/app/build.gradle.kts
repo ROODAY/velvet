@@ -43,9 +43,10 @@ android {
                 fun req(name: String): String =
                     keyProps.getProperty(name)?.takeIf { it.isNotBlank() }
                         ?: throw GradleException("android/key.properties is missing '$name'")
-                val store = file(req("storeFile"))
+                val store = rootProject.file(req("storeFile"))
                 if (!store.exists()) {
-                    throw GradleException("android/key.properties storeFile does not exist: $store")
+                    throw GradleException("android/key.properties storeFile does not exist: $store " +
+                            "(on Windows, write backslashes as \\\\ or use forward slashes)")
                 }
                 storeFile = store
                 storePassword = req("storePassword")

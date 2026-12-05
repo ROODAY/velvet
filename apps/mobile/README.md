@@ -27,15 +27,16 @@ keytool -genkeypair -v -keystore %USERPROFILE%\.prio\release.jks -alias prio -ke
 ```
 
 Then create `android/key.properties` (git-ignored; so is `*.jks`). On Windows
-escape backslashes:
+double the backslashes (or use forward slashes):
 
 ```
-storeFile=C:\Users\<you>\.prio\release.jks
+storeFile=C:\\Users\\<you>\\.prio\\release.jks
 storePassword=...
 keyAlias=prio
 keyPassword=...
 ```
 
+Use an absolute `storeFile` path; a relative path is relative to `android/`.
 If `key.properties` exists, the release build is signed with it and fails if a
 field is missing or the keystore file is not found. If it does not exist, the
 release APK is signed with the debug key (Gradle prints a warning), so CI
