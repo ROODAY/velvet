@@ -253,6 +253,28 @@ void main() {
     expect(find.text('Sort by'), findsOneWidget);
     expect(find.byType(Radio<SortModeDto>), findsNothing);
     expect(find.byIcon(Icons.check), findsOneWidget);
+    final handle = tester.ensureSemantics();
+    expect(
+      tester.getSemantics(find.widgetWithText(InkWell, 'My order')),
+      matchesSemantics(
+        isButton: true,
+        isSelected: true,
+        hasSelectedState: true,
+        hasTapAction: true,
+        hasFocusAction: true,
+        isFocusable: true,
+        label: 'My order',
+      ),
+    );
+    expect(
+      tester
+          .getSemantics(find.widgetWithText(InkWell, 'Title'))
+          .flagsCollection
+          .isSelected
+          .toString(),
+      isNot(contains('true')),
+    );
+    handle.dispose();
     for (final l in [
       'My order',
       'Date',

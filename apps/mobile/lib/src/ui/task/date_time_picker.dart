@@ -3,6 +3,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
 import '../../util/repeat_presets.dart';
+import '../../util/date_labels.dart';
 import '../../util/when_parts.dart';
 import '../scope.dart';
 import 'date_fields.dart';
@@ -142,13 +143,11 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                 title: _parts.hasTime
                     ? Align(
                         alignment: Alignment.centerLeft,
-                        child: InputChip(
-                          label: Text(
-                            loc.formatTimeOfDay(
-                              TimeOfDay(
-                                hour: _parts.hour!,
-                                minute: _parts.minute!,
-                              ),
+                        child: OutlinedInputChip(
+                          label: loc.formatTimeOfDay(
+                            TimeOfDay(
+                              hour: _parts.hour!,
+                              minute: _parts.minute!,
                             ),
                           ),
                           onPressed: _setTime,
@@ -168,8 +167,8 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                 title: _repeat != null
                     ? Align(
                         alignment: Alignment.centerLeft,
-                        child: InputChip(
-                          label: Text(repeatLabel(_repeat!, _parts.ymd)),
+                        child: OutlinedInputChip(
+                          label: repeatLabel(_repeat!, _parts.ymd),
                           onPressed: canRepeat ? _openRepeat : null,
                           onDeleted: () => setState(() => _repeat = null),
                           deleteButtonTooltipMessage: 'End repeating',
@@ -318,38 +317,54 @@ class _MonthCalendarState extends State<_MonthCalendar> {
     final d = DateTime(_month.year, _month.month, day);
     final sel = d == _selected;
     final ok = pickable(d);
-    return SizedBox(
-      height: 40,
-      child: Center(
-        child: InkResponse(
-          onTap: ok
-              ? () {
-                  setState(() => _selected = d);
-                  widget.onChanged(d);
-                }
-              : null,
-          radius: 20,
-          child: Container(
-            width: 36,
-            height: 36,
-            alignment: Alignment.center,
-            decoration: sel
-                ? BoxDecoration(color: s.primary, shape: BoxShape.circle)
-                : null,
-            child: Text(
-              '$day',
-              style: text.bodyMedium?.copyWith(
-                color: sel
-                    ? s.onPrimary
-                    : ok
-                    ? s.onSurface
-                    : s.onSurface.withValues(alpha: 0.38),
+    final now = tz.TZDateTime.from(PrioScope.of(context).clock.now(), tz.local);
+    final today = d == DateTime(now.year, now.month, now.day);
+    return Semantics(
+      button: true,
+      selected: sel,
+      enabled: ok,
+      label: fullDateLabel(d.year, d.month, d.day),
+      excludeSemantics: true,
+      onTap: ok ? () => _pick(d) : null,
+      child: InkResponse(
+        onTap: ok ? () => _pick(d) : null,
+        radius: 20,
+        containedInkWell: true,
+        child: SizedBox(
+          height: 40,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: sel
+                  ? BoxDecoration(color: s.primary, shape: BoxShape.circle)
+                  : today
+                  ? BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: s.outline),
+                    )
+                  : null,
+              child: Text(
+                '$day',
+                style: text.bodyMedium?.copyWith(
+                  color: sel
+                      ? s.onPrimary
+                      : ok
+                      ? s.onSurface
+                      : s.onSurface.withValues(alpha: 0.38),
+                ),
               ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  void _pick(DateTime d) {
+    setState(() => _selected = d);
+    widget.onChanged(d);
   }
 }
 

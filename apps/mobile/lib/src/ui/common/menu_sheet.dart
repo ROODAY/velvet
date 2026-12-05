@@ -32,26 +32,30 @@ Future<T?> showMenuSheet<T>(
                 shrinkWrap: true,
                 children: [
                   for (final (value, label) in options)
-                    InkWell(
-                      onTap: () => Navigator.of(context).pop(value),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 48),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 48,
-                              child: value == selected
-                                  ? Icon(Icons.check, color: s.onSurface)
-                                  : null,
-                            ),
-                            Expanded(
-                              child: Text(
-                                label,
-                                style: const TextStyle(fontSize: 16),
+                    Semantics(
+                      button: true,
+                      selected: value == selected,
+                      child: InkWell(
+                        onTap: () => Navigator.of(context).pop(value),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 48,
+                                child: value == selected
+                                    ? Icon(Icons.check, color: s.onSurface)
+                                    : null,
                               ),
-                            ),
-                            const SizedBox(width: 16),
-                          ],
+                              Expanded(
+                                child: Text(
+                                  label,
+                                  style: const TextStyle(fontSize: 16),
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                            ],
+                          ),
                         ),
                       ),
                     ),

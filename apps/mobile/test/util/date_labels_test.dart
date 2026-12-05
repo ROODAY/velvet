@@ -15,6 +15,15 @@ void main() {
   // 2026-12-03 is a Thursday. 20:00Z is noon in Los Angeles (PST).
   final noon = at('2026-12-03T20:00:00Z');
 
+  test('mediumDateLabel and fullDateLabel', () {
+    expect(mediumDateLabel(2027, 1, 5), 'Jan 5, 2027');
+    expect(mediumDateLabel(2026, 12, 4), 'Dec 4, 2026');
+    expect(mediumDateLabel(2028, 2, 29), 'Feb 29, 2028');
+    expect(fullDateLabel(2026, 12, 4), 'Friday, December 4, 2026');
+    expect(fullDateLabel(2028, 2, 29), 'Tuesday, February 29, 2028');
+    expect(fullDateLabel(2027, 1, 1), 'Friday, January 1, 2027');
+  });
+
   group('whenLabel', () {
     final cases = <(String, WhenDto, DateTime, String, String)>[
       ('today', day('2026-12-03'), noon, 'America/Los_Angeles', 'Today'),

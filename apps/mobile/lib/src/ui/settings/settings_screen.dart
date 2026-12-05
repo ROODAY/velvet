@@ -70,12 +70,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final scope = PrioScope.of(context);
+    final page = cardColor(Theme.of(context).colorScheme);
     return Scaffold(
-      backgroundColor: cardColor(Theme.of(context).colorScheme),
-      appBar: AppBar(
-        backgroundColor: cardColor(Theme.of(context).colorScheme),
-        title: const Text('Settings'),
-      ),
+      backgroundColor: page,
+      appBar: AppBar(backgroundColor: page, title: const Text('Settings')),
       body: ListenableBuilder(
         listenable: Listenable.merge([scope.settings, scope.sync]),
         builder: (context, _) {

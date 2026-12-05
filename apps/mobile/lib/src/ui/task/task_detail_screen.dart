@@ -523,15 +523,10 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = Theme.of(context).colorScheme;
     return Align(
       alignment: Alignment.centerLeft,
-      child: InputChip(
-        label: Text(label),
-        labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
-        backgroundColor: Colors.transparent,
-        side: BorderSide(color: s.outline),
-        visualDensity: VisualDensity.compact,
+      child: OutlinedInputChip(
+        label: label,
         onPressed: onTap,
         onDeleted: onClear,
         deleteButtonTooltipMessage: clearTooltip,

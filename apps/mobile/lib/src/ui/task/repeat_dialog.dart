@@ -142,11 +142,12 @@ class _RepeatPageState extends State<_RepeatPage> {
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
+    final page = cardColor(s);
     final plural = _form.interval != 1;
     return Scaffold(
-      backgroundColor: cardColor(s),
+      backgroundColor: page,
       appBar: AppBar(
-        backgroundColor: cardColor(s),
+        backgroundColor: page,
         leading: BackButton(onPressed: () => Navigator.of(context).pop()),
         title: const Text('Repeats'),
         actions: [

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../util/date_labels.dart';
+
 DateTime parseYmd(String ymd) {
   final p = ymd.split('-').map(int.parse).toList();
   return DateTime(p[0], p[1], p[2]);
@@ -47,7 +49,37 @@ class _LongYearCalendar extends GregorianCalendarDelegate {
 
   @override
   String formatMediumDate(DateTime date, MaterialLocalizations localizations) =>
-      '${localizations.formatShortMonthDay(date)}, ${date.year}';
+      mediumDateLabel(date.year, date.month, date.day);
+}
+
+/// The outlined chip with a × used for dates, deadlines and repeats.
+class OutlinedInputChip extends StatelessWidget {
+  const OutlinedInputChip({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    required this.onDeleted,
+    required this.deleteButtonTooltipMessage,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final VoidCallback onDeleted;
+  final String deleteButtonTooltipMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    return InputChip(
+      label: Text(label),
+      labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+      backgroundColor: Colors.transparent,
+      side: BorderSide(color: Theme.of(context).colorScheme.outline),
+      visualDensity: VisualDensity.compact,
+      onPressed: onPressed,
+      onDeleted: onDeleted,
+      deleteButtonTooltipMessage: deleteButtonTooltipMessage,
+    );
+  }
 }
 
 /// The next whole hour after [now] (3:00 PM at 2:10 PM), the time pickers'

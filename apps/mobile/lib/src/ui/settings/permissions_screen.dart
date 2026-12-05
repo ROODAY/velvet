@@ -78,12 +78,10 @@ class _PermissionsScreenState extends State<PermissionsScreen>
             )
           : null,
     );
+    final page = cardColor(Theme.of(context).colorScheme);
     return Scaffold(
-      backgroundColor: cardColor(Theme.of(context).colorScheme),
-      appBar: AppBar(
-        backgroundColor: cardColor(Theme.of(context).colorScheme),
-        title: const Text('Permissions'),
-      ),
+      backgroundColor: page,
+      appBar: AppBar(backgroundColor: page, title: const Text('Permissions')),
       body: ListView(
         children: [
           row(

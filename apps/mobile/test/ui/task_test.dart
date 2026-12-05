@@ -167,6 +167,91 @@ void main() {
     expect(add.field0.when, const WhenDto.allDay('2027-01-15'));
   });
 
+  Future<void> openDateDialog(WidgetTester tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Call');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Set date/time'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> months(WidgetTester tester, String tip, int n) async {
+    for (var i = 0; i < n; i++) {
+      await tester.tap(find.byTooltip(tip));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('date_dialog_day_semantics_and_selection_survive_nav', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await openDateDialog(tester);
+    final dec4 = find.bySemanticsLabel('Friday, December 4, 2026');
+    expect(
+      tester.getSemantics(dec4),
+      matchesSemantics(
+        label: 'Friday, December 4, 2026',
+        isButton: true,
+        isSelected: true,
+        isEnabled: true,
+        hasEnabledState: true,
+        hasSelectedState: true,
+        hasTapAction: true,
+      ),
+    );
+    await months(tester, 'Next month', 1);
+    expect(find.bySemanticsLabel('Monday, January 4, 2027'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Monday, January 4, 2027')),
+      isNot(matchesSemantics(isSelected: true, hasSelectedState: true)),
+    );
+    await months(tester, 'Previous month', 1);
+    expect(
+      tester.getSemantics(dec4),
+      matchesSemantics(
+        label: 'Friday, December 4, 2026',
+        isButton: true,
+        isSelected: true,
+        isEnabled: true,
+        hasEnabledState: true,
+        hasSelectedState: true,
+        hasTapAction: true,
+      ),
+    );
+    handle.dispose();
+  });
+
+  testWidgets('date_dialog_month_layouts', (tester) async {
+    await openDateDialog(tester);
+    Finder day(String n) =>
+        find.descendant(of: find.byType(Dialog), matching: find.text(n));
+    // Aug 2027 starts on a Sunday: day 1 sits in the first column.
+    await months(tester, 'Next month', 8);
+    expect(find.text('August 2027'), findsOneWidget);
+    expect(tester.getCenter(day('1')).dx, tester.getCenter(day('8')).dx);
+    expect(
+      tester.getCenter(day('1')).dx,
+      lessThan(tester.getCenter(day('2')).dx),
+    );
+    // May 2026 needs six rows (Fri the 1st, 31 days).
+    await months(tester, 'Previous month', 15);
+    expect(find.text('May 2026'), findsOneWidget);
+    expect(
+      tester.getCenter(day('31')).dy - tester.getCenter(day('1')).dy,
+      closeTo(5 * 40, 1),
+    );
+    // Feb 2028 has 29 days.
+    await months(tester, 'Next month', 21);
+    expect(find.text('February 2028'), findsOneWidget);
+    expect(day('29'), findsOneWidget);
+    expect(day('30'), findsNothing);
+  });
+
   testWidgets('add_sheet_discards_draft_after_confirm', (tester) async {
     final engine = _setup();
     await pumpPrio(tester, engine);

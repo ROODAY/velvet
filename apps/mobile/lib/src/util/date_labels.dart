@@ -29,6 +29,28 @@ const _months = [
   'Dec',
 ];
 
+const _longMonths = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/// "Dec 4, 2026".
+String mediumDateLabel(int y, int m, int d) => '${_months[m - 1]} $d, $y';
+
+/// "Friday, December 4, 2026", for screen readers.
+String fullDateLabel(int y, int m, int d) =>
+    '${_weekdays[_weekday(y, m, d)]}, ${_longMonths[m - 1]} $d, $y';
+
 class _Civil {
   final int y, m, d;
   const _Civil(this.y, this.m, this.d);
