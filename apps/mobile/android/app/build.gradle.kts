@@ -1,8 +1,8 @@
 import java.util.Properties
 
+val keyPropsFile = rootProject.file("key.properties")
 val keyProps = Properties().apply {
-    val f = rootProject.file("key.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+    if (keyPropsFile.exists()) keyPropsFile.inputStream().use { load(it) }
 }
 
 plugins {
@@ -29,10 +29,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "app.prio"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -40,21 +37,28 @@ android {
     }
 
     signingConfigs {
-        // Only when android/key.properties exists (never in CI); otherwise release is unsigned-by-us.
-        if (keyProps.containsKey("storeFile")) {
+        // Only when android/key.properties exists (never in CI); otherwise release falls back to debug signing.
+        if (keyPropsFile.exists()) {
             create("release") {
-                storeFile = file(keyProps.getProperty("storeFile"))
-                storePassword = keyProps.getProperty("storePassword")
-                keyAlias = keyProps.getProperty("keyAlias")
-                keyPassword = keyProps.getProperty("keyPassword")
+                fun req(name: String): String =
+                    keyProps.getProperty(name)?.takeIf { it.isNotBlank() }
+                        ?: throw GradleException("android/key.properties is missing '$name'")
+                val store = file(req("storeFile"))
+                if (!store.exists()) {
+                    throw GradleException("android/key.properties storeFile does not exist: $store")
+                }
+                storeFile = store
+                storePassword = req("storePassword")
+                keyAlias = req("keyAlias")
+                keyPassword = req("keyPassword")
             }
+        } else {
+            logger.warn("WARNING: release APK is debug-signed: android/key.properties not found")
         }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
