@@ -9,6 +9,9 @@ import 'empty_state.dart';
 import 'reorderable_tasks.dart';
 import 'task_row.dart';
 
+/// A list with more rows than this is built lazily (and cannot be dragged).
+const lazyListRows = 150;
+
 /// One list: the card with its header and open tasks (subtasks indented), then
 /// the Completed card. Everything comes from the engine's view, in its order.
 class ListPage extends StatelessWidget {
@@ -33,6 +36,26 @@ class ListPage extends StatelessWidget {
           return const SizedBox.shrink();
         }
         final nothingOpen = view.open.isEmpty;
+        final rows = [
+          for (final n in view.open) ...[
+            (n.task, false),
+            for (final sub in n.subtasks) (sub, true),
+          ],
+        ];
+        if (rows.length > lazyListRows) {
+          return _LazyListCard(
+            title: view.list.name,
+            rows: rows,
+            completed: view.completed.isEmpty
+                ? null
+                : CompletedSection(tasks: view.completed),
+            onSort: () => scope.actions.sortOrder(context, listKey),
+            onMore: () async {
+              final next = await scope.actions.listMenu(context, listKey);
+              if (next != null && next != listKey) onListChanged?.call(next);
+            },
+          );
+        }
         return _PageScroll(
           card: _ListCard(
             title: view.list.name,
@@ -149,43 +172,127 @@ class _ListCard extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 12),
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (onSort != null)
-                    IconButton(
-                      tooltip: 'Change sort order',
-                      onPressed: onSort,
-                      icon: const Icon(Icons.swap_vert),
-                    ),
-                  if (onMore != null)
-                    IconButton(
-                      tooltip: 'More options',
-                      onPressed: onMore,
-                      icon: const Icon(Icons.more_vert),
-                    ),
-                ],
-              ),
-            ),
+            _CardHeader(title: title, onSort: onSort, onMore: onMore),
             ...children,
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The card's title row with its sort and menu buttons.
+class _CardHeader extends StatelessWidget {
+  const _CardHeader({required this.title, this.onSort, this.onMore});
+
+  final String title;
+  final VoidCallback? onSort;
+  final VoidCallback? onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 12, 12, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+          if (onSort != null)
+            IconButton(
+              tooltip: 'Change sort order',
+              onPressed: onSort,
+              icon: const Icon(Icons.swap_vert),
+            ),
+          if (onMore != null)
+            IconButton(
+              tooltip: 'More options',
+              onPressed: onMore,
+              icon: const Icon(Icons.more_vert),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The list's card for a long list: the same look, built row by row as it
+/// scrolls (a non-lazy Column of thousands of rows cannot be laid out in
+/// time). Rows are not draggable here: a drag needs every row's position.
+class _LazyListCard extends StatelessWidget {
+  const _LazyListCard({
+    required this.title,
+    required this.rows,
+    required this.completed,
+    required this.onSort,
+    required this.onMore,
+  });
+
+  final String title;
+  final List<(TaskItemDto, bool)> rows;
+  final Widget? completed;
+  final VoidCallback onSort;
+  final VoidCallback onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
+    final color = cardColor(s);
+    const radius = Radius.circular(28);
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(8, 12, 8, 96),
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Material(
+                  color: color,
+                  borderRadius: const BorderRadius.vertical(top: radius),
+                  child: _CardHeader(
+                    title: title,
+                    onSort: onSort,
+                    onMore: onMore,
+                  ),
+                ),
+              ),
+              SliverList.builder(
+                itemCount: rows.length,
+                itemBuilder: (context, i) => Material(
+                  color: color,
+                  child: TaskRow(
+                    rows[i].$1,
+                    key: ValueKey(rows[i].$1.id),
+                    isSubtask: rows[i].$2,
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Material(
+                  color: color,
+                  borderRadius: const BorderRadius.vertical(bottom: radius),
+                  child: const SizedBox(height: 12),
+                ),
+              ),
+              if (completed != null) ...[
+                const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                SliverToBoxAdapter(child: completed),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
