@@ -7,6 +7,24 @@ Flutter app for Prio. Data is stored locally and can sync with a Prio server.
 Open Settings in the app to join or sync. The server URL defaults to
 `https://prio.rooday.com/sync`.
 
+## Testing
+
+From `apps/mobile`:
+
+```
+flutter analyze
+flutter test --exclude-tags golden   # what CI runs
+flutter test --tags golden           # golden screenshots (Windows only)
+flutter test --update-goldens --tags golden   # regenerate after a UI change
+```
+
+The goldens in `test/goldens` are 412x915 dp phone screens at 2.625x, light and
+dark, at a fixed clock (Fri 2026-12-04 10:00) over a scripted engine. They load
+Roboto and the Material icon font from the Flutter SDK, so they need a local
+Flutter install. They are generated on Windows and not comparable with Linux
+rendering, so CI excludes the `golden` tag. Review the changed PNGs in the diff
+after regenerating.
+
 ## Release build
 
 From `apps/mobile`:

@@ -1,0 +1,224 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:prio/src/rust/api/types.dart';
+import 'package:prio/src/state/settings.dart';
+
+import '../support/fake_engine.dart';
+import '../support/pump_app.dart';
+
+/// Phone surface: 412x915 dp at the Pixel's 2.625 device pixel ratio.
+const goldenSize = Size(412, 915);
+const goldenDpr = 2.625;
+
+/// Loads Roboto from the Flutter SDK's bundled material fonts, so goldens show
+/// real text instead of Ahem boxes. Also loads the icon font and hides the debug banner.
+Future<void> loadGoldenFonts() async {
+  final root = Platform.environment['FLUTTER_ROOT'] ?? _rootFromDart();
+  final dir = '$root/bin/cache/artifacts/material_fonts';
+  final loader = FontLoader('Roboto');
+  for (final f in ['light', 'regular', 'medium', 'bold']) {
+    final bytes = await File('$dir/roboto-$f.ttf').readAsBytes();
+    loader.addFont(Future.value(ByteData.sublistView(bytes)));
+  }
+  await loader.load();
+  // flutter_test does not load the icon font either; without it every icon is
+  // a box.
+  final icons = FontLoader('MaterialIcons');
+  final bytes = await File('$dir/materialicons-regular.otf').readAsBytes();
+  icons.addFont(Future.value(ByteData.sublistView(bytes)));
+  await icons.load();
+  // The debug ribbon would otherwise sit over every golden.
+  WidgetsApp.debugAllowBannerOverride = false;
+}
+
+// <root>/bin/cache/dart-sdk/bin/dart -> <root>
+String _rootFromDart() => File(
+  Platform.resolvedExecutable,
+).parent.parent.parent.parent.parent.path;
+
+/// Registers a light and a dark golden test named `<name>_light` /
+/// `<name>_dark`. [engine] builds a fresh scripted engine; [drive] opens the
+/// screen to capture.
+void goldenTest(
+  String name,
+  FakeEngineApi Function() engine, {
+  Future<void> Function(WidgetTester tester)? drive,
+  DeviceMode mode = DeviceMode.local,
+  String? syncKey,
+}) {
+  for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
+    testWidgets('${name}_${theme.name}', (tester) async {
+      tester.view.physicalSize = goldenSize * goldenDpr;
+      tester.view.devicePixelRatio = goldenDpr;
+      addTearDown(tester.view.reset);
+      // Flutter's tests draw shadows as hard black outlines (the FAB's looked
+      // like a thick ring); draw them as they are on a device.
+      debugDisableShadows = false;
+      await pumpPrio(
+        tester,
+        engine(),
+        mode: mode,
+        theme: theme,
+        syncKey: syncKey,
+      );
+      await tester.pumpAndSettle();
+      if (drive != null) await drive(tester);
+      await tester.pumpAndSettle();
+      try {
+        await expectLater(
+          find.byType(MaterialApp).first,
+          matchesGoldenFile('${name}_${theme.name}.png'),
+        );
+      } finally {
+        // The binding checks this is back to its default when the test ends.
+        debugDisableShadows = true;
+      }
+    });
+  }
+}
+
+Future<void> tapText(WidgetTester tester, String text) async {
+  await tester.tap(find.text(text).first);
+  await tester.pumpAndSettle();
+}
+
+Future<void> tapTip(WidgetTester tester, String tip) async {
+  await tester.tap(find.byTooltip(tip).first);
+  await tester.pumpAndSettle();
+}
+
+const daily = RepeatRuleDto(
+  freq: FreqDto.daily,
+  interval: 1,
+  weekdays: [],
+  end: RepeatEndDto.never(),
+);
+
+TaskItemDto withParent(TaskItemDto t, String parent) => TaskItemDto(
+  id: t.id,
+  title: t.title,
+  details: t.details,
+  list: t.list,
+  parent: parent,
+  when: t.when,
+  deadline: t.deadline,
+  starred: t.starred,
+  completed: t.completed,
+  completedAt: t.completedAt,
+  repeat: t.repeat,
+  next: t.next,
+);
+
+int utcMs(int d, int h, int m) =>
+    DateTime.utc(2026, 12, d, h, m).millisecondsSinceEpoch;
+
+/// Two lists with one of every chip type on My Tasks, a subtask, and
+/// completed tasks. Also registers each task for the detail screen.
+FakeEngineApi richEngine() {
+  final mine = summary('My Tasks', open: 8);
+  final errands = summary('Errands', open: 1);
+  final milk = item('Buy milk', id: 'milk');
+  final oat = withParent(item('Oat milk', id: 'oat'), 'milk');
+  final open = [
+    node(milk, [oat]),
+    node(
+      item(
+        'Pay rent',
+        id: 'rent',
+        when: const WhenDto.allDay('2026-12-04'),
+      ),
+    ),
+    node(
+      item('Dentist', id: 'dentist', when: const WhenDto.allDay('2026-12-09')),
+    ),
+    node(item('Call mum', id: 'mum', when: WhenDto.at(utcMs(4, 14, 18)))),
+    node(
+      item(
+        'Water plants',
+        id: 'plants',
+        when: const WhenDto.allDay('2026-12-04'),
+        repeat: daily,
+      ),
+    ),
+    node(item('Submit report', id: 'report', deadline: '2026-12-04')),
+    node(
+      item(
+        'File taxes',
+        id: 'taxes',
+        when: const WhenDto.allDay('2026-12-01'),
+      ),
+    ),
+    node(item('Book flights', id: 'flights', starred: true)),
+  ];
+  final completed = [
+    item(
+      'Renew passport',
+      id: 'passport',
+      completed: true,
+      completedAt: utcMs(3, 12, 0),
+    ),
+    item(
+      'Take out bins',
+      id: 'bins',
+      completed: true,
+      completedAt: utcMs(3, 8, 0),
+      repeat: daily,
+      next: const WhenDto.allDay('2026-12-09'),
+    ),
+  ];
+  final engine = FakeEngineApi()
+    ..listsResult = [mine, errands]
+    ..views[mine.key] = view(mine, open: open, completed: completed)
+    ..views[errands.key] = view(
+      errands,
+      open: [node(item('Post parcel', id: 'parcel', list: errands.key))],
+    )
+    ..starredResult = [open.last.task];
+  for (final n in open) {
+    engine.tasks[n.task.id] = n.task;
+    for (final s in n.subtasks) {
+      engine.tasks[s.id] = s;
+    }
+  }
+  for (final t in completed) {
+    engine.tasks[t.id] = t;
+  }
+  return engine;
+}
+
+/// A task with a time, a deadline and a subtask, for the detail screen.
+FakeEngineApi detailEngine() {
+  final mine = summary('My Tasks', open: 1);
+  final t = TaskItemDto(
+    id: 'x',
+    title: 'Plan trip',
+    details: 'Book the hotel and check train times.',
+    list: mine.key,
+    when: WhenDto.at(utcMs(5, 9, 30)),
+    deadline: '2026-12-08',
+    starred: true,
+    completed: false,
+  );
+  final sub = withParent(item('Book hotel', id: 'x1'), 'x');
+  final engine = FakeEngineApi()
+    ..listsResult = [mine, summary('Errands')]
+    ..views[mine.key] = view(
+      mine,
+      open: [
+        node(t, [sub]),
+      ],
+    );
+  engine.tasks['x'] = t;
+  engine.tasks['x1'] = sub;
+  return engine;
+}
+
+FakeEngineApi emptyEngine() {
+  final mine = summary('My Tasks');
+  return FakeEngineApi()
+    ..listsResult = [mine]
+    ..views[mine.key] = view(mine);
+}

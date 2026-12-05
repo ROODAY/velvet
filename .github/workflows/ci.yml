@@ -251,7 +251,8 @@ jobs:
       - run: cargo build -p prio-mobile
       - run: flutter analyze
         working-directory: apps/mobile
-      - run: flutter test
+      # Goldens are generated on Windows; font rendering differs on Linux.
+      - run: flutter test --exclude-tags golden
         working-directory: apps/mobile
       - name: Build unsigned release APKs
         run: flutter build apk --release --split-per-abi
