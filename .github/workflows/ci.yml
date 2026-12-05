@@ -224,6 +224,12 @@ jobs:
   mobile:
     runs-on: ubuntu-latest
     steps:
+      # Rust for four Android targets plus the release APKs exhaust the
+      # runner's free disk.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/share/powershell /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -265,6 +271,13 @@ jobs:
     # case, plus 10 min of margin for setup and the emulator boot.
     timeout-minutes: 145
     steps:
+      # The emulator image, the NDK, the Rust builds and Gradle together
+      # can exhaust the runner's free disk, which kills the runner mid-build.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/share/powershell /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
+          free -m
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:

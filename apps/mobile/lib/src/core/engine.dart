@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -61,9 +62,19 @@ Future<void>? _rustInit;
 // A load that failed after the bridge took its state (a failing Rust
 // initialiser) leaves it initialised: a second `RustLib.init` would throw
 // "twice", so the retry accepts that state.
+//
+// On iOS the static library is linked into the rust_builder pod's framework,
+// which is named after the pod (rust_lib_prio), not after the crate
+// (prio_mobile) that the bridge's default loader looks for.
 Future<void> _loadRust(ExternalLibrary? l) => RustLib.instance.initialized
     ? Future<void>.value()
-    : RustLib.init(externalLibrary: l);
+    : RustLib.init(
+        externalLibrary:
+            l ??
+            (Platform.isIOS
+                ? ExternalLibrary.open('rust_lib_prio.framework/rust_lib_prio')
+                : null),
+      );
 
 /// Loads the Rust library once per isolate. [externalLibrary] is for host
 /// tests only.
