@@ -174,20 +174,29 @@ jobs:
           header_of() { # url, header name -> value without CR
             curl -s -D - -o /dev/null "$1" | tr -d '\r' | grep -i "^$2:" | sed -E "s/^[^:]+: ?//"
           }
-          curl -s http://127.0.0.1:8080/ | grep -qi '<div id="root">'
+          body="$(curl -s http://127.0.0.1:8080/)"
+          grep -qi '<div id="root">' <<< "$body"
           test "$(header_of http://127.0.0.1:8080/ Content-Security-Policy)" = "$meta_csp"
           test "$(header_of http://127.0.0.1:8080/ X-Content-Type-Options)" = nosniff
           test "$(header_of http://127.0.0.1:8080/ Referrer-Policy)" = no-referrer
           test "$(header_of http://127.0.0.1:8080/ Cache-Control)" = no-cache
+          test "$(header_of http://127.0.0.1:8080/healthz Content-Type)" = text/plain
+          test "$(header_of http://127.0.0.1:8080/healthz Content-Security-Policy)" = "$meta_csp"
+          test "$(header_of http://127.0.0.1:8080/healthz X-Content-Type-Options)" = nosniff
+          test "$(header_of http://127.0.0.1:8080/healthz Referrer-Policy)" = no-referrer
+          test "$(header_of http://127.0.0.1:8080/assets/missing.js X-Content-Type-Options)" = nosniff
 
           # Deep links fall back to index.html; the headers also apply to errors.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/some/deep/link)" = 200
-          curl -s http://127.0.0.1:8080/some/deep/link | grep -qi '<div id="root">'
+          body="$(curl -s http://127.0.0.1:8080/some/deep/link)"
+          grep -qi '<div id="root">' <<< "$body"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/assets/missing.js)" = 404
           test "$(header_of http://127.0.0.1:8080/assets/missing.js Content-Security-Policy)" = "$meta_csp"
+          case "$(header_of http://127.0.0.1:8080/assets/missing.js Cache-Control)" in *immutable*) echo 'immutable on a 404'; exit 1;; esac
 
           # The wasm file is served as application/wasm and cached as immutable.
-          wasm="$(docker exec prio-web sh -c 'cd /usr/share/nginx/html && ls assets/*.wasm' | head -n1)"
+          wasm="$(docker exec prio-web sh -c 'cd /usr/share/nginx/html && ls assets/*.wasm')"
+          wasm="$(head -n1 <<< "$wasm")"
           test -n "$wasm"
           test "$(header_of "http://127.0.0.1:8080/$wasm" Content-Type)" = application/wasm
           test "$(header_of "http://127.0.0.1:8080/$wasm" Cache-Control)" = "public, max-age=31536000, immutable"
@@ -206,7 +215,7 @@ jobs:
         with:
           context: .
           file: deploy/web/Dockerfile
-          push: ${{ github.ref == 'refs/heads/main' }}
+          push: true
           tags: |
             ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
             ${{ env.IMAGE }}:latest

@@ -1,7 +1,7 @@
 # Keep the build context small and keep secrets and real data out of images.
 .git
 .superpowers
-target/
+**/target
 node_modules
 apps/web/node_modules
 apps/web/dist
@@ -10,7 +10,7 @@ apps/web/playwright-report
 apps/web/test-results
 apps/mobile/build
 **/.dart_tool
-*.jks
+**/*.jks
 **/key.properties
 # The owner's real Google Takeout must never enter an image.
 Tasks.json
