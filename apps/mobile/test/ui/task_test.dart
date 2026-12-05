@@ -1,9 +1,12 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/ui/task/date_fields.dart';
+import 'package:prio/src/util/repeat_presets.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -552,6 +555,133 @@ void main() {
     final u = _updates(engine).single as CommandDto_UpdateTask;
     expect(u.patch.repeat, const PatchRepeat.clear());
     expect(u.patch.when, const PatchWhen.keep());
+  });
+
+  group('repeats_page_defaults', () {
+    Future<void> openFresh(WidgetTester tester) async {
+      final engine = _setup();
+      await pumpPrio(tester, engine);
+      await _openDetail(tester, 'Call mum');
+      await tester.tap(find.text('Add date/time'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Repeat'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openExistingDaily(WidgetTester tester) async {
+      final t = item(
+        'Water plants',
+        id: 'w',
+        when: const WhenDto.allDay('2026-12-04'),
+        repeat: _daily,
+      );
+      await pumpPrio(tester, _setup(extra: [t]));
+      await _openDetail(tester, 'Water plants');
+      await tester.tap(find.text('Daily'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(Dialog), matching: find.text('Daily')),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    bool selected(WidgetTester tester, String day) {
+      final d = tester.getSemantics(find.bySemanticsLabel(day));
+      return d.getSemanticsData().flagsCollection.isSelected == Tristate.isTrue;
+    }
+
+    Future<void> pickStart(WidgetTester tester, String day) async {
+      await tester.tap(find.byKey(const Key('repeat-start')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(day));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('existing_daily_rule_shows_day_and_no_weekdays', (
+      tester,
+    ) async {
+      await openExistingDaily(tester);
+      expect(find.text('Repeats'), findsOneWidget);
+      expect(find.text('day'), findsOneWidget);
+      expect(find.bySemanticsLabel('Friday'), findsNothing);
+    });
+
+    testWidgets('fresh_rule_preselects_the_start_weekday', (tester) async {
+      final handle = tester.ensureSemantics();
+      await openFresh(tester);
+      expect(find.text('week'), findsOneWidget);
+      expect(selected(tester, 'Friday'), isTrue);
+      expect(selected(tester, 'Monday'), isFalse);
+      handle.dispose();
+    });
+
+    testWidgets('daily_to_weekly_preselects_the_start_weekday', (tester) async {
+      final handle = tester.ensureSemantics();
+      await openExistingDaily(tester);
+      await tester.tap(find.byKey(const Key('repeat-freq')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('week').last);
+      await tester.pumpAndSettle();
+      expect(selected(tester, 'Friday'), isTrue);
+      expect(selected(tester, 'Sunday'), isFalse);
+      handle.dispose();
+    });
+
+    testWidgets('changing_starts_carries_untouched_values', (tester) async {
+      final handle = tester.ensureSemantics();
+      await openFresh(tester);
+      expect(find.text('Mar 4, 2027'), findsOneWidget);
+      await pickStart(tester, '12');
+      expect(find.text('December 12'), findsOneWidget);
+      expect(selected(tester, 'Saturday'), isTrue);
+      expect(selected(tester, 'Friday'), isFalse);
+      expect(find.text('Mar 12, 2027'), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('changing_starts_keeps_touched_values', (tester) async {
+      final handle = tester.ensureSemantics();
+      await openFresh(tester);
+      // Add Monday: the weekdays are no longer just the preselection.
+      await tester.tap(find.bySemanticsLabel('Monday'));
+      await tester.pump();
+      // Edit the end date.
+      await tester.tap(find.byKey(const Key('repeat-end-on')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('20'));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mar 20, 2027'), findsOneWidget);
+      await pickStart(tester, '12');
+      expect(selected(tester, 'Friday'), isTrue);
+      expect(selected(tester, 'Monday'), isTrue);
+      expect(selected(tester, 'Saturday'), isFalse);
+      expect(find.text('Mar 20, 2027'), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('monthly_rows_select_on_tap_with_visible_text', (tester) async {
+      final handle = tester.ensureSemantics();
+      await openFresh(tester);
+      await tester.tap(find.byKey(const Key('repeat-freq')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('month').last);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Monthly on day 4'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Monthly on the 1st Friday'),
+        findsOneWidget,
+      );
+      // Tapping the box (not the radio) selects its row.
+      await tester.tap(find.text('the 1st Friday'));
+      await tester.pump();
+      final group = tester.widget<RadioGroup<MonthlyKind>>(
+        find.byType(RadioGroup<MonthlyKind>),
+      );
+      expect(group.groupValue, MonthlyKind.nth);
+      handle.dispose();
+    });
   });
 
   testWidgets('subtask_add_and_no_repeat_on_subtask', (tester) async {

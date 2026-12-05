@@ -36,6 +36,12 @@ void main() {
       expect(ruleEquals(formToRule(form, start), r), isTrue);
     });
 
+    test('a daily rule opens with no weekdays', () {
+      final f = ruleToForm(rule(FreqDto.daily), start);
+      expect(f.freq, FreqDto.daily);
+      expect(f.weekdays, isEmpty);
+    });
+
     test('roundtrips weekly weekdays and an end date', () {
       final r = rule(
         FreqDto.weekly,
@@ -67,6 +73,9 @@ void main() {
       expect(addMonth('2026-01-31'), '2026-02-28');
       expect(addMonths('2026-11-30', 3), '2027-02-28');
       expect(addMonths('2026-12-04', 3), '2027-03-04');
+      expect(addMonths('2026-12-31', 3), '2027-03-31');
+      expect(addMonths('2027-01-31', 3), '2027-04-30');
+      expect(addMonths('2028-02-29', 12), '2029-02-28');
     });
   });
 

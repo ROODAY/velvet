@@ -54,6 +54,9 @@ class _RepeatPageState extends State<_RepeatPage> {
   String? _error;
   bool _busy = false;
   bool _init = false;
+  // Whether the end date came from the rule or was picked here (so it no
+  // longer follows the start date).
+  bool _endOnTouched = false;
 
   @override
   void didChangeDependencies() {
@@ -64,6 +67,7 @@ class _RepeatPageState extends State<_RepeatPage> {
     _start = whenToParts(widget.when, scope.clock.now(), tz.local);
     final r = widget.rule;
     _form = r == null ? defaultForm(_start.ymd) : ruleToForm(r, _start.ymd);
+    _endOnTouched = r != null && r.end is RepeatEndDto_On;
     _interval = TextEditingController(text: '${_form.interval}');
     _after = TextEditingController(text: '${_form.endAfter}');
   }
@@ -140,8 +144,18 @@ class _RepeatPageState extends State<_RepeatPage> {
       lastDate: lastPickable,
     );
     if (picked == null) return;
+    final ymd = formatYmd(picked);
     setState(() {
-      _start = _start.withYmd(formatYmd(picked));
+      // Carry along what the person has not touched: the auto-preselected
+      // weekday and the default end date follow the start.
+      final oldDay = weekdayCodes[weekdayIndexOf(_start.ymd)];
+      var f = _form;
+      if (f.weekdays.length == 1 && f.weekdays.first == oldDay) {
+        f = f.copyWith(weekdays: [weekdayCodes[weekdayIndexOf(ymd)]]);
+      }
+      if (!_endOnTouched) f = f.copyWith(endOn: addMonths(ymd, 3));
+      _form = f;
+      _start = _start.withYmd(ymd);
       _error = null;
     });
   }
@@ -154,6 +168,7 @@ class _RepeatPageState extends State<_RepeatPage> {
       lastDate: lastPickable,
     );
     if (picked == null) return;
+    _endOnTouched = true;
     _set(_form.copyWith(endOn: formatYmd(picked), endKind: EndKind.on));
   }
 
@@ -298,7 +313,7 @@ class _RepeatPageState extends State<_RepeatPage> {
                     _RadioRow<MonthlyKind>(
                       value: MonthlyKind.day,
                       semanticLabel:
-                          'Repeat monthly on a specific day of the month',
+                          'Monthly on day ${int.parse(_start.ymd.substring(8))}',
                       onSelect: () =>
                           _set(_form.copyWith(monthlyKind: MonthlyKind.day)),
                       child: _OutlinedBox(
@@ -309,7 +324,7 @@ class _RepeatPageState extends State<_RepeatPage> {
                     ),
                     _RadioRow<MonthlyKind>(
                       value: MonthlyKind.nth,
-                      semanticLabel: 'Repeat monthly on a specific weekday',
+                      semanticLabel: 'Monthly on ${nthLabel(_start.ymd)}',
                       onSelect: () =>
                           _set(_form.copyWith(monthlyKind: MonthlyKind.nth)),
                       child: _OutlinedBox(child: Text(nthLabel(_start.ymd))),
@@ -526,29 +541,29 @@ class _RadioRow<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          // 40dp wide, with the 48dp radio's left edge pulled 8dp into the
-          // section padding so the radio sits at the start edge.
-          Semantics(
-            label: semanticLabel,
-            child: SizedBox(
-              width: 40,
-              height: 48,
-              child: OverflowBox(
-                maxWidth: 48,
-                alignment: Alignment.centerRight,
-                child: Radio<T>(value: value),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onSelect,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            // 40dp wide, with the 48dp radio's left edge pulled 8dp into the
+            // section padding so the radio sits at the start edge.
+            Semantics(
+              label: semanticLabel,
+              child: SizedBox(
+                width: 40,
+                height: 48,
+                child: OverflowBox(
+                  maxWidth: 48,
+                  alignment: Alignment.centerRight,
+                  child: Radio<T>(value: value),
+                ),
               ),
             ),
-          ),
-          if (label != null)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onSelect,
-              child: SizedBox(
+            if (label != null)
+              SizedBox(
                 width: child == null ? null : 42,
                 height: 48,
                 child: Align(
@@ -556,9 +571,9 @@ class _RadioRow<T> extends StatelessWidget {
                   child: Text(label!, style: const TextStyle(fontSize: 16)),
                 ),
               ),
-            ),
-          if (child != null) Expanded(child: child!),
-        ],
+            if (child != null) Expanded(child: child!),
+          ],
+        ),
       ),
     );
   }
