@@ -10,13 +10,13 @@ The earlier Kotlin/Automerge Android app is archived at git tag `legacy-kotlin-a
 crates/prio-core     Rust. Domain rules + engine over TaskChampion. The only place business logic lives.
 crates/prio-wasm     Thin wasm-bindgen wrapper (IndexedDB storage).
 crates/prio-cli      Thin dev/admin CLI (SQLite storage).
-apps/mobile          Flutter app (Android + iOS).
+apps/mobile          Flutter app (Android first; iOS builds in CI).
 apps/web             React + TypeScript + Vite.
-deploy/              docker-compose: taskchampion-sync-server + Caddy.
+deploy/web           Dockerfile and nginx config for the web app image.
 docs/                Design and plans.
 ```
 
-`crates/prio-core`, `crates/prio-cli` (phase 1), `crates/prio-wasm` and `apps/web` (phase 2) exist. The rest arrive in later phases; see `docs/superpowers/handoff-phase3.md`.
+`crates/prio-core`, `crates/prio-cli` (phase 1), `crates/prio-wasm` and `apps/web` (phase 2), and `apps/mobile` and `deploy/web` (phase 3) exist. The rest (prio-push, wake-up push, the public deploy profile) arrives in phase 4; see `docs/superpowers/handoff-phase4.md`.
 
 A phase-1 CLI data dir (schema 1) is rejected with "schema 1 data: re-import" and must be re-imported.
 
@@ -55,3 +55,18 @@ Tests, from `apps/web`:
 - `npm test`: vitest unit tests. `npm run lint` and `npm run typecheck` are part of the check.
 - `npm run e2e`: Playwright in Chromium, Firefox and WebKit (`npx playwright install` once). It builds the app, starts a sync server if none listens on 127.0.0.1:8080, and uses the `prio` CLI binary (`cargo build -p prio-cli` first). Port 4173 must be free or already serving this build.
 - The `visual` project compares Chromium screenshots with the baselines in `e2e/__screenshots__/`. It runs by default only on Windows outside CI, or anywhere with `PRIO_VISUAL=1`. To regenerate after an intended UI change: `npx playwright test --project=visual --update-snapshots`, then review the changed images.
+
+## Mobile app (Android)
+
+Prerequisites: Flutter (see `apps/mobile/pubspec.yaml` for the version), the Android SDK with an emulator image, Rust, and `taskchampion-sync-server`.
+
+1. Start a sync server on the host: `taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir <tmp>`. The emulator reaches the host at `10.0.2.2:8080`, so a key whose server URL is `http://10.0.2.2:8080` works on the emulator.
+2. Start an emulator (or plug in a device), then from `apps/mobile`: `flutter run`.
+3. Pair with the CLI, which is the quickest second device. A key carries its server URL, and the host and the emulator name the same server differently (`127.0.0.1:8080` and `10.0.2.2:8080`), so one key can't suit both. Either:
+   - run `adb reverse tcp:8080 tcp:8080` so the emulator's own `127.0.0.1:8080` reaches the host, and use one key (`prio key-generate http://127.0.0.1:8080`) on both; or
+   - or use `tool/e2e.sh`, which gives the host (`SERVER_URL`) and the emulator (`PHONE_URL`) their own URLs for the same account.
+   - Phone first: "Create new key" in the app, then `prio key-set -` (key on stdin) and `prio sync`.
+   - A device that already has tasks joins with `prio join <key|-> [--merge|--keep-local|--keep-server]`, as for the web app above.
+4. Tests, from `apps/mobile`: `flutter analyze` and `flutter test --exclude-tags golden`. The golden screenshots are generated on Windows only (`flutter test --tags golden`; CI excludes them). On-device scenarios run through `bash tool/e2e.sh <scenario>` (for example `smoke`) against a running emulator and a sync server on 8080.
+
+Release builds, signing and installing the APK are in [`apps/mobile/README.md`](apps/mobile/README.md). Where the app deliberately differs from Google Tasks: [`docs/superpowers/phase3-differences.md`](docs/superpowers/phase3-differences.md).

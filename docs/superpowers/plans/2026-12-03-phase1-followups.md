@@ -12,6 +12,11 @@ Settled by phase-2 spec §6 and implemented in the core (`8e14c2a`, `e074b6b`), 
 - A repeating subtask's successor showing top-level can no longer happen: the core rejects a repeat rule on a subtask and rejects indenting a repeating task.
 - T7: the parent-complete cascade completing a repeating subtask without a successor. The case is gone with the rule above; legacy repeating subtasks from older data get no successor and no duplicate (`e074b6b`).
 
+## Resolved in phase 3
+
+- The web CSP header (above) and the "reminders only fire while a tab is open" gap: the phone now fires reminders in the background (WorkManager plus exact alarms, using the core's `reminders::plan`; `apps/mobile/lib/src/reminders/`, `lib/src/background/`).
+- The "no touch dragging" item stays web-only and out of scope; the phone has its own touch drag (`apps/mobile/lib/src/ui/home/reorderable_tasks.dart`, lazy lists).
+
 ## Deferred minors (from the review ledger)
 - T4: conflicting or duplicate RRULE parts are accepted silently (last one wins). **Done** `80d4e74`.
 - T4: UNTIL accepts trailing garbage; a foreign-written UTC UNTIL can be read one day late. **Done** `80d4e74` (strict forms), `f2a1937` (stored UNTIL read in the record zone).
@@ -64,7 +69,7 @@ Wasm and generated types
 - `onChange` swallows exceptions thrown by JS listeners. **Done** `53dc12c` (they are logged to the console).
 
 Web: engine, worker and sync
-- The meta CSP does not govern the worker: send a CSP header at deploy time. **Phase 4.**
+- The meta CSP does not govern the worker: send a CSP header at deploy time. **Done in phase 3** (`deploy/web/security-headers.conf`, served by the web image; see `deploy/web/README.md`). The public profile must keep it when Caddy fronts the app.
 - The time zone is fixed when the worker starts. **Done** `2d204f4`, `099a1ee` (the worker follows zone changes; e2e `time zone change applies without reload`, `96f324a`).
 - `toErrorBody` does not check `kind`; the context value is not memoised. **Done** `1c4f54b`.
 - A revived port is marked visible; the epoch bumps before the IndexedDB write; the fixture timer is not cleared. **Done** `1c4f54b` (the first two), `96f324a` (the fixture timer).
@@ -87,7 +92,7 @@ Web: drag and drop, keyboard
 - More ignore-while-typing keyboard tests are wanted. **Done** `96f324a` (notes and the picker's time field).
 
 From the final phase-2 review
-- SharedWorker version skew: after a deploy, an old engine keeps serving new tabs until every tab closes. **Phase 4**, with the deploy story.
+- SharedWorker version skew: after a deploy, an old engine keeps serving new tabs until every tab closes. **Phase 4**, with the deploy story (phase 3 ships the web image but did not address skew).
 - `navigator.storage.persist()` is never requested, so the browser may evict the local replica under storage pressure. **Done** `1c4f54b` (requested once at startup).
 - Time-zone helpers are duplicated between the engine and the date labels. **Done** `2d204f4` (the engine reuses `dateLabels.zonedParts`).
 - The reminder policy (5-minute late label, 1-hour late window, 48 h prune of `prio.shown`) lives in TypeScript; the phone will need it too, so move it to the core. **Done** `bd59ce2`.
@@ -102,3 +107,53 @@ Known, deliberate leftovers from this pass's reviews. None blocks phase 3.
 - The account-switch rebuild with unsynced edits uploads trashed (deleted) records too. **Done** `0a596c0` (the rebuild imports live records only).
 - The "no sync requests in local mode" e2e waits 65 s (past the worker's 60 s timer), which adds a minute to every run (`apps/web/e2e/join.spec.ts`).
 - The `testTz` e2e hook replaces what the worker reads as the machine's zone, so it does not cover the browser's own zone lookup (`Intl`), only the worker's follow-up.
+
+## Deferred in phase 3
+
+Minor findings from the phase-3 reviews, none blocking. Each line gives where to look. Grouped by area. Items a later task fixed are left out. Differences from Google that are deliberate are in `phase3-differences.md`, not here. Paths are under `apps/mobile/` unless noted.
+
+Rust bridge (`rust/`)
+- `watch_changes` wiring, the `BridgeResult` alias versus frb's own, a lingering `spawn_watch` thread, reverse DTO conversions that only tests use (could be `cfg(test)`), and the uuid `v4` feature: small cleanups from Task 1 (`rust/src/`).
+- `debug_open_count()` is always compiled, not behind `debug_assertions` as briefed (a deliberate deviation so the integration tests can read it in profile builds).
+- A failed `initRust` is cached, so "Try again" on the boot-error screen cannot recover from an init failure, and a retried boot leaves partial setup (`lib/src/boot_guard.dart`).
+
+Mobile UI
+- Dart-side list-name trim is missing (the core rejects it, the message is generic) (`lib/src/ui/lists/new_list_screen.dart`).
+- `new_list_screen._done` catches only `PrioException`; other errors leave `_busy` true.
+- Add sheet: pressing back during `_busy` discards the draft while `AddTask` may still land (`lib/src/ui/task/add_task_sheet.dart`). The detail page's draft is not merged with changes that synced in meanwhile (stale base) (`task_detail_screen.dart`).
+- No accessibility move actions for reordering (`keyMove` is unused) and no cross-list drag; no edge autoscroll in the eager list; a one-frame snap-back flicker on drop (`reorderable_tasks.dart`, `lib/src/util/moves.dart`; its cross-list branch is untested).
+- Lazy-list drag: `_builtRows` assumes a contiguous built range; per-move O(n) `computeDrop` allocations are unbenchmarked; no test for primary-pointer cancel.
+- Large text scale: fixed 40 dp calendar rows, 42 dp labels and 52 dp boxes on the Repeats page clip (`date_time_picker.dart`, `repeat_dialog.dart`).
+- `SettingsTile` lives in `settings_screen.dart` and `permissions_screen.dart` imports it; some import orders are off.
+- Thin tests: FAB size, tab and chip weight, `deadlineIcon` and no-star-on-completed are only pinned by the goldens; no keyboard test on the detail page; no test that tapping the Repeats "After" field focuses it; `presetLabel`/`repeatLabel` untested; `dark_theme_builds` is thin.
+- The deadline icon is `Icons.ads_click`, the nearest stock icon to Google's (parity note, not a bug).
+- The app is English-only: `lib/src/util/date_labels.dart` hard-codes English. A localisation pass is needed before any non-English release.
+
+Reminders and background (`lib/src/reminders/`, `lib/src/background/`)
+- The midnight timer is not re-armed on a live zone change, only on the next refresh, and that is untested (`reminder_scheduler.dart`). `DeviceTz.apply` has no overlap guard and an unhandled `setTz` failure; a failed `apply()` on resume is swallowed silently (`lib/src/state/device_tz.dart`).
+- A timer armed before a force-stop is treated as shown after it, so it never late-fires; posted notifications older than 48 h are not cleaned up.
+- `saveShown` read-modify-write is not atomic across the UI and background isolates (no cross-isolate lock); armed timers are last-writer-wins and can drop entries. The re-fire window is small (`reminder_scheduler.dart`).
+- `Workmanager.initialize` failure is only logged and leaves no listener (`background.dart`).
+- Mark completed from a notification: a replay can re-complete after the user uncompleted in the app (narrow window), and an `exec` failure after open drops the action (`pending_actions.dart`).
+- `permission_handler` is pinned to 12.0.1 because 13.x fails on AGP 8.11.1; revisit when AGP is bumped.
+- Test fragility: `tap_opens_task` depends on order through shared prefs; `worker_tap` is uiautomator-sensitive; `FakePolicy` uses a 60 s late threshold against the core's 5 minutes.
+
+Sync and onboarding
+- `storeKey` has a retry gap if `lastClientId` is written after the key and fails in between (`lib/src/state/settings.dart`, `sync_controller.dart`); duplicate catch branches in the settings flow.
+- Tests assert `backend.value` rather than `KeyStore.write`; settings tests do not prove persistence (singleton prefs); `join_holds_syncs` uses real delays; untested: missing key gives an error, a queued re-sync, a malformed key at backfill.
+- `holdForJoin` skips pending work when the body throws; settings setters write behind.
+- QR scan, import and create-against-server were not verified on the emulator (the camera is not scriptable); verify on the Pixel.
+- `nextHalfHour`, `civilToIso` and `weekdayOf` were not ported from the web; port them with the web test cases if the UI needs them.
+
+Performance
+- Raster and jank bounds are enforced only on physical devices (the emulator's software renderer sets a floor above them), so they are printed, not asserted, on emulators. The owner's Pixel run is pending (`integration_test/perf_test.dart`).
+- The list card was a non-lazy `Column` until Task 10b; lists now build lazily, with the accepted deviation that drop math uses flat row data (no estimated extents) and a nearest-built-row guard.
+
+Web image and CI (`deploy/web/`, `.github/workflows/ci.yml`)
+- The nginx 1.27 pin ages (Renovate should bump it); `wasm-pack` is installed with `cargo install` in the image build, which is slow; the push step is a second build (rely on the cache); IPv4 only; errors before the first `location` lack the security headers.
+- The image build was verified only in CI at deploy time (Task 14), not locally (no Docker on the dev machine).
+- A debug-signing warning prints on every Gradle configure when `key.properties` is absent (`android/app/build.gradle*`).
+
+Docs and tests
+- Goldens are Windows-only (`test/goldens`); CI excludes the `golden` tag, so a rendering regression in CI is not caught.
+- `tool/e2e.sh` hardcodes `10.0.2.2:9` for the unreachable-server scenario; the offline test comment overstates what it proves; `kill_runner` on Linux is untested; `dart format` churn in a few generated-adjacent files.
