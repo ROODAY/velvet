@@ -69,3 +69,19 @@ Prerequisites: Flutter 3.38.6 stable (the version CI uses), the Android SDK with
 4. Tests, from `apps/mobile`: `flutter analyze` and `flutter test --exclude-tags golden`. The golden screenshots are generated on Windows only (`flutter test --tags golden`; CI excludes them). On-device scenarios run through `bash tool/e2e.sh <scenario>` (for example `smoke`) against a running emulator and a sync server on 8080.
 
 Release builds, signing and installing the APK are in [`apps/mobile/README.md`](apps/mobile/README.md). Where the app deliberately differs from Google Tasks: [`docs/superpowers/phase3-differences.md`](docs/superpowers/phase3-differences.md).
+
+## Deployment (owner's server)
+
+Prio runs on intimidator, tailnet-only, through Traefik (`traefik-ts`) at **https://prio.rooday.com**. The compose definition is `intimidator/prio.yaml` in the owner's `docker-compose` repo (added by ROODAY/docker-compose#97).
+
+| Service | Image | Route | Data |
+|---|---|---|---|
+| `prio-sync` | `ghcr.io/gothenburgbitfactory/taskchampion-sync-server:0.7.1` | `prio.rooday.com/sync` (prefix stripped, router priority 200) | `${BASE_DOCKER_VOLUME_PATH}/prio-sync`, backed up by Duplicacy with the rest of `/mnt/docker` |
+| `prio-web` | `ghcr.io/prio-app/prio-web:<YYYY.MM.DD-shortsha>` ([`deploy/web/README.md`](deploy/web/README.md)) | everything else on `prio.rooday.com` (priority 100) | none, static files only |
+
+- **DNS:** Cloudflare, `prio.rooday.com` A → `<tailnet-ip>` (intimidator's tailnet IP), DNS only. Off the tailnet the name resolves but nothing answers.
+- **Access:** the sync server accepts only `PRIO_CLIENT_ID` from `intimidator/.env`, and compose refuses to start the stack without it. The client id belongs to the key made with `prio key-generate --url https://prio.rooday.com/sync`. The key lives in the owner's password manager; every device joins with it (web Settings shows it as a QR for the phone).
+- **Web image releases:** every push to `main` that passes CI publishes `prio-web` to GHCR as `YYYY.MM.DD-<shortsha>` and `latest`. The compose file pins the dated tag; Renovate opens the bump PR.
+- **Updating:** intimidator's timer deploys the compose repo's `main` daily at 05:00. To deploy at once, run `bash ./intimidator/update-now.sh` on intimidator.
+- **Sync server upgrades:** Renovate proposes them. Read the TaskChampion release notes first: a sync-protocol change must reach `prio-core` before the server moves.
+- **Android:** the signed release APK is built locally (see [`apps/mobile/README.md`](apps/mobile/README.md)) and installed by hand; there is no store listing.
