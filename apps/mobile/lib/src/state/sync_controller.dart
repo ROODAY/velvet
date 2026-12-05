@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/engine.dart';
+import '../util/bounded.dart';
 import 'clock.dart';
 import 'key_store.dart';
 import 'settings.dart';
@@ -16,6 +17,10 @@ class SyncController extends ChangeNotifier {
   final Clock _clock;
   final Duration debounce;
   final Duration interval;
+
+  /// A sync running longer than this is given up on (the HTTP calls end on
+  /// their own within about 70 s; this only guards a wedged engine).
+  final Duration syncLimit;
 
   SyncStatus status;
   DateTime? lastSynced;
@@ -35,6 +40,7 @@ class SyncController extends ChangeNotifier {
     this._clock, {
     this.debounce = const Duration(seconds: 2),
     this.interval = const Duration(seconds: 60),
+    this.syncLimit = const Duration(minutes: 3),
   }) : status = _settings.mode == DeviceMode.synced
            ? SyncStatus.idle
            : SyncStatus.local {
@@ -90,6 +96,14 @@ class SyncController extends ChangeNotifier {
   }
 
   Future<void> _run() async {
+    try {
+      await bounded('sync', _runOnce(), syncLimit);
+    } on TimeoutException {
+      _setStatus(SyncStatus.error);
+    }
+  }
+
+  Future<void> _runOnce() async {
     try {
       final key = await _keys.read();
       if (key == null) {

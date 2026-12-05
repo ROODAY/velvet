@@ -26,6 +26,7 @@ import 'src/state/key_store.dart';
 import 'src/state/settings.dart';
 import 'src/state/sync_controller.dart';
 import 'src/state/views.dart';
+import 'src/util/bounded.dart';
 import 'src/ui/home/home_screen.dart';
 import 'src/ui/lists/new_list_screen.dart';
 import 'src/ui/onboarding/create_key_screen.dart';
@@ -38,6 +39,9 @@ import 'src/ui/scope.dart';
 import 'src/ui/task/task_detail_screen.dart';
 import 'src/ui/theme.dart';
 
+/// Opening the store waits on the engine's one open lock.
+const _openLimit = Duration(seconds: 30);
+
 /// The handler a notification tap or action goes to, for the on-device test
 /// that taps without driving the shade.
 @visibleForTesting
@@ -45,20 +49,45 @@ NotificationResponder? debugNotificationResponder;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await initRust();
+  // Every wait before the first frame is bounded and named in the log: one
+  // that never answered would leave the app on its splash screen.
+  const step = Duration(seconds: 20);
+  await bounded('initRust', initRust(), step);
   tzdata.initializeTimeZones();
-  final support = await getApplicationSupportDirectory();
+  final support = await bounded(
+    'app directory',
+    getApplicationSupportDirectory(),
+    step,
+  );
   final dir = Directory('${support.path}/prio')..createSync(recursive: true);
-  final zone = (await FlutterTimezone.getLocalTimezone()).identifier;
+  final String zone;
+  try {
+    zone = (await bounded(
+      'device time zone',
+      FlutterTimezone.getLocalTimezone(),
+      step,
+    )).identifier;
+  } on TimeoutException {
+    // Fall back to UTC; the resume handler reads the zone again.
+    return _start(dir, 'UTC');
+  }
+  return _start(dir, zone);
+}
+
+Future<void> _start(Directory dir, String zone) async {
   try {
     tz.setLocalLocation(tz.getLocation(zone));
   } on Object {
     // Unknown zone name: labels fall back to UTC.
   }
   final engine = RustEngineApi();
-  await engine.open(dir.path, zone);
+  await bounded('open engine', engine.open(dir.path, zone), _openLimit);
 
-  final settings = await AppSettings.load();
+  final settings = await bounded(
+    'load settings',
+    AppSettings.load(),
+    const Duration(seconds: 20),
+  );
   if (const bool.fromEnvironment('PRIO_SEED')) {
     await seedForDebug(engine, settings);
   }
@@ -66,7 +95,11 @@ Future<void> main() async {
   // Background sync follows the mode: registered while synced, cancelled
   // otherwise (local mode makes no request at all).
   try {
-    await Workmanager().initialize(callbackDispatcher);
+    await bounded(
+      'workmanager init',
+      Workmanager().initialize(callbackDispatcher),
+      const Duration(seconds: 10),
+    );
     var syncedBefore = settings.mode == DeviceMode.synced;
     settings.addListener(() {
       final synced = settings.mode == DeviceMode.synced;
@@ -78,11 +111,23 @@ Future<void> main() async {
   } on Object catch (e) {
     debugPrint('background sync unavailable: ${e.runtimeType}');
   }
-  await backfillLastClientId(settings, keys, engine.keyClientId);
+  try {
+    await bounded(
+      'key store read',
+      backfillLastClientId(settings, keys, engine.keyClientId),
+      const Duration(seconds: 10),
+    );
+  } on Object catch (e) {
+    // The secure store did not answer: start anyway; a later sync reads it.
+    debugPrint('boot: key store unavailable: ${e.runtimeType}');
+  }
   const clock = Clock();
   final views = ViewsController(engine, clock);
   final sync = SyncController(engine, settings, keys, clock);
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
+  // A new zone changes what "today" is; the engine's index may not change, so
+  // nothing else would tell the views.
+  deviceTz.changed.listen((_) => views.refresh());
 
   final navKey = GlobalKey<NavigatorState>();
 
@@ -167,9 +212,8 @@ Future<void> main() async {
       navigatorKey: navKey,
       hooks: AppHooks(
         onLeftWelcome: () => unawaited(permissions.ensureNotifications()),
-        onOpenPermissions: () => whenReady(
-          (c) => GoRouter.of(c).push('/settings/permissions'),
-        ),
+        onOpenPermissions: () =>
+            whenReady((c) => GoRouter.of(c).push('/settings/permissions')),
       ),
     ),
   );

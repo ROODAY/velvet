@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/src/core/engine.dart';
@@ -37,6 +39,7 @@ Future<Rig> rig(DeviceMode mode, {String? key = 'prio1:k'}) async {
 }
 
 void main() {
+  hangGuardTests();
   test('local_mode_never_syncs', () async {
     final r = await rig(DeviceMode.local);
     fakeAsync((fa) {
@@ -170,5 +173,30 @@ void main() {
     await r.sync.syncNow();
     await Future<void>.delayed(Duration.zero);
     expect(n, 1);
+  });
+}
+
+// A sync that never answers must not block a join, its hold or later syncs
+// for ever.
+void hangGuardTests() {
+  test('a_hung_sync_is_given_up_and_does_not_block_a_join', () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.gate = Completer<void>(); // sync waits for ever
+    var ran = false;
+    fakeAsync((fa) {
+      r.sync.syncNow(); // in flight, never ends
+      fa.flushMicrotasks();
+      r.sync.holdForJoin(() async => ran = true);
+      fa.elapse(const Duration(minutes: 4));
+      fa.flushMicrotasks();
+    });
+    expect(ran, isTrue);
+    expect(r.sync.status, SyncStatus.error);
+    // Nothing is left in flight or held: the next sync runs.
+    r.engine.gate = null;
+    final before = r.syncs;
+    await r.sync.syncNow();
+    expect(r.syncs, before + 1);
+    expect(r.sync.status, SyncStatus.idle);
   });
 }

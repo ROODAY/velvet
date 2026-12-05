@@ -17,6 +17,7 @@ import '../rust/api/types.dart';
 import '../state/clock.dart';
 import '../state/key_store.dart';
 import '../state/settings.dart';
+import '../util/bounded.dart';
 
 /// The Workmanager task name and the unique name of the periodic request.
 const syncTaskName = 'prio.sync';
@@ -35,22 +36,33 @@ class BackgroundContext {
 
   static Future<BackgroundContext> open() async {
     DartPluginRegistrant.ensureInitialized();
-    await initRust();
+    // Each wait is bounded and named in the log: a background run that never
+    // answered would hold the worker (and the engine's open lock) for ever.
+    const step = Duration(seconds: 20);
+    await bounded('initRust', initRust(), step);
     tzdata.initializeTimeZones();
-    final support = await getApplicationSupportDirectory();
+    final support = await bounded(
+      'app directory',
+      getApplicationSupportDirectory(),
+      step,
+    );
     final dir = Directory('${support.path}/prio')..createSync(recursive: true);
-    final zone = (await FlutterTimezone.getLocalTimezone()).identifier;
+    final zone = (await bounded(
+      'device time zone',
+      FlutterTimezone.getLocalTimezone(),
+      step,
+    )).identifier;
     try {
       tz.setLocalLocation(tz.getLocation(zone));
     } on Object {
       // Unknown zone name: labels fall back to UTC.
     }
     final engine = RustEngineApi();
-    await engine.open(dir.path, zone);
-    final settings = await AppSettings.load();
+    await bounded('open engine', engine.open(dir.path, zone), step);
+    final settings = await bounded('load settings', AppSettings.load(), step);
     final notifier = LocalNotifier(FlutterLocalNotificationsPlugin());
     // Taps are handled by the app, not here.
-    await notifier.init((_) {});
+    await bounded('notifier init', notifier.init((_) {}), step);
     final scheduler = ReminderScheduler(
       engine,
       settings,
