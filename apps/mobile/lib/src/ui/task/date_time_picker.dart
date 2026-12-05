@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
-import '../../util/repeat_presets.dart';
 import '../../util/date_labels.dart';
+import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
 import '../scope.dart';
 import 'date_fields.dart';
@@ -246,6 +246,8 @@ class _MonthCalendarState extends State<_MonthCalendar> {
     final lead = (_month.weekday % 7 - first + 7) % 7;
     final days = DateTime(_month.year, _month.month + 1, 0).day;
     final rows = ((lead + days) / 7).ceil();
+    final now = tz.TZDateTime.from(PrioScope.of(context).clock.now(), tz.local);
+    final today = DateTime(now.year, now.month, now.day);
     bool pickable(DateTime d) =>
         !d.isBefore(firstPickable) && !d.isAfter(lastPickable);
     return Padding(
@@ -297,7 +299,14 @@ class _MonthCalendarState extends State<_MonthCalendar> {
               children: [
                 for (var c = 0; c < 7; c++)
                   Expanded(
-                    child: _cell(r * 7 + c - lead + 1, days, s, pickable, text),
+                    child: _cell(
+                      r * 7 + c - lead + 1,
+                      days,
+                      s,
+                      pickable,
+                      text,
+                      today,
+                    ),
                   ),
               ],
             ),
@@ -312,13 +321,13 @@ class _MonthCalendarState extends State<_MonthCalendar> {
     ColorScheme s,
     bool Function(DateTime) pickable,
     TextTheme text,
+    DateTime today,
   ) {
     if (day < 1 || day > days) return const SizedBox(height: 40);
     final d = DateTime(_month.year, _month.month, day);
     final sel = d == _selected;
     final ok = pickable(d);
-    final now = tz.TZDateTime.from(PrioScope.of(context).clock.now(), tz.local);
-    final today = d == DateTime(now.year, now.month, now.day);
+    final isToday = d == today;
     return Semantics(
       button: true,
       selected: sel,
@@ -339,7 +348,7 @@ class _MonthCalendarState extends State<_MonthCalendar> {
               alignment: Alignment.center,
               decoration: sel
                   ? BoxDecoration(color: s.primary, shape: BoxShape.circle)
-                  : today
+                  : isToday
                   ? BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(color: s.outline),

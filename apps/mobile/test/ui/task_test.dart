@@ -238,6 +238,18 @@ void main() {
       tester.getCenter(day('1')).dx,
       lessThan(tester.getCenter(day('2')).dx),
     );
+    // Day 1 sits under the leftmost "S" (Sunday) header, and the 31 days
+    // fill exactly 5 rows.
+    final sundayX = find
+        .descendant(of: find.byType(Dialog), matching: find.text('S'))
+        .evaluate()
+        .map((e) => tester.getCenter(find.byWidget(e.widget)).dx)
+        .reduce((a, b) => a < b ? a : b);
+    expect(tester.getCenter(day('1')).dx, closeTo(sundayX, 1));
+    final rowYs = {
+      for (var d = 1; d <= 31; d++) tester.getCenter(day('$d')).dy.round(),
+    };
+    expect(rowYs, hasLength(5));
     // May 2026 needs six rows (Fri the 1st, 31 days).
     await months(tester, 'Previous month', 15);
     expect(find.text('May 2026'), findsOneWidget);

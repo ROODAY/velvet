@@ -94,12 +94,15 @@ int weekdayIndexOf(String ymd) {
   return DateTime.utc(p.y, p.m, p.d).weekday % 7;
 }
 
-/// The date one month after [ymd] (clamped to the end of that month).
-String addMonth(String ymd) {
+/// The date [months] months after [ymd] (clamped to the end of that month).
+String addMonths(String ymd, int months) {
   final p = _parts(ymd);
-  final last = DateTime.utc(p.y, p.m + 2, 0).day;
-  return _fmt(DateTime.utc(p.y, p.m + 1, p.d < last ? p.d : last));
+  final last = DateTime.utc(p.y, p.m + months + 1, 0).day;
+  return _fmt(DateTime.utc(p.y, p.m + months, p.d < last ? p.d : last));
 }
+
+/// The date one month after [ymd] (clamped to the end of that month).
+String addMonth(String ymd) => addMonths(ymd, 1);
 
 /// Which occurrence of its weekday [ymd] is in its month: 1..4, or -1 for the
 /// 5th (the last).
@@ -118,14 +121,16 @@ String nthLabel(String ymd) {
   return 'the ${_ordinal(r.n)} ${dayName(r.weekday)}';
 }
 
+/// A new rule, as Google's Repeats page opens: weekly on the start day, ending
+/// (if chosen) three months on or after 13 occurrences.
 RepeatForm defaultForm(String startsYmd) => RepeatForm(
-  freq: FreqDto.daily,
+  freq: FreqDto.weekly,
   interval: 1,
-  weekdays: const [],
+  weekdays: [weekdayCodes[weekdayIndexOf(startsYmd)]],
   monthlyKind: MonthlyKind.day,
   endKind: EndKind.never,
-  endOn: addMonth(startsYmd),
-  endAfter: 30,
+  endOn: addMonths(startsYmd, 3),
+  endAfter: 13,
 );
 
 RepeatForm ruleToForm(RepeatRuleDto rule, String startsYmd) {
