@@ -117,6 +117,12 @@ class ReminderScheduler {
   }
 
   Future<void> _run() async {
+    // Another isolate may have shown reminders since this one loaded.
+    try {
+      await _settings.reload();
+    } on Object catch (e) {
+      debugPrint('settings reload failed: ${e.runtimeType}');
+    }
     final nowMs = _clock.now().millisecondsSinceEpoch;
     // Timers the OS fired without Dart are shown by now.
     final armed = _settings.armedReminders;
@@ -148,7 +154,10 @@ class ReminderScheduler {
         debugPrint('show failed: ${e.runtimeType}');
       }
     }
-    await _settings.saveShown(shown);
+    await _settings.saveShown(
+      shown,
+      prune: (m) => _policy.pruneShown(m, nowMs),
+    );
 
     // A posted notification whose reminder is gone (the task was completed,
     // deleted or moved to another time) is taken down.

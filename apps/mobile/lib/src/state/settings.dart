@@ -20,10 +20,16 @@ class AppSettings extends ChangeNotifier {
   static Future<AppSettings> load() async =>
       AppSettings._(await SharedPreferences.getInstance());
 
-  /// Re-reads what another isolate (a background run) wrote.
+  Map<String, Object?> _snapshot() => {
+    for (final k in _prefs.getKeys()) k: _prefs.get(k),
+  };
+
+  /// Re-reads what another isolate (a background run) wrote. Listeners are
+  /// told only if a value changed.
   Future<void> reload() async {
+    final before = _snapshot();
     await _prefs.reload();
-    notifyListeners();
+    if (!mapEquals(before, _snapshot())) notifyListeners();
   }
 
   void _put(String key, Object? value) {
@@ -75,8 +81,22 @@ class AppSettings extends ChangeNotifier {
     }
   }
 
-  Future<void> saveShown(Map<String, int> shown) async {
-    await _prefs.setString('shownReminders', jsonEncode(shown));
+  /// Records [shown]. Another isolate (the app, a background run) may have
+  /// recorded reminders since this one loaded, so what is on disk now is
+  /// merged in first, keeping the later time per key. [prune] then drops
+  /// what is too old to matter.
+  Future<void> saveShown(
+    Map<String, int> shown, {
+    Map<String, int> Function(Map<String, int>)? prune,
+  }) async {
+    await reload();
+    var merged = Map<String, int>.of(shownReminders);
+    shown.forEach((k, v) {
+      final old = merged[k];
+      if (old == null || v > old) merged[k] = v;
+    });
+    if (prune != null) merged = Map<String, int>.of(prune(merged));
+    await _prefs.setString('shownReminders', jsonEncode(merged));
     notifyListeners();
   }
 

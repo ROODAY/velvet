@@ -180,7 +180,9 @@ Future<void> main() async {
   // runs again here.
   WidgetsBinding.instance.addPostFrameCallback((_) async {
     try {
-      await notifier.init(responder.handle).timeout(const Duration(seconds: 20));
+      await notifier
+          .init(responder.handle, onBackground: reminderBackgroundHandler)
+          .timeout(const Duration(seconds: 20));
       unawaited(reminders.replan().catchError((_) {}));
       // The notification that launched the app, if one did.
       final launch = await plugin.getNotificationAppLaunchDetails();

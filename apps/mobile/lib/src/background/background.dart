@@ -117,6 +117,12 @@ Future<void> runNotificationAction(NotificationResponse response) async {
   }
 }
 
+/// "Mark completed" arrives here, on a background isolate of the app's one
+/// process (also when the app is not running).
+@pragma('vm:entry-point')
+Future<void> reminderBackgroundHandler(NotificationResponse response) =>
+    runNotificationAction(response);
+
 /// The Workmanager entry point (its own isolate).
 @pragma('vm:entry-point')
 void callbackDispatcher() {

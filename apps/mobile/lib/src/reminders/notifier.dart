@@ -4,7 +4,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-import '../background/background.dart';
 
 /// Action ids, as the plugin reports them back.
 const actionComplete = 'complete';
@@ -86,15 +85,19 @@ class LocalNotifier implements Notifier {
   final FlutterLocalNotificationsPlugin plugin;
 
   /// Registers the plugin. [onResponse] gets taps and foreground actions;
-  /// the background handler gets "Mark completed".
-  Future<void> init(DidReceiveNotificationResponseCallback onResponse) async {
+  /// [onBackground] (a top-level entry point) gets "Mark completed". A
+  /// background isolate passes none, so it replaces nothing.
+  Future<void> init(
+    DidReceiveNotificationResponseCallback onResponse, {
+    DidReceiveBackgroundNotificationResponseCallback? onBackground,
+  }) async {
     try {
       await plugin.initialize(
         settings: const InitializationSettings(
           android: AndroidInitializationSettings('ic_stat_prio'),
         ),
         onDidReceiveNotificationResponse: onResponse,
-        onDidReceiveBackgroundNotificationResponse: reminderBackgroundHandler,
+        onDidReceiveBackgroundNotificationResponse: onBackground,
       );
     } finally {
       if (!_initDone.isCompleted) _initDone.complete();
@@ -176,11 +179,3 @@ class LocalNotifier implements Notifier {
   @override
   Future<bool> canExact() => Permission.scheduleExactAlarm.isGranted;
 }
-
-/// "Mark completed" arrives here, on a background isolate of the app's one
-/// process (also when the app is not running). It completes the task through
-/// the process-wide engine, syncs when synced and replans (see
-/// `runNotificationAction`).
-@pragma('vm:entry-point')
-Future<void> reminderBackgroundHandler(NotificationResponse response) =>
-    runNotificationAction(response);

@@ -17,6 +17,7 @@ import 'package:prio/src/rust/api/engine.dart' as rust;
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/key_store.dart';
 import 'package:prio/src/state/settings.dart';
+import 'package:prio/src/ui/task/task_detail_screen.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'support.dart';
@@ -64,17 +65,6 @@ Future<bool> _eventually(
   return check();
 }
 
-Future<void> _addTask(RustEngineApi e, String title) => e.exec(
-  CommandDto.addTask(
-    NewTaskDto(
-      list: const ListKeyDto.myTasks(),
-      title: title,
-      details: '',
-      starred: false,
-    ),
-  ),
-);
-
 /// The worker records its start; it must be later than [since].
 Future<void> _expectWorkerRan(int since) async {
   final s = await AppSettings.load();
@@ -112,41 +102,48 @@ void main() {
   });
 
   // The app is running (same process, so the same engine) while the worker
-  // runs; an edit made at that moment succeeds, and the engine was opened
-  // once.
+  // runs; a real UI edit made at that moment succeeds, and the engine was
+  // opened once.
   testWidgets('worker_while_foreground_shares_engine', (tester) async {
     final (engine, _) = await _boot();
     unawaited(app.main());
     var up = false;
-    for (var i = 0; i < 60 && !up; i++) {
+    for (var i = 0; i < 120 && !up; i++) {
       await tester.pump(const Duration(milliseconds: 500));
-      up = app.debugNotificationResponder != null &&
-          find.byType(MaterialApp).evaluate().isNotEmpty;
+      up = find.byTooltip('Create new task').evaluate().isNotEmpty;
     }
-    expect(up, isTrue, reason: 'the app did not start');
+    expect(up, isTrue, reason: 'the app did not reach Home');
     final before = rust.revision().toInt();
     final started = DateTime.now().millisecondsSinceEpoch;
 
+    // Open the add sheet and type, then start the worker and save while it
+    // runs.
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'New task'),
+      'UI edit',
+    );
+    await tester.pump(const Duration(milliseconds: 300));
     await Workmanager().registerOneOffTask(
       'test.worker_foreground',
       syncTaskName,
       initialDelay: Duration.zero,
     );
-    // Edits through the app's own engine while the worker starts and runs.
-    for (var i = 0; i < 5; i++) {
-      await _addTask(engine, 'Edit $i');
-      await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
     }
-    final done = await _eventually(
-      () async => _titles(engine).contains('Worker task'),
-    );
-    expect(done, isTrue, reason: 'the worker did not sync');
-    final titles = _titles(engine);
-    for (var i = 0; i < 5; i++) {
-      expect(titles, contains('Edit $i'));
-    }
+
+    // The UI's task and the worker's synced CLI task are both there.
+    final done = await _eventually(() async {
+      await tester.pump(const Duration(milliseconds: 250));
+      final t = _titles(engine);
+      return t.contains('UI edit') && t.contains('Worker task');
+    });
+    expect(done, isTrue, reason: 'UI edit or worker sync is missing');
     await _expectWorkerRan(started);
-    expect(rust.revision().toInt(), greaterThanOrEqualTo(before + 5));
+    expect(rust.revision().toInt(), greaterThan(before));
     expect(rust.debugOpenCount(), 1);
   });
 
@@ -200,5 +197,39 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 10));
     expect(await _active(plugin), isEmpty);
   });
-}
 
+  // After a worker run with the app open, a tap on the worker's notification
+  // must still open the task: the worker's notifier must not have replaced
+  // the app's tap callback. The host taps the notification in the shade once
+  // it sees the marker.
+  testWidgets('tap_after_worker_opens_task', (tester) async {
+    final (_, plugin) = await _boot();
+    unawaited(app.main());
+    var up = false;
+    for (var i = 0; i < 120 && !up; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      up = find.byTooltip('Create new task').evaluate().isNotEmpty;
+    }
+    expect(up, isTrue, reason: 'the app did not reach Home');
+    final started = DateTime.now().millisecondsSinceEpoch;
+    await Workmanager().registerOneOffTask(
+      'test.worker_tap',
+      syncTaskName,
+      initialDelay: Duration.zero,
+    );
+    await _expectWorkerRan(started);
+    final posted = await _eventually(() async {
+      await tester.pump(const Duration(milliseconds: 250));
+      return (await _active(plugin)).contains('Late: Worker late');
+    });
+    expect(posted, isTrue, reason: 'no notification');
+    // ignore: avoid_print
+    print('E2E-TAP-NOW');
+    var open = false;
+    for (var i = 0; i < 240 && !open; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      open = find.byType(TaskDetailScreen).evaluate().isNotEmpty;
+    }
+    expect(open, isTrue, reason: 'the tap did not open the task');
+  });
+}

@@ -59,6 +59,42 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
     run_test "$@"
     kill "$g" 2> /dev/null || true
   }
+  # Titles of the notifications app.prio has in the shade right now.
+  shade() {
+    adb_ shell dumpsys notification --noredact |
+      awk '/NotificationRecord/ { p = ($0 ~ /pkg=app\.prio/) } p && /android\.title=/ { print }'
+  }
+  # Matching on captured output: `grep -q` closing a pipe early would fail
+  # the pipeline under pipefail.
+  in_shade() { local t; t="$(shade)"; grep -q "$1" <<< "$t"; }
+  in_ui() { local t; t="$(ui)"; grep -q "$1" <<< "$t"; }
+  # uiautomator now and then has no root node (an animation is running).
+  ui() {
+    for _ in 1 2 3 4 5; do
+      if adb_ shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; then
+        adb_ exec-out cat /sdcard/ui.xml
+        return 0
+      fi
+      sleep 1
+    done
+    return 1
+  }
+  # Taps the centre of the first node whose attribute $1 equals $2.
+  tap_node() {
+    local b
+    b="$(ui | grep -o "$1=\"$2\"[^>]*bounds=\"[^\"]*\"" | head -1 |
+      sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\1 \2 \3 \4/')"
+    [ -n "$b" ] || return 1
+    set -- $b
+    adb_ shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+  }
+  # Opens the shade with the app's notification group expanded.
+  open_shade() {
+    adb_ shell cmd statusbar expand-notifications
+    sleep 3
+    tap_node resource-id android:id/expand_button || true
+    sleep 2
+  }
 
 case "$SCENARIO" in
   smoke)
@@ -72,42 +108,6 @@ case "$SCENARIO" in
     echo "smoke: ok"
     ;;
   reminders | reminders_shade)
-    # Titles of the notifications app.prio has in the shade right now.
-    shade() {
-      adb_ shell dumpsys notification --noredact |
-        awk '/NotificationRecord/ { p = ($0 ~ /pkg=app\.prio/) } p && /android\.title=/ { print }'
-    }
-    # Matching on captured output: `grep -q` closing a pipe early would fail
-    # the pipeline under pipefail.
-    in_shade() { local t; t="$(shade)"; grep -q "$1" <<< "$t"; }
-    in_ui() { local t; t="$(ui)"; grep -q "$1" <<< "$t"; }
-    # uiautomator now and then has no root node (an animation is running).
-    ui() {
-      for _ in 1 2 3 4 5; do
-        if adb_ shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; then
-          adb_ exec-out cat /sdcard/ui.xml
-          return 0
-        fi
-        sleep 1
-      done
-      return 1
-    }
-    # Taps the centre of the first node whose attribute $1 equals $2.
-    tap_node() {
-      local b
-      b="$(ui | grep -o "$1=\"$2\"[^>]*bounds=\"[^\"]*\"" | head -1 |
-        sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\1 \2 \3 \4/')"
-      [ -n "$b" ] || return 1
-      set -- $b
-      adb_ shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
-    }
-    # Opens the shade with the app's notification group expanded.
-    open_shade() {
-      adb_ shell cmd statusbar expand-notifications
-      sleep 3
-      tap_node resource-id android:id/expand_button || true
-      sleep 2
-    }
     fail() { echo "FAIL: $1" >&2; exit 1; }
 
     if [ "$SCENARIO" = reminders_shade ]; then
@@ -202,7 +202,7 @@ case "$SCENARIO" in
     echo "reminders: complete_elsewhere_cancels ok"
     echo "reminders: ok"
     ;;
-  worker_syncs | worker_foreground | action_complete | worker_unreachable)
+  worker_syncs | worker_foreground | worker_tap | action_complete | worker_unreachable)
     # The background sync and the notification action, on the device.
     stamp() { date -d "$1" +%Y-%m-%dT%H:%M; }
     case "$SCENARIO" in
@@ -216,6 +216,26 @@ case "$SCENARIO" in
         cli add "Worker task" > /dev/null
         cli sync > /dev/null
         run_granted background_test.dart worker_while_foreground_shares_engine
+        ;;
+      worker_tap)
+        # After a worker run with the app open, tapping the notification in
+        # the shade still opens the task (the foreground tap callback was not
+        # replaced). Needs a responsive emulator: it drives the shade.
+        cli add "Worker task" > /dev/null
+        cli add "Worker late" --date "$(stamp '10 minutes ago')" > /dev/null
+        cli sync > /dev/null
+        LOG="$CLI_DIR/tap.log"
+        run_granted background_test.dart tap_after_worker_opens_task > "$LOG" 2>&1 &
+        TEST=$!
+        for _ in $(seq 150); do grep -q "E2E-TAP-NOW" "$LOG" && break; sleep 2; done
+        grep -q "E2E-TAP-NOW" "$LOG" || { cat "$LOG" >&2; fail "the worker never posted"; }
+        for _ in 1 2 3; do
+          open_shade
+          tap_node text "Late: Worker late" || true
+          sleep 4
+          kill -0 "$TEST" 2> /dev/null || break
+        done
+        wait "$TEST" || { cat "$LOG" >&2; fail "tap_after_worker_opens_task"; }
         ;;
       action_complete)
         cli add "Action task" > /dev/null

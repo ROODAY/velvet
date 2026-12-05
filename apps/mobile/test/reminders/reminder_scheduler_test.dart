@@ -304,4 +304,56 @@ void main() {
       s.dispose();
     });
   });
+
+  // The foreground app and a background isolate each hold their own
+  // SharedPreferences cache over the one persisted store. `resetStatic` makes
+  // a second cache over the same mock store.
+  test('concurrent_schedulers_do_not_refire', () async {
+    final a = settings;
+    SharedPreferences.resetStatic();
+    final b = await AppSettings.load();
+    expect(identical(a, b), isFalse);
+    final x = reminder('x', nowMs - 1000);
+    engine.remindersResult = [x];
+
+    // A fires X.
+    await ReminderScheduler(engine, a, notifier, clock, policy: policy)
+        .replan();
+    expect(notifier.shown.map((n) => n.payload), ['x']);
+    // B loaded before that: its cache has no shown entry. It must not fire X.
+    expect(b.shownReminders, isEmpty);
+    await ReminderScheduler(engine, b, notifier, clock, policy: policy)
+        .replan();
+    expect(notifier.shown.map((n) => n.payload), ['x']);
+    // And what B saved still holds X.
+    SharedPreferences.resetStatic();
+    final fresh = await AppSettings.load();
+    expect(fresh.shownReminders, {'x@${nowMs - 1000}': nowMs - 1000});
+  });
+
+  test('save_shown_keeps_the_later_time_and_prunes', () async {
+    final a = settings;
+    SharedPreferences.resetStatic();
+    final b = await AppSettings.load();
+    await a.saveShown({'k': 100, 'old': 1});
+    await b.saveShown({'k': 50, 'j': 7}, prune: (m) => {
+      for (final e in m.entries)
+        if (e.key != 'old') e.key: e.value,
+    });
+    expect(b.shownReminders, {'k': 100, 'j': 7});
+  });
+
+  test('reload_notifies_only_when_a_value_changed', () async {
+    var n = 0;
+    settings.addListener(() => n++);
+    await settings.reload();
+    expect(n, 0);
+    SharedPreferences.resetStatic();
+    final other = await AppSettings.load();
+    other.theme = ThemeChoice.dark;
+    await Future<void>.delayed(Duration.zero);
+    await settings.reload();
+    expect(n, 1);
+    expect(settings.theme, ThemeChoice.dark);
+  });
 }
