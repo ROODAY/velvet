@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../state/settings.dart';
 import '../scope.dart';
+import '../theme.dart';
 
 /// The first screen: Create a key, Join with one, or stay on this device.
 class WelcomeScreen extends StatelessWidget {
@@ -13,6 +14,7 @@ class WelcomeScreen extends StatelessWidget {
     final scope = PrioScope.of(context);
     final text = Theme.of(context).textTheme;
     return Scaffold(
+      backgroundColor: cardColor(Theme.of(context).colorScheme),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

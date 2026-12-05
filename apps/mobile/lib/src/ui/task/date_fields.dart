@@ -17,6 +17,39 @@ DateTime clampPickable(DateTime d) => d.isBefore(firstPickable)
     ? lastPickable
     : d;
 
+/// A date picker whose headline reads "Dec 24, 2026" (Google's format) rather
+/// than "Thu, Dec 24", with no divider under it.
+Future<DateTime?> showDeadlinePicker(
+  BuildContext context, {
+  required String helpText,
+  required DateTime initialDate,
+}) {
+  return showDatePicker(
+    context: context,
+    helpText: helpText,
+    initialDate: initialDate,
+    firstDate: firstPickable,
+    lastDate: lastPickable,
+    calendarDelegate: const _LongYearCalendar(),
+    builder: (context, child) => Theme(
+      data: Theme.of(context).copyWith(
+        datePickerTheme: const DatePickerThemeData(
+          dividerColor: Colors.transparent,
+        ),
+      ),
+      child: child!,
+    ),
+  );
+}
+
+class _LongYearCalendar extends GregorianCalendarDelegate {
+  const _LongYearCalendar();
+
+  @override
+  String formatMediumDate(DateTime date, MaterialLocalizations localizations) =>
+      '${localizations.formatShortMonthDay(date)}, ${date.year}';
+}
+
 /// The next whole hour after [now] (3:00 PM at 2:10 PM), the time pickers'
 /// starting point. From 23:00 on there is no whole hour left in the day and a
 /// time picker cannot move the date, so it starts at 23:59.

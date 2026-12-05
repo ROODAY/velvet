@@ -11,6 +11,7 @@ import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
 import '../onboarding/key_display.dart';
 import '../scope.dart';
+import '../theme.dart';
 
 String _plural(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 
@@ -19,6 +20,42 @@ String importReportText(ImportReportDto r) =>
     '${_plural(r.listsCreated, 'list')} created, '
     '${_plural(r.tasksCreated, 'task')} created, '
     '${_plural(r.tasksUpdated, 'task')} updated, ${r.skipped} skipped';
+
+/// A settings row: the text starts at 72dp (under the app-bar title), the
+/// title in medium weight; an [icon] sits in the 72dp leading slot.
+class SettingsTile extends StatelessWidget {
+  const SettingsTile({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.icon,
+    this.onTap,
+    this.enabled = true,
+    this.trailing,
+  });
+
+  final String title;
+  final String? subtitle;
+  final IconData? icon;
+  final VoidCallback? onTap;
+  final bool enabled;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      enabled: enabled,
+      contentPadding: const EdgeInsetsDirectional.only(start: 16, end: 16),
+      minLeadingWidth: 40,
+      horizontalTitleGap: 16,
+      leading: SizedBox(width: 40, child: icon == null ? null : Icon(icon)),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
+      subtitle: subtitle == null ? null : Text(subtitle!),
+      trailing: trailing,
+      onTap: onTap,
+    );
+  }
+}
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -34,7 +71,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final scope = PrioScope.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      backgroundColor: cardColor(Theme.of(context).colorScheme),
+      appBar: AppBar(
+        backgroundColor: cardColor(Theme.of(context).colorScheme),
+        title: const Text('Settings'),
+      ),
       body: ListenableBuilder(
         listenable: Listenable.merge([scope.settings, scope.sync]),
         builder: (context, _) {
@@ -42,15 +83,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           return ListView(
             children: [
               if (synced) ..._syncSection(scope) else ..._localSection(scope),
-              const Divider(),
+              const SizedBox(height: 16),
               ..._reminders(scope),
               ..._theme(scope),
-              const Divider(),
+              const SizedBox(height: 16),
               ..._data(scope),
-              const Divider(),
-              ListTile(
-                title: const Text('Permissions'),
-                subtitle: const Text('Notifications and alarms'),
+              const SizedBox(height: 16),
+              SettingsTile(
+                title: 'Permissions',
+                subtitle: 'Notifications and alarms',
                 onTap: scope.hooks.onOpenPermissions,
               ),
             ],
@@ -63,11 +104,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // ---- Sync ----
 
   List<Widget> _localSection(PrioScope scope) => [
-    ListTile(
-      title: const Text('Turn on sync'),
-      subtitle: const Text(
-        'Sync is off on this device. Your tasks are stored only here.',
-      ),
+    SettingsTile(
+      title: 'Turn on sync',
+      subtitle: 'Sync is off on this device. Your tasks are stored only here.',
       onTap: () => _turnOn(context),
     ),
   ];
@@ -106,21 +145,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
       SyncStatus.error => "Couldn't sync",
     };
     return [
-      ListTile(title: Text(status), subtitle: Text(since)),
-      ListTile(
-        leading: const Icon(Icons.sync),
-        title: const Text('Sync now'),
+      SettingsTile(title: status, subtitle: since),
+      SettingsTile(
+        icon: Icons.sync,
+        title: 'Sync now',
         enabled: sync.status != SyncStatus.syncing,
         onTap: () => sync.syncNow(),
       ),
-      ListTile(
-        leading: const Icon(Icons.key),
-        title: const Text('Show key'),
+      SettingsTile(
+        icon: Icons.key,
+        title: 'Show key',
         onTap: () => _showKey(scope),
       ),
-      ListTile(
-        leading: const Icon(Icons.sync_disabled),
-        title: const Text('Turn off sync on this device'),
+      SettingsTile(
+        icon: Icons.sync_disabled,
+        title: 'Turn off sync on this device',
         onTap: () => _turnOff(scope),
       ),
     ];
@@ -226,9 +265,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60),
           );
     return [
-      ListTile(
-        title: const Text('Reminder time for tasks without a time'),
-        subtitle: Text(label),
+      SettingsTile(
+        title: 'Reminder time for tasks without a time',
+        subtitle: label,
         onTap: () => _pickReminder(scope),
       ),
     ];
@@ -272,9 +311,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ThemeChoice.dark => 'Dark',
     };
     return [
-      ListTile(
-        title: const Text('Theme'),
-        subtitle: Text(name(scope.settings.theme)),
+      SettingsTile(
+        title: 'Theme',
+        subtitle: name(scope.settings.theme),
         onTap: () async {
           final picked = await showDialog<ThemeChoice>(
             context: context,
@@ -298,17 +337,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // ---- Data ----
 
   List<Widget> _data(PrioScope scope) => [
-    ListTile(
-      leading: const Icon(Icons.file_upload_outlined),
-      title: const Text('Import Google Tasks'),
-      subtitle: const Text('From a Google Takeout .json file'),
+    SettingsTile(
+      icon: Icons.file_upload_outlined,
+      title: 'Import Google Tasks',
+      subtitle: 'From a Google Takeout .json file',
       enabled: !_busy,
       onTap: () => _import(scope),
     ),
-    ListTile(
-      leading: const Icon(Icons.file_download_outlined),
-      title: const Text('Export'),
-      subtitle: const Text('All tasks as a .json file'),
+    SettingsTile(
+      icon: Icons.file_download_outlined,
+      title: 'Export',
+      subtitle: 'All tasks as a .json file',
       enabled: !_busy,
       onTap: () => _export(scope),
     ),

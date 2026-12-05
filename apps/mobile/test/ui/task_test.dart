@@ -145,6 +145,28 @@ void main() {
     );
   });
 
+  testWidgets('date_dialog_picks_a_day_in_the_next_month', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Call');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Set date/time'));
+    await tester.pumpAndSettle();
+    expect(find.text('December 2026'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next month'));
+    await tester.pumpAndSettle();
+    expect(find.text('January 2027'), findsOneWidget);
+    await tester.tap(find.text('15'));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+    final add = engine.commands.single as CommandDto_AddTask;
+    expect(add.field0.when, const WhenDto.allDay('2027-01-15'));
+  });
+
   testWidgets('add_sheet_discards_draft_after_confirm', (tester) async {
     final engine = _setup();
     await pumpPrio(tester, engine);
@@ -479,6 +501,8 @@ void main() {
     await tester.tap(find.text('My Tasks'));
     await tester.pumpAndSettle();
     expect(find.text('Move task to'), findsOneWidget);
+    // A leading check on the task's own list only.
+    expect(find.byIcon(Icons.check), findsOneWidget);
     await tester.tap(
       find.descendant(
         of: find.byType(BottomSheet),
@@ -540,6 +564,8 @@ void main() {
     await tester.tap(find.text('Add deadline'));
     await tester.pumpAndSettle();
     expect(find.text('Select deadline'), findsOneWidget);
+    // Google's headline format, not "Fri, Dec 11".
+    expect(find.text('Dec 11, 2026'), findsOneWidget);
     // Default: the day after the task's date.
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();

@@ -7,6 +7,7 @@ import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
 import '../scope.dart';
 import 'date_fields.dart';
+import '../theme.dart';
 
 /// What the Repeats page hands back: the rule, and the (possibly changed)
 /// date and time of the task.
@@ -143,7 +144,9 @@ class _RepeatPageState extends State<_RepeatPage> {
     final s = Theme.of(context).colorScheme;
     final plural = _form.interval != 1;
     return Scaffold(
+      backgroundColor: cardColor(s),
       appBar: AppBar(
+        backgroundColor: cardColor(s),
         leading: BackButton(onPressed: () => Navigator.of(context).pop()),
         title: const Text('Repeats'),
         actions: [

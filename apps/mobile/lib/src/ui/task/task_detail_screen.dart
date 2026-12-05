@@ -15,6 +15,7 @@ import 'add_task_sheet.dart';
 import 'date_fields.dart';
 import 'date_time_picker.dart';
 import 'move_to_list_sheet.dart';
+import '../theme.dart';
 
 /// One task, edited as a draft: title, details, deadline, date/time, repeat,
 /// star. Leaving (back button, gesture, app bar) saves one `UpdateTask` with
@@ -241,12 +242,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     } else {
       initial = addDays(today, 1);
     }
-    final picked = await showDatePicker(
-      context: context,
+    final picked = await showDeadlinePicker(
+      context,
       helpText: 'Select deadline',
       initialDate: clampPickable(parseYmd(initial)),
-      firstDate: firstPickable,
-      lastDate: lastPickable,
     );
     if (picked == null || !mounted) return;
     setState(() => _deadline = formatYmd(picked));
@@ -275,110 +274,52 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _leave();
       },
+      // Google draws the page on a rounded-top `surface` sheet that ends above
+      // "Mark completed", with the home-style background behind the button.
       child: Scaffold(
-        appBar: AppBar(
-          leading: BackButton(onPressed: _leave),
-          actions: [
-            IconButton(
-              tooltip: _starred ? 'Starred' : 'Not starred',
-              onPressed: () => setState(() => _starred = !_starred),
-              icon: Icon(
-                _starred ? Icons.star : Icons.star_border,
-                color: _starred ? s.primary : null,
+        body: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Material(
+              color: cardColor(s),
+              clipBehavior: Clip.antiAlias,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
               ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'More options',
-              onSelected: (v) {
-                if (v == 'delete') _delete();
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'delete', child: Text('Delete')),
-              ],
-            ),
-          ],
-        ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _isSubtask ? null : _move,
-                iconAlignment: IconAlignment.end,
-                icon: _isSubtask
-                    ? const SizedBox.shrink()
-                    : const Icon(Icons.arrow_drop_down),
-                label: Text(listName ?? 'My Tasks'),
-              ),
-            ),
-            TextField(
-              controller: _title,
-              minLines: 1,
-              maxLines: null,
-              textCapitalization: TextCapitalization.sentences,
-              style: const TextStyle(fontSize: 24),
-              decoration: const InputDecoration(
-                hintText: 'Title',
-                border: InputBorder.none,
-              ),
-            ),
-            _Row(
-              icon: Icons.notes,
-              child: TextField(
-                controller: _details,
-                minLines: 1,
-                maxLines: null,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  hintText: 'Add details',
-                  border: InputBorder.none,
-                ),
-              ),
-            ),
-            if (_repeat == null)
-              _Row(
-                icon: deadlineIcon,
-                child: _deadline == null
-                    ? _Prompt('Add deadline', _pickDeadline)
-                    : _Chip(
-                        deadlineLabel(_deadline!, now, tz.local),
-                        onTap: _pickDeadline,
-                        onClear: () => setState(() => _deadline = null),
-                        clearTooltip: 'Clear deadline',
+              child: Scaffold(
+                backgroundColor: Colors.transparent,
+                appBar: AppBar(
+                  backgroundColor: Colors.transparent,
+                  leading: BackButton(onPressed: _leave),
+                  actions: [
+                    IconButton(
+                      tooltip: _starred ? 'Starred' : 'Not starred',
+                      onPressed: () => setState(() => _starred = !_starred),
+                      icon: Icon(
+                        _starred ? Icons.star : Icons.star_border,
+                        color: _starred ? s.primary : null,
                       ),
-              ),
-            _Row(
-              icon: Icons.schedule,
-              child: _when == null
-                  ? _Prompt('Add date/time', _pickDate)
-                  : _Chip(
-                      whenLabel(_when!, now, tz.local),
-                      onTap: _pickDate,
-                      onClear: () => setState(() {
-                        _when = null;
-                        _repeat = null;
-                      }),
-                      clearTooltip: 'Clear date',
                     ),
-            ),
-            if (_repeat != null)
-              _Row(
-                icon: Icons.repeat,
-                child: _Chip(
-                  repeatLabel(_repeat!, whenToParts(_when, now, tz.local).ymd),
-                  onTap: _pickDate,
-                  onClear: () => setState(() => _repeat = null),
-                  clearTooltip: 'End repeating',
+                    PopupMenuButton<String>(
+                      tooltip: 'More options',
+                      onSelected: (v) {
+                        if (v == 'delete') _delete();
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'delete', child: Text('Delete')),
+                      ],
+                    ),
+                  ],
                 ),
+                body: _content(scope, task, s, now, today, listName),
               ),
-            if (_repeat == null && !_isSubtask)
-              ..._subtasks(scope, task, today),
-          ],
+            ),
+          ),
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Align(
               alignment: Alignment.centerRight,
               heightFactor: 1,
@@ -392,6 +333,93 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _content(
+    PrioScope scope,
+    TaskItemDto task,
+    ColorScheme s,
+    DateTime now,
+    String today,
+    String? listName,
+  ) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _isSubtask ? null : _move,
+            iconAlignment: IconAlignment.end,
+            icon: _isSubtask
+                ? const SizedBox.shrink()
+                : const Icon(Icons.arrow_drop_down),
+            label: Text(listName ?? 'My Tasks'),
+          ),
+        ),
+        TextField(
+          controller: _title,
+          minLines: 1,
+          maxLines: null,
+          textCapitalization: TextCapitalization.sentences,
+          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w500),
+          decoration: const InputDecoration(
+            hintText: 'Title',
+            border: InputBorder.none,
+          ),
+        ),
+        _Row(
+          icon: Icons.notes,
+          child: TextField(
+            controller: _details,
+            minLines: 1,
+            maxLines: null,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              hintText: 'Add details',
+              border: InputBorder.none,
+            ),
+          ),
+        ),
+        if (_repeat == null)
+          _Row(
+            icon: deadlineIcon,
+            child: _deadline == null
+                ? _Prompt('Add deadline', _pickDeadline)
+                : _Chip(
+                    deadlineLabel(_deadline!, now, tz.local),
+                    onTap: _pickDeadline,
+                    onClear: () => setState(() => _deadline = null),
+                    clearTooltip: 'Clear deadline',
+                  ),
+          ),
+        _Row(
+          icon: Icons.schedule,
+          child: _when == null
+              ? _Prompt('Add date/time', _pickDate)
+              : _Chip(
+                  whenLabel(_when!, now, tz.local),
+                  onTap: _pickDate,
+                  onClear: () => setState(() {
+                    _when = null;
+                    _repeat = null;
+                  }),
+                  clearTooltip: 'Clear date',
+                ),
+        ),
+        if (_repeat != null)
+          _Row(
+            icon: Icons.repeat,
+            child: _Chip(
+              repeatLabel(_repeat!, whenToParts(_when, now, tz.local).ymd),
+              onTap: _pickDate,
+              onClear: () => setState(() => _repeat = null),
+              clearTooltip: 'End repeating',
+            ),
+          ),
+        if (_repeat == null && !_isSubtask) ..._subtasks(scope, task, today),
+      ],
     );
   }
 
@@ -495,10 +523,15 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
     return Align(
       alignment: Alignment.centerLeft,
       child: InputChip(
         label: Text(label),
+        labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+        backgroundColor: Colors.transparent,
+        side: BorderSide(color: s.outline),
+        visualDensity: VisualDensity.compact,
         onPressed: onTap,
         onDeleted: onClear,
         deleteButtonTooltipMessage: clearTooltip,

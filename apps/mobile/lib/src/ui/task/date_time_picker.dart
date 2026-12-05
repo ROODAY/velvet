@@ -116,24 +116,28 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
   Widget build(BuildContext context) {
     final loc = MaterialLocalizations.of(context);
     final canRepeat = widget.canRepeat;
+    final divider = Divider(
+      height: 1,
+      thickness: 1,
+      color: Theme.of(context).colorScheme.outlineVariant,
+    );
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 360),
+        constraints: const BoxConstraints(maxWidth: 302),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CalendarDatePicker(
+              _MonthCalendar(
                 key: ValueKey(_calendarGen),
-                initialDate: clampPickable(parseYmd(_parts.ymd)),
-                firstDate: firstPickable,
-                lastDate: lastPickable,
-                onDateChanged: (d) =>
+                selected: clampPickable(parseYmd(_parts.ymd)),
+                onChanged: (d) =>
                     setState(() => _parts = _parts.withYmd(formatYmd(d))),
               ),
-              const Divider(height: 1),
+              divider,
               ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                 leading: const Icon(Icons.schedule),
                 title: _parts.hasTime
                     ? Align(
@@ -156,7 +160,9 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                     : const Text('Set time'),
                 onTap: _setTime,
               ),
+              divider,
               ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                 enabled: canRepeat,
                 leading: const Icon(Icons.repeat),
                 title: _repeat != null
@@ -175,8 +181,9 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                     : const Text('Subtasks can\'t repeat'),
                 onTap: canRepeat ? _openRepeat : null,
               ),
+              divider,
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 16, 12),
+                padding: const EdgeInsets.fromLTRB(8, 12, 24, 16),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
@@ -185,7 +192,7 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                       child: const Text('Cancel'),
                     ),
                     const SizedBox(width: 8),
-                    FilledButton(
+                    TextButton(
                       onPressed: () => Navigator.of(context).pop(
                         DateTimePick(partsToWhen(_parts, tz.local), _repeat),
                       ),
@@ -195,6 +202,150 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A month grid in Google Tasks' layout: the month and year centred between
+/// ‹ and ›, a weekday row, and the days (the selected one in a filled circle).
+class _MonthCalendar extends StatefulWidget {
+  const _MonthCalendar({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final DateTime selected;
+  final ValueChanged<DateTime> onChanged;
+
+  @override
+  State<_MonthCalendar> createState() => _MonthCalendarState();
+}
+
+class _MonthCalendarState extends State<_MonthCalendar> {
+  late DateTime _selected = widget.selected;
+  late DateTime _month = DateTime(_selected.year, _selected.month);
+
+  bool _inRange(DateTime month) =>
+      !DateTime(month.year, month.month + 1, 0).isBefore(firstPickable) &&
+      !month.isAfter(lastPickable);
+
+  void _go(int delta) {
+    final next = DateTime(_month.year, _month.month + delta);
+    if (_inRange(next)) setState(() => _month = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = MaterialLocalizations.of(context);
+    final s = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final first = loc.firstDayOfWeekIndex;
+    final lead = (_month.weekday % 7 - first + 7) % 7;
+    final days = DateTime(_month.year, _month.month + 1, 0).day;
+    final rows = ((lead + days) / 7).ceil();
+    bool pickable(DateTime d) =>
+        !d.isBefore(firstPickable) && !d.isAfter(lastPickable);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: loc.previousMonthTooltip,
+                icon: const Icon(Icons.chevron_left),
+                onPressed: _inRange(DateTime(_month.year, _month.month - 1))
+                    ? () => _go(-1)
+                    : null,
+              ),
+              Expanded(
+                child: Text(
+                  loc.formatMonthYear(_month),
+                  textAlign: TextAlign.center,
+                  style: text.titleSmall,
+                ),
+              ),
+              IconButton(
+                tooltip: loc.nextMonthTooltip,
+                icon: const Icon(Icons.chevron_right),
+                onPressed: _inRange(DateTime(_month.year, _month.month + 1))
+                    ? () => _go(1)
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      loc.narrowWeekdays[(first + i) % 7],
+                      style: text.bodyMedium,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          for (var r = 0; r < rows; r++)
+            Row(
+              children: [
+                for (var c = 0; c < 7; c++)
+                  Expanded(
+                    child: _cell(r * 7 + c - lead + 1, days, s, pickable, text),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(
+    int day,
+    int days,
+    ColorScheme s,
+    bool Function(DateTime) pickable,
+    TextTheme text,
+  ) {
+    if (day < 1 || day > days) return const SizedBox(height: 40);
+    final d = DateTime(_month.year, _month.month, day);
+    final sel = d == _selected;
+    final ok = pickable(d);
+    return SizedBox(
+      height: 40,
+      child: Center(
+        child: InkResponse(
+          onTap: ok
+              ? () {
+                  setState(() => _selected = d);
+                  widget.onChanged(d);
+                }
+              : null,
+          radius: 20,
+          child: Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: sel
+                ? BoxDecoration(color: s.primary, shape: BoxShape.circle)
+                : null,
+            child: Text(
+              '$day',
+              style: text.bodyMedium?.copyWith(
+                color: sel
+                    ? s.onPrimary
+                    : ok
+                    ? s.onSurface
+                    : s.onSurface.withValues(alpha: 0.38),
+              ),
+            ),
           ),
         ),
       ),

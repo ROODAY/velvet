@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../rust/api/types.dart';
 import '../common/run_command.dart';
 import '../scope.dart';
+import '../theme.dart';
 
 /// Full-screen "Create new list". Pops with the new list's key.
 class NewListScreen extends StatefulWidget {
@@ -53,8 +54,11 @@ class _NewListScreenState extends State<NewListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final surface = cardColor(Theme.of(context).colorScheme);
     return Scaffold(
+      backgroundColor: surface,
       appBar: AppBar(
+        backgroundColor: surface,
         leading: IconButton(
           tooltip: 'Close',
           icon: const Icon(Icons.close),

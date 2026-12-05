@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../reminders/permissions.dart';
 import '../scope.dart';
+import 'settings_screen.dart' show SettingsTile;
+import '../theme.dart';
 
 /// Settings > Permissions: whether each permission reminders rely on is
 /// granted, with a button to grant it. The state is read again when the app
@@ -64,11 +66,11 @@ class _PermissionsScreenState extends State<PermissionsScreen>
       String why,
       bool? granted,
       Future<void> Function()? grant,
-    ) => ListTile(
-      title: Text(title),
-      subtitle: Text(
-        granted == null ? why : '${granted ? 'Allowed' : 'Not allowed'}. $why',
-      ),
+    ) => SettingsTile(
+      title: title,
+      subtitle: granted == null
+          ? why
+          : '${granted ? 'Allowed' : 'Not allowed'}. $why',
       trailing: granted == false && grant != null
           ? FilledButton.tonal(
               onPressed: () => _grant(grant),
@@ -77,7 +79,11 @@ class _PermissionsScreenState extends State<PermissionsScreen>
           : null,
     );
     return Scaffold(
-      appBar: AppBar(title: const Text('Permissions')),
+      backgroundColor: cardColor(Theme.of(context).colorScheme),
+      appBar: AppBar(
+        backgroundColor: cardColor(Theme.of(context).colorScheme),
+        title: const Text('Permissions'),
+      ),
       body: ListView(
         children: [
           row(

@@ -7,6 +7,7 @@ import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../scope.dart';
 import 'pairing.dart';
+import '../theme.dart';
 
 /// Where the join is. The key is only ever held in [_JoinFlowState._key].
 enum _Step { enterKey, confirmServer }
@@ -193,6 +194,7 @@ class _JoinFlowState extends State<JoinFlow> {
 
   Widget _page(bool busy) {
     return Scaffold(
+      backgroundColor: cardColor(Theme.of(context).colorScheme),
       appBar: AppBar(title: const Text('Join with existing key')),
       body: SafeArea(
         child: ListView(

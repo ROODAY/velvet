@@ -7,6 +7,7 @@ import '../../state/settings.dart';
 import '../scope.dart';
 import 'key_display.dart';
 import 'pairing.dart';
+import '../theme.dart';
 
 /// Create a new key: pick the server, see the key, then sync once. The key is
 /// stored only after that first sync worked.
@@ -106,6 +107,7 @@ class _CreateKeyScreenState extends State<CreateKeyScreen> {
   Widget _page() {
     final key = _key;
     return Scaffold(
+      backgroundColor: cardColor(Theme.of(context).colorScheme),
       appBar: AppBar(title: const Text('Create new key')),
       body: SafeArea(
         child: ListView(

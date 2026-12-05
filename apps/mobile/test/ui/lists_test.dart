@@ -251,6 +251,8 @@ void main() {
     await tester.tap(find.byTooltip('Change sort order'));
     await tester.pumpAndSettle();
     expect(find.text('Sort by'), findsOneWidget);
+    expect(find.byType(Radio<SortModeDto>), findsNothing);
+    expect(find.byIcon(Icons.check), findsOneWidget);
     for (final l in [
       'My order',
       'Date',

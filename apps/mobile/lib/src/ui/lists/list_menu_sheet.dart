@@ -22,13 +22,11 @@ Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: const Icon(Icons.edit_outlined),
             title: const Text('Rename list'),
             onTap: () => Navigator.of(context).pop(_Choice.rename),
           ),
           ListTile(
             enabled: !isDefault,
-            leading: const Icon(Icons.delete_outline),
             title: const Text('Delete list'),
             subtitle: isDefault
                 ? const Text('Default list can\'t be deleted')
@@ -38,7 +36,6 @@ Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
                 : () => Navigator.of(context).pop(_Choice.delete),
           ),
           ListTile(
-            leading: const Icon(Icons.done_all),
             title: const Text('Delete all completed tasks'),
             onTap: () => Navigator.of(context).pop(_Choice.clearCompleted),
           ),
