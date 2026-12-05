@@ -15,7 +15,6 @@ Settled by phase-2 spec §6 and implemented in the core (`8e14c2a`, `e074b6b`), 
 ## Resolved in phase 3
 
 - The web CSP header (above) and the "reminders only fire while a tab is open" gap: the phone now fires reminders in the background (WorkManager plus exact alarms, using the core's `reminders::plan`; `apps/mobile/lib/src/reminders/`, `lib/src/background/`).
-- The "no touch dragging" item stays web-only and out of scope; the phone has its own touch drag (`apps/mobile/lib/src/ui/home/reorderable_tasks.dart`, lazy lists).
 
 ## Deferred minors (from the review ledger)
 - T4: conflicting or duplicate RRULE parts are accepted silently (last one wins). **Done** `80d4e74`.
@@ -123,8 +122,12 @@ Mobile UI
 - Add sheet: pressing back during `_busy` discards the draft while `AddTask` may still land (`lib/src/ui/task/add_task_sheet.dart`). The detail page's draft is not merged with changes that synced in meanwhile (stale base) (`task_detail_screen.dart`).
 - No accessibility move actions for reordering (`keyMove` is unused) and no cross-list drag; no edge autoscroll in the eager list; a one-frame snap-back flicker on drop (`reorderable_tasks.dart`, `lib/src/util/moves.dart`; its cross-list branch is untested).
 - Lazy-list drag: `_builtRows` assumes a contiguous built range; per-move O(n) `computeDrop` allocations are unbenchmarked; no test for primary-pointer cancel.
+- The tab indicator follows the pager only on settle, and a same-count list replace may flicker for one frame (`lib/src/ui/home/home_screen.dart`).
+- The draft hash built from `repeatSummary` is lossy (`task_detail_screen.dart`); the `_complete` failure text is generic.
+- `mounted` checks after awaits in the drag handlers are thin (`reorderable_tasks.dart`).
 - Large text scale: fixed 40 dp calendar rows, 42 dp labels and 52 dp boxes on the Repeats page clip (`date_time_picker.dart`, `repeat_dialog.dart`).
 - `SettingsTile` lives in `settings_screen.dart` and `permissions_screen.dart` imports it; some import orders are off.
+- `delete_all_completed_confirms` in `test/ui/lists_test.dart` is misnamed (the ledger flagged the name).
 - Thin tests: FAB size, tab and chip weight, `deadlineIcon` and no-star-on-completed are only pinned by the goldens; no keyboard test on the detail page; no test that tapping the Repeats "After" field focuses it; `presetLabel`/`repeatLabel` untested; `dark_theme_builds` is thin.
 - The deadline icon is `Icons.ads_click`, the nearest stock icon to Google's (parity note, not a bug).
 - The app is English-only: `lib/src/util/date_labels.dart` hard-codes English. A localisation pass is needed before any non-English release.
@@ -136,6 +139,7 @@ Reminders and background (`lib/src/reminders/`, `lib/src/background/`)
 - `Workmanager.initialize` failure is only logged and leaves no listener (`background.dart`).
 - Mark completed from a notification: a replay can re-complete after the user uncompleted in the app (narrow window), and an `exec` failure after open drops the action (`pending_actions.dart`).
 - `permission_handler` is pinned to 12.0.1 because 13.x fails on AGP 8.11.1; revisit when AGP is bumped.
+- `_ready` waits 10 s while init allows 20 s (`lib/src/reminders/notifier.dart`, `lib/main.dart`).
 - Test fragility: `tap_opens_task` depends on order through shared prefs; `worker_tap` is uiautomator-sensitive; `FakePolicy` uses a 60 s late threshold against the core's 5 minutes.
 
 Sync and onboarding
@@ -147,7 +151,7 @@ Sync and onboarding
 
 Performance
 - Raster and jank bounds are enforced only on physical devices (the emulator's software renderer sets a floor above them), so they are printed, not asserted, on emulators. The owner's Pixel run is pending (`integration_test/perf_test.dart`).
-- The list card was a non-lazy `Column` until Task 10b; lists now build lazily, with the accepted deviation that drop math uses flat row data (no estimated extents) and a nearest-built-row guard.
+- Lazy lists keep drag with an accepted deviation: drop math uses flat row data (no estimated extents) plus a nearest-built-row guard.
 
 Web image and CI (`deploy/web/`, `.github/workflows/ci.yml`)
 - The nginx 1.27 pin ages (Renovate should bump it); `wasm-pack` is installed with `cargo install` in the image build, which is slow; the push step is a second build (rely on the cache); IPv4 only; errors before the first `location` lack the security headers.

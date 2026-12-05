@@ -58,15 +58,14 @@ Tests, from `apps/web`:
 
 ## Mobile app (Android)
 
-Prerequisites: Flutter (see `apps/mobile/pubspec.yaml` for the version), the Android SDK with an emulator image, Rust, and `taskchampion-sync-server`.
+Prerequisites: Flutter 3.38.6 stable (the version CI uses), the Android SDK with an emulator image, Rust, and `taskchampion-sync-server`.
 
 1. Start a sync server on the host: `taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir <tmp>`. The emulator reaches the host at `10.0.2.2:8080`, so a key whose server URL is `http://10.0.2.2:8080` works on the emulator.
 2. Start an emulator (or plug in a device), then from `apps/mobile`: `flutter run`.
-3. Pair with the CLI, which is the quickest second device. A key carries its server URL, and the host and the emulator name the same server differently (`127.0.0.1:8080` and `10.0.2.2:8080`), so one key can't suit both. Either:
-   - run `adb reverse tcp:8080 tcp:8080` so the emulator's own `127.0.0.1:8080` reaches the host, and use one key (`prio key-generate http://127.0.0.1:8080`) on both; or
-   - or use `tool/e2e.sh`, which gives the host (`SERVER_URL`) and the emulator (`PHONE_URL`) their own URLs for the same account.
-   - Phone first: "Create new key" in the app, then `prio key-set -` (key on stdin) and `prio sync`.
-   - A device that already has tasks joins with `prio join <key|-> [--merge|--keep-local|--keep-server]`, as for the web app above.
+3. Sync, truthfully, because a key embeds its server URL and the debug build allows cleartext HTTP only to `10.0.2.2`:
+   - **Single device on the emulator:** choose "Create new key" in the app and enter the server URL `http://10.0.2.2:8080`. This syncs the emulator with the local server only.
+   - **Cross-device checks against a local server:** run `bash tool/e2e.sh <scenario>` (for example `smoke`). It is a test harness, not a pairing method: it generates its own CLI key and gives the phone `10.0.2.2` through the test-only `SYNC_URL` define.
+   - **Real pairing between devices** (scan the QR in the web Settings, or "Join with existing key", or `prio key-set -` / `prio join` on the CLI) needs a server URL every device can reach, such as the deployed `https://prio.rooday.com/sync`.
 4. Tests, from `apps/mobile`: `flutter analyze` and `flutter test --exclude-tags golden`. The golden screenshots are generated on Windows only (`flutter test --tags golden`; CI excludes them). On-device scenarios run through `bash tool/e2e.sh <scenario>` (for example `smoke`) against a running emulator and a sync server on 8080.
 
 Release builds, signing and installing the APK are in [`apps/mobile/README.md`](apps/mobile/README.md). Where the app deliberately differs from Google Tasks: [`docs/superpowers/phase3-differences.md`](docs/superpowers/phase3-differences.md).
