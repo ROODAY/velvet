@@ -1,0 +1,158 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show DartPluginRegistrant;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
+import 'package:workmanager/workmanager.dart';
+
+import '../core/engine.dart';
+import '../reminders/notifier.dart';
+import '../reminders/reminder_scheduler.dart';
+import '../rust/api/types.dart';
+import '../state/clock.dart';
+import '../state/key_store.dart';
+import '../state/settings.dart';
+
+/// The Workmanager task name and the unique name of the periodic request.
+const syncTaskName = 'prio.sync';
+
+/// Everything a background isolate needs, built without any Flutter UI state:
+/// the settings from SharedPreferences, the key store, the process-wide
+/// engine (the same directory the app uses; `open` is a no-op if it is
+/// already open) and the reminder scheduler.
+class BackgroundContext {
+  BackgroundContext._(this.engine, this.settings, this.keys, this.scheduler);
+
+  final RustEngineApi engine;
+  final AppSettings settings;
+  final KeyStore keys;
+  final ReminderScheduler scheduler;
+
+  static Future<BackgroundContext> open() async {
+    DartPluginRegistrant.ensureInitialized();
+    await initRust();
+    tzdata.initializeTimeZones();
+    final support = await getApplicationSupportDirectory();
+    final dir = Directory('${support.path}/prio')..createSync(recursive: true);
+    final zone = (await FlutterTimezone.getLocalTimezone()).identifier;
+    try {
+      tz.setLocalLocation(tz.getLocation(zone));
+    } on Object {
+      // Unknown zone name: labels fall back to UTC.
+    }
+    final engine = RustEngineApi();
+    await engine.open(dir.path, zone);
+    final settings = await AppSettings.load();
+    final notifier = LocalNotifier(FlutterLocalNotificationsPlugin());
+    // Taps are handled by the app, not here.
+    await notifier.init((_) {});
+    final scheduler = ReminderScheduler(
+      engine,
+      settings,
+      notifier,
+      const Clock(),
+    );
+    return BackgroundContext._(engine, settings, KeyStore(), scheduler);
+  }
+
+  /// Syncs when the device is in synced mode. Never throws: an unreachable
+  /// server (or any other failure) is normal here, the next run tries again.
+  /// Only the error's kind or type is logged, never its text.
+  Future<void> syncIfSynced() async {
+    if (settings.mode != DeviceMode.synced) return;
+    try {
+      final key = await keys.read();
+      if (key == null) return;
+      await engine.sync(key);
+    } on PrioException catch (e) {
+      debugPrint('background sync failed: ${e.kind}');
+    } on Object catch (e) {
+      debugPrint('background sync failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Plans and arms reminders; failures are logged by type only.
+  Future<void> replan() async {
+    try {
+      await scheduler.replan();
+    } on Object catch (e) {
+      debugPrint('background replan failed: ${e.runtimeType}');
+    }
+  }
+}
+
+/// One run of the `prio.sync` task: open the engine, sync when synced,
+/// replan. Always succeeds: an unreachable server posts nothing and returns
+/// success, so the retry comes at the next period.
+Future<bool> runSyncTask() async {
+  try {
+    final c = await BackgroundContext.open();
+    c.settings.lastBackgroundRun = DateTime.now().millisecondsSinceEpoch;
+    await c.syncIfSynced();
+    await c.replan();
+  } on Object catch (e) {
+    debugPrint('background task failed: ${e.runtimeType}');
+  }
+  return true;
+}
+
+/// "Mark completed" from the shade: complete the task, sync when synced, and
+/// replan so the notification set matches.
+Future<void> runNotificationAction(NotificationResponse response) async {
+  if (response.actionId != actionComplete) return;
+  final id = response.payload;
+  if (id == null || id.isEmpty) return;
+  try {
+    final c = await BackgroundContext.open();
+    await c.engine.exec(CommandDto.complete(id: id));
+    await c.syncIfSynced();
+    await c.replan();
+  } on Object catch (e) {
+    debugPrint('Mark completed failed: ${e.runtimeType}');
+  }
+}
+
+/// The Workmanager entry point (its own isolate).
+@pragma('vm:entry-point')
+void callbackDispatcher() {
+  Workmanager().executeTask((task, input) async {
+    if (task != syncTaskName) return true;
+    return runSyncTask();
+  });
+}
+
+/// Registers the periodic sync: every 15 minutes (the Android minimum), only
+/// with a network, kept if already registered. Only in synced mode.
+Future<void> registerBackgroundSync(AppSettings settings) async {
+  if (settings.mode != DeviceMode.synced) return;
+  await Workmanager().registerPeriodicTask(
+    syncTaskName,
+    syncTaskName,
+    frequency: const Duration(minutes: 15),
+    constraints: Constraints(networkType: NetworkType.connected),
+    existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+  );
+}
+
+/// Stops the periodic sync (sync was turned off).
+Future<void> cancelBackgroundSync() =>
+    Workmanager().cancelByUniqueName(syncTaskName);
+
+/// Keeps the periodic request in step with the mode: registered while synced,
+/// cancelled otherwise. Local mode makes no request.
+Future<void> applyBackgroundSync(AppSettings settings) async {
+  try {
+    if (settings.mode == DeviceMode.synced) {
+      await registerBackgroundSync(settings);
+    } else {
+      await cancelBackgroundSync();
+    }
+  } on Object catch (e) {
+    debugPrint('background sync registration failed: ${e.runtimeType}');
+  }
+}

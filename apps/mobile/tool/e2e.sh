@@ -40,9 +40,25 @@ KEY="$(tr -d '[:space:]' < "$CLI_DIR/sync.key")"
 # 3. Runs one integration test on the device.
 run_test() { # <file> <test name>
   (cd "$HERE" && timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
-    --dart-define=PRIO_KEY="$KEY" --dart-define=SYNC_URL="$PHONE_URL" \
+    --dart-define=PRIO_KEY="$KEY" --dart-define=SYNC_URL="${TEST_URL:-$PHONE_URL}" \
     --plain-name "$2")
 }
+
+# Every device call is capped, so a wedged emulator fails the run.
+adb_() { timeout 60 "$ADB" -s "$DEVICE" "$@"; }
+fail() { echo "FAIL: $1" >&2; exit 1; }
+  # flutter installs the app for each run and removes it afterwards, so the
+  # notification permission is granted from here once it is installed.
+  run_granted() {
+    ( for _ in $(seq 120); do
+        adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2> /dev/null &&
+          adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow 2> /dev/null && break
+        sleep 1
+      done ) &
+    local g=$!
+    run_test "$@"
+    kill "$g" 2> /dev/null || true
+  }
 
 case "$SCENARIO" in
   smoke)
@@ -56,8 +72,6 @@ case "$SCENARIO" in
     echo "smoke: ok"
     ;;
   reminders | reminders_shade)
-    # Every device call is capped, so a wedged emulator fails the run.
-    adb_() { timeout 60 "$ADB" -s "$DEVICE" "$@"; }
     # Titles of the notifications app.prio has in the shade right now.
     shade() {
       adb_ shell dumpsys notification --noredact |
@@ -167,18 +181,6 @@ case "$SCENARIO" in
     SHOWN="$(cli add "E2E elsewhere shown" --date "$(stamp '1 minute ago')")"
     ELSEWHERE="$(cli add "E2E elsewhere" --date "$(stamp '30 minutes')")"
     cli sync > /dev/null
-    # flutter installs the app for each run and removes it afterwards, so the
-    # notification permission is granted from here once it is installed.
-    run_granted() {
-      ( for _ in $(seq 120); do
-          adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2> /dev/null &&
-            adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow 2> /dev/null && break
-          sleep 1
-        done ) &
-      local g=$!
-      run_test "$@"
-      kill "$g" 2> /dev/null || true
-    }
     run_granted reminders_test.dart timed_reminder_notifies_in_background
     echo "reminders: timed_reminder_notifies_in_background ok"
     run_granted reminders_test.dart tap_opens_task
@@ -199,6 +201,38 @@ case "$SCENARIO" in
     wait "$TEST" || { cat "$LOG" >&2; fail "complete_elsewhere_cancels"; }
     echo "reminders: complete_elsewhere_cancels ok"
     echo "reminders: ok"
+    ;;
+  worker_syncs | worker_foreground | action_complete | worker_unreachable)
+    # The background sync and the notification action, on the device.
+    stamp() { date -d "$1" +%Y-%m-%dT%H:%M; }
+    case "$SCENARIO" in
+      worker_syncs)
+        cli add "Worker task" > /dev/null
+        cli add "Worker late" --date "$(stamp '10 minutes ago')" > /dev/null
+        cli sync > /dev/null
+        run_granted background_test.dart worker_syncs_and_replans
+        ;;
+      worker_foreground)
+        cli add "Worker task" > /dev/null
+        cli sync > /dev/null
+        run_granted background_test.dart worker_while_foreground_shares_engine
+        ;;
+      action_complete)
+        cli add "Action task" > /dev/null
+        cli sync > /dev/null
+        run_granted background_test.dart action_mark_completed_completes_and_syncs
+        # The completion reached the server.
+        cli sync > /dev/null
+        cli show | sed -n '/^Completed/,$p' | grep -q "Action task" ||
+          fail "'Action task' was not completed on the server"
+        ;;
+      worker_unreachable)
+        # A key for a closed port (the discard port) on the host.
+        TEST_URL="http://10.0.2.2:9"
+        run_granted background_test.dart unreachable_worker_is_silent
+        ;;
+    esac
+    echo "$SCENARIO: ok"
     ;;
   *)
     echo "unknown scenario: $SCENARIO" >&2

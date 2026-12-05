@@ -7,7 +7,11 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `engine`, `forward_changes`, `open_count`, `spawn_watch`
+// These functions are ignored because they are not marked as `pub`: `engine`, `forward_changes`, `spawn_watch`
+
+/// How many times the store was really opened in this process. Counted in
+/// debug builds and tests only; a release build always reports 0.
+int debugOpenCount() => RustLib.instance.api.crateApiEngineDebugOpenCount();
 
 /// Opens the engine over SQLite in `dir`, once per process. Later calls (any
 /// `dir`) do nothing and succeed.

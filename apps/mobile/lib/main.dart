@@ -9,7 +9,9 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+import 'package:workmanager/workmanager.dart';
 
+import 'src/background/background.dart';
 import 'src/core/engine.dart';
 import 'src/debug_seed.dart';
 import 'src/reminders/notification_responder.dart';
@@ -61,6 +63,21 @@ Future<void> main() async {
     await seedForDebug(engine, settings);
   }
   final keys = KeyStore();
+  // Background sync follows the mode: registered while synced, cancelled
+  // otherwise (local mode makes no request at all).
+  try {
+    await Workmanager().initialize(callbackDispatcher);
+    var syncedBefore = settings.mode == DeviceMode.synced;
+    settings.addListener(() {
+      final synced = settings.mode == DeviceMode.synced;
+      if (synced == syncedBefore) return;
+      syncedBefore = synced;
+      unawaited(applyBackgroundSync(settings));
+    });
+    if (syncedBefore) unawaited(applyBackgroundSync(settings));
+  } on Object catch (e) {
+    debugPrint('background sync unavailable: ${e.runtimeType}');
+  }
   await backfillLastClientId(settings, keys, engine.keyClientId);
   const clock = Clock();
   final views = ViewsController(engine, clock);
@@ -117,6 +134,12 @@ Future<void> main() async {
 
   AppLifecycleListener(
     onResume: () async {
+      // A background run may have changed the reminder bookkeeping.
+      try {
+        await settings.reload();
+      } on Object {
+        // Keep what is in memory.
+      }
       try {
         await deviceTz.apply();
       } on Object {

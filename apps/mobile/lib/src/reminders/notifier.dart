@@ -1,15 +1,10 @@
 import 'dart:async';
-import 'dart:ui' show DartPluginRegistrant;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_timezone/flutter_timezone.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-import '../core/engine.dart';
-import '../rust/api/types.dart';
+import '../background/background.dart';
 
 /// Action ids, as the plugin reports them back.
 const actionComplete = 'complete';
@@ -184,22 +179,8 @@ class LocalNotifier implements Notifier {
 
 /// "Mark completed" arrives here, on a background isolate of the app's one
 /// process (also when the app is not running). It completes the task through
-/// the process-wide engine. Task 9 extends it with the sync and the re-plan.
+/// the process-wide engine, syncs when synced and replans (see
+/// `runNotificationAction`).
 @pragma('vm:entry-point')
-Future<void> reminderBackgroundHandler(NotificationResponse response) async {
-  if (response.actionId != actionComplete) return;
-  final id = response.payload;
-  if (id == null || id.isEmpty) return;
-  try {
-    DartPluginRegistrant.ensureInitialized();
-    await initRust();
-    final support = await getApplicationSupportDirectory();
-    final zone = (await FlutterTimezone.getLocalTimezone()).identifier;
-    final engine = RustEngineApi();
-    // `open` is idempotent: a live engine in this process is reused.
-    await engine.open('${support.path}/prio', zone);
-    await engine.exec(CommandDto.complete(id: id));
-  } on Object catch (e) {
-    debugPrint('Mark completed failed: ${e.runtimeType}');
-  }
-}
+Future<void> reminderBackgroundHandler(NotificationResponse response) =>
+    runNotificationAction(response);

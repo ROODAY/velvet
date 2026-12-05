@@ -20,6 +20,12 @@ class AppSettings extends ChangeNotifier {
   static Future<AppSettings> load() async =>
       AppSettings._(await SharedPreferences.getInstance());
 
+  /// Re-reads what another isolate (a background run) wrote.
+  Future<void> reload() async {
+    await _prefs.reload();
+    notifyListeners();
+  }
+
   void _put(String key, Object? value) {
     if (value is String) {
       _prefs.setString(key, value);
@@ -91,6 +97,10 @@ class AppSettings extends ChangeNotifier {
   Future<void> saveArmed(Map<String, int> armed) async {
     await _prefs.setString('armedReminders', jsonEncode(armed));
   }
+
+  /// When the background sync task last ran (ms since epoch), if ever.
+  int? get lastBackgroundRun => _prefs.getInt('lastBackgroundRun');
+  set lastBackgroundRun(int? v) => _put('lastBackgroundRun', v);
 
   bool get askedExactAlarm => _prefs.getBool('askedExactAlarm') ?? false;
   set askedExactAlarm(bool v) => _put('askedExactAlarm', v);

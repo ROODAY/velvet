@@ -17,10 +17,14 @@ static OPEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[cfg(any(test, debug_assertions))]
 static OPEN_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-#[cfg(any(test, debug_assertions))]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn open_count() -> u32 {
-    OPEN_COUNT.load(std::sync::atomic::Ordering::SeqCst)
+/// How many times the store was really opened in this process. Counted in
+/// debug builds and tests only; a release build always reports 0.
+#[flutter_rust_bridge::frb(sync)]
+pub fn debug_open_count() -> u32 {
+    #[cfg(any(test, debug_assertions))]
+    return OPEN_COUNT.load(std::sync::atomic::Ordering::SeqCst);
+    #[cfg(not(any(test, debug_assertions)))]
+    0
 }
 
 fn engine() -> BridgeResult<Engine> {
@@ -228,7 +232,7 @@ mod tests {
         }
         // A later open with yet another dir is a no-op.
         open_for_test().await;
-        assert_eq!(open_count(), 1);
+        assert_eq!(debug_open_count(), 1);
 
         let out = exec(new_task("one store")).await.unwrap();
         let CommandOutputDto::Task(id) = out else {
