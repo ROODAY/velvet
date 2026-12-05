@@ -126,6 +126,92 @@ jobs:
             apps/web/playwright-report
             apps/web/test-results
 
+  web-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/prio-app/prio-web
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image tags (UTC commit date and short sha)
+        id: meta
+        run: |
+          date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y.%m.%d)"
+          echo "version=${date}-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image (loaded locally for the checks)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/web/Dockerfile
+          load: true
+          push: false
+          tags: prio-web:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name prio-web -p 8080:8080 prio-web:ci
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1 && break
+            sleep 1
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz)" = 200
+          test "$(curl -s http://127.0.0.1:8080/healthz)" = ok
+
+          # The CSP response header must equal the meta tag in index.html.
+          meta_csp="$(node -e '
+            const html = require("fs").readFileSync("apps/web/index.html", "utf8");
+            const m = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/);
+            if (!m) { process.exit(1); }
+            process.stdout.write(m[1]);
+          ')"
+          test -n "$meta_csp"
+          header_of() { # url, header name -> value without CR
+            curl -s -D - -o /dev/null "$1" | tr -d '\r' | grep -i "^$2:" | sed -E "s/^[^:]+: ?//"
+          }
+          curl -s http://127.0.0.1:8080/ | grep -qi '<div id="root">'
+          test "$(header_of http://127.0.0.1:8080/ Content-Security-Policy)" = "$meta_csp"
+          test "$(header_of http://127.0.0.1:8080/ X-Content-Type-Options)" = nosniff
+          test "$(header_of http://127.0.0.1:8080/ Referrer-Policy)" = no-referrer
+          test "$(header_of http://127.0.0.1:8080/ Cache-Control)" = no-cache
+
+          # Deep links fall back to index.html; the headers also apply to errors.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/some/deep/link)" = 200
+          curl -s http://127.0.0.1:8080/some/deep/link | grep -qi '<div id="root">'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/assets/missing.js)" = 404
+          test "$(header_of http://127.0.0.1:8080/assets/missing.js Content-Security-Policy)" = "$meta_csp"
+
+          # The wasm file is served as application/wasm and cached as immutable.
+          wasm="$(docker exec prio-web sh -c 'cd /usr/share/nginx/html && ls assets/*.wasm' | head -n1)"
+          test -n "$wasm"
+          test "$(header_of "http://127.0.0.1:8080/$wasm" Content-Type)" = application/wasm
+          test "$(header_of "http://127.0.0.1:8080/$wasm" Cache-Control)" = "public, max-age=31536000, immutable"
+      - name: Container log
+        if: always()
+        run: docker logs prio-web || true
+      - uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the image (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/web/Dockerfile
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+
   mobile:
     runs-on: ubuntu-latest
     steps:
