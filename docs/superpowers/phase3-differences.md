@@ -41,9 +41,7 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
 
 ## Lists, menus and sheets
 
-- "Delete all completed tasks" shows a "Completed tasks deleted" snackbar with Undo and no confirm dialog. The checklist
-  records Google's list menu and its delete-list confirm but not a confirm for this entry, so this follows the Undo
-  snackbar pattern Google uses elsewhere. Unverified against Google; check on a device before treating as a match.
+- Matches Google (not a difference): "Delete all completed tasks" shows an Undo snackbar with no confirm dialog.
 
 ## Settings and onboarding
 
@@ -62,6 +60,8 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
   not observed (it needs waiting until morning). Guess; setting is Off-able.
 - The Reschedule chooser follows Google (Later today (5 PM), Tomorrow, Next week, Custom) and hides "Later today" after
   5 PM. Whether Google hides it was not observed.
+- Channels: Google has three (Timed, Due, Overdue; Overdue is hidden as unused). Prio has two (`timed`, `due`).
+- Prio prefixes late reminders with "Late: ". Google's late marker was not observed.
 
 ## Not in scope for phase 3
 

@@ -16,7 +16,12 @@ const goldenDpr = 2.625;
 /// Loads Roboto from the Flutter SDK's bundled material fonts, so goldens show
 /// real text instead of Ahem boxes. Also loads the icon font and hides the debug banner.
 Future<void> loadGoldenFonts() async {
-  final root = Platform.environment['FLUTTER_ROOT'] ?? _rootFromDart();
+  final root = Platform.environment['FLUTTER_ROOT'];
+  if (root == null || root.isEmpty) {
+    throw StateError(
+      'FLUTTER_ROOT is not set; run the goldens through `flutter test`.',
+    );
+  }
   final dir = '$root/bin/cache/artifacts/material_fonts';
   final loader = FontLoader('Roboto');
   for (final f in ['light', 'regular', 'medium', 'bold']) {
@@ -34,11 +39,6 @@ Future<void> loadGoldenFonts() async {
   WidgetsApp.debugAllowBannerOverride = false;
 }
 
-// <root>/bin/cache/dart-sdk/bin/dart -> <root>
-String _rootFromDart() => File(
-  Platform.resolvedExecutable,
-).parent.parent.parent.parent.parent.path;
-
 /// Registers a light and a dark golden test named `<name>_light` /
 /// `<name>_dark`. [engine] builds a fresh scripted engine; [drive] opens the
 /// screen to capture.
@@ -55,25 +55,25 @@ void goldenTest(
       tester.view.devicePixelRatio = goldenDpr;
       addTearDown(tester.view.reset);
       // Flutter's tests draw shadows as hard black outlines (the FAB's looked
-      // like a thick ring); draw them as they are on a device.
+      // like a thick ring); draw them as they are on a device. The binding
+      // checks this is back to its default when the test ends.
       debugDisableShadows = false;
-      await pumpPrio(
-        tester,
-        engine(),
-        mode: mode,
-        theme: theme,
-        syncKey: syncKey,
-      );
-      await tester.pumpAndSettle();
-      if (drive != null) await drive(tester);
-      await tester.pumpAndSettle();
       try {
+        await pumpPrio(
+          tester,
+          engine(),
+          mode: mode,
+          theme: theme,
+          syncKey: syncKey,
+        );
+        await tester.pumpAndSettle();
+        if (drive != null) await drive(tester);
+        await tester.pumpAndSettle();
         await expectLater(
           find.byType(MaterialApp).first,
           matchesGoldenFile('${name}_${theme.name}.png'),
         );
       } finally {
-        // The binding checks this is back to its default when the test ends.
         debugDisableShadows = true;
       }
     });
@@ -125,11 +125,7 @@ FakeEngineApi richEngine() {
   final open = [
     node(milk, [oat]),
     node(
-      item(
-        'Pay rent',
-        id: 'rent',
-        when: const WhenDto.allDay('2026-12-04'),
-      ),
+      item('Pay rent', id: 'rent', when: const WhenDto.allDay('2026-12-04')),
     ),
     node(
       item('Dentist', id: 'dentist', when: const WhenDto.allDay('2026-12-09')),
@@ -145,11 +141,7 @@ FakeEngineApi richEngine() {
     ),
     node(item('Submit report', id: 'report', deadline: '2026-12-04')),
     node(
-      item(
-        'File taxes',
-        id: 'taxes',
-        when: const WhenDto.allDay('2026-12-01'),
-      ),
+      item('File taxes', id: 'taxes', when: const WhenDto.allDay('2026-12-01')),
     ),
     node(item('Book flights', id: 'flights', starred: true)),
   ];
