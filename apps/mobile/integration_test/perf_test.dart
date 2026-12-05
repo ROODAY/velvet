@@ -21,6 +21,7 @@
 // skips it.
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kProfileMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -150,6 +151,15 @@ Future<Rig> _bootWithFixture() async {
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  if (!kProfileMode) {
+    // Debug numbers mean nothing: the budgets never run in debug.
+    testWidgets(
+      'perf needs a profile build: run tool/e2e.sh perf',
+      (_) async {},
+      skip: true,
+    );
+    return;
+  }
   if (!const bool.fromEnvironment('PRIO_PERF')) {
     testWidgets(
       'perf (run with tool/e2e.sh perf or --dart-define=PRIO_PERF=true)',
@@ -235,8 +245,6 @@ void main() {
     final f = await measureScroll(tester, list);
     final build = f.avgBuild, raster = f.avgRaster;
     final worstBuild = f.worstBuild;
-    final over = List.filled(f.over16, 0);
-    final timings = List.filled(f.frames, 0);
     // ignore: avoid_print
     print('E2E-PERF scroll ${f.describe()} emulator=$_emulator');
     binding.reportData ??= {};
@@ -255,9 +263,9 @@ void main() {
         reason: 'average raster $raster ms',
       );
       expect(
-        over.length,
-        lessThanOrEqualTo(timings.length * 0.05),
-        reason: '${over.length} of ${timings.length} frames over 16 ms',
+        f.over16,
+        lessThanOrEqualTo(f.frames * 0.05),
+        reason: '${f.over16} of ${f.frames} frames over 16 ms',
       );
     }
     expect(worstBuild, lessThan(100.0), reason: 'worst build $worstBuild ms');

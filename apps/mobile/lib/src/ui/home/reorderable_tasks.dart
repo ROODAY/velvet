@@ -73,8 +73,12 @@ class _ReorderableTasksState extends State<ReorderableTasks>
   Ticker? _ticker;
   Duration _last = Duration.zero;
 
-  /// The pointer that went down first and is still down: the one a
-  /// long-press belongs to. Only its events move or end a drag.
+  /// Where each pointer that is down went down. A long-press starts at the
+  /// position of the pointer that made it (within the touch slop), which is
+  /// how its pointer is told apart from a finger resting elsewhere.
+  final _downs = <int, Offset>{};
+
+  /// The pointer that lifted the row. Only its events move or end the drag.
   int? _primary;
 
   /// Index (in [_drop]) of a row that was built recently: where the search
@@ -152,11 +156,22 @@ class _ReorderableTasksState extends State<ReorderableTasks>
 
   void _start(String id, bool isSub, Offset at) {
     if (_active != null) return; // one drag at a time
+    int? lifter;
+    var best = double.infinity;
+    _downs.forEach((pointer, down) {
+      final d = (down - at).distanceSquared;
+      if (d < best) {
+        best = d;
+        lifter = pointer;
+      }
+    });
+    if (lifter == null) return;
     final stack = _stackBox;
     final e = stack == null ? null : _extent(id, stack);
     if (e == null) return;
     HapticFeedback.mediumImpact();
     setState(() {
+      _primary = lifter;
       _active = id;
       _activeIsSub = isSub;
       _origin = _pointer = at;
@@ -268,7 +283,7 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     });
   }
 
-  void _onDown(PointerDownEvent e) => _primary ??= e.pointer;
+  void _onDown(PointerDownEvent e) => _downs[e.pointer] = e.position;
 
   void _onMove(PointerMoveEvent e) {
     if (_active == null || e.pointer != _primary) return;
@@ -278,6 +293,7 @@ class _ReorderableTasksState extends State<ReorderableTasks>
   }
 
   void _onUp(PointerEvent e) {
+    _downs.remove(e.pointer);
     if (e.pointer != _primary) return;
     _primary = null;
     if (e is PointerCancelEvent) {

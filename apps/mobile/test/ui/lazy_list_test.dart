@@ -128,6 +128,42 @@ void main() {
     );
   });
 
+  testWidgets('resting_finger_then_long_press_with_another_finger_drags', (
+    tester,
+  ) async {
+    final engine = _engine(1000);
+    await pumpPrio(tester, engine);
+    final from = tester.getCenter(find.text('Task 1'));
+    final to = tester.getCenter(find.text('Task 5'));
+    // Finger A rests on the card's header (no row under it), staying down.
+    final a = await tester.startGesture(
+      tester.getCenter(find.byTooltip('Change sort order')) -
+          const Offset(80, 0),
+      pointer: 1,
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    // Finger B long-presses Task 1 and drags it.
+    final b = await tester.startGesture(from, pointer: 2);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.byKey(const ValueKey('lifted-row')), findsOneWidget);
+    for (var i = 1; i <= 8; i++) {
+      await b.moveTo(from + (to - from) * (i / 8));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await b.up();
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.single,
+      const CommandDto.moveTask(
+        id: 't1',
+        to: MoveToDto(list: _myTasks, parent: null, after: 't5'),
+      ),
+    );
+    await a.up();
+    await tester.pumpAndSettle();
+    expect(engine.commands, hasLength(1));
+  });
+
   testWidgets('drag_autoscrolls_at_edge', (tester) async {
     final engine = _engine(1000);
     await pumpPrio(tester, engine);
