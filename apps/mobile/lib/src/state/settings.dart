@@ -74,6 +74,24 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Timers armed with the OS: reminder key to fire time (ms). The OS shows
+  /// them without Dart, so at the next replan those past due count as shown.
+  Map<String, int> get armedReminders {
+    final raw = _prefs.getString('armedReminders');
+    if (raw == null) return {};
+    try {
+      return (jsonDecode(raw) as Map<String, dynamic>).map(
+        (k, v) => MapEntry(k, (v as num).toInt()),
+      );
+    } on Object {
+      return {};
+    }
+  }
+
+  Future<void> saveArmed(Map<String, int> armed) async {
+    await _prefs.setString('armedReminders', jsonEncode(armed));
+  }
+
   bool get askedExactAlarm => _prefs.getBool('askedExactAlarm') ?? false;
   set askedExactAlarm(bool v) => _put('askedExactAlarm', v);
 

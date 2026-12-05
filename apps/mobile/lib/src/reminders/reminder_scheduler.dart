@@ -10,9 +10,10 @@ import 'notifier.dart';
 import 'permissions.dart';
 import 'reminder_policy.dart';
 
-/// How far back the engine is asked for reminders (the core's own late window
-/// decides what still fires).
-const _lookBack = Duration(hours: 1);
+/// How far back the engine is asked for reminders: as far as a shown key is
+/// kept, so a posted notification is known for that long. The core's own late
+/// window decides what still fires.
+const _lookBack = Duration(hours: 48);
 
 /// How far ahead timers are armed. A periodic background run re-arms sooner.
 const _lookAhead = Duration(days: 7);
@@ -117,9 +118,13 @@ class ReminderScheduler {
 
   Future<void> _run() async {
     final nowMs = _clock.now().millisecondsSinceEpoch;
-    final shown = Map<String, int>.of(
-      _policy.pruneShown(_settings.shownReminders, nowMs),
-    );
+    // Timers the OS fired without Dart are shown by now.
+    final armed = _settings.armedReminders;
+    final shownNow = Map<String, int>.of(_settings.shownReminders);
+    armed.forEach((key, fireAt) {
+      if (fireAt <= nowMs) shownNow[key] = fireAt;
+    });
+    final shown = Map<String, int>.of(_policy.pruneShown(shownNow, nowMs));
     final list = _engine.reminders(
       nowMs - _lookBack.inMilliseconds,
       nowMs + _lookAhead.inMilliseconds,
@@ -129,24 +134,45 @@ class ReminderScheduler {
 
     for (final f in plan.fireNow) {
       final r = f.reminder;
-      await _notifier.show(
-        notificationId(f.key),
-        f.late_ ? lateTitle(r.title) : r.title,
-        null,
-        r.task,
-        allDay: r.allDay,
-      );
-      shown[f.key] = r.fireAt;
+      try {
+        await _notifier.show(
+          notificationId(f.key),
+          f.late_ ? lateTitle(r.title) : r.title,
+          null,
+          r.task,
+          allDay: r.allDay,
+        );
+        shown[f.key] = r.fireAt;
+      } on Object catch (e) {
+        // Not recorded, so the next replan tries again.
+        debugPrint('show failed: ${e.runtimeType}');
+      }
     }
     await _settings.saveShown(shown);
 
+    // A posted notification whose reminder is gone (the task was completed,
+    // deleted or moved to another time) is taken down.
+    final current = {for (final r in list) notificationId(_policy.key(r))};
+    final known = {for (final k in shown.keys) notificationId(k)};
+    try {
+      for (final id in await _notifier.activeIds()) {
+        if (known.contains(id) && !current.contains(id)) {
+          await _notifier.cancel(id);
+        }
+      }
+    } on Object catch (e) {
+      debugPrint('cleaning the shade failed: ${e.runtimeType}');
+    }
+
     await _notifier.cancelAll();
     final exact = await _notifier.canExact();
-    final timers = plan.timers.take(maxScheduled);
+    final timers = plan.timers.take(maxScheduled).toList();
+    final nowArmed = <String, int>{};
     for (final t in timers) {
       final r = t.reminder;
+      final key = _policy.key(r);
       await _notifier.schedule(
-        notificationId(_policy.key(r)),
+        notificationId(key),
         r.title,
         null,
         r.task,
@@ -154,7 +180,9 @@ class ReminderScheduler {
         exact: exact,
         allDay: r.allDay,
       );
+      nowArmed[key] = r.fireAt;
     }
+    await _settings.saveArmed(nowArmed);
 
     final any = plan.fireNow.isNotEmpty || plan.timers.isNotEmpty;
     if (any) {

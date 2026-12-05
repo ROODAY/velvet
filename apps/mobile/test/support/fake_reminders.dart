@@ -34,6 +34,18 @@ class FakeNotifier implements Notifier {
   int cancelAllCalls = 0;
   bool exact = true;
 
+  /// Ids in the shade: shown (or fired natively, see [fire]) and not cancelled.
+  final Set<int> posted = {};
+
+  /// Makes `show` throw for a title, to test one failure not stopping a replan.
+  String? failShowFor;
+
+  /// What the OS does when a timer's time comes: posts it without Dart.
+  void fire(int id) {
+    pending.removeWhere((s) => s.id == id);
+    posted.add(id);
+  }
+
   @override
   Future<void> show(
     int id,
@@ -41,7 +53,11 @@ class FakeNotifier implements Notifier {
     String? body,
     String payload, {
     required bool allDay,
-  }) async => shown.add(Shown(id, title, body, payload, allDay));
+  }) async {
+    if (title == failShowFor) throw StateError('show failed');
+    shown.add(Shown(id, title, body, payload, allDay));
+    posted.add(id);
+  }
 
   @override
   Future<void> schedule(
@@ -59,6 +75,15 @@ class FakeNotifier implements Notifier {
   Future<void> cancelAll() async {
     cancelAllCalls++;
     pending.clear();
+  }
+
+  @override
+  Future<Set<int>> activeIds() async => Set.of(posted);
+
+  @override
+  Future<void> cancel(int id) async {
+    posted.remove(id);
+    pending.removeWhere((s) => s.id == id);
   }
 
   @override

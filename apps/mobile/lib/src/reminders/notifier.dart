@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:flutter/foundation.dart';
@@ -46,6 +47,12 @@ abstract class Notifier {
 
   /// Whether exact alarms are allowed right now.
   Future<bool> canExact();
+
+  /// Ids of this app's notifications currently in the shade.
+  Future<Set<int>> activeIds();
+
+  /// Removes one notification (shown or scheduled) by id.
+  Future<void> cancel(int id);
 }
 
 /// A stable positive 31-bit id for a reminder key (FNV-1a).
@@ -86,14 +93,27 @@ class LocalNotifier implements Notifier {
   /// Registers the plugin. [onResponse] gets taps and foreground actions;
   /// the background handler gets "Mark completed".
   Future<void> init(DidReceiveNotificationResponseCallback onResponse) async {
-    await plugin.initialize(
-      settings: const InitializationSettings(
-        android: AndroidInitializationSettings('ic_stat_prio'),
-      ),
-      onDidReceiveNotificationResponse: onResponse,
-      onDidReceiveBackgroundNotificationResponse: reminderBackgroundHandler,
-    );
+    try {
+      await plugin.initialize(
+        settings: const InitializationSettings(
+          android: AndroidInitializationSettings('ic_stat_prio'),
+        ),
+        onDidReceiveNotificationResponse: onResponse,
+        onDidReceiveBackgroundNotificationResponse: reminderBackgroundHandler,
+      );
+    } finally {
+      if (!_initDone.isCompleted) _initDone.complete();
+    }
   }
+
+  final _initDone = Completer<void>();
+
+  /// Operations wait for [init] (started after the first frame, so the app
+  /// never waits on it), but never for long.
+  Future<void> _ready() => _initDone.future.timeout(
+    const Duration(seconds: 10),
+    onTimeout: () {},
+  );
 
   @override
   Future<void> show(
@@ -102,13 +122,16 @@ class LocalNotifier implements Notifier {
     String? body,
     String payload, {
     required bool allDay,
-  }) => plugin.show(
-    id: id,
-    title: title,
-    body: body,
-    notificationDetails: NotificationDetails(android: _details(allDay)),
-    payload: payload,
-  );
+  }) async {
+    await _ready();
+    await plugin.show(
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: NotificationDetails(android: _details(allDay)),
+      payload: payload,
+    );
+  }
 
   @override
   Future<void> schedule(
@@ -119,20 +142,41 @@ class LocalNotifier implements Notifier {
     DateTime atUtc, {
     required bool exact,
     required bool allDay,
-  }) => plugin.zonedSchedule(
-    id: id,
-    title: title,
-    body: body,
-    scheduledDate: tz.TZDateTime.from(atUtc, tz.UTC),
-    notificationDetails: NotificationDetails(android: _details(allDay)),
-    androidScheduleMode: exact
-        ? AndroidScheduleMode.exactAllowWhileIdle
-        : AndroidScheduleMode.inexactAllowWhileIdle,
-    payload: payload,
-  );
+  }) async {
+    await _ready();
+    await plugin.zonedSchedule(
+      id: id,
+      title: title,
+      body: body,
+      scheduledDate: tz.TZDateTime.from(atUtc, tz.UTC),
+      notificationDetails: NotificationDetails(android: _details(allDay)),
+      androidScheduleMode: exact
+          ? AndroidScheduleMode.exactAllowWhileIdle
+          : AndroidScheduleMode.inexactAllowWhileIdle,
+      payload: payload,
+    );
+  }
 
   @override
-  Future<void> cancelAll() => plugin.cancelAllPendingNotifications();
+  Future<void> cancelAll() async {
+    await _ready();
+    await plugin.cancelAllPendingNotifications();
+  }
+
+  @override
+  Future<Set<int>> activeIds() async {
+    await _ready();
+    return {
+    for (final n in await plugin.getActiveNotifications())
+      if (n.id != null) n.id!,
+    };
+  }
+
+  @override
+  Future<void> cancel(int id) async {
+    await _ready();
+    await plugin.cancel(id: id);
+  }
 
   @override
   Future<bool> canExact() => Permission.scheduleExactAlarm.isGranted;

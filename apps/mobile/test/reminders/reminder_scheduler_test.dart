@@ -59,10 +59,10 @@ void main() {
     expect(settings.shownReminders, {'due@${nowMs - 1000}': nowMs - 1000});
   });
 
-  test('asks_for_one_hour_back_and_a_week_ahead', () async {
+  test('asks_for_two_days_back_and_a_week_ahead', () async {
     await make().replan();
     final a = engine.reminderArgs.single;
-    expect(a.from, nowMs - 3600000);
+    expect(a.from, nowMs - 48 * 3600000);
     expect(a.to, nowMs + 7 * 86400000);
     expect(a.allDayMinutes, defaultReminderMinutes);
   });
@@ -139,6 +139,84 @@ void main() {
     await s.replan();
     expect(notifier.pending, isEmpty);
     expect(notifier.cancelAllCalls, 2);
+  });
+
+  test('native_fire_not_reshown', () async {
+    final at = nowMs + 60000;
+    engine.remindersResult = [reminder('soon', at)];
+    final s = make();
+    await s.replan();
+    expect(notifier.pending, hasLength(1));
+    expect(settings.armedReminders, {'soon@$at': at});
+
+    // The OS fires the timer without Dart; a replan inside the late window
+    // must not post it again.
+    notifier.fire(notifier.pending.single.id);
+    clock.set(testNow.add(const Duration(minutes: 2)));
+    await s.replan();
+    expect(notifier.shown, isEmpty);
+    expect(settings.shownReminders, {'soon@$at': at});
+
+    // And not after a restart either, nor once the 5 minute "late" mark passes.
+    clock.set(testNow.add(const Duration(minutes: 10)));
+    final again = FakeNotifier();
+    await ReminderScheduler(
+      engine,
+      settings,
+      again,
+      clock,
+      policy: policy,
+    ).replan();
+    expect(again.shown, isEmpty);
+  });
+
+  test('native_fire_survives_new_scheduler_before_any_replan', () async {
+    final at = nowMs + 60000;
+    engine.remindersResult = [reminder('soon', at)];
+    await make().replan();
+    clock.set(testNow.add(const Duration(minutes: 2)));
+    final again = FakeNotifier();
+    await ReminderScheduler(
+      engine,
+      settings,
+      again,
+      clock,
+      policy: policy,
+    ).replan();
+    expect(again.shown, isEmpty);
+  });
+
+  test('completed_task_removes_posted_notification', () async {
+    engine.remindersResult = [reminder('due', nowMs - 1000)];
+    final s = make();
+    await s.replan();
+    expect(notifier.posted, {notificationId('due@${nowMs - 1000}')});
+
+    engine.remindersResult = [];
+    await s.replan();
+    expect(notifier.posted, isEmpty);
+  });
+
+  test('still_current_posted_notification_is_kept', () async {
+    engine.remindersResult = [reminder('due', nowMs - 1000)];
+    final s = make();
+    await s.replan();
+    await s.replan();
+    expect(notifier.posted, hasLength(1));
+    expect(notifier.shown, hasLength(1));
+  });
+
+  test('one_failing_show_does_not_stop_the_replan', () async {
+    engine.remindersResult = [
+      reminder('bad', nowMs - 1000),
+      reminder('good', nowMs - 500),
+      reminder('later', nowMs + 60000),
+    ];
+    notifier.failShowFor = 'T bad';
+    await make().replan();
+    expect(notifier.shown.map((n) => n.title), ['T good']);
+    expect(settings.shownReminders.keys, ['good@${nowMs - 500}']);
+    expect(notifier.pending, hasLength(1));
   });
 
   test('cap_400', () async {

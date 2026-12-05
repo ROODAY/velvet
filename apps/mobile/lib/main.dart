@@ -36,6 +36,11 @@ import 'src/ui/scope.dart';
 import 'src/ui/task/task_detail_screen.dart';
 import 'src/ui/theme.dart';
 
+/// The handler a notification tap or action goes to, for the on-device test
+/// that taps without driving the shade.
+@visibleForTesting
+NotificationResponder? debugNotificationResponder;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initRust();
@@ -100,8 +105,8 @@ Future<void> main() async {
       views.refresh();
     },
   );
+  debugNotificationResponder = responder;
   final notifier = LocalNotifier(plugin);
-  await notifier.init(responder.handle);
   final reminders = ReminderScheduler(
     engine,
     settings,
@@ -146,17 +151,24 @@ Future<void> main() async {
     ),
   );
 
-  // The first plan ran before there was a screen to ask for permissions on.
-  WidgetsBinding.instance.addPostFrameCallback(
-    (_) => unawaited(reminders.replan().catchError((_) {})),
-  );
-
-  // The notification that launched the app, if one did.
-  final launch = await plugin.getNotificationAppLaunchDetails();
-  final first = launch?.notificationResponse;
-  if (launch != null && launch.didNotificationLaunchApp && first != null) {
-    responder.handle(first);
-  }
+  // The plugin starts after the first frame so a slow platform channel can
+  // never hold up the splash; the notifier's operations wait for it. The
+  // first plan ran before there was a screen to ask for permissions on, so it
+  // runs again here.
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    try {
+      await notifier.init(responder.handle).timeout(const Duration(seconds: 20));
+      unawaited(reminders.replan().catchError((_) {}));
+      // The notification that launched the app, if one did.
+      final launch = await plugin.getNotificationAppLaunchDetails();
+      final first = launch?.notificationResponse;
+      if (launch != null && launch.didNotificationLaunchApp && first != null) {
+        responder.handle(first);
+      }
+    } on Object catch (e) {
+      debugPrint('notifications unavailable: ${e.runtimeType}');
+    }
+  });
 }
 
 class PrioApp extends StatefulWidget {

@@ -39,7 +39,7 @@ KEY="$(tr -d '[:space:]' < "$CLI_DIR/sync.key")"
 
 # 3. Runs one integration test on the device.
 run_test() { # <file> <test name>
-  (cd "$HERE" && flutter test "integration_test/$1" -d "$DEVICE" \
+  (cd "$HERE" && timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
     --dart-define=PRIO_KEY="$KEY" --dart-define=SYNC_URL="$PHONE_URL" \
     --plain-name "$2")
 }
@@ -56,7 +56,8 @@ case "$SCENARIO" in
     echo "smoke: ok"
     ;;
   reminders | reminders_shade)
-    adb_() { "$ADB" -s "$DEVICE" "$@"; }
+    # Every device call is capped, so a wedged emulator fails the run.
+    adb_() { timeout 60 "$ADB" -s "$DEVICE" "$@"; }
     # Titles of the notifications app.prio has in the shade right now.
     shade() {
       adb_ shell dumpsys notification --noredact |
@@ -96,7 +97,9 @@ case "$SCENARIO" in
     fail() { echo "FAIL: $1" >&2; exit 1; }
 
     if [ "$SCENARIO" = reminders_shade ]; then
-    # ---- `reminders_shade` (drives the notification shade through uiautomator,
+    # ---- `reminders_shade`: an OPTIONAL MANUAL tool, not part of any check
+    # (the on-device tests in integration_test/reminders_test.dart cover the
+    # same ground deterministically). It drives the notification shade through uiautomator,
     # so it is sensitive to a slow emulator): the real app, seeded with three tasks due 60 s after start,
     # notifications and exact alarms allowed (the in-app prompts are covered
     # by widget tests).
@@ -161,13 +164,15 @@ case "$SCENARIO" in
     # test removes the app when it ends, so this comes last.)
     stamp() { date -d "$1" +%Y-%m-%dT%H:%M; }
     cli add "E2E late" --date "$(stamp '10 minutes ago')" > /dev/null
+    SHOWN="$(cli add "E2E elsewhere shown" --date "$(stamp '1 minute ago')")"
     ELSEWHERE="$(cli add "E2E elsewhere" --date "$(stamp '30 minutes')")"
     cli sync > /dev/null
     # flutter installs the app for each run and removes it afterwards, so the
     # notification permission is granted from here once it is installed.
     run_granted() {
       ( for _ in $(seq 120); do
-          adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2> /dev/null && break
+          adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2> /dev/null &&
+            adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow 2> /dev/null && break
           sleep 1
         done ) &
       local g=$!
@@ -175,7 +180,9 @@ case "$SCENARIO" in
       kill "$g" 2> /dev/null || true
     }
     run_granted reminders_test.dart timed_reminder_notifies_in_background
-    echo "reminders: armed ok"
+    echo "reminders: timed_reminder_notifies_in_background ok"
+    run_granted reminders_test.dart tap_opens_task
+    echo "reminders: tap_opens_task ok"
     # A task that came late through a sync fires at once, marked late.
     run_granted reminders_test.dart late_after_sync
     echo "reminders: late_after_sync ok"
@@ -187,6 +194,7 @@ case "$SCENARIO" in
     for _ in $(seq 150); do grep -q "E2E-ARMED" "$LOG" && break; sleep 2; done
     grep -q "E2E-ARMED" "$LOG" || { cat "$LOG" >&2; fail "complete_elsewhere never armed"; }
     cli done "$ELSEWHERE" > /dev/null
+    cli done "$SHOWN" > /dev/null
     cli sync > /dev/null
     wait "$TEST" || { cat "$LOG" >&2; fail "complete_elsewhere_cancels"; }
     echo "reminders: complete_elsewhere_cancels ok"
