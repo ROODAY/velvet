@@ -89,6 +89,7 @@ Future<bool> _eventually(
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  if (skipHostDriven('reminders')) return;
 
   // Arms a reminder a few seconds out, waits (the app need not be in front:
   // the alarm posts it without Dart) and checks the notification in the shade

@@ -77,6 +77,7 @@ Future<void> _expectWorkerRan(int since) async {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  if (skipHostDriven('background')) return;
 
   // The CLI added "Worker task" and "Worker late" (a timed task ten minutes
   // ago) and synced. Workmanager runs the real task: it syncs, so the tasks
