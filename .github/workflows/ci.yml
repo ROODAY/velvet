@@ -246,8 +246,8 @@ jobs:
       - name: Check generated bindings are current
         run: |
           bash tool/codegen.sh
-          git diff --exit-code apps/mobile
-          test -z "$(git status --porcelain apps/mobile)"
+          git diff --exit-code -- .
+          test -z "$(git status --porcelain -- .)"
         working-directory: apps/mobile
       - run: cargo build -p prio-mobile
       - run: flutter analyze
