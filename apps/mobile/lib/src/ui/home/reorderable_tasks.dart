@@ -73,6 +73,14 @@ class _ReorderableTasksState extends State<ReorderableTasks>
   Ticker? _ticker;
   Duration _last = Duration.zero;
 
+  /// The pointer that went down first and is still down: the one a
+  /// long-press belongs to. Only its events move or end a drag.
+  int? _primary;
+
+  /// Index (in [_drop]) of a row that was built recently: where the search
+  /// for the built rows starts.
+  int _hint = 0;
+
   String? _active;
   bool _activeIsSub = false;
   Offset _origin = Offset.zero; // global pointer position at the lift
@@ -98,6 +106,8 @@ class _ReorderableTasksState extends State<ReorderableTasks>
       ],
     ];
     _drop = flatRows(widget.open);
+    final ids = {for (final r in _drop) r.id};
+    _keys.removeWhere((id, _) => !ids.contains(id));
   }
 
   @override
@@ -141,6 +151,7 @@ class _ReorderableTasksState extends State<ReorderableTasks>
   }
 
   void _start(String id, bool isSub, Offset at) {
+    if (_active != null) return; // one drag at a time
     final stack = _stackBox;
     final e = stack == null ? null : _extent(id, stack);
     if (e == null) return;
@@ -155,8 +166,51 @@ class _ReorderableTasksState extends State<ReorderableTasks>
       _target = null;
       _lineY = null;
     });
-    _ticker = createTicker(_tick)..start();
-    _last = Duration.zero;
+    _hint = _drop.indexWhere((r) => r.id == id).clamp(0, _drop.length - 1);
+    _syncTicker();
+  }
+
+  /// The ticker runs only while the pointer is in an edge zone.
+  void _syncTicker() {
+    final stack = _stackBox;
+    final y = stack?.globalToLocal(_pointer).dy;
+    final h = stack?.size.height;
+    final inEdge =
+        _active != null && y != null && (y < _edge || y > h! - _edge);
+    if (inEdge) {
+      if (_ticker == null || !_ticker!.isActive) {
+        _last = Duration.zero;
+        (_ticker ??= createTicker(_tick)).start();
+      }
+    } else {
+      _ticker?.stop();
+    }
+  }
+
+  /// The built rows around [_hint], as (index, top, bottom) in row order.
+  /// Only mounted rows have a render object, so this is the screen's rows
+  /// (plus the cache extent), found without scanning the whole list.
+  List<(int, double, double)> _builtRows(RenderBox stack) {
+    final rows = _drop;
+    if (rows.isEmpty) return const [];
+    var start = _hint.clamp(0, rows.length - 1);
+    if (_extent(rows[start].id, stack) == null) {
+      // The hint scrolled away (auto-scroll): find any built row.
+      start = rows.indexWhere((r) => _extent(r.id, stack) != null);
+      if (start < 0) return const [];
+    }
+    var lo = start, hi = start;
+    while (lo > 0 && _extent(rows[lo - 1].id, stack) != null) {
+      lo--;
+    }
+    while (hi < rows.length - 1 && _extent(rows[hi + 1].id, stack) != null) {
+      hi++;
+    }
+    _hint = start;
+    return [
+      for (var i = lo; i <= hi; i++)
+        (i, _extent(rows[i].id, stack)!.$1, _extent(rows[i].id, stack)!.$2),
+    ];
   }
 
   /// Recomputes the drop from the latest pointer position and the rows that
@@ -168,22 +222,35 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     final y = stack.globalToLocal(_pointer).dy;
     final rows = _drop;
     final fromIdx = rows.indexWhere((r) => r.id == id);
+    final built = _builtRows(stack);
+    if (built.isEmpty) return;
+    // The drop target. Only built rows have positions, and the pointer is
+    // always over one of them (rows are contiguous and the pointer is inside
+    // the viewport), or below the last row when it is over the card's footer
+    // or the Completed card (then the last row is built). So a miss can only
+    // mean "end of list" if the last row is built; otherwise the nearest
+    // built row (the last one built) is used.
     String? over;
     double? lineY;
-    (double, double)? lastBuilt;
-    for (var i = 0; i < rows.length; i++) {
-      final e = _extent(rows[i].id, stack);
-      if (e == null) continue;
-      lastBuilt = e;
+    for (final (i, top, bottom) in built) {
       final last = i == rows.length - 1;
-      if (y < e.$2 || last && y <= e.$2) {
+      if (y < bottom || last && y <= bottom) {
         over = rows[i].id;
-        lineY = i > fromIdx ? e.$2 : e.$1;
+        lineY = i > fromIdx ? bottom : top;
         break;
       }
     }
-    // Below the last row (the pointer is over the footer).
-    if (over == null) lineY = lastBuilt?.$2;
+    if (over == null) {
+      final tail = built.last;
+      final endOfList = tail.$1 == rows.length - 1;
+      assert(endOfList, 'pointer below the built rows but not at the end');
+      if (endOfList) {
+        lineY = tail.$3; // below the last row
+      } else {
+        over = rows[tail.$1].id;
+        lineY = tail.$1 > fromIdx ? tail.$3 : tail.$2;
+      }
+    }
     final delta = _pointer - _origin;
     final to = computeDrop(
       rows: rows,
@@ -201,10 +268,23 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     });
   }
 
+  void _onDown(PointerDownEvent e) => _primary ??= e.pointer;
+
   void _onMove(PointerMoveEvent e) {
-    if (_active == null) return;
+    if (_active == null || e.pointer != _primary) return;
     _pointer = e.position;
     _update();
+    _syncTicker();
+  }
+
+  void _onUp(PointerEvent e) {
+    if (e.pointer != _primary) return;
+    _primary = null;
+    if (e is PointerCancelEvent) {
+      if (_active != null) setState(_clear);
+    } else {
+      _end();
+    }
   }
 
   /// Scrolls while the pointer is within [_edge] of the top or bottom.
@@ -285,11 +365,10 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     }
     final noRows = _flat.isEmpty;
     return Listener(
+      onPointerDown: _onDown,
       onPointerMove: _onMove,
-      onPointerUp: (_) => _end(),
-      onPointerCancel: (_) {
-        if (_active != null) setState(_clear);
-      },
+      onPointerUp: _onUp,
+      onPointerCancel: _onUp,
       child: Stack(
         key: _stack,
         fit: StackFit.expand,

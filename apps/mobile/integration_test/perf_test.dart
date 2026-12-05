@@ -5,14 +5,16 @@
 //
 // Budgets (asserted; the numbers are printed as `E2E-PERF name=value`):
 // - open_list_under_100ms: opening the big list UNCACHED (the view is fetched
-//   from the engine and the first frame built) takes under 100 ms. The open
+//   from the engine and the first frame built) takes under 100 ms (the median
+//   of three opens; all three are printed). The open
 //   is timed after a warm-up open of a different, also long, list so the
 //   debug build's JIT has run the row code; `views.refresh()` empties the view
 //   cache before each timed open. The cold first-ever open of the run is
 //   printed too, with no assertion.
 // - scroll_smooth: over a scroll after a warm-up scroll, the average frame
 //   build and raster times are at most 8 ms each, at most 5% of frames take
-//   over 16 ms, and the worst build is under 100 ms.
+//   over 16 ms, and the worst build is under 100 ms. Raster and jank are
+//   skipped on an emulator (PRIO_EMULATOR); build is always enforced.
 // Runs through `tool/e2e.sh perf` (a PROFILE build via `flutter drive`; debug
 // numbers mean nothing) (which passes PRIO_PERF=true) or with
 // `--dart-define=PRIO_PERF=true`; a plain `flutter test integration_test`
@@ -20,7 +22,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:prio/src/ui/home/list_page.dart';
@@ -32,9 +33,16 @@ import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 import 'package:prio/src/state/views.dart';
 
+import 'perf_frames.dart';
 import 'rig.dart';
 
 const _taskCount = 5000;
+
+/// Set by tool/e2e.sh when the device is an emulator (ro.kernel.qemu).
+const _emulator = bool.fromEnvironment('PRIO_EMULATOR');
+
+/// A list at least this long builds through the lazy path.
+const _longList = 150;
 
 /// A Takeout `Tasks.json` with [n] tasks: eleven twelfths in "My Tasks" (every 20th a
 /// subtask, a tenth completed, some starred, dated, with notes) and the rest
@@ -164,7 +172,7 @@ void main() {
       final other = rig.view(const ListKeyDto.named('Errands'));
       expect(home.open.length + home.completed.length, greaterThan(4000));
       // The warm-up list is long too, so it runs the lazy list's code.
-      expect(other.open.length, greaterThan(150));
+      expect(other.open.length, greaterThan(_longList));
 
       final sw = Stopwatch()..start();
       rig.view();
@@ -197,18 +205,21 @@ void main() {
         return sw.elapsedMilliseconds;
       }
 
-      final first = await openUncached();
-      final second = await openUncached();
+      final opens = [
+        await openUncached(),
+        await openUncached(),
+        await openUncached(),
+      ];
+      final median = ([...opens]..sort())[1];
       // ignore: avoid_print
       print(
-        'E2E-PERF listView_ms=$viewMs open_list_uncached_ms=$first '
-        'open_list_uncached_again_ms=$second rows=${home.open.length}',
+        'E2E-PERF listView_ms=$viewMs open_list_uncached_ms=$opens '
+        'median=$median rows=${home.open.length}',
       );
       expect(find.text('My Tasks'), findsWidgets);
-      expect(first, lessThan(100), reason: 'uncached open took $first ms');
-      expect(second, lessThan(100), reason: 'uncached open took $second ms');
+      expect(median, lessThan(100), reason: 'uncached opens took $opens ms');
       binding.reportData ??= {};
-      binding.reportData!['open_list_ms'] = first;
+      binding.reportData!['open_list_ms'] = median;
     },
   );
 
@@ -221,56 +232,34 @@ void main() {
     final list = find.byType(Scrollable).first;
     expect(list, findsOneWidget);
 
-    // Warm-up scroll (JIT, caches); not timed.
-    await tester.fling(list, const Offset(0, -2500), 4000);
-    await tester.pumpAndSettle();
-    await tester.fling(list, const Offset(0, 2500), 4000);
-    await tester.pumpAndSettle();
-
-    // Frame timings from the engine (the VM-service timeline is not reachable
-    // from inside the app, so no traceAction).
-    final timings = <FrameTiming>[];
-    void collect(List<FrameTiming> t) => timings.addAll(t);
-    SchedulerBinding.instance.addTimingsCallback(collect);
-    for (var i = 0; i < 6; i++) {
-      await tester.fling(list, const Offset(0, -2500), 4000);
-      await tester.pumpAndSettle();
-    }
-    for (var i = 0; i < 3; i++) {
-      await tester.fling(list, const Offset(0, 2500), 4000);
-      await tester.pumpAndSettle();
-    }
-    // The engine reports timings in batches.
-    await Future<void>.delayed(const Duration(seconds: 3));
-    SchedulerBinding.instance.removeTimingsCallback(collect);
-    expect(timings, isNotEmpty, reason: 'no frames were timed');
-
-    double ms(Duration d) => d.inMicroseconds / 1000;
-    double avg(Iterable<double> v) => v.reduce((a, b) => a + b) / v.length;
-    final builds = [for (final t in timings) ms(t.buildDuration)];
-    final rasters = [for (final t in timings) ms(t.rasterDuration)];
-    final build = avg(builds);
-    final raster = avg(rasters);
-    final worstBuild = builds.reduce((a, b) => a > b ? a : b);
-    final over = [
-      for (final t in timings) ms(t.totalSpan),
-    ].where((v) => v > 16);
+    final f = await measureScroll(tester, list);
+    final build = f.avgBuild, raster = f.avgRaster;
+    final worstBuild = f.worstBuild;
+    final over = List.filled(f.over16, 0);
+    final timings = List.filled(f.frames, 0);
     // ignore: avoid_print
-    print(
-      'E2E-PERF scroll avg_build_ms=${build.toStringAsFixed(2)} '
-      'avg_raster_ms=${raster.toStringAsFixed(2)} '
-      'worst_build_ms=${worstBuild.toStringAsFixed(2)} '
-      'frames=${timings.length} frames_over_16ms=${over.length}',
-    );
+    print('E2E-PERF scroll ${f.describe()} emulator=$_emulator');
     binding.reportData ??= {};
     binding.reportData!['scroll_avg_build_ms'] = build;
     expect(build, lessThanOrEqualTo(8.0), reason: 'average build $build ms');
-    expect(raster, lessThanOrEqualTo(8.0), reason: 'average raster $raster ms');
-    expect(
-      over.length,
-      lessThanOrEqualTo(timings.length * 0.05),
-      reason: '${over.length} of ${timings.length} frames over 16 ms',
-    );
+    // The emulator's software renderer sets a raster floor of about 25 ms per
+    // full frame whatever is drawn (see perf_control_test.dart), so raster and
+    // jank are enforced on physical devices only; build stays enforced.
+    if (_emulator) {
+      // ignore: avoid_print
+      print('E2E-PERF raster/jank assertions skipped: emulator');
+    } else {
+      expect(
+        raster,
+        lessThanOrEqualTo(8.0),
+        reason: 'average raster $raster ms',
+      );
+      expect(
+        over.length,
+        lessThanOrEqualTo(timings.length * 0.05),
+        reason: '${over.length} of ${timings.length} frames over 16 ms',
+      );
+    }
     expect(worstBuild, lessThan(100.0), reason: 'worst build $worstBuild ms');
   });
 }

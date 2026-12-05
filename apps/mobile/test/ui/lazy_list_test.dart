@@ -78,6 +78,56 @@ void main() {
     );
   });
 
+  testWidgets('tall_row_large_text_scale_drops_correctly', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final engine = _engine(1000);
+    await pumpPrio(tester, engine);
+    final h = tester.getSize(find.byType(TaskRow).first).height;
+    expect(h, greaterThan(64), reason: 'rows should be tall at 2.0 scale');
+    await _drag(tester, find.text('Task 0'), to: find.text('Task 2'));
+    expect(
+      engine.commands.single,
+      const CommandDto.moveTask(
+        id: 't0',
+        to: MoveToDto(list: _myTasks, parent: null, after: 't2'),
+      ),
+    );
+  });
+
+  testWidgets('second_finger_does_not_move_or_end_drag', (tester) async {
+    final engine = _engine(1000);
+    await pumpPrio(tester, engine);
+    final from = tester.getCenter(find.text('Task 1'));
+    final to = tester.getCenter(find.text('Task 5'));
+    final other = tester.getCenter(find.text('Task 8'));
+    final g1 = await tester.startGesture(from, pointer: 1);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.byKey(const ValueKey('lifted-row')), findsOneWidget);
+    // A second finger touches, wiggles a little and lifts.
+    final g2 = await tester.startGesture(other, pointer: 2);
+    await g2.moveBy(const Offset(4, 4));
+    await tester.pump(const Duration(milliseconds: 16));
+    await g2.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(engine.commands, isEmpty);
+    expect(find.byKey(const ValueKey('lifted-row')), findsOneWidget);
+    // Finger 1 finishes the drag.
+    for (var i = 1; i <= 8; i++) {
+      await g1.moveTo(from + (to - from) * (i / 8));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g1.up();
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.single,
+      const CommandDto.moveTask(
+        id: 't1',
+        to: MoveToDto(list: _myTasks, parent: null, after: 't5'),
+      ),
+    );
+  });
+
   testWidgets('drag_autoscrolls_at_edge', (tester) async {
     final engine = _engine(1000);
     await pumpPrio(tester, engine);

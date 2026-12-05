@@ -70,7 +70,13 @@ run_test() { # <file> <test name>
 # Like run_test, but a PROFILE build driven by `flutter drive` (`flutter test`
 # has no --profile). No --plain-name there: the test is picked by PRIO_PERF_ONLY.
 run_profile() { # <file> (extra --dart-define flags in EXTRA_DEFINES)
-  (cd "$HERE" && timeout 1500 flutter drive --profile     --driver=test_driver/integration_test.dart --target="integration_test/$1"     -d "$DEVICE"     --dart-define=PRIO_KEY="$KEY" --dart-define=SYNC_URL="${TEST_URL:-$PHONE_URL}"     ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"})
+  (cd "$HERE" && timeout 1500 flutter drive --profile \
+    --driver=test_driver/integration_test.dart \
+    --target="integration_test/$1" \
+    -d "$DEVICE" \
+    --dart-define=PRIO_KEY="$KEY" \
+    --dart-define=SYNC_URL="${TEST_URL:-$PHONE_URL}" \
+    ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"})
 }
 
 # Every device call is capped, so a wedged emulator fails the run.
@@ -451,9 +457,16 @@ case "$SCENARIO" in
     # Profile mode: debug numbers are not meaningful.
     # Both run even if the first fails, so every number is printed.
     rc=0
-    EXTRA_DEFINES=(--dart-define=PRIO_PERF=true --dart-define=PRIO_PERF_ONLY=open)
+    # An emulator's software renderer has a raster floor: the test skips its
+    # raster/jank assertions there and prints the control's floor instead.
+    EMU=false
+    [ "$(adb_ shell getprop ro.kernel.qemu | tr -d '\r\n')" = 1 ] && EMU=true
+    PERF=(--dart-define=PRIO_PERF=true --dart-define=PRIO_EMULATOR=$EMU)
+    EXTRA_DEFINES=("${PERF[@]}")
+    run_profile perf_control_test.dart || true
+    EXTRA_DEFINES=("${PERF[@]}" --dart-define=PRIO_PERF_ONLY=open)
     run_profile perf_test.dart || rc=1
-    EXTRA_DEFINES=(--dart-define=PRIO_PERF=true --dart-define=PRIO_PERF_ONLY=scroll)
+    EXTRA_DEFINES=("${PERF[@]}" --dart-define=PRIO_PERF_ONLY=scroll)
     run_profile perf_test.dart || rc=1
     [ "$rc" = 0 ] || fail "perf budgets missed (see the E2E-PERF lines)"
     echo "perf: ok"

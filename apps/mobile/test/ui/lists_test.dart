@@ -129,6 +129,34 @@ void main() {
     );
   });
 
+  testWidgets('drag_a_subtask_left_outdents_it', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _drag(tester, find.text('Oat'), dx: -50);
+    expect(
+      engine.commands.single,
+      const CommandDto.moveTask(
+        id: 'a1',
+        to: MoveToDto(list: _myTasks, parent: null, after: 'a'),
+      ),
+    );
+  });
+
+  testWidgets('drag_a_parent_sends_one_move_and_subtasks_stay_with_it', (
+    tester,
+  ) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _drag(tester, find.text('Buy milk'), to: find.text('Call mum'));
+    expect(
+      engine.commands.single,
+      const CommandDto.moveTask(
+        id: 'a',
+        to: MoveToDto(list: _myTasks, parent: null, after: 'b'),
+      ),
+    );
+  });
+
   testWidgets('plain_fling_still_switches_tabs', (tester) async {
     final engine = _setup();
     await pumpPrio(tester, engine);

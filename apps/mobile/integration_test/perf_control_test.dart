@@ -1,0 +1,39 @@
+// Control for the scroll perf test: a bare Scaffold with a ListView.builder of
+// plain 72 dp ColoredBoxes, scrolled with the same flings and timing code. It
+// shows the renderer's floor on the device (an emulator's software GPU costs
+// about the same per frame whatever is drawn). Prints `E2E-PERF control ...`;
+// asserts nothing. Gated by PRIO_PERF like perf_test.dart.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+import 'perf_frames.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  if (!const bool.fromEnvironment('PRIO_PERF')) {
+    testWidgets('perf control (needs PRIO_PERF)', (_) async {}, skip: true);
+    return;
+  }
+  testWidgets('control_scroll_floor', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView.builder(
+            itemCount: 5000,
+            itemBuilder: (_, i) => ColoredBox(
+              color: i.isEven
+                  ? const Color(0xFFEEEEF6)
+                  : const Color(0xFFF6F6FA),
+              child: const SizedBox(height: 72),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final f = await measureScroll(tester, find.byType(Scrollable).first);
+    // ignore: avoid_print
+    print('E2E-PERF control ${f.describe()}');
+  });
+}
