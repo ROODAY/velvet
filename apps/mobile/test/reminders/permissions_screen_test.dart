@@ -40,7 +40,10 @@ void main() {
     expect(find.text('Notifications'), findsOneWidget);
     expect(find.textContaining('Not allowed. Shows your reminders'), findsOne);
     expect(find.textContaining('Allowed. Lets reminders arrive'), findsOne);
-    expect(find.textContaining('Not allowed. Lets reminders and sync'), findsOne);
+    expect(
+      find.textContaining('Not allowed. Lets reminders and sync'),
+      findsOne,
+    );
     // A button only where the permission is missing.
     expect(find.text('Allow'), findsNWidgets(2));
 

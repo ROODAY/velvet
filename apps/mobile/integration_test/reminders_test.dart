@@ -49,7 +49,12 @@ Future<_Rig> _boot() async {
   final plugin = FlutterLocalNotificationsPlugin();
   final notifier = LocalNotifier(plugin);
   await notifier.init((_) {});
-  final scheduler = ReminderScheduler(engine, settings, notifier, const Clock());
+  final scheduler = ReminderScheduler(
+    engine,
+    settings,
+    notifier,
+    const Clock(),
+  );
   return _Rig(engine, settings, plugin, scheduler);
 }
 
@@ -119,7 +124,10 @@ void main() {
     await r.scheduler.replan();
     final titles = await _activeTitles(r);
     expect(titles.where((t) => t == 'E2E timed'), hasLength(1));
-    expect(titles.any((t) => t?.startsWith('Late: E2E timed') ?? false), isFalse);
+    expect(
+      titles.any((t) => t?.startsWith('Late: E2E timed') ?? false),
+      isFalse,
+    );
   });
 
   // The app's real response handler, called with what a tap delivers, opens
@@ -137,7 +145,8 @@ void main() {
     var up = false;
     for (var i = 0; i < 60 && !up; i++) {
       await tester.pump(const Duration(milliseconds: 500));
-      up = app.debugNotificationResponder != null &&
+      up =
+          app.debugNotificationResponder != null &&
           find.byType(MaterialApp).evaluate().isNotEmpty;
     }
     expect(up, isTrue, reason: 'the app did not start');
@@ -187,7 +196,8 @@ void main() {
       await Future<void>.delayed(const Duration(seconds: 2));
       await r.engine.sync(key);
       await r.scheduler.replan();
-      gone = !(await _pendingTitles(r)).contains('E2E elsewhere') &&
+      gone =
+          !(await _pendingTitles(r)).contains('E2E elsewhere') &&
           !(await _activeTitles(r)).contains('E2E elsewhere shown');
     }
     expect(gone, isTrue, reason: 'still pending or posted');

@@ -32,11 +32,7 @@ void main() {
       ),
     );
     return (
-      Permissions(
-        settings,
-        platform,
-        context: () => withContext ? ctx : null,
-      ),
+      Permissions(settings, platform, context: () => withContext ? ctx : null),
       ctx,
     );
   }

@@ -8,7 +8,11 @@ abstract class ReminderPolicy {
   Map<String, int> pruneShown(Map<String, int> shown, int nowMs);
 
   /// What to show now and which timers to arm, skipping [shown] keys.
-  ReminderPlanDto plan(List<ReminderDto> list, int nowMs, Map<String, int> shown);
+  ReminderPlanDto plan(
+    List<ReminderDto> list,
+    int nowMs,
+    Map<String, int> shown,
+  );
 
   /// The key identifying one showing of [r].
   String key(ReminderDto r);

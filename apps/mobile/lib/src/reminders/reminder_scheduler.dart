@@ -83,7 +83,9 @@ class ReminderScheduler {
 
   void _fire() {
     if (_disposed) return;
-    replan().catchError((Object e) => debugPrint('replan failed: ${e.runtimeType}'));
+    replan().catchError(
+      (Object e) => debugPrint('replan failed: ${e.runtimeType}'),
+    );
   }
 
   void _settingsChanged() {

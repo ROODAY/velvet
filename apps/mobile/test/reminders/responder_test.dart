@@ -80,8 +80,9 @@ void main() {
   });
 
   test('the_manifest_has_no_process_and_the_receivers', () {
-    final xml = File('android/app/src/main/AndroidManifest.xml')
-        .readAsStringSync();
+    final xml = File(
+      'android/app/src/main/AndroidManifest.xml',
+    ).readAsStringSync();
     expect(xml, isNot(contains('android:process')));
     for (final p in [
       'POST_NOTIFICATIONS',

@@ -4,7 +4,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-
 /// Action ids, as the plugin reports them back.
 const actionComplete = 'complete';
 const actionReschedule = 'reschedule';
@@ -108,10 +107,8 @@ class LocalNotifier implements Notifier {
 
   /// Operations wait for [init] (started after the first frame, so the app
   /// never waits on it), but never for long.
-  Future<void> _ready() => _initDone.future.timeout(
-    const Duration(seconds: 10),
-    onTimeout: () {},
-  );
+  Future<void> _ready() =>
+      _initDone.future.timeout(const Duration(seconds: 10), onTimeout: () {});
 
   @override
   Future<void> show(
@@ -165,8 +162,8 @@ class LocalNotifier implements Notifier {
   Future<Set<int>> activeIds() async {
     await _ready();
     return {
-    for (final n in await plugin.getActiveNotifications())
-      if (n.id != null) n.id!,
+      for (final n in await plugin.getActiveNotifications())
+        if (n.id != null) n.id!,
     };
   }
 

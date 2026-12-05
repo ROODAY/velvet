@@ -129,10 +129,7 @@ void main() {
     expect(on.shown.map((n) => n.title), ['Late: R day']);
     expect(on.shown.single.allDay, isTrue);
     expect(on.pending.map((n) => n.title), ['R later']);
-    expect(
-      on.pending.single.at,
-      DateTime.utc(2030, 6, 10, 10, 30),
-    );
+    expect(on.pending.single.at, DateTime.utc(2030, 6, 10, 10, 30));
     expect(settings.shownReminders, hasLength(1));
 
     // The same plan again shows nothing new: the core skips shown keys.

@@ -28,10 +28,6 @@ String? e2eKey() {
 /// `flutter test integration_test` (CI, iOS) passes over them.
 bool skipHostDriven(String what) {
   if (e2eKey() != null && Platform.isAndroid) return false;
-  testWidgets(
-    '$what (needs tool/e2e.sh on Android)',
-    (_) async {},
-    skip: true,
-  );
+  testWidgets('$what (needs tool/e2e.sh on Android)', (_) async {}, skip: true);
   return true;
 }

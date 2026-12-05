@@ -54,7 +54,10 @@ void main() {
     expect(s.payload, 'later');
     expect(s.title, 'T later');
     expect(s.body, isNull);
-    expect(s.at, DateTime.fromMillisecondsSinceEpoch(nowMs + 60000, isUtc: true));
+    expect(
+      s.at,
+      DateTime.fromMillisecondsSinceEpoch(nowMs + 60000, isUtc: true),
+    );
     expect(s.id, notificationId('later@${nowMs + 60000}'));
     expect(settings.shownReminders, {'due@${nowMs - 1000}': nowMs - 1000});
   });
@@ -317,13 +320,23 @@ void main() {
     engine.remindersResult = [x];
 
     // A fires X.
-    await ReminderScheduler(engine, a, notifier, clock, policy: policy)
-        .replan();
+    await ReminderScheduler(
+      engine,
+      a,
+      notifier,
+      clock,
+      policy: policy,
+    ).replan();
     expect(notifier.shown.map((n) => n.payload), ['x']);
     // B loaded before that: its cache has no shown entry. It must not fire X.
     expect(b.shownReminders, isEmpty);
-    await ReminderScheduler(engine, b, notifier, clock, policy: policy)
-        .replan();
+    await ReminderScheduler(
+      engine,
+      b,
+      notifier,
+      clock,
+      policy: policy,
+    ).replan();
     expect(notifier.shown.map((n) => n.payload), ['x']);
     // And what B saved still holds X.
     SharedPreferences.resetStatic();
@@ -336,10 +349,13 @@ void main() {
     SharedPreferences.resetStatic();
     final b = await AppSettings.load();
     await a.saveShown({'k': 100, 'old': 1});
-    await b.saveShown({'k': 50, 'j': 7}, prune: (m) => {
-      for (final e in m.entries)
-        if (e.key != 'old') e.key: e.value,
-    });
+    await b.saveShown(
+      {'k': 50, 'j': 7},
+      prune: (m) => {
+        for (final e in m.entries)
+          if (e.key != 'old') e.key: e.value,
+      },
+    );
     expect(b.shownReminders, {'k': 100, 'j': 7});
   });
 
