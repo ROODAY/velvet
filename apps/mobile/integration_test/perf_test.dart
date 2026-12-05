@@ -3,13 +3,19 @@
 // `exec`), then the first screen and a scroll are timed. The fixture is
 // generated here; no real data is used. `tool/e2e.sh perf` runs it.
 //
-// Budgets: the list opens (listView plus the first frame) in 100 ms (the
-// first open of a run, which includes the debug build's JIT, gets the
-// tolerance below). While
-// scrolling, the average frame build and raster times stay within one frame
-// (16 ms) times PERF_TOLERANCE, which absorbs the emulator and the debug
-// build the integration tests run in (default 4; pass --dart-define to
-// change). Every number is printed as `E2E-PERF name=value`.
+// Budgets (asserted; the numbers are printed as `E2E-PERF name=value`):
+// - open_list_under_100ms: opening the big list UNCACHED (the view is fetched
+//   from the engine and the first frame built) takes under 100 ms. The open
+//   is timed after a warm-up open of a different, also long, list so the
+//   debug build's JIT has run the row code; `views.refresh()` empties the view
+//   cache before each timed open. The cold first-ever open of the run is
+//   printed too, with no assertion.
+// - scroll_smooth: over a scroll after a warm-up scroll, the average frame
+//   build and raster times are at most 8 ms each, at most 5% of frames take
+//   over 16 ms, and the worst build is under 100 ms.
+// Runs through `tool/e2e.sh perf` (which passes PRIO_PERF=true) or with
+// `--dart-define=PRIO_PERF=true`; a plain `flutter test integration_test`
+// skips it.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -28,16 +34,15 @@ import 'package:prio/src/state/views.dart';
 import 'rig.dart';
 
 const _taskCount = 5000;
-const _tolerance = int.fromEnvironment('PERF_TOLERANCE', defaultValue: 4);
 
-/// A Takeout `Tasks.json` with [n] tasks: all but twenty in "My Tasks" (every 20th a
-/// subtask, a tenth completed, some starred, dated, with notes) and twenty
+/// A Takeout `Tasks.json` with [n] tasks: eleven twelfths in "My Tasks" (every 20th a
+/// subtask, a tenth completed, some starred, dated, with notes) and the rest
 /// in "Errands". Ids are synthetic.
 String takeoutFixture(int n) {
   final home = <Map<String, Object?>>[];
   final errands = <Map<String, Object?>>[];
   for (var i = 0; i < n; i++) {
-    final inHome = i % 250 != 249;
+    final inHome = i % 12 != 11;
     final done = i % 10 == 3;
     final day = 1 + i % 27;
     final task = <String, Object?>{
@@ -136,57 +141,64 @@ Future<Rig> _bootWithFixture() async {
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  if (!const bool.fromEnvironment('PRIO_PERF')) {
+    testWidgets(
+      'perf (run with tool/e2e.sh perf or --dart-define=PRIO_PERF=true)',
+      (_) async {},
+      skip: true,
+    );
+    return;
+  }
 
   testWidgets('open_list_under_100ms', (tester) async {
     final rig = await _bootWithFixture();
     final home = rig.view();
-    expect(home.open.length + home.completed.length, greaterThan(3000));
+    final other = rig.view(const ListKeyDto.named('Errands'));
+    expect(home.open.length + home.completed.length, greaterThan(4000));
+    // The warm-up list is long too, so it runs the lazy list's code.
+    expect(other.open.length, greaterThan(lazyListRows));
 
-    // The engine's view alone.
     final sw = Stopwatch()..start();
     rig.view();
     final viewMs = sw.elapsedMilliseconds;
 
-    // The page of the small list is up (warm: theme, scope, first build);
-    // opening My Tasks is then listView plus its first frame.
+    // Cold: the first open of the run (theme, scope, JIT). Printed only.
     final shown = ValueNotifier<ListKeyDto>(const ListKeyDto.named('Errands'));
-    await _pumpPages(tester, rig, shown);
-    await tester.pump();
     sw
       ..reset()
       ..start();
-    shown.value = const ListKeyDto.myTasks();
+    final views = await _pumpPages(tester, rig, shown);
     await tester.pump();
     sw.stop();
-    final totalMs = sw.elapsedMilliseconds;
+    // ignore: avoid_print
+    print('E2E-PERF open_list_cold_first_ms=${sw.elapsedMilliseconds}');
+
+    // Warm, uncached: empty the view cache, then open the big list.
+    Future<int> openUncached() async {
+      shown.value = const ListKeyDto.named('Errands');
+      views.refresh();
+      await tester.pump();
+      sw
+        ..reset()
+        ..start();
+      shown.value = const ListKeyDto.myTasks();
+      await tester.pump();
+      sw.stop();
+      return sw.elapsedMilliseconds;
+    }
+
+    final first = await openUncached();
+    final second = await openUncached();
     // ignore: avoid_print
     print(
-      'E2E-PERF listView_ms=$viewMs open_list_ms=$totalMs '
-      'rows=${home.open.length}',
+      'E2E-PERF listView_ms=$viewMs open_list_uncached_ms=$first '
+      'open_list_uncached_again_ms=$second rows=${home.open.length}',
     );
-    // Again, now that the row code has run: Errands, then My Tasks.
-    shown.value = const ListKeyDto.named('Errands');
-    await tester.pump();
-    sw
-      ..reset()
-      ..start();
-    shown.value = const ListKeyDto.myTasks();
-    await tester.pump();
-    sw.stop();
-    final againMs = sw.elapsedMilliseconds;
-    // ignore: avoid_print
-    print('E2E-PERF open_list_again_ms=$againMs');
     expect(find.text('My Tasks'), findsWidgets);
-    // Steady state meets the budget; the very first open also pays the debug
-    // build's JIT, so it gets the emulator tolerance.
-    expect(againMs, lessThan(100), reason: 'open_list took $againMs ms');
-    expect(
-      totalMs,
-      lessThan(100 * _tolerance),
-      reason: 'first open $totalMs ms',
-    );
+    expect(first, lessThan(100), reason: 'uncached open took $first ms');
+    expect(second, lessThan(100), reason: 'uncached open took $second ms');
     binding.reportData ??= {};
-    binding.reportData!['open_list_ms'] = againMs;
+    binding.reportData!['open_list_ms'] = first;
   });
 
   testWidgets('scroll_smooth', (tester) async {
@@ -195,6 +207,12 @@ void main() {
     await tester.pumpAndSettle();
     final list = find.byType(Scrollable).first;
     expect(list, findsOneWidget);
+
+    // Warm-up scroll (JIT, caches); not timed.
+    await tester.fling(list, const Offset(0, -2500), 4000);
+    await tester.pumpAndSettle();
+    await tester.fling(list, const Offset(0, 2500), 4000);
+    await tester.pumpAndSettle();
 
     // Frame timings from the engine (the VM-service timeline is not reachable
     // from inside the app, so no traceAction).
@@ -233,15 +251,13 @@ void main() {
     );
     binding.reportData ??= {};
     binding.reportData!['scroll_avg_build_ms'] = build;
+    expect(build, lessThanOrEqualTo(8.0), reason: 'average build $build ms');
+    expect(raster, lessThanOrEqualTo(8.0), reason: 'average raster $raster ms');
     expect(
-      build,
-      lessThanOrEqualTo(16.0 * _tolerance),
-      reason: 'average build $build ms',
+      over.length,
+      lessThanOrEqualTo(timings.length * 0.05),
+      reason: '${over.length} of ${timings.length} frames over 16 ms',
     );
-    expect(
-      raster,
-      lessThanOrEqualTo(16.0 * _tolerance),
-      reason: 'average raster $raster ms',
-    );
+    expect(worstBuild, lessThan(100.0), reason: 'worst build $worstBuild ms');
   });
 }

@@ -64,7 +64,7 @@ KEY="$(tr -d '[:space:]' < "$CLI_DIR/sync.key")"
 run_test() { # <file> <test name>
   (cd "$HERE" && timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
     --dart-define=PRIO_KEY="$KEY" --dart-define=SYNC_URL="${TEST_URL:-$PHONE_URL}" \
-    --plain-name "$2")
+    ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"} --plain-name "$2")
 }
 
 # Every device call is capped, so a wedged emulator fails the run.
@@ -194,8 +194,7 @@ case "$SCENARIO" in
     # "Mark completed" with the app's process gone (the background handler).
     adb_ shell input keyevent HOME
     sleep 1
-    PID="$(adb_ shell pidof "$APP_ID" | tr -d '
-')"
+    PID="$(adb_ shell pidof "$APP_ID" | tr -d '\r\n')"
     [ -z "$PID" ] || adb_ shell run-as "$APP_ID" kill -9 $PID > /dev/null 2>&1 || true
     sleep 2
     open_shade
@@ -417,6 +416,12 @@ case "$SCENARIO" in
     ;;
   tz_change_replans)
     NOW_TZ="$(adb_ shell getprop persist.sys.timezone | tr -d '\r\n')"
+    # No property: use the zone `date` reports if it is an IANA name, else
+    # UTC. Something is always restored.
+    if [ -z "$NOW_TZ" ]; then
+      NOW_TZ="$(adb_ shell date +%Z | tr -d '\r\n')"
+      case "$NOW_TZ" in */*) ;; *) NOW_TZ=UTC ;; esac
+    fi
     TARGET=Asia/Tokyo
     [ "$NOW_TZ" != "$TARGET" ] || TARGET=America/New_York
     TZ_RESTORE="$NOW_TZ"
@@ -437,8 +442,12 @@ case "$SCENARIO" in
     echo "tz_change_replans: ok"
     ;;
   perf)
-    run_test perf_test.dart open_list_under_100ms
-    run_test perf_test.dart scroll_smooth
+    EXTRA_DEFINES=(--dart-define=PRIO_PERF=true)
+    # Both run even if the first fails, so every number is printed.
+    rc=0
+    run_test perf_test.dart open_list_under_100ms || rc=1
+    run_test perf_test.dart scroll_smooth || rc=1
+    [ "$rc" = 0 ] || fail "perf budgets missed (see the E2E-PERF lines)"
     echo "perf: ok"
     ;;
   sync)
