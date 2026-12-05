@@ -8,6 +8,7 @@ import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
+import '../home/chips.dart' show deadlineIcon;
 import '../home/task_row.dart';
 import '../scope.dart';
 import 'add_task_sheet.dart';
@@ -337,7 +338,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             ),
             if (_repeat == null)
               _Row(
-                icon: Icons.track_changes,
+                icon: deadlineIcon,
                 child: _deadline == null
                     ? _Prompt('Add deadline', _pickDeadline)
                     : _Chip(

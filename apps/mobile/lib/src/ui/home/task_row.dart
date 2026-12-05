@@ -31,7 +31,11 @@ class TaskRow extends StatelessWidget {
         chips.add(
           Text(
             completedLabel(at, tz.local),
-            style: TextStyle(fontSize: 14, color: s.onSurfaceVariant),
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
+              color: s.onSurfaceVariant,
+            ),
           ),
         );
       }
@@ -78,7 +82,7 @@ class TaskRow extends StatelessWidget {
                   width: 48,
                   height: 48,
                   child: Icon(
-                    done ? Icons.check_circle : Icons.radio_button_unchecked,
+                    done ? Icons.check : Icons.radio_button_unchecked,
                     color: done ? s.primary : s.onSurfaceVariant,
                   ),
                 ),
@@ -108,14 +112,15 @@ class TaskRow extends StatelessWidget {
                 ),
               ),
             ),
-            IconButton(
-              tooltip: task.starred ? 'Starred' : 'Not starred',
-              onPressed: () => actions.toggleStar(context, task),
-              icon: Icon(
-                task.starred ? Icons.star : Icons.star_border,
-                color: task.starred ? s.primary : s.onSurfaceVariant,
+            if (!done)
+              IconButton(
+                tooltip: task.starred ? 'Starred' : 'Not starred',
+                onPressed: () => actions.toggleStar(context, task),
+                icon: Icon(
+                  task.starred ? Icons.star : Icons.star_border,
+                  color: task.starred ? s.primary : s.onSurfaceVariant,
+                ),
               ),
-            ),
           ],
         ),
       ),

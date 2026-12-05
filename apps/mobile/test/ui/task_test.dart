@@ -257,7 +257,7 @@ void main() {
     await pumpPrio(tester, engine);
     await tester.tap(find.text('Completed (1)'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.check_circle));
+    await tester.tap(find.byIcon(Icons.check));
     await tester.pumpAndSettle();
     expect(engine.commands.single, const CommandDto.uncomplete(id: 'd'));
   });

@@ -27,10 +27,10 @@ ThemeData buildTheme(Brightness brightness, ColorScheme? dynamic) {
         borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
       ),
       labelColor: scheme.primary,
-      unselectedLabelColor: scheme.onSurface,
-      labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+      unselectedLabelColor: scheme.onSurfaceVariant,
+      labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
       unselectedLabelStyle: const TextStyle(
-        fontSize: 16,
+        fontSize: 14,
         fontWeight: FontWeight.w500,
       ),
       dividerColor: scheme.outlineVariant.withValues(alpha: dark ? 0.4 : 0.6),
@@ -62,6 +62,5 @@ ColorScheme _withSurfaceTones(ColorScheme d) {
 Color pageColor(ColorScheme s) => s.surfaceContainer;
 
 /// The rounded cards the list and the completed section sit in.
-Color cardColor(ColorScheme s) => s.brightness == Brightness.dark
-    ? s.surfaceContainerLowest
-    : s.surfaceContainerLow;
+Color cardColor(ColorScheme s) =>
+    s.brightness == Brightness.dark ? s.surfaceContainerLowest : s.surface;

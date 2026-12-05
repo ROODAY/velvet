@@ -38,10 +38,8 @@ class _CompletedSectionState extends State<CompletedSection> {
                     Expanded(
                       child: Text(
                         'Completed (${widget.tasks.length})',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w500,
-                        ),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w400),
                       ),
                     ),
                     Icon(_open ? Icons.expand_less : Icons.expand_more),
@@ -52,7 +50,7 @@ class _CompletedSectionState extends State<CompletedSection> {
           ),
           if (_open)
             Padding(
-              padding: const EdgeInsets.only(left: 12, right: 4, bottom: 12),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Column(
                 children: [for (final t in widget.tasks) TaskRow(t)],
               ),

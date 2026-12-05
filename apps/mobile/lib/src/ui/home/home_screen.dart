@@ -206,7 +206,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ],
             ),
           ),
-          floatingActionButton: FloatingActionButton.large(
+          floatingActionButton: FloatingActionButton(
             tooltip: 'Create new task',
             backgroundColor: s.primaryContainer,
             foregroundColor: s.onPrimaryContainer,
@@ -217,7 +217,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 i == 0 || i > lists.length ? null : lists[i - 1].key,
               );
             },
-            child: const Icon(Icons.add, size: 36),
+            child: const Icon(Icons.add),
           ),
         );
       },

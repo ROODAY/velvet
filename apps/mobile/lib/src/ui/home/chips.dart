@@ -4,6 +4,9 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 
+/// The deadline icon, shared by the row chips and the detail screen.
+const deadlineIcon = Icons.ads_click;
+
 class _Chip extends StatelessWidget {
   const _Chip({
     required this.icon,
@@ -31,7 +34,7 @@ class _Chip extends StatelessWidget {
             label,
             style: TextStyle(
               fontSize: 14,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w400,
               color: color,
             ),
           ),
@@ -98,7 +101,7 @@ class DeadlineChip extends StatelessWidget {
     final label = deadlineLabel(deadline, now, tz.local);
     if (label.isEmpty) return const SizedBox.shrink();
     return _Chip(
-      icon: Icons.track_changes,
+      icon: deadlineIcon,
       label: label,
       accent: deadline.compareTo(today) <= 0,
     );
