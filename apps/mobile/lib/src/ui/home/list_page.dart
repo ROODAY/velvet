@@ -9,11 +9,9 @@ import 'empty_state.dart';
 import 'reorderable_tasks.dart';
 import 'task_row.dart';
 
-/// A list with more rows than this is built lazily (and cannot be dragged).
-const lazyListRows = 150;
-
 /// One list: the card with its header and open tasks (subtasks indented), then
-/// the Completed card. Everything comes from the engine's view, in its order.
+/// the Completed card, built lazily and draggable in My order (see
+/// [ReorderableTasks]). Everything comes from the engine's view, in its order.
 class ListPage extends StatelessWidget {
   const ListPage(this.listKey, {super.key, this.onListChanged});
 
@@ -35,57 +33,31 @@ class ListPage extends StatelessWidget {
           // The list went away under us (deleted on another device).
           return const SizedBox.shrink();
         }
-        final nothingOpen = view.open.isEmpty;
-        final rows = [
-          for (final n in view.open) ...[
-            (n.task, false),
-            for (final sub in n.subtasks) (sub, true),
-          ],
-        ];
-        if (rows.length > lazyListRows) {
-          return _LazyListCard(
-            title: view.list.name,
-            rows: rows,
-            completed: view.completed.isEmpty
-                ? null
-                : CompletedSection(tasks: view.completed),
-            onSort: () => scope.actions.sortOrder(context, listKey),
-            onMore: () async {
-              final next = await scope.actions.listMenu(context, listKey);
-              if (next != null && next != listKey) onListChanged?.call(next);
-            },
-          );
-        }
-        return _PageScroll(
-          card: _ListCard(
+        return ReorderableTasks(
+          listKey: listKey,
+          open: view.open,
+          enabled: view.list.sort == SortModeDto.myOrder,
+          header: _CardHeader(
             title: view.list.name,
             onSort: () => scope.actions.sortOrder(context, listKey),
             onMore: () async {
               final next = await scope.actions.listMenu(context, listKey);
               if (next != null && next != listKey) onListChanged?.call(next);
             },
-            children: nothingOpen
-                ? [
-                    view.completed.isEmpty
-                        ? const EmptyState(
-                            icon: Icons.task_alt,
-                            title: 'No tasks yet',
-                            body: 'Add your to-dos and keep track of them.',
-                          )
-                        : const EmptyState(
-                            icon: Icons.check_circle_outline,
-                            title: 'All tasks completed',
-                            body: 'Nice work!',
-                          ),
-                  ]
-                : [
-                    ReorderableTasks(
-                      listKey: listKey,
-                      open: view.open,
-                      enabled: view.list.sort == SortModeDto.myOrder,
-                    ),
-                  ],
           ),
+          empty: view.open.isNotEmpty
+              ? null
+              : view.completed.isEmpty
+              ? const EmptyState(
+                  icon: Icons.task_alt,
+                  title: 'No tasks yet',
+                  body: 'Add your to-dos and keep track of them.',
+                )
+              : const EmptyState(
+                  icon: Icons.check_circle_outline,
+                  title: 'All tasks completed',
+                  body: 'Nice work!',
+                ),
           completed: view.completed.isEmpty
               ? null
               : CompletedSection(tasks: view.completed),
@@ -128,38 +100,26 @@ class StarredPage extends StatelessWidget {
   }
 }
 
+/// The Starred tab's scroll view: short, so a plain list.
 class _PageScroll extends StatelessWidget {
-  const _PageScroll({required this.card, this.completed});
+  const _PageScroll({required this.card});
 
   final Widget card;
-  final Widget? completed;
 
   @override
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(8, 12, 8, 96),
-      children: [
-        card,
-        if (completed != null) ...[const SizedBox(height: 8), completed!],
-      ],
+      children: [card],
     );
   }
 }
 
 class _ListCard extends StatelessWidget {
-  const _ListCard({
-    required this.title,
-    required this.children,
-    this.onSort,
-    this.onMore,
-  });
+  const _ListCard({required this.title, required this.children});
 
   final String title;
   final List<Widget> children;
-  final VoidCallback? onSort;
-
-  /// Null on the Starred tab, which has no list menu.
-  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -172,7 +132,7 @@ class _ListCard extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 12),
         child: Column(
           children: [
-            _CardHeader(title: title, onSort: onSort, onMore: onMore),
+            _CardHeader(title: title),
             ...children,
           ],
         ),
@@ -223,76 +183,6 @@ class _CardHeader extends StatelessWidget {
             ),
         ],
       ),
-    );
-  }
-}
-
-/// The list's card for a long list: the same look, built row by row as it
-/// scrolls (a non-lazy Column of thousands of rows cannot be laid out in
-/// time). Rows are not draggable here: a drag needs every row's position.
-class _LazyListCard extends StatelessWidget {
-  const _LazyListCard({
-    required this.title,
-    required this.rows,
-    required this.completed,
-    required this.onSort,
-    required this.onMore,
-  });
-
-  final String title;
-  final List<(TaskItemDto, bool)> rows;
-  final Widget? completed;
-  final VoidCallback onSort;
-  final VoidCallback onMore;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = Theme.of(context).colorScheme;
-    final color = cardColor(s);
-    const radius = Radius.circular(28);
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(8, 12, 8, 96),
-          sliver: SliverMainAxisGroup(
-            slivers: [
-              SliverToBoxAdapter(
-                child: Material(
-                  color: color,
-                  borderRadius: const BorderRadius.vertical(top: radius),
-                  child: _CardHeader(
-                    title: title,
-                    onSort: onSort,
-                    onMore: onMore,
-                  ),
-                ),
-              ),
-              SliverList.builder(
-                itemCount: rows.length,
-                itemBuilder: (context, i) => Material(
-                  color: color,
-                  child: TaskRow(
-                    rows[i].$1,
-                    key: ValueKey(rows[i].$1.id),
-                    isSubtask: rows[i].$2,
-                  ),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Material(
-                  color: color,
-                  borderRadius: const BorderRadius.vertical(bottom: radius),
-                  child: const SizedBox(height: 12),
-                ),
-              ),
-              if (completed != null) ...[
-                const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                SliverToBoxAdapter(child: completed),
-              ],
-            ],
-          ),
-        ),
-      ],
     );
   }
 }

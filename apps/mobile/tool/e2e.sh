@@ -67,6 +67,12 @@ run_test() { # <file> <test name>
     ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"} --plain-name "$2")
 }
 
+# Like run_test, but a PROFILE build driven by `flutter drive` (`flutter test`
+# has no --profile). No --plain-name there: the test is picked by PRIO_PERF_ONLY.
+run_profile() { # <file> (extra --dart-define flags in EXTRA_DEFINES)
+  (cd "$HERE" && timeout 1500 flutter drive --profile     --driver=test_driver/integration_test.dart --target="integration_test/$1"     -d "$DEVICE"     --dart-define=PRIO_KEY="$KEY" --dart-define=SYNC_URL="${TEST_URL:-$PHONE_URL}"     ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"})
+}
+
 # Every device call is capped, so a wedged emulator fails the run.
 adb_() { timeout 60 "$ADB" -s "$DEVICE" "$@"; }
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -442,11 +448,13 @@ case "$SCENARIO" in
     echo "tz_change_replans: ok"
     ;;
   perf)
-    EXTRA_DEFINES=(--dart-define=PRIO_PERF=true)
+    # Profile mode: debug numbers are not meaningful.
     # Both run even if the first fails, so every number is printed.
     rc=0
-    run_test perf_test.dart open_list_under_100ms || rc=1
-    run_test perf_test.dart scroll_smooth || rc=1
+    EXTRA_DEFINES=(--dart-define=PRIO_PERF=true --dart-define=PRIO_PERF_ONLY=open)
+    run_profile perf_test.dart || rc=1
+    EXTRA_DEFINES=(--dart-define=PRIO_PERF=true --dart-define=PRIO_PERF_ONLY=scroll)
+    run_profile perf_test.dart || rc=1
     [ "$rc" = 0 ] || fail "perf budgets missed (see the E2E-PERF lines)"
     echo "perf: ok"
     ;;

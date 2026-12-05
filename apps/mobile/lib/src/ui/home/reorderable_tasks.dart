@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../rust/api/types.dart';
@@ -9,34 +10,73 @@ import '../scope.dart';
 import '../theme.dart';
 import 'task_row.dart';
 
-/// A list's open tasks. When [enabled] (the list's sort is My order) a
-/// long-press lifts a row; dragging up or down reorders, right by one indent
-/// step makes it a subtask of the row above, left outdents. The row is only
-/// lifted: where it lands is [computeDrop]'s mapping to a `MoveTask`, and the
-/// core decides whether that is allowed. A long-press (not a plain fling)
+/// A list's card (header, open tasks, then the completed card), as one lazy
+/// scroll view for lists of any size: rows are built as they scroll in.
+///
+/// When [enabled] (the list's sort is My order) a long-press lifts a row;
+/// dragging up or down reorders, right by one indent step makes it a subtask
+/// of the row above, left outdents. The row is only lifted: where it lands is
+/// [computeDrop]'s mapping (on the flat row data, pure) to a `MoveTask`, and
+/// the core decides whether that is allowed. A long-press (not a plain fling)
 /// starts the drag, so the pager still switches tabs on a fling.
+///
+/// Only the rows near the screen exist, so the drop target is found from the
+/// rows that are built: the pointer is always over one of them (or over the
+/// card's header/footer, which means the first row / below the last). No
+/// estimated heights are needed. While a row is lifted the pointer is tracked
+/// by a [Listener] above the scroll view (a row that scrolls away is disposed
+/// together with its gesture detector), and a ticker scrolls the list when the
+/// pointer is near the top or bottom edge.
 class ReorderableTasks extends StatefulWidget {
   const ReorderableTasks({
     super.key,
     required this.listKey,
     required this.open,
     required this.enabled,
+    required this.header,
+    this.empty,
+    this.completed,
   });
 
   final ListKeyDto listKey;
   final List<TaskNodeDto> open;
   final bool enabled;
 
+  /// The card's title row.
+  final Widget header;
+
+  /// Shown in the card instead of rows when there are no open tasks.
+  final Widget? empty;
+
+  /// The Completed card, below the list card.
+  final Widget? completed;
+
   @override
   State<ReorderableTasks> createState() => _ReorderableTasksState();
 }
 
-class _ReorderableTasksState extends State<ReorderableTasks> {
+/// Distance from the top/bottom edge where dragging starts to scroll, and the
+/// top speed (dp per second) right at the edge.
+const _edge = 72.0;
+const _maxSpeed = 1400.0;
+
+class _ReorderableTasksState extends State<ReorderableTasks>
+    with SingleTickerProviderStateMixin {
   final _stack = GlobalKey();
   final _keys = <String, GlobalKey>{};
+  final _scroll = ScrollController();
+
+  // The open tasks flattened in display order (rebuilt when [open] changes).
+  late List<(TaskItemDto, bool)> _flat;
+  late List<DropRow> _drop;
+
+  Ticker? _ticker;
+  Duration _last = Duration.zero;
 
   String? _active;
   bool _activeIsSub = false;
+  Offset _origin = Offset.zero; // global pointer position at the lift
+  Offset _pointer = Offset.zero; // latest global pointer position
   double _dx = 0, _dy = 0;
   double _slotTop = 0, _slotHeight = 0;
   MoveToDto? _target;
@@ -44,15 +84,37 @@ class _ReorderableTasksState extends State<ReorderableTasks> {
 
   GlobalKey _keyOf(String id) => _keys.putIfAbsent(id, GlobalKey.new);
 
-  List<DropRow> get _rows => flatRows(widget.open);
+  @override
+  void initState() {
+    super.initState();
+    _flatten();
+  }
+
+  void _flatten() {
+    _flat = [
+      for (final n in widget.open) ...[
+        (n.task, false),
+        for (final sub in n.subtasks) (sub, true),
+      ],
+    ];
+    _drop = flatRows(widget.open);
+  }
 
   @override
   void didUpdateWidget(ReorderableTasks old) {
     super.didUpdateWidget(old);
+    if (!identical(old.open, widget.open)) _flatten();
     final a = _active;
-    if (a != null && (!widget.enabled || !_rows.any((r) => r.id == a))) {
+    if (a != null && (!widget.enabled || !_drop.any((r) => r.id == a))) {
       _clear();
     }
+  }
+
+  @override
+  void dispose() {
+    _ticker?.dispose();
+    _scroll.dispose();
+    super.dispose();
   }
 
   void _clear() {
@@ -60,69 +122,117 @@ class _ReorderableTasksState extends State<ReorderableTasks> {
     _dx = _dy = 0;
     _target = null;
     _lineY = null;
+    _ticker?.dispose();
+    _ticker = null;
   }
 
-  /// A row's vertical extent in the stack's coordinates.
-  (double, double)? _extent(String id) {
-    final box = _keyOf(id).currentContext?.findRenderObject();
-    final stack = _stack.currentContext?.findRenderObject();
-    if (box is! RenderBox || stack is! RenderBox || !box.attached) return null;
+  RenderBox? get _stackBox {
+    final box = _stack.currentContext?.findRenderObject();
+    return box is RenderBox && box.attached ? box : null;
+  }
+
+  /// A built row's vertical extent in the stack's coordinates; null when the
+  /// row is not built.
+  (double, double)? _extent(String id, RenderBox stack) {
+    final box = _keys[id]?.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
     final top = stack.globalToLocal(box.localToGlobal(Offset.zero)).dy;
     return (top, top + box.size.height);
   }
 
-  void _start(String id, bool isSub) {
-    final e = _extent(id);
+  void _start(String id, bool isSub, Offset at) {
+    final stack = _stackBox;
+    final e = stack == null ? null : _extent(id, stack);
     if (e == null) return;
     HapticFeedback.mediumImpact();
     setState(() {
       _active = id;
       _activeIsSub = isSub;
+      _origin = _pointer = at;
       _slotTop = e.$1;
       _slotHeight = e.$2 - e.$1;
       _dx = _dy = 0;
       _target = null;
       _lineY = null;
     });
+    _ticker = createTicker(_tick)..start();
+    _last = Duration.zero;
   }
 
-  void _move(Offset fromOrigin, Offset global) {
+  /// Recomputes the drop from the latest pointer position and the rows that
+  /// are built now.
+  void _update() {
     final id = _active;
-    if (id == null) return;
-    final stack = _stack.currentContext?.findRenderObject();
-    if (stack is! RenderBox) return;
-    final y = stack.globalToLocal(global).dy;
-    final rows = _rows;
+    final stack = _stackBox;
+    if (id == null || stack == null) return;
+    final y = stack.globalToLocal(_pointer).dy;
+    final rows = _drop;
+    final fromIdx = rows.indexWhere((r) => r.id == id);
     String? over;
     double? lineY;
-    final fromIdx = rows.indexWhere((r) => r.id == id);
+    (double, double)? lastBuilt;
     for (var i = 0; i < rows.length; i++) {
-      final e = _extent(rows[i].id);
+      final e = _extent(rows[i].id, stack);
       if (e == null) continue;
-      if (y < e.$2 || i == rows.length - 1 && y <= e.$2) {
+      lastBuilt = e;
+      final last = i == rows.length - 1;
+      if (y < e.$2 || last && y <= e.$2) {
         over = rows[i].id;
         lineY = i > fromIdx ? e.$2 : e.$1;
         break;
       }
     }
-    if (over == null) {
-      // Below the last row.
-      final last = _extent(rows.last.id);
-      lineY = last?.$2;
-    }
+    // Below the last row (the pointer is over the footer).
+    if (over == null) lineY = lastBuilt?.$2;
+    final delta = _pointer - _origin;
     final to = computeDrop(
       rows: rows,
       activeId: id,
       activeDepth: _activeIsSub ? 1 : 0,
       list: widget.listKey,
       overId: over,
-      dx: fromOrigin.dx,
+      dx: delta.dx,
     );
     setState(() {
-      _dx = fromOrigin.dx;
-      _dy = fromOrigin.dy;
+      _dx = delta.dx;
+      _dy = delta.dy;
       _target = to;
       _lineY = to == null ? null : lineY;
+    });
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (_active == null) return;
+    _pointer = e.position;
+    _update();
+  }
+
+  /// Scrolls while the pointer is within [_edge] of the top or bottom.
+  void _tick(Duration elapsed) {
+    final dt = (elapsed - _last).inMicroseconds / 1e6;
+    _last = elapsed;
+    final stack = _stackBox;
+    if (_active == null || stack == null || !_scroll.hasClients) return;
+    final y = stack.globalToLocal(_pointer).dy;
+    final h = stack.size.height;
+    final double v;
+    if (y < _edge) {
+      v = -((_edge - y) / _edge).clamp(0.0, 1.0);
+    } else if (y > h - _edge) {
+      v = ((y - (h - _edge)) / _edge).clamp(0.0, 1.0);
+    } else {
+      return;
+    }
+    final pos = _scroll.position;
+    final next = (pos.pixels + v * _maxSpeed * dt).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if (next == pos.pixels) return;
+    pos.jumpTo(next);
+    // The rows move on the next layout; then the drop is recomputed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _active != null) _update();
     });
   }
 
@@ -143,81 +253,123 @@ class _ReorderableTasksState extends State<ReorderableTasks> {
     );
   }
 
-  Widget _slot(TaskItemDto t, {required bool isSub}) {
+  Widget _slot(TaskItemDto t, bool isSub, Color card) {
     final lifted = _active == t.id;
     final row = TaskRow(t, isSubtask: isSub);
-    final child = KeyedSubtree(
-      key: _keyOf(t.id),
+    Widget child = Material(
+      color: card,
       // The lifted copy is drawn on top; its slot keeps the space.
       child: lifted ? Opacity(opacity: 0, child: row) : row,
     );
-    if (!widget.enabled) return child;
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onLongPressStart: (_) => _start(t.id, isSub),
-      onLongPressMoveUpdate: (d) => _move(d.offsetFromOrigin, d.globalPosition),
-      onLongPressEnd: (_) => _end(),
-      onLongPressCancel: () => setState(_clear),
-      child: child,
-    );
+    if (widget.enabled) {
+      child = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPressStart: (d) => _start(t.id, isSub, d.globalPosition),
+        child: child,
+      );
+    }
+    return KeyedSubtree(key: _keyOf(t.id), child: child);
   }
 
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
+    final card = cardColor(s);
+    const radius = Radius.circular(28);
     final active = _active;
     TaskItemDto? lifted;
     if (active != null) {
-      for (final n in widget.open) {
-        if (n.task.id == active) lifted = n.task;
-        for (final sub in n.subtasks) {
-          if (sub.id == active) lifted = sub;
-        }
+      for (final r in _flat) {
+        if (r.$1.id == active) lifted = r.$1;
       }
     }
-    return Stack(
-      key: _stack,
-      clipBehavior: Clip.none,
-      children: [
-        Column(
-          children: [
-            for (final n in widget.open) ...[
-              _slot(n.task, isSub: false),
-              for (final sub in n.subtasks) _slot(sub, isSub: true),
+    final noRows = _flat.isEmpty;
+    return Listener(
+      onPointerMove: _onMove,
+      onPointerUp: (_) => _end(),
+      onPointerCancel: (_) {
+        if (_active != null) setState(_clear);
+      },
+      child: Stack(
+        key: _stack,
+        fit: StackFit.expand,
+        children: [
+          CustomScrollView(
+            controller: _scroll,
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(8, 12, 8, 96),
+                sliver: SliverMainAxisGroup(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Material(
+                        color: card,
+                        borderRadius: const BorderRadius.vertical(top: radius),
+                        child: widget.header,
+                      ),
+                    ),
+                    if (noRows && widget.empty != null)
+                      SliverToBoxAdapter(
+                        child: Material(color: card, child: widget.empty),
+                      )
+                    else
+                      SliverList.builder(
+                        itemCount: _flat.length,
+                        itemBuilder: (context, i) =>
+                            _slot(_flat[i].$1, _flat[i].$2, card),
+                      ),
+                    SliverToBoxAdapter(
+                      child: Material(
+                        color: card,
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: radius,
+                        ),
+                        child: const SizedBox(height: 12),
+                      ),
+                    ),
+                    if (widget.completed != null) ...[
+                      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                      SliverToBoxAdapter(child: widget.completed),
+                    ],
+                  ],
+                ),
+              ),
             ],
-          ],
-        ),
-        if (lifted != null && _lineY != null)
-          Positioned(
-            left: 16,
-            right: 16,
-            top: _lineY! - 1,
-            child: IgnorePointer(child: Container(height: 2, color: s.primary)),
           ),
-        if (lifted != null)
-          Positioned(
-            left: 0,
-            right: 0,
-            top: _slotTop + _dy,
-            height: _slotHeight,
-            child: IgnorePointer(
-              child: Transform.translate(
-                offset: Offset(_dx.clamp(-indentPx * 1.5, indentPx * 1.5), 0),
-                child: Material(
-                  key: const ValueKey('lifted-row'),
-                  elevation: 8,
-                  borderRadius: BorderRadius.circular(12),
-                  color: Color.alphaBlend(
-                    s.primary.withValues(alpha: 0.12),
-                    cardColor(s),
+          if (lifted != null && _lineY != null)
+            Positioned(
+              left: 24,
+              right: 24,
+              top: _lineY! - 1,
+              child: IgnorePointer(
+                child: Container(height: 2, color: s.primary),
+              ),
+            ),
+          if (lifted != null)
+            Positioned(
+              left: 8,
+              right: 8,
+              top: _slotTop + _dy,
+              height: _slotHeight,
+              child: IgnorePointer(
+                child: Transform.translate(
+                  offset: Offset(_dx.clamp(-indentPx * 1.5, indentPx * 1.5), 0),
+                  child: Material(
+                    key: const ValueKey('lifted-row'),
+                    elevation: 8,
+                    borderRadius: BorderRadius.circular(12),
+                    color: Color.alphaBlend(
+                      s.primary.withValues(alpha: 0.12),
+                      card,
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: TaskRow(lifted, isSubtask: _activeIsSub),
                   ),
-                  clipBehavior: Clip.antiAlias,
-                  child: TaskRow(lifted, isSubtask: _activeIsSub),
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }

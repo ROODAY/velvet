@@ -13,7 +13,8 @@
 // - scroll_smooth: over a scroll after a warm-up scroll, the average frame
 //   build and raster times are at most 8 ms each, at most 5% of frames take
 //   over 16 ms, and the worst build is under 100 ms.
-// Runs through `tool/e2e.sh perf` (which passes PRIO_PERF=true) or with
+// Runs through `tool/e2e.sh perf` (a PROFILE build via `flutter drive`; debug
+// numbers mean nothing) (which passes PRIO_PERF=true) or with
 // `--dart-define=PRIO_PERF=true`; a plain `flutter test integration_test`
 // skips it.
 import 'dart:convert';
@@ -150,58 +151,70 @@ void main() {
     return;
   }
 
-  testWidgets('open_list_under_100ms', (tester) async {
-    final rig = await _bootWithFixture();
-    final home = rig.view();
-    final other = rig.view(const ListKeyDto.named('Errands'));
-    expect(home.open.length + home.completed.length, greaterThan(4000));
-    // The warm-up list is long too, so it runs the lazy list's code.
-    expect(other.open.length, greaterThan(lazyListRows));
+  // `flutter drive` has no --plain-name: PRIO_PERF_ONLY picks one test (the
+  // engine is one per process), empty runs both.
+  const only = String.fromEnvironment('PRIO_PERF_ONLY');
 
-    final sw = Stopwatch()..start();
-    rig.view();
-    final viewMs = sw.elapsedMilliseconds;
+  testWidgets(
+    'open_list_under_100ms',
+    skip: only.isNotEmpty && only != 'open',
+    (tester) async {
+      final rig = await _bootWithFixture();
+      final home = rig.view();
+      final other = rig.view(const ListKeyDto.named('Errands'));
+      expect(home.open.length + home.completed.length, greaterThan(4000));
+      // The warm-up list is long too, so it runs the lazy list's code.
+      expect(other.open.length, greaterThan(150));
 
-    // Cold: the first open of the run (theme, scope, JIT). Printed only.
-    final shown = ValueNotifier<ListKeyDto>(const ListKeyDto.named('Errands'));
-    sw
-      ..reset()
-      ..start();
-    final views = await _pumpPages(tester, rig, shown);
-    await tester.pump();
-    sw.stop();
-    // ignore: avoid_print
-    print('E2E-PERF open_list_cold_first_ms=${sw.elapsedMilliseconds}');
+      final sw = Stopwatch()..start();
+      rig.view();
+      final viewMs = sw.elapsedMilliseconds;
 
-    // Warm, uncached: empty the view cache, then open the big list.
-    Future<int> openUncached() async {
-      shown.value = const ListKeyDto.named('Errands');
-      views.refresh();
-      await tester.pump();
+      // Cold: the first open of the run (theme, scope, JIT). Printed only.
+      final shown = ValueNotifier<ListKeyDto>(
+        const ListKeyDto.named('Errands'),
+      );
       sw
         ..reset()
         ..start();
-      shown.value = const ListKeyDto.myTasks();
+      final views = await _pumpPages(tester, rig, shown);
       await tester.pump();
       sw.stop();
-      return sw.elapsedMilliseconds;
-    }
+      // ignore: avoid_print
+      print('E2E-PERF open_list_cold_first_ms=${sw.elapsedMilliseconds}');
 
-    final first = await openUncached();
-    final second = await openUncached();
-    // ignore: avoid_print
-    print(
-      'E2E-PERF listView_ms=$viewMs open_list_uncached_ms=$first '
-      'open_list_uncached_again_ms=$second rows=${home.open.length}',
-    );
-    expect(find.text('My Tasks'), findsWidgets);
-    expect(first, lessThan(100), reason: 'uncached open took $first ms');
-    expect(second, lessThan(100), reason: 'uncached open took $second ms');
-    binding.reportData ??= {};
-    binding.reportData!['open_list_ms'] = first;
-  });
+      // Warm, uncached: empty the view cache, then open the big list.
+      Future<int> openUncached() async {
+        shown.value = const ListKeyDto.named('Errands');
+        views.refresh();
+        await tester.pump();
+        sw
+          ..reset()
+          ..start();
+        shown.value = const ListKeyDto.myTasks();
+        await tester.pump();
+        sw.stop();
+        return sw.elapsedMilliseconds;
+      }
 
-  testWidgets('scroll_smooth', (tester) async {
+      final first = await openUncached();
+      final second = await openUncached();
+      // ignore: avoid_print
+      print(
+        'E2E-PERF listView_ms=$viewMs open_list_uncached_ms=$first '
+        'open_list_uncached_again_ms=$second rows=${home.open.length}',
+      );
+      expect(find.text('My Tasks'), findsWidgets);
+      expect(first, lessThan(100), reason: 'uncached open took $first ms');
+      expect(second, lessThan(100), reason: 'uncached open took $second ms');
+      binding.reportData ??= {};
+      binding.reportData!['open_list_ms'] = first;
+    },
+  );
+
+  testWidgets('scroll_smooth', skip: only.isNotEmpty && only != 'scroll', (
+    tester,
+  ) async {
     final rig = await _bootWithFixture();
     await _pumpPages(tester, rig, ValueNotifier(const ListKeyDto.myTasks()));
     await tester.pumpAndSettle();
