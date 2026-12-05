@@ -68,15 +68,22 @@ void main() {
   test('a_failing_workmanager_init_still_attaches_the_mode_listener', () async {
     SharedPreferences.setMockInitialValues({'mode': 'local'});
     final s = await AppSettings.load();
-    final applied = <DeviceMode>[];
+    final applied = <String>[];
     await setUpBackgroundSync(
       s,
       initialize: () async => throw Exception('no plugin'),
-      apply: (settings) async => applied.add(settings.mode),
+      apply: (settings, {required replace}) async =>
+          applied.add('${settings.mode.name}:$replace'),
     );
-    expect(applied, isEmpty);
+    // Registered at start even in local mode (the replan must keep running).
+    expect(applied, ['local:false']);
     s.mode = DeviceMode.synced;
     await Future<void>.delayed(Duration.zero);
-    expect(applied, [DeviceMode.synced]);
+    expect(applied, ['local:false', 'synced:true']);
+  });
+
+  test('periodic_run_is_registered_in_both_modes_network_only_to_sync', () {
+    expect(backgroundNeedsNetwork(DeviceMode.synced), isTrue);
+    expect(backgroundNeedsNetwork(DeviceMode.local), isFalse);
   });
 }

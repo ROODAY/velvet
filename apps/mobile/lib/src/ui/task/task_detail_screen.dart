@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -29,7 +31,8 @@ class TaskDetailScreen extends StatefulWidget {
   State<TaskDetailScreen> createState() => _TaskDetailScreenState();
 }
 
-class _TaskDetailScreenState extends State<TaskDetailScreen> {
+class _TaskDetailScreenState extends State<TaskDetailScreen>
+    with WidgetsBindingObserver {
   TaskItemDto? _task;
   late final TextEditingController _title;
   late final TextEditingController _details;
@@ -47,11 +50,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   /// The values the screen opened with, to send only what the user changed.
   TaskItemDto? _base;
 
+  /// Kept for the saves that run when there is no context (dispose).
+  PrioScope? _scope;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_init) return;
     _init = true;
+    _scope = PrioScope.of(context);
+    WidgetsBinding.instance.addObserver(this);
     final t = PrioScope.of(context).engine.task(widget.id);
     _task = _base = t;
     _title = TextEditingController(text: t?.title ?? '');
@@ -63,7 +71,60 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The process may be killed while the app is in the background, so the
+    // draft is saved as soon as the app is left.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _saveInBackground();
+    }
+  }
+
+  /// Saves the draft without waiting and without any context: for the app
+  /// being left and for the screen being torn down by something other than
+  /// back (a notification opening another task). Not while a leave, complete
+  /// or delete is under way (they own the draft), and not a draft that just
+  /// failed to save (the person was told and chose to discard it).
+  void _saveInBackground() {
+    final scope = _scope;
+    if (scope == null || _leaving || _draftUnchangedSinceFailure) return;
+    final patch = _patch();
+    if (patch == null) return;
+    // What is sent becomes the base now, so a leave right after sends only
+    // newer edits (and editing back to the old value still counts as a
+    // change). A failure puts the old base back.
+    final before = _base!;
+    _base = _asSaved(before, patch);
+    unawaited(
+      runCommand(
+        scope,
+        CommandDto.updateTask(id: widget.id, patch: patch),
+      ).then((out) {
+        if (out == null) _base = before;
+      }),
+    );
+  }
+
+  /// [b] with [patch] applied, as the draft now stands.
+  TaskItemDto _asSaved(TaskItemDto b, TaskPatchDto patch) => TaskItemDto(
+    id: b.id,
+    title: patch.title ?? b.title,
+    details: patch.details ?? b.details,
+    list: b.list,
+    parent: b.parent,
+    when: _when,
+    deadline: _deadline,
+    starred: _starred,
+    completed: b.completed,
+    completedAt: b.completedAt,
+    repeat: _repeat,
+    next: b.next,
+  );
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _saveInBackground();
     _title.dispose();
     _details.dispose();
     super.dispose();

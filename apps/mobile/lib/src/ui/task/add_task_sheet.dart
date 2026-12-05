@@ -5,6 +5,7 @@ import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../common/run_command.dart';
 import '../scope.dart';
+import 'date_fields.dart' show OutlinedInputChip;
 import 'date_time_picker.dart';
 
 /// The add-task bottom sheet: a title, an optional details field, a row of
@@ -184,12 +185,8 @@ class _AddSheetState extends State<_AddSheet> {
               if (when != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: InputChip(
-                    avatar: Icon(
-                      _repeat != null ? Icons.repeat : Icons.schedule,
-                      size: 18,
-                    ),
-                    label: Text(whenLabel(when, now, tz.local)),
+                  child: OutlinedInputChip(
+                    label: whenLabel(when, now, tz.local),
                     onPressed: _pickDate,
                     onDeleted: () => setState(() {
                       _when = null;

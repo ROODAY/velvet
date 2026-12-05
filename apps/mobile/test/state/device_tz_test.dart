@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/src/state/device_tz.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
 
 import '../support/fake_engine.dart';
 
@@ -38,5 +39,11 @@ void main() {
     await tz.apply();
     await Future<void>.delayed(Duration.zero);
     expect(n, 1);
+  });
+
+  test('usableZone falls_back_to_utc_for_an_unknown_name', () {
+    tzdata.initializeTimeZones();
+    expect(usableZone('Asia/Tokyo'), 'Asia/Tokyo');
+    expect(usableZone('Not/AZone'), 'UTC');
   });
 }

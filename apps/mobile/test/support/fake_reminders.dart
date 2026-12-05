@@ -81,6 +81,9 @@ class FakeNotifier implements Notifier {
   Future<Set<int>> activeIds() async => Set.of(posted);
 
   @override
+  Future<Set<int>> pendingIds() async => {for (final p in pending) p.id};
+
+  @override
   Future<void> cancel(int id) async {
     posted.remove(id);
     pending.removeWhere((s) => s.id == id);

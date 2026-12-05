@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../core/engine.dart' show PrioException;
 import 'notifier.dart';
 
 /// What to do with a tap or action on one of our notifications. The payload
@@ -26,6 +28,16 @@ class NotificationResponder {
   /// does this for background actions).
   final Future<void> Function(int notificationId)? dismiss;
 
+  /// "Mark completed" in the running app: a failure (a task gone, a store
+  /// error) is logged by kind or type, never an unhandled error.
+  void _complete(String id) {
+    complete(id).catchError((Object e) {
+      debugPrint(
+        'Mark completed failed: ${e is PrioException ? e.kind : e.runtimeType}',
+      );
+    });
+  }
+
   void handle(NotificationResponse r) {
     final id = r.payload;
     if (id == null || id.isEmpty) return;
@@ -37,7 +49,7 @@ class NotificationResponder {
         if (n != null) dismiss?.call(n);
         switch (r.actionId) {
           case actionComplete:
-            complete(id);
+            _complete(id);
           case actionReschedule:
             reschedule(id);
         }

@@ -114,18 +114,23 @@ Minor findings from the phase-3 reviews, none blocking. Each line gives where to
 Rust bridge (`rust/`)
 - `watch_changes` wiring, the `BridgeResult` alias versus frb's own, a lingering `spawn_watch` thread, reverse DTO conversions that only tests use (could be `cfg(test)`), and the uuid `v4` feature: small cleanups from Task 1 (`rust/src/`).
 - `debug_open_count()` is always compiled, not behind `debug_assertions` as briefed (a deliberate deviation so the integration tests can read it in profile builds).
-- A failed `initRust` is cached, so "Try again" on the boot-error screen cannot recover from an init failure, and a retried boot leaves partial setup (`lib/src/boot_guard.dart`).
+- A retried boot after a partial `_start` adds a second lifecycle listener, settings listener and tz channel handler (`lib/main.dart`, `lib/src/boot_guard.dart`).
+- `watch_changes` forwarding threads end only at the first revision after the listener is gone (`rust/src/engine.rs`); `generate_key` uses `expect` on OS randomness (acceptable, frb turns it into an exception).
 
 Mobile UI
 - Dart-side list-name trim is missing (the core rejects it, the message is generic) (`lib/src/ui/lists/new_list_screen.dart`).
 - `new_list_screen._done` catches only `PrioException`; other errors leave `_busy` true.
 - Add sheet: pressing back during `_busy` discards the draft while `AddTask` may still land (`lib/src/ui/task/add_task_sheet.dart`). The detail page's draft is not merged with changes that synced in meanwhile (stale base) (`task_detail_screen.dart`).
-- No accessibility move actions for reordering (`keyMove` is unused) and no cross-list drag; no edge autoscroll in the eager list; a one-frame snap-back flicker on drop (`reorderable_tasks.dart`, `lib/src/util/moves.dart`; its cross-list branch is untested).
+- No accessibility move actions for reordering (`keyMove` is unused) and no cross-list drag; a one-frame snap-back flicker on drop (`reorderable_tasks.dart`, `lib/src/util/moves.dart`; its cross-list branch is untested).
 - Lazy-list drag: `_builtRows` assumes a contiguous built range; per-move O(n) `computeDrop` allocations are unbenchmarked; no test for primary-pointer cancel.
 - The tab indicator follows the pager only on settle, and a same-count list replace may flicker for one frame (`lib/src/ui/home/home_screen.dart`).
 - The draft hash built from `repeatSummary` is lossy (`task_detail_screen.dart`); the `_complete` failure text is generic.
 - `mounted` checks after awaits in the drag handlers are thin (`reorderable_tasks.dart`).
-- Large text scale: fixed 40 dp calendar rows, 42 dp labels and 52 dp boxes on the Repeats page clip (`date_time_picker.dart`, `repeat_dialog.dart`).
+- Large text scale: fixed 40 dp calendar rows clip, and the date dialog's time row (`date_time_picker.dart:186`) overflows by about 50 px at 2x.
+- Dialog buttons: Prio-own dialogs use `FilledButton` to confirm, Google-parity ones two `TextButton`s (not in `phase3-differences.md`). Two date/time label paths remain (`date_labels.dart` 12 h versus `MaterialLocalizations`, and the Repeats "Starts" label and pickers). The list menu sheet uses 56 dp plain rows. Weekday circles (40 dp) and calendar cells are under 48 dp.
+- Accessibility: task rows say "Mark complete" without the title and the star tooltip reads as state; tasks have no TalkBack reorder; the Repeats error and Create-key "Setting up sync" are not live regions; the date and key dialogs have no `semanticLabel`.
+- Reorder: a drag target can be stale after a sync lands mid-drag (recompute post-frame in `didUpdateWidget`), `_primary` is not reset when a drag is cleared, and the row `GlobalKey`s lack `findChildIndexCallback` (`reorderable_tasks.dart`).
+- Missing `mounted` checks in `_pickStart`/`_pickEnd`/`_pickTime` (`repeat_dialog.dart`) and `_grant` (`permissions_screen.dart`); tab label "1 active tasks" plural; the Starred tab is a non-lazy list; the detail bottom bar rides above the keyboard; `_onBar` captures a controller that may be replaced (`home_screen.dart`).
 - `SettingsTile` lives in `settings_screen.dart` and `permissions_screen.dart` imports it; some import orders are off.
 - `delete_all_completed_confirms` in `test/ui/lists_test.dart` is misnamed (the ledger flagged the name).
 - Thin tests: FAB size, tab and chip weight, `deadlineIcon` and no-star-on-completed are only pinned by the goldens; no keyboard test on the detail page; no test that tapping the Repeats "After" field focuses it; `presetLabel`/`repeatLabel` untested; `dark_theme_builds` is thin.
@@ -134,7 +139,10 @@ Mobile UI
 
 Reminders and background (`lib/src/reminders/`, `lib/src/background/`)
 - The midnight timer is not re-armed on a live zone change, only on the next refresh, and that is untested (`reminder_scheduler.dart`). `DeviceTz.apply` has no overlap guard and an unhandled `setTz` failure; a failed `apply()` on resume is swallowed silently (`lib/src/state/device_tz.dart`).
-- A timer armed before a force-stop is treated as shown after it, so it never late-fires; posted notifications older than 48 h are not cleaned up.
+- Posted notifications older than 48 h are not cleaned up.
+- A reminder due while the phone was off is posted late at the next replan or periodic run only if the OS still holds its timer (the plugin's boot receiver otherwise re-fires it at once without the "Late:" prefix); a reminder whose exact-alarm permission was revoked is dropped by the plugin at boot.
+- Sync controller: the 60 s tick and resume set `_pending` during a hung sync (back-to-back syncs, status flaps `syncing`/`offline`); an abandoned run that later succeeds never updates `lastSynced`, and `bounded` logs "boot: sync timed out" for it (`sync_controller.dart`, `bounded.dart`).
+- `AppSettings.reload` and `saveShown` notify on every call (string lists never compare equal), so each replan rebuilds the root `MaterialApp`; a `changes()` stream error has no `onError`; `cancelAll()` then `schedule()` in a replan is not atomic (`settings.dart`, `engine.dart`, `reminder_scheduler.dart`).
 - `saveShown` read-modify-write is not atomic across the UI and background isolates (no cross-isolate lock); armed timers are last-writer-wins and can drop entries. The re-fire window is small (`reminder_scheduler.dart`).
 - `Workmanager.initialize` failure is only logged and leaves no listener (`background.dart`).
 - Mark completed from a notification: a replay can re-complete after the user uncompleted in the app (narrow window), and an `exec` failure after open drops the action (`pending_actions.dart`).
@@ -156,7 +164,10 @@ Performance
 Web image and CI (`deploy/web/`, `.github/workflows/ci.yml`)
 - The nginx 1.27 pin ages (Renovate should bump it); `wasm-pack` is installed with `cargo install` in the image build, which is slow; the push step is a second build (rely on the cache); IPv4 only; errors before the first `location` lack the security headers.
 - The image build was verified only in CI at deploy time (Task 14), not locally (no Docker on the dev machine).
-- A debug-signing warning prints on every Gradle configure when `key.properties` is absent (`android/app/build.gradle*`).
+- A debug-signing warning prints on every Gradle configure when `key.properties` is absent, and a release then signs with the debug key silently; consider failing when an opt-in flag is set (`android/app/build.gradle*`).
+- No clickjacking protection: the CSP has no `frame-ancestors` (the CI check needs header == meta); add `X-Frame-Options: DENY` with its own assertion (`deploy/web/security-headers.conf`).
+- The CI jobs `web-image`, `mobile`, `android-emulator` and `ios` have never run on GitHub; push a throwaway PR first. `cargo install flutter_rust_bridge_codegen` is uncached. GHCR package visibility is an owner step. Image bases are unpinned (`rust:1-bookworm`, NodeSource setup script).
+- Whether a scheduled reminder fires from the R8-minified release APK is unverified; add it to the owner's checklist after the first signed build. iOS has no `BGTaskSchedulerPermittedIdentifiers`, so background work is Android-only.
 
 Docs and tests
 - Goldens are Windows-only (`test/goldens`); CI excludes the `golden` tag, so a rendering regression in CI is not caught.

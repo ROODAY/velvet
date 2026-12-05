@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -237,9 +239,7 @@ class _RepeatPageState extends State<_RepeatPage> {
             const SizedBox(height: 8),
             Row(
               children: [
-                SizedBox(
-                  width: 64,
-                  height: 52,
+                _NumberBox(
                   child: TextField(
                     key: const Key('repeat-interval'),
                     controller: _interval,
@@ -407,9 +407,7 @@ class _RepeatPageState extends State<_RepeatPage> {
                         _set(_form.copyWith(endKind: EndKind.after)),
                     child: Row(
                       children: [
-                        SizedBox(
-                          width: 64,
-                          height: 52,
+                        _NumberBox(
                           child: TextField(
                             key: const Key('repeat-after'),
                             controller: _after,
@@ -452,6 +450,24 @@ class _RepeatPageState extends State<_RepeatPage> {
   }
 }
 
+/// The box of a number field: 52dp high and 64dp wide at normal text size,
+/// growing with the text scale so the digits are not clipped.
+class _NumberBox extends StatelessWidget {
+  const _NumberBox({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return SizedBox(
+      width: max(64, scaler.scale(40) + 24),
+      height: max(52, scaler.scale(24) + 28),
+      child: child,
+    );
+  }
+}
+
 /// A 52dp outlined box, as Google's Repeats fields: tappable when [onTap] is
 /// set, with an optional trailing widget (a clear button).
 class _OutlinedBox extends StatelessWidget {
@@ -473,7 +489,7 @@ class _OutlinedBox extends StatelessWidget {
     final s = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(4);
     Widget box = Container(
-      height: 52,
+      constraints: const BoxConstraints(minHeight: 52),
       padding: const EdgeInsets.only(left: 16),
       decoration: BoxDecoration(
         borderRadius: radius,
@@ -563,9 +579,13 @@ class _RadioRow<T> extends StatelessWidget {
               ),
             ),
             if (label != null)
-              SizedBox(
-                width: child == null ? null : 42,
-                height: 48,
+              // At least 42dp wide (so the fields line up), wider when the
+              // scaled text needs it; at least 48dp high.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: child == null ? 0 : 42,
+                  minHeight: 48,
+                ),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(label!, style: const TextStyle(fontSize: 16)),

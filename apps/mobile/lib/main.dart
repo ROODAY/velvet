@@ -8,7 +8,6 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
-import 'package:timezone/timezone.dart' as tz;
 
 import 'src/background/background.dart';
 import 'src/background/pending_actions.dart';
@@ -81,12 +80,9 @@ Future<void> _boot() async {
   return _start(dir, zone);
 }
 
-Future<void> _start(Directory dir, String zone) async {
-  try {
-    tz.setLocalLocation(tz.getLocation(zone));
-  } on Object {
-    // Unknown zone name: labels fall back to UTC.
-  }
+Future<void> _start(Directory dir, String deviceZone) async {
+  // An unknown zone name falls back to UTC rather than failing every boot.
+  final zone = usableZone(deviceZone);
   final engine = RustEngineApi();
   await bounded('open engine', engine.open(dir.path, zone), _openLimit);
 
@@ -99,8 +95,8 @@ Future<void> _start(Directory dir, String zone) async {
     await seedForDebug(engine, settings);
   }
   final keys = KeyStore();
-  // Background sync follows the mode: registered while synced, cancelled
-  // otherwise (local mode makes no request at all).
+  // The periodic background run (replan, and sync when synced) is registered
+  // in both modes; local mode makes no network request.
   await setUpBackgroundSync(settings);
   try {
     await bounded(

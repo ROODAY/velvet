@@ -44,6 +44,10 @@ abstract class Notifier {
   /// Ids of this app's notifications currently in the shade.
   Future<Set<int>> activeIds();
 
+  /// Ids of the timers the OS still holds: scheduled and not yet fired. A
+  /// timer that fired is gone from this list even if it was dismissed since.
+  Future<Set<int>> pendingIds();
+
   /// Removes one notification (shown or scheduled) by id.
   Future<void> cancel(int id);
 }
@@ -165,6 +169,12 @@ class LocalNotifier implements Notifier {
       for (final n in await plugin.getActiveNotifications())
         if (n.id != null) n.id!,
     };
+  }
+
+  @override
+  Future<Set<int>> pendingIds() async {
+    await _ready();
+    return {for (final n in await plugin.pendingNotificationRequests()) n.id};
   }
 
   @override

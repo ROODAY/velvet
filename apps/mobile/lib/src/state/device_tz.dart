@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -43,5 +44,23 @@ class DeviceTz {
     channel.setMethodCallHandler((call) async {
       if (call.method == 'changed') await apply();
     });
+  }
+}
+
+/// The zone to open the engine with: [zone] if the timezone database knows it
+/// (also made the local zone for labels), else UTC. A name the core rejects
+/// would otherwise fail every boot. Needs the database loaded.
+String usableZone(String zone) {
+  try {
+    tz.setLocalLocation(tz.getLocation(zone));
+    return zone;
+  } on Object {
+    debugPrint('unknown device time zone, using UTC');
+    try {
+      tz.setLocalLocation(tz.UTC);
+    } on Object {
+      // Labels keep the default zone.
+    }
+    return 'UTC';
   }
 }

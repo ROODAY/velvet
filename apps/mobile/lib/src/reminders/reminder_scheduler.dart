@@ -126,11 +126,23 @@ class ReminderScheduler {
       debugPrint('settings reload failed: ${e.runtimeType}');
     }
     final nowMs = _clock.now().millisecondsSinceEpoch;
-    // Timers the OS fired without Dart are shown by now.
+    // Timers the OS fired without Dart are shown by now. One whose time has
+    // passed but which the OS still holds never fired (the phone was off, or
+    // the app was force-stopped): it is left out of `shown`, so the plan posts
+    // it late (within the core's late window).
     final armed = _settings.armedReminders;
     final shownNow = Map<String, int>.of(_settings.shownReminders);
+    var pending = const <int>{};
+    try {
+      pending = await _notifier.pendingIds();
+    } on Object catch (e) {
+      // Unknown: treat past timers as fired (never a double post).
+      debugPrint('listing pending timers failed: ${e.runtimeType}');
+    }
     armed.forEach((key, fireAt) {
-      if (fireAt <= nowMs) shownNow[key] = fireAt;
+      if (fireAt <= nowMs && !pending.contains(notificationId(key))) {
+        shownNow[key] = fireAt;
+      }
     });
     final shown = Map<String, int>.of(_policy.pruneShown(shownNow, nowMs));
     final list = _engine.reminders(

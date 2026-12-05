@@ -2,9 +2,11 @@ import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/settings.dart';
+import 'package:prio/src/ui/task/task_detail_screen.dart';
 import 'package:prio/src/ui/task/date_fields.dart';
 import 'package:prio/src/util/repeat_presets.dart';
 
@@ -421,6 +423,44 @@ void main() {
     expect(engine.commands, isEmpty);
   });
 
+  testWidgets('pausing_the_app_saves_the_draft', (tester) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Call mum'),
+      'Call dad',
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pumpAndSettle();
+    final u = _updates(engine).single as CommandDto_UpdateTask;
+    expect(u.id, 'b');
+    expect(u.patch.title, 'Call dad');
+    // Leaving afterwards does not send the same edit again.
+    await _back(tester);
+    expect(_updates(engine), hasLength(1));
+  });
+
+  testWidgets('a_notification_opening_another_task_keeps_the_edit', (
+    tester,
+  ) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Call mum'),
+      'Call dad',
+    );
+    // What main.dart's openTask does for a tapped notification.
+    final router = GoRouter.of(tester.element(find.byType(TaskDetailScreen)));
+    router.go('/');
+    router.push('/task/a');
+    await tester.pumpAndSettle();
+    final u = _updates(engine).single as CommandDto_UpdateTask;
+    expect(u.id, 'b');
+    expect(u.patch.title, 'Call dad');
+  });
+
   testWidgets('back_saves_and_empty_title_keeps_previous', (tester) async {
     final engine = _setup();
     await pumpPrio(tester, engine);
@@ -596,6 +636,47 @@ void main() {
       await tester.tap(find.text(day));
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
+    }
+
+    for (final scale in [1.3, 2.0]) {
+      for (final freq in ['week', 'month']) {
+        testWidgets('repeats_page_fits_at_text_scale_${scale}_$freq', (
+          tester,
+        ) async {
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          // The page is opened at normal size (the date dialog it comes from
+          // is not under test), then scaled.
+          await openFresh(tester);
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          await tester.pumpAndSettle();
+          if (freq == 'month') {
+            await tester.tap(find.byKey(const Key('repeat-freq')));
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('month').last);
+            await tester.pumpAndSettle();
+          }
+          // No overflow errors.
+          final ex = tester.takeException();
+          expect(ex, isNull);
+          // "After" stays on one line, like "Never" (a narrower label box
+          // would wrap it mid-word).
+          expect(
+            tester.getSize(find.text('After')).height,
+            tester.getSize(find.text('Never')).height,
+          );
+          // The number fields are tall enough for their (scaled) digits.
+          final field = tester.getSize(
+            find.byKey(const Key('repeat-interval')),
+          );
+          final digits = tester.getSize(
+            find.descendant(
+              of: find.byKey(const Key('repeat-interval')),
+              matching: find.byType(EditableText),
+            ),
+          );
+          expect(field.height, greaterThanOrEqualTo(digits.height + 16));
+        });
+      }
     }
 
     testWidgets('existing_daily_rule_shows_day_and_no_weekdays', (

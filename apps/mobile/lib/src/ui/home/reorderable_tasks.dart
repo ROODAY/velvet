@@ -136,8 +136,9 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     _dx = _dy = 0;
     _target = null;
     _lineY = null;
-    _ticker?.dispose();
-    _ticker = null;
+    // Stopped, not disposed: SingleTickerProviderStateMixin makes one ticker
+    // for the State's life, so a disposed one cannot be made again.
+    _ticker?.stop();
   }
 
   RenderBox? get _stackBox {

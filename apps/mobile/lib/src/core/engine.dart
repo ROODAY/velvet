@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import '../rust/api/engine.dart' as rust;
@@ -57,10 +58,32 @@ abstract class EngineApi {
 
 Future<void>? _rustInit;
 
+// A load that failed after the bridge took its state (a failing Rust
+// initialiser) leaves it initialised: a second `RustLib.init` would throw
+// "twice", so the retry accepts that state.
+Future<void> _loadRust(ExternalLibrary? l) => RustLib.instance.initialized
+    ? Future<void>.value()
+    : RustLib.init(externalLibrary: l);
+
 /// Loads the Rust library once per isolate. [externalLibrary] is for host
 /// tests only.
-Future<void> initRust({ExternalLibrary? externalLibrary}) =>
-    _rustInit ??= RustLib.init(externalLibrary: externalLibrary);
+///
+/// A failed load is not kept, so a retry (the boot screen's "Try again") loads
+/// again. [load] is for tests.
+Future<void> initRust({
+  ExternalLibrary? externalLibrary,
+  @visibleForTesting Future<void> Function(ExternalLibrary?)? load,
+}) {
+  final existing = _rustInit;
+  if (existing != null) return existing;
+  final run = (load ?? _loadRust)(externalLibrary);
+  _rustInit = run;
+  // Reset on failure only if this is still the cached attempt.
+  run.catchError((Object _) {
+    if (identical(_rustInit, run)) _rustInit = null;
+  });
+  return run;
+}
 
 /// Runs [f], turning a [BridgeError] into a [PrioException].
 T _guard<T>(T Function() f) {

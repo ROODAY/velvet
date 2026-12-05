@@ -164,6 +164,35 @@ void main() {
     expect(engine.commands, hasLength(1));
   });
 
+  testWidgets('two_edge_drags_in_a_row_both_autoscroll', (tester) async {
+    final engine = _engine(1000);
+    await pumpPrio(tester, engine);
+    final bottom =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+
+    Future<void> edgeDrag(Finder row) async {
+      final startAt = tester.getCenter(row);
+      final g = await tester.startGesture(startAt);
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.byKey(const ValueKey('lifted-row')), findsOneWidget);
+      await g.moveTo(Offset(startAt.dx, bottom - 8));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await g.up();
+      await tester.pumpAndSettle();
+    }
+
+    await edgeDrag(find.text('Task 1'));
+    // The list is far down now: take the first row on screen.
+    final onScreen = find.textContaining('Task ').hitTestable();
+    await edgeDrag(onScreen.at(3));
+    // The second drag's ticker would have thrown (a disposed ticker made
+    // again by the single-ticker mixin).
+    expect(tester.takeException(), isNull);
+    expect(engine.commands, hasLength(2));
+  });
+
   testWidgets('drag_autoscrolls_at_edge', (tester) async {
     final engine = _engine(1000);
     await pumpPrio(tester, engine);

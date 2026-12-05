@@ -173,6 +173,26 @@ void main() {
     expect(again.shown, isEmpty);
   });
 
+  test('armed_past_due_that_never_fired_posts_late_once', () async {
+    final at = nowMs + 60000;
+    engine.remindersResult = [reminder('off', at)];
+    final s = make();
+    await s.replan();
+    expect(notifier.pending, hasLength(1));
+
+    // The phone was off (or force-stopped): the timer never fired, so it is
+    // still pending in the OS list when the app next replans.
+    clock.set(testNow.add(const Duration(minutes: 20)));
+    await s.replan();
+    expect(notifier.shown.map((n) => n.title), ['Late: T off']);
+    expect(settings.shownReminders, {'off@$at': at});
+
+    // A second replan does not post it again.
+    await s.replan();
+    expect(notifier.shown, hasLength(1));
+    expect(notifier.pending, isEmpty);
+  });
+
   test('native_fire_survives_new_scheduler_before_any_replan', () async {
     final at = nowMs + 60000;
     engine.remindersResult = [reminder('soon', at)];

@@ -102,4 +102,22 @@ void main() {
       expect(xml, contains(c));
     }
   });
+
+  test('a_failing_complete_is_caught_not_unhandled', () async {
+    final r = NotificationResponder(
+      openTask: (_) {},
+      reschedule: (_) {},
+      complete: (_) async => throw StateError('gone'),
+    );
+    r.handle(
+      const NotificationResponse(
+        notificationResponseType:
+            NotificationResponseType.selectedNotificationAction,
+        actionId: actionComplete,
+        payload: 't',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    // An unhandled async error would fail this test.
+  });
 }

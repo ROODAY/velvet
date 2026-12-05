@@ -7,7 +7,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
-import 'package:timezone/timezone.dart' as tz;
 import 'package:workmanager/workmanager.dart';
 
 import '../core/engine.dart';
@@ -18,6 +17,7 @@ import '../state/clock.dart';
 import '../state/key_store.dart';
 import '../state/settings.dart';
 import '../util/bounded.dart';
+import '../state/device_tz.dart';
 import 'pending_actions.dart';
 
 /// The Workmanager task name and the unique name of the periodic request.
@@ -48,18 +48,22 @@ class BackgroundContext {
       step,
     );
     final dir = Directory('${support.path}/prio')..createSync(recursive: true);
-    final zone = (await bounded(
-      'device time zone',
-      FlutterTimezone.getLocalTimezone(),
-      step,
-    )).identifier;
-    try {
-      tz.setLocalLocation(tz.getLocation(zone));
-    } on Object {
-      // Unknown zone name: labels fall back to UTC.
-    }
+    final zone = usableZone(
+      (await bounded(
+        'device time zone',
+        FlutterTimezone.getLocalTimezone(),
+        step,
+      )).identifier,
+    );
     final engine = RustEngineApi();
     await bounded('open engine', engine.open(dir.path, zone), step);
+    // The process may be alive from an earlier run, with the engine opened in
+    // another zone: `open` is then a no-op, so apply the device's zone.
+    try {
+      await bounded('set time zone', engine.setTz(zone), step);
+    } on Object catch (e) {
+      debugPrint('background setTz failed: ${e.runtimeType}');
+    }
     final settings = await bounded('load settings', AppSettings.load(), step);
     final notifier = LocalNotifier(FlutterLocalNotificationsPlugin());
     // Taps are handled by the app, not here.
@@ -154,13 +158,15 @@ Future<void> runNotificationAction(
   }
 }
 
-/// Initialises Workmanager and keeps the periodic sync in step with the mode.
-/// A failing initialise (logged by type) does not skip the mode listener: the
+/// Initialises Workmanager and keeps the periodic run registered. It runs in
+/// both modes: the reminder replan must always happen (timers are armed only a
+/// week ahead), and the sync step is skipped in local mode. A failing
+/// initialise (logged by type) does not skip the mode listener: the
 /// registration itself logs and swallows its own failures.
 Future<void> setUpBackgroundSync(
   AppSettings settings, {
   Future<void> Function()? initialize,
-  Future<void> Function(AppSettings)? apply,
+  Future<void> Function(AppSettings, {required bool replace})? apply,
 }) async {
   final doApply = apply ?? applyBackgroundSync;
   try {
@@ -179,9 +185,10 @@ Future<void> setUpBackgroundSync(
     final synced = settings.mode == DeviceMode.synced;
     if (synced == syncedBefore) return;
     syncedBefore = synced;
-    unawaited(doApply(settings));
+    // The network requirement follows the mode, so the request is replaced.
+    unawaited(doApply(settings, replace: true));
   });
-  if (syncedBefore) unawaited(doApply(settings));
+  unawaited(doApply(settings, replace: false));
 }
 
 /// "Mark completed" arrives here, on a background isolate of the app's one
@@ -199,32 +206,37 @@ void callbackDispatcher() {
   });
 }
 
-/// Registers the periodic sync: every 15 minutes (the Android minimum), only
-/// with a network, kept if already registered. Only in synced mode.
-Future<void> registerBackgroundSync(AppSettings settings) async {
-  if (settings.mode != DeviceMode.synced) return;
-  await Workmanager().registerPeriodicTask(
-    syncTaskName,
-    syncTaskName,
-    frequency: const Duration(minutes: 15),
-    constraints: Constraints(networkType: NetworkType.connected),
-    existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
-  );
-}
+/// Whether the periodic run needs a network: only to sync.
+bool backgroundNeedsNetwork(DeviceMode mode) => mode == DeviceMode.synced;
 
-/// Stops the periodic sync (sync was turned off).
-Future<void> cancelBackgroundSync() =>
-    Workmanager().cancelByUniqueName(syncTaskName);
+/// Registers the periodic run: every 15 minutes (the Android minimum), in
+/// both modes. With a network only when synced (local mode makes no request,
+/// and a replan must not wait for one). Kept if already registered, unless
+/// [replace] (the mode changed).
+Future<void> registerBackgroundSync(
+  AppSettings settings, {
+  bool replace = false,
+}) => Workmanager().registerPeriodicTask(
+  syncTaskName,
+  syncTaskName,
+  frequency: const Duration(minutes: 15),
+  constraints: Constraints(
+    networkType: backgroundNeedsNetwork(settings.mode)
+        ? NetworkType.connected
+        : NetworkType.notRequired,
+  ),
+  existingWorkPolicy: replace
+      ? ExistingPeriodicWorkPolicy.update
+      : ExistingPeriodicWorkPolicy.keep,
+);
 
-/// Keeps the periodic request in step with the mode: registered while synced,
-/// cancelled otherwise. Local mode makes no request.
-Future<void> applyBackgroundSync(AppSettings settings) async {
+/// Keeps the periodic request registered. Logs and swallows failures.
+Future<void> applyBackgroundSync(
+  AppSettings settings, {
+  required bool replace,
+}) async {
   try {
-    if (settings.mode == DeviceMode.synced) {
-      await registerBackgroundSync(settings);
-    } else {
-      await cancelBackgroundSync();
-    }
+    await registerBackgroundSync(settings, replace: replace);
   } on Object catch (e) {
     debugPrint('background sync registration failed: ${e.runtimeType}');
   }
