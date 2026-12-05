@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -177,9 +178,9 @@ void main() {
 }
 
 // A sync that never answers must not block a join, its hold or later syncs
-// for ever.
+// for ever, and is being offline, not an error.
 void hangGuardTests() {
-  test('a_hung_sync_is_given_up_and_does_not_block_a_join', () async {
+  test('sync_timeout_is_offline_not_error', () async {
     final r = await rig(DeviceMode.synced);
     r.engine.gate = Completer<void>(); // sync waits for ever
     var ran = false;
@@ -191,12 +192,43 @@ void hangGuardTests() {
       fa.flushMicrotasks();
     });
     expect(ran, isTrue);
-    expect(r.sync.status, SyncStatus.error);
+    expect(r.sync.status, SyncStatus.offline);
+    expect(r.sync.lastSynced, isNull);
     // Nothing is left in flight or held: the next sync runs.
     r.engine.gate = null;
     final before = r.syncs;
     await r.sync.syncNow();
     expect(r.syncs, before + 1);
     expect(r.sync.status, SyncStatus.idle);
+  });
+
+  test('late_abandoned_sync_does_not_overwrite_state', () async {
+    final r = await rig(DeviceMode.synced);
+    final gate = Completer<void>();
+    r.engine.gate = gate;
+    r.engine.syncResult = const SyncResultDto(changed: true);
+    var emitted = 0;
+    r.sync.synced.listen((_) => emitted++);
+    fakeAsync((fa) {
+      r.sync.syncNow();
+      fa.flushMicrotasks();
+      fa.elapse(const Duration(minutes: 4));
+      fa.flushMicrotasks();
+      expect(r.sync.status, SyncStatus.offline);
+      // The abandoned run now finishes.
+      gate.complete();
+      fa.flushMicrotasks();
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(r.sync.status, SyncStatus.offline);
+    expect(r.sync.lastSynced, isNull);
+    expect(emitted, 0);
+  });
+
+  test('a_socket_failure_is_offline', () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.failNextRaw = const SocketException('down');
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.offline);
   });
 }

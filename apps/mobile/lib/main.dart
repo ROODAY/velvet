@@ -9,9 +9,10 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
-import 'package:workmanager/workmanager.dart';
 
 import 'src/background/background.dart';
+import 'src/background/pending_actions.dart';
+import 'src/boot_guard.dart';
 import 'src/core/engine.dart';
 import 'src/debug_seed.dart';
 import 'src/reminders/notification_responder.dart';
@@ -49,6 +50,12 @@ NotificationResponder? debugNotificationResponder;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // A failed or timed-out bootstrap shows "Prio couldn't start" with a retry,
+  // never a blank app.
+  await guardedBoot(_boot, show: runApp);
+}
+
+Future<void> _boot() async {
   // Every wait before the first frame is bounded and named in the log: one
   // that never answered would leave the app on its splash screen.
   const step = Duration(seconds: 20);
@@ -94,23 +101,7 @@ Future<void> _start(Directory dir, String zone) async {
   final keys = KeyStore();
   // Background sync follows the mode: registered while synced, cancelled
   // otherwise (local mode makes no request at all).
-  try {
-    await bounded(
-      'workmanager init',
-      Workmanager().initialize(callbackDispatcher),
-      const Duration(seconds: 10),
-    );
-    var syncedBefore = settings.mode == DeviceMode.synced;
-    settings.addListener(() {
-      final synced = settings.mode == DeviceMode.synced;
-      if (synced == syncedBefore) return;
-      syncedBefore = synced;
-      unawaited(applyBackgroundSync(settings));
-    });
-    if (syncedBefore) unawaited(applyBackgroundSync(settings));
-  } on Object catch (e) {
-    debugPrint('background sync unavailable: ${e.runtimeType}');
-  }
+  await setUpBackgroundSync(settings);
   try {
     await bounded(
       'key store read',
@@ -127,7 +118,15 @@ Future<void> _start(Directory dir, String zone) async {
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
   // A new zone changes what "today" is; the engine's index may not change, so
   // nothing else would tell the views.
-  deviceTz.changed.listen((_) => views.refresh());
+  views.followZone(deviceTz.changed);
+  // Actions a background run could not do (the engine did not open in time).
+  unawaited(
+    replayPendingActions(engine, settings).then((ran) {
+      if (ran == 0) return;
+      sync.onLocalEdit();
+      views.refresh();
+    }),
+  );
 
   final navKey = GlobalKey<NavigatorState>();
 

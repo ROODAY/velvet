@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -32,6 +33,7 @@ class SyncController extends ChangeNotifier {
   int _holds = 0;
   bool _pending = false;
   bool _disposed = false;
+  int _runId = 0;
 
   SyncController(
     this._engine,
@@ -96,22 +98,33 @@ class SyncController extends ChangeNotifier {
   }
 
   Future<void> _run() async {
+    final token = ++_runId;
     try {
-      await bounded('sync', _runOnce(), syncLimit);
+      await bounded('sync', _runOnce(token), syncLimit);
     } on TimeoutException {
-      _setStatus(SyncStatus.error);
+      // Not reaching the server in time is being offline, not an error. The
+      // run is abandoned: whatever it does later is ignored.
+      if (token == _runId) {
+        _runId++;
+        _setStatus(SyncStatus.offline);
+      }
     }
   }
 
-  Future<void> _runOnce() async {
+  /// A run's token is current until a newer run starts or it is abandoned.
+  bool _current(int token) => token == _runId;
+
+  Future<void> _runOnce(int token) async {
     try {
       final key = await _keys.read();
+      if (!_current(token)) return;
       if (key == null) {
         _setStatus(SyncStatus.error);
         return;
       }
       _setStatus(SyncStatus.syncing);
       final result = await _engine.sync(key);
+      if (!_current(token)) return;
       lastSynced = _clock.now();
       try {
         final id = _engine.keyClientId(key);
@@ -122,16 +135,22 @@ class SyncController extends ChangeNotifier {
       _setStatus(SyncStatus.idle);
       if (result.changed && !_synced.isClosed) _synced.add(null);
     } on PrioException catch (e) {
+      if (!_current(token)) return;
       _setStatus(switch (e.kind) {
         // Never an error to the person: offline, last synced unchanged.
         'sync_unreachable' => SyncStatus.offline,
         'sync_rejected' => SyncStatus.rejected,
         _ => SyncStatus.error,
       });
+    } on TimeoutException {
+      if (_current(token)) _setStatus(SyncStatus.offline);
+    } on IOException {
+      // A socket or other connectivity failure.
+      if (_current(token)) _setStatus(SyncStatus.offline);
     } on Object {
       // Anything else (e.g. a secure-storage platform error). The error text
       // is dropped on purpose: it could carry the key.
-      _setStatus(SyncStatus.error);
+      if (_current(token)) _setStatus(SyncStatus.error);
     }
   }
 

@@ -1,0 +1,40 @@
+import 'package:flutter/foundation.dart';
+
+import '../core/engine.dart';
+import '../rust/api/types.dart';
+import '../state/settings.dart';
+
+/// The `pendingActions` entry for "Mark completed" on [taskId].
+String completeAction(String taskId) => 'complete:$taskId';
+
+/// Runs the actions a background run could not (the engine did not open in
+/// time), each at most once: the list is de-duplicated, an action is removed
+/// once it ran or its task no longer exists, and kept for the next time on any
+/// other failure. Never throws. Returns how many ran.
+Future<int> replayPendingActions(EngineApi engine, AppSettings settings) async {
+  var ran = 0;
+  try {
+    await settings.reload();
+    for (final action in settings.pendingActions.toSet()) {
+      if (!action.startsWith('complete:')) {
+        await settings.removePendingAction(action);
+        continue;
+      }
+      final id = action.substring('complete:'.length);
+      try {
+        await engine.exec(CommandDto.complete(id: id));
+        ran++;
+        await settings.removePendingAction(action);
+      } on PrioException catch (e) {
+        debugPrint('pending action failed: ${e.kind}');
+        // A task that is gone (or an id that is not one) never will work.
+        if (e.kind == 'not_found' || e.kind == 'invalid_input') {
+          await settings.removePendingAction(action);
+        }
+      }
+    }
+  } on Object catch (e) {
+    debugPrint('pending actions failed: ${e.runtimeType}');
+  }
+  return ran;
+}

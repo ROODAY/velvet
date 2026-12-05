@@ -18,6 +18,7 @@ import '../state/clock.dart';
 import '../state/key_store.dart';
 import '../state/settings.dart';
 import '../util/bounded.dart';
+import 'pending_actions.dart';
 
 /// The Workmanager task name and the unique name of the periodic request.
 const syncTaskName = 'prio.sync';
@@ -105,6 +106,7 @@ Future<bool> runSyncTask() async {
   try {
     final c = await BackgroundContext.open();
     c.settings.lastBackgroundRun = DateTime.now().millisecondsSinceEpoch;
+    await replayPendingActions(c.engine, c.settings);
     await c.syncIfSynced();
     await c.replan();
   } on Object catch (e) {
@@ -115,18 +117,71 @@ Future<bool> runSyncTask() async {
 
 /// "Mark completed" from the shade: complete the task, sync when synced, and
 /// replan so the notification set matches.
-Future<void> runNotificationAction(NotificationResponse response) async {
+Future<void> runNotificationAction(
+  NotificationResponse response, {
+  Future<BackgroundContext> Function() open = BackgroundContext.open,
+  Future<AppSettings> Function() loadSettings = AppSettings.load,
+}) async {
   if (response.actionId != actionComplete) return;
   final id = response.payload;
   if (id == null || id.isEmpty) return;
+  final BackgroundContext c;
   try {
-    final c = await BackgroundContext.open();
+    c = await open();
+  } on Object catch (e) {
+    // The engine did not open in time. Keep the action for the next start,
+    // worker run or action instead of dropping it.
+    debugPrint('Mark completed deferred: ${e.runtimeType}');
+    try {
+      final s = await bounded(
+        'load settings',
+        loadSettings(),
+        const Duration(seconds: 20),
+      );
+      await s.addPendingAction(completeAction(id));
+    } on Object catch (e2) {
+      debugPrint('Mark completed could not be kept: ${e2.runtimeType}');
+    }
+    return;
+  }
+  try {
+    await replayPendingActions(c.engine, c.settings);
     await c.engine.exec(CommandDto.complete(id: id));
     await c.syncIfSynced();
     await c.replan();
   } on Object catch (e) {
     debugPrint('Mark completed failed: ${e.runtimeType}');
   }
+}
+
+/// Initialises Workmanager and keeps the periodic sync in step with the mode.
+/// A failing initialise (logged by type) does not skip the mode listener: the
+/// registration itself logs and swallows its own failures.
+Future<void> setUpBackgroundSync(
+  AppSettings settings, {
+  Future<void> Function()? initialize,
+  Future<void> Function(AppSettings)? apply,
+}) async {
+  final doApply = apply ?? applyBackgroundSync;
+  try {
+    await bounded(
+      'workmanager init',
+      initialize != null
+          ? initialize()
+          : Workmanager().initialize(callbackDispatcher),
+      const Duration(seconds: 10),
+    );
+  } on Object catch (e) {
+    debugPrint('background sync unavailable: ${e.runtimeType}');
+  }
+  var syncedBefore = settings.mode == DeviceMode.synced;
+  settings.addListener(() {
+    final synced = settings.mode == DeviceMode.synced;
+    if (synced == syncedBefore) return;
+    syncedBefore = synced;
+    unawaited(doApply(settings));
+  });
+  if (syncedBefore) unawaited(doApply(settings));
 }
 
 /// "Mark completed" arrives here, on a background isolate of the app's one

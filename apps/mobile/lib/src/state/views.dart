@@ -18,6 +18,7 @@ class ViewsController extends ChangeNotifier {
   List<TaskItemDto> starred = const [];
   final Map<ListKeyDto, ListViewDto> _cache = {};
   StreamSubscription<int>? _sub;
+  StreamSubscription<void>? _zoneSub;
   Timer? _midnight;
   bool _disposed = false;
 
@@ -44,7 +45,15 @@ class ViewsController extends ChangeNotifier {
   void refresh() {
     if (_disposed) return;
     _load();
+    // Midnight is in the current zone, which may have just changed.
+    _armMidnight();
     notifyListeners();
+  }
+
+  /// Refreshes (and so re-arms midnight) each time the device zone changes.
+  void followZone(Stream<void> changed) {
+    _zoneSub?.cancel();
+    _zoneSub = changed.listen((_) => refresh());
   }
 
   void _armMidnight() {
@@ -64,6 +73,7 @@ class ViewsController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _sub?.cancel();
+    _zoneSub?.cancel();
     _midnight?.cancel();
     super.dispose();
   }

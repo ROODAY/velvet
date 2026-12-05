@@ -122,6 +122,30 @@ class AppSettings extends ChangeNotifier {
   int? get lastBackgroundRun => _prefs.getInt('lastBackgroundRun');
   set lastBackgroundRun(int? v) => _put('lastBackgroundRun', v);
 
+  /// Actions a background run could not do (the engine did not open in
+  /// time), such as `complete:<task id>`; replayed at the next start.
+  List<String> get pendingActions =>
+      _prefs.getStringList('pendingActions') ?? const [];
+
+  Future<void> addPendingAction(String action) async {
+    await reload();
+    final now = pendingActions;
+    if (now.contains(action)) return;
+    await _prefs.setStringList('pendingActions', [...now, action]);
+    notifyListeners();
+  }
+
+  Future<void> removePendingAction(String action) async {
+    await reload();
+    final now = pendingActions;
+    if (!now.contains(action)) return;
+    await _prefs.setStringList('pendingActions', [
+      for (final a in now)
+        if (a != action) a,
+    ]);
+    notifyListeners();
+  }
+
   bool get askedExactAlarm => _prefs.getBool('askedExactAlarm') ?? false;
   set askedExactAlarm(bool v) => _put('askedExactAlarm', v);
 
