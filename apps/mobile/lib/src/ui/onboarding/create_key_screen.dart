@@ -99,6 +99,11 @@ class _CreateKeyScreenState extends State<CreateKeyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Leaving mid-sync would store the key with nobody left to turn sync on.
+    return PopScope(canPop: !_busy, child: _page());
+  }
+
+  Widget _page() {
     final key = _key;
     return Scaffold(
       appBar: AppBar(title: const Text('Create new key')),

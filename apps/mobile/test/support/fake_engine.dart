@@ -36,6 +36,9 @@ class FakeEngineApi implements EngineApi {
 
   /// Thrown by the next [join] / [sync] only.
   PrioException? failJoinNext;
+
+  /// When set, [join] and [sync] wait for it.
+  Completer<void>? gate;
   PrioException? failSyncNext;
 
   /// When set, every [checkRepeat] throws it (the core's refusal).
@@ -52,7 +55,7 @@ class FakeEngineApi implements EngineApi {
   /// Emits a revision to listeners of [changes].
   void emitChange(int revision) => _changes.add(revision);
 
-  Future<T> _async<T>(String call, T Function() result) async {
+  Future<T> _async<T>(String call, FutureOr<T> Function() result) async {
     calls.add(call);
     final raw = failNextRaw;
     if (raw != null) {
@@ -120,7 +123,8 @@ class FakeEngineApi implements EngineApi {
   }
 
   @override
-  Future<SyncResultDto> sync(String key) => _async('sync', () {
+  Future<SyncResultDto> sync(String key) => _async('sync', () async {
+    await gate?.future;
     final f = failSyncNext;
     if (f != null) {
       failSyncNext = null;
@@ -142,7 +146,8 @@ class FakeEngineApi implements EngineApi {
     JoinModeDto? mode,
   ) {
     joinArgs.add((key: key, lastClientId: lastClientId, mode: mode));
-    return _async('join', () {
+    return _async('join', () async {
+      await gate?.future;
       final f = failJoinNext;
       if (f != null) {
         failJoinNext = null;

@@ -187,6 +187,11 @@ class _JoinFlowState extends State<JoinFlow> {
   @override
   Widget build(BuildContext context) {
     final busy = _busy != null;
+    // Leaving mid-join would store the key with nobody left to turn sync on.
+    return PopScope(canPop: !busy, child: _page(busy));
+  }
+
+  Widget _page(bool busy) {
     return Scaffold(
       appBar: AppBar(title: const Text('Join with existing key')),
       body: SafeArea(
