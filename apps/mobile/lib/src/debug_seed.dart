@@ -42,6 +42,16 @@ Future<void> seedForDebug(EngineApi engine, AppSettings settings) async {
     return (out as CommandOutputDto_Task).field0;
   }
 
+  // `--dart-define=PRIO_SEED_SOON=<seconds>` (tool/e2e.sh reminders): three
+  // timed tasks that come due that many seconds after the start.
+  const soon = int.fromEnvironment('PRIO_SEED_SOON');
+  if (soon > 0) {
+    final due = now.add(const Duration(seconds: soon)).millisecondsSinceEpoch;
+    await add('Soon tap', when: WhenDto.at(due));
+    await add('Soon act', when: WhenDto.at(due));
+    await add('Soon done', when: WhenDto.at(due));
+  }
+
   final errands =
       (await engine.exec(const CommandDto.createList(name: 'Errands')))
           as CommandOutputDto_List;

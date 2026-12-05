@@ -17,6 +17,9 @@ class FakeEngineApi implements EngineApi {
   List<TaskItemDto> starredResult = const [];
   final Map<String, TaskItemDto> tasks = {};
   List<ReminderDto> remindersResult = const [];
+
+  /// The window and all-day minutes of every [reminders] call.
+  final List<({int from, int to, int? allDayMinutes})> reminderArgs = [];
   CommandOutputDto execResult = const CommandOutputDto.done();
   SyncResultDto syncResult = const SyncResultDto(changed: false);
   JoinCheckDto? joinCheckResult;
@@ -113,6 +116,7 @@ class FakeEngineApi implements EngineApi {
   @override
   List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes) {
     calls.add('reminders:$fromMs-$toMs');
+    reminderArgs.add((from: fromMs, to: toMs, allDayMinutes: allDayMinutes));
     return remindersResult;
   }
 

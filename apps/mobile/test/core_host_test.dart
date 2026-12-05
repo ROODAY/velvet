@@ -4,7 +4,13 @@ import 'dart:io';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/src/core/engine.dart';
+import 'package:prio/src/reminders/reminder_scheduler.dart';
+import 'package:prio/src/state/settings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:prio/src/rust/api/types.dart';
+
+import 'support/fake_reminders.dart';
+import 'support/fakes.dart';
 
 String _libPath() {
   final name = Platform.isWindows
@@ -87,5 +93,60 @@ void main() {
     expect(got2, got);
     await sub1.cancel();
     await sub2.cancel();
+  });
+
+  // The reminder rules run in the core: the scheduler only moves the data.
+  test('reminders_through_the_real_core', skip: skip, () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = await AppSettings.load();
+    // 2030-06-10 09:30 UTC; the engine's zone is UTC.
+    final now = DateTime.utc(2030, 6, 10, 9, 30);
+    String id(CommandOutputDto o) => (o as CommandOutputDto_Task).field0;
+
+    Future<void> addWhen(String title, WhenDto when) async {
+      final t = id(await api.exec(_add(title)));
+      await api.exec(
+        CommandDto.updateTask(
+          id: t,
+          patch: TaskPatchDto(
+            when: PatchWhen.set_(when),
+            deadline: const PatchDate.keep(),
+            repeat: const PatchRepeat.keep(),
+          ),
+        ),
+      );
+    }
+
+    await addWhen('R day', const WhenDto.allDay('2030-06-10'));
+    await addWhen(
+      'R later',
+      WhenDto.at(DateTime.utc(2030, 6, 10, 10, 30).millisecondsSinceEpoch),
+    );
+
+    // Reminder time 09:00: the date-only reminder is half an hour late.
+    final on = FakeNotifier();
+    await ReminderScheduler(api, settings, on, FakeClock(now)).replan();
+    expect(on.shown.map((n) => n.title), ['Late: R day']);
+    expect(on.shown.single.allDay, isTrue);
+    expect(on.pending.map((n) => n.title), ['R later']);
+    expect(
+      on.pending.single.at,
+      DateTime.utc(2030, 6, 10, 10, 30),
+    );
+    expect(settings.shownReminders, hasLength(1));
+
+    // The same plan again shows nothing new: the core skips shown keys.
+    await ReminderScheduler(api, settings, on, FakeClock(now)).replan();
+    expect(on.shown, hasLength(1));
+    expect(on.pending, hasLength(1));
+
+    // Date-only reminders off: only the timed one is left.
+    SharedPreferences.setMockInitialValues({});
+    final off = await AppSettings.load();
+    off.reminderMinutes = null;
+    final offNotifier = FakeNotifier();
+    await ReminderScheduler(api, off, offNotifier, FakeClock(now)).replan();
+    expect(offNotifier.shown, isEmpty);
+    expect(offNotifier.pending.map((n) => n.title), ['R later']);
   });
 }

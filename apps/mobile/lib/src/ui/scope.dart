@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
 import '../rust/api/types.dart';
+import '../reminders/permissions.dart';
 import '../state/clock.dart';
 import '../state/key_store.dart';
 import '../state/settings.dart';
@@ -101,6 +102,7 @@ class PrioScope extends InheritedWidget {
     this.io = const PlatformIo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
+    this.permissions,
     required super.child,
   });
 
@@ -118,6 +120,10 @@ class PrioScope extends InheritedWidget {
   final AppHooks hooks;
   final TaskActions actions;
 
+  /// Notification, exact-alarm and battery permissions; null in tests that
+  /// do not need them.
+  final Permissions? permissions;
+
   static PrioScope of(BuildContext context) {
     final s = context.dependOnInheritedWidgetOfExactType<PrioScope>();
     assert(s != null, 'No PrioScope above this context');
@@ -134,5 +140,6 @@ class PrioScope extends InheritedWidget {
       keys != old.keys ||
       io != old.io ||
       hooks != old.hooks ||
-      actions != old.actions;
+      actions != old.actions ||
+      permissions != old.permissions;
 }

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/main.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+import 'package:prio/src/reminders/permissions.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/key_store.dart';
 import 'package:prio/src/state/settings.dart';
@@ -96,6 +97,8 @@ Future<TestApp> pumpPrio(
   DeviceIo io = const PlatformIo(),
   AppHooks hooks = const AppHooks(),
   MemoryKeyBackend? backend,
+  Permissions? permissions,
+  GlobalKey<NavigatorState>? navigatorKey,
 }) async {
   tzdata.initializeTimeZones();
   tz.setLocalLocation(tz.UTC);
@@ -126,6 +129,8 @@ Future<TestApp> pumpPrio(
         keys: keys,
         io: io,
         hooks: hooks,
+        permissions: permissions,
+        navigatorKey: navigatorKey,
       ),
     ),
   );

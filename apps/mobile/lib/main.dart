@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
@@ -10,6 +12,12 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'src/core/engine.dart';
 import 'src/debug_seed.dart';
+import 'src/reminders/notification_responder.dart';
+import 'src/reminders/notifier.dart';
+import 'src/reminders/permissions.dart';
+import 'src/reminders/reminder_scheduler.dart';
+import 'src/reminders/reschedule.dart';
+import 'src/rust/api/types.dart';
 import 'src/state/clock.dart';
 import 'src/state/device_tz.dart';
 import 'src/state/key_store.dart';
@@ -21,6 +29,7 @@ import 'src/ui/lists/new_list_screen.dart';
 import 'src/ui/onboarding/create_key_screen.dart';
 import 'src/ui/onboarding/join_flow.dart';
 import 'src/ui/onboarding/welcome_screen.dart';
+import 'src/ui/settings/permissions_screen.dart';
 import 'src/ui/settings/settings_screen.dart';
 import 'src/ui/device_io.dart';
 import 'src/ui/scope.dart';
@@ -53,6 +62,54 @@ Future<void> main() async {
   final sync = SyncController(engine, settings, keys, clock);
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
 
+  final navKey = GlobalKey<NavigatorState>();
+
+  // Runs [f] once the router's navigator exists (a cold start from a
+  // notification gets here before the first frame).
+  void whenReady(void Function(BuildContext context) f, [int tries = 100]) {
+    final c = navKey.currentContext;
+    if (c != null) {
+      f(c);
+    } else if (tries > 0) {
+      Timer(const Duration(milliseconds: 100), () => whenReady(f, tries - 1));
+    }
+  }
+
+  final permissions = Permissions(
+    settings,
+    const PlatformPermissions(),
+    // Only ask while the app is on screen.
+    context: () {
+      final state = WidgetsBinding.instance.lifecycleState;
+      final onScreen = state == null || state == AppLifecycleState.resumed;
+      return onScreen ? navKey.currentContext : null;
+    },
+  );
+  final plugin = FlutterLocalNotificationsPlugin();
+  final responder = NotificationResponder(
+    dismiss: (id) => plugin.cancel(id: id),
+    openTask: (id) => whenReady((c) {
+      final router = GoRouter.of(c);
+      router.go('/');
+      router.push('/task/$id');
+    }),
+    reschedule: (id) => whenReady((c) => showRescheduleSheet(c, id)),
+    complete: (id) async {
+      await engine.exec(CommandDto.complete(id: id));
+      sync.onLocalEdit();
+      views.refresh();
+    },
+  );
+  final notifier = LocalNotifier(plugin);
+  await notifier.init(responder.handle);
+  final reminders = ReminderScheduler(
+    engine,
+    settings,
+    notifier,
+    clock,
+    permissions: permissions,
+  )..start(synced: sync.synced, zoneChanged: deviceTz.changed);
+
   AppLifecycleListener(
     onResume: () async {
       try {
@@ -62,11 +119,13 @@ Future<void> main() async {
       }
       views.refresh();
       sync.onResume();
+      unawaited(reminders.replan().catchError((_) {}));
     },
     onPause: sync.onPause,
   );
   // The app starts in the foreground and gets no resume event for that.
   sync.onResume();
+  unawaited(reminders.replan().catchError((_) {}));
 
   runApp(
     PrioApp(
@@ -76,8 +135,28 @@ Future<void> main() async {
       sync: sync,
       clock: clock,
       keys: keys,
+      permissions: permissions,
+      navigatorKey: navKey,
+      hooks: AppHooks(
+        onLeftWelcome: () => unawaited(permissions.ensureNotifications()),
+        onOpenPermissions: () => whenReady(
+          (c) => GoRouter.of(c).push('/settings/permissions'),
+        ),
+      ),
     ),
   );
+
+  // The first plan ran before there was a screen to ask for permissions on.
+  WidgetsBinding.instance.addPostFrameCallback(
+    (_) => unawaited(reminders.replan().catchError((_) {})),
+  );
+
+  // The notification that launched the app, if one did.
+  final launch = await plugin.getNotificationAppLaunchDetails();
+  final first = launch?.notificationResponse;
+  if (launch != null && launch.didNotificationLaunchApp && first != null) {
+    responder.handle(first);
+  }
 }
 
 class PrioApp extends StatefulWidget {
@@ -90,6 +169,8 @@ class PrioApp extends StatefulWidget {
   final DeviceIo io;
   final AppHooks hooks;
   final TaskActions actions;
+  final Permissions? permissions;
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   const PrioApp({
     super.key,
@@ -102,6 +183,8 @@ class PrioApp extends StatefulWidget {
     this.io = const PlatformIo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
+    this.permissions,
+    this.navigatorKey,
   });
 
   @override
@@ -135,6 +218,7 @@ class _ModeListenable extends ChangeNotifier {
 class _PrioAppState extends State<PrioApp> {
   late final _ModeListenable _mode = _ModeListenable(widget.settings);
   late final GoRouter _router = GoRouter(
+    navigatorKey: widget.navigatorKey,
     refreshListenable: _mode,
     redirect: (context, state) {
       final welcome = widget.settings.mode == DeviceMode.welcome;
@@ -155,6 +239,10 @@ class _PrioAppState extends State<PrioApp> {
         builder: (_, s) => TaskDetailScreen(s.pathParameters['id']!),
       ),
       GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+      GoRoute(
+        path: '/settings/permissions',
+        builder: (_, _) => const PermissionsScreen(),
+      ),
       GoRoute(path: '/welcome', builder: (_, _) => const WelcomeScreen()),
       GoRoute(path: '/pair/create', builder: (_, _) => const CreateKeyScreen()),
       GoRoute(path: '/pair/join', builder: (_, _) => const JoinFlow()),
@@ -193,6 +281,7 @@ class _PrioAppState extends State<PrioApp> {
             io: widget.io,
             hooks: widget.hooks,
             actions: widget.actions,
+            permissions: widget.permissions,
             child: child!,
           ),
         ),
