@@ -121,11 +121,11 @@ Leave the rest of that list unless the owner asks.
   - Publish it as a GitHub release on this repo, `ROODAY/prio`, which is public. Old org releases are in the archived `Prio-App/releases`.
 
     ```
-    gh release create v<version> -R ROODAY/prio <apk> --title "Prio Android <version>" --notes "..."
+    gh release upload v<version> -R ROODAY/prio <apk>   # or gh release create v<version> ... if the release doesn't exist yet --title "Prio Android <version>" --notes "..."
     ```
   - No Actions minutes are needed. The owner can then install from the release page, or have Obtainium track it.
   - Publishing is an outward step: confirm with the owner first.
-- **Web image releases:** CI publishes `ghcr.io/rooday/prio-web` on every push to `main`; by hand, README → Deployment, built in WSL docker. Then bump the tag in the owner's `docker-compose` repo (`intimidator/prio.yaml`).
+- **Release tags drive everything** (README → Deployment → Releases): bump `pubspec.yaml`, merge, then tag `vX.Y.Z` and push the tag to `public`. CI publishes `ghcr.io/rooday/prio-web:X.Y.Z`; attach the APK to that tag's GitHub release; Renovate in the owner's `docker-compose` repo then proposes the image bump. `v0.3.0` is the first release tag.
 
 ## Standing rules
 
