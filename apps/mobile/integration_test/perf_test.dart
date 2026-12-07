@@ -11,9 +11,13 @@
 //   debug build's JIT has run the row code; `views.refresh()` empties the view
 //   cache before each timed open. The cold first-ever open of the run is
 //   printed too, with no assertion.
-// - scroll_smooth: over a scroll after a warm-up scroll, the average frame
-//   build and raster times are at most 8 ms each, at most 5% of frames take
-//   over 16 ms, and the worst build is under 100 ms. Raster and jank are
+// - scroll_smooth: the scroll (a warm-up, then timed flings) is measured
+//   five times and judged on the median run by share of frames over 16 ms,
+//   the way benchmark suites judge repeated runs: one run swings too much on
+//   a phone (thermal state, CPU frequency, background work). In that median
+//   run the average frame build and raster times are at most 8 ms each, at
+//   most 5% of frames take over 16 ms, and the worst build is under 100 ms.
+//   Every run is printed, with p90/p99 frame times. Raster and jank are
 //   skipped on an emulator (PRIO_EMULATOR); build is always enforced.
 // Runs through `tool/e2e.sh perf` (a PROFILE build via `flutter drive`; debug
 // numbers mean nothing) (which passes PRIO_PERF=true) or with
@@ -242,11 +246,23 @@ void main() {
     final list = find.byType(Scrollable).first;
     expect(list, findsOneWidget);
 
-    final f = await measureScroll(tester, list);
+    const runs = 5;
+    final all = <FrameStats>[];
+    for (var i = 0; i < runs; i++) {
+      final r = await measureScroll(tester, list);
+      all.add(r);
+      // ignore: avoid_print
+      print('E2E-PERF scroll_run=${i + 1} ${r.describe()}');
+    }
+    final byJank = [...all]
+      ..sort((a, b) => a.over16Rate.compareTo(b.over16Rate));
+    final f = byJank[runs ~/ 2];
     final build = f.avgBuild, raster = f.avgRaster;
     final worstBuild = f.worstBuild;
     // ignore: avoid_print
-    print('E2E-PERF scroll ${f.describe()} emulator=$_emulator');
+    print(
+      'E2E-PERF scroll median_of=$runs ${f.describe()} emulator=$_emulator',
+    );
     binding.reportData ??= {};
     binding.reportData!['scroll_avg_build_ms'] = build;
     expect(build, lessThanOrEqualTo(8.0), reason: 'average build $build ms');
