@@ -167,8 +167,12 @@ Web image and CI (`deploy/web/`, `.github/workflows/ci.yml`)
 - A debug-signing warning prints on every Gradle configure when `key.properties` is absent, and a release then signs with the debug key silently; consider failing when an opt-in flag is set (`android/app/build.gradle*`).
 - No clickjacking protection: the CSP has no `frame-ancestors` (the CI check needs header == meta); add `X-Frame-Options: DENY` with its own assertion (`deploy/web/security-headers.conf`).
 - The CI jobs `web-image`, `mobile`, `android-emulator` and `ios` have never run on GitHub; push a throwaway PR first. `cargo install flutter_rust_bridge_codegen` is uncached. GHCR package visibility is an owner step. Image bases are unpinned (`rust:1-bookworm`, NodeSource setup script).
-- Whether a scheduled reminder fires from the R8-minified release APK is unverified; add it to the owner's checklist after the first signed build. iOS has no `BGTaskSchedulerPermittedIdentifiers`, so background work is Android-only.
+- ~~Whether a scheduled reminder fires from the R8-minified release APK is unverified.~~ Checked on a Pixel 10a on 2026-12-07. It didn't: resource shrinking dropped `ic_stat_prio`. Fixed in #15 (`res/raw/keep.xml`), and the reminder and Mark completed now work from the signed APK. iOS has no `BGTaskSchedulerPermittedIdentifiers`, so background work is Android-only.
 
 Docs and tests
 - Goldens are Windows-only (`test/goldens`); CI excludes the `golden` tag, so a rendering regression in CI is not caught.
 - `tool/e2e.sh` hardcodes `10.0.2.2:9` for the unreachable-server scenario; the offline test comment overstates what it proves; `kill_runner` on Linux is untested; `dart format` churn in a few generated-adjacent files.
+
+Measured on the owner's Pixel 10a (2026-12-07; 120 Hz, profile build)
+- Scroll smoothness misses its budget. `scroll_smooth` allows at most 5% of frames over 16 ms; three runs had 30, 37 and 39 of about 560 (5.4–6.9%). Average build was 3.5–3.8 ms and raster 2.2–2.5 ms, and the worst build was 18–28 ms, so the misses are occasional spikes, likely rows built mid-scroll. Profile it with DevTools before changing the list. Open-list time passes: the median is 39 ms against a 100 ms budget.
+- `tool/e2e.sh perf` on a phone uninstalls an installed release build (different signature) and clears its data, so the phone has to join again afterwards. Use a spare device, or reinstall the release APK and join again.
