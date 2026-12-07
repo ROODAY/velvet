@@ -2,6 +2,9 @@
 // `tool/e2e.sh worker_syncs | worker_foreground | action_complete |
 // worker_unreachable` run them one by one with the host-side parts (the CLI,
 // permissions). Every wait is bounded.
+@Timeout(Duration(minutes: 8))
+library;
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';

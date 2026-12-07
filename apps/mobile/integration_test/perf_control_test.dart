@@ -3,6 +3,9 @@
 // shows the renderer's floor on the device (an emulator's software GPU costs
 // about the same per frame whatever is drawn). Prints `E2E-PERF control ...`;
 // asserts nothing. Gated by PRIO_PERF like perf_test.dart.
+@Timeout(Duration(minutes: 5))
+library;
+
 import 'package:flutter/foundation.dart' show kProfileMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
