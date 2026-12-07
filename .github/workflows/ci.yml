@@ -357,7 +357,7 @@ jobs:
           # + perf 1800 = 8100 s, which the job's timeout-minutes covers with
           # a margin. perf builds three profile apps (control, open, scroll).
           script: |
-            timeout 900 flutter test -r expanded integration_test --dart-define=SYNC_URL=http://10.0.2.2:8080
+            timeout 900 flutter test integration_test --dart-define=SYNC_URL=http://10.0.2.2:8080
             for s in smoke sync reminders worker_syncs worker_foreground action_complete worker_unreachable perf; do t=600; [ "$s" = sync ] && t=1500; [ "$s" = reminders ] && t=900; [ "$s" = perf ] && t=1800; timeout "$t" tool/e2e.sh "$s" || exit 1; done
       - name: Server log
         if: always()
