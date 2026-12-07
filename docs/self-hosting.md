@@ -10,8 +10,9 @@ everything on one domain:
   ever holds ciphertext.
 
 ```
- phone, browser, CLI ──HTTPS──▶ Caddy ─┬─ /sync/* ──▶ sync server ──▶ sync-data volume
-                                       └─ the rest ─▶ prio-web
+                                         +-- /sync/*  --> sync server --> sync-data volume
+phone, browser, CLI -- HTTPS --> Caddy --+
+                                         +-- the rest --> prio-web
 ```
 
 There are no accounts. Your devices share a **sync key**, which holds the

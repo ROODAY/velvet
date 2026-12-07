@@ -83,9 +83,9 @@ On a device that already has tasks, use `prio join -` instead: it asks before mi
 All of Prio's rules live in one Rust crate, `prio-core`, built on [TaskChampion](https://github.com/GothenburgBitFactory/taskchampion) (the storage and sync engine behind Taskwarrior). The Android app uses it through Flutter, the web app through WebAssembly, and the CLI natively. Devices sync through TaskChampion's [sync server](https://github.com/GothenburgBitFactory/taskchampion-sync-server), which only sees encrypted data.
 
 ```
-  Android ─┐
-  browser ─┼─HTTPS─▶ your domain ─┬─ /sync ─▶ taskchampion-sync-server
-  CLI ─────┘                      └─ /      ─▶ prio-web (the web app)
+Android --+                           +-- /sync/* --> taskchampion-sync-server
+browser --+-- HTTPS --> your domain --+
+CLI ------+                           +-- /*      --> prio-web (the web app)
 ```
 
 ## Contributing
