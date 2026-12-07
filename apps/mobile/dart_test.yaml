@@ -2,3 +2,5 @@ tags:
   # Pixel goldens are generated on Windows and not comparable on the Linux CI
   # runner (font rasterisation differs); CI runs with --exclude-tags golden.
   golden:
+  # Marketing screenshots for docs/images (test/goldens/marketing_golden_test.dart).
+  marketing:
