@@ -2,6 +2,8 @@
 
 Written 2026-12-03 and updated 2026-12-04, after the deferred-items pass was merged, for the next agent, who starts with a clean context. Read this first, then the spec.
 
+> **Status (2026-12-07): phase 3 is complete, merged and deployed.** This document is history. Start from [`handoff-next.md`](handoff-next.md), then [`handoff-phase4.md`](handoff-phase4.md).
+
 ## What Prio is
 Unchanged from `handoff-phase2.md`: Prio replaces Google Tasks as the owner's daily task app, a faithful clone of its look, feel and behaviour, on TaskChampion, with end-to-end encrypted self-hosted sync. Each Google "list" is a Taskwarrior `project`. The owner won't switch off Google Tasks until **web and phone both work and sync**. Web is now done; the phone is next.
 
