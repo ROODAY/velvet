@@ -16,10 +16,15 @@ import '../theme.dart';
 String _plural(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 
 /// The web's wording for an import report.
-String importReportText(ImportReportDto r) =>
-    '${_plural(r.listsCreated, 'list')} created, '
-    '${_plural(r.tasksCreated, 'task')} created, '
-    '${_plural(r.tasksUpdated, 'task')} updated, ${r.skipped} skipped';
+String importReportText(ImportReportDto r) {
+  final summary =
+      '${_plural(r.listsCreated, 'list')} created, '
+      '${_plural(r.tasksCreated, 'task')} created, '
+      '${_plural(r.tasksUpdated, 'task')} updated, ${r.skipped} skipped';
+  return r.repeats.isEmpty
+      ? summary
+      : '$summary\nRe-create these repeats by hand: ${r.repeats.join(', ')}';
+}
 
 /// A settings row: the text starts at 72dp (under the app-bar title), the
 /// title in medium weight; an [icon] sits in the 72dp leading slot.

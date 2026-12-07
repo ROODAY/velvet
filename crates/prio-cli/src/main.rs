@@ -539,12 +539,16 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                             "tasks_created": r.tasks_created,
                             "tasks_updated": r.tasks_updated,
                             "skipped": r.skipped,
+                            "repeats": r.repeats,
                         }));
                     }
                     println!(
                         "imported: {} lists created, {} tasks created, {} tasks updated, {} skipped",
                         r.lists_created, r.tasks_created, r.tasks_updated, r.skipped
                     );
+                    if !r.repeats.is_empty() {
+                        println!("Re-create these repeats by hand: {}", r.repeats.join(", "));
+                    }
                 }
                 other => bail!("unexpected output: {other:?}"),
             }

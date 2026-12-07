@@ -357,3 +357,26 @@ fn legacy_dir_without_last_client_rebuilds_on_account_switch() {
         "{shown}"
     );
 }
+
+#[test]
+fn import_google_lists_repeats_to_recreate() {
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../prio-core/tests/fixtures/google_takeout_2026.json"
+    );
+    let want = "Re-create these repeats by hand: Repeat test, Sub repeat";
+
+    let a = tempfile::tempdir().unwrap();
+    let text = prio(a.path(), &["import-google", fixture]);
+    assert!(
+        text.lines().any(|l| l == want),
+        "missing repeats line in: {text}"
+    );
+
+    let b = tempfile::tempdir().unwrap();
+    let out = json(b.path(), &["import-google", fixture]);
+    assert_eq!(
+        out["repeats"],
+        serde_json::json!(["Repeat test", "Sub repeat"])
+    );
+}

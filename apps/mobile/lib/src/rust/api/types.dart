@@ -122,12 +122,14 @@ class ImportReportDto {
   final int tasksCreated;
   final int tasksUpdated;
   final int skipped;
+  final List<String> repeats;
 
   const ImportReportDto({
     required this.listsCreated,
     required this.tasksCreated,
     required this.tasksUpdated,
     required this.skipped,
+    required this.repeats,
   });
 
   @override
@@ -135,7 +137,8 @@ class ImportReportDto {
       listsCreated.hashCode ^
       tasksCreated.hashCode ^
       tasksUpdated.hashCode ^
-      skipped.hashCode;
+      skipped.hashCode ^
+      repeats.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -145,7 +148,8 @@ class ImportReportDto {
           listsCreated == other.listsCreated &&
           tasksCreated == other.tasksCreated &&
           tasksUpdated == other.tasksUpdated &&
-          skipped == other.skipped;
+          skipped == other.skipped &&
+          repeats == other.repeats;
 }
 
 class JoinCheckDto {

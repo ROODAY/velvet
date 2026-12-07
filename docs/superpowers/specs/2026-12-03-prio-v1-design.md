@@ -189,11 +189,14 @@ Each task is a TaskChampion task, a string-to-string map. **Prio reads and write
 
 ### 7.3 Google Tasks import
 - Import lives in prio-core, so every client and the CLI use the same code.
-- It accepts two sources:
-  - **Takeout `Tasks.json`**, used during development. It has titles, notes, dates (`scheduled_time: [{current, start}]`; a `start` at `00:00:00Z` means all-day), starred with `star_time`, and status/completed. It has **no subtask links, manual order or repeat rules**, so those are flattened, ordered by date, and imported as one-off tasks.
-  - **The Google Tasks API**, for the one-time cut-over import. The owner creates an OAuth client once, and the CLI runs the import. It preserves subtasks (`parent`) and order (`position`).
-- Repeat rules are lost from both sources, because Google exposes them nowhere. The owner re-creates repeats by hand.
-- **Idempotent:** each Prio uuid is a UUIDv5 of the Google task id. Re-running an import, or running the API import after Takeout imports, updates tasks in place and never duplicates them.
+- The source is the **Takeout `Tasks.json`** (2026 format). It has titles, notes, dates and times (`scheduled_time: [{current, start}]`; a start at midnight in UTC or in the account's time zone means all-day), starred with `star_time`, status/completed, subtasks (`parent`), deadlines (`due`) and `task_recurrence_id`. It has **no manual order and no repeat rule**.
+- The import:
+  - orders tasks without `position` newest-created first (new tasks go to the top in Google too);
+  - skips `PAST_HIDDEN` occurrences of repeating tasks, which Google never shows;
+  - lists the repeating tasks, so the owner can re-create them by hand ("Re-create these repeats by hand: …").
+- The Google Tasks API import (OAuth) was dropped on 2026-12-07, because Takeout now carries subtasks. See [`2026-12-07-takeout-import-fixes-design.md`](2026-12-07-takeout-import-fixes-design.md).
+- Repeat rules are lost, because Google exposes them nowhere. The owner re-creates repeats by hand.
+- **Idempotent:** each Prio uuid is a UUIDv5 of the Google task id. Re-running an import updates tasks in place and never duplicates them.
 
 ### 7.4 Time and lifecycle
 - **Timed tasks** are absolute instants. When travelling, a reminder fires at the same moment, displayed in local time.
@@ -297,7 +300,7 @@ Each phase gets its own implementation plan.
    - Then build prio-core (domain, engine, view models, Takeout import, export) with the full test suite, and the prio-cli dev tool.
 2. **Web app:** full Google Tasks web parity on the core.
 3. **Mobile app:** Android with notifications, background sync and pairing by QR. iOS builds and tests in CI.
-4. **Deploy, push and cut-over:** docker-compose with the Tailscale profile; prio-push with UnifiedPush and FCM; ntfy; backups; Google Tasks API import of the owner's data. **The owner switches.**
+4. **Deploy, push and cut-over:** docker-compose with the Tailscale profile; prio-push with UnifiedPush and FCM; ntfy; backups; Takeout cut-over of the owner's data (the Google Tasks API import was dropped on 2026-12-07; see [`2026-12-07-takeout-import-fixes-design.md`](2026-12-07-takeout-import-fixes-design.md)). **The owner switches.**
 5. Later, in order to be decided: agent CLI/API; Taskwarrior power features (tags, filters, views, dependencies); hosted multi-user service.
 
 ## 13. What the spike proved (branch `spike/stack`)

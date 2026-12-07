@@ -11,7 +11,7 @@ use crate::order::key_between;
 use crate::record::{write_list_fields, write_task_fields};
 use crate::store::Store;
 use crate::views;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -65,6 +65,24 @@ struct GTask {
     position: Option<String>,
     #[serde(default)]
     deleted: Option<bool>,
+    #[serde(default)]
+    visibility: Option<String>,
+    #[serde(default)]
+    task_recurrence_id: Option<String>,
+    #[serde(default)]
+    deadline: Option<GDeadline>,
+}
+
+#[derive(Deserialize)]
+struct GDeadline {
+    date: GDate,
+}
+
+#[derive(Deserialize)]
+struct GDate {
+    year: i32,
+    month: u32,
+    day: u32,
 }
 
 #[derive(Deserialize)]
@@ -88,22 +106,22 @@ fn parse_ts(s: &str, what: &str, id: &str) -> Result<(DateTime<Utc>, bool)> {
     Ok((whole, t.timestamp_subsec_nanos() == 0))
 }
 
-/// All-day iff the UTC time is exactly midnight.
-fn to_when(s: &str, what: &str, id: &str) -> Result<When> {
-    let (t, whole) = parse_ts(s, what, id)?;
-    let midnight = t.time() == chrono::NaiveTime::MIN;
-    Ok(if midnight && whole {
-        When::AllDay(t.date_naive())
-    } else {
-        When::At(t)
-    })
+/// The calendar day when the instant is an all-day marker: a whole second at
+/// midnight in UTC, else at midnight in the store zone `tz`.
+fn all_day_date(t: DateTime<Utc>, whole: bool, tz: chrono_tz::Tz) -> Option<NaiveDate> {
+    if !whole {
+        return None;
+    }
+    if t.time() == chrono::NaiveTime::MIN {
+        return Some(t.date_naive());
+    }
+    let local = t.with_timezone(&tz);
+    (local.time() == chrono::NaiveTime::MIN).then(|| local.date_naive())
 }
 
-fn when_instant(d: &When) -> DateTime<Utc> {
-    match d {
-        When::AllDay(day) => day.and_time(chrono::NaiveTime::MIN).and_utc(),
-        When::At(t) => *t,
-    }
+fn to_when(s: &str, what: &str, id: &str, tz: chrono_tz::Tz) -> Result<When> {
+    let (t, whole) = parse_ts(s, what, id)?;
+    Ok(all_day_date(t, whole, tz).map_or(When::At(t), When::AllDay))
 }
 
 /// One non-deleted task, validated and ready to be written.
@@ -112,6 +130,7 @@ struct Prep<'a> {
     list: usize,
     uuid: Uuid,
     when: Option<When>,
+    deadline: Option<NaiveDate>,
     status: TaskStatus,
     starred_time: Option<DateTime<Utc>>,
     completed: Option<DateTime<Utc>>,
@@ -129,12 +148,17 @@ fn list_uuid(id: &str) -> Uuid {
     Uuid::new_v5(&PRIO_NAMESPACE, format!("google-list:{id}").as_bytes())
 }
 
-fn prepare<'a>(file: &'a GFile, report: &mut ImportReport) -> Result<Vec<Prep<'a>>> {
+fn prepare<'a>(
+    file: &'a GFile,
+    tz: chrono_tz::Tz,
+    report: &mut ImportReport,
+) -> Result<Vec<Prep<'a>>> {
+    let mut repeats = std::collections::BTreeSet::new();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (li, list) in file.items.iter().enumerate() {
         for g in &list.items {
-            if g.deleted == Some(true) {
+            if g.deleted == Some(true) || g.visibility.as_deref() == Some("PAST_HIDDEN") {
                 report.skipped += 1;
                 continue;
             }
@@ -155,16 +179,58 @@ fn prepare<'a>(file: &'a GFile, report: &mut ImportReport) -> Result<Vec<Prep<'a
                 Some(other) => return Err(bad(format!("task {id}: unknown status {other:?}"))),
             };
             let current = g.scheduled_time.iter().flatten().rfind(|s| s.current);
-            let when = match (current, &g.due) {
-                (Some(s), _) => Some(to_when(&s.start, "scheduled_time", id)?),
-                (None, Some(d)) => Some(to_when(d, "due", id)?),
-                (None, None) => None,
+            // Takeout tasks (they have `created`) carry the deadline in `due`;
+            // API tasks carry the date in `due` and the deadline in `deadline`.
+            let takeout = g.created.is_some();
+            let (when, deadline) = if takeout {
+                let when = current
+                    .map(|s| to_when(&s.start, "scheduled_time", id, tz))
+                    .transpose()?;
+                let deadline = g
+                    .due
+                    .as_deref()
+                    .map(|d| {
+                        let (t, whole) = parse_ts(d, "due", id)?;
+                        Ok::<NaiveDate, PrioError>(
+                            all_day_date(t, whole, tz)
+                                .unwrap_or_else(|| t.with_timezone(&tz).date_naive()),
+                        )
+                    })
+                    .transpose()?;
+                (when, deadline)
+            } else {
+                let when = match (current, &g.due) {
+                    (Some(s), _) => Some(to_when(&s.start, "scheduled_time", id, tz)?),
+                    (None, Some(d)) => Some(to_when(d, "due", id, tz)?),
+                    (None, None) => None,
+                };
+                let deadline = g
+                    .deadline
+                    .as_ref()
+                    .map(|d| {
+                        NaiveDate::from_ymd_opt(d.date.year, d.date.month, d.date.day)
+                            .ok_or_else(|| bad(format!("task {id}: bad deadline date")))
+                    })
+                    .transpose()?;
+                (when, deadline)
             };
+            if g.task_recurrence_id.is_some() {
+                let title = g.title.as_deref().unwrap_or("").trim();
+                repeats.insert(
+                    if title.is_empty() {
+                        "(untitled)"
+                    } else {
+                        title
+                    }
+                    .to_string(),
+                );
+            }
             out.push(Prep {
                 g,
                 list: li,
                 uuid: google_uuid(id),
                 when,
+                deadline,
                 status,
                 starred_time: ts(&g.star_time, "star_time")?,
                 completed: ts(&g.completed, "completed")?,
@@ -175,6 +241,7 @@ fn prepare<'a>(file: &'a GFile, report: &mut ImportReport) -> Result<Vec<Prep<'a
             });
         }
     }
+    report.repeats = repeats.into_iter().collect();
     Ok(out)
 }
 
@@ -199,16 +266,14 @@ fn resolve_parents(preps: &mut [Prep]) {
     }
 }
 
+/// Newest `created` first (tasks without one last), then Google id.
 fn fallback_cmp(a: &Prep, b: &Prep) -> Ordering {
-    let da = a.when.as_ref().map(when_instant);
-    let db = b.when.as_ref().map(when_instant);
-    match (da, db) {
-        (Some(x), Some(y)) => x.cmp(&y),
+    match (a.created, b.created) {
+        (Some(x), Some(y)) => y.cmp(&x),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
     }
-    .then_with(|| a.g.title.cmp(&b.g.title))
     .then_with(|| a.g.id.cmp(&b.g.id))
 }
 
@@ -231,7 +296,7 @@ fn spread_keys(n: usize) -> Vec<String> {
 }
 
 /// Assigns `order` per (list, parent): ascending `position` first, then the
-/// rest by date (undated last), title and Google id.
+/// rest newest-created first, then Google id.
 fn assign_orders(preps: &mut [Prep]) {
     let mut groups: HashMap<(usize, Option<usize>), Vec<usize>> = HashMap::new();
     for (i, p) in preps.iter().enumerate() {
@@ -268,15 +333,16 @@ impl<S: Storage> Store<S> {
             tasks_created: 0,
             tasks_updated: 0,
             skipped: 0,
+            repeats: Vec::new(),
         };
-        let mut preps = prepare(&file, &mut report)?;
+        let tz = self.index().tz;
+        let mut preps = prepare(&file, tz, &mut report)?;
         resolve_parents(&mut preps);
         assign_orders(&mut preps);
 
         let now = DateTime::from_timestamp(Utc::now().timestamp(), 0).unwrap_or_else(Utc::now);
         let mut ops = self.begin();
         let index = self.index().clone();
-        let tz = index.tz;
         let keys = self
             .plan_lists(&index, &file, &mut ops, &mut report)
             .await?;
@@ -325,6 +391,12 @@ impl<S: Storage> Store<S> {
             rec.parent = parent;
             rec.order = Some(p.order.clone());
             rec.when = p.when.clone();
+            // Google's deadline overwrites ours only when it has one (a deadline set in
+            // Prio survives a re-import), and never on a repeating task: the core
+            // rejects that combination.
+            if rec.repeat.is_none() && p.deadline.is_some() {
+                rec.deadline = p.deadline;
+            }
             rec.starred_at = starred_at;
             rec.status = p.status;
             rec.completed_at = completed_at;
@@ -477,7 +549,8 @@ mod tests {
                 lists_created: 1,
                 tasks_created: 5,
                 tasks_updated: 0,
-                skipped: 1
+                skipped: 1,
+                repeats: vec![]
             }
         );
         let ix = s.index();
@@ -816,10 +889,180 @@ mod tests {
             g("d1").completed_at,
             Some(Utc.with_ymd_and_hms(2026, 1, 9, 1, 2, 3).unwrap())
         );
-        // order: e (Apr), c/b (May 1 all-day, by title: b then c), f (May 1 timed, after midnight), then undated by title
+        // no `created` anywhere: order falls back to the Google id
         let mut ids = ["e", "c", "b", "f", "u", "d1", "stale"];
         ids.sort_by_key(|i| g(i).order.clone().unwrap());
-        assert_eq!(ids, ["e", "b", "c", "f", "d1", "stale", "u"]);
+        assert_eq!(ids, ["b", "c", "d1", "e", "f", "stale", "u"]);
+    }
+
+    const TAKEOUT_2026: &str = include_str!("../tests/fixtures/google_takeout_2026.json");
+    const LA: chrono_tz::Tz = chrono_tz::America::Los_Angeles;
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    fn one(extra: &str) -> String {
+        format!(
+            r#"{{"items":[{{"id":"l","title":"My Tasks","items":[{{"id":"a","title":"t"{extra}}}]}}]}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn takeout_2026_all_day_and_timed() {
+        let mut s = mem_store(LA).await;
+        s.import_google(TAKEOUT_2026).await.unwrap();
+        let ix = s.index();
+        assert_eq!(
+            ix.task(tid("dateonly")).unwrap().when,
+            Some(When::AllDay(day(2026, 12, 8)))
+        );
+        assert_eq!(
+            ix.task(tid("timed")).unwrap().when,
+            Some(When::At(
+                Utc.with_ymd_and_hms(2026, 12, 23, 17, 0, 0).unwrap()
+            ))
+        );
+        assert_eq!(
+            ix.task(tid("rep-now")).unwrap().when,
+            Some(When::AllDay(day(2026, 12, 8)))
+        );
+    }
+
+    #[tokio::test]
+    async fn timed_task_stays_timed_in_store_zone() {
+        let mut s = mem_store(LA).await;
+        let json = one(r#","scheduled_time":[{"current":true,"start":"2026-12-23T17:00:00Z"}]"#);
+        s.import_google(&json).await.unwrap();
+        assert_eq!(
+            s.index().task(tid("a")).unwrap().when,
+            Some(When::At(
+                Utc.with_ymd_and_hms(2026, 12, 23, 17, 0, 0).unwrap()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn all_day_in_store_zone_ahead_of_utc() {
+        let mut s = mem_store(chrono_tz::Asia::Tokyo).await;
+        let json = one(r#","scheduled_time":[{"current":true,"start":"2026-12-07T15:00:00Z"}]"#);
+        s.import_google(&json).await.unwrap();
+        assert_eq!(
+            s.index().task(tid("a")).unwrap().when,
+            Some(When::AllDay(day(2026, 12, 8)))
+        );
+    }
+
+    #[tokio::test]
+    async fn past_hidden_occurrences_skipped() {
+        let mut s = mem_store(LA).await;
+        let r = s.import_google(TAKEOUT_2026).await.unwrap();
+        let ix = s.index();
+        assert!(ix.task(tid("rep-old1")).is_none());
+        assert!(ix.task(tid("rep-old2")).is_none());
+        assert!(ix.task(tid("rep-now")).is_some());
+        assert_eq!(r.skipped, 2);
+    }
+
+    #[tokio::test]
+    async fn past_hidden_parent_orphans_children() {
+        let json = r#"{"items":[{"id":"l","title":"My Tasks","items":[
+            {"id":"p","title":"p","visibility":"PAST_HIDDEN"},
+            {"id":"c","title":"c","parent":"p"}]}]}"#;
+        let mut s = mem_store(LA).await;
+        s.import_google(json).await.unwrap();
+        assert!(s.index().task(tid("p")).is_none());
+        assert_eq!(s.index().task(tid("c")).unwrap().parent, None);
+    }
+
+    #[tokio::test]
+    async fn takeout_due_is_deadline() {
+        let mut s = mem_store(LA).await;
+        s.import_google(TAKEOUT_2026).await.unwrap();
+        let dl = s.index().task(tid("dl")).unwrap();
+        assert_eq!(dl.deadline, Some(day(2026, 12, 4)));
+        assert_eq!(dl.when, None);
+
+        let mut s = mem_store(LA).await;
+        let json = r#"{"items":[{"id":"l","items":[{"id":"a","title":"t","due":"2026-05-01T00:00:00Z","deadline":{"date":{"year":2026,"month":5,"day":3}}}]}]}"#;
+        s.import_google(json).await.unwrap();
+        let a = s.index().task(tid("a")).unwrap();
+        assert_eq!(a.when, Some(When::AllDay(day(2026, 5, 1))));
+        assert_eq!(a.deadline, Some(day(2026, 5, 3)));
+
+        let bad = json.replace("\"day\":3", "\"day\":33");
+        let err = s.import_google(&bad).await.unwrap_err();
+        assert!(matches!(err, PrioError::InvalidInput(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn reimport_keeps_deadline_on_repeating_task() {
+        let mut s = mem_store(LA).await;
+        s.import_google(TAKEOUT_2026).await.unwrap();
+        let rule = RepeatRule {
+            freq: Freq::Weekly,
+            interval: 1,
+            weekdays: vec![],
+            monthly: None,
+            end: RepeatEnd::Never,
+        };
+        s.update_task(
+            tid("dl"),
+            TaskPatch {
+                deadline: Some(None),
+                when: Some(Some(When::AllDay(day(2026, 12, 4)))),
+                repeat: Some(Some(rule)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        s.import_google(TAKEOUT_2026).await.unwrap();
+        assert_eq!(s.index().task(tid("dl")).unwrap().deadline, None);
+    }
+
+    #[tokio::test]
+    async fn order_newest_created_first() {
+        let mut s = mem_store(LA).await;
+        s.import_google(TAKEOUT_2026).await.unwrap();
+        let ix = s.index();
+        let ord = |g: &str| ix.task(tid(g)).unwrap().order.clone().unwrap();
+        // newest created first: dateonly (18:51:45) > star (18:51:39) > timed (Dec 4)
+        assert!(ord("dateonly") < ord("star"));
+        assert!(ord("star") < ord("timed"));
+        assert!(ord("sub2") < ord("sub1"));
+
+        let json = r#"{"items":[{"id":"l","title":"My Tasks","items":[
+            {"id":"a","title":"no created"},
+            {"id":"b","title":"old","created":"2020-01-01T00:00:00Z"}]}]}"#;
+        let mut s = mem_store(LA).await;
+        s.import_google(json).await.unwrap();
+        let ix = s.index();
+        assert!(ix.task(tid("b")).unwrap().order < ix.task(tid("a")).unwrap().order);
+    }
+
+    #[tokio::test]
+    async fn repeats_listed_once_per_title() {
+        let mut s = mem_store(LA).await;
+        let r = s.import_google(TAKEOUT_2026).await.unwrap();
+        assert_eq!(r.repeats, ["Repeat test", "Sub repeat"]);
+
+        let json = TAKEOUT_2026.replace(
+            r#""id": "rep2","#,
+            r#""id": "rep3", "task_recurrence_id": "R3", "status": "needsAction", "created": "2026-12-01T10:00:00Z"},
+        {"kind": "tasks#task", "id": "rep2","#,
+        );
+        let mut s = mem_store(LA).await;
+        let r = s.import_google(&json).await.unwrap();
+        assert_eq!(r.repeats, ["(untitled)", "Repeat test", "Sub repeat"]);
+    }
+
+    #[tokio::test]
+    async fn reimport_2026_changes_nothing() {
+        let mut s = mem_store(LA).await;
+        s.import_google(TAKEOUT_2026).await.unwrap();
+        let r = s.import_google(TAKEOUT_2026).await.unwrap();
+        assert_eq!((r.tasks_created, r.tasks_updated), (0, 0));
     }
 
     /// Aggregate-only check against a private Takeout file:

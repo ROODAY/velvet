@@ -5,6 +5,7 @@ import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 import 'package:prio/src/ui/device_io.dart';
+import 'package:prio/src/ui/settings/settings_screen.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../support/fake_engine.dart';
@@ -207,6 +208,7 @@ void main() {
           tasksCreated: 2,
           tasksUpdated: 0,
           skipped: 3,
+          repeats: ['A', 'B'],
         ),
       );
     await pumpPrio(tester, engine, io: io);
@@ -218,8 +220,26 @@ void main() {
       const CommandDto.importGoogle(json: '{"items":[]}'),
     );
     expect(
-      find.text('1 list created, 2 tasks created, 0 tasks updated, 3 skipped'),
+      find.text(
+        '1 list created, 2 tasks created, 0 tasks updated, 3 skipped\n'
+        'Re-create these repeats by hand: A, B',
+      ),
       findsOneWidget,
+    );
+  });
+
+  test('importReportText_without_repeats_is_just_the_summary', () {
+    expect(
+      importReportText(
+        const ImportReportDto(
+          listsCreated: 1,
+          tasksCreated: 2,
+          tasksUpdated: 0,
+          skipped: 3,
+          repeats: [],
+        ),
+      ),
+      '1 list created, 2 tasks created, 0 tasks updated, 3 skipped',
     );
   });
 
