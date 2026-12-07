@@ -138,10 +138,15 @@ class _RepeatPageState extends State<_RepeatPage> {
     navigator.pop(RepeatResult(rule, when));
   }
 
+  /// Today by the app's clock, for the pickers' "today" ring.
+  DateTime _today() =>
+      parseYmd(todayYmd(PrioScope.of(context).clock.now(), tz.local));
+
   Future<void> _pickStart() async {
     final picked = await showDatePicker(
       context: context,
       initialDate: clampPickable(parseYmd(_start.ymd)),
+      currentDate: _today(),
       firstDate: firstPickable,
       lastDate: lastPickable,
     );
@@ -166,6 +171,7 @@ class _RepeatPageState extends State<_RepeatPage> {
     final picked = await showDatePicker(
       context: context,
       initialDate: clampPickable(parseYmd(_form.endOn)),
+      currentDate: _today(),
       firstDate: firstPickable,
       lastDate: lastPickable,
     );
