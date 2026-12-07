@@ -36,7 +36,7 @@ class SyncIndicator extends StatelessWidget {
           SyncStatus.local || SyncStatus.idle => ('', false),
           SyncStatus.syncing => ('Syncing…', false),
           SyncStatus.offline => (
-            since == null ? 'Offline' : 'Offline · synced $since',
+            since == null ? 'Offline' : 'Offline · last synced $since',
             false,
           ),
           SyncStatus.rejected => (

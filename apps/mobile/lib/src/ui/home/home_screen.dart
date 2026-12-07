@@ -245,7 +245,9 @@ class _ListTab extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onLongPress: onLongPress,
         child: Semantics(
-          label: '${list.name}, ${list.openCount} active tasks',
+          label:
+              '${list.name}, ${list.openCount} active '
+              '${list.openCount == 1 ? 'task' : 'tasks'}',
           excludeSemantics: true,
           child: Row(
             mainAxisSize: MainAxisSize.min,

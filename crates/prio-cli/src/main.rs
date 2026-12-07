@@ -475,14 +475,17 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             let outcome = engine.sync(key.config(false)).await?;
             write_last_client(dir, key.client_id);
             if json {
-                return print_json(&serde_json::json!({ "changed": outcome.changed }));
+                return print_json(
+                    &serde_json::json!({ "changed": outcome.changed, "sent": outcome.sent }),
+                );
             }
             println!(
                 "{}",
-                if outcome.changed {
-                    "synced (changes received)"
-                } else {
-                    "synced (no changes)"
+                match (outcome.sent, outcome.changed) {
+                    (true, true) => "synced (changes sent and received)",
+                    (true, false) => "synced (changes sent)",
+                    (false, true) => "synced (changes received)",
+                    (false, false) => "synced (no changes)",
                 }
             );
         }
