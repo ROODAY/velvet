@@ -145,7 +145,7 @@ class _RepeatPageState extends State<_RepeatPage> {
       firstDate: firstPickable,
       lastDate: lastPickable,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     final ymd = formatYmd(picked);
     setState(() {
       // Carry along what the person has not touched: the auto-preselected
@@ -169,7 +169,7 @@ class _RepeatPageState extends State<_RepeatPage> {
       firstDate: firstPickable,
       lastDate: lastPickable,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     _endOnTouched = true;
     _set(_form.copyWith(endOn: formatYmd(picked), endKind: EndKind.on));
   }
@@ -185,7 +185,7 @@ class _RepeatPageState extends State<_RepeatPage> {
           ? TimeOfDay(hour: _start.hour!, minute: _start.minute!)
           : nextWholeHour(now),
     );
-    if (t == null) return;
+    if (t == null || !mounted) return;
     setState(() {
       _start = _start.withTime(t.hour, t.minute);
       _error = null;

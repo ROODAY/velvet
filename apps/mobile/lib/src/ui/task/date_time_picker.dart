@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -183,21 +185,27 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
               divider,
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 12, 24, 16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(
-                        DateTimePick(partsToWhen(_parts, tz.local), _repeat),
+                // A Wrap: at large text the buttons go on two lines instead of
+                // overflowing.
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Cancel'),
                       ),
-                      child: const Text('Done'),
-                    ),
-                  ],
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(
+                          DateTimePick(partsToWhen(_parts, tz.local), _repeat),
+                        ),
+                        child: const Text('Done'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -339,12 +347,17 @@ class _MonthCalendarState extends State<_MonthCalendar> {
         onTap: ok ? () => _pick(d) : null,
         radius: 20,
         containedInkWell: true,
-        child: SizedBox(
-          height: 40,
+        child: ConstrainedBox(
+          // At least 40 dp, taller as the text scale grows.
+          constraints: const BoxConstraints(minHeight: 40),
           child: Center(
             child: Container(
               width: 36,
-              height: 36,
+              // 36 dp at normal text, taller with the text scale.
+              height: math.max(
+                36,
+                MediaQuery.textScalerOf(context).scale(20) + 4,
+              ),
               alignment: Alignment.center,
               decoration: sel
                   ? BoxDecoration(color: s.primary, shape: BoxShape.circle)
