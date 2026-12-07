@@ -22,3 +22,13 @@ healthcheck:
 ```
 
 Build locally from the repository root: `docker build -f deploy/web/Dockerfile -t prio-web .`
+
+To publish by hand instead of through CI, from a machine logged in to GHCR (`docker login ghcr.io`
+with a token that has `write:packages`), from the repository root:
+
+```sh
+docker build -f deploy/web/Dockerfile -t ghcr.io/rooday/prio-web:<X.Y.Z> .
+docker push ghcr.io/rooday/prio-web:<X.Y.Z>
+```
+
+The self-hosting stack that uses this image is `deploy/docker-compose.yml` ([guide](../../docs/self-hosting.md)).

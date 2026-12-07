@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "capture": "playwright test -c playwright.marketing.config.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
