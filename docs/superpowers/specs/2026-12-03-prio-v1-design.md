@@ -300,7 +300,7 @@ Each phase gets its own implementation plan.
    - Then build prio-core (domain, engine, view models, Takeout import, export) with the full test suite, and the prio-cli dev tool.
 2. **Web app:** full Google Tasks web parity on the core.
 3. **Mobile app:** Android with notifications, background sync and pairing by QR. iOS builds and tests in CI.
-4. **Deploy, push and cut-over:** docker-compose with the Tailscale profile; prio-push with UnifiedPush and FCM; ntfy; backups; Google Tasks API import of the owner's data. **The owner switches.**
+4. **Deploy, push and cut-over:** docker-compose with the Tailscale profile; prio-push with UnifiedPush and FCM; ntfy; backups; Takeout cut-over of the owner's data (the Google Tasks API import was dropped on 2026-12-07; see [`2026-12-07-takeout-import-fixes-design.md`](2026-12-07-takeout-import-fixes-design.md)). **The owner switches.**
 5. Later, in order to be decided: agent CLI/API; Taskwarrior power features (tags, filters, views, dependencies); hosted multi-user service.
 
 ## 13. What the spike proved (branch `spike/stack`)

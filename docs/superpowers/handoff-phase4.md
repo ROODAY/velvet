@@ -72,6 +72,8 @@ Open:
 - Whether the owner wants FCM built now, since they use UnifiedPush.
 
 ### 4. Google Tasks API import (§7.3, §12 item 4)
+
+**Superseded** by [`specs/2026-12-07-takeout-import-fixes-design.md`](specs/2026-12-07-takeout-import-fixes-design.md): the API import was dropped on 2026-12-07.
 Defined: for the one-time cut-over. The owner creates an OAuth client once, and the **CLI runs the import**. It preserves subtasks (`parent`) and order (`position`), which the Takeout file does not carry (Takeout has no subtask links, manual order or repeat rules). Import lives in prio-core so every client uses the same code. It is idempotent: each Prio uuid is a UUIDv5 of the Google task id, so re-running, or running it after a Takeout import, updates tasks in place without duplicates. Takeout import exists (core, CLI, web, phone).
 
 Open:

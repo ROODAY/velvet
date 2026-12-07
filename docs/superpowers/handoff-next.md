@@ -37,7 +37,7 @@ Written 2026-12-07 for the next agent, who starts with a clean context. This doc
 2. The owner imports it on the web or with the CLI. The report ends with "Re-create these repeats by hand: …" when there are repeating tasks.
 3. Claude re-creates the listed repeats with the CLI (`prio edit --repeat`), from the rules the owner gives.
 
-Never touch the real `Tasks.json` in the repo; use the throwaway test account for any experiments.
+The owner's real Takeout data never goes into the repo (fixtures are synthetic). Google experiments use only the throwaway test account.
 
 **Done means:** the owner's lists, subtasks, stars, times and deadlines match Google, the repeats are set, and the web and phone show the result after a sync.
 
