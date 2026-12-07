@@ -447,6 +447,19 @@ impl<S: Storage> Store<S> {
                 .iter()
                 .map(|l| l.name.trim().to_lowercase())
                 .collect();
+        // The default list keeps its Google name (people rename it, to
+        // "Inbox" say), unless My Tasks was already renamed here.
+        if index.meta.my_tasks_name.is_none()
+            && let Some(title) = file.items.get(my_tasks).and_then(|l| l.title.as_deref())
+        {
+            let name = clip_name(title.trim(), "");
+            let key = name.to_lowercase();
+            if !name.is_empty() && key != "my tasks" && !taken.contains(&key) {
+                self.update_meta(ops, |m| m.my_tasks_name = Some(name))
+                    .await?;
+                taken.insert(key);
+            }
+        }
         let mut last_order: Option<String> = index
             .lists
             .values()
@@ -850,10 +863,26 @@ mod tests {
             s.index().task(tid("1")).unwrap().list,
             ListKey::Named("Other".into())
         );
+        assert_eq!(s.index().meta.my_tasks_name, None);
         let json = json.replace("My Tasks", "Zed");
         let mut s = mem_store(TZ).await;
         s.import_google(&json).await.unwrap();
         assert_eq!(s.index().task(tid("1")).unwrap().list, ListKey::MyTasks);
+    }
+
+    #[tokio::test]
+    async fn default_list_keeps_its_google_name() {
+        let json = r#"{"items":[
+            {"id":"a","title":"Inbox","items":[{"id":"1","title":"one","status":"needsAction"}]},
+            {"id":"b","title":"Errands","items":[]}]}"#;
+        let mut s = mem_store(TZ).await;
+        s.import_google(json).await.unwrap();
+        assert_eq!(s.index().task(tid("1")).unwrap().list, ListKey::MyTasks);
+        assert_eq!(s.index().meta.my_tasks_name.as_deref(), Some("Inbox"));
+        // A rename made in Prio survives a re-import.
+        s.rename_list(&ListKey::MyTasks, "Mine").await.unwrap();
+        s.import_google(json).await.unwrap();
+        assert_eq!(s.index().meta.my_tasks_name.as_deref(), Some("Mine"));
     }
 
     #[tokio::test]

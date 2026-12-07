@@ -125,7 +125,7 @@ impl<S: Storage> Store<S> {
     }
 
     /// Edits the meta record (My Tasks' name, order and sort).
-    async fn update_meta(
+    pub(crate) async fn update_meta(
         &mut self,
         ops: &mut Operations,
         edit: impl FnOnce(&mut MetaRecord),
