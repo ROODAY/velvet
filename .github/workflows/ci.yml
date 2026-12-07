@@ -1,9 +1,13 @@
 name: CI
 
+# Disabled in the repo settings (gh workflow disable CI) while Actions minutes
+# are out; re-enable with `gh workflow enable CI`. Until then the checks run
+# locally (see README).
 on:
   pull_request:
   push:
     branches: [main, "rewrite/**"]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -352,6 +356,9 @@ jobs:
         run: cat "$RUNNER_TEMP/tcss.log" || true
 
   ios:
+    # Manual only (Actions → CI → Run workflow): macOS minutes cost 10×, and
+    # an integration test still times out here (to fix once there is a Mac).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:

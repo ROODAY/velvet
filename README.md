@@ -22,6 +22,8 @@ A phase-1 CLI data dir (schema 1) is rejected with "schema 1 data: re-import" an
 
 ## Development
 
+**CI is turned off for now** (`gh workflow disable CI`, December 2026, while Actions minutes are out; turn it back on with `gh workflow enable CI`). Until then, run the checks below locally before merging: the Rust commands here, the web checks (see "Web app"), and for the Android app `flutter analyze`, `flutter test`, and the emulator suite (see "Mobile app"). iOS is not checked until there is a Mac. Its CI job runs only when the workflow is started by hand.
+
 ```sh
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
@@ -81,7 +83,7 @@ Prio runs on intimidator, tailnet-only, through Traefik (`traefik-ts`) at **http
 
 - **DNS:** Cloudflare, `prio.rooday.com` A → `<tailnet-ip>` (intimidator's tailnet IP), DNS only. Off the tailnet the name resolves but nothing answers.
 - **Access:** the sync server accepts only `PRIO_CLIENT_ID` from `intimidator/.env`, and compose refuses to start the stack without it. The client id belongs to the key made with `prio key-generate --url https://prio.rooday.com/sync`. The key lives in the owner's password manager; every device joins with it (web Settings shows it as a QR for the phone).
-- **Web image releases:** every push to `main` that passes CI publishes `prio-web` to GHCR as `YYYY.MM.DD-<shortsha>` and `latest`. The compose file pins the dated tag; Renovate opens the bump PR.
+- **Web image releases:** every push to `main` that passes CI publishes `prio-web` to GHCR as `YYYY.MM.DD-<shortsha>` and `latest`. The compose file pins the dated tag; Renovate opens the bump PR. While CI is off, build and push it from a machine logged in to GHCR (`docker login ghcr.io` with a token that has `write:packages`): `docker build -f deploy/web/Dockerfile -t ghcr.io/prio-app/prio-web:<YYYY.MM.DD-shortsha> .` from the repository root, then `docker push` that tag.
 - **Updating:** intimidator's timer deploys the compose repo's `main` daily at 05:00. To deploy at once, run `bash ./intimidator/update-now.sh` on intimidator.
 - **Sync server upgrades:** Renovate proposes them. Read the TaskChampion release notes first: a sync-protocol change must reach `prio-core` before the server moves.
 - **Android:** the signed release APK is built locally (see [`apps/mobile/README.md`](apps/mobile/README.md)) and installed by hand; there is no store listing.
