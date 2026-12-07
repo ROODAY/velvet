@@ -346,9 +346,14 @@ case "$SCENARIO" in
     cli sync > /dev/null
     cli show | grep -q "Phone B" || fail "'Phone B' did not reach the CLI"
     cli add "CLI C" > /dev/null
-    cli done "$(cli show | awk '/CLI A/ { print $1 }')" > /dev/null
-    cli sync > /dev/null
-    wait "$TEST" || { cat "$LOG" >&2; fail "both_directions_with_cli"; }
+    cli done "$(cli show | awk '/CLI A/ { print $1 }')" >&2
+    cli sync >&2
+    wait "$TEST" || {
+      cat "$LOG" >&2
+      echo "--- the CLI's view after its last sync:" >&2
+      cli show >&2
+      fail "both_directions_with_cli"
+    }
     echo "both_directions_with_cli: ok"
     ;;
   completed_repeating_one_successor)
