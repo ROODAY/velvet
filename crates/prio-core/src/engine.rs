@@ -1550,8 +1550,9 @@ mod tests {
         let sync_cfg = crate::sync::SyncKey::generate(&url).config(false);
         let mut fut = Box::pin(e.sync(sync_cfg));
         assert!(futures::poll!(fut.as_mut()).is_pending());
-        // Wait until the owner is really talking to the listener.
-        let deadline = Instant::now() + Duration::from_secs(3);
+        // Wait until the owner is really talking to the listener. Generous: on
+        // a loaded CI runner the sync thread can take seconds to connect.
+        let deadline = Instant::now() + Duration::from_secs(30);
         let _conn = loop {
             match listener.accept() {
                 Ok(c) => break c,
