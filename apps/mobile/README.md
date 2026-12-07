@@ -68,8 +68,19 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 
 ### Each release
 
-Bump `version` in `pubspec.yaml` (for example `0.3.0+1` to `0.3.1+2`; the number
-after `+` is the Android versionCode and must increase).
+1. Bump `version` in `pubspec.yaml` (for example `0.3.0+1` to `0.3.1+2`; the
+   number after `+` is the Android versionCode and must increase). Merge it.
+2. Tag `main` and push the tag (`git tag -s vX.Y.Z -m vX.Y.Z && git push public
+   vX.Y.Z`). CI publishes the web image `ghcr.io/rooday/prio-web:X.Y.Z`.
+3. Build the signed APKs from that tag: `flutter build apk --release
+   --split-per-abi`. `app-arm64-v8a-release.apk` is the one for current phones.
+4. Publish them on the tag's GitHub release, renamed to `prio-X.Y.Z-<abi>.apk`:
+   `gh release create vX.Y.Z -R ROODAY/prio --title "Prio X.Y.Z" --notes "..."
+   <apks>` (or `gh release upload` if the release exists). Phones can install
+   from the release page, or track it with Obtainium.
+5. Before publishing, install the release APK on a real phone and check that a
+   timed reminder fires and Mark completed works: the resource shrinker only
+   runs in release builds.
 
 ### Back up the keystore
 
