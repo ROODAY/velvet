@@ -1,6 +1,6 @@
 # prio-web image
 
-`ghcr.io/prio-app/prio-web`: the built Prio web app (`apps/web/dist`) served by
+`ghcr.io/rooday/prio-web`: the built Prio web app (`apps/web/dist`) served by
 `nginxinc/nginx-unprivileged` (alpine). It holds only static files, no secrets and no data.
 
 - **Port:** `8080` (runs as an unprivileged user).

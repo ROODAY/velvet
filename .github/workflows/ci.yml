@@ -136,7 +136,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/prio-app/prio-web
+      IMAGE: ghcr.io/rooday/prio-web
     steps:
       - uses: actions/checkout@v4
       - name: Image tags (UTC commit date and short sha)

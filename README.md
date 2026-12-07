@@ -22,7 +22,7 @@ A phase-1 CLI data dir (schema 1) is rejected with "schema 1 data: re-import" an
 
 ## Development
 
-**CI is turned off for now** (`gh workflow disable CI`, December 2026, while Actions minutes are out; turn it back on with `gh workflow enable CI`). Until then, run the checks below locally before merging: the Rust commands here, the web checks (see "Web app"), and for the Android app `flutter analyze`, `flutter test`, and the emulator suite (see "Mobile app"). iOS is not checked until there is a Mac. Its CI job runs only when the workflow is started by hand.
+CI runs on every push and pull request (`.github/workflows/ci.yml`). The `ios` job runs only when the workflow is started by hand, and iOS is not being worked on for now. Run the checks below locally before opening a PR: the Rust commands here, the web checks (see "Web app"), and for the Android app `flutter analyze`, `flutter test`, and the emulator suite (see "Mobile app").
 
 ```sh
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
@@ -79,11 +79,15 @@ Prio runs on intimidator, tailnet-only, through Traefik (`traefik-ts`) at **http
 | Service | Image | Route | Data |
 |---|---|---|---|
 | `prio-sync` | `ghcr.io/gothenburgbitfactory/taskchampion-sync-server:0.7.1` | `prio.rooday.com/sync` (prefix stripped, router priority 200) | `${BASE_DOCKER_VOLUME_PATH}/prio-sync`, backed up by Duplicacy with the rest of `/mnt/docker` |
-| `prio-web` | `ghcr.io/prio-app/prio-web:<YYYY.MM.DD-shortsha>` ([`deploy/web/README.md`](deploy/web/README.md)) | everything else on `prio.rooday.com` (priority 100) | none, static files only |
+| `prio-web` | `ghcr.io/rooday/prio-web:<YYYY.MM.DD-shortsha>` ([`deploy/web/README.md`](deploy/web/README.md)) | everything else on `prio.rooday.com` (priority 100) | none, static files only |
 
 - **DNS:** Cloudflare, `prio.rooday.com` A → `<tailnet-ip>` (intimidator's tailnet IP), DNS only. Off the tailnet the name resolves but nothing answers.
 - **Access:** the sync server accepts only `PRIO_CLIENT_ID` from `intimidator/.env`, and compose refuses to start the stack without it. The client id belongs to the key made with `prio key-generate --url https://prio.rooday.com/sync`. The key lives in the owner's password manager; every device joins with it (web Settings shows it as a QR for the phone).
-- **Web image releases:** every push to `main` that passes CI publishes `prio-web` to GHCR as `YYYY.MM.DD-<shortsha>` and `latest`. The compose file pins the dated tag; Renovate opens the bump PR. While CI is off, build and push it from a machine logged in to GHCR (`docker login ghcr.io` with a token that has `write:packages`): `docker build -f deploy/web/Dockerfile -t ghcr.io/prio-app/prio-web:<YYYY.MM.DD-shortsha> .` from the repository root, then `docker push` that tag.
+- **Web image releases:** every push to `main` that passes CI publishes `prio-web` to GHCR as `YYYY.MM.DD-<shortsha>` and `latest`. The compose file pins the dated tag; Renovate opens the bump PR. To publish by hand, build and push it from a machine logged in to GHCR (`docker login ghcr.io` with a token that has `write:packages`): `docker build -f deploy/web/Dockerfile -t ghcr.io/rooday/prio-web:<YYYY.MM.DD-shortsha> .` from the repository root, then `docker push` that tag.
 - **Updating:** intimidator's timer deploys the compose repo's `main` daily at 05:00. To deploy at once, run `bash ./intimidator/update-now.sh` on intimidator.
 - **Sync server upgrades:** Renovate proposes them. Read the TaskChampion release notes first: a sync-protocol change must reach `prio-core` before the server moves.
 - **Android:** the signed release APK is built locally (see [`apps/mobile/README.md`](apps/mobile/README.md)) and installed by hand; there is no store listing.
+
+## License
+
+Prio is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). You may self-host, modify and share it. If you offer a modified version to others over a network, you must make your modified source available to them. Contributions require agreeing to the [Contributor License Agreement](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).

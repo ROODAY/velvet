@@ -33,10 +33,10 @@ RUN npm run build
 # ---- Stage 2: serve dist/ ----
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
-LABEL org.opencontainers.image.source="https://github.com/Prio-App/prio" \
+LABEL org.opencontainers.image.source="https://github.com/ROODAY/prio" \
       org.opencontainers.image.title="prio-web" \
       org.opencontainers.image.description="Prio web app, static files served by nginx" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY deploy/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deploy/web/security-headers.conf /etc/nginx/snippets/security-headers.conf

@@ -2,6 +2,7 @@
 name = "prio-wasm"
 version = "0.0.0"
 edition = "2024"
+license = "AGPL-3.0-only"
 publish = false
 
 # Browser-only: everything is gated on wasm32 so native workspace builds

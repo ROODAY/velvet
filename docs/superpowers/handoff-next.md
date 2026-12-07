@@ -8,7 +8,8 @@ Written 2026-12-07 for the next agent, who starts with a clean context. This doc
   - The owner's real account has three devices: the owner's Chrome, their Pixel 10a (signed release APK) and the CLI on this machine (`%APPDATA%\prio-cli`).
   - The account holds no tasks yet.
   - The sync key is in the owner's password manager. **Never ask for it, print it, or type it into a page or field.** Only the owner pastes it, or scans it as a QR code.
-- **CI is turned off** (`gh workflow disable CI`; the org ran out of Actions minutes). Pushes and PRs start no runs. Before merging, run the checks locally:
+- **The repo is `ROODAY/prio`, public, AGPL-3.0-only, with a CLA** (`CLA.md`, `CONTRIBUTING.md`). It moved from the private `Prio-App/prio` on 2026-12-07, with its history rewritten: personal details were scrubbed and commit emails set to GitHub noreply addresses. `Prio-App/prio` is archived and private, the old PRs and branches are kept there. Never commit personal details: real paths, device serials, account names, IPs.
+- **CI is on again:** public repos get free Actions minutes on standard runners. The `ios` job stays manual-only (iOS is deferred). Still run the relevant checks locally before opening a PR; the emulator job is slow (up to about 2.5 h) and has not been green on GitHub yet. Its memory fix is unverified, so watch the first run. The local checks:
   - Rust: `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`. Sync tests also need `PRIO_SYNC_URL`.
   - Web: `npm run lint`, `npm run typecheck`, `npm test` and, for UI changes, `npm run e2e` (root README → "Web app").
   - Mobile:
@@ -117,14 +118,14 @@ Leave the rest of that list unless the owner asks.
 - **Version bump:** already in `apps/mobile/README.md` → "Each release". Bump `version` in `pubspec.yaml`; the number after `+` is the Android versionCode and must increase. Every build so far is `0.3.0+1`, so the first published release must be at least `+2`.
 - **To add to that README:** how to publish.
   - Build with `flutter build apk --release --split-per-abi`; `app-arm64-v8a-release.apk` is the Pixel's.
-  - Publish it as a GitHub release on the org's public **`Prio-App/releases`** repo, which already holds an old "Prio Android 0.0.1-alpha" pre-release:
+  - Publish it as a GitHub release on this repo, `ROODAY/prio`, which is public. Old org releases are in the archived `Prio-App/releases`.
 
     ```
-    gh release create v<version> -R Prio-App/releases <apk> --title "Prio Android <version>" --notes "..."
+    gh release create v<version> -R ROODAY/prio <apk> --title "Prio Android <version>" --notes "..."
     ```
   - No Actions minutes are needed. The owner can then install from the release page, or have Obtainium track it.
   - Publishing is an outward step: confirm with the owner first.
-- **Web image releases** while CI is off: README → Deployment, built in WSL docker. Then bump the tag in the owner's `docker-compose` repo (`intimidator/prio.yaml`).
+- **Web image releases:** CI publishes `ghcr.io/rooday/prio-web` on every push to `main`; by hand, README → Deployment, built in WSL docker. Then bump the tag in the owner's `docker-compose` repo (`intimidator/prio.yaml`).
 
 ## Standing rules
 
