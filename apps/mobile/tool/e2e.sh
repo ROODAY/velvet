@@ -60,9 +60,23 @@ KEY="$(tr -d '[:space:]' < "$CLI_DIR/sync.key")"
 # Start the app from a clean store.
 "$ADB" -s "$DEVICE" shell pm clear "$APP_ID" > /dev/null 2>&1 || true
 
+# Runs a command with its output line-buffered. The scenarios wait for marker
+# lines the test prints, but `flutter test` writing to a file (not a terminal)
+# buffers its output on Linux: a marker followed by a silent wait reached the
+# log only when the test ended, too late for the host's next step. `script`
+# gives the command a pseudo-terminal there. Elsewhere (Git Bash on Windows)
+# the command runs as is.
+line_buffered() {
+  if [ "$(uname)" = Linux ] && command -v script > /dev/null 2>&1; then
+    script -qefc "$(printf '%q ' "$@")" /dev/null < /dev/null
+  else
+    "$@"
+  fi
+}
+
 # 3. Runs one integration test on the device.
 run_test() { # <file> <test name>
-  (cd "$HERE" && timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
+  (cd "$HERE" && line_buffered timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
     --dart-define=PRIO_KEY="$KEY" --dart-define=SYNC_URL="${TEST_URL:-$PHONE_URL}" \
     ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"} --plain-name "$2")
 }
