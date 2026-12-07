@@ -12,7 +12,7 @@
   `Referrer-Policy: no-referrer`. If you change the CSP, change `security-headers.conf` and the meta tag together.
 - **Sync server:** not part of this image. The app talks to `<its own origin>/sync`, so the reverse
   proxy routes `/sync` (prefix stripped) to the sync server and everything else here.
-- **Tags:** `YYYY.MM.DD-<shortsha>` (UTC date of the commit) and `latest`, pushed from `main` only.
+- **Tags:** a release tag `vX.Y.Z` publishes `X.Y.Z`, `X.Y` and `latest` (semver, so Renovate can follow it). Pushes to `main` publish `main` and `sha-<short>` only. Deployments pin `X.Y.Z`.
 
 Compose healthcheck:
 
