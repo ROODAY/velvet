@@ -121,7 +121,13 @@ void main() {
       await r.engine.sync(key);
       return r.open().contains('CLI C') && r.completed().contains('CLI A');
     });
-    expect(got, isTrue, reason: 'the CLI changes did not arrive');
+    expect(
+      got,
+      isTrue,
+      reason:
+          'the CLI changes did not arrive: open ${r.open()}, '
+          'completed ${r.completed()}',
+    );
     expect(r.open(), unorderedEquals(['Phone B', 'CLI C']));
   });
 

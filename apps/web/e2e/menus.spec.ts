@@ -413,7 +413,9 @@ test("repeat dialog roundtrip for monthly nth weekday ending after 3", async ({ 
 
 test("weekly repeat with weekday toggles from the inline editor", async ({ freshPage: page }) => {
   await openApp(page);
-  await addTask(page, "Gym", { when: { AllDay: ymd(new Date()) } });
+  // A fixed Thursday: switching to Weekly pre-selects the date's weekday, so on a Monday
+  // or Wednesday the clicks below would turn that day off again.
+  await addTask(page, "Gym", { when: { AllDay: "2026-12-03" } });
   const c = card(page);
   await row(c, "Gym").getByTestId("task-title").click();
   await page.getByRole("button", { name: "Repeat", exact: true }).click();
