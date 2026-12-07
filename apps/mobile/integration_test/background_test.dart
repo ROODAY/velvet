@@ -23,6 +23,7 @@ import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/ui/task/task_detail_screen.dart';
 import 'package:workmanager/workmanager.dart';
 
+import 'marker.dart';
 import 'support.dart';
 
 /// Brings the engine up as the app does and puts the device in synced mode
@@ -227,8 +228,7 @@ void main() {
       return (await _active(plugin)).contains('Late: Worker late');
     });
     expect(posted, isTrue, reason: 'no notification');
-    // ignore: avoid_print
-    print('E2E-TAP-NOW');
+    await marker('TAP-NOW');
     var open = false;
     for (var i = 0; i < 240 && !open; i++) {
       await tester.pump(const Duration(milliseconds: 500));
