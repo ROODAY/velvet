@@ -1,0 +1,44 @@
+{
+  "kind": "tasks#taskLists",
+  "items": [
+    {
+      "kind": "tasks#tasks", "id": "L1", "title": "My Tasks",
+      "items": [
+        {"kind": "tasks#task", "id": "star", "title": "Starred", "status": "needsAction",
+         "starred": true, "star_time": "2026-12-07T18:51:39Z", "created": "2026-12-07T18:51:39Z"},
+        {"kind": "tasks#task", "id": "dateonly", "title": "Date only", "status": "needsAction",
+         "scheduled_time": [{"current": true, "start": "2026-12-08T08:00:00Z"}],
+         "created": "2026-12-07T18:51:45Z"},
+        {"kind": "tasks#task", "id": "timed", "title": "Timed", "status": "needsAction",
+         "scheduled_time": [{"current": true, "start": "2026-12-23T17:00:00Z"}],
+         "created": "2026-12-04T01:50:42Z"},
+        {"kind": "tasks#task", "id": "sub2", "title": "Sub two", "status": "needsAction",
+         "parent": "timed", "created": "2026-12-07T19:20:00Z"},
+        {"kind": "tasks#task", "id": "sub1", "title": "Sub one", "status": "needsAction",
+         "parent": "timed", "created": "2026-12-07T19:10:00Z"},
+        {"kind": "tasks#task", "id": "rep-now", "title": "Repeat test", "status": "needsAction",
+         "task_recurrence_id": "R1",
+         "scheduled_time": [{"current": true, "start": "2026-12-08T08:00:00Z"}],
+         "created": "2026-12-01T10:00:00Z"},
+        {"kind": "tasks#task", "id": "rep-old1", "title": "Repeat test", "status": "completed",
+         "completed": "2026-12-02T10:00:00Z", "task_recurrence_id": "R1", "visibility": "PAST_HIDDEN",
+         "scheduled_time": [{"current": true, "start": "2026-12-02T08:00:00Z"}],
+         "created": "2026-12-01T10:00:00Z"},
+        {"kind": "tasks#task", "id": "rep-old2", "title": "Repeat test", "status": "completed",
+         "completed": "2026-12-03T10:00:00Z", "task_recurrence_id": "R1", "visibility": "PAST_HIDDEN",
+         "scheduled_time": [{"current": true, "start": "2026-12-03T08:00:00Z"}],
+         "created": "2026-12-01T10:00:00Z"},
+        {"kind": "tasks#task", "id": "dl", "title": "Parent", "status": "completed",
+         "completed": "2026-12-05T10:00:00Z", "due": "2026-12-04T08:00:00Z",
+         "created": "2026-11-20T10:00:00Z"}
+      ]
+    },
+    {
+      "kind": "tasks#tasks", "id": "L2", "title": "Errands",
+      "items": [
+        {"kind": "tasks#task", "id": "rep2", "title": "Sub repeat", "status": "needsAction",
+         "task_recurrence_id": "R2", "created": "2026-12-01T10:00:00Z"}
+      ]
+    }
+  ]
+}

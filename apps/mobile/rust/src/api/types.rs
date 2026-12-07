@@ -780,6 +780,7 @@ impl TryFrom<CommandOutputDto> for CommandOutput {
                 tasks_created: r.tasks_created as usize,
                 tasks_updated: r.tasks_updated as usize,
                 skipped: r.skipped as usize,
+                repeats: vec![],
             }),
             CommandOutputDto::Export(s) => CommandOutput::Export(s),
         })

@@ -202,6 +202,8 @@ pub struct ImportReport {
     pub tasks_created: usize,
     pub tasks_updated: usize,
     pub skipped: usize,
+    /// Distinct titles of imported tasks that were repeating in Google, sorted.
+    pub repeats: Vec<String>,
 }
 
 // ---- commands ----
