@@ -1,4 +1,4 @@
-# Handoff: next session (Google Tasks API import, instant sync, polish, releases)
+# Handoff: next session (Takeout cut-over, instant sync, polish, releases)
 
 Written 2026-12-07 for the next agent, who starts with a clean context. This document covers what to do next, in order. [`handoff-phase4.md`](handoff-phase4.md) is the full phase-4 reference, with the authority documents, what exists and the open questions per area. Read this first, then that, then the spec sections each item names.
 
@@ -28,29 +28,18 @@ Written 2026-12-07 for the next agent, who starts with a clean context. This doc
 - **Cloudflare CLI:** `cf`, for the `rooday.com` zone. Confirm any DNS change with the owner first.
 - **Keystore:** `C:\Users\<you>\.prio\release.jks`. The signing config is the worktree's git-ignored `apps/mobile/android/key.properties`. If that file is missing (a new worktree), ask the owner to recreate it from their password manager.
 
-## 1. Google Tasks API import (the cut-over)
+## 1. Cut-over: import the real Google Tasks data
 
-**Why first:** the owner switches off Google Tasks only once their real data is in Prio. The Takeout import already exists in core, CLI, web and phone, but Takeout carries no subtasks, manual order or repeat rules.
+**Why first:** the owner switches off Google Tasks only once their real data is in Prio. The Takeout import now carries subtasks, stars, times and deadlines. The Google Tasks API import (OAuth) was dropped on 2026-12-07; only manual order is missing, and the owner doesn't hand-order. Design: [`specs/2026-12-07-takeout-import-fixes-design.md`](specs/2026-12-07-takeout-import-fixes-design.md). That spec supersedes `handoff-phase4.md` §4 (API import).
 
-**Defined** (v1 spec §7.3; `handoff-phase4.md` §4):
-- The import lives in `prio-core`, next to the Takeout importer in `crates/prio-core/src/import_google.rs`. The CLI runs it.
-- It keeps `parent` (subtasks) and `position` (order).
-- It's idempotent. Each task's uuid is `Uuid::new_v5(PRIO_NAMESPACE, "google:{id}")` and each list's is `"google-list:{id}"`, as the Takeout import already does. Re-runs, and a run after a Takeout import, update in place.
-- Repeat rules can't be imported; the owner re-creates them by hand.
+**Steps** (after the import fixes are merged and released):
+1. The owner requests a fresh Takeout of their real account (Tasks only).
+2. The owner imports it on the web or with the CLI. The report ends with "Re-create these repeats by hand: …" when there are repeating tasks.
+3. Claude re-creates the listed repeats with the CLI (`prio edit --repeat`), from the rules the owner gives.
 
-**Ask the owner before building** (use `superpowers:brainstorming`; these change what gets built):
-- **OAuth:** which flow for a CLI (loopback redirect or device code), and where the refresh token lives. The owner creates the Google Cloud OAuth client; never commit its secret. A read-only scope (`tasks.readonly`) is enough.
-- **Repeats:** whether to print a "re-create these repeats" list, since the API has no recurrence field.
-- **Cut-over:** when to run it on the real account, which is the owner's call. Until then, use **only the throwaway test Google account** (see the memory note on the test account; never the owner's main account).
+Never touch the real `Tasks.json` in the repo; use the throwaway test account for any experiments.
 
-**Verify before relying on it:**
-- **Idempotency between Takeout and API:** check against the test account that Takeout task ids equal API task ids. If they differ, "API after Takeout" would duplicate tasks.
-- **Date fields:** check how the API's `due` maps onto `scheduled` and `prio.deadline` (phase-2 spec §5). Compare with a fresh Takeout of the test account.
-
-**Done means:**
-- an import of the test account matches Google: lists, order, subtasks, starred, completed and dates;
-- a re-run changes nothing;
-- the web and phone show the result after a sync.
+**Done means:** the owner's lists, subtasks, stars, times and deadlines match Google, the repeats are set, and the web and phone show the result after a sync.
 
 ## 2. Instant sync (push)
 

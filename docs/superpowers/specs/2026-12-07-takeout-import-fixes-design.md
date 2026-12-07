@@ -50,6 +50,14 @@ The comparison also found three bugs that would hit the owner's real data in tod
 - Wording of the repeat list on web and phone (follow the existing import-result text).
 - Docs: update v1 spec §7.3 and `handoff-next.md` item 1 to match this design (Takeout now has `parent`; the API import is dropped).
 
+Decided calls:
+
+- **Source shape.** A task is Takeout-shaped iff it has `created`.
+  - Takeout-shaped: the date comes only from the last current `scheduled_time`, and `due` is the deadline.
+  - API-shaped: the date comes from `scheduled_time`, else `due`, and the deadline from a `deadline: {"date": {year, month, day}}` object.
+- **Re-import and deadlines.** The import sets a task's deadline only when Google supplies one, and never on a repeating task. So a deadline set in Prio survives a re-import of a task without one. A deadline removed in Google is not cleared by a re-import.
+- **Phone report.** The phone shows the import report, including the repeat list, in a brief SnackBar. The web and the CLI show it persistently.
+
 ## Cut-over (after merge and release)
 
 1. The owner requests a fresh Takeout of their real account (Tasks only).
