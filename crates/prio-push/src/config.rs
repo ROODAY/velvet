@@ -19,6 +19,10 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Accept `http://` push endpoints (`ALLOW_HTTP_ENDPOINTS`, dev only).
     pub allow_http_endpoints: bool,
+    /// Push endpoint hosts allowed to register (`ENDPOINT_HOSTS`,
+    /// comma-separated, lowercase). `None` allows any host. An entry
+    /// `.example.com` allows the subdomains of `example.com`.
+    pub endpoint_hosts: Option<Vec<String>>,
     /// At most one push per device per window; pushes inside it are merged.
     pub coalesce: Duration,
     /// Delay before the second try of a failed push; doubled before the third.
@@ -45,6 +49,7 @@ impl Config {
             prefix: String::new(),
             data_dir,
             allow_http_endpoints: false,
+            endpoint_hosts: None,
             coalesce: Duration::from_secs(5),
             retry_backoff: Duration::from_secs(1),
             push_timeout: Duration::from_secs(10),
@@ -72,8 +77,20 @@ impl Config {
             None => false,
             Some(v) => parse_bool(&v).ok_or("ALLOW_HTTP_ENDPOINTS must be true or false")?,
         };
+        cfg.endpoint_hosts = get("ENDPOINT_HOSTS").and_then(|v| parse_hosts(&v));
         Ok(cfg)
     }
+}
+
+/// `"ntfy.example.com, .Example.org"` → `["ntfy.example.com", ".example.org"]`;
+/// nothing listed → `None` (any host).
+pub(crate) fn parse_hosts(s: &str) -> Option<Vec<String>> {
+    let hosts: Vec<String> = s
+        .split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty() && h != ".")
+        .collect();
+    (!hosts.is_empty()).then_some(hosts)
 }
 
 fn parse_upstream(s: &str) -> Result<Url, String> {
@@ -131,6 +148,7 @@ mod tests {
         assert_eq!(cfg.prefix, "");
         assert_eq!(cfg.data_dir, PathBuf::from("/var/lib/prio-push"));
         assert!(!cfg.allow_http_endpoints);
+        assert_eq!(cfg.endpoint_hosts, None);
         assert_eq!(cfg.coalesce, Duration::from_secs(5));
         assert_eq!(cfg.max_devices, 20);
     }
@@ -143,6 +161,7 @@ mod tests {
             ("PREFIX", "/sync/"),
             ("DATA_DIR", "/data"),
             ("ALLOW_HTTP_ENDPOINTS", "true"),
+            ("ENDPOINT_HOSTS", " ntfy.example.com, .Example.org ,"),
         ])
         .unwrap();
         assert_eq!(cfg.listen, "127.0.0.1:9000");
@@ -150,6 +169,13 @@ mod tests {
         assert_eq!(cfg.prefix, "/sync");
         assert_eq!(cfg.data_dir, PathBuf::from("/data"));
         assert!(cfg.allow_http_endpoints);
+        assert_eq!(
+            cfg.endpoint_hosts,
+            Some(vec!["ntfy.example.com".into(), ".example.org".into()])
+        );
+        // Set but empty: any host.
+        let cfg = from(&[("UPSTREAM", "http://prio-sync"), ("ENDPOINT_HOSTS", " , ")]).unwrap();
+        assert_eq!(cfg.endpoint_hosts, None);
     }
 
     #[test]

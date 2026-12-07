@@ -503,3 +503,20 @@ async fn an_unreachable_upstream_is_a_502() {
     assert_eq!(health.status(), 200);
     assert_eq!(health.text().await.unwrap(), "ok");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn endpoint_hosts_limit_registration() {
+    let Some(url) = sync_url() else { return };
+    let push = Push::start(&url, |c| {
+        c.allow_http_endpoints = false;
+        c.endpoint_hosts = Some(vec!["ntfy.example.com".into(), ".push.example.org".into()]);
+    })
+    .await;
+    let client = Uuid::new_v4();
+    let reg = |endpoint: &'static str| push.register(client, Uuid::new_v4(), endpoint);
+    assert_eq!(reg("https://NTFY.example.com/up").await, 204);
+    assert_eq!(reg("https://eu.push.example.org/up").await, 204);
+    assert_eq!(reg("https://other.example.com/up").await, 400);
+    assert_eq!(reg("https://push.example.org/up").await, 400);
+    assert_eq!(push.devices(client).await.len(), 2);
+}

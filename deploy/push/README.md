@@ -21,6 +21,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
   | `PREFIX`               | empty          | Path the sync routes are mounted under (see below).                                       |
   | `DATA_DIR`             | `/data`        | Directory for the SQLite database. Outside the image the default is `/var/lib/prio-push`. |
   | `ALLOW_HTTP_ENDPOINTS` | `false`        | Accept `http://` push endpoints. Dev only; endpoints must be `https://` otherwise.        |
+  | `ENDPOINT_HOSTS`       | any host       | Comma-separated push endpoint hosts allowed to register (see below).                      |
   | `LOG_LEVEL`            | `info`         | `error`, `warn`, `info`, `debug` or `trace`. Other crates log at `warn` and above only.   |
 
 - **Routes** (relative to `PREFIX`):
@@ -58,6 +59,21 @@ the sync server. Set `PREFIX` to match what arrives at prio-push:
 
 Either way a device with instant sync on uses the sync URL `https://tasks.example.com/sync/d/<device-uuid>`
 and registers at `https://tasks.example.com/sync/push/register`.
+
+## Endpoint hosts
+
+By default any `https://` endpoint can be registered, and anyone who knows a client id can register
+one, so prio-push will POST `{"t":"sync"}` to a URL of their choosing. On a public deployment, set
+`ENDPOINT_HOSTS` to the distributor your devices use: your ntfy host (`ENDPOINT_HOSTS=ntfy.example.com`)
+or the public one (`ENDPOINT_HOSTS=ntfy.sh`).
+
+- Entries are comma-separated and match the endpoint's host exactly, ignoring case (the port isn't
+  part of it).
+- An entry with a leading dot, `.example.com`, allows any subdomain of `example.com` but not
+  `example.com` itself; list both to allow both.
+- A registration with any other host is refused with `400`.
+- Private and tailnet addresses aren't blocked, so an ntfy on a tailnet works (list its hostname or
+  address).
 
 ## Health check
 

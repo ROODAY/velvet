@@ -35,7 +35,11 @@ pub(crate) async fn register(state: &AppState, req: Request) -> Response {
     let Some(endpoint) = body.endpoint else {
         return bad_request("endpoint is required");
     };
-    if let Err(msg) = check_endpoint(&endpoint, state.cfg.allow_http_endpoints) {
+    if let Err(msg) = check_endpoint(
+        &endpoint,
+        state.cfg.allow_http_endpoints,
+        state.cfg.endpoint_hosts.as_deref(),
+    ) {
         return bad_request(msg);
     }
     let reg = Registration {
@@ -123,16 +127,37 @@ async fn check_client(state: &AppState, client: Uuid) -> Result<(), Response> {
     }
 }
 
-fn check_endpoint(endpoint: &str, allow_http: bool) -> Result<(), &'static str> {
+fn check_endpoint(
+    endpoint: &str,
+    allow_http: bool,
+    hosts: Option<&[String]>,
+) -> Result<(), &'static str> {
     let url = reqwest::Url::parse(endpoint).map_err(|_| "endpoint must be a URL")?;
-    if !url.has_host() {
+    let Some(host) = url.host_str().filter(|h| !h.is_empty()) else {
         return Err("endpoint must be a URL");
-    }
+    };
     match url.scheme() {
-        "https" => Ok(()),
-        "http" if allow_http => Ok(()),
-        _ => Err("endpoint must be an https:// URL"),
+        "https" => {}
+        "http" if allow_http => {}
+        _ => return Err("endpoint must be an https:// URL"),
     }
+    match hosts {
+        Some(hosts) if !host_allowed(host, hosts) => Err("endpoint host is not allowed"),
+        _ => Ok(()),
+    }
+}
+
+/// Exact, case-insensitive match; an entry `.example.com` matches any
+/// subdomain of `example.com` (but not `example.com` itself).
+fn host_allowed(host: &str, hosts: &[String]) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    hosts.iter().any(|allowed| {
+        if allowed.starts_with('.') {
+            host.ends_with(allowed.as_str())
+        } else {
+            host == *allowed
+        }
+    })
 }
 
 fn bad_request(msg: &'static str) -> Response {
@@ -145,11 +170,50 @@ mod tests {
 
     #[test]
     fn endpoints() {
-        assert!(check_endpoint("https://push.example.com/up?x=1", false).is_ok());
-        assert!(check_endpoint("http://push.example.com/up", false).is_err());
-        assert!(check_endpoint("http://push.example.com/up", true).is_ok());
-        assert!(check_endpoint("ftp://push.example.com/up", true).is_err());
-        assert!(check_endpoint("not a url", true).is_err());
-        assert!(check_endpoint("https://", true).is_err());
+        let any = None;
+        assert!(check_endpoint("https://push.example.com/up?x=1", false, any).is_ok());
+        assert!(check_endpoint("http://push.example.com/up", false, any).is_err());
+        assert!(check_endpoint("http://push.example.com/up", true, any).is_ok());
+        assert!(check_endpoint("ftp://push.example.com/up", true, any).is_err());
+        assert!(check_endpoint("not a url", true, any).is_err());
+        assert!(check_endpoint("https://", true, any).is_err());
+    }
+
+    fn hosts(list: &[&str]) -> Vec<String> {
+        list.iter().map(|h| h.to_string()).collect()
+    }
+
+    #[test]
+    fn unset_allows_any_host() {
+        assert!(check_endpoint("https://anything.example.net/up", false, None).is_ok());
+        assert!(check_endpoint("https://100.64.0.1/up", false, None).is_ok());
+    }
+
+    #[test]
+    fn listed_hosts_match_exactly_ignoring_case() {
+        let h = hosts(&["ntfy.example.com", "100.64.0.1"]);
+        let ok = |e: &str| check_endpoint(e, false, Some(&h)).is_ok();
+        assert!(ok("https://ntfy.example.com/up"));
+        assert!(ok("https://NTFY.Example.COM:8443/up"));
+        assert!(ok("https://100.64.0.1/up"));
+        assert!(!ok("https://other.example.com/up"));
+        assert!(!ok("https://a.ntfy.example.com/up"));
+        assert!(!ok("https://ntfy.example.com.evil.example/up"));
+        assert!(!ok("https://xntfy.example.com/up"));
+        // The scheme rule still applies.
+        assert!(!ok("http://ntfy.example.com/up"));
+    }
+
+    #[test]
+    fn a_leading_dot_allows_subdomains() {
+        let h = hosts(&[".example.com"]);
+        let ok = |e: &str| check_endpoint(e, false, Some(&h)).is_ok();
+        assert!(ok("https://ntfy.example.com/up"));
+        assert!(ok("https://a.b.Example.com/up"));
+        assert!(!ok("https://example.com/up"));
+        assert!(!ok("https://badexample.com/up"));
+        assert!(!ok("https://example.com.evil.example/up"));
+        let h = hosts(&["example.com", ".example.com"]);
+        assert!(check_endpoint("https://example.com/up", false, Some(&h)).is_ok());
     }
 }
