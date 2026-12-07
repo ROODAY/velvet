@@ -304,16 +304,96 @@ test("saving an edit does not revert a field that changed meanwhile", async ({ f
 
 test("a failed save keeps the editor and the typed text", async ({ freshPage: page }) => {
   await openApp(page);
+  const id = await addTask(page, "Due");
+  const c = card(page);
+  await rowTitles(c).first().click();
+  await page.getByPlaceholder("Title").fill("Due, renamed");
+  // A repeat is only a draft in the date picker's repeat dialog; the save sends it.
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  const picker = page.getByTestId("datetime-picker");
+  await picker.getByRole("button", { name: "Repeat" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await picker.getByRole("button", { name: "Done" }).click();
+  // Meanwhile a deadline arrives (as from sync); a task with a deadline cannot repeat, so the core refuses the save.
+  await exec(page, { UpdateTask: { id, patch: { deadline: ymd(new Date()) } } });
+  await c.getByTestId("card-title").click();
+  await expect(snack(page, "deadline")).toBeVisible();
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Due, renamed");
+});
+
+test("repeat dialog shows error and stays open", async ({ freshPage: page }) => {
+  await openApp(page);
   // A task with a deadline cannot repeat: the core refuses.
   await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Due", details: "", when: { AllDay: ymd(new Date()) }, deadline: ymd(new Date()), starred: false, repeat: null } });
   const c = card(page);
   await rowTitles(c).first().click();
-  await page.getByPlaceholder("Title").fill("Due, renamed");
   await page.getByRole("button", { name: "Repeat", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("deadline");
+  await expect(dialog).toBeVisible();
+  // Cancel leaves the editor open; nothing was saved.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Due");
+});
+
+test("Don't repeat after setting a repeat removes it on save", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Water", { when: { AllDay: ymd(new Date()) } });
+  const c = card(page);
+  await rowTitles(c).first().click();
+  const repeat = page.getByRole("button", { name: "Repeat", exact: true });
+  await repeat.click();
   await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Reopen and remove it, then save the editor: the draft model means nothing was written before this.
+  await repeat.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Don't repeat" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await c.getByTestId("card-title").click();
-  await expect(snack(page, "deadline")).toBeVisible();
-  await expect(page.getByPlaceholder("Title")).toHaveValue("Due, renamed");
+  await expect(page.getByPlaceholder("Title")).toHaveCount(0);
+  await expect(row(c, "Water").getByTestId("date-chip")).toBeVisible();
+  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  expect(view.open[0].task.repeat).toBeNull();
+});
+
+test("Don't repeat on a task that already repeats removes the repeat on save", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Water", { when: { AllDay: ymd(new Date()) }, repeat: daily });
+  const c = card(page);
+  await rowTitles(c).first().click();
+  await page.getByRole("button", { name: "Repeat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Don't repeat" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await c.getByTestId("card-title").click();
+  await expect(page.getByPlaceholder("Title")).toHaveCount(0);
+  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  expect(view.open[0].task.repeat).toBeNull();
+});
+
+test("the date picker's repeat dialog shows the core's error and stays open", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Due", details: "", when: { AllDay: ymd(new Date()) }, deadline: ymd(new Date()), starred: false, repeat: null } });
+  await rowTitles(card(page)).first().click();
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  await page.getByTestId("datetime-picker").getByRole("button", { name: "Repeat" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("deadline");
+  await expect(dialog).toBeVisible();
+});
+
+test("Cancel in the repeat dialog changes nothing", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Water", { when: { AllDay: ymd(new Date()) } });
+  const c = card(page);
+  await rowTitles(c).first().click();
+  await page.getByRole("button", { name: "Repeat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await c.getByTestId("card-title").click();
+  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  expect(view.open[0].task.repeat).toBeNull();
 });
 
 test("the title is single-line: Shift+Enter leaves edit mode instead of inserting a line", async ({ freshPage: page }) => {
@@ -324,4 +404,40 @@ test("the title is single-line: Shift+Enter leaves edit mode instead of insertin
   await page.keyboard.press("Shift+Enter");
   await expect(page.getByPlaceholder("Title")).toHaveCount(0);
   await expect(rowTitles(c)).toHaveText(["ab"]);
+});
+
+test("two quick Enter presses add two tasks", async ({ freshPage: page }) => {
+  await openApp(page);
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  const title = page.getByPlaceholder("Title");
+  await title.fill("Quick one");
+  // Enter saves and opens the next editor; keys typed before that editor exists would go nowhere, so wait for it
+  // (as the chaining test does) and then type and press Enter at once, while the first save may still be in flight.
+  await page.keyboard.press("Enter");
+  await expect(title).toHaveValue("");
+  await expect(title).toBeFocused();
+  await page.keyboard.type("Quick two");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter"); // a second Enter on the empty editor adds nothing
+  await page.keyboard.press("Escape");
+  await expect(rowTitles(c)).toHaveText(["Quick two", "Quick one"]);
+  await expect(rows(c)).toHaveCount(2);
+});
+
+test("a list card keeps its size between empty and filled", async ({ freshPage: page }) => {
+  await openApp(page);
+  const c = page.getByTestId("list-card").first();
+  const empty = (await c.boundingBox())!;
+  await addTask(page, "A fairly long title that would widen a card if its width followed its content, repeated to be sure");
+  await expect(rows(card(page))).toHaveCount(1);
+  const filled = (await c.boundingBox())!;
+  expect(filled.width).toBe(empty.width);
+  expect(filled.x).toBe(empty.x);
+  expect(filled.y).toBe(empty.y);
+  const header = (await c.locator("[data-card-header]").boundingBox())!;
+  await addTask(page, "Another");
+  await expect(rows(card(page))).toHaveCount(2);
+  expect((await c.locator("[data-card-header]").boundingBox())!.height).toBe(header.height);
+  expect((await c.boundingBox())!.width).toBe(empty.width);
 });

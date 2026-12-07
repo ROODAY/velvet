@@ -1,0 +1,75 @@
+# Phase 3 (Android): differences from Google Tasks
+
+What the Flutter app (`apps/mobile`) still does differently from Google Tasks for Android, and why. Reference: the
+observed checklist and screenshots from 2026-12-04 (emulator, API 36). Each line is what Google does / what Prio does /
+why. "Deliberate" means we chose it; "cost" means not worth the effort now.
+
+## Home
+
+- Top right: Google shows the account avatar. Prio shows a Settings gear. Prio has no accounts. Deliberate.
+- Empty states (list, Starred): Google shows an illustration. Prio shows a stock icon in a tinted circle with the same
+  title and body text. No artwork. Deliberate (branding/artwork).
+- Starred tab: Google has a sort button. Prio has none, because the engine's `SetListSort` is per list and Starred is a
+  cross-list view. Deliberate.
+- Drag and drop works inside one list only. Google also lets a row be dragged to another list's tab. Prio moves tasks
+  between lists with the detail screen's "Move task to" sheet. Cost.
+- The reorderable list is lazy; rows that are not built yet have no estimated height, so a drag across a very long list
+  uses the nearest built row for its drop target. Google has no such limit we could see. Performance ruling (Task 10b).
+- Completed rows show no star, as in Google (not a difference, noted to save a re-check).
+
+## Add sheet, detail and dialogs
+
+- Date/time dialog: Google is a custom ~300dp dialog. Prio is built from the stock calendar grid inside a custom dialog
+  (month title centred, arrows, dividers, text buttons). The match is close, not pixel exact. Library limit.
+- Time picker: Google's is the stock Material time picker with its own AM/PM styling (two pill buttons, "09" hour).
+  Prio uses Flutter's stock picker: hour shows "9", AM/PM is a stacked segmented control, and the dialog is wider.
+  Library limit.
+- Deadline icon: Google draws a target with a check. Prio uses `Icons.ads_click`, the closest stock icon. Cost (a custom
+  icon asset).
+- Leaving the Repeats page with the back arrow: Google discards the whole date dialog. Prio returns to the date dialog
+  with the user's date choice kept, since discarding it looks like data loss. Deliberate.
+- Unset time on the Repeats page: Google's placeholder text was not captured. Prio shows "Set time". Guess.
+- Repeats page, monthly rules: Google offers dropdowns ("Day N", "First/Second/... weekday"). Prio shows two fixed
+  options derived from the start date ("Day 4", "the 1st Friday") with no extra choices. The engine model derives these
+  from the start date. Cost.
+- Repeats page, "Ends on" default: Google shows start + 3 months + 1 day (Dec 4 -> Mar 5). Prio uses start + 3 months
+  (Mar 4). The "After" default (13) and weekly default match. Brief ruling.
+- Changing "Starts" on the Repeats page moves untouched automatic values (weekday, ends-on) to the new start. Google's
+  behaviour here was not observed. Ruling (Task 13c).
+- Dates and times are English only (hard-coded in `util/date_labels.dart`). Google follows the device language. A
+  localisation pass is later work. Ruling (Task 13b).
+
+## Lists, menus and sheets
+
+- Matches Google (not a difference): "Delete all completed tasks" shows an Undo snackbar with no confirm dialog.
+
+## Settings and onboarding
+
+- Settings: Google has only "Notifications" (opens system settings) and "Theme". Prio adds sync (status, sync now,
+  show key, turn on/off), the reminder time for date-only tasks, import from Google Takeout, export, and a Permissions
+  page. Deliberate (Prio's own features).
+- Theme names: "System default", "Light", "Dark", as in Google.
+- Welcome: Google has two illustrated intro pages ("Welcome to Tasks", "Don't miss a thing") and a "Got it" that asks
+  for notification permission. Prio has one text-only page with the sync-key choices (create key, join, this device
+  only). Notification permission is asked when the user leaves it. Deliberate (Prio needs the sync choice).
+- Branding and artwork: app icon, name and illustrations are Prio's own. Deliberate.
+
+## Notifications
+
+- Date-only tasks remind at a default time of 9:00, configurable in Settings. Google's time for date-only tasks was
+  not observed (it needs waiting until morning). Guess; setting is Off-able.
+- The Reschedule chooser follows Google (Later today (5 PM), Tomorrow, Next week, Custom) and hides "Later today" after
+  5 PM. Whether Google hides it was not observed.
+- Channels: Google has three (Timed, Due, Overdue; Overdue is hidden as unused). Prio has two (`timed`, `due`).
+- Prio prefixes late reminders with "Late: ". Google's late marker was not observed.
+
+## Not in scope for phase 3
+
+- Google account sign-in, multiple accounts, sharing/assigning, and Google Calendar links.
+- Widgets, Wear, and tablet/foldable layouts.
+- Voice input and suggestions.
+
+## Test coverage note
+
+Goldens (`apps/mobile/test/goldens`) pin Prio's current look; they are not a comparison with Google. They are
+generated on Windows and excluded from CI (`--exclude-tags golden`).

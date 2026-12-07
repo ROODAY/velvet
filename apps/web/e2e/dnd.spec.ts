@@ -5,10 +5,10 @@ import type { ListView } from "../src/core/generated/ListView";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import { expect, openApp, test } from "./fixtures";
 
-// Cards are 676px wide now; a wide window keeps them side by side, as these drags assume. The stacked-cards test
-// below sets its own (default laptop) size.
+// A wide window shows every card at full width, as these drags assume. The off-to-the-side test below sets its own
+// (narrow) size.
 test.beforeEach(async ({ freshPage }, testInfo) => {
-  if (testInfo.title.includes("stacked")) return;
+  if (testInfo.title.includes("off to the side")) return;
   await freshPage.setViewportSize({ width: 2560, height: 1200 });
 });
 
@@ -108,38 +108,39 @@ test("drag to another card moves list", async ({ freshPage: page }) => {
   await expect(rowTitles(errands)).toHaveText(["Existing", "Mover", "Stays"]);
 });
 
-test("drag to a stacked card at the default laptop size moves list", async ({ freshPage: page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
+test("drag to a card scrolled off to the side moves list", async ({ freshPage: page }) => {
+  await page.setViewportSize({ width: 1000, height: 720 });
   await openApp(page);
+  await exec(page, { CreateList: { name: "Someday" } });
   await exec(page, { CreateList: { name: "Errands" } });
   for (const t of ["E3", "E2", "E1"]) await addTask(page, t, { list: { Named: "Errands" } });
   for (const t of ["M4", "M3", "M2", "M1"]) await addTask(page, t);
   const home = card(page);
   const errands = card(page, "Errands");
-  // At this size the cards are stacked, and the second starts below the first.
-  expect((await errands.boundingBox())!.y).toBeGreaterThan((await home.boundingBox())!.y + (await home.boundingBox())!.height - 2);
-  // Pick up M1 and carry it down into the second card; if the card is off-screen, dnd-kit's autoscroll brings it into view.
+  // At this size three 300 px cards don't fit beside the sidebar: the last one starts past the right edge.
+  await expect(card(page, "Someday")).toBeVisible();
+  const vw = page.viewportSize()!.width;
+  expect((await errands.boundingBox())!.x + 150).toBeGreaterThan(vw);
+  // Pick up M1 and carry it to the right edge; dnd-kit's autoscroll brings the last card into view.
   const s = (await row(home, "M1").boundingBox())!;
   const sx = s.x + 150;
   const sy = s.y + s.height / 2;
   await page.mouse.move(sx, sy);
   await page.mouse.down();
-  await page.mouse.move(sx, sy + 8, { steps: 4 });
-  const vh = page.viewportSize()!.height;
-  // Stay near the bottom edge so autoscroll runs until the second card's rows are under the pointer.
-  await page.mouse.move(sx, vh - 20, { steps: 10 });
+  await page.mouse.move(sx + 8, sy, { steps: 4 });
+  await page.mouse.move(vw - 15, sy, { steps: 10 });
   const target = row(errands, "E2");
   await expect
     .poll(
       async () => {
         const b = await target.boundingBox();
-        return b !== null && b.y >= 0 && b.y + b.height <= vh - 40;
+        return b !== null && b.x >= 0 && b.x + 200 <= vw - 40;
       },
       { timeout: 10_000 },
     )
     .toBe(true);
   const t = (await target.boundingBox())!;
-  await page.mouse.move(sx, t.y + t.height * 0.75, { steps: 10 });
+  await page.mouse.move(t.x + 100, t.y + t.height * 0.75, { steps: 10 });
   await settled(target);
   await page.mouse.up();
   await expect(rows(errands)).toHaveCount(4);

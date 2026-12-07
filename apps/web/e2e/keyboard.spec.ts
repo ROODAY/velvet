@@ -377,3 +377,24 @@ test("ctrl+alt+, jumps to the main panel", async ({ freshPage: page }) => {
   await page.keyboard.press("Control+Alt+,");
   await expect(row(card(page), "One")).toBeFocused();
 });
+
+test("task shortcuts are ignored in the notes and the date field too", async ({ freshPage: page }) => {
+  await openApp(page);
+  await seed(page, ["One"]);
+  const c = card(page);
+  await row(c, "One").click();
+  const notes = page.getByPlaceholder("Details");
+  await notes.click();
+  await page.keyboard.type("c l s v . =");
+  await expect(notes).toHaveValue("c l s v . =");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  // The picker's time field.
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  const time = page.getByTestId("datetime-picker").getByRole("combobox", { name: "Set time" });
+  await time.click();
+  await page.keyboard.type("c l s");
+  await expect(time).toHaveValue(/c l s/);
+  await expect(page.getByRole("dialog", { name: /Create/ })).toHaveCount(0);
+  await expect(page.getByTestId("datetime-picker")).toBeVisible();
+});

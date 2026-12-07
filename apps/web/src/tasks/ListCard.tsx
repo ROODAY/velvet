@@ -181,7 +181,8 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
         onEdit={() => setEditing({ kind: "edit", id: item.id })}
         menu={{
           lists,
-          isFirst: isFirst || starred,
+          // Google hides "Move to top" under any sort but My order (the keyboard path guards with `myOrder` too).
+          canMoveTop: myOrder && !isFirst,
           onAddSubtask: () => openNew(item.id),
           tabStop: item.id === tabStopId,
           onFocused: () => setRoving(item.id),
@@ -216,11 +217,15 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
       sx={(t) => ({
         position: "relative",
         zIndex: isDragging ? 3 : 0,
-        width: "min(676px, 100%)",
+        // Google's card: shares the row's width between 300 and 680 px, all cards alike.
+        flex: "1 1 680px",
+        minWidth: 300,
+        maxWidth: 680,
+        mx: "4px",
+        mb: "4px",
         bgcolor: t.custom.card,
         borderRadius: 3,
         pb: 1,
-        flexShrink: 0,
         overflow: "hidden",
         outline: dropHint ? "2px solid" : "none",
         outlineColor: "primary.main",
@@ -267,7 +272,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
         {addLabel}
       </ButtonBase>
       <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
-        <Box role="list" aria-label={`${title} tasks`}>
+        <Box role="list" aria-label={`${title}, ${open.length} ${open.length === 1 ? "task" : "tasks"}`}>
           {newEditor(null)}
           {open.map((node, i) => (
             <Box key={node.task.id}>

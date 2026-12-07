@@ -1,0 +1,114 @@
+@Tags(['golden'])
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'golden_support.dart';
+
+Future<void> _startDraft(WidgetTester t, String title) async {
+  await tapTip(t, 'Create new task');
+  await t.enterText(find.widgetWithText(TextField, 'New task'), title);
+  await t.pump();
+}
+
+Future<void> _openDateDialog(WidgetTester t) async {
+  await _startDraft(t, 'Call the bank');
+  await tapTip(t, 'Set date/time');
+}
+
+Future<void> _openRepeats(WidgetTester t) async {
+  await tapText(t, 'Book flights');
+  await tapText(t, 'Add date/time');
+  await tapText(t, 'Repeat');
+}
+
+void main() {
+  setUpAll(loadGoldenFonts);
+
+  goldenTest(
+    'add_sheet',
+    richEngine,
+    drive: (t) => _startDraft(t, 'Pay the electricity bill'),
+  );
+
+  goldenTest(
+    'add_sheet_details_and_date',
+    richEngine,
+    drive: (t) async {
+      await _startDraft(t, 'Pay the electricity bill');
+      await tapTip(t, 'Add details');
+      await t.enterText(
+        find.widgetWithText(TextField, 'Add details'),
+        'Account 4471, due Friday',
+      );
+      await tapTip(t, 'Set date/time');
+      await tapText(t, 'Done');
+    },
+  );
+
+  goldenTest(
+    'discard_draft_dialog',
+    richEngine,
+    drive: (t) async {
+      await _startDraft(t, 'Half written');
+      await t.tapAt(const Offset(200, 30));
+      await t.pumpAndSettle();
+    },
+  );
+
+  goldenTest(
+    'detail_timed_deadline_subtask',
+    detailEngine,
+    drive: (t) => tapText(t, 'Plan trip'),
+  );
+
+  goldenTest(
+    'detail_repeating',
+    richEngine,
+    drive: (t) => tapText(t, 'Water plants'),
+  );
+
+  goldenTest('date_dialog', richEngine, drive: _openDateDialog);
+
+  goldenTest(
+    'time_dialog',
+    richEngine,
+    drive: (t) async {
+      await _openDateDialog(t);
+      await tapText(t, 'Set time');
+    },
+  );
+
+  goldenTest(
+    'deadline_picker',
+    richEngine,
+    drive: (t) async {
+      await tapText(t, 'Pay rent');
+      await tapText(t, 'Add deadline');
+    },
+  );
+
+  goldenTest('repeats_weekly', richEngine, drive: _openRepeats);
+
+  goldenTest(
+    'repeats_monthly',
+    richEngine,
+    drive: (t) async {
+      await _openRepeats(t);
+      await t.tap(find.byKey(const Key('repeat-freq')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('month').last);
+      await t.pumpAndSettle();
+    },
+  );
+
+  goldenTest(
+    'move_task_sheet',
+    richEngine,
+    drive: (t) async {
+      await tapText(t, 'Book flights');
+      await tapText(t, 'My Tasks');
+    },
+  );
+}

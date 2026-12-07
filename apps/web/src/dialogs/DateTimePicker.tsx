@@ -17,6 +17,8 @@ type Props = {
   rule: RepeatRule | null;
   /** Subtasks have no repeat row. */
   canRepeat: boolean;
+  /** Asks the core whether a repeat would save; resolves its error message (shown in the repeat dialog) or undefined. */
+  checkRepeat?(rule: RepeatRule, when: When): Promise<string | undefined>;
   now: Date;
   tz: string;
   onDone(when: When, rule: RepeatRule | null): void;
@@ -41,7 +43,7 @@ export function DateTimePicker({ anchorEl, onClosed, ...rest }: Props) {
   );
 }
 
-function Body({ when, rule: rule0, canRepeat, now, tz, onDone, onClose }: Omit<Props, "anchorEl">) {
+function Body({ when, rule: rule0, canRepeat, checkRepeat, now, tz, onDone, onClose }: Omit<Props, "anchorEl">) {
   const start = whenToParts(when, now, tz);
   const [ymd, setYmd] = useState(start.ymd);
   const [time, setTime] = useState<Clock | null>(start.time);
@@ -50,7 +52,7 @@ function Body({ when, rule: rule0, canRepeat, now, tz, onDone, onClose }: Omit<P
 
   return (
     <Box sx={{ p: 1, width: 316 }} data-testid="datetime-picker">
-      <Calendar value={ymd} onChange={setYmd} defaultYmd={todayYmd(now, tz)} />
+      <Calendar value={ymd} onChange={setYmd} today={todayYmd(now, tz)} />
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 1.5, mt: 1 }}>
         <Icon name="schedule" size={20} />
         <TimeField value={time} onChange={setTime} label="Set time" placeholder="Set time" clearable />
@@ -75,7 +77,9 @@ function Body({ when, rule: rule0, canRepeat, now, tz, onDone, onClose }: Omit<P
         when={partsToWhen({ ymd, time }, tz)}
         now={now}
         tz={tz}
-        onDone={(r, w) => {
+        onDone={async (r, w) => {
+          const error = await checkRepeat?.(r, w);
+          if (error !== undefined) return error;
           const p = whenToParts(w, now, tz);
           setRule(r);
           setYmd(p.ymd);

@@ -6,6 +6,8 @@
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use futures::StreamExt;
 use prio_core::engine::{Command, Engine, EngineConfig};
+use prio_core::join::JoinMode;
+use prio_core::reminders;
 use prio_core::sync::SyncKey;
 use prio_core::views;
 use prio_core::{ListKey, PrioError, TaskId};
@@ -29,6 +31,19 @@ fn parse<T: serde::de::DeserializeOwned>(what: &str, json: &str) -> Res<T> {
 
 fn today(s: &str) -> Res<NaiveDate> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|e| invalid(format!("bad date {s:?}: {e}")))
+}
+
+fn last_client(id: Option<String>) -> Res<Option<uuid::Uuid>> {
+    id.map(|s| uuid::Uuid::parse_str(&s).map_err(|e| invalid(format!("bad client id {s:?}: {e}"))))
+        .transpose()
+}
+
+fn join_mode(mode: Option<String>) -> Res<Option<JoinMode>> {
+    mode.map(|m| {
+        serde_json::from_value(serde_json::Value::String(m.clone()))
+            .map_err(|_| invalid(format!("bad join mode {m:?}")))
+    })
+    .transpose()
 }
 
 fn to_json<T: serde::Serialize>(v: &T) -> Res<String> {
@@ -64,6 +79,15 @@ impl PrioWasm {
             callback: Rc::new(RefCell::new(None)),
             listening: Cell::new(false),
         })
+    }
+
+    /// Switches the time zone (IANA name); republishes only if it changed.
+    #[wasm_bindgen(js_name = setTz)]
+    pub async fn set_tz(&self, tz: String) -> Res<()> {
+        let tz = tz
+            .parse::<chrono_tz::Tz>()
+            .map_err(|_| invalid(format!("unknown time zone {tz:?}")))?;
+        self.engine.set_tz(tz).await.map_err(js_err)
     }
 
     pub async fn exec(&self, command_json: String) -> Res<String> {
@@ -142,7 +166,9 @@ impl PrioWasm {
             while let Some(rev) = rx.next().await {
                 let cb = slot.borrow().clone();
                 if let Some(cb) = cb {
-                    let _ = cb.call1(&JsValue::NULL, &JsValue::from_f64(rev as f64));
+                    if let Err(e) = cb.call1(&JsValue::NULL, &JsValue::from_f64(rev as f64)) {
+                        web_sys::console::error_1(&e);
+                    }
                 }
             }
         });
@@ -155,6 +181,39 @@ impl PrioWasm {
         Ok(serde_json::json!({"changed": out.changed}).to_string())
     }
 
+    /// Whether joining `key` needs a question: a `JoinCheck`. `last_client_id`
+    /// is the uuid of the account this replica last synced with, or null.
+    #[wasm_bindgen(js_name = checkJoin)]
+    pub async fn check_join(&self, key: String, last_client_id: Option<String>) -> Res<String> {
+        let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
+        let last = last_client(last_client_id)?;
+        let check = self.engine.check_join(cfg, last).await.map_err(js_err)?;
+        to_json(&check)
+    }
+
+    /// Joins `key` and syncs; returns `{"changed": bool}`. `mode` is
+    /// "Merge", "KeepLocal", "KeepRemote" or null. Retry with the same
+    /// arguments after a failure.
+    pub async fn join(
+        &self,
+        key: String,
+        last_client_id: Option<String>,
+        mode: Option<String>,
+    ) -> Res<String> {
+        let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
+        let last = last_client(last_client_id)?;
+        let mode = join_mode(mode)?;
+        let out = self.engine.join(cfg, last, mode).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// The client id (uuid string) a valid key identifies its account by;
+    /// store it as `lastClientId` after a successful join or sync.
+    #[wasm_bindgen(js_name = keyClientId)]
+    pub fn key_client_id(key: String) -> Res<String> {
+        Ok(SyncKey::decode(&key).map_err(js_err)?.client_id.to_string())
+    }
+
     #[wasm_bindgen(js_name = generateKey)]
     pub fn generate_key(url: String) -> String {
         SyncKey::generate(&url).encode()
@@ -165,5 +224,38 @@ impl PrioWasm {
     pub fn check_key(key: String) -> Res<String> {
         let k = SyncKey::decode(&key).map_err(js_err)?;
         Ok(serde_json::json!({"url": k.url}).to_string())
+    }
+
+    /// Checks a repeat the way saving the task would (a valid rule, a date, no deadline) without saving anything.
+    /// `when_json` is a `When` or `null`; `deadline` is `YYYY-MM-DD` or absent. Throws the core's error.
+    #[wasm_bindgen(js_name = checkRepeat)]
+    pub fn check_repeat(rule_json: String, when_json: String, deadline: Option<String>) -> Res<()> {
+        let rule: prio_core::RepeatRule = parse("repeat rule", &rule_json)?;
+        let when: Option<prio_core::When> = parse("date", &when_json)?;
+        let deadline = deadline.as_deref().map(today).transpose()?;
+        prio_core::repeat::check_schedule(&rule, when.as_ref(), deadline).map_err(js_err)
+    }
+
+    /// The reminder policy: `{fire_now, timers}` for `list` (reminders) at `now_ms`,
+    /// skipping the keys in `shown` (key to fire time in ms).
+    #[wasm_bindgen(js_name = planReminders)]
+    pub fn plan_reminders(list_json: String, now_ms: f64, shown_json: String) -> Res<String> {
+        let list: Vec<prio_core::Reminder> = parse("reminders", &list_json)?;
+        let shown: std::collections::HashMap<String, i64> = parse("shown keys", &shown_json)?;
+        to_json(&reminders::plan(&list, instant(now_ms)?, &shown))
+    }
+
+    /// Drops shown keys whose fire time is more than 48 hours old.
+    #[wasm_bindgen(js_name = pruneShown)]
+    pub fn prune_shown(shown_json: String, now_ms: f64) -> Res<String> {
+        let shown: std::collections::HashMap<String, i64> = parse("shown keys", &shown_json)?;
+        to_json(&reminders::prune_shown(shown, instant(now_ms)?))
+    }
+
+    /// The key identifying one showing of a reminder.
+    #[wasm_bindgen(js_name = reminderKey)]
+    pub fn reminder_key(reminder_json: String) -> Res<String> {
+        let r: prio_core::Reminder = parse("reminder", &reminder_json)?;
+        Ok(reminders::reminder_key(&r))
     }
 }

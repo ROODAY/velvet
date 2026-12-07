@@ -70,14 +70,13 @@ pub(super) fn assign_orders(
 impl<S: Storage> Store<S> {
     /// The list summary `list` refers to (names match case-insensitively).
     pub(super) fn resolve_list(&self, list: &ListKey) -> Result<ListSummary> {
-        let found = match list {
-            ListKey::MyTasks => views::lists(&self.index, self.today())
-                .into_iter()
-                .find(|l| l.key == ListKey::MyTasks),
-            ListKey::Named(n) => views::lists(&self.index, self.today())
-                .into_iter()
-                .find(|l| matches!(&l.key, ListKey::Named(k) if norm(k) == norm(n))),
-        };
+        // Same identity rule as `views::list_view`: a name equal to the
+        // current My Tasks name is My Tasks.
+        let mt = views::my_tasks_norm(&self.index);
+        let want = views::norm_with(&mt, list);
+        let found = views::lists(&self.index, self.today())
+            .into_iter()
+            .find(|l| views::norm_with(&mt, &l.key) == want);
         found.ok_or_else(|| PrioError::NotFound(format!("list {list:?}")))
     }
 
@@ -326,6 +325,15 @@ mod tests {
 
     const TZ: Tz = chrono_tz::UTC;
 
+    #[tokio::test]
+    async fn resolve_list_named_my_tasks_name_is_my_tasks() {
+        let mut s = mem_store(TZ).await;
+        s.rename_list(&ListKey::MyTasks, "Inbox").await.unwrap();
+        let r = s.resolve_list(&ListKey::Named(" inbox ".into())).unwrap();
+        assert_eq!(r.key, ListKey::MyTasks);
+        assert_eq!(r.name, "Inbox");
+    }
+
     fn names(store: &Store<InMemoryStorage>) -> Vec<String> {
         views::lists(store.index(), crate::test_support::today())
             .into_iter()
@@ -333,7 +341,7 @@ mod tests {
             .collect()
     }
 
-    /// Adds a bare open task through the shared helpers (Task 7 has the real command).
+    /// Adds a bare open task through the shared helpers (the real add command lives in the engine).
     async fn add_task(store: &mut Store<InMemoryStorage>, title: &str, project: &str) -> TaskId {
         let id = TaskId(Uuid::new_v4());
         let mut ops = store.begin();

@@ -1,0 +1,237 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+import '../core/engine.dart';
+import '../state/clock.dart';
+import '../state/settings.dart';
+import 'notifier.dart';
+import 'permissions.dart';
+import 'reminder_policy.dart';
+
+/// How far back the engine is asked for reminders: as far as a shown key is
+/// kept, so a posted notification is known for that long. The core's own late
+/// window decides what still fires.
+const _lookBack = Duration(hours: 48);
+
+/// How far ahead timers are armed. A periodic background run re-arms sooner.
+const _lookAhead = Duration(days: 7);
+
+/// The most scheduled notifications at once (Android allows a few hundred
+/// alarms per app).
+const maxScheduled = 400;
+
+/// The web's wording for a reminder that fires after its time.
+String lateTitle(String title) => 'Late: $title';
+
+/// Turns the core's reminder plan into OS notifications. It does no policy of
+/// its own: [ReminderPolicy] decides, this shows and schedules.
+class ReminderScheduler {
+  ReminderScheduler(
+    this._engine,
+    this._settings,
+    this._notifier,
+    this._clock, {
+    ReminderPolicy policy = const CoreReminderPolicy(),
+    Permissions? permissions,
+  }) : _policy = policy,
+       _permissions = permissions;
+
+  final EngineApi _engine;
+  final AppSettings _settings;
+  final Notifier _notifier;
+  final Clock _clock;
+  final ReminderPolicy _policy;
+  final Permissions? _permissions;
+
+  Future<void> _tail = Future.value();
+  final List<StreamSubscription<Object?>> _subs = [];
+  Timer? _debounce;
+  Timer? _midnight;
+  int? _lastMinutes;
+  bool _started = false;
+  bool _disposed = false;
+  bool _asking = false;
+
+  /// Plans and arms reminders now. Runs one at a time, in call order.
+  Future<void> replan() {
+    final run = _tail.then((_) => _run());
+    _tail = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// Starts replanning on its own triggers: engine changes (debounced
+  /// 500 ms), [synced], [zoneChanged], the reminder-time setting and local
+  /// midnight. Callers also [replan] on start and resume.
+  void start({Stream<void>? synced, Stream<void>? zoneChanged}) {
+    if (_started) return;
+    _started = true;
+    _lastMinutes = _settings.reminderMinutes;
+    _subs.add(_engine.changes().listen((_) => _later()));
+    if (synced != null) _subs.add(synced.listen((_) => _later()));
+    if (zoneChanged != null) _subs.add(zoneChanged.listen((_) => _later()));
+    _settings.addListener(_settingsChanged);
+    _armMidnight();
+  }
+
+  void _later() {
+    if (_disposed) return;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 500), _fire);
+  }
+
+  void _fire() {
+    if (_disposed) return;
+    replan().catchError(
+      (Object e) => debugPrint('replan failed: ${e.runtimeType}'),
+    );
+  }
+
+  void _settingsChanged() {
+    final m = _settings.reminderMinutes;
+    if (m == _lastMinutes) return;
+    _lastMinutes = m;
+    _fire();
+  }
+
+  void _armMidnight() {
+    _midnight?.cancel();
+    final now = tz.TZDateTime.fromMillisecondsSinceEpoch(
+      tz.local,
+      _clock.now().millisecondsSinceEpoch,
+    );
+    final next = tz.TZDateTime(tz.local, now.year, now.month, now.day + 1);
+    _midnight = Timer(next.difference(now), () {
+      _fire();
+      _armMidnight();
+    });
+  }
+
+  void dispose() {
+    _disposed = true;
+    _debounce?.cancel();
+    _midnight?.cancel();
+    _settings.removeListener(_settingsChanged);
+    for (final s in _subs) {
+      s.cancel();
+    }
+  }
+
+  Future<void> _run() async {
+    // Another isolate may have shown reminders since this one loaded.
+    try {
+      await _settings.reload();
+    } on Object catch (e) {
+      debugPrint('settings reload failed: ${e.runtimeType}');
+    }
+    final nowMs = _clock.now().millisecondsSinceEpoch;
+    // Timers the OS fired without Dart are shown by now. One whose time has
+    // passed but which the OS still holds never fired (the phone was off, or
+    // the app was force-stopped): it is left out of `shown`, so the plan posts
+    // it late (within the core's late window).
+    final armed = _settings.armedReminders;
+    final shownNow = Map<String, int>.of(_settings.shownReminders);
+    var pending = const <int>{};
+    try {
+      pending = await _notifier.pendingIds();
+    } on Object catch (e) {
+      // Unknown: treat past timers as fired (never a double post).
+      debugPrint('listing pending timers failed: ${e.runtimeType}');
+    }
+    armed.forEach((key, fireAt) {
+      if (fireAt <= nowMs && !pending.contains(notificationId(key))) {
+        shownNow[key] = fireAt;
+      }
+    });
+    final shown = Map<String, int>.of(_policy.pruneShown(shownNow, nowMs));
+    final list = _engine.reminders(
+      nowMs - _lookBack.inMilliseconds,
+      nowMs + _lookAhead.inMilliseconds,
+      _settings.reminderMinutes,
+    );
+    final plan = _policy.plan(list, nowMs, shown);
+
+    for (final f in plan.fireNow) {
+      final r = f.reminder;
+      try {
+        await _notifier.show(
+          notificationId(f.key),
+          f.late_ ? lateTitle(r.title) : r.title,
+          null,
+          r.task,
+          allDay: r.allDay,
+        );
+        shown[f.key] = r.fireAt;
+      } on Object catch (e) {
+        // Not recorded, so the next replan tries again.
+        debugPrint('show failed: ${e.runtimeType}');
+      }
+    }
+    await _settings.saveShown(
+      shown,
+      prune: (m) => _policy.pruneShown(m, nowMs),
+    );
+
+    // A posted notification whose reminder is gone (the task was completed,
+    // deleted or moved to another time) is taken down.
+    final current = {for (final r in list) notificationId(_policy.key(r))};
+    final known = {for (final k in shown.keys) notificationId(k)};
+    try {
+      for (final id in await _notifier.activeIds()) {
+        if (known.contains(id) && !current.contains(id)) {
+          await _notifier.cancel(id);
+        }
+      }
+    } on Object catch (e) {
+      debugPrint('cleaning the shade failed: ${e.runtimeType}');
+    }
+
+    await _notifier.cancelAll();
+    final exact = await _notifier.canExact();
+    final timers = plan.timers.take(maxScheduled).toList();
+    final nowArmed = <String, int>{};
+    for (final t in timers) {
+      final r = t.reminder;
+      final key = _policy.key(r);
+      await _notifier.schedule(
+        notificationId(key),
+        r.title,
+        null,
+        r.task,
+        DateTime.fromMillisecondsSinceEpoch(nowMs + t.inMs, isUtc: true),
+        exact: exact,
+        allDay: r.allDay,
+      );
+      nowArmed[key] = r.fireAt;
+    }
+    await _settings.saveArmed(nowArmed);
+
+    final any = plan.fireNow.isNotEmpty || plan.timers.isNotEmpty;
+    if (any) {
+      final timed =
+          plan.fireNow.any((f) => !f.reminder.allDay) ||
+          plan.timers.any((t) => !t.reminder.allDay);
+      unawaited(_ask(timed));
+    }
+  }
+
+  /// The permission asks, after the plan is armed so a dialog never holds it
+  /// up. Not for a background run: there is no screen to ask on.
+  Future<void> _ask(bool timed) async {
+    final p = _permissions;
+    if (p == null || _asking || _disposed) return;
+    _asking = true;
+    try {
+      await p.ensureNotifications();
+      if (timed) {
+        await p.ensureExact();
+        await p.ensureBatteryExemption();
+      }
+    } on Object catch (e) {
+      debugPrint('permission ask failed: ${e.runtimeType}');
+    } finally {
+      _asking = false;
+    }
+  }
+}

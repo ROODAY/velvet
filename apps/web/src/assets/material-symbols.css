@@ -1,0 +1,8 @@
+/* Subset of Material Symbols Outlined (FILL and wght axes) with only the icons in icons.json; see scripts/subset-icons.py. */
+@font-face {
+  font-family: 'Material Symbols Outlined Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 700;
+  src: url(./material-symbols-subset.woff2) format('woff2-variations');
+}

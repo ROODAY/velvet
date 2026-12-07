@@ -1,0 +1,5 @@
+rust_input: crate::api
+rust_root: rust/
+dart_output: lib/src/rust
+# build_runner (freezed) is run by tool/codegen.sh with --force-jit.
+build_runner: false

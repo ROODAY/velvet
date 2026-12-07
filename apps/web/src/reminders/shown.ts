@@ -1,14 +1,14 @@
-import { pruneShown, type ShownMap } from "./scheduler";
+import type { ShownMap } from "./scheduler";
 
 export const SHOWN_KEY = "prio.shown";
 
-/** The shown keys (pruned), from localStorage; empty when storage is unavailable or corrupt. */
-export function loadShown(nowMs: number): ShownMap {
+/** The shown keys from localStorage (pruning is the core's job); empty when storage is unavailable or corrupt. */
+export function loadShown(): ShownMap {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(SHOWN_KEY) ?? "{}");
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const ok = Object.entries(parsed).filter((e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1]));
-    return pruneShown(Object.fromEntries(ok), nowMs);
+    const ok = Object.entries(parsed).filter((e): e is [string, number] => Number.isSafeInteger(e[1]));
+    return Object.fromEntries(ok);
   } catch {
     return {};
   }

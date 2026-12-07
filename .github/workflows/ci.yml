@@ -1,9 +1,13 @@
 name: CI
 
+# Disabled in the repo settings (gh workflow disable CI) while Actions minutes
+# are out; re-enable with `gh workflow enable CI`. Until then the checks run
+# locally (see README).
 on:
   pull_request:
   push:
     branches: [main, "rewrite/**"]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -62,7 +66,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --release -p prio-core --test perf -- --ignored
+      - name: Perf budgets (fails when no perf test ran)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --release -p prio-core --test perf -- --ignored --nocapture | tee perf.log
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed' perf.log
 
   web:
     runs-on: ubuntu-latest
@@ -120,3 +129,288 @@ jobs:
           path: |
             apps/web/playwright-report
             apps/web/test-results
+
+  web-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/prio-app/prio-web
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image tags (UTC commit date and short sha)
+        id: meta
+        run: |
+          date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y.%m.%d)"
+          echo "version=${date}-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image (loaded locally for the checks)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/web/Dockerfile
+          load: true
+          push: false
+          tags: prio-web:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name prio-web -p 8080:8080 prio-web:ci
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1 && break
+            sleep 1
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz)" = 200
+          test "$(curl -s http://127.0.0.1:8080/healthz)" = ok
+
+          # The CSP response header must equal the meta tag in index.html.
+          meta_csp="$(node -e '
+            const html = require("fs").readFileSync("apps/web/index.html", "utf8");
+            const m = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/);
+            if (!m) { process.exit(1); }
+            process.stdout.write(m[1]);
+          ')"
+          test -n "$meta_csp"
+          header_of() { # url, header name -> value without CR
+            curl -s -D - -o /dev/null "$1" | tr -d '\r' | grep -i "^$2:" | sed -E "s/^[^:]+: ?//"
+          }
+          body="$(curl -s http://127.0.0.1:8080/)"
+          grep -qi '<div id="root">' <<< "$body"
+          test "$(header_of http://127.0.0.1:8080/ Content-Security-Policy)" = "$meta_csp"
+          test "$(header_of http://127.0.0.1:8080/ X-Content-Type-Options)" = nosniff
+          test "$(header_of http://127.0.0.1:8080/ Referrer-Policy)" = no-referrer
+          test "$(header_of http://127.0.0.1:8080/ Cache-Control)" = no-cache
+          test "$(header_of http://127.0.0.1:8080/healthz Content-Type)" = text/plain
+          test "$(header_of http://127.0.0.1:8080/healthz Content-Security-Policy)" = "$meta_csp"
+          test "$(header_of http://127.0.0.1:8080/healthz X-Content-Type-Options)" = nosniff
+          test "$(header_of http://127.0.0.1:8080/healthz Referrer-Policy)" = no-referrer
+          test "$(header_of http://127.0.0.1:8080/assets/missing.js X-Content-Type-Options)" = nosniff
+
+          # Deep links fall back to index.html; the headers also apply to errors.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/some/deep/link)" = 200
+          body="$(curl -s http://127.0.0.1:8080/some/deep/link)"
+          grep -qi '<div id="root">' <<< "$body"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/assets/missing.js)" = 404
+          test "$(header_of http://127.0.0.1:8080/assets/missing.js Content-Security-Policy)" = "$meta_csp"
+          case "$(header_of http://127.0.0.1:8080/assets/missing.js Cache-Control)" in *immutable*) echo 'immutable on a 404'; exit 1;; esac
+
+          # The wasm file is served as application/wasm and cached as immutable.
+          wasm="$(docker exec prio-web sh -c 'cd /usr/share/nginx/html && ls assets/*.wasm')"
+          wasm="$(head -n1 <<< "$wasm")"
+          test -n "$wasm"
+          test "$(header_of "http://127.0.0.1:8080/$wasm" Content-Type)" = application/wasm
+          test "$(header_of "http://127.0.0.1:8080/$wasm" Cache-Control)" = "public, max-age=31536000, immutable"
+      - name: Container log
+        if: always()
+        run: docker logs prio-web || true
+      - uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the image (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/web/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      # Rust for four Android targets plus the release APKs exhaust the
+      # runner's free disk.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/share/powershell /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.38.6
+          channel: stable
+          cache: true
+      - name: Install frb codegen (same version as the runtime)
+        run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      - run: flutter pub get
+        working-directory: apps/mobile
+      - name: Check generated bindings are current
+        run: |
+          bash tool/codegen.sh
+          git diff --exit-code -- .
+          test -z "$(git status --porcelain -- .)"
+        working-directory: apps/mobile
+      - run: cargo build -p prio-mobile
+      - run: flutter analyze
+        working-directory: apps/mobile
+      # Goldens are generated on Windows; font rendering differs on Linux.
+      - run: flutter test --exclude-tags golden
+        working-directory: apps/mobile
+      - name: Build unsigned release APKs
+        run: flutter build apk --release --split-per-abi
+        working-directory: apps/mobile
+
+  android-emulator:
+    runs-on: ubuntu-latest
+    # The scenario timeouts below add up to 8100 s (135 min) in the worst
+    # case, plus 10 min of margin for setup and the emulator boot.
+    timeout-minutes: 145
+    steps:
+      # The emulator image, the NDK, the Rust builds and Gradle together
+      # can exhaust the runner's free disk, which kills the runner mid-build.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/share/powershell /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
+          free -m
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.38.6
+          channel: stable
+          cache: true
+      - name: Cache taskchampion-sync-server
+        id: tcss-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/taskchampion-sync-server
+          key: taskchampion-sync-server-0.7.1
+      - name: Install taskchampion-sync-server
+        if: steps.tcss-cache.outputs.cache-hit != 'true'
+        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+      - name: Start sync server (the emulator reaches it as 10.0.2.2:8080)
+        run: |
+          mkdir -p "$RUNNER_TEMP/tcss"
+          nohup ~/.cargo/bin/taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir "$RUNNER_TEMP/tcss" > "$RUNNER_TEMP/tcss.log" 2>&1 &
+          for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
+      - name: Build the CLI (the second device in the sync scenarios)
+        run: cargo build -p prio-cli
+      - run: flutter pub get
+        working-directory: apps/mobile
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # The runner has 8 GB of RAM and the emulator runs alongside every
+      # build in the scenarios below; the project's 8 GB Gradle heap would
+      # get the runner killed.
+      - name: Cap build memory
+        run: |
+          mkdir -p ~/.gradle
+          echo 'org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G' >> ~/.gradle/gradle.properties
+          echo 'kotlin.daemon.jvmargs=-Xmx1G' >> ~/.gradle/gradle.properties
+          echo CARGO_BUILD_JOBS=2 >> "$GITHUB_ENV"
+      - name: Build the debug app before the emulator starts
+        run: flutter build apk --debug --target-platform android-x64
+        working-directory: apps/mobile
+      - name: Integration tests on an API 34 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 2048M
+          disable-animations: true
+          working-directory: apps/mobile
+          # The whole directory first (tests that need the CLI skip without a
+          # key; perf only runs in its own scenario), then every host-driven
+          # scenario of tool/e2e.sh, each under its own timeout. Worst case:
+          # 900 + smoke 600 + sync 1500 + reminders 900 + four workers at 600
+          # + perf 1800 = 8100 s, which the job's timeout-minutes covers with
+          # a margin. perf builds three profile apps (control, open, scroll).
+          script: |
+            timeout 900 flutter test integration_test --dart-define=SYNC_URL=http://10.0.2.2:8080
+            for s in smoke sync reminders worker_syncs worker_foreground action_complete worker_unreachable perf; do t=600; [ "$s" = sync ] && t=1500; [ "$s" = reminders ] && t=900; [ "$s" = perf ] && t=1800; timeout "$t" tool/e2e.sh "$s" || exit 1; done
+      - name: Server log
+        if: always()
+        run: cat "$RUNNER_TEMP/tcss.log" || true
+
+  ios:
+    # Manual only (Actions → CI → Run workflow): macOS minutes cost 10×, and
+    # an integration test still times out here (to fix once there is a Mac).
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain and iOS targets
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.38.6
+          channel: stable
+          cache: true
+      - name: Cache taskchampion-sync-server
+        id: tcss-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/taskchampion-sync-server
+          key: taskchampion-sync-server-macos-0.7.1
+      - name: Install taskchampion-sync-server
+        if: steps.tcss-cache.outputs.cache-hit != 'true'
+        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+      - name: Start sync server
+        run: |
+          mkdir -p "$RUNNER_TEMP/tcss"
+          nohup ~/.cargo/bin/taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir "$RUNNER_TEMP/tcss" > "$RUNNER_TEMP/tcss.log" 2>&1 &
+          for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
+      - run: flutter pub get
+        working-directory: apps/mobile
+      - name: Boot an iOS simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          for rt in sorted(d, reverse=True):
+              if 'iOS' in rt:
+                  for dev in d[rt]:
+                      if dev['name'].startswith('iPhone') and dev['isAvailable']:
+                          print(dev['udid']); sys.exit()
+          ")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      # Android-only tests (reminders, background) skip on iOS.
+      - name: Integration tests on the simulator
+        run: flutter test integration_test -d "$UDID" --dart-define=SYNC_URL=http://127.0.0.1:8080
+        working-directory: apps/mobile
+      - name: Build iOS release (no codesign)
+        run: flutter build ios --release --no-codesign
+        working-directory: apps/mobile
+      - name: Server log
+        if: always()
+        run: cat "$RUNNER_TEMP/tcss.log" || true

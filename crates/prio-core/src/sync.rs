@@ -92,6 +92,11 @@ impl SyncKey {
         if !(wire.u.starts_with("http://") || wire.u.starts_with("https://")) {
             return Err(bad("server URL must start with http:// or https://"));
         }
+        let after_scheme = wire.u.split_once("://").map_or("", |(_, r)| r);
+        let host = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+        if host.is_empty() {
+            return Err(bad("server URL has no host"));
+        }
         let secret = B64.decode(&wire.s).map_err(|_| bad("secret not base64"))?;
         let secret: [u8; 32] = secret
             .try_into()
@@ -140,6 +145,9 @@ enum Kind {
 fn classify(e: &taskchampion::Error) -> Kind {
     use taskchampion::Error;
     match e {
+        // `OutOfSync` means the server's version chain lost this replica's
+        // base, which a retry does not fix. The join rebuild is what
+        // avoids it when switching accounts.
         Error::OutOfSync | Error::ServerUnimplemented => Kind::Rejected,
         Error::Server(s) => {
             if s.starts_with("Could not parse ") {
@@ -147,7 +155,7 @@ fn classify(e: &taskchampion::Error) -> Kind {
             } else if let Some(code) = http_status(s) {
                 match code {
                     401 | 403 => Kind::Rejected,
-                    500..=599 => Kind::Unreachable,
+                    404 | 429 | 500..=599 => Kind::Unreachable,
                     _ => Kind::Other,
                 }
             } else if s.starts_with("error sending request") {
@@ -309,5 +317,32 @@ mod tests {
         assert!(matches!(map_sync_error(e), PrioError::InvalidInput(_)));
         let e = taskchampion::Error::Other(anyhow::anyhow!("disk full at /encrypted/unsealing"));
         assert!(matches!(map_sync_error(e), PrioError::Storage(_)));
+    }
+
+    #[test]
+    fn decode_rejects_url_without_host() {
+        let enc = |url: &str| {
+            let mut k = SyncKey::generate("http://ok");
+            k.url = url.into();
+            k.encode()
+        };
+        for url in ["http://", "https:///x", "http://?q", "https://#f"] {
+            let r = SyncKey::decode(&enc(url));
+            assert!(
+                matches!(&r, Err(PrioError::InvalidInput(m)) if m.starts_with("invalid sync key: ")),
+                "{url}: {r:?}"
+            );
+        }
+        assert!(SyncKey::decode(&enc("http://h/x?y#z")).is_ok());
+    }
+
+    #[test]
+    fn status_404_and_429_are_unreachable() {
+        for e in [
+            srv("http://h/v1/x responded with 404 Not Found"),
+            srv("http://h/v1/x responded with 429 Too Many Requests"),
+        ] {
+            assert!(matches!(map_sync_error(e), PrioError::SyncUnreachable(_)));
+        }
     }
 }

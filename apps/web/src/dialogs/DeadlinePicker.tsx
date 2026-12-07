@@ -26,7 +26,7 @@ function Body({ value, today, onDone, onClose }: { value: string | null; today: 
   const [picked, setPicked] = useState<string | null>(value);
   return (
     <Box sx={{ p: 1 }} data-testid="deadline-picker">
-      <Calendar value={picked} onChange={setPicked} defaultYmd={today} />
+      <Calendar value={picked} onChange={setPicked} today={today} />
       <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, p: 1 }}>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" disabled={picked === null} onClick={() => picked && onDone(picked)} sx={{ borderRadius: 5, boxShadow: "none" }}>

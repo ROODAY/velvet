@@ -2,4 +2,4 @@
 import type { RepeatRule } from "./RepeatRule";
 import type { When } from "./When";
 
-export type TaskPatch = { title?: string, details?: string, when?: When | null | null, deadline?: string | null | null, starred?: boolean, repeat?: RepeatRule | null | null, };
+export type TaskPatch = { title?: string, details?: string, when?: When | null, deadline?: string | null, starred?: boolean, repeat?: RepeatRule | null, };

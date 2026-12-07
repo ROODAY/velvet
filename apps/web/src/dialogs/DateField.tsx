@@ -22,7 +22,7 @@ export function DateField({ value, onChange, thisYear, label, todayYmd }: Props)
       <Popover open={anchor !== null} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} slotProps={{ paper: { sx: { maxHeight: "calc(100% - 32px)" } } }}>
         <Calendar
           value={value}
-          defaultYmd={todayYmd}
+          today={todayYmd}
           onChange={(ymd) => {
             onChange(ymd);
             setAnchor(null);

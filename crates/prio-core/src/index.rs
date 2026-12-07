@@ -27,6 +27,8 @@ impl Index {
                 Record::List(l) => {
                     lists.insert(uuid, l);
                 }
+                // The meta record is unique (`META_UUID`), so which one wins
+                // does not matter.
                 Record::Meta(m) => meta = Some(m),
                 Record::Ignored => {}
             }

@@ -2,5 +2,6 @@
 import type { Freq } from "./Freq";
 import type { MonthlyBy } from "./MonthlyBy";
 import type { RepeatEnd } from "./RepeatEnd";
+import type { Weekday } from "./Weekday";
 
-export type RepeatRule = { freq: Freq, interval: number, weekdays: Array<string>, monthly: MonthlyBy | null, end: RepeatEnd, };
+export type RepeatRule = { freq: Freq, interval: number, weekdays: Array<Weekday>, monthly: MonthlyBy | null, end: RepeatEnd, };

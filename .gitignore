@@ -41,3 +41,6 @@ apps/web/pkg/
 apps/web/dist/
 apps/web/playwright-report/
 test-results/
+
+# Mobile app
+apps/mobile/android/key.properties

@@ -14,17 +14,17 @@ afterEach(() => vi.unstubAllGlobals());
 describe("loadShown", () => {
   it.each(["{not json", "[1,2]", "null", "42", '{"a":"x","b":null}'])("returns empty or clean data for %s without throwing", (raw) => {
     stubStorage(raw);
-    expect(loadShown(1_000)).toEqual({});
+    expect(loadShown()).toEqual({});
   });
   it("returns empty when storage throws or is unset", () => {
     stubStorage("throw");
-    expect(loadShown(1_000)).toEqual({});
+    expect(loadShown()).toEqual({});
     stubStorage(null);
-    expect(loadShown(1_000)).toEqual({});
+    expect(loadShown()).toEqual({});
   });
   it("keeps valid entries", () => {
-    stubStorage(JSON.stringify({ k: 900, bad: "x" }));
-    expect(loadShown(1_000)).toEqual({ k: 900 });
+    stubStorage(JSON.stringify({ k: 900, bad: "x", frac: 1.5 }));
+    expect(loadShown()).toEqual({ k: 900 });
     expect(SHOWN_KEY).toBe("prio.shown");
   });
 });

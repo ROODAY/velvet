@@ -112,7 +112,7 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
         }
         // The sync button's label is time-relative, and completion times come from the engine's real clock (which
         // `testNow` does not move), so "Completed: Fri, Dec 4" is the real day.
-        const mask = (p: Page) => [p.locator('[aria-label^="Sync"], [aria-label^="Not synced"], [aria-label^="Offline"]'), p.getByText(/^Completed: /)];
+        const mask = (p: Page) => [p.locator('button[aria-label^="Sync"], button[aria-label^="Not synced"], button[aria-label^="Offline"]'), p.getByText(/^Completed: /)];
         const settle = async () => {
           await page.evaluate(() => document.fonts.ready);
           // "Completed: Fri, Dec 4" varies in width with the real day; give the caption a fixed-size box, then mask it.
@@ -125,7 +125,9 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
           });
           await page.waitForTimeout(250); // transitions of menus and dialogs
         };
-        const options = { animations: "disabled", caret: "hide", maxDiffPixelRatio: 0.01, mask: mask(page) } as const;
+        // A tight per-pixel colour threshold: Prio's card and page colours differ only slightly (#131313 on #1f1f1f in
+        // dark), so the default (0.2) treats them as equal and a whole layout change passes on text pixels alone.
+        const options = { animations: "disabled", caret: "hide", threshold: 0.01, maxDiffPixelRatio: 0.01, mask: mask(page) } as const;
         await run({
           page,
           theme,
@@ -264,6 +266,43 @@ visual("settings dialog", {}, async ({ page, shot }) => {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("dialog", { name: "Settings" }).waitFor();
   await shot("dialog-settings");
+});
+
+visual("settings dialog, local only", { paired: false }, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Use on this device only" }).click();
+  await page.getByTestId("list-card").first().waitFor();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("dialog", { name: "Settings" }).waitFor();
+  await shot("dialog-settings-local");
+});
+
+visual("top bar, local only", { paired: false }, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Use on this device only" }).click();
+  await page.getByTestId("list-card").first().waitFor();
+  await shot("board-local");
+});
+
+visual("join question", { paired: false }, async ({ page, shotOf }) => {
+  // Another device holds a task on a key; this one is local with its own task.
+  const other = await (await page.context().browser()!.newContext()).newPage();
+  await openApp(other);
+  await exec(other, { AddTask: { list: "MyTasks", parent: null, title: "Elsewhere", details: "", when: null, deadline: null, starred: false, repeat: null } });
+  await other.evaluate(() => window.__prio!.call({ op: "sync" }));
+  const key = await other.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
+  await other.context().close();
+  await page.getByRole("button", { name: "Use on this device only" }).click();
+  await page.getByTestId("list-card").first().waitFor();
+  await addTask(page, "Here");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Turn on sync" }).click();
+  await dialog.getByRole("button", { name: "Join with existing key" }).click();
+  await dialog.getByRole("textbox", { name: "Sync key" }).fill(key);
+  await dialog.getByRole("button", { name: "Join", exact: true }).click();
+  // Only the question: the pasted key behind it is random.
+  const question = page.getByRole("dialog", { name: /This key already has tasks/ });
+  await question.waitFor();
+  await shotOf("dialog-join-question", question);
 });
 
 // Pickers

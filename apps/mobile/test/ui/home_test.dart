@@ -1,0 +1,342 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:prio/src/core/engine.dart';
+import 'package:prio/src/rust/api/types.dart';
+import 'package:prio/src/state/settings.dart';
+import 'package:prio/src/state/sync_controller.dart';
+import 'package:prio/src/ui/theme.dart';
+
+import '../support/fake_engine.dart';
+import '../support/pump_app.dart';
+
+const _daily = RepeatRuleDto(
+  freq: FreqDto.daily,
+  interval: 1,
+  weekdays: [],
+  end: RepeatEndDto.never(),
+);
+
+FakeEngineApi _twoLists() {
+  final mine = summary('My Tasks', open: 2);
+  final errands = summary('Errands', open: 1);
+  return FakeEngineApi()
+    ..listsResult = [mine, errands]
+    ..views[mine.key] = view(
+      mine,
+      open: [
+        node(item('Buy milk', id: 'a'), [item('Oat', id: 'a1')]),
+        node(item('Call mum', id: 'b')),
+      ],
+    )
+    ..views[errands.key] = view(
+      errands,
+      open: [node(item('Post parcel', id: 'c', list: errands.key))],
+    );
+}
+
+void main() {
+  testWidgets('tabs_follow_list_order', (tester) async {
+    await pumpPrio(tester, _twoLists());
+    final names = ['My Tasks', 'Errands', 'New list'];
+    final xs = [
+      for (final n in names) tester.getTopLeft(find.text(n).first).dx,
+    ];
+    expect(xs, orderedEquals([...xs]..sort()));
+    expect(find.byIcon(Icons.star), findsWidgets);
+    // My Tasks (first list) is selected: its tasks show, no badge on it; the
+    // other tab shows its open count.
+    expect(find.text('Buy milk'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsNothing);
+    // Sideways swipe moves to the next list.
+    await tester.drag(find.text('Buy milk'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    expect(find.text('Buy milk'), findsNothing);
+  });
+
+  testWidgets('starred_tab_shows_starred_across_lists', (tester) async {
+    final engine = _twoLists()
+      ..starredResult = [
+        item('Star A', starred: true),
+        item('Star B', starred: true, list: const ListKeyDto.named('Errands')),
+      ];
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byIcon(Icons.star).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Star A'), findsOneWidget);
+    expect(find.text('Star B'), findsOneWidget);
+    // The engine offers no sort for starred tasks, so no sort button.
+    expect(find.byTooltip('Change sort order'), findsNothing);
+  });
+
+  testWidgets('starred_tab_empty_state', (tester) async {
+    await pumpPrio(tester, _twoLists());
+    await tester.tap(find.byIcon(Icons.star).first);
+    await tester.pumpAndSettle();
+    expect(find.text('No starred tasks'), findsOneWidget);
+  });
+
+  testWidgets('chips_render_view_values', (tester) async {
+    final mine = summary('My Tasks', open: 3);
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [
+          node(item('Dated', when: const WhenDto.allDay('2026-12-05'))),
+          node(
+            item(
+              'Timed repeater',
+              when: WhenDto.at(
+                DateTime.utc(2026, 12, 4, 14, 18).millisecondsSinceEpoch,
+              ),
+              repeat: _daily,
+            ),
+          ),
+          node(item('Deadline', deadline: '2026-12-04')),
+        ],
+        completed: [
+          item(
+            'Done repeater',
+            completed: true,
+            completedAt: DateTime.utc(2026, 12, 3, 12).millisecondsSinceEpoch,
+            repeat: _daily,
+            next: const WhenDto.allDay('2026-12-09'),
+          ),
+        ],
+      );
+    await pumpPrio(tester, engine);
+    expect(find.text('Tomorrow'), findsOneWidget);
+    expect(find.text('Today, 2:18 PM'), findsOneWidget);
+    expect(find.text('Due today'), findsOneWidget);
+    expect(find.byIcon(Icons.repeat), findsOneWidget);
+    await tester.tap(find.text('Completed (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Completed: Thu, Dec 3'), findsOneWidget);
+    expect(find.text('Next: Wednesday'), findsOneWidget);
+    expect(find.byIcon(Icons.repeat), findsNWidgets(2));
+  });
+
+  testWidgets('completed_collapsed_by_default_and_counts', (tester) async {
+    final mine = summary('My Tasks');
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [node(item('Open one'))],
+        completed: [
+          item('Done 1', completed: true, completedAt: 0),
+          item('Done 2', completed: true, completedAt: 0),
+        ],
+      );
+    await pumpPrio(tester, engine);
+    expect(find.text('Completed (2)'), findsOneWidget);
+    expect(find.text('Done 1'), findsNothing);
+    await tester.tap(find.text('Completed (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Done 1'), findsOneWidget);
+    expect(find.text('Done 2'), findsOneWidget);
+    await tester.tap(find.text('Completed (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Done 1'), findsNothing);
+  });
+
+  testWidgets('empty_list_shows_empty_state', (tester) async {
+    final mine = summary('My Tasks');
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(mine);
+    await pumpPrio(tester, engine);
+    expect(find.text('No tasks yet'), findsOneWidget);
+    expect(find.textContaining('Completed ('), findsNothing);
+  });
+
+  testWidgets('local_mode_has_no_sync_indicator', (tester) async {
+    await pumpPrio(tester, _twoLists(), status: SyncStatus.offline);
+    // Local mode: even a stale status shows nothing. Status is forced here
+    // only to prove the UI does not read it in local mode.
+    expect(find.textContaining('Offline'), findsNothing);
+    expect(find.textContaining('sync'), findsNothing);
+  });
+
+  testWidgets('offline_indicator_is_quiet', (tester) async {
+    final app = await pumpPrio(
+      tester,
+      _twoLists(),
+      mode: DeviceMode.synced,
+      status: SyncStatus.offline,
+    );
+    expect(find.text('Offline'), findsOneWidget);
+    app.sync.lastSynced = app.clock.now().subtract(const Duration(minutes: 5));
+    app.sync.status = SyncStatus.idle;
+    app.sync.notifyListeners();
+    app.sync.status = SyncStatus.offline;
+    app.sync.notifyListeners();
+    await tester.pump();
+    expect(find.text('Offline · synced 5 min ago'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('rejected_shows_an_error_state', (tester) async {
+    await pumpPrio(
+      tester,
+      _twoLists(),
+      mode: DeviceMode.synced,
+      status: SyncStatus.rejected,
+    );
+    expect(find.textContaining('rejected'), findsOneWidget);
+  });
+
+  testWidgets('long_and_unicode_titles_wrap', (tester) async {
+    final mine = summary('My Tasks');
+    final long = 'long ' * 100;
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [
+          node(item(long.trim(), id: '1')),
+          node(
+            item(
+              'party \u{1F389}\u{1F680} \u{1F468}‍\u{1F469}‍\u{1F467}',
+              id: '2',
+            ),
+          ),
+          node(
+            item(
+              'مرحبا بالعالم שלום עולם',
+              id: '3',
+              when: const WhenDto.allDay('2026-12-04'),
+            ),
+          ),
+        ],
+      );
+    await pumpPrio(tester, engine);
+    expect(tester.takeException(), isNull);
+    final h = tester.getSize(find.text(long.trim())).height;
+    expect(h, greaterThan(40)); // wrapped onto several lines
+    expect(find.textContaining('\u{1F389}'), findsOneWidget);
+  });
+
+  testWidgets('dark_theme_builds', (tester) async {
+    final light = buildTheme(Brightness.light, null);
+    final dark = buildTheme(Brightness.dark, null);
+    expect(dark.brightness, Brightness.dark);
+    expect(dark.useMaterial3, isTrue);
+    expect(light.colorScheme.primary, isNot(dark.colorScheme.primary));
+    // A dynamic scheme of the wrong brightness is ignored.
+    expect(
+      buildTheme(
+        Brightness.dark,
+        ColorScheme.fromSeed(seedColor: Colors.red),
+      ).brightness,
+      Brightness.dark,
+    );
+    // A dynamic scheme without surface tones still gets cards apart from the page.
+    final flat = const ColorScheme.light(primary: Color(0xFF3355AA));
+    final t = buildTheme(Brightness.light, flat);
+    expect(cardColor(t.colorScheme), isNot(pageColor(t.colorScheme)));
+    await pumpPrio(tester, _twoLists(), theme: ThemeChoice.dark);
+    expect(
+      Theme.of(tester.element(find.text('Tasks'))).brightness,
+      Brightness.dark,
+    );
+  });
+
+  testWidgets('new_list_creates_and_selects_it', (tester) async {
+    final engine = _twoLists();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.text('New list'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create new list'), findsOneWidget);
+    expect(find.text('Enter list title'), findsOneWidget);
+    // Done is disabled until there is a title.
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Done'))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byType(TextField), 'Garden');
+    await tester.pump();
+    final garden = summary('Garden');
+    engine.execResult = CommandOutputDto.list(garden.key);
+    engine.listsResult = [...engine.listsResult, garden];
+    engine.views[garden.key] = view(
+      garden,
+      open: [node(item('Prune', list: garden.key))],
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Done'));
+    await tester.pumpAndSettle();
+    expect(engine.commands.single, const CommandDto.createList(name: 'Garden'));
+    expect(find.text('Create new list'), findsNothing);
+    expect(find.text('Prune'), findsOneWidget);
+  });
+
+  testWidgets('new_list_duplicate_name_is_an_inline_error', (tester) async {
+    final engine = _twoLists();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.text('New list'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Errands');
+    await tester.pump();
+    engine.failNext = const PrioException('duplicate_list_name', 'x');
+    await tester.tap(find.widgetWithText(TextButton, 'Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('A list with this name already exists'), findsOneWidget);
+    expect(find.text('Create new list'), findsOneWidget);
+  });
+
+  testWidgets('settings_button_opens_settings', (tester) async {
+    await pumpPrio(tester, _twoLists());
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
+  });
+
+  testWidgets('welcome_mode_redirects_to_welcome', (tester) async {
+    await pumpPrio(tester, _twoLists(), mode: DeviceMode.welcome);
+    expect(find.text('Welcome to Prio'), findsOneWidget);
+  });
+
+  testWidgets('same_count_list_change_keeps_selection', (tester) async {
+    final engine = _twoLists();
+    final app = await pumpPrio(tester, engine);
+    // Select Errands (second list).
+    await tester.tap(find.text('Errands'));
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    // Sync reorders the lists: same count, Errands now first.
+    engine.listsResult = engine.listsResult.reversed.toList();
+    app.views.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    expect(find.text('Buy milk'), findsNothing);
+    // Replace Errands by another list, same count: falls back, no stale page.
+    final other = summary('Other');
+    engine.views[other.key] = view(
+      other,
+      open: [node(item('Other task', list: other.key))],
+    );
+    engine.listsResult = [summary('My Tasks', open: 2), other];
+    app.views.refresh();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Post parcel'), findsNothing);
+    expect(find.text('Buy milk'), findsOneWidget);
+  });
+
+  testWidgets('swipe_past_last_list_stays_on_last_list', (tester) async {
+    await pumpPrio(tester, _twoLists());
+    await tester.drag(find.text('Buy milk'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    await tester.drag(find.text('Post parcel'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Post parcel'), findsOneWidget);
+    expect(find.text('Create new list'), findsNothing);
+  });
+}

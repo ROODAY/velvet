@@ -14,8 +14,8 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "Offline. Changes will sync when you're back online";
     case "rejected":
       return "This sync key was rejected";
-    case "nokey":
-      return "No sync key";
+    case "local":
+      return "Sync is off on this device";
     case "idle":
       return s.lastSyncedMs === null ? "Not synced yet" : `Synced ${relativeTime(s.lastSyncedMs, nowMs, localTz())}`;
   }
@@ -36,14 +36,17 @@ export function SyncStatus() {
   const engine = useEngine();
   const state = useSyncState();
   const now = useNow();
+  if (state.status === "local") return null; // local only: no sync button at all
   const text = syncText(state, now);
   const icon =
     state.status === "syncing" ? (
       <CircularProgress size={20} color="inherit" aria-hidden="true" />
-    ) : state.status === "offline" || state.status === "nokey" ? (
+    ) : state.status === "offline" ? (
       <Icon name="cloud_off" />
     ) : state.status === "rejected" ? (
       <Icon name="error" />
+    ) : state.lastSyncedMs === null ? (
+      <Icon name="cloud" />
     ) : (
       <Icon name="cloud_done" />
     );

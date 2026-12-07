@@ -1,0 +1,89 @@
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:prio/src/background/background.dart';
+import 'package:prio/src/background/pending_actions.dart';
+import 'package:prio/src/core/engine.dart';
+import 'package:prio/src/reminders/notifier.dart';
+import 'package:prio/src/rust/api/types.dart';
+import 'package:prio/src/state/settings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/fake_engine.dart';
+
+NotificationResponse _complete(String id) => NotificationResponse(
+  notificationResponseType: NotificationResponseType.selectedNotificationAction,
+  actionId: actionComplete,
+  payload: id,
+);
+
+Future<AppSettings> _settings() async {
+  SharedPreferences.setMockInitialValues({});
+  return AppSettings.load();
+}
+
+void main() {
+  test('mark_completed_is_kept_when_the_engine_does_not_open', () async {
+    final s = await _settings();
+    await runNotificationAction(
+      _complete('t1'),
+      open: () async => throw Exception('open timed out'),
+      loadSettings: () async => s,
+    );
+    await runNotificationAction(
+      _complete('t1'),
+      open: () async => throw Exception('open timed out'),
+      loadSettings: () async => s,
+    );
+    expect(s.pendingActions, [completeAction('t1')]);
+  });
+
+  test('pending_actions_replay_once_and_clear', () async {
+    final s = await _settings();
+    await s.addPendingAction(completeAction('a'));
+    await s.addPendingAction(completeAction('b'));
+    await s.addPendingAction(completeAction('a'));
+    final engine = FakeEngineApi();
+    expect(await replayPendingActions(engine, s), 2);
+    expect(engine.commands, [
+      const CommandDto.complete(id: 'a'),
+      const CommandDto.complete(id: 'b'),
+    ]);
+    expect(s.pendingActions, isEmpty);
+    expect(await replayPendingActions(engine, s), 0);
+    expect(engine.commands, hasLength(2));
+  });
+
+  test('a_failing_replay_keeps_the_action_a_missing_task_drops_it', () async {
+    final s = await _settings();
+    await s.addPendingAction(completeAction('a'));
+    final engine = FakeEngineApi()
+      ..failNext = const PrioException('storage', 'x');
+    expect(await replayPendingActions(engine, s), 0);
+    expect(s.pendingActions, [completeAction('a')]);
+    engine.failNext = const PrioException('not_found', 'x');
+    await replayPendingActions(engine, s);
+    expect(s.pendingActions, isEmpty);
+  });
+
+  test('a_failing_workmanager_init_still_attaches_the_mode_listener', () async {
+    SharedPreferences.setMockInitialValues({'mode': 'local'});
+    final s = await AppSettings.load();
+    final applied = <String>[];
+    await setUpBackgroundSync(
+      s,
+      initialize: () async => throw Exception('no plugin'),
+      apply: (settings, {required replace}) async =>
+          applied.add('${settings.mode.name}:$replace'),
+    );
+    // Registered at start even in local mode (the replan must keep running).
+    expect(applied, ['local:false']);
+    s.mode = DeviceMode.synced;
+    await Future<void>.delayed(Duration.zero);
+    expect(applied, ['local:false', 'synced:true']);
+  });
+
+  test('periodic_run_is_registered_in_both_modes_network_only_to_sync', () {
+    expect(backgroundNeedsNetwork(DeviceMode.synced), isTrue);
+    expect(backgroundNeedsNetwork(DeviceMode.local), isFalse);
+  });
+}

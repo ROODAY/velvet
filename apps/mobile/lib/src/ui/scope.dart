@@ -1,0 +1,145 @@
+import 'package:flutter/material.dart';
+
+import '../core/engine.dart';
+import '../rust/api/types.dart';
+import '../reminders/permissions.dart';
+import '../state/clock.dart';
+import '../state/key_store.dart';
+import '../state/settings.dart';
+import '../state/sync_controller.dart';
+import '../state/views.dart';
+import 'common/run_command.dart';
+import 'common/undo_snackbar.dart';
+import 'device_io.dart';
+import 'lists/list_menu_sheet.dart';
+import 'lists/sort_sheet.dart';
+import 'task/add_task_sheet.dart';
+
+/// What the rows, the FAB and the sheets do when touched. The defaults are the
+/// real behaviour; tests subclass it to record or replace calls.
+class TaskActions {
+  const TaskActions();
+
+  /// The circle: Complete, then "Task completed" with Undo.
+  Future<void> complete(BuildContext context, TaskItemDto task) async {
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final out = await runCommand(
+      scope,
+      CommandDto.complete(id: task.id),
+      failed: (_) => showNote(messenger, 'Couldn\'t complete the task'),
+    );
+    if (out == null) return;
+    showUndoSnackbar(
+      messenger,
+      scope.sync,
+      'Task completed',
+      () => undo(scope, messenger),
+    );
+  }
+
+  /// A completed task's filled tick.
+  Future<void> uncomplete(BuildContext context, TaskItemDto task) async {
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await runCommand(
+      scope,
+      CommandDto.uncomplete(id: task.id),
+      failed: (_) => showNote(messenger, 'Couldn\'t update the task'),
+    );
+  }
+
+  Future<void> toggleStar(BuildContext context, TaskItemDto task) async {
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await runCommand(
+      scope,
+      CommandDto.updateTask(
+        id: task.id,
+        patch: TaskPatchDto(
+          when: const PatchWhen.keep(),
+          deadline: const PatchDate.keep(),
+          repeat: const PatchRepeat.keep(),
+          starred: !task.starred,
+        ),
+      ),
+      failed: (_) => showNote(messenger, 'Couldn\'t update the task'),
+    );
+  }
+
+  /// Sends `Undo` for the last command.
+  Future<void> undo(PrioScope scope, ScaffoldMessengerState messenger) =>
+      undoLast(scope, messenger);
+
+  /// The FAB. [list] is null on the Starred tab: the task is added to the
+  /// default list, starred.
+  Future<void> newTask(BuildContext context, ListKeyDto? list) =>
+      showAddTaskSheet(
+        context,
+        list ?? const ListKeyDto.myTasks(),
+        starred: list == null,
+      );
+
+  /// The "Change sort order" button.
+  Future<void> sortOrder(BuildContext context, ListKeyDto list) =>
+      showSortSheet(context, list);
+
+  /// The "More options" button. Returns the list's key afterwards.
+  Future<ListKeyDto?> listMenu(BuildContext context, ListKeyDto list) =>
+      showListMenu(context, list);
+}
+
+/// The app's long-lived objects, for any widget below the router.
+class PrioScope extends InheritedWidget {
+  const PrioScope({
+    super.key,
+    required this.engine,
+    required this.settings,
+    required this.views,
+    required this.sync,
+    required this.clock,
+    required this.keys,
+    this.io = const PlatformIo(),
+    this.hooks = const AppHooks(),
+    this.actions = const TaskActions(),
+    this.permissions,
+    required super.child,
+  });
+
+  final EngineApi engine;
+  final AppSettings settings;
+  final ViewsController views;
+  final SyncController sync;
+  final Clock clock;
+  final KeyStore keys;
+
+  /// Camera, file picker and share sheet; tests replace it.
+  final DeviceIo io;
+
+  /// Places later tasks plug into (see [AppHooks]).
+  final AppHooks hooks;
+  final TaskActions actions;
+
+  /// Notification, exact-alarm and battery permissions; null in tests that
+  /// do not need them.
+  final Permissions? permissions;
+
+  static PrioScope of(BuildContext context) {
+    final s = context.dependOnInheritedWidgetOfExactType<PrioScope>();
+    assert(s != null, 'No PrioScope above this context');
+    return s!;
+  }
+
+  @override
+  bool updateShouldNotify(PrioScope old) =>
+      engine != old.engine ||
+      settings != old.settings ||
+      views != old.views ||
+      sync != old.sync ||
+      clock != old.clock ||
+      keys != old.keys ||
+      io != old.io ||
+      hooks != old.hooks ||
+      actions != old.actions ||
+      permissions != old.permissions;
+}

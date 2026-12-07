@@ -3,25 +3,28 @@
 import init, { PrioWasm } from "../../pkg/prio_wasm.js";
 import type { KeyInfo } from "../core/generated/KeyInfo";
 import {
+  type DeviceMode,
   type Event,
   type FromWorker,
+  type JoinCheck,
+  type JoinMode,
   type Request,
   type SyncState,
   type ToWorker,
   toErrorBody,
 } from "./rpc";
-import { msUntilMidnight, todayIn } from "./time";
+import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
 const DB_NAME = "prio";
 const SETTINGS_DB = "prio-settings";
 const SETTINGS_STORE = "kv";
 const KEY_NAME = "syncKey";
+const MODE_NAME = "mode";
+const LAST_CLIENT_NAME = "lastClientId";
 const EDIT_SYNC_DELAY_MS = 2000;
 const VISIBLE_SYNC_INTERVAL_MS = 60_000;
 const PORT_TIMEOUT_MS = 90_000;
 const SWEEP_INTERVAL_MS = 30_000;
-
-const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // Playwright's page.clock does not reach workers, so tests shift the worker's clock through
 // the `testNow` request. Only an e2e build (VITE_E2E=1, set by the e2e webServer) honours it;
@@ -60,6 +63,19 @@ async function getKey(): Promise<string | null> {
   return typeof v === "string" ? v : null;
 }
 
+async function getString(name: string): Promise<string | null> {
+  const v = await kv("readonly", (s) => s.get(name) as IDBRequest<unknown>);
+  return typeof v === "string" ? v : null;
+}
+
+const putString = (name: string, value: string) => kv("readwrite", (s) => s.put(value, name));
+
+/** The device mode: a stored key means synced; otherwise `mode = "local"` means local; otherwise nothing is chosen yet. */
+async function getMode(): Promise<DeviceMode> {
+  if ((await getKey()) !== null) return "synced";
+  return (await getString(MODE_NAME)) === "local" ? "local" : "welcome";
+}
+
 export interface PortLike {
   postMessage(m: FromWorker): void;
 }
@@ -89,8 +105,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   let rerun = false;
   let editTimer: ReturnType<typeof setTimeout> | undefined;
   let prio: PrioWasm;
+  let zone: ReturnType<typeof tzTracker> | undefined;
   // Bumped by setKey/clearKey so an in-flight sync cannot overwrite the newer state.
   let keyEpoch = 0;
+  // True while a join runs: the scheduler stays off the engine until it is done.
+  let joining = false;
+  // Test-only (e2e builds): makes the next join fail once.
+  let failNextJoin = false;
 
   function setSyncState(next: SyncState) {
     syncState = next;
@@ -101,10 +122,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     const epoch = keyEpoch;
     const key = await getKey();
     if (epoch !== keyEpoch) return;
+    // No key (local only, or nothing chosen yet): never touch the network.
     if (key === null) {
-      setSyncState({ status: "nokey", lastSyncedMs: syncState.lastSyncedMs });
+      setSyncState({ status: "local", lastSyncedMs: syncState.lastSyncedMs });
       return;
     }
+    if (joining) return; // the join syncs by itself
     setSyncState({ status: "syncing", lastSyncedMs: syncState.lastSyncedMs });
     try {
       await prio.sync(key);
@@ -148,29 +171,74 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     editTimer = setTimeout(backgroundSync, EDIT_SYNC_DELAY_MS);
   }
 
+  /**
+   * Joins `key`. Retrying passes the same mode and the same lastClientId. The key and the account's client id are
+   * stored only after success, for every mode: a failure leaves the device in its previous mode (and, for a
+   * KeepRemote whose wipe already committed, an empty replica, so a retry is a plain sync that converges).
+   */
+  async function join(key: string, mode: JoinMode | null) {
+    PrioWasm.checkKey(key);
+    const clientId = PrioWasm.keyClientId(key);
+    if (joining) throw new Error("A join is in progress");
+    // Before any await, so a sync cannot start in the gap; the bumped epoch also voids one already running.
+    joining = true;
+    keyEpoch++;
+    const before = syncState;
+    try {
+      const last = await getString(LAST_CLIENT_NAME);
+      if (inflight) await inflight.catch(() => undefined);
+      setSyncState({ status: "syncing", lastSyncedMs: before.lastSyncedMs });
+      if (failNextJoin) {
+        failNextJoin = false;
+        throw new Error("injected join failure");
+      }
+      await prio.join(key, last, mode);
+      await putString(KEY_NAME, key);
+      await putString(LAST_CLIENT_NAME, clientId);
+    } catch (e) {
+      setSyncState(before);
+      throw e;
+    } finally {
+      joining = false;
+    }
+    setSyncState({ status: "idle", lastSyncedMs: Date.now() });
+    backgroundSync();
+  }
+
   // ---- day rollover ----
 
-  let lastToday = todayIn(tz, now());
+  let lastToday = todayIn(currentTz(), now());
 
-  function checkDay() {
-    const t = todayIn(tz, now());
+  // Follows a time-zone change (travel) while idle: the engine's republish broadcasts a change,
+  // and the midnight timer moves to the new zone.
+  async function syncZone() {
+    if (zone && (await zone.sync())) armMidnight();
+  }
+
+  async function checkDay() {
+    await syncZone();
+    const t = todayIn(currentTz(), now());
     if (t !== lastToday) {
       lastToday = t;
       broadcast({ type: "change", revision: prio.revision() });
     }
   }
 
+  let midnightTimer: ReturnType<typeof setTimeout> | undefined;
   function armMidnight() {
-    setTimeout(() => {
-      checkDay();
+    clearTimeout(midnightTimer);
+    midnightTimer = setTimeout(() => {
+      void checkDay();
       armMidnight();
-    }, msUntilMidnight(tz, now()) + 250);
+    }, msUntilMidnight(currentTz(), now()) + 250);
   }
 
   // ---- requests ----
 
   async function handle(req: Request): Promise<unknown> {
-    const today = () => todayIn(tz, now());
+    // The machine's zone can change while the worker lives: tell the engine before answering.
+    await syncZone();
+    const today = () => todayIn(currentTz(), now());
     switch (req.op) {
       case "exec": {
         const before = prio.revision();
@@ -190,22 +258,54 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return JSON.parse(prio.task(req.taskId));
       case "reminders":
         return JSON.parse(prio.reminders(req.fromMs, req.toMs, req.allDayMinutes ?? undefined));
+      case "planReminders":
+        return JSON.parse(PrioWasm.planReminders(JSON.stringify(req.list), req.nowMs, JSON.stringify(req.shown)));
+      case "pruneShown":
+        return JSON.parse(PrioWasm.pruneShown(JSON.stringify(req.shown), req.nowMs));
       case "sync":
         return requestSync();
+      // Tests and fixtures only: stores a key without joining. The UI goes through "join".
       case "setKey": {
+        if (joining) throw new Error("A join is in progress");
         const key = req.key.trim(); // pasted keys often carry a newline or spaces
         PrioWasm.checkKey(key); // throws on a malformed key
-        keyEpoch++;
+        const clientId = PrioWasm.keyClientId(key);
         await kv("readwrite", (s) => s.put(key, KEY_NAME));
+        keyEpoch++; // after the write: a sync that starts in between would read the old key under the new epoch
+        // Only a first record: a join (or an earlier sync) already stored the account this replica belongs to.
+        if ((await getString(LAST_CLIENT_NAME)) === null) await putString(LAST_CLIENT_NAME, clientId);
         backgroundSync();
         return null;
       }
       case "clearKey": {
-        keyEpoch++;
+        if (joining) throw new Error("A join is in progress");
         await kv("readwrite", (s) => s.delete(KEY_NAME));
-        setSyncState({ status: "nokey", lastSyncedMs: null });
+        await putString(MODE_NAME, "local"); // lastClientId stays: turning sync on again with the same key is a plain sync
+        keyEpoch++;
+        setSyncState({ status: "local", lastSyncedMs: null });
         return null;
       }
+      case "deviceMode":
+        return getMode();
+      case "setLocalOnly": {
+        if (joining) throw new Error("A join is in progress");
+        if ((await getKey()) !== null) throw new Error("A sync key is stored: remove it before choosing local only");
+        await putString(MODE_NAME, "local");
+        keyEpoch++;
+        setSyncState({ status: "local", lastSyncedMs: null });
+        return null;
+      }
+      case "checkJoin": {
+        const key = req.key.trim();
+        PrioWasm.checkKey(key);
+        return JSON.parse(await prio.checkJoin(key, await getString(LAST_CLIENT_NAME))) as JoinCheck;
+      }
+      case "join":
+        await join(req.key.trim(), req.mode);
+        return null;
+      case "checkRepeat":
+        PrioWasm.checkRepeat(JSON.stringify(req.rule), JSON.stringify(req.when), req.deadline ?? undefined);
+        return null;
       case "keyInfo": {
         const key = await getKey();
         return key === null ? null : (JSON.parse(PrioWasm.checkKey(key)) as KeyInfo);
@@ -214,11 +314,21 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return getKey();
       case "generateKey":
         return PrioWasm.generateKey(`${self.location.origin}/sync`);
+      case "testFailNextJoin":
+        if (import.meta.env.VITE_E2E !== "1") throw new Error("testFailNextJoin is only available in e2e builds");
+        failNextJoin = true;
+        return null;
       case "testNow":
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testNow is only available in e2e builds");
         if (req.ms !== null && !Number.isFinite(req.ms)) throw new Error("testNow needs a finite ms or null");
         nowOffset = req.ms === null ? 0 : req.ms - Date.now();
-        checkDay();
+        await checkDay();
+        return null;
+      case "testTz":
+        if (import.meta.env.VITE_E2E !== "1") throw new Error("testTz is only available in e2e builds");
+        // Stands in for the machine's zone changing (travel); the day check then follows it the way it does in real use.
+        setTzOverride(req.tz);
+        await checkDay();
         return null;
       case "poke":
         if (req.reason === "focus") backgroundSync();
@@ -230,7 +340,14 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   // Resolves once the engine is set up; rejects if setup fails.
   const ready: Promise<void> = (async () => {
     await init();
-    prio = await PrioWasm.open(DB_NAME, tz);
+    const startTz = currentTz();
+    prio = await PrioWasm.open(DB_NAME, startTz);
+    zone = tzTracker(
+      currentTz,
+      startTz,
+      (z) => prio.setTz(z),
+      (e, z) => console.error(`prio worker: cannot switch to time zone ${z}; keeping the previous one`, e),
+    );
     prio.onChange((revision: number) => {
       try {
         broadcast({ type: "change", revision });
@@ -238,9 +355,16 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         console.error("prio worker: change callback", e);
       }
     });
+    // Installs from before the last-account memory have a key and no lastClientId: take it from the key.
+    try {
+      const key = await getKey();
+      if (key !== null && (await getString(LAST_CLIENT_NAME)) === null) await putString(LAST_CLIENT_NAME, PrioWasm.keyClientId(key));
+    } catch (e) {
+      console.error("prio worker: cannot record the last account", e);
+    }
     armMidnight();
     setInterval(() => {
-      checkDay();
+      void checkDay();
       if ([...ports.values()].some((p) => p.visible)) backgroundSync();
     }, VISIBLE_SYNC_INTERVAL_MS);
     setInterval(() => {
@@ -257,16 +381,17 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     ports.set(port, { visible: true, lastSeen: Date.now() });
     post(port, { type: "sync", state: syncState });
     return (msg) => {
-      // A page we dropped as silent is alive after all: take it back.
+      // A page we dropped as silent is alive after all: take it back. Its visibility is unknown until its next
+      // heartbeat (which carries it), so assume hidden: a wrong "hidden" costs one interval, a wrong "visible" syncs for a hidden tab.
       let st = ports.get(port);
       if (!st && !("type" in msg && msg.type === "close")) {
-        st = { visible: true, lastSeen: Date.now() };
+        st = { visible: "type" in msg && (msg.type === "visibility" || msg.type === "heartbeat") ? msg.visible : false, lastSeen: Date.now() };
         ports.set(port, st);
       }
       if (st) st.lastSeen = Date.now();
       if ("type" in msg) {
         if (msg.type === "close") ports.delete(port);
-        else if (msg.type === "visibility" && st) st.visible = msg.visible;
+        else if ((msg.type === "visibility" || msg.type === "heartbeat") && st) st.visible = msg.visible;
         return;
       }
       ready

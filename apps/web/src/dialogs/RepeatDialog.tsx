@@ -20,6 +20,7 @@ import type { When } from "../core/generated/When";
 import { todayYmd, weekdayOf } from "../lib/dateLabels";
 import { partsToWhen, whenToParts } from "../lib/whenParts";
 import type { Clock } from "../lib/clock";
+import type { Weekday } from "../core/generated/Weekday";
 import { WEEKDAY_CODES, WEEKDAY_NAMES, defaultForm, formToRule, nthLabel, ruleToForm, type RepeatForm } from "../lib/repeat";
 import { DateField } from "./DateField";
 import { TimeField } from "./TimeField";
@@ -32,8 +33,11 @@ type Props = {
   when: When | null;
   now: Date;
   tz: string;
-  /** Receives the rule and the (possibly changed) date of the task. */
-  onDone(rule: RepeatRule, when: When): void;
+  /**
+   * Receives the rule and the (possibly changed) date of the task. The caller closes the dialog on success; an error
+   * message (returned or as a rejection) is shown inside the dialog, which stays open.
+   */
+  onDone(rule: RepeatRule, when: When): void | string | Promise<void | string>;
   /** When given and a rule exists, offers a button that removes the repeat. */
   onRemove?(): void;
   onClose(): void;
@@ -70,8 +74,19 @@ function Body({ rule, when, now, tz, onDone, onRemove, onClose }: Props) {
 
   const valid = Number.isInteger(form.interval) && form.interval >= 1 && (form.endKind !== "after" || (Number.isInteger(form.endAfter) && form.endAfter >= 1));
 
-  const done = () => {
-    onDone(formToRule(form, startsYmd), partsToWhen({ ymd: startsYmd, time }, tz));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const done = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const failed = await onDone(formToRule(form, startsYmd), partsToWhen({ ymd: startsYmd, time }, tz));
+      if (typeof failed === "string") setError(failed);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const changeFreq = (freq: Freq) => set({ freq, weekdays: freq === "Weekly" && form.weekdays.length === 0 ? [WEEKDAY_CODES[weekdayOf(startsYmd)]] : form.weekdays });
@@ -104,7 +119,7 @@ function Body({ rule, when, now, tz, onDone, onRemove, onClose }: Props) {
           <ToggleButtonGroup
             size="small"
             value={form.weekdays}
-            onChange={(_e, v: string[]) => set({ weekdays: v })}
+            onChange={(_e, v: Weekday[]) => set({ weekdays: v })}
             aria-label="Repeat on"
             sx={{ flexWrap: "wrap" }}
           >
@@ -161,6 +176,11 @@ function Body({ rule, when, now, tz, onDone, onRemove, onClose }: Props) {
             </Box>
           </RadioGroup>
         </Box>
+        {error && (
+          <Typography role="alert" color="error" sx={{ fontSize: 13 }}>
+            {error}
+          </Typography>
+        )}
       </DialogContent>
       <DialogActions>
         {rule && onRemove && (
@@ -169,7 +189,7 @@ function Body({ rule, when, now, tz, onDone, onRemove, onClose }: Props) {
           </Button>
         )}
         <Button onClick={onClose}>Cancel</Button>
-        <Button onClick={done} disabled={!valid}>
+        <Button onClick={() => void done()} disabled={!valid || busy}>
           Done
         </Button>
       </DialogActions>

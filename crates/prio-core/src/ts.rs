@@ -26,6 +26,21 @@ pub enum ErrorKind {
     Corrupt,
 }
 
+/// How `chrono::Weekday` appears in JSON (its `Display` form), as a union
+/// instead of the plain `string` ts-rs would emit for the chrono type.
+#[derive(TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
 /// The JSON result of `sync`.
 #[derive(TS)]
 #[ts(export)]
@@ -65,11 +80,24 @@ mod tests {
     }
 
     #[test]
+    fn weekday_union_matches_the_wire_format() {
+        let decl = Weekday::decl();
+        for d in 0..7 {
+            let w = chrono::Weekday::try_from(d as u8).unwrap();
+            let json = serde_json::to_string(&w).unwrap();
+            assert!(decl.contains(&json), "{json} not in {decl}");
+        }
+    }
+
+    #[test]
     fn export_bindings() {
         // Forces a (re)write of every generated file, including the ones
         // above, regardless of which per-type export tests were filtered in.
         ErrorBody::export_all().unwrap();
+        Weekday::export_all().unwrap();
         SyncResult::export_all().unwrap();
         KeyInfo::export_all().unwrap();
+        crate::join::JoinMode::export_all().unwrap();
+        crate::join::JoinCheck::export_all().unwrap();
     }
 }

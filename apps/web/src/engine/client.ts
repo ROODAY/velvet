@@ -94,7 +94,7 @@ async function connectEngine(): Promise<EngineClient> {
   });
   window.addEventListener("pagehide", () => ep.post({ type: "close" }));
   window.addEventListener("pageshow", () => ep.post({ type: "visibility", visible: visible() }));
-  setInterval(() => ep.post({ type: "heartbeat" }), HEARTBEAT_MS);
+  setInterval(() => ep.post({ type: "heartbeat", visible: visible() }), HEARTBEAT_MS);
   ep.post({ type: "visibility", visible: visible() });
   if (visible()) ep.post({ id: nextId++, op: "poke", reason: "focus" });
 

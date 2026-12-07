@@ -7,6 +7,8 @@ import { Icon } from "../app/Icon";
 import { addDays, todayYmd } from "../lib/dateLabels";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
+import { checkRepeat } from "../dialogs/checkRepeat";
+import { useEngine } from "../state/EngineProvider";
 import { DateChip, DeadlineChip } from "./DateChip";
 
 /** How a save ends: close the editor, open a new one below (Enter while adding), or open a subtask editor (Ctrl+Alt+Enter). */
@@ -54,6 +56,7 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
     repeat: initial?.repeat ?? null,
   }));
   const [values, setValues] = useState<EditorValues>(base);
+  const engine = useEngine();
   const [busy, setBusy] = useState(false);
   const [pickerAt, setPickerAt] = useState<HTMLElement | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
@@ -203,6 +206,7 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
         when={values.when}
         rule={values.repeat}
         canRepeat={!isSubtask}
+        checkRepeat={(rule, when) => checkRepeat(engine, rule, when, values.deadline)}
         now={now}
         tz={tz}
         onClose={() => setPickerAt(null)}
@@ -220,7 +224,10 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
         tz={tz}
         onClose={() => setRepeatOpen(false)}
         onClosed={() => titleInput.current?.focus()}
-        onDone={(repeat, when) => {
+        onDone={async (repeat, when) => {
+          // Ask the core whether this would save (nothing is written: the repeat stays a draft until the editor saves).
+          const error = await checkRepeat(engine, repeat, when, values.deadline);
+          if (error !== undefined) return error; // the dialog shows it and stays open
           set({ when, repeat });
           setRepeatOpen(false);
         }}

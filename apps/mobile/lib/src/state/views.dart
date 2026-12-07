@@ -1,0 +1,80 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/engine.dart';
+import '../rust/api/types.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+import '../util/date_labels.dart';
+import 'clock.dart';
+
+/// Holds the engine's view models for the UI, refetched when anything changes.
+class ViewsController extends ChangeNotifier {
+  final EngineApi _engine;
+  final Clock _clock;
+  late String today;
+  List<ListSummaryDto> lists = const [];
+  List<TaskItemDto> starred = const [];
+  final Map<ListKeyDto, ListViewDto> _cache = {};
+  StreamSubscription<int>? _sub;
+  StreamSubscription<void>? _zoneSub;
+  Timer? _midnight;
+  bool _disposed = false;
+
+  ViewsController(this._engine, this._clock) {
+    _load();
+    _sub = _engine.changes().listen((_) => refresh());
+    _armMidnight();
+  }
+
+  void _load() {
+    // The zone DeviceTz keeps equal to the engine's, not the VM's local zone.
+    today = todayYmd(_clock.now(), tz.local);
+    lists = _engine.lists(today);
+    starred = _engine.starred(today);
+    _cache.clear();
+  }
+
+  /// The list's view, cached until the next refresh.
+  ListViewDto viewOf(ListKeyDto key) =>
+      _cache[key] ??= _engine.listView(key, today);
+
+  /// Refetches everything. Runs on every engine change, at local midnight and
+  /// on resume.
+  void refresh() {
+    if (_disposed) return;
+    _load();
+    // Midnight is in the current zone, which may have just changed.
+    _armMidnight();
+    notifyListeners();
+  }
+
+  /// Refreshes (and so re-arms midnight) each time the device zone changes.
+  void followZone(Stream<void> changed) {
+    _zoneSub?.cancel();
+    _zoneSub = changed.listen((_) => refresh());
+  }
+
+  void _armMidnight() {
+    _midnight?.cancel();
+    final now = tz.TZDateTime.fromMillisecondsSinceEpoch(
+      tz.local,
+      _clock.now().millisecondsSinceEpoch,
+    );
+    final next = tz.TZDateTime(tz.local, now.year, now.month, now.day + 1);
+    _midnight = Timer(next.difference(now), () {
+      refresh();
+      _armMidnight();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _sub?.cancel();
+    _zoneSub?.cancel();
+    _midnight?.cancel();
+    super.dispose();
+  }
+}

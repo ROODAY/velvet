@@ -12,11 +12,21 @@ use std::collections::HashMap;
 /// Normalised list identity: `None` is My Tasks (also empty/blank projects).
 type Norm = Option<String>;
 
-pub(crate) fn norm_key(k: &ListKey) -> Norm {
+/// A list name equal (normalised) to the current My Tasks display name is
+/// My Tasks itself, so a synced record or project spelled that way cannot
+/// shadow or duplicate it.
+/// The normalised identity of `k`, given the My Tasks norm (computed once by
+/// the caller with [`my_tasks_norm`]).
+pub(crate) fn norm_with(my_tasks: &str, k: &ListKey) -> Norm {
     match k {
         ListKey::MyTasks => None,
-        ListKey::Named(n) => norm_name(n),
+        ListKey::Named(n) => norm_name(n).filter(|n| n != my_tasks),
     }
+}
+
+pub(crate) fn my_tasks_norm(index: &Index) -> String {
+    let name = index.meta.my_tasks_name.as_deref().unwrap_or("My Tasks");
+    norm_name(name).unwrap_or_else(|| "my tasks".to_string())
 }
 
 fn norm_name(n: &str) -> Norm {
@@ -33,6 +43,7 @@ struct Entry {
 }
 
 fn entries(index: &Index) -> Vec<Entry> {
+    let mt = my_tasks_norm(index);
     let mut by_norm: HashMap<Norm, Entry> = HashMap::new();
     by_norm.insert(
         None,
@@ -52,7 +63,7 @@ fn entries(index: &Index) -> Vec<Entry> {
     let mut recs: Vec<&ListRecord> = index.lists.values().filter(|l| !l.deleted).collect();
     recs.sort_by_key(|l| l.uuid);
     for l in recs {
-        let Some(norm) = norm_name(&l.name) else {
+        let Some(norm) = norm_with(&mt, &ListKey::Named(l.name.clone())) else {
             continue;
         };
         by_norm.entry(Some(norm.clone())).or_insert_with(|| Entry {
@@ -70,7 +81,7 @@ fn entries(index: &Index) -> Vec<Entry> {
             continue;
         }
         if let ListKey::Named(n) = &t.list
-            && let Some(norm) = norm_name(n)
+            && let Some(norm) = norm_with(&mt, &t.list)
             && !by_norm.contains_key(&Some(norm.clone()))
         {
             *spellings
@@ -114,6 +125,16 @@ fn entries(index: &Index) -> Vec<Entry> {
     v
 }
 
+/// The named lists of `index` as `(normalised name, order)`, as `entries`
+/// collapses them (My Tasks excluded, deleted records excluded, names used
+/// only by tasks included).
+pub(crate) fn named_entries(index: &Index) -> Vec<(String, Option<String>)> {
+    entries(index)
+        .into_iter()
+        .filter_map(|e| e.norm.map(|n| (n, e.order)))
+        .collect()
+}
+
 /// The local calendar day of a task's date, in `tz`.
 fn when_date(when: &When, tz: Tz) -> NaiveDate {
     match when {
@@ -133,14 +154,7 @@ fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate) -> bool {
             .is_some_and(|w| when_date(w, index.tz) > today)
 }
 
-fn summarize(index: &Index, e: &Entry, today: NaiveDate) -> ListSummary {
-    let open_count = index
-        .tasks
-        .values()
-        .filter(|t| {
-            t.status == TaskStatus::Open && norm_key(&t.list) == e.norm && !hidden(index, t, today)
-        })
-        .count();
+fn summarize(e: &Entry, open_count: usize) -> ListSummary {
     ListSummary {
         key: e.key.clone(),
         name: e.name.clone(),
@@ -149,10 +163,19 @@ fn summarize(index: &Index, e: &Entry, today: NaiveDate) -> ListSummary {
     }
 }
 
+/// One pass over the tasks counts the visible open ones per list; the cost is
+/// linear in tasks plus lists.
 pub fn lists(index: &Index, today: NaiveDate) -> Vec<ListSummary> {
+    let mt = my_tasks_norm(index);
+    let mut counts: HashMap<Norm, usize> = HashMap::new();
+    for t in index.tasks.values() {
+        if t.status == TaskStatus::Open && !hidden(index, t, today) {
+            *counts.entry(norm_with(&mt, &t.list)).or_default() += 1;
+        }
+    }
     entries(index)
         .iter()
-        .map(|e| summarize(index, e, today))
+        .map(|e| summarize(e, counts.get(&e.norm).copied().unwrap_or(0)))
         .collect()
 }
 
@@ -202,7 +225,7 @@ fn when_instant(d: &When, tz: Tz) -> DateTime<Utc> {
     }
 }
 
-fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<DateTime<Utc>> {
+pub(crate) fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<DateTime<Utc>> {
     let naive = date.and_time(time);
     tz.from_local_datetime(&naive)
         .earliest()
@@ -215,7 +238,8 @@ fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<DateTime<Ut
 }
 
 pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListView> {
-    let norm = norm_key(key);
+    let mt = my_tasks_norm(index);
+    let norm = norm_with(&mt, key);
     let entry = entries(index)
         .into_iter()
         .find(|e| e.norm == norm)
@@ -225,39 +249,40 @@ pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListV
                 ListKey::Named(n) => n.clone(),
             })
         })?;
-    Ok(entry_view(index, &entry, today))
+    Ok(entry_view(index, &entry, &mt, today))
 }
 
 /// One view per given list, in synced list order; unknown keys are skipped.
 pub fn all_tasks(index: &Index, lists: &[ListKey], today: NaiveDate) -> Vec<ListView> {
-    let wanted: Vec<Norm> = lists.iter().map(norm_key).collect();
+    let mt = my_tasks_norm(index);
+    let wanted: Vec<Norm> = lists.iter().map(|k| norm_with(&mt, k)).collect();
     entries(index)
         .iter()
         .filter(|e| wanted.contains(&e.norm))
-        .map(|e| entry_view(index, e, today))
+        .map(|e| entry_view(index, e, &mt, today))
         .collect()
 }
 
-fn entry_view(index: &Index, entry: &Entry, today: NaiveDate) -> ListView {
+fn entry_view(index: &Index, entry: &Entry, mt: &str, today: NaiveDate) -> ListView {
     let norm = entry.norm.clone();
-    let summary = summarize(index, entry, today);
 
     let in_list: Vec<&TaskRecord> = index
         .tasks
         .values()
-        .filter(|t| t.status != TaskStatus::Deleted && norm_key(&t.list) == norm)
+        .filter(|t| t.status != TaskStatus::Deleted && norm_with(mt, &t.list) == norm)
         .collect();
     let open: Vec<&TaskRecord> = in_list
         .iter()
         .copied()
         .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, today))
         .collect();
+    let summary = summarize(entry, open.len());
 
     // A subtask has an Open, same-list parent that is itself top-level.
     let parent_of = |t: &TaskRecord| -> Option<TaskId> {
         let pid = t.parent?;
         let p = index.tasks.get(&pid)?;
-        (p.status == TaskStatus::Open && p.parent.is_none() && norm_key(&p.list) == norm)
+        (p.status == TaskStatus::Open && p.parent.is_none() && norm_with(mt, &p.list) == norm)
             .then_some(pid)
     };
     let mut children: HashMap<TaskId, Vec<&TaskRecord>> = HashMap::new();
@@ -368,16 +393,19 @@ pub fn reminders(
     to: DateTime<Utc>,
     all_day_at: Option<NaiveTime>,
 ) -> Vec<Reminder> {
-    let today = from.with_timezone(&index.tz).date_naive();
     let mut out: Vec<Reminder> = index
         .tasks
         .values()
-        .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, today))
+        .filter(|t| t.status == TaskStatus::Open)
         .filter_map(|t| {
             let (fire_at, all_day) = match t.when.as_ref()? {
                 When::At(at) => (*at, false),
                 When::AllDay(d) => (local_instant(*d, all_day_at?, index.tz)?, true),
             };
+            // A repeat successor is hidden from views until its day, but its
+            // reminder fires on time, so `hidden` is deliberately not consulted
+            // here: judged at the task's own fire date it can never be true
+            // (the fire date is the task's date, or later in a DST gap).
             (from <= fire_at && fire_at < to).then(|| Reminder {
                 task: t.id,
                 title: t.title.clone(),
@@ -489,8 +517,52 @@ mod tests {
         assert_eq!(names, vec!["My Tasks", "Work", "Errands"]);
         assert_eq!(ls[1].key, named("Work"));
         assert_eq!(ls[1].open_count, 1);
+        // Two spellings tie one-one: the lexicographically first wins, as the key too.
+        assert_eq!(ls[2].key, named("Errands"));
         assert_eq!(ls[2].open_count, 2);
         assert_eq!(ls[0].open_count, 1);
+    }
+
+    #[test]
+    fn synced_record_named_my_tasks_does_not_duplicate() {
+        let idx = build(
+            vec![
+                task(1, "a", named("my tasks")),
+                task(2, "b", ListKey::MyTasks),
+            ],
+            vec![list_rec(10, "my tasks ", Some("a"))],
+            Some(meta()),
+        );
+        let ls = lists(&idx, td());
+        assert_eq!(ls.len(), 1, "{ls:?}");
+        assert_eq!(ls[0].name, "My Tasks");
+        assert_eq!(ls[0].key, ListKey::MyTasks);
+        assert_eq!(ls[0].open_count, 2);
+        let v = list_view(&idx, &ListKey::MyTasks, td()).unwrap();
+        assert_eq!(v.open.len(), 2);
+        let v = list_view(&idx, &named("my tasks"), td()).unwrap();
+        assert_eq!(v.open.len(), 2);
+    }
+
+    #[test]
+    #[ignore = "performance budget; run with --release -- --ignored"]
+    fn lists_linear() {
+        let lists_n = 2000u128;
+        let tasks: Vec<TaskRecord> = (0..20_000u128)
+            .map(|i| task(100_000 + i, "t", named(&format!("List {}", i % lists_n))))
+            .collect();
+        let recs: Vec<ListRecord> = (0..lists_n)
+            .map(|i| list_rec(1 + i, &format!("List {i}"), None))
+            .collect();
+        let idx = build(tasks, recs, Some(meta()));
+        let start = std::time::Instant::now();
+        let ls = lists(&idx, td());
+        let took = start.elapsed();
+        eprintln!("lists(): {} entries in {took:?}", ls.len());
+        assert_eq!(ls.len(), lists_n as usize + 1);
+        assert_eq!(ls.iter().map(|l| l.open_count).sum::<usize>(), 20_000);
+        #[cfg(not(debug_assertions))]
+        assert!(took < std::time::Duration::from_millis(200), "{took:?}");
     }
 
     #[test]
@@ -874,6 +946,123 @@ mod tests {
         assert_eq!(reminders(&idx, at(2, 8), at(3, 8), nine).len(), 1);
     }
 
+    #[test]
+    fn parent_cycle_surfaces_both_tasks_at_top_level() {
+        let l = named("L");
+        let mut a = task(1, "a", l.clone());
+        let mut b = task(2, "b", l.clone());
+        a.order = Some("a".into());
+        b.order = Some("b".into());
+        a.parent = Some(b.id);
+        b.parent = Some(a.id);
+        let idx = build(vec![a, b], vec![], None);
+        let v = list_view(&idx, &l, td()).unwrap();
+        assert_eq!(titles(&v), vec!["a", "b"]);
+        assert!(v.open.iter().all(|n| n.subtasks.is_empty()));
+        assert_eq!(v.list.open_count, 2);
+    }
+
+    #[test]
+    fn date_sort_ties_fall_back_to_my_order() {
+        let mut r = list_rec(100, "L", None);
+        r.sort = SortMode::Date;
+        let mk = |n: u128, title: &str, order: &str, when: Option<When>| {
+            let mut t = task(n, title, named("L"));
+            t.order = Some(order.into());
+            t.when = when;
+            t
+        };
+        let same = Some(When::At(ts(500)));
+        let idx = build(
+            vec![
+                mk(1, "late-b", "b", same.clone()),
+                mk(2, "late-a", "a", same.clone()),
+                mk(3, "none-b", "d", None),
+                mk(4, "none-a", "c", None),
+                mk(5, "early", "z", Some(When::At(ts(1)))),
+            ],
+            vec![r],
+            None,
+        );
+        assert_eq!(
+            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            vec!["early", "late-a", "late-b", "none-a", "none-b"]
+        );
+    }
+
+    #[test]
+    fn subtasks_stay_nested_in_my_order_under_every_sort_mode() {
+        let mk = |n: u128, title: &str, order: &str, parent: Option<u128>| {
+            let mut t = task(n, title, named("L"));
+            t.order = Some(order.into());
+            t.parent = parent.map(|p| TaskId(u(p)));
+            t
+        };
+        for mode in [
+            SortMode::MyOrder,
+            SortMode::Date,
+            SortMode::Deadline,
+            SortMode::Title,
+            SortMode::StarredRecently,
+        ] {
+            let mut r = list_rec(100, "L", None);
+            r.sort = mode;
+            let idx = build(
+                vec![
+                    mk(1, "parent", "a", None),
+                    mk(2, "z-sub", "a", Some(1)),
+                    mk(3, "a-sub", "b", Some(1)),
+                ],
+                vec![r],
+                None,
+            );
+            let v = list_view(&idx, &named("L"), td()).unwrap();
+            assert_eq!(titles(&v), vec!["parent"], "{mode:?}");
+            let subs: Vec<_> = v.open[0]
+                .subtasks
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect();
+            assert_eq!(subs, vec!["z-sub", "a-sub"], "{mode:?}");
+            assert_eq!(v.list.open_count, 3, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn deadline_only_task_never_reminds_over_a_long_window() {
+        let mut t = task(1, "due", ListKey::MyTasks);
+        t.deadline = Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap());
+        let idx = Index::from_records([(t.id.0, Record::Task(t))], Los_Angeles);
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        let from = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let to = from + Duration::days(30);
+        assert!(reminders(&idx, from, to, nine).is_empty());
+        assert!(reminders(&idx, from, to, None).is_empty());
+    }
+
+    #[test]
+    fn reminders_fire_at_the_index_zone_local_time() {
+        // The same all-day task fires at 09:00 local in whichever zone the index uses.
+        let mk = |tz: Tz| {
+            let mut t = task(1, "x", ListKey::MyTasks);
+            t.when = Some(When::AllDay(date(10)));
+            Index::from_records([(t.id.0, Record::Task(t))], tz)
+        };
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        let from = Utc.with_ymd_and_hms(2026, 12, 9, 0, 0, 0).unwrap();
+        let to = from + Duration::days(3);
+        let la = reminders(&mk(Los_Angeles), from, to, nine);
+        let tokyo = reminders(&mk(chrono_tz::Asia::Tokyo), from, to, nine);
+        assert_eq!(
+            la[0].fire_at,
+            Utc.with_ymd_and_hms(2026, 12, 10, 17, 0, 0).unwrap()
+        );
+        assert_eq!(
+            tokyo[0].fire_at,
+            Utc.with_ymd_and_hms(2026, 12, 10, 0, 0, 0).unwrap()
+        );
+    }
+
     fn daily() -> RepeatRule {
         RepeatRule {
             freq: Freq::Daily,
@@ -924,7 +1113,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hidden_successor_does_not_remind_until_its_day() {
+    async fn successor_reminds_on_its_day_whatever_day_the_window_starts() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let id = s
             .add_task(NewTask {
@@ -942,10 +1131,33 @@ mod tests {
         s.complete(id).await.unwrap();
         let nine = NaiveTime::from_hms_opt(9, 0, 0);
         let at = |d: u32, h: u32| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
-        // Window starting on the 3rd: successor (4th) is hidden.
-        assert!(reminders(s.index(), at(3, 0), at(5, 0), nine).is_empty());
-        // Window starting on the 4th: it is due.
+        // The successor (4th, 9:00) reminds on time whatever day the window starts.
+        assert_eq!(reminders(s.index(), at(3, 0), at(5, 0), nine).len(), 1);
         assert_eq!(reminders(s.index(), at(4, 0), at(5, 0), nine).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn successor_reminder_fires_on_time() {
+        let mut s = crate::test_support::mem_store(Tz::UTC).await;
+        let t = |d: u32, h: u32, m: u32| Utc.with_ymd_and_hms(2026, 6, d, h, m, 0).unwrap();
+        let id = s
+            .add_task(NewTask {
+                list: ListKey::MyTasks,
+                parent: None,
+                title: "pill".into(),
+                details: String::new(),
+                when: Some(When::At(t(1, 0, 15))),
+                deadline: None,
+                starred: false,
+                repeat: Some(daily()),
+            })
+            .await
+            .unwrap();
+        s.complete(id).await.unwrap();
+        // The successor fires 2026-06-02 00:15; `from` is on the previous day.
+        let r = reminders(s.index(), t(1, 23, 30), t(2, 12, 0), None);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!(r[0].fire_at, t(2, 0, 15));
     }
 
     fn task_lookup_id(idx: &Index, id: TaskId) -> Option<TaskItem> {

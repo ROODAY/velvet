@@ -7,7 +7,7 @@ use prio_core::store::Store;
 use prio_core::sync::{SyncConfig, SyncKey};
 use prio_core::test_support::sync_url;
 use prio_core::views::{list_view, lists};
-use prio_core::{Freq, ListKey, MoveTo, NewTask, PrioError, RepeatEnd, RepeatRule, When};
+use prio_core::{Freq, ListKey, MoveTo, NewTask, PrioError, RepeatEnd, RepeatRule, SortMode, When};
 use prio_core::{TaskId, TaskPatch};
 use taskchampion::SqliteStorage;
 use taskchampion::storage::AccessMode;
@@ -226,17 +226,60 @@ async fn concurrent_same_list_name_collapses() {
     let Some(url) = sync_url() else { return };
     let k = key(&url);
     let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
-    a.store.create_list("Shopping").await.unwrap();
-    b.store.create_list("Shopping").await.unwrap();
+    // A has one list before "Shopping", B has three, so the two "Shopping"
+    // records get different orders; the sorts differ too.
+    a.store.create_list("Pre").await.unwrap();
+    let sa = a.store.create_list("Shopping").await.unwrap();
+    a.store.set_list_sort(&sa, SortMode::Title).await.unwrap();
+    b.store.create_list("E1").await.unwrap();
+    b.store.create_list("E2").await.unwrap();
+    b.store.create_list("E3").await.unwrap();
+    let sb = b.store.create_list("Shopping").await.unwrap();
+    b.store
+        .set_list_sort(&sb, SortMode::Deadline)
+        .await
+        .unwrap();
     a.sync().await;
     b.sync().await;
     a.sync().await;
     for d in [&a, &b] {
-        let n = lists(d.store.index(), prio_core::test_support::today())
-            .into_iter()
+        let shopping: Vec<_> = d
+            .store
+            .index()
+            .lists
+            .values()
             .filter(|l| l.name == "Shopping")
-            .count();
-        assert_eq!(n, 1);
+            .collect();
+        assert_eq!(shopping.len(), 2, "both records exist after the sync");
+        assert_ne!(shopping[0].sort, shopping[1].sort);
+        assert_ne!(shopping[0].order, shopping[1].order);
+        let winner = shopping.iter().min_by_key(|l| l.uuid).unwrap();
+        let e3 = d
+            .store
+            .index()
+            .lists
+            .values()
+            .find(|l| l.name == "E3")
+            .unwrap();
+        // The premise: E3 sorts strictly between the two "Shopping" orders.
+        let (lo, hi) = (
+            shopping.iter().map(|l| &l.order).min().unwrap(),
+            shopping.iter().map(|l| &l.order).max().unwrap(),
+        );
+        assert!(
+            lo < &e3.order && &e3.order < hi,
+            "{lo:?} {:?} {hi:?}",
+            e3.order
+        );
+
+        let all = lists(d.store.index(), prio_core::test_support::today());
+        let mine: Vec<_> = all.iter().filter(|l| l.name == "Shopping").collect();
+        assert_eq!(mine.len(), 1);
+        // The lowest uuid supplies the sort ...
+        assert_eq!(mine[0].sort, winner.sort);
+        // ... and the order: Shopping lands before E3 exactly when the winner's order does.
+        let pos = |n: &str| all.iter().position(|l| l.name == n).unwrap();
+        assert_eq!(pos("Shopping") < pos("E3"), winner.order < e3.order);
     }
 }
 
@@ -326,4 +369,645 @@ async fn sync_complete_uncomplete_repeating_converges() {
     let st = |d: &Device, t: TaskId| d.store.index().task(t).map(|r| r.status);
     assert_eq!(st(&a, id), st(&b, id));
     assert_eq!(st(&a, succ), st(&b, succ));
+}
+
+#[tokio::test]
+async fn probe_new_key_is_empty_and_uploads_nothing() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    for _ in 0..2 {
+        let p = prio_core::join::probe_remote(&k.config(false))
+            .await
+            .unwrap();
+        assert!(!p.has_data);
+        assert!(p.record_uuids.is_empty());
+        assert!(p.meta.is_none());
+    }
+    // Nothing was uploaded: a new device's first sync pulls nothing and,
+    // having only its default meta, sees no change.
+    let mut d = Device::new(&k).await;
+    let out = d.store.sync(&d.cfg).await.unwrap();
+    assert!(!out.changed);
+    // The probe did not leave a version behind that a device's own
+    // state differs from: the server has only this device's meta.
+    let p = prio_core::join::probe_remote(&k.config(false))
+        .await
+        .unwrap();
+    assert!(!p.has_data);
+    assert!(p.record_uuids.is_empty(), "meta is excluded from the uuids");
+}
+
+#[tokio::test]
+async fn probe_sees_tasks_and_deletes() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let mut a = Device::new(&k).await;
+    let id = a
+        .store
+        .add_task(new_task(ListKey::MyTasks, "t"))
+        .await
+        .unwrap();
+    a.sync().await;
+    let p = prio_core::join::probe_remote(&k.config(false))
+        .await
+        .unwrap();
+    assert!(p.has_data);
+    assert_eq!((p.tasks, p.lists), (1, 0));
+    assert!(p.record_uuids.contains(&id.0));
+    a.store.delete_task(id).await.unwrap();
+    a.sync().await;
+    let p = prio_core::join::probe_remote(&k.config(false))
+        .await
+        .unwrap();
+    assert!(!p.has_data);
+    assert_eq!((p.tasks, p.lists), (0, 0));
+    assert!(p.record_uuids.contains(&id.0), "deleted records are listed");
+}
+
+#[tokio::test]
+async fn probe_reports_meta_and_lists() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let mut a = Device::new(&k).await;
+    a.store
+        .rename_list(&ListKey::MyTasks, "Inbox")
+        .await
+        .unwrap();
+    a.store.create_list("Work").await.unwrap();
+    a.sync().await;
+    let p = prio_core::join::probe_remote(&k.config(false))
+        .await
+        .unwrap();
+    assert_eq!(
+        p.meta.as_ref().unwrap().my_tasks_name.as_deref(),
+        Some("Inbox")
+    );
+    assert_eq!(p.lists, 1);
+    let names: Vec<&str> = p.list_entries.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(names.contains(&"work"), "{names:?}");
+    assert_eq!(names.len(), 1);
+}
+
+// ---- joining a key (design 5.3) ----
+
+use prio_core::TaskStatus;
+use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
+use prio_core::join::{JoinMode, probe_remote};
+use std::collections::BTreeSet;
+use uuid::Uuid;
+
+/// A device on the engine, which is what joining goes through.
+struct J {
+    engine: Engine,
+    cfg: SyncConfig,
+    key: SyncKey,
+    _dir: TempDir,
+}
+
+impl J {
+    async fn new(key: &SyncKey) -> J {
+        let dir = TempDir::new().unwrap();
+        let engine = Engine::open_sqlite(dir.path().to_path_buf(), EngineConfig { tz: TZ })
+            .await
+            .unwrap();
+        J {
+            engine,
+            cfg: key.config(false),
+            key: key.clone(),
+            _dir: dir,
+        }
+    }
+    async fn add(&self, list: ListKey, title: &str) -> TaskId {
+        match self
+            .engine
+            .exec(Command::AddTask(new_task(list, title)))
+            .await
+            .unwrap()
+        {
+            CommandOutput::Task(id) => id,
+            other => panic!("{other:?}"),
+        }
+    }
+    async fn run(&self, cmd: Command) {
+        self.engine.exec(cmd).await.unwrap();
+    }
+    async fn create_list(&self, name: &str) {
+        self.run(Command::CreateList { name: name.into() }).await;
+    }
+    async fn sync(&self) {
+        self.engine.sync(self.cfg.clone()).await.unwrap();
+    }
+    async fn join(
+        &self,
+        mode: Option<JoinMode>,
+        last: Option<Uuid>,
+    ) -> prio_core::Result<prio_core::sync::SyncOutcome> {
+        self.engine.join(self.cfg.clone(), last, mode).await
+    }
+    async fn check(&self, last: Option<Uuid>) -> prio_core::join::JoinCheck {
+        self.engine
+            .check_join(self.cfg.clone(), last)
+            .await
+            .unwrap()
+    }
+    /// Ids of the live tasks.
+    fn ids(&self) -> BTreeSet<Uuid> {
+        self.engine
+            .snapshot()
+            .tasks
+            .iter()
+            .filter(|(_, t)| t.status != TaskStatus::Deleted)
+            .map(|(id, _)| id.0)
+            .collect()
+    }
+    /// List names in display order, My Tasks first.
+    fn names(&self) -> Vec<String> {
+        lists(&self.engine.snapshot(), prio_core::test_support::today())
+            .into_iter()
+            .map(|l| l.name)
+            .collect()
+    }
+    fn my_tasks(&self) -> (String, SortMode) {
+        let l = lists(&self.engine.snapshot(), prio_core::test_support::today())
+            .into_iter()
+            .find(|l| l.key == ListKey::MyTasks)
+            .unwrap();
+        (l.name, l.sort)
+    }
+    fn live_list_records(&self) -> BTreeSet<Uuid> {
+        self.engine
+            .snapshot()
+            .lists
+            .values()
+            .filter(|l| !l.deleted)
+            .map(|l| l.uuid)
+            .collect()
+    }
+}
+
+fn ids_of(v: &[TaskId]) -> BTreeSet<Uuid> {
+    v.iter().map(|t| t.0).collect()
+}
+
+async fn remote_uuids(k: &SyncKey) -> std::collections::HashSet<Uuid> {
+    probe_remote(&k.config(false)).await.unwrap().record_uuids
+}
+
+#[tokio::test]
+async fn new_key_with_local_tasks_uploads() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let a = J::new(&k).await;
+    a.run(Command::RenameList {
+        list: ListKey::MyTasks,
+        name: "Inbox".into(),
+    })
+    .await;
+    a.create_list("Work").await;
+    a.create_list("Errands").await;
+    let t1 = a.add(ListKey::MyTasks, "one").await;
+    let t2 = a.add(ListKey::Named("Work".into()), "two").await;
+    let check = a.check(None).await;
+    assert!(!check.ask && !check.same_account);
+    assert_eq!(check.remote_tasks, 0);
+    assert_eq!(check.local_tasks, 2);
+    a.join(None, None).await.unwrap();
+
+    let b = J::new(&k).await;
+    assert!(!b.check(None).await.ask);
+    b.join(None, None).await.unwrap();
+    assert_eq!(b.ids(), ids_of(&[t1, t2]));
+    assert_eq!(b.ids(), a.ids());
+    assert_eq!(b.names(), a.names());
+    assert_eq!(b.names(), ["Inbox", "Work", "Errands"]);
+    assert_eq!(b.live_list_records(), a.live_list_records());
+}
+
+#[tokio::test]
+async fn join_asks_only_when_both_sides_have_data() {
+    let Some(url) = sync_url() else { return };
+    // (local data, server data) -> ask
+    for (local, server) in [(false, false), (true, false), (false, true), (true, true)] {
+        let k = key(&url);
+        if server {
+            let s = J::new(&k).await;
+            s.add(ListKey::MyTasks, "on server").await;
+            s.sync().await;
+        }
+        let d = J::new(&k).await;
+        if local {
+            d.add(ListKey::MyTasks, "local").await;
+        }
+        let c = d.check(None).await;
+        assert_eq!(c.ask, local && server, "local={local} server={server}");
+        // The same account never asks, even with data on both sides.
+        let c = d.check(Some(k.client_id)).await;
+        assert!(!c.ask && c.same_account, "local={local} server={server}");
+    }
+}
+
+/// The account in the merge tests: My Tasks renamed "Inbox" with sort Date,
+/// lists Errands then Work, a task in each.
+async fn account_with_layout(k: &SyncKey) -> (J, Vec<TaskId>) {
+    let a = J::new(k).await;
+    a.run(Command::RenameList {
+        list: ListKey::MyTasks,
+        name: "Inbox".into(),
+    })
+    .await;
+    a.run(Command::SetListSort {
+        list: ListKey::MyTasks,
+        sort: SortMode::Date,
+    })
+    .await;
+    a.create_list("Work").await;
+    a.create_list("Errands").await;
+    a.run(Command::MoveList {
+        list: ListKey::Named("Errands".into()),
+        to_index: 1,
+    })
+    .await;
+    let ids = vec![
+        a.add(ListKey::MyTasks, "a inbox").await,
+        a.add(ListKey::Named("Work".into()), "a work").await,
+        a.add(ListKey::Named("Errands".into()), "a errand").await,
+    ];
+    a.sync().await;
+    (a, ids)
+}
+
+/// B's offline data: "work" (lowercase), "Home", a task in each and one in My Tasks.
+async fn offline_device(k: &SyncKey) -> (J, Vec<TaskId>) {
+    let b = J::new(k).await;
+    b.create_list("work").await;
+    b.create_list("Home").await;
+    let ids = vec![
+        b.add(ListKey::MyTasks, "b inbox").await,
+        b.add(ListKey::Named("work".into()), "b work").await,
+        b.add(ListKey::Named("Home".into()), "b home").await,
+    ];
+    (b, ids)
+}
+
+async fn assert_merged(a: &J, b: &J, expect: &BTreeSet<Uuid>) {
+    for d in [a, b] {
+        assert_eq!(&d.ids(), expect);
+        assert_eq!(d.names(), ["Inbox", "Errands", "Work", "Home"]);
+        assert_eq!(d.my_tasks(), ("Inbox".to_string(), SortMode::Date));
+        let live = d.engine.snapshot();
+        let names: Vec<String> = live
+            .lists
+            .values()
+            .filter(|l| !l.deleted)
+            .map(|l| l.name.to_lowercase())
+            .collect();
+        assert_eq!(
+            names.iter().filter(|n| *n == "work").count(),
+            1,
+            "one Work record: {names:?}"
+        );
+    }
+    assert_eq!(a.live_list_records(), b.live_list_records());
+}
+
+#[tokio::test]
+async fn merge_combines_lists_and_keeps_account_layout() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let (a, a_ids) = account_with_layout(&k).await;
+    let a_work = a
+        .engine
+        .snapshot()
+        .lists
+        .values()
+        .find(|l| l.name == "Work")
+        .unwrap()
+        .uuid;
+    let (b, b_ids) = offline_device(&k).await;
+    assert!(b.check(None).await.ask);
+    b.join(Some(JoinMode::Merge), None).await.unwrap();
+    for _ in 0..3 {
+        a.sync().await;
+        b.sync().await;
+    }
+    let expect: BTreeSet<Uuid> = ids_of(&a_ids).union(&ids_of(&b_ids)).copied().collect();
+    assert_merged(&a, &b, &expect).await;
+    assert!(a.live_list_records().contains(&a_work));
+}
+
+#[tokio::test]
+async fn merge_retry_after_failure_converges() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let (a, a_ids) = account_with_layout(&k).await;
+    let a_work = a
+        .engine
+        .snapshot()
+        .lists
+        .values()
+        .find(|l| l.name == "Work")
+        .unwrap()
+        .uuid;
+    let (b, b_ids) = offline_device(&k).await;
+    let before = b.ids();
+    // The first attempt cannot reach the server.
+    let mut dead = k.clone();
+    dead.url = "http://127.0.0.1:9".into();
+    let err = b
+        .engine
+        .join(dead.config(false), None, Some(JoinMode::Merge))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, PrioError::SyncUnreachable(_)), "{err:?}");
+    assert_eq!(b.ids(), before, "nothing was lost");
+    b.join(Some(JoinMode::Merge), None).await.unwrap();
+    // A repeat after a success is a plain, harmless retry as well.
+    b.join(Some(JoinMode::Merge), None).await.unwrap();
+    for _ in 0..3 {
+        a.sync().await;
+        b.sync().await;
+    }
+    let expect: BTreeSet<Uuid> = ids_of(&a_ids).union(&ids_of(&b_ids)).copied().collect();
+    assert_merged(&a, &b, &expect).await;
+    assert!(a.live_list_records().contains(&a_work));
+    assert!(remote_uuids(&k).await.contains(&a_work));
+}
+
+#[tokio::test]
+async fn keep_remote_discards_without_traces() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let (a, a_ids) = account_with_layout(&k).await;
+    let (b, _) = offline_device(&k).await;
+    let b_old: BTreeSet<Uuid> = b.ids();
+    let b_old_lists = b.live_list_records();
+    b.join(Some(JoinMode::KeepRemote), None).await.unwrap();
+    assert_eq!(b.ids(), ids_of(&a_ids));
+    assert_eq!(b.names(), ["Inbox", "Errands", "Work"]);
+    assert_eq!(b.my_tasks(), ("Inbox".to_string(), SortMode::Date));
+    a.sync().await;
+    assert_eq!(a.ids(), ids_of(&a_ids));
+    let remote = remote_uuids(&k).await;
+    for old in b_old.iter().chain(b_old_lists.iter()) {
+        assert!(!remote.contains(old), "{old} leaked to the server");
+    }
+}
+
+#[tokio::test]
+async fn keep_local_replaces_account() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let (a, a_ids) = account_with_layout(&k).await;
+    let c = J::new(&k).await;
+    c.sync().await;
+    assert_eq!(c.ids(), ids_of(&a_ids));
+    let (b, _) = offline_device(&k).await;
+    b.run(Command::RenameList {
+        list: ListKey::MyTasks,
+        name: "Mine".into(),
+    })
+    .await;
+    let b_ids = b.ids();
+    let b_lists = b.live_list_records();
+    b.join(Some(JoinMode::KeepLocal), None).await.unwrap();
+    assert_eq!(b.ids(), b_ids);
+    for _ in 0..2 {
+        a.sync().await;
+        c.sync().await;
+    }
+    for d in [&a, &c, &b] {
+        assert_eq!(d.ids(), b_ids);
+        assert_eq!(d.live_list_records(), b_lists);
+        assert_eq!(d.my_tasks(), ("Mine".to_string(), SortMode::MyOrder));
+        assert_eq!(d.names(), b.names());
+    }
+    let remote = remote_uuids(&k).await;
+    for id in &a_ids {
+        // Hard deleted: the server no longer has the old records at all.
+        assert!(!remote.contains(&id.0));
+    }
+}
+
+#[tokio::test]
+async fn rejoin_same_account_is_plain_sync() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let a = J::new(&k).await;
+    a.create_list("Work").await;
+    let t1 = a.add(ListKey::Named("Work".into()), "one").await;
+    a.sync().await;
+    let lists_before = a.live_list_records();
+    // Sync is "turned off": the device just stops syncing and keeps working.
+    let t2 = a.add(ListKey::MyTasks, "two").await;
+    let c = a.check(Some(k.client_id)).await;
+    assert!(!c.ask && c.same_account);
+    a.join(None, Some(k.client_id)).await.unwrap();
+    assert_eq!(a.ids(), ids_of(&[t1, t2]));
+    assert_eq!(a.live_list_records(), lists_before);
+    let remote = remote_uuids(&k).await;
+    assert!(remote.contains(&t1.0) && remote.contains(&t2.0));
+}
+
+#[tokio::test]
+async fn switch_account_merge_uploads_everything() {
+    let Some(url) = sync_url() else { return };
+    let x = key(&url);
+    let y = key(&url);
+    let a = J::new(&x).await;
+    let mine = [
+        a.add(ListKey::MyTasks, "1").await,
+        a.add(ListKey::MyTasks, "2").await,
+        a.add(ListKey::MyTasks, "3").await,
+    ];
+    a.sync().await;
+    let (yd, y_ids) = account_with_layout(&y).await;
+    // Join Y with the cfg of Y.
+    let a_on_y = J {
+        cfg: y.config(false),
+        key: y.clone(),
+        ..a
+    };
+    let c = a_on_y.check(Some(x.client_id)).await;
+    assert!(c.ask && !c.same_account);
+    a_on_y
+        .join(Some(JoinMode::Merge), Some(x.client_id))
+        .await
+        .unwrap();
+    let remote = remote_uuids(&y).await;
+    for t in &mine {
+        assert!(remote.contains(&t.0), "{t:?} missing on Y");
+    }
+    let expect: BTreeSet<Uuid> = ids_of(&mine).union(&ids_of(&y_ids)).copied().collect();
+    assert_eq!(a_on_y.ids(), expect);
+    yd.sync().await;
+    assert_eq!(yd.ids(), expect);
+    assert_eq!(a_on_y.key.client_id, y.client_id);
+}
+
+#[tokio::test]
+async fn switch_account_does_not_upload_trashed_tasks() {
+    let Some(url) = sync_url() else { return };
+    let x = key(&url);
+    let y = key(&url);
+    let a = J::new(&x).await;
+    let kept = a.add(ListKey::MyTasks, "kept").await;
+    let trashed = a.add(ListKey::MyTasks, "trashed").await;
+    a.sync().await;
+    a.run(Command::DeleteTask { id: trashed }).await;
+    let (_yd, _) = account_with_layout(&y).await;
+    let a_on_y = J {
+        cfg: y.config(false),
+        key: y.clone(),
+        ..a
+    };
+    a_on_y
+        .join(Some(JoinMode::Merge), Some(x.client_id))
+        .await
+        .unwrap();
+    let remote = remote_uuids(&y).await;
+    assert!(remote.contains(&kept.0));
+    assert!(!remote.contains(&trashed.0), "trashed task uploaded");
+}
+
+#[tokio::test]
+async fn fresh_join_keeps_account_meta() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let a = J::new(&k).await;
+    a.run(Command::RenameList {
+        list: ListKey::MyTasks,
+        name: "Inbox".into(),
+    })
+    .await;
+    a.sync().await;
+    // B's default meta is written after A's; it must still not win.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let b = J::new(&k).await;
+    b.join(None, None).await.unwrap();
+    assert_eq!(b.my_tasks().0, "Inbox");
+    a.sync().await;
+    b.sync().await;
+    a.sync().await;
+    assert_eq!(a.my_tasks().0, "Inbox");
+    assert_eq!(b.my_tasks().0, "Inbox");
+}
+
+#[tokio::test]
+async fn join_without_mode_when_asking_is_invalid_input() {
+    let Some(url) = sync_url() else { return };
+    let k = key(&url);
+    let (_a, _) = account_with_layout(&k).await;
+    let (b, _) = offline_device(&k).await;
+    let before = b.ids();
+    let err = b.join(None, None).await.unwrap_err();
+    assert!(
+        matches!(&err, PrioError::InvalidInput(m) if m == "choose how to join"),
+        "{err:?}"
+    );
+    assert_eq!(b.ids(), before);
+}
+
+/// A device synced to account X with three tasks, now pointed at Y.
+async fn device_on_x_pointed_at_y(x: &SyncKey, y: &SyncKey) -> (J, Vec<TaskId>) {
+    let a = J::new(x).await;
+    let mine = vec![
+        a.add(ListKey::MyTasks, "1").await,
+        a.add(ListKey::MyTasks, "2").await,
+        a.add(ListKey::MyTasks, "3").await,
+    ];
+    a.sync().await;
+    (
+        J {
+            cfg: y.config(false),
+            key: y.clone(),
+            ..a
+        },
+        mine,
+    )
+}
+
+#[tokio::test]
+async fn keep_local_after_switching_account_replaces_the_new_account() {
+    let Some(url) = sync_url() else { return };
+    let (x, y) = (key(&url), key(&url));
+    let (yd, y_ids) = account_with_layout(&y).await;
+    let c = J::new(&y).await;
+    c.sync().await;
+    let (a, mine) = device_on_x_pointed_at_y(&x, &y).await;
+    assert!(a.check(Some(x.client_id)).await.ask);
+    a.join(Some(JoinMode::KeepLocal), Some(x.client_id))
+        .await
+        .unwrap();
+    assert_eq!(a.ids(), ids_of(&mine));
+    let remote = remote_uuids(&y).await;
+    for t in &mine {
+        assert!(remote.contains(&t.0));
+    }
+    for t in &y_ids {
+        assert!(!remote.contains(&t.0));
+    }
+    for _ in 0..2 {
+        yd.sync().await;
+        c.sync().await;
+    }
+    for d in [&yd, &c] {
+        assert_eq!(d.ids(), ids_of(&mine));
+    }
+}
+
+#[tokio::test]
+async fn keep_remote_after_switching_account_takes_the_new_account() {
+    let Some(url) = sync_url() else { return };
+    let (x, y) = (key(&url), key(&url));
+    let (_yd, y_ids) = account_with_layout(&y).await;
+    let (a, mine) = device_on_x_pointed_at_y(&x, &y).await;
+    a.join(Some(JoinMode::KeepRemote), Some(x.client_id))
+        .await
+        .unwrap();
+    assert_eq!(a.ids(), ids_of(&y_ids));
+    assert_eq!(a.my_tasks().0, "Inbox");
+    // None of this device's old records reached Y.
+    let remote = remote_uuids(&y).await;
+    for t in &mine {
+        assert!(!remote.contains(&t.0));
+    }
+}
+
+#[tokio::test]
+async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
+    let Some(url) = sync_url() else { return };
+    for pending in [true, false] {
+        let (x, y) = (key(&url), key(&url));
+        let a = J::new(&x).await;
+        let t = a.add(ListKey::MyTasks, "gone").await;
+        if !pending {
+            a.run(Command::DeleteTask { id: t }).await;
+        }
+        a.sync().await;
+        if pending {
+            // Deleted after the last sync: an unsynced operation, but no data.
+            a.run(Command::DeleteTask { id: t }).await;
+        }
+        // An unsynced live task is kept; trashed ones never go to the new account.
+        let live = if pending {
+            Some(a.add(ListKey::MyTasks, "live").await)
+        } else {
+            None
+        };
+        let a = J {
+            cfg: y.config(false),
+            key: y.clone(),
+            ..a
+        };
+        assert!(!a.check(Some(x.client_id)).await.ask);
+        a.join(None, Some(x.client_id)).await.unwrap();
+        let remote = remote_uuids(&y).await;
+        assert!(
+            !remote.contains(&t.0),
+            "pending={pending}: trashed uploaded"
+        );
+        if let Some(live) = live {
+            assert!(remote.contains(&live.0), "unsynced live task lost");
+        }
+    }
 }

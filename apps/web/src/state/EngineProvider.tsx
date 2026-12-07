@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { getEngine, type EngineClient } from "../engine/client";
 import type { SyncState } from "../engine/rpc";
 
@@ -33,7 +33,9 @@ export function EngineProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  return <EngineContext value={{ engine, error, syncState }}>{children}</EngineContext>;
+  // Memoised: consumers re-render only when one of the three really changes, not on every provider render.
+  const value = useMemo(() => ({ engine, error, syncState }), [engine, error, syncState]);
+  return <EngineContext value={value}>{children}</EngineContext>;
 }
 
 function useEngineContext(): EngineContextValue {

@@ -124,6 +124,59 @@ fn check_key_rejects_garbage_and_hides_secret() {
 }
 
 #[wasm_bindgen_test]
+fn key_client_id_is_a_uuid_and_rejects_garbage() {
+    let key = PrioWasm::generate_key("https://sync.example.com".into());
+    let id = PrioWasm::key_client_id(key).ok().expect("id");
+    assert_eq!(id.len(), 36, "{id}");
+    let e = PrioWasm::key_client_id("garbage".into())
+        .err()
+        .expect("err");
+    assert_eq!(err_kind(e), "invalid_input");
+}
+
+#[wasm_bindgen_test]
+async fn join_surfaces_validate_inputs() {
+    let p = open(&db()).await;
+    let key = PrioWasm::generate_key("http://127.0.0.1:1".into());
+    let e = p
+        .check_join(key.clone(), Some("not-a-uuid".into()))
+        .await
+        .err()
+        .expect("bad uuid");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = p
+        .join(key.clone(), None, Some("Replace".into()))
+        .await
+        .err()
+        .expect("bad mode");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = p
+        .join("garbage".into(), None, None)
+        .await
+        .err()
+        .expect("bad key");
+    assert_eq!(err_kind(e), "invalid_input");
+}
+
+#[wasm_bindgen_test]
+async fn on_change_listener_exception_does_not_stop_notifications() {
+    let p = open(&db()).await;
+    let calls = Rc::new(Cell::new(0u32));
+    let c = calls.clone();
+    let cb = Closure::<dyn FnMut(f64)>::new(move |_| {
+        c.set(c.get() + 1);
+        wasm_bindgen::throw_str("listener failed");
+    });
+    p.on_change(cb.as_ref().unchecked_ref::<js_sys::Function>().clone());
+    p.exec(add("one")).await.ok().expect("exec");
+    sleep(50).await;
+    p.exec(add("two")).await.ok().expect("exec");
+    sleep(50).await;
+    assert!(calls.get() >= 2, "{}", calls.get());
+    drop(cb);
+}
+
+#[wasm_bindgen_test]
 async fn reopen_persists() {
     let name = db();
     {
@@ -158,4 +211,14 @@ async fn patch_null_clears_the_date() {
     let t: serde_json::Value = serde_json::from_str(&p.task(id).ok().unwrap()).unwrap();
     assert!(t["when"].is_null(), "{t}");
     assert_eq!(t["title"], "dated");
+}
+
+#[wasm_bindgen_test]
+fn check_repeat_applies_the_save_rules() {
+    let rule = r#"{"freq":"Daily","interval":1,"weekdays":[],"monthly":null,"end":"Never"}"#;
+    let when = r#"{"AllDay":"2026-12-03"}"#;
+    assert!(PrioWasm::check_repeat(rule.into(), when.into(), None).is_ok());
+    // A deadline, or no date, makes the core refuse.
+    assert!(PrioWasm::check_repeat(rule.into(), when.into(), Some("2026-12-04".into())).is_err());
+    assert!(PrioWasm::check_repeat(rule.into(), "null".into(), None).is_err());
 }

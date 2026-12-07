@@ -1,12 +1,13 @@
 # Handoff: Prio after phase 2 (start of phase 3, the Android app)
 
-Written 2026-12-03 for the next agent, who starts with a clean context. Read this first, then the spec.
+Written 2026-12-03 and updated 2026-12-04, after the deferred-items pass was merged, for the next agent, who starts with a clean context. Read this first, then the spec.
 
 ## What Prio is
 Unchanged from `handoff-phase2.md`: Prio replaces Google Tasks as the owner's daily task app, a faithful clone of its look, feel and behaviour, on TaskChampion, with end-to-end encrypted self-hosted sync. Each Google "list" is a Taskwarrior `project`. The owner won't switch off Google Tasks until **web and phone both work and sync**. Web is now done; the phone is next.
 
 ## Where the work stands
 - Phase 2 (the web app) is **complete and merged into `main`**. Branch phase 3 from `main`; don't work on `main` directly.
+- **The deferred-items pass is done** (`docs/superpowers/handoff-deferred-pass.md`, plan `plans/2026-12-04-deferred-pass.md`). It added local-only use and the three-way join (design: `specs/2026-12-04-local-only-design.md`), the reminder policy in the core, time-zone following, stricter RRULE parsing and the other fixes in `plans/2026-12-03-phase1-followups.md`. It is **merged into `main`** (fast-forward, head `bb73317`), and phase 3 can start. All its commits are signed. Local `main` is ahead of `origin/main`; pushing is the owner's call.
 - The old Kotlin/Automerge app is archived at tag `legacy-kotlin-automerge`. The primary checkout `C:\Users\<you>\Code\Prio-Client` still sits on an old Kotlin branch (`rooday/phase-1`) with local changes. Leave it alone.
 
 ## Authority documents (read in this order)
@@ -55,11 +56,27 @@ The mobile app must behave the same as the web app, because they share one data 
 6. **My-order-only moves.** Drag, the keyboard move shortcuts and "Move to top" apply only in "My order"; other sorts show rows as non-draggable. Moving a parent moves its subtasks; moving a subtask alone to another list makes it top-level there.
 7. **Key handling.** The `prio1:` key is `{server URL, client id, 32-byte secret}`. It is never logged (`Debug` is redacted; tests check stderr and logs), shown only on explicit request with the "save this in a password manager" warning, and stored in the platform secret store (Android Keystore through flutter_secure_storage; IndexedDB on web). Settings shows it with a QR code, which is what phase 3's phone scans to pair.
 8. **No single-list route; list order is synced.** The sidebar order and the All tasks card order are the same synced order (`MoveList`).
-9. **Mobile layout vs web.** Cards wrap on narrow web windows (Google scrolls horizontally). The mobile layout follows the v1 spec's "Mobile UI" section, not the web one.
+9. **Mobile layout vs web.** The web board follows Google's: cards side by side, 300 to 680 px wide, scrolling sideways when they don't fit. The mobile layout follows the v1 spec's "Mobile UI" section, not the web one.
+
+## What the phone must do from the deferred pass
+- **Onboarding offers the same three choices as the web Welcome screen:** create a new key, join with an existing key, and use the phone only. Settings has "Turn on sync" (create or join) and "Turn off sync on this device" (keeps the tasks). Joining goes through the core, exposed over flutter_rust_bridge: `check_join(cfg, last_client_id)` returns whether the person must be asked; `join(cfg, last_client_id, mode)` with `mode` one of `Merge`, `KeepLocal`, `KeepRemote` (the mode is ignored when no question was needed, and a retry passes the same mode and `last_client_id`). The probe of the server never writes to the real replica. The dialog texts and the extra confirmation for "keep this device's tasks" are in the design, §5.4. Store the key (and `lastClientId`) only after `join` succeeds, in every mode, as the web and the CLI do. A failed keep-the-server join may already have emptied the replica, but the previous mode and no key stay in place; a retry with the same mode and `last_client_id` converges. (Design §5.5's old "store the key first" exception is superseded.) `check_join` probes the server, so offline it fails with the `SyncUnreachable` error (kind `sync_unreachable`): show it inline and do not start the join. A join is one engine message that may wipe and reopen storage: make no other engine calls while it runs (the web worker refuses `clearKey`, `setLocalOnly` and `setKey` meanwhile and holds back syncs).
+- **Repeat validation:** before a repeat dialog closes, call the core's `repeat::check_schedule(rule, when, deadline)` (WASM `checkRepeat(rule, when, deadline)`). It refuses an invalid rule, a task without a date, and a task with a deadline, with the same errors the save would give, so the refusal shows in the dialog instead of at save.
+- **Reminder planning:** `reminders::plan(list, now, shown)` (WASM `planReminders`) takes the reminders of any window, the current time and the `shown` map (key to fire time in ms), and returns `fire_now` (each with `reminder`, `key`, `late`) and `timers` (each with `reminder`, `in_ms`). Record each `fire_now` key as shown, arm a timer per entry, and clear `shown` entries with `reminders::prune_shown(shown, now)` (WASM `pruneShown`). `reminders::reminder_key(reminder)` gives the key of one showing.
+- **The phone stores `mode` (`welcome`, `local` or `synced`) and `lastClientId` in its settings.** The key stays in the secret store. `lastClientId` is not secret; keep it when sync is turned off, set it after each successful join or sync, and give installs that already have a key the client id from the key (`keyClientId`).
+- **No sync in local mode:** no network request, no sync error, no "no key" warning.
+- **Reminders use the core's policy** (`prio_core::reminders`: `plan`, `prune_shown`, `reminder_key`; late window 1 hour, a reminder over 5 minutes old is labelled late, 48 hours of "shown" memory). Do not reimplement it: the plan says what to fire now and what to arm a timer for.
+- **Time-zone changes:** call `Engine::set_tz` when the device zone changes (on resume and on the platform's zone-change broadcast). It rebuilds the views for the new zone; "today", reminders and the dates of new tasks follow it.
+- The CLI has the same join: `prio join <key|-> [--merge|--keep-local|--keep-server]`; it is the quickest way to test the phone against.
 
 ## Known gaps and deferred items
-- Everything deferred is in `docs/superpowers/plans/2026-12-03-phase1-followups.md`, which has a "Resolved in phase 2" section and a "Deferred in phase 2" section grouped by area.
-- Differences from Google that remain on the web are in `docs/superpowers/phase2-differences.md`. Google's light theme and narrow-window layout were never observed. The mobile phase has the Android emulator, so it can observe Google Tasks on Android directly.
+- Everything deferred is in `docs/superpowers/plans/2026-12-03-phase1-followups.md`. It has a "Resolved in phase 2" section, a "Deferred in phase 2" section grouped by area, and a "Deferred from the deferred pass" section. The last covers:
+  - a timed repeat created inside a DST gap staying at the shifted time;
+  - the calendar-today e2e being unable to separate the page and engine clocks;
+  - the has-subtasks repeat refusal surfacing only at save;
+  - the 65 s local-mode e2e.
+- A cosmetic leftover: `repeat.rs` `next_when` builds its RRULE text with a literal newline inside `format!` rather than `
+`. It behaves correctly; tidy it when next in that file.
+- Differences from Google that remain on the web are in `docs/superpowers/phase2-differences.md`. Google's light theme was checked through Gmail's Tasks panel, and its narrow-window board was measured. The mobile phase has the Android emulator, so it can observe Google Tasks on Android directly.
 - Web reminders only fire while a Prio tab is open. Real background reminders and wake-up push are phase 3 (reminders, background sync) and phase 4 (prio-push).
 - There is no touch dragging on the web yet.
 - Phase 4 must send a Content-Security-Policy header (the meta CSP does not govern the worker).

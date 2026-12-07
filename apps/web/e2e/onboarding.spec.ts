@@ -87,7 +87,12 @@ test("a key for another server is accepted with a warning", async ({ freshPage: 
   await page.getByRole("textbox", { name: "Sync key" }).fill(foreign);
   const warning = "This key syncs with http://127.0.0.1:9/sync, which this site can't reach.";
   await expect(page.getByText(warning)).toBeVisible();
+  // Joining checks the server first: an unreachable one is reported and nothing is stored.
   await page.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(await keyInfo(page)).toBeNull();
+  // A key stored some other way (here, setKey) shows the warning in Settings.
+  await page.evaluate((k) => window.__prio!.call({ op: "setKey", key: k }), foreign);
   await expect(page.getByTestId("list-card").first()).toBeVisible();
   expect((await keyInfo(page))!.url).toBe("http://127.0.0.1:9/sync");
   await page.getByRole("button", { name: "Settings" }).click();
@@ -100,4 +105,14 @@ test("a key for this site shows no warning", async ({ freshPage: page }) => {
   await page.getByRole("textbox", { name: "Sync key" }).fill(await generate(page));
   await expect(page.getByRole("button", { name: "Join", exact: true })).toBeVisible();
   await expect(page.getByText(/which this site can't reach/)).toHaveCount(0);
+});
+
+test("use on this device only opens the board without a key", async ({ freshPage: page }) => {
+  await openApp(page, { paired: false });
+  await page.getByRole("button", { name: "Use on this device only" }).click();
+  await expect(page.getByTestId("list-card").first()).toBeVisible();
+  expect(await keyInfo(page)).toBeNull();
+  expect(await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))).toBe("local");
+  await page.reload();
+  await expect(page.getByTestId("list-card").first()).toBeVisible();
 });

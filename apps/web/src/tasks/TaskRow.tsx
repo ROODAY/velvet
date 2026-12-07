@@ -21,7 +21,7 @@ type Props = {
   /** Open rows only: the lists the task can move to, whether it is first among its siblings, and how to start a subtask. */
   menu?: {
     lists: ListSummary[];
-    isFirst: boolean;
+    canMoveTop: boolean;
     onAddSubtask(): void;
     /** Whether this is the board's roving tab stop, and the report that it took focus. */
     tabStop: boolean;
@@ -202,7 +202,7 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
       ) : (
         <>
           {menu && (
-            <TaskMenu item={item} isSubtask={depth === 1} isFirst={menu.isFirst} lists={menu.lists} now={now} tz={tz} onAddSubtask={menu.onAddSubtask} onDelete={() => void remove()} />
+            <TaskMenu item={item} isSubtask={depth === 1} canMoveTop={menu.canMoveTop} lists={menu.lists} now={now} tz={tz} onAddSubtask={menu.onAddSubtask} onDelete={() => void remove()} />
           )}
         <IconButton
           size="small"

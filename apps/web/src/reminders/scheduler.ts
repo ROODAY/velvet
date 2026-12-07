@@ -1,41 +1,25 @@
+import type { FireNow } from "../core/generated/FireNow";
 import type { Reminder } from "../core/generated/Reminder";
-
-/** A reminder this much past its time (or less) still fires, marked late; older ones are dropped. */
-export const LATE_WINDOW_MS = 3_600_000;
-/** Shown keys are forgotten once their fire time is this old. */
-export const SHOWN_KEEP_MS = 48 * 3_600_000;
-
-/** What identifies one showing of a reminder: the task and its fire time (a rescheduled task fires again). */
-export const reminderKey = (r: Reminder): string => r.task + r.fire_at;
-
-export type Plan = { fireNow: Reminder[]; timers: { reminder: Reminder; inMs: number }[] };
+import type { ReminderPlan } from "../core/generated/ReminderPlan";
+import type { EngineClient } from "../engine/client";
 
 /**
- * Splits the core's reminders (any window) into those to show now (due, less than an hour late) and
- * those to arm a timer for. Reminders already shown are skipped; older ones are dropped.
+ * How far back the page asks the core for reminders. Only the query window: the core's own late window
+ * (the same hour) decides what still fires, so this just has to be at least that long.
  */
-export function planReminders(list: Reminder[], nowMs: number, shown: Set<string>): Plan {
-  const plan: Plan = { fireNow: [], timers: [] };
-  for (const reminder of list) {
-    if (shown.has(reminderKey(reminder))) continue;
-    const at = Date.parse(reminder.fire_at);
-    if (Number.isNaN(at)) continue;
-    if (at > nowMs) plan.timers.push({ reminder, inMs: at - nowMs });
-    else if (nowMs - at < LATE_WINDOW_MS) plan.fireNow.push(reminder);
-  }
-  return plan;
-}
-
-/** A reminder this far past its time is announced as late (smaller gaps are timer delay, e.g. a throttled background tab). */
-export const LATE_AFTER_MS = 5 * 60_000;
-
-/** Whether a reminder due at `fireMs` shown at `nowMs` is announced as late. */
-export const isLate = (fireMs: number, nowMs: number): boolean => nowMs - fireMs >= LATE_AFTER_MS;
+export const LATE_WINDOW_MS = 3_600_000;
 
 /** Shown keys with the fire time (ms) of each. */
 export type ShownMap = Record<string, number>;
 
-/** Drops entries whose fire time is older than 48 hours. */
-export function pruneShown(shown: ShownMap, nowMs: number): ShownMap {
-  return Object.fromEntries(Object.entries(shown).filter(([, firedAt]) => nowMs - firedAt <= SHOWN_KEEP_MS));
+export type { FireNow, ReminderPlan };
+
+/** The core's reminder policy, run in the worker: what to show now and what to arm a timer for. */
+export function planReminders(engine: EngineClient, list: Reminder[], nowMs: number, shown: ShownMap): Promise<ReminderPlan> {
+  return engine.call<ReminderPlan>({ op: "planReminders", list, nowMs, shown });
+}
+
+/** Drops shown keys the core says are too old to matter. */
+export function pruneShown(engine: EngineClient, shown: ShownMap, nowMs: number): Promise<ShownMap> {
+  return engine.call<ShownMap>({ op: "pruneShown", shown, nowMs });
 }

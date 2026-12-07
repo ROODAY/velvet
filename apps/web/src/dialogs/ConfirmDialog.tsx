@@ -5,11 +5,13 @@ type Props = {
   title: string;
   message: string;
   confirmLabel: string;
+  /** Styles the confirm button as destructive (error colour). */
+  destructive?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 };
 
-export function ConfirmDialog({ open, title, message, confirmLabel, onConfirm, onClose }: Props) {
+export function ConfirmDialog({ open, title, message, confirmLabel, destructive, onConfirm, onClose }: Props) {
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs">
       <DialogTitle>{title}</DialogTitle>
@@ -18,7 +20,7 @@ export function ConfirmDialog({ open, title, message, confirmLabel, onConfirm, o
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button onClick={onConfirm}>{confirmLabel}</Button>
+        <Button color={destructive ? "error" : "primary"} onClick={onConfirm}>{confirmLabel}</Button>
       </DialogActions>
     </Dialog>
   );

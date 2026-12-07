@@ -118,7 +118,7 @@ test("reminder time and theme are saved per device", async ({ freshPage: page })
   expect(prefs).toMatchObject({ reminderMinutes: null, theme: "dark" });
 });
 
-test("forget key returns to welcome and the same key brings the tasks back", async ({ freshPage: page }) => {
+test("turn off sync returns to the local board and the same key turns it back on", async ({ freshPage: page }) => {
   await openApp(page);
   await exec(page, { CreateList: { name: "Keepers" } });
   const sidebar = page.getByRole("navigation", { name: "Sidebar" });
@@ -127,20 +127,42 @@ test("forget key returns to welcome and the same key brings the tasks back", asy
   await dialog.getByRole("button", { name: "Show key" }).click();
   const key = await dialog.getByRole("textbox", { name: "Sync key" }).inputValue();
 
-  await dialog.getByRole("button", { name: "Forget key on this device" }).click();
-  const confirm = page.getByRole("dialog", { name: "Forget the sync key on this device?" });
-  await expect(confirm.getByText("Tasks stay on this device and on the server. You'll need your key to sync again.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Turn off sync on this device" }).click();
+  const confirm = page.getByRole("dialog", { name: "Turn off sync on this device?" });
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(confirm).toBeHidden();
   expect(await page.evaluate(() => window.__prio!.call({ op: "keyInfo" }))).not.toBeNull();
 
-  await dialog.getByRole("button", { name: "Forget key on this device" }).click();
-  await confirm.getByRole("button", { name: "Forget" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Turn off sync on this device" }).click();
+  await confirm.getByRole("button", { name: "Turn off sync" }).click();
+  await expect(dialog.getByRole("button", { name: "Turn on sync" })).toBeVisible();
   expect(await page.evaluate(() => window.__prio!.call({ op: "keyInfo" }))).toBeNull();
 
-  await page.getByRole("button", { name: "Join with existing key" }).click();
-  await page.getByRole("textbox", { name: "Sync key" }).fill(key);
-  await page.getByRole("button", { name: "Join", exact: true }).click();
+  await dialog.getByRole("button", { name: "Turn on sync" }).click();
+  await dialog.getByRole("button", { name: "Join with existing key" }).click();
+  await dialog.getByRole("textbox", { name: "Sync key" }).fill(key);
+  await dialog.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Turn off sync on this device" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
   await expect(sidebar.getByText("Keepers")).toBeVisible();
+});
+
+test("offline shows in the status with the shared engine worker", async ({ freshPage: page }) => {
+  // This is the SharedWorker path (no noShared), which neither page.route nor setOffline reaches. So the stored key
+  // names a server that refuses connections: the engine's own request fails the way a lost network does.
+  await openApp(page, { paired: false });
+  await page.evaluate(async () => {
+    const prio = window.__prio!;
+    const key = await prio.call<string>({ op: "generateKey" });
+    const wire = JSON.parse(atob(key.slice("prio1:".length).replace(/-/g, "+").replace(/_/g, "/") + "=="));
+    wire.u = "http://127.0.0.1:1/sync";
+    const b64 = btoa(JSON.stringify(wire)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    await prio.call({ op: "setKey", key: `prio1:${b64}` });
+  });
+  await page.getByTestId("list-card").first().waitFor();
+  await syncNow(page);
+  await expect(syncButton(page, "Offline. Changes will sync when you're back online")).toBeVisible({ timeout: 15_000 });
+  // Still usable offline.
+  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "While offline", details: "", when: null, deadline: null, starred: false, repeat: null } });
+  await expect(page.getByTestId("task-title").filter({ hasText: "While offline" })).toBeVisible();
 });

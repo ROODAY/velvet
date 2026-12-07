@@ -10,6 +10,7 @@ import { nextHalfHour, todayYmd } from "../lib/dateLabels";
 import { presetLabel, presetOf, presetRule, repeatSummary, type Preset } from "../lib/repeat";
 import { partsToWhen, whenToParts } from "../lib/whenParts";
 import { useEngine } from "../state/EngineProvider";
+import { checkRepeat } from "./checkRepeat";
 import { DateField } from "./DateField";
 import { RepeatDialog } from "./RepeatDialog";
 import { TimeField } from "./TimeField";
@@ -167,7 +168,9 @@ function Body({ lists, now, tz, onClose }: Props) {
         when={partsToWhen({ ymd, time: allDay ? null : time }, tz)}
         now={now}
         tz={tz}
-        onDone={(r, w) => {
+        onDone={async (r, w) => {
+          const error = await checkRepeat(engine, r, w, null); // a new reminder task has no deadline
+          if (error !== undefined) return error; // shown in the repeat dialog, which stays open
           // The dialog's "Starts" and "Set time" edit this task's date and time.
           const p = whenToParts(w, now, tz);
           setYmd(p.ymd);

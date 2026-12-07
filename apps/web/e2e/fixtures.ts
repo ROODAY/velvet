@@ -82,7 +82,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       } finally {
         if (child && exited) {
           child.kill();
-          await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([exited, new Promise((r) => (timer = setTimeout(r, 5000)))]);
+          clearTimeout(timer);
         }
         if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
       }

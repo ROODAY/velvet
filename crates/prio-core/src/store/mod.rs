@@ -8,10 +8,11 @@ use crate::error::{PrioError, Result};
 use crate::index::Index;
 use crate::keys::META_UUID;
 use crate::model::MetaRecord;
-use crate::record::{Record, parse_record, write_meta_fields};
+use crate::record::{Record, force_meta_fields, parse_record, write_meta_fields};
 use crate::sync::{SyncConfig, SyncOutcome, map_sync_error};
 use chrono_tz::Tz;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use taskchampion::server::Server;
 use taskchampion::storage::Storage;
 use taskchampion::{Operation, Operations, Replica, ServerConfig, TaskData};
@@ -19,7 +20,7 @@ use uuid::Uuid;
 
 pub struct Store<S: Storage> {
     replica: Replica<S>,
-    index: Index,
+    index: Arc<Index>,
     tz: Tz,
 }
 
@@ -27,20 +28,52 @@ impl<S: Storage> Store<S> {
     /// Opens the store: expires old deleted tasks, makes sure the meta record
     /// exists, and builds the index.
     pub async fn open(storage: S, tz: Tz) -> Result<Store<S>> {
+        Self::open_with(storage, tz, true).await
+    }
+
+    /// Like [`Store::open`] but without creating the meta record, so a fresh
+    /// store holds no operations at all and a sync of it uploads nothing.
+    pub(crate) async fn open_bare(storage: S, tz: Tz) -> Result<Store<S>> {
+        Self::open_with(storage, tz, false).await
+    }
+
+    async fn open_with(storage: S, tz: Tz, with_meta: bool) -> Result<Store<S>> {
         let mut replica = Replica::new(storage);
         replica.expire_tasks().await?;
         let mut store = Store {
             replica,
-            index: Index::from_records([], tz),
+            index: Arc::new(Index::from_records([], tz)),
             tz,
         };
-        store.ensure_meta().await?;
+        if with_meta {
+            store.ensure_meta().await?;
+        }
         store.refresh().await?;
         Ok(store)
     }
 
     pub fn index(&self) -> &Index {
         &self.index
+    }
+
+    /// The current index as a shared snapshot: publishing it is an `Arc` clone.
+    pub fn index_arc(&self) -> Arc<Index> {
+        self.index.clone()
+    }
+
+    /// Switches the time zone and rebuilds the index (dates and "today"
+    /// depend on it). Does nothing when the zone is unchanged.
+    pub async fn set_tz(&mut self, tz: Tz) -> Result<()> {
+        if tz == self.tz {
+            return Ok(());
+        }
+        let previous = std::mem::replace(&mut self.tz, tz);
+        let rebuilt = self.refresh().await;
+        if rebuilt.is_err() {
+            // Keep the zone and the index in agreement.
+            self.tz = previous;
+        }
+        rebuilt
     }
 
     /// Today's date in the store's time zone.
@@ -131,7 +164,7 @@ impl<S: Storage> Store<S> {
                 data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             (uuid, parse_record(uuid, &map, tz))
         });
-        self.index = Index::from_records(records, tz);
+        self.index = Arc::new(Index::from_records(records, tz));
         Ok(())
     }
 
@@ -153,10 +186,106 @@ impl<S: Storage> Store<S> {
             return Ok(());
         }
         let mut ops = Operations::new();
-        let mut data = TaskData::create(META_UUID, &mut ops);
+        // A synced record may already sit at `META_UUID` without being a meta
+        // record: write onto it rather than creating it a second time.
+        let mut data = match self.load_data(META_UUID).await? {
+            Some(existing) => existing,
+            None => TaskData::create(META_UUID, &mut ops),
+        };
         write_meta_fields(&mut data, &MetaRecord::default(), None, &mut ops);
         self.replica.commit_operations(ops).await?;
         Ok(())
+    }
+}
+
+/// Whether `records` hold at least one task or list that is not deleted.
+/// Completed tasks count; the meta record never does. The time zone passed to
+/// `parse_record` is irrelevant here: it affects only date fields, never
+/// whether a record is a live task or list.
+pub(crate) fn has_data(records: &HashMap<Uuid, TaskData>) -> bool {
+    records.iter().any(|(uuid, data)| {
+        let map: HashMap<String, String> =
+            data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        match parse_record(*uuid, &map, chrono_tz::UTC) {
+            Record::Task(t) => t.status != crate::model::TaskStatus::Deleted,
+            Record::List(l) => !l.deleted,
+            Record::Meta(_) | Record::Ignored => false,
+        }
+    })
+}
+
+/// Building blocks for joining a sync key (see `join`).
+impl<S: Storage> Store<S> {
+    /// Local records whose uuid is not in `remote`, excluding the meta record.
+    pub(crate) async fn own_records(
+        &mut self,
+        remote: &HashSet<Uuid>,
+    ) -> Result<HashMap<Uuid, TaskData>> {
+        let mut all = self.all_data().await?;
+        all.retain(|uuid, _| *uuid != META_UUID && !remote.contains(uuid));
+        Ok(all)
+    }
+
+    /// Every record, meta and deleted ones included, as plain property maps.
+    pub(crate) async fn export_all(&mut self) -> Result<Vec<(Uuid, HashMap<String, String>)>> {
+        Ok(self
+            .all_data()
+            .await?
+            .into_iter()
+            .map(|(uuid, data)| {
+                (
+                    uuid,
+                    data.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                )
+            })
+            .collect())
+    }
+
+    /// Commits each record as new, unsynced operations (a Create unless the
+    /// record exists here already, then one Update per property), with no
+    /// undo point.
+    pub(crate) async fn import_as_new(
+        &mut self,
+        recs: Vec<(Uuid, HashMap<String, String>)>,
+    ) -> Result<()> {
+        let mut ops = Operations::new();
+        for (uuid, props) in recs {
+            let mut data = match self.load_data(uuid).await? {
+                Some(existing) => existing,
+                None => TaskData::create(uuid, &mut ops),
+            };
+            for (k, v) in props {
+                data.update(k, Some(v), &mut ops);
+            }
+        }
+        self.commit(ops).await
+    }
+
+    /// Writes every meta field as a fresh operation, with no undo point.
+    pub(crate) async fn write_meta(&mut self, meta: &MetaRecord) -> Result<()> {
+        let mut ops = Operations::new();
+        let mut data = match self.load_data(META_UUID).await? {
+            Some(existing) => existing,
+            None => TaskData::create(META_UUID, &mut ops),
+        };
+        force_meta_fields(&mut data, meta, &mut ops);
+        self.commit(ops).await
+    }
+
+    /// The time zone the store currently uses.
+    pub(crate) fn tz(&self) -> Tz {
+        self.tz
+    }
+
+    /// Whether the replica holds operations not yet synced.
+    pub(crate) async fn has_unsynced_ops(&mut self) -> Result<bool> {
+        Ok(self.replica.num_local_operations().await? > 0)
+    }
+
+    /// Unsynced local operations (for tests).
+    #[cfg(test)]
+    pub(crate) async fn num_local_operations(&mut self) -> Result<usize> {
+        Ok(self.replica.num_local_operations().await?)
     }
 }
 
@@ -173,9 +302,10 @@ mod tests {
         use crate::store::Store;
         use taskchampion::SqliteStorage;
         use taskchampion::storage::AccessMode;
-        let dir = std::env::temp_dir().join(format!("prio-meta-once-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let open = || SqliteStorage::new(&dir, AccessMode::ReadWrite, true);
+        // `TempDir` removes the directory even if an assertion panics.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let open = || SqliteStorage::new(dir, AccessMode::ReadWrite, true);
 
         let mut first = Store::open(open().await.unwrap(), TZ).await.unwrap();
         let n1 = first.replica.num_local_operations().await.unwrap();
@@ -196,26 +326,61 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
-        drop(second);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]
-    async fn schema1_is_rejected() {
+    #[cfg(feature = "native")]
+    async fn schema1_is_rejected_at_open() {
         use crate::error::PrioError;
         use crate::keys::{META_UUID, SCHEMA};
-        let mut s = mem_store(TZ).await;
+        use crate::store::Store;
+        use taskchampion::SqliteStorage;
+        use taskchampion::storage::AccessMode;
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || SqliteStorage::new(tmp.path(), AccessMode::ReadWrite, true);
+        let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
         assert_eq!(s.index().meta.schema, 2);
-        // Rewrite the meta record as schema 1.
+        // Rewrite the stored meta record as schema 1, then reopen through `Store::open`.
         let mut ops = taskchampion::Operations::new();
         let mut data = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
         data.update(SCHEMA, Some("1".to_string()), &mut ops);
         s.replica.commit_operations(ops).await.unwrap();
-        let err = s.ensure_meta().await.unwrap_err();
+        drop(s);
+        let err = Store::open(open().await.unwrap(), TZ).await.err().unwrap();
         assert!(
             matches!(&err, PrioError::Corrupt(m) if m == "schema 1 data: re-import"),
             "{err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn ensure_meta_with_non_meta_record_at_meta_uuid() {
+        use crate::keys::{KIND, KIND_META, META_UUID, STATUS};
+        let mut s = mem_store(TZ).await;
+        // Turn the meta record into a plain pending task titled "x".
+        let mut ops = taskchampion::Operations::new();
+        let mut data = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
+        data.update(KIND, None, &mut ops);
+        data.update(STATUS, Some("pending".to_string()), &mut ops);
+        data.update("description", Some("x".to_string()), &mut ops);
+        s.replica.commit_operations(ops).await.unwrap();
+        let before = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
+        assert_eq!(before.get(KIND), None);
+
+        s.ensure_meta().await.unwrap();
+        s.refresh().await.unwrap();
+        let after = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
+        assert_eq!(after.get(KIND), Some(KIND_META));
+        assert_eq!(s.index().meta.schema, 2);
+        let creates = s
+            .replica
+            .get_task_operations(META_UUID)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|o| matches!(o, taskchampion::Operation::Create { .. }))
+            .count();
+        assert_eq!(creates, 1, "the existing record must not be created again");
     }
 
     #[tokio::test]
@@ -320,6 +485,7 @@ mod tests {
         // TaskChampion syncs in one transaction, so the failure rolls back;
         // the index must match storage either way.
         let all = b.replica.all_task_data().await.unwrap().len();
+        // `all` also counts the meta record, which is in neither map.
         assert_eq!(b.index().tasks.len() + b.index().lists.len() + 1, all);
         assert_eq!(*b.index(), before);
         // Recovers once the server accepts pushes, and gets A's data.

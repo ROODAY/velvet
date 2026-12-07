@@ -57,7 +57,7 @@ export function KeyDisplay({ value, qr = false }: { value: string; qr?: boolean 
   );
 }
 
-/** Settings: a button that reveals the stored key, its Copy button and its QR code, and one that forgets the key on this device. */
+/** Settings: a button that reveals the stored key, its Copy button and its QR code, and one that turns sync off on this device. */
 export function KeyPanel() {
   const engine = useEngine();
   const [key, setKey] = useState<string | null>(null);
@@ -72,7 +72,7 @@ export function KeyPanel() {
     }
   };
 
-  // Only the key is forgotten; the tasks stay. With no key the app shows Welcome again (useKeyInfo re-reads on the status change).
+  // Only the key is forgotten; the tasks stay and the device becomes local only (Settings then offers "Turn on sync").
   const forget = async () => {
     setConfirming(false);
     try {
@@ -100,15 +100,15 @@ export function KeyPanel() {
       )}
       <Box>
         <Button color="error" onClick={() => setConfirming(true)} disabled={!engine}>
-          Forget key on this device
+          Turn off sync on this device
         </Button>
       </Box>
       {error && <Alert severity="error">{error}</Alert>}
       <ConfirmDialog
         open={confirming}
-        title="Forget the sync key on this device?"
-        message="Tasks stay on this device and on the server. You'll need your key to sync again."
-        confirmLabel="Forget"
+        title="Turn off sync on this device?"
+        message="Tasks stay on this device and on the server. This device stops syncing until you turn sync on again with your key."
+        confirmLabel="Turn off sync"
         onConfirm={() => void forget()}
         onClose={() => setConfirming(false)}
       />

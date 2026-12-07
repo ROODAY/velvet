@@ -6,7 +6,9 @@ import { usePrefs, type Prefs } from "../state/prefs";
 import type { KeyInfo } from "../core/generated/KeyInfo";
 import { foreignKeyWarning } from "../lib/keyUrl";
 import { ImportExport } from "./ImportExport";
+import { useDeviceMode } from "../state/useDeviceMode";
 import { KeyPanel } from "./KeyPanel";
+import { SyncPanel } from "./SyncPanel";
 
 const clock = (minutes: number): string => {
   const h = Math.floor(minutes / 60);
@@ -31,6 +33,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
   const engine = useEngine();
   const state = useSyncState();
   const now = useNow();
+  const { mode } = useDeviceMode();
   const [prefs, setPrefs] = usePrefs();
   const [keyUrl, setKeyUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -54,16 +57,22 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
       <DialogTitle id="settings-title">Settings</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
         <Section title="Sync">
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-            <Typography sx={{ flex: 1 }} color={state.status === "rejected" ? "error" : "text.primary"}>
-              {syncText(state, now)}
-            </Typography>
-            <Button variant="outlined" disabled={!engine || state.status === "syncing"} onClick={() => void engine?.call({ op: "sync" }).catch((e: unknown) => console.error("sync failed", e))}>
-              Sync now
-            </Button>
-          </Box>
-          {foreign && <Alert severity="warning">{foreign}</Alert>}
-          <KeyPanel />
+          {mode === "synced" ? (
+            <>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                <Typography sx={{ flex: 1 }} color={state.status === "rejected" ? "error" : "text.primary"}>
+                  {syncText(state, now)}
+                </Typography>
+                <Button variant="outlined" disabled={!engine || state.status === "syncing"} onClick={() => void engine?.call({ op: "sync" }).catch((e: unknown) => console.error("sync failed", e))}>
+                  Sync now
+                </Button>
+              </Box>
+              {foreign && <Alert severity="warning">{foreign}</Alert>}
+              <KeyPanel />
+            </>
+          ) : mode === "local" ? (
+            <SyncPanel />
+          ) : null}
         </Section>
         <Section title="This device">
           <TextField

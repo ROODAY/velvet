@@ -3,17 +3,18 @@
 import type { Freq } from "../core/generated/Freq";
 import type { MonthlyBy } from "../core/generated/MonthlyBy";
 import type { RepeatRule } from "../core/generated/RepeatRule";
+import type { Weekday } from "../core/generated/Weekday";
 import { weekdayOf } from "./dateLabels";
 
 /** The core's weekday strings (chrono's serde names), indexed by JS getDay() (0 = Sunday). */
-export const WEEKDAY_CODES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+export const WEEKDAY_CODES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const satisfies readonly Weekday[];
 export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 export const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] as const;
 
 export type RepeatForm = {
   freq: Freq;
   interval: number;
-  weekdays: string[];
+  weekdays: Weekday[];
   monthlyKind: "day" | "nth";
   endKind: "never" | "on" | "after";
   endOn: string;
@@ -34,14 +35,14 @@ export function addMonth(ymd: string): string {
 }
 
 /** Which occurrence of its weekday `ymd` is in its month: 1..4, or -1 for the 5th (the last). */
-export function nthWeekdayOf(ymd: string): { n: number; weekday: string } {
+export function nthWeekdayOf(ymd: string): { n: number; weekday: Weekday } {
   const { d } = parts(ymd);
   const n = Math.ceil(d / 7);
   return { n: n > 4 ? -1 : n, weekday: WEEKDAY_CODES[weekdayOf(ymd)] };
 }
 
 const ordinal = (n: number): string => (n === -1 ? "last" : ["", "1st", "2nd", "3rd", "4th"][n]);
-const dayName = (code: string): string => WEEKDAY_NAMES[WEEKDAY_CODES.indexOf(code as (typeof WEEKDAY_CODES)[number])] ?? code;
+const dayName = (code: Weekday): string => WEEKDAY_NAMES[WEEKDAY_CODES.indexOf(code)] ?? code;
 
 export const nthLabel = (ymd: string): string => {
   const { n, weekday } = nthWeekdayOf(ymd);
@@ -83,7 +84,7 @@ export type Preset = "none" | "daily" | "weekly" | "monthly" | "yearly";
 
 /** The Create dialog's preset rules for a start date. */
 export function presetRule(p: Exclude<Preset, "none">, startsYmd: string): RepeatRule {
-  const rule = (freq: Freq, weekdays: string[] = [], monthly: MonthlyBy | null = null): RepeatRule => ({ freq, interval: 1, weekdays, monthly, end: "Never" });
+  const rule = (freq: Freq, weekdays: Weekday[] = [], monthly: MonthlyBy | null = null): RepeatRule => ({ freq, interval: 1, weekdays, monthly, end: "Never" });
   switch (p) {
     case "daily":
       return rule("Daily");
