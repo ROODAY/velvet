@@ -132,9 +132,61 @@ jobs:
         working-directory: apps/web
       - run: npm test
         working-directory: apps/web
-      - run: npx playwright install --with-deps
+
+  # The browser e2e: one runner per browser (the three used to run serially in
+  # one worker, 21 of the web job's 25 minutes). The web job above keeps the
+  # fast checks.
+  web-e2e:
+    # Tags only publish the web image; main already tested the commit.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y clang llvm
+      - uses: jetli/wasm-pack-action@v0.4.0
+      - name: Cache taskchampion-sync-server
+        id: tcss-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/taskchampion-sync-server
+          key: taskchampion-sync-server-0.7.1
+      - name: Install taskchampion-sync-server
+        if: steps.tcss-cache.outputs.cache-hit != 'true'
+        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: cargo build -p prio-cli
+      - run: npm ci
         working-directory: apps/web
-      - run: npm run e2e
+      # The lock file pins the @playwright/test version, so the browser
+      # revisions change only when it changes.
+      - name: Cache the Playwright browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ hashFiles('apps/web/package-lock.json') }}
+      # The system libraries live outside the cache, so they are always
+      # installed; the browser download only on a cache miss.
+      - run: npx playwright install-deps ${{ matrix.browser }}
+        working-directory: apps/web
+      - name: Download the Playwright browser
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install ${{ matrix.browser }}
+        working-directory: apps/web
+      # playwright test builds the app itself (webServer in playwright.config.ts).
+      - run: npm run e2e -- --project=${{ matrix.browser }}
         working-directory: apps/web
         env:
           CI: "true"
@@ -143,7 +195,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.browser }}
           path: |
             apps/web/playwright-report
             apps/web/test-results
@@ -276,7 +328,14 @@ jobs:
           flutter-version: 3.38.6
           channel: stable
           cache: true
+      - name: Cache frb codegen
+        id: frb-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/flutter_rust_bridge_codegen
+          key: frb-codegen-2.13.0
       - name: Install frb codegen (same version as the runtime)
+        if: steps.frb-cache.outputs.cache-hit != 'true'
         run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
       - run: flutter pub get
         working-directory: apps/mobile
@@ -292,7 +351,9 @@ jobs:
       # Goldens are generated on Windows; font rendering differs on Linux.
       - run: flutter test --exclude-tags golden
         working-directory: apps/mobile
+      # 12 minutes; pull requests get the emulator job's debug build instead.
       - name: Build unsigned release APKs
+        if: github.event_name == 'push'
         run: flutter build apk --release --split-per-abi
         working-directory: apps/mobile
 
@@ -300,9 +361,17 @@ jobs:
     # Tags only publish the web image; main already tested the commit.
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
-    # The scenario timeouts below add up to 8100 s (135 min) in the worst
-    # case, plus 10 min of margin for setup and the emulator boot.
-    timeout-minutes: 145
+    # The scenarios run in parallel groups (tool/ci_emulator_group.sh holds
+    # each group's commands and timeouts). The largest is `workers`: four
+    # scenarios at 600 s = 2400 s (40 min) in the worst case. Plus 30 min for
+    # setup (debug build, toolchains), the emulator boot and one boot retry:
+    # 70 min. The others are shorter (smoke-reminders 25 min, sync 25 min,
+    # perf 30 min, integration 15 min).
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [integration, smoke-reminders, sync, workers, perf]
     steps:
       # The emulator image, the NDK, the Rust builds and Gradle together
       # can exhaust the runner's free disk, which kills the runner mid-build.
@@ -361,7 +430,19 @@ jobs:
       - name: Build the debug app before the emulator starts
         run: flutter build apk --debug --target-platform android-x64
         working-directory: apps/mobile
-      - name: Integration tests on an API 34 emulator
+      # The documented AVD snapshot cache of android-emulator-runner: the
+      # first run on a cache miss creates and boots the AVD once and saves its
+      # snapshot, so later runs boot from it quickly.
+      - name: Cache the AVD and its snapshot
+        id: avd-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-34-x86_64-google_apis-pixel_6
+      - name: Create the AVD snapshot (cache miss only)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -369,20 +450,78 @@ jobs:
           target: google_apis
           profile: pixel_6
           ram-size: 2048M
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
+      # Each group's commands and timeouts are in tool/ci_emulator_group.sh
+      # (the runner executes every script line as its own `sh -c`). The marker
+      # proves the emulator booted and the script started: only a run without
+      # it is retried, so a test failure is never run twice. The step does not
+      # fail the job itself; the last step of the job does.
+      - name: Integration tests, group ${{ matrix.group }} (API 34 emulator)
+        id: test
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 2048M
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: apps/mobile
-          # The whole directory first (tests that need the CLI skip without a
-          # key; perf only runs in its own scenario), then every host-driven
-          # scenario of tool/e2e.sh, each under its own timeout. Worst case:
-          # 900 + smoke 600 + sync 1500 + reminders 900 + four workers at 600
-          # + perf 1800 = 8100 s, which the job's timeout-minutes covers with
-          # a margin. perf builds three profile apps (control, open, scroll).
           script: |
-            timeout 900 flutter test integration_test --dart-define=SYNC_URL=http://10.0.2.2:8080
-            for s in smoke sync reminders worker_syncs worker_foreground action_complete worker_unreachable perf; do t=600; [ "$s" = sync ] && t=1500; [ "$s" = reminders ] && t=900; [ "$s" = perf ] && t=1800; timeout "$t" tool/e2e.sh "$s" || exit 1; done
+            touch "$RUNNER_TEMP/emulator-booted"
+            bash tool/ci_emulator_group.sh ${{ matrix.group }}
+      - name: Did the emulator boot?
+        id: booted
+        if: steps.test.outcome == 'failure'
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/emulator-booted" ]; then
+            echo "retry=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "retry=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::The emulator did not boot; retrying once."
+          fi
+      - name: Integration tests, group ${{ matrix.group }} (retry after a failed boot)
+        id: retry
+        if: steps.booted.outputs.retry == 'true'
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 2048M
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: apps/mobile
+          script: |
+            touch "$RUNNER_TEMP/emulator-booted"
+            bash tool/ci_emulator_group.sh ${{ matrix.group }}
+      - name: Fail the job if the tests failed
+        if: steps.retry.outcome == 'failure' || (steps.test.outcome == 'failure' && steps.booted.outputs.retry != 'true')
+        run: |
+          echo "The ${{ matrix.group }} group failed (see the logs artifact)."
+          exit 1
       - name: Server log
         if: always()
         run: cat "$RUNNER_TEMP/tcss.log" || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-logs-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/logcat.txt
+            ${{ runner.temp }}/test.log
+            ${{ runner.temp }}/tcss.log
+          if-no-files-found: ignore
 
   ios:
     # Manual only (Actions → CI → Run workflow): macOS minutes cost 10×, and

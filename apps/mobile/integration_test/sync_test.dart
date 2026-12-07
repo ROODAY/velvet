@@ -3,6 +3,9 @@
 // the CLI, adb and server parts and waits for the `E2E-...` markers printed
 // here); a test file runs one test per `flutter test` run because the engine
 // is one per process. Every wait is bounded.
+@Timeout(Duration(minutes: 8))
+library;
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
