@@ -14,11 +14,9 @@ import 'package:prio/src/state/sync_controller.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+export 'marker.dart';
+
 /// Prints a marker the host script (`tool/e2e.sh`) waits for.
-void marker(String name) {
-  // ignore: avoid_print
-  print('E2E-$name');
-}
 
 class Rig {
   Rig(this.engine, this.settings, this.keys, this.sync);
