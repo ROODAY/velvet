@@ -727,6 +727,7 @@ pub struct ImportReportDto {
     pub tasks_created: u32,
     pub tasks_updated: u32,
     pub skipped: u32,
+    pub repeats: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -755,6 +756,7 @@ impl From<CommandOutput> for CommandOutputDto {
                 tasks_created: r.tasks_created as u32,
                 tasks_updated: r.tasks_updated as u32,
                 skipped: r.skipped as u32,
+                repeats: r.repeats,
             }),
             CommandOutput::Export(s) => CommandOutputDto::Export(s),
         }
@@ -780,7 +782,7 @@ impl TryFrom<CommandOutputDto> for CommandOutput {
                 tasks_created: r.tasks_created as usize,
                 tasks_updated: r.tasks_updated as usize,
                 skipped: r.skipped as usize,
-                repeats: vec![],
+                repeats: r.repeats,
             }),
             CommandOutputDto::Export(s) => CommandOutput::Export(s),
         })
@@ -1033,6 +1035,7 @@ mod tests {
                 tasks_created: 2,
                 tasks_updated: 3,
                 skipped: 4,
+                repeats: vec!["Repeat test".into()],
             }),
             CommandOutputDto::Export("{}".into()),
         ];

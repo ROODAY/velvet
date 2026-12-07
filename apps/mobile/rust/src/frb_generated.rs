@@ -1104,11 +1104,13 @@ impl SseDecode for crate::api::types::ImportReportDto {
         let mut var_tasksCreated = <u32>::sse_decode(deserializer);
         let mut var_tasksUpdated = <u32>::sse_decode(deserializer);
         let mut var_skipped = <u32>::sse_decode(deserializer);
+        let mut var_repeats = <Vec<String>>::sse_decode(deserializer);
         return crate::api::types::ImportReportDto {
             lists_created: var_listsCreated,
             tasks_created: var_tasksCreated,
             tasks_updated: var_tasksUpdated,
             skipped: var_skipped,
+            repeats: var_repeats,
         };
     }
 }
@@ -1147,6 +1149,18 @@ impl SseDecode for crate::api::types::KeyInfoDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_url = <String>::sse_decode(deserializer);
         return crate::api::types::KeyInfoDto { url: var_url };
+    }
+}
+
+impl SseDecode for Vec<String> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
     }
 }
 
@@ -2015,6 +2029,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ImportReportDto {
             self.tasks_created.into_into_dart().into_dart(),
             self.tasks_updated.into_into_dart().into_dart(),
             self.skipped.into_into_dart().into_dart(),
+            self.repeats.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2793,6 +2808,7 @@ impl SseEncode for crate::api::types::ImportReportDto {
         <u32>::sse_encode(self.tasks_created, serializer);
         <u32>::sse_encode(self.tasks_updated, serializer);
         <u32>::sse_encode(self.skipped, serializer);
+        <Vec<String>>::sse_encode(self.repeats, serializer);
     }
 }
 
@@ -2827,6 +2843,16 @@ impl SseEncode for crate::api::types::KeyInfoDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.url, serializer);
+    }
+}
+
+impl SseEncode for Vec<String> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <String>::sse_encode(item, serializer);
+        }
     }
 }
 

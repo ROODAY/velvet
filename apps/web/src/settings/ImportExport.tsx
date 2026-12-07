@@ -8,7 +8,11 @@ import { useEngine } from "../state/EngineProvider";
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function reportText(r: ImportReport): string {
-  return `${plural(r.lists_created, "list")} created, ${plural(r.tasks_created, "task")} created, ${plural(r.tasks_updated, "task")} updated, ${r.skipped} skipped`;
+  const summary = `${plural(r.lists_created, "list")} created, ${plural(r.tasks_created, "task")} created, ${plural(r.tasks_updated, "task")} updated, ${r.skipped} skipped`;
+  return r.repeats.length > 0
+    ? `${summary}
+Re-create these repeats by hand: ${r.repeats.join(", ")}`
+    : summary;
 }
 
 /** Import a Google Tasks export (Takeout `Tasks.json`) and export everything as JSON. */
@@ -74,7 +78,7 @@ export function ImportExport() {
         </Button>
       </Box>
       {report && (
-        <Typography data-testid="import-report" variant="body2">
+        <Typography data-testid="import-report" variant="body2" sx={{ whiteSpace: "pre-line" }}>
           {reportText(report)}
         </Typography>
       )}
