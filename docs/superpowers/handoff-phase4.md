@@ -1,14 +1,30 @@
 # Handoff: Prio after phase 3 (start of phase 4: push, API import, public profile)
 
-Written 2026-12-04, at the end of phase 3, for the next agent, who starts with a clean context. Read this first, then the specs it points to.
+Written 2026-12-04, at the end of phase 3, and updated 2026-12-07, after phase 3 was merged, deployed and checked on the owner's phone. This is the reference for all of phase 4. **The next session's concrete work list is [`handoff-next.md`](handoff-next.md): start there.**
 
 ## What Prio is
 Unchanged from `handoff-phase3.md`: Prio replaces Google Tasks as the owner's daily task app, a faithful clone of its look, feel and behaviour, on TaskChampion, with end-to-end encrypted self-hosted sync. Goals from the owner: self-host first; later an agent API/CLI; later a hosted service at about $1 a month. Phase 3 delivered the Android app. Phase 4 is v1 spec §12 step 4 (deploy, push and cut-over), minus what phase 3 already deployed.
 
 ## Where the work stands
-- Phase 3 is on branch `phase3/android` (a git worktree), **not merged or pushed**. Commits on `phase3/android` from `ecd2c2e` onward are **unsigned** (1Password was locked; the last signed commit is `ecd2c2e`). Re-sign them with `git rebase --exec 'git commit --amend --no-edit -S' ecd2c2e` before pushing. Pushing and merging are the owner's call.
-- The primary checkout (don't touch it) has local changes of its own.
-- Phase 3 built `apps/mobile` (Flutter, flutter_rust_bridge 2.13.0, Rust bridge crate in `apps/mobile/rust`), the web image (`deploy/web/`, published to `ghcr.io/prio-app/prio-web` by CI) and a compose file for the owner's server `intimidator` (in the owner's separate `docker-compose` repo; local branch `prio`, owner pushes it).
+- **Phase 3 is merged into `main`**, through PRs #14, #15 and #16. `main` is at `b26b2d6`, or later.
+- **Deployed** on 2026-12-07, tailnet-only, at https://prio.rooday.com:
+  - `prio-web` serves the web app;
+  - `prio-sync` runs `taskchampion-sync-server` 0.7.1 at `/sync`, behind Traefik on `intimidator`;
+  - the compose file is `intimidator/prio.yaml` in the owner's `docker-compose` repo (ROODAY/docker-compose#97, merged);
+  - the README's "Deployment (owner's server)" section records it.
+- **Live devices on the owner's real account:**
+  - the web app in the owner's Chrome;
+  - the owner's Pixel 10a, with the signed release APK, joined by QR;
+  - the CLI on the dev machine (data dir `%APPDATA%\prio-cli`).
+
+  The sync key is in the owner's password manager. Never ask for it, and never type it into a page or field.
+- **The account is empty.** The owner's Google Tasks data hasn't been imported yet. That's the cut-over, item 1 of `handoff-next.md`.
+- **CI is turned off** (`gh workflow disable CI`) while the org's Actions minutes are out. Run the checks locally before merging (README → Development). The iOS job is manual-only, and **iOS work is deferred until the owner says otherwise**.
+- Signed APKs are built locally:
+  - the keystore is `%USERPROFILE%\.prio
+elease.jks`;
+  - `apps/mobile/android/key.properties` lives in the worktree and is git-ignored;
+  - the owner has both backed up.
 
 ## Authority documents (read in this order)
 1. `docs/superpowers/specs/2026-12-03-prio-v1-design.md`: §8.1 (pairing), §8.2 (wake-up push), §8.3 (deployment), §8.4 (distribution), §7.3 (import), §12 (build order). Binding.
@@ -76,13 +92,13 @@ Open:
 ### 6. Later (v1 §12 item 5), not phase 4 unless the owner says
 Agent CLI/API, Taskwarrior power features (tags, filters, views, dependencies), hosted multi-user service.
 
-## Owner-gated phase-3 leftovers
-Check each; some may be done by the time you read this.
-- **Task 14 (deployment).** The compose deployment is prepared on the local `prio` branch of the owner's `docker-compose` repo: commit `8e77ff2`, also unsigned, base `f6dda3b`, not pushed. The sync image is `ghcr.io/gothenburgbitfactory/taskchampion-sync-server:0.7.1`; the owner fills `PRIO_CLIENT_ID` in intimidator's `.env` and the first prio-web image tag. Owner steps: push and merge it, make the GHCR package `prio-web` public, generate the owner's client id (`prio key-generate`) and put `PRIO_CLIENT_ID` in intimidator's `.env`, create the DNS record, deploy with `bash ./intimidator/update-now.sh`, then the end-to-end check (phone joins by QR, edits both ways, a timed reminder fires on the phone, Tailscale off/on). The README's "Deployment (owner's server)" section is written after deploy; if it is absent, the deploy has not happened.
-- **Signed APK.** Needs the owner's release keystore (default `%USERPROFILE%\.prio\release.jks`, `android/key.properties`; steps in `apps/mobile/README.md`). Until then builds are debug-signed and must not be distributed. Back the keystore up.
-- **Pixel perf run.** `integration_test/perf_test.dart` asserts raster/jank bounds only on a physical device; the emulator's software renderer has a floor above them, so it only prints. Run it once on the owner's Pixel and tighten or adjust the bounds from the numbers.
-- **Unsigned commits.** See above: re-sign from `ecd2c2e`, then push.
-- **Not verified on the emulator:** QR scanning (camera), importing a Takeout through the system picker, and creating a key against a server through the UI. Verify these on the Pixel.
+## Phase-3 leftovers (status 2026-12-07)
+- **Done:** the deployment (Task 14), the signed APK, the end-to-end check on the Pixel, and the unsigned commits (re-signed and merged).
+  - The end-to-end check covered: sync both ways between web, phone and CLI; a timed reminder firing; Mark completed from the notification; offline then back online; QR pairing with the camera.
+- **Pixel perf run, done.** Opening a list passes. `scroll_smooth` misses its 5% jank budget by a little. Numbers are in the follow-ups list; the fix is in `handoff-next.md`.
+- **Not yet checked on a real device:**
+  - importing a Takeout file through the system picker;
+  - creating a key against a server from the app's own screen.
 
 ## Emulator caveats
 - AVD `Medium_Phone_API_36.0`, `emulator/emulator.exe -avd Medium_Phone_API_36.0`. The host is `10.0.2.2` from inside it. Watch for ANR/CPU hangs: if it hangs, force-stop or reboot rather than wait.
@@ -90,7 +106,7 @@ Check each; some may be done by the time you read this.
   - `adb shell settings put global sys_storage_threshold_percentage 1`
   - `adb shell settings put global sys_storage_threshold_max_bytes 104857600`
 - Google Tasks is observable on the emulator via the Play Store app, signed in with the throwaway test account only.
-- Goldens are Windows-only; docker is not installed on this machine (the web image is verified in CI).
+- Goldens are Windows-only. Docker isn't on the Windows PATH: use it through WSL (`wsl -e docker ...`). That's how the first `prio-web` image was built and pushed while CI is off.
 
 ## How to run everything
 - Rust: `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`; sync tests need `PRIO_SYNC_URL`.
