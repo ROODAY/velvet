@@ -1,6 +1,9 @@
 // On-device reminder checks. `tool/e2e.sh reminders` runs them one by one and
 // does the host-side parts (the CLI, granting permissions). Every wait here
 // is bounded; none drives the notification shade.
+@Timeout(Duration(minutes: 5))
+library;
+
 import 'dart:async';
 import 'dart:io';
 
