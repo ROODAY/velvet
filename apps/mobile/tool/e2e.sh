@@ -60,23 +60,11 @@ KEY="$(tr -d '[:space:]' < "$CLI_DIR/sync.key")"
 # Start the app from a clean store.
 "$ADB" -s "$DEVICE" shell pm clear "$APP_ID" > /dev/null 2>&1 || true
 
-# Runs a command with its output line-buffered. The scenarios wait for marker
-# lines the test prints, but `flutter test` writing to a file (not a terminal)
-# buffers its output on Linux: a marker followed by a silent wait reached the
-# log only when the test ended, too late for the host's next step. `script`
-# gives the command a pseudo-terminal there. Elsewhere (Git Bash on Windows)
-# the command runs as is.
-line_buffered() {
-  if [ "$(uname)" = Linux ] && command -v script > /dev/null 2>&1; then
-    script -qefc "$(printf '%q ' "$@")" /dev/null < /dev/null
-  else
-    "$@"
-  fi
-}
-
 # 3. Runs one integration test on the device.
 run_test() { # <file> <test name>
-  (cd "$HERE" && line_buffered timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
+  # Markers left by an earlier run (the app is not always uninstalled).
+  adb_ shell run-as "$APP_ID" sh -c "'rm -f files/e2e-*'" > /dev/null 2>&1 || true
+  (cd "$HERE" && timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
     --dart-define=PRIO_KEY="$KEY" --dart-define=SYNC_URL="${TEST_URL:-$PHONE_URL}" \
     ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"} --plain-name "$2")
 }
@@ -107,9 +95,16 @@ kill_runner() { # <test file>
     pkill -KILL -f "flutter_tools.*$1" 2> /dev/null || true
   fi
 }
-# Waits (up to 5 minutes) for a marker line the test prints.
-wait_marker() { # <log> <marker>
-  for _ in $(seq 150); do grep -q "$2" "$1" && return 0; sleep 2; done
+# Waits (up to 5 minutes) for a marker from the test (integration_test/marker.dart):
+# a line in its log, or the file e2e-<name> it creates in the app's files
+# directory. On the CI runner the log line arrived only when the test ended, so
+# the file, read over adb, is what the host usually sees first.
+wait_marker() { # <log> <marker, E2E-NAME>
+  for _ in $(seq 150); do
+    grep -q "$2" "$1" && return 0
+    adb_ shell run-as "$APP_ID" ls "files/e2e-${2#E2E-}" > /dev/null 2>&1 && return 0
+    sleep 2
+  done
   cat "$1" >&2; fail "never saw $2"
 }
   # flutter installs the app for each run and removes it afterwards, so the
@@ -257,8 +252,7 @@ case "$SCENARIO" in
     LOG="$CLI_DIR/elsewhere.log"
     run_granted reminders_test.dart complete_elsewhere_cancels > "$LOG" 2>&1 &
     TEST=$!
-    for _ in $(seq 150); do grep -q "E2E-ARMED" "$LOG" && break; sleep 2; done
-    grep -q "E2E-ARMED" "$LOG" || { cat "$LOG" >&2; fail "complete_elsewhere never armed"; }
+    wait_marker "$LOG" E2E-ARMED
     cli done "$ELSEWHERE" > /dev/null
     cli done "$SHOWN" > /dev/null
     cli sync > /dev/null
@@ -291,8 +285,7 @@ case "$SCENARIO" in
         LOG="$CLI_DIR/tap.log"
         run_granted background_test.dart tap_after_worker_opens_task > "$LOG" 2>&1 &
         TEST=$!
-        for _ in $(seq 150); do grep -q "E2E-TAP-NOW" "$LOG" && break; sleep 2; done
-        grep -q "E2E-TAP-NOW" "$LOG" || { cat "$LOG" >&2; fail "the worker never posted"; }
+        wait_marker "$LOG" E2E-TAP-NOW
         for _ in 1 2 3; do
           open_shade
           tap_node text "Late: Worker late" || true

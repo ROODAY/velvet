@@ -22,6 +22,7 @@ import 'package:prio/src/ui/task/task_detail_screen.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'marker.dart';
 import 'support.dart';
 
 class _Rig {
@@ -189,8 +190,7 @@ void main() {
     await r.scheduler.replan();
     expect(await _pendingTitles(r), contains('E2E elsewhere'));
     expect(await _activeTitles(r), contains('E2E elsewhere shown'));
-    // ignore: avoid_print
-    print('E2E-ARMED');
+    await marker('ARMED');
     var gone = false;
     for (var i = 0; i < 40 && !gone; i++) {
       await Future<void>.delayed(const Duration(seconds: 2));
