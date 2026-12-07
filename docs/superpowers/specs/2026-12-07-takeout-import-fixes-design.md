@@ -57,6 +57,13 @@ Decided calls:
   - API-shaped: the date comes from `scheduled_time`, else `due`, and the deadline from a `deadline: {"date": {year, month, day}}` object.
 - **Re-import and deadlines.** The import sets a task's deadline only when Google supplies one, and never on a repeating task. So a deadline set in Prio survives a re-import of a task without one. A deadline removed in Google is not cleared by a re-import.
 - **Phone report.** The phone shows the import report, including the repeat list, in a brief SnackBar. The web and the CLI show it persistently.
+- **All-day ambiguity, accepted.** Takeout gives no all-day flag, only a start instant, and exports have used both conventions: `00:00:00Z` (an earlier export) and midnight in the account's zone (the 2026-12-07 test export). The importer accepts both, so two kinds of timed task are read as all-day:
+  - a task timed at exactly local midnight;
+  - in zones west of UTC, a task timed at exactly the hour that is UTC midnight, for example 4:00 PM PST.
+
+  Dropping the UTC rule would turn every all-day task in a `00:00:00Z`-style export into a timed task, which is far worse. Before the cut-over, check the real export for timed tasks at those hours.
+- **Store zone.** The all-day and deadline dates use the importing device's time zone, which must be the Google account's zone.
+- **Re-creating repeats.** A task imported with a deadline must have its deadline cleared before a repeat is set, because the core rejects a deadline on a repeating task. Google allows neither.
 
 ## Cut-over (after merge and release)
 
