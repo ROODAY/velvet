@@ -1,8 +1,7 @@
 name: CI
 
-# Disabled in the repo settings (gh workflow disable CI) while Actions minutes
-# are out; re-enable with `gh workflow enable CI`. Until then the checks run
-# locally (see README).
+# The repo is public, so standard runners are free. The ios job runs only when
+# started by hand (workflow_dispatch); iOS work is deferred.
 on:
   pull_request:
   push:
