@@ -1,0 +1,14 @@
+# Prio on one domain. Caddy gets and renews the HTTPS certificate by itself.
+# The domain comes from PRIO_DOMAIN in .env.
+{$PRIO_DOMAIN} {
+	# The apps sync with <this origin>/sync. The sync server expects its own
+	# paths at the root, so strip the /sync prefix.
+	handle_path /sync/* {
+		reverse_proxy sync:8080
+	}
+
+	# Everything else is the web app.
+	handle {
+		reverse_proxy web:8080
+	}
+}
