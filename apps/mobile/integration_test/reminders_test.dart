@@ -20,8 +20,10 @@ import 'package:prio/src/state/clock.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/ui/task/task_detail_screen.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import 'marker.dart';
 import 'support.dart';
 
 class _Rig {
@@ -184,13 +186,32 @@ void main() {
   // may remain, neither pending nor posted.
   testWidgets('complete_elsewhere_cancels', (tester) async {
     final key = e2eKey()!;
+    // A clean slate: an earlier run on this device may already have posted
+    // and recorded "E2E elsewhere shown" (it is due by then, and the app is
+    // not always uninstalled between runs), and a recorded reminder is never
+    // posted again.
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('shownReminders');
+    await prefs.remove('armedReminders');
     final r = await _boot();
+    await r.plugin.cancelAll();
     await r.engine.sync(key);
     await r.scheduler.replan();
     expect(await _pendingTitles(r), contains('E2E elsewhere'));
-    expect(await _activeTitles(r), contains('E2E elsewhere shown'));
-    // ignore: avoid_print
-    print('E2E-ARMED');
+    // Posted as "Late: …" once it is five minutes overdue (a slow runner).
+    bool shownPosted(List<String?> t) =>
+        t.contains('E2E elsewhere shown') ||
+        t.contains(lateTitle('E2E elsewhere shown'));
+    final active = await _activeTitles(r);
+    expect(
+      shownPosted(active),
+      isTrue,
+      reason:
+          'active: $active, '
+          'notifications granted: ${await Permission.notification.isGranted}, '
+          'pending: ${await _pendingTitles(r)}',
+    );
+    await marker('ARMED');
     var gone = false;
     for (var i = 0; i < 40 && !gone; i++) {
       await Future<void>.delayed(const Duration(seconds: 2));
@@ -198,7 +219,7 @@ void main() {
       await r.scheduler.replan();
       gone =
           !(await _pendingTitles(r)).contains('E2E elsewhere') &&
-          !(await _activeTitles(r)).contains('E2E elsewhere shown');
+          !shownPosted(await _activeTitles(r));
     }
     expect(gone, isTrue, reason: 'still pending or posted');
   });

@@ -114,7 +114,7 @@ void main() {
 
     await r.add('Phone B');
     await r.engine.sync(key);
-    marker('PHONE-PUSHED');
+    await marker('PHONE-PUSHED');
 
     // The host's CLI syncs, adds "CLI C", completes "CLI A" and syncs.
     final got = await eventually(() async {
@@ -145,7 +145,7 @@ void main() {
     // The completed task's successor (yesterday) is the one open task.
     expect(r.open(), ['Repeater']);
     expect(r.completed(), ['Repeater']);
-    marker('PHONE-COMPLETED');
+    await marker('PHONE-COMPLETED');
     // Give the host time to sync the CLI, then see its side merged too.
     final merged = await eventually(() async {
       await r.engine.sync(key);
@@ -174,7 +174,7 @@ void main() {
     );
     // Let the settings write reach the platform before the process dies.
     await Future<void>.delayed(const Duration(seconds: 1));
-    marker('PERSIST-ADDED');
+    await marker('PERSIST-ADDED');
     // The host kills this process (the test runner first, then the app).
     await Future<void>.delayed(const Duration(seconds: 120));
   });
@@ -209,7 +209,7 @@ void main() {
     await r.engine.sync(key);
     await _startApp(tester);
     final scope = _scope(tester);
-    marker('ONLINE');
+    await marker('ONLINE');
 
     // Wait for the host to stop the server: a sync now fails as unreachable.
     var down = false;
@@ -246,7 +246,7 @@ void main() {
     expect(find.textContaining("Couldn't"), findsNothing);
     expect(find.textContaining('rejected'), findsNothing);
     expect(find.text('Offline edit'), findsWidgets);
-    marker('EDITED-OFFLINE');
+    await marker('EDITED-OFFLINE');
 
     // The host starts the server again; the app's own sync (interval,
     // resume or a manual one) delivers the edit with nothing lost.
@@ -258,7 +258,7 @@ void main() {
     expect(back, isTrue, reason: 'never synced after the server returned');
     expect(scope.sync.lastSynced, isNotNull);
     expect(r.open(), contains('Offline edit'));
-    marker('SYNCED-ONLINE');
+    await marker('SYNCED-ONLINE');
   });
 
   // ---- tz_change_replans: with the app running, the host moves the device
@@ -304,7 +304,7 @@ void main() {
       isTrue,
       reason: 'not armed for ${before.name}: ${armed()}',
     );
-    marker('TZ-READY');
+    await marker('TZ-READY');
 
     // The host switches the zone and brings the app back to the front.
     final moved = await eventually(() async {
