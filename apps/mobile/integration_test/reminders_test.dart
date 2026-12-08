@@ -28,6 +28,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'marker.dart';
 import 'support.dart';
+import 'test_log.dart';
 
 class _Rig {
   _Rig(this.engine, this.settings, this.plugin, this.scheduler);
@@ -104,7 +105,7 @@ void main() {
   // Arms a reminder a few seconds out, waits (the app need not be in front:
   // the alarm posts it without Dart) and checks the notification in the shade
   // carries the title only. A replan after that must not post it again.
-  testWidgets('timed_reminder_notifies_in_background', (tester) async {
+  loggedTestWidgets('timed_reminder_notifies_in_background', (tester) async {
     final r = await _boot();
     await _addAt(
       r.engine,
@@ -137,7 +138,7 @@ void main() {
 
   // The app's real response handler, called with what a tap delivers, opens
   // the task's detail screen.
-  testWidgets('tap_opens_task', (tester) async {
+  loggedTestWidgets('tap_opens_task', (tester) async {
     final r = await _boot();
     final id = await _addAt(
       r.engine,
@@ -174,7 +175,7 @@ void main() {
 
   // The CLI added "E2E late" timed ten minutes ago and synced; the phone
   // syncs and the reminder fires at once, marked late.
-  testWidgets('late_after_sync', (tester) async {
+  loggedTestWidgets('late_after_sync', (tester) async {
     final r = await _boot();
     final key = e2eKey();
     expect(key, isNotNull, reason: 'run through tool/e2e.sh');
@@ -187,7 +188,7 @@ void main() {
   // minute ago) is in the shade. The host (watching for the marker) then
   // completes both with the CLI and syncs; after the next phone sync neither
   // may remain, neither pending nor posted.
-  testWidgets('complete_elsewhere_cancels', (tester) async {
+  loggedTestWidgets('complete_elsewhere_cancels', (tester) async {
     final key = e2eKey()!;
     // A clean slate: an earlier run on this device may already have posted
     // and recorded "E2E elsewhere shown" (it is due by then, and the app is

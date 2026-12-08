@@ -60,8 +60,13 @@ KEY="$(tr -d '[:space:]' < "$CLI_DIR/sync.key")"
 # Start the app from a clean store.
 "$ADB" -s "$DEVICE" shell pm clear "$APP_ID" > /dev/null 2>&1 || true
 
+# The script's own stderr, for progress lines that must reach the console
+# (and the CI test.log) at once even when a test's output goes to a file.
+exec 3>&2
+
 # 3. Runs one integration test on the device.
 run_test() { # <file> <test name>
+  echo "== $(date -u +%H:%M:%S) $SCENARIO: flutter test $1 --plain-name '$2'" >&3
   # Markers left by an earlier run (the app is not always uninstalled).
   adb_ shell run-as "$APP_ID" sh -c "'rm -f files/e2e-*'" > /dev/null 2>&1 || true
   (cd "$HERE" && timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
@@ -108,12 +113,22 @@ wait_marker() { # <log> <marker, E2E-NAME>
   cat "$1" >&2; fail "never saw $2"
 }
   # flutter installs the app for each run and removes it afterwards, so the
-  # notification permission is granted from here once it is installed.
+  # notification permission is granted from here once it is installed. It is
+  # checked every two seconds for the whole run and granted again only when
+  # missing: a grant that lands while the install is still settling can be
+  # lost, which left a test waiting on a permission that never came. (Setting
+  # the alarm app-op again when it is already allowed is not harmless: exact
+  # alarms then went missing.)
   run_granted() {
-    ( for _ in $(seq 120); do
-        adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2> /dev/null &&
-          adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow 2> /dev/null && break
-        sleep 1
+    ( for _ in $(seq 300); do
+        local p a
+        p="$(adb_ shell dumpsys package "$APP_ID" 2> /dev/null)" || p=
+        grep -q "POST_NOTIFICATIONS: granted=true" <<< "$p" ||
+          adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
+        a="$(adb_ shell appops get "$APP_ID" SCHEDULE_EXACT_ALARM 2> /dev/null)" || a=
+        grep -q "SCHEDULE_EXACT_ALARM: allow" <<< "$a" ||
+          adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow > /dev/null 2>&1 || true
+        sleep 2
       done ) &
     local g=$!
     run_test "$@"
@@ -164,7 +179,7 @@ case "$SCENARIO" in
     run_test smoke_test.dart opens_adds_syncs
     # 4. The phone's task reached the server.
     cli sync > /dev/null
-    cli show | grep -q "From phone" || { echo "FAIL: 'From phone' not synced to the CLI" >&2; exit 1; }
+    grep -q "From phone" <<< "$(cli show)" || { echo "FAIL: 'From phone' not synced to the CLI" >&2; exit 1; }
     echo "smoke: ok"
     ;;
   reminders | reminders_shade)
@@ -300,7 +315,7 @@ case "$SCENARIO" in
         run_granted background_test.dart action_mark_completed_completes_and_syncs
         # The completion reached the server.
         cli sync > /dev/null
-        cli show | sed -n '/^Completed/,$p' | grep -q "Action task" ||
+        grep -q "Action task" <<< "$(cli show | sed -n '/^Completed/,$p')" ||
           fail "'Action task' was not completed on the server"
         ;;
       worker_unreachable)
@@ -316,7 +331,7 @@ case "$SCENARIO" in
     new_account
     run_test sync_test.dart "create_join_local_modes: create"
     fresh_replica_has() { local d; d="$(fresh_replica)"; "$PRIO" --data "$d" show; }
-    fresh_replica_has | grep -q "Phone local" || fail "create: 'Phone local' not on the server"
+    grep -q "Phone local" <<< "$(fresh_replica_has)" || fail "create: 'Phone local' not on the server"
     for mode in merge keep_local keep_remote local; do
       new_account
       cli add "CLI one" > /dev/null
@@ -351,7 +366,7 @@ case "$SCENARIO" in
     TEST=$!
     wait_marker "$LOG" E2E-PHONE-PUSHED
     cli sync > /dev/null
-    cli show | grep -q "Phone B" || fail "'Phone B' did not reach the CLI"
+    grep -q "Phone B" <<< "$(cli show)" || fail "'Phone B' did not reach the CLI"
     cli add "CLI C" > /dev/null
     cli done "$(cli show | awk '/CLI A/ { print $1 }')" >&2
     cli sync >&2
@@ -435,7 +450,7 @@ case "$SCENARIO" in
     wait "$TEST" || { cat "$LOG" >&2; fail "offline_then_online"; }
     grep -q E2E-SYNCED-ONLINE "$LOG" || fail "the app never synced after the server returned"
     cli sync > /dev/null
-    cli show | grep -q "Offline edit" || fail "'Offline edit' did not reach the CLI"
+    grep -q "Offline edit" <<< "$(cli show)" || fail "'Offline edit' did not reach the CLI"
     echo "offline_then_online: ok"
     ;;
   tz_change_replans)

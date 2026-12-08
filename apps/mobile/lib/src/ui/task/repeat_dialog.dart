@@ -138,14 +138,19 @@ class _RepeatPageState extends State<_RepeatPage> {
     navigator.pop(RepeatResult(rule, when));
   }
 
+  /// Today by the app's clock, for the pickers' "today" ring.
+  DateTime _today() =>
+      parseYmd(todayYmd(PrioScope.of(context).clock.now(), tz.local));
+
   Future<void> _pickStart() async {
     final picked = await showDatePicker(
       context: context,
       initialDate: clampPickable(parseYmd(_start.ymd)),
+      currentDate: _today(),
       firstDate: firstPickable,
       lastDate: lastPickable,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     final ymd = formatYmd(picked);
     setState(() {
       // Carry along what the person has not touched: the auto-preselected
@@ -166,10 +171,11 @@ class _RepeatPageState extends State<_RepeatPage> {
     final picked = await showDatePicker(
       context: context,
       initialDate: clampPickable(parseYmd(_form.endOn)),
+      currentDate: _today(),
       firstDate: firstPickable,
       lastDate: lastPickable,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     _endOnTouched = true;
     _set(_form.copyWith(endOn: formatYmd(picked), endKind: EndKind.on));
   }
@@ -185,7 +191,7 @@ class _RepeatPageState extends State<_RepeatPage> {
           ? TimeOfDay(hour: _start.hour!, minute: _start.minute!)
           : nextWholeHour(now),
     );
-    if (t == null) return;
+    if (t == null || !mounted) return;
     setState(() {
       _start = _start.withTime(t.hour, t.minute);
       _error = null;

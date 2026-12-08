@@ -174,7 +174,7 @@ void main() {
     app.sync.status = SyncStatus.offline;
     app.sync.notifyListeners();
     await tester.pump();
-    expect(find.text('Offline · synced 5 min ago'), findsOneWidget);
+    expect(find.text('Offline · last synced 5 min ago'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.byType(Dialog), findsNothing);

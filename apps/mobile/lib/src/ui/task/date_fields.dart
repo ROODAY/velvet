@@ -25,11 +25,14 @@ Future<DateTime?> showDeadlinePicker(
   BuildContext context, {
   required String helpText,
   required DateTime initialDate,
+  required DateTime currentDate,
 }) {
   return showDatePicker(
     context: context,
     helpText: helpText,
     initialDate: initialDate,
+    // "Today" from the app's clock, not the real one (tests and goldens).
+    currentDate: currentDate,
     firstDate: firstPickable,
     lastDate: lastPickable,
     calendarDelegate: const _LongYearCalendar(),

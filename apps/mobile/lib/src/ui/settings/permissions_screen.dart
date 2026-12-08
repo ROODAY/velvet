@@ -54,6 +54,7 @@ class _PermissionsScreenState extends State<PermissionsScreen>
 
   Future<void> _grant(Future<void> Function() ask) async {
     await ask();
+    if (!mounted) return;
     await _refresh();
   }
 

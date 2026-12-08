@@ -117,12 +117,18 @@ impl<S: Storage> Store<S> {
         avoid_snapshots: bool,
     ) -> Result<SyncOutcome> {
         let before = self.index.clone();
+        let pending = self
+            .replica
+            .num_local_operations()
+            .await
+            .map_err(map_sync_error)?;
         let synced = self.replica.sync(server, avoid_snapshots).await;
         // A failed sync may still have applied pulled versions, so always refresh.
         self.refresh().await?;
         synced.map_err(map_sync_error)?;
         Ok(SyncOutcome {
             changed: self.index != before,
+            sent: pending > 0,
         })
     }
 

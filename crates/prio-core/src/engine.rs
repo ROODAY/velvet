@@ -618,6 +618,7 @@ where
     };
     let changed = |store: &Store<S>| SyncOutcome {
         changed: *store.index_arc() != *before,
+        sent: false,
     };
 
     // Keep-local runs entirely inside a storage-wipe transaction: nothing of
@@ -636,7 +637,13 @@ where
                 let out = out.map(|()| changed(&s));
                 (Some(s), out)
             }
-            None => (None, out.map(|()| SyncOutcome { changed: true })),
+            None => (
+                None,
+                out.map(|()| SyncOutcome {
+                    changed: true,
+                    sent: false,
+                }),
+            ),
         };
     }
 
@@ -661,7 +668,15 @@ where
         let (reopened, out) = wipe_store(store, keep, make, wipe, Body::None).await;
         store = match reopened {
             Some(s) => s,
-            None => return (None, out.map(|()| SyncOutcome { changed: true })),
+            None => {
+                return (
+                    None,
+                    out.map(|()| SyncOutcome {
+                        changed: true,
+                        sent: false,
+                    }),
+                );
+            }
         };
         if let Err(e) = out {
             return (Some(store), Err(e));
@@ -1364,20 +1379,25 @@ mod tests {
         let a = Engine::open_in_memory(cfg()).await.unwrap();
         let b = Engine::open_in_memory(cfg()).await.unwrap();
         a.exec(Command::AddTask(new_task("from a"))).await.unwrap();
-        assert!(a.sync(k.config(false)).await.is_ok());
-        // Nothing new for `a`: no publish.
+        let out = a.sync(k.config(false)).await.unwrap();
+        // Its own add went up; nothing came down.
+        assert!(out.sent && !out.changed, "{out:?}");
+        // Nothing new for `a`: no publish, nothing sent.
         let rev = a.revision();
-        assert!(!a.sync(k.config(false)).await.unwrap().changed);
+        let out = a.sync(k.config(false)).await.unwrap();
+        assert!(!out.changed && !out.sent, "{out:?}");
         assert_eq!(a.revision(), rev);
         // `b` pulls the task: one publish, and the snapshot has it.
         let mut rx = b.subscribe();
         let before = b.revision();
+        // (A new device also sends the meta record it made when it opened.)
         assert!(b.sync(k.config(false)).await.unwrap().changed);
         assert_eq!(b.revision(), before + 1);
         assert_eq!(rx.next().await, Some(before + 1));
         assert!(b.snapshot().tasks.values().any(|t| t.title == "from a"));
-        // Syncing again changes nothing and publishes nothing.
-        assert!(!b.sync(k.config(false)).await.unwrap().changed);
+        // Syncing again changes nothing, sends nothing and publishes nothing.
+        let out = b.sync(k.config(false)).await.unwrap();
+        assert!(!out.changed && !out.sent, "{out:?}");
         assert_eq!(b.revision(), before + 1);
     }
 

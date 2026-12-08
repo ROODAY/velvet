@@ -154,6 +154,14 @@ enum Cmd {
     KeyGenerate {
         url: String,
     },
+    /// Show the saved key's server URL and account (client) id. Never the secret.
+    KeyInfo,
+    /// Point the saved key at a new server URL, for when the same sync server
+    /// moves to a new address. Prints the new key once: give it to your other
+    /// devices (turn sync off and join with it; same account, so no merge).
+    KeyUrl {
+        url: String,
+    },
     /// Save an existing sync key.
     KeySet {
         /// The key, or `-` to read it from stdin (recommended: arguments are
@@ -217,6 +225,29 @@ async fn run(cli: Cli) -> Result<()> {
             let key = SyncKey::generate(&url);
             let encoded = key.encode();
             write_key(&dir, &encoded, true)?;
+            println!("{encoded}");
+            Ok(())
+        }
+        Cmd::KeyInfo => {
+            let key = SyncKey::decode(&read_key_file(&dir)?)?;
+            if json {
+                return print_json(&serde_json::json!({
+                    "url": key.url,
+                    "client_id": key.client_id,
+                }));
+            }
+            println!("server: {}", key.url);
+            println!("client id: {}", key.client_id);
+            Ok(())
+        }
+        Cmd::KeyUrl { url } => {
+            let mut key = SyncKey::decode(&read_key_file(&dir)?)?;
+            key.url = url;
+            let encoded = key.encode();
+            // The same checks as any key the apps accept.
+            SyncKey::decode(&encoded)?;
+            write_key(&dir, &encoded, false)?;
+            eprintln!("server URL changed; the new key (same account) is:");
             println!("{encoded}");
             Ok(())
         }
@@ -475,14 +506,17 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             let outcome = engine.sync(key.config(false)).await?;
             write_last_client(dir, key.client_id);
             if json {
-                return print_json(&serde_json::json!({ "changed": outcome.changed }));
+                return print_json(
+                    &serde_json::json!({ "changed": outcome.changed, "sent": outcome.sent }),
+                );
             }
             println!(
                 "{}",
-                if outcome.changed {
-                    "synced (changes received)"
-                } else {
-                    "synced (no changes)"
+                match (outcome.sent, outcome.changed) {
+                    (true, true) => "synced (changes sent and received)",
+                    (true, false) => "synced (changes sent)",
+                    (false, true) => "synced (changes received)",
+                    (false, false) => "synced (no changes)",
                 }
             );
         }
@@ -575,7 +609,9 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 println!("{when} {} {}", short_id(r.task), r.title);
             }
         }
-        Cmd::KeyGenerate { .. } | Cmd::KeySet { .. } => unreachable!("handled in run"),
+        Cmd::KeyGenerate { .. } | Cmd::KeySet { .. } | Cmd::KeyInfo | Cmd::KeyUrl { .. } => {
+            unreachable!("handled in run")
+        }
     }
     Ok(())
 }

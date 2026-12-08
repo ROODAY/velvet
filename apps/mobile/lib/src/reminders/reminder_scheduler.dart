@@ -144,6 +144,12 @@ class ReminderScheduler {
         shownNow[key] = fireAt;
       }
     });
+    // What this app posted so long ago that the prune below forgets it: taken
+    // out of the shade further down, while its id is still known.
+    final staleIds = {
+      for (final e in shownNow.entries)
+        if (e.value < nowMs - _lookBack.inMilliseconds) notificationId(e.key),
+    };
     final shown = Map<String, int>.of(_policy.pruneShown(shownNow, nowMs));
     final list = _engine.reminders(
       nowMs - _lookBack.inMilliseconds,
@@ -179,7 +185,8 @@ class ReminderScheduler {
     final known = {for (final k in shown.keys) notificationId(k)};
     try {
       for (final id in await _notifier.activeIds()) {
-        if (known.contains(id) && !current.contains(id)) {
+        final stale = staleIds.contains(id) && !known.contains(id);
+        if ((known.contains(id) || stale) && !current.contains(id)) {
           await _notifier.cancel(id);
         }
       }

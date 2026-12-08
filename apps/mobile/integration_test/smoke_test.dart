@@ -11,11 +11,12 @@ import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 
 import 'support.dart';
+import 'test_log.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('opens_adds_syncs', (tester) async {
+  loggedTestWidgets('opens_adds_syncs', (tester) async {
     await initRust();
     final support = await getApplicationSupportDirectory();
     final dir = Directory('${support.path}/prio')..createSync(recursive: true);

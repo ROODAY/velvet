@@ -25,6 +25,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'marker.dart';
 import 'support.dart';
+import 'test_log.dart';
 
 /// Brings the engine up as the app does and puts the device in synced mode
 /// with the e2e key.
@@ -86,7 +87,7 @@ void main() {
   // The CLI added "Worker task" and "Worker late" (a timed task ten minutes
   // ago) and synced. Workmanager runs the real task: it syncs, so the tasks
   // appear, and replans, so the late one is in the shade.
-  testWidgets('worker_syncs_and_replans', (tester) async {
+  loggedTestWidgets('worker_syncs_and_replans', (tester) async {
     final (engine, plugin) = await _boot();
     final started = DateTime.now().millisecondsSinceEpoch;
     await Workmanager().initialize(callbackDispatcher);
@@ -109,7 +110,7 @@ void main() {
   // The app is running (same process, so the same engine) while the worker
   // runs; a real UI edit made at that moment succeeds, and the engine was
   // opened once.
-  testWidgets('worker_while_foreground_shares_engine', (tester) async {
+  loggedTestWidgets('worker_while_foreground_shares_engine', (tester) async {
     final (engine, _) = await _boot();
     unawaited(app.main());
     var up = false;
@@ -155,7 +156,9 @@ void main() {
   // The synced CLI task "Action task" is completed by the notification action
   // handler, as it runs when the app is not. The host then checks that the
   // completion reached the server.
-  testWidgets('action_mark_completed_completes_and_syncs', (tester) async {
+  loggedTestWidgets('action_mark_completed_completes_and_syncs', (
+    tester,
+  ) async {
     final (engine, _) = await _boot();
     await engine.sync(e2eKey()!);
     final today = DateTime.now().toIso8601String().substring(0, 10);
@@ -180,7 +183,7 @@ void main() {
   });
 
   // The key's URL is a closed port: the run still succeeds and posts nothing.
-  testWidgets('unreachable_worker_is_silent', (tester) async {
+  loggedTestWidgets('unreachable_worker_is_silent', (tester) async {
     final (engine, plugin) = await _boot();
     await plugin.cancelAll();
     await expectLater(
@@ -207,7 +210,7 @@ void main() {
   // must still open the task: the worker's notifier must not have replaced
   // the app's tap callback. The host taps the notification in the shade once
   // it sees the marker.
-  testWidgets('tap_after_worker_opens_task', (tester) async {
+  loggedTestWidgets('tap_after_worker_opens_task', (tester) async {
     final (_, plugin) = await _boot();
     unawaited(app.main());
     var up = false;

@@ -144,6 +144,24 @@ void main() {
     expect(notifier.cancelAllCalls, 2);
   });
 
+  test('posted_notifications_older_than_the_look_back_are_cancelled', () async {
+    final old = nowMs - 49 * 3600000;
+    final recent = nowMs - 47 * 3600000;
+    await settings.saveShown({'old@$old': old, 'recent@$recent': recent});
+    final oldId = notificationId('old@$old');
+    final recentId = notificationId('recent@$recent');
+    const foreign = 12345; // not a reminder this app posted
+    // Like the core, forget shown keys past the look-back.
+    policy = _PruningPolicy();
+    notifier.posted.addAll([oldId, recentId, foreign]);
+    // The recent one is still in the plan; the old one has left the window.
+    engine.remindersResult = [reminder('recent', recent)];
+
+    await make().replan();
+
+    expect(notifier.posted, {recentId, foreign});
+  });
+
   test('native_fire_not_reshown', () async {
     final at = nowMs + 60000;
     engine.remindersResult = [reminder('soon', at)];
@@ -392,4 +410,16 @@ void main() {
     expect(n, 1);
     expect(settings.theme, ThemeChoice.dark);
   });
+}
+
+/// [FakePolicy.byTime] that also drops shown keys older than 48 hours, as the
+/// core's prune does.
+class _PruningPolicy extends FakePolicy {
+  _PruningPolicy() : super.byTime();
+
+  @override
+  Map<String, int> pruneShown(Map<String, int> shown, int nowMs) => {
+    for (final e in shown.entries)
+      if (e.value >= nowMs - 48 * 3600000) e.key: e.value,
+  };
 }
