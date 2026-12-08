@@ -25,6 +25,11 @@ case "$GROUP" in
   *) echo "unknown group: $GROUP" >&2; exit 2 ;;
 esac
 
+# A freshly booted emulator relaunches running activities for a minute or two
+# (overlay restarts while system packages update); a relaunch mid-test hangs
+# `flutter test`. Wait for it to settle first.
+tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
+
 # pipefail keeps the commands' exit status through the tee.
 {
   case "$GROUP" in
