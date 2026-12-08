@@ -68,8 +68,37 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 
 ### Each release
 
-Bump `version` in `pubspec.yaml` (for example `0.3.0+1` to `0.3.1+2`; the number
-after `+` is the Android versionCode and must increase).
+1. Bump `version` in `pubspec.yaml` (for example `0.3.0+1` to `0.3.1+2`; the
+   number after `+` is the Android versionCode and must increase). Merge it.
+2. Check the release build on a real phone first, because the resource shrinker
+   only runs in release builds: on `main`, `flutter build apk --release
+   --split-per-abi`, install `app-arm64-v8a-release.apk`, and check that a
+   timed reminder fires and Mark completed works.
+3. Tag `main` and push the tag (`git tag -s vX.Y.Z -m vX.Y.Z && git push public
+   vX.Y.Z`). CI then:
+   - publishes the web image `ghcr.io/rooday/prio-web:X.Y.Z`;
+   - builds the signed APKs and attaches them to the tag's GitHub release as
+     `prio-X.Y.Z-<abi>.apk` (job `android-release`). It fails if the tag
+     doesn't match `version` in `pubspec.yaml`.
+
+   Phones install from the release page, or track it with Obtainium.
+
+### Signing secrets for CI
+
+The `android-release` job signs with the same keystore as local builds. It
+reads four repository secrets (Settings → Secrets and variables → Actions) and
+fails without them rather than publish debug-signed APKs:
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | the keystore file, base64 (`base64 -w0 release.jks`, or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))` in PowerShell) |
+| `ANDROID_KEYSTORE_PASSWORD` | `storePassword` from `key.properties` |
+| `ANDROID_KEY_ALIAS` | `keyAlias` |
+| `ANDROID_KEY_PASSWORD` | `keyPassword` |
+
+With `gh`: `gh secret set ANDROID_KEY_ALIAS -R ROODAY/prio` prompts for the
+value; `gh secret set ANDROID_KEYSTORE_BASE64 -R ROODAY/prio < release.jks.b64`
+reads it from a file.
 
 ### Back up the keystore
 
