@@ -46,7 +46,11 @@ jobs:
           key: taskchampion-sync-server-0.7.1
       - name: Install taskchampion-sync-server
         if: steps.tcss-cache.outputs.cache-hit != 'true'
-        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+        # rust-cache also restores ~/.cargo/bin, so the binary may be there
+        # already; plain `cargo install` refuses to overwrite it.
+        run: |
+          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
+            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
       - name: Save taskchampion-sync-server (main only)
         if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -143,7 +147,11 @@ jobs:
           key: taskchampion-sync-server-0.7.1
       - name: Install taskchampion-sync-server
         if: steps.tcss-cache.outputs.cache-hit != 'true'
-        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+        # rust-cache also restores ~/.cargo/bin, so the binary may be there
+        # already; plain `cargo install` refuses to overwrite it.
+        run: |
+          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
+            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
       - name: Save taskchampion-sync-server (main only)
         if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -204,7 +212,11 @@ jobs:
           key: taskchampion-sync-server-0.7.1
       - name: Install taskchampion-sync-server
         if: steps.tcss-cache.outputs.cache-hit != 'true'
-        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+        # rust-cache also restores ~/.cargo/bin, so the binary may be there
+        # already; plain `cargo install` refuses to overwrite it.
+        run: |
+          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
+            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
       - name: Save taskchampion-sync-server (main only)
         if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -463,7 +475,11 @@ jobs:
           key: frb-codegen-2.13.0
       - name: Install frb codegen (same version as the runtime)
         if: steps.frb-cache.outputs.cache-hit != 'true'
-        run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+        # rust-cache also restores ~/.cargo/bin, so the binary may be there
+        # already; plain `cargo install` refuses to overwrite it.
+        run: |
+          "$HOME/.cargo/bin/flutter_rust_bridge_codegen" --version 2>/dev/null | grep -qx 'flutter_rust_bridge_codegen 2.13.0' ||
+            cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked --force
       - run: flutter pub get
         working-directory: apps/mobile
       - name: Check generated bindings are current
@@ -575,7 +591,11 @@ jobs:
           key: taskchampion-sync-server-0.7.1
       - name: Install taskchampion-sync-server
         if: steps.tcss-cache.outputs.cache-hit != 'true'
-        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+        # rust-cache also restores ~/.cargo/bin, so the binary may be there
+        # already; plain `cargo install` refuses to overwrite it.
+        run: |
+          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
+            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
       - name: Save taskchampion-sync-server (main only)
         if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -759,7 +779,11 @@ jobs:
           key: taskchampion-sync-server-macos-0.7.1
       - name: Install taskchampion-sync-server
         if: steps.tcss-cache.outputs.cache-hit != 'true'
-        run: cargo install taskchampion-sync-server --version 0.7.1 --locked
+        # rust-cache also restores ~/.cargo/bin, so the binary may be there
+        # already; plain `cargo install` refuses to overwrite it.
+        run: |
+          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
+            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
       - name: Save taskchampion-sync-server (main only)
         if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
