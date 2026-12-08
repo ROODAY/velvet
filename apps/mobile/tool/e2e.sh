@@ -169,7 +169,7 @@ case "$SCENARIO" in
     run_test smoke_test.dart opens_adds_syncs
     # 4. The phone's task reached the server.
     cli sync > /dev/null
-    cli show | grep -q "From phone" || { echo "FAIL: 'From phone' not synced to the CLI" >&2; exit 1; }
+    grep -q "From phone" <<< "$(cli show)" || { echo "FAIL: 'From phone' not synced to the CLI" >&2; exit 1; }
     echo "smoke: ok"
     ;;
   reminders | reminders_shade)
@@ -305,7 +305,7 @@ case "$SCENARIO" in
         run_granted background_test.dart action_mark_completed_completes_and_syncs
         # The completion reached the server.
         cli sync > /dev/null
-        cli show | sed -n '/^Completed/,$p' | grep -q "Action task" ||
+        grep -q "Action task" <<< "$(cli show | sed -n '/^Completed/,$p')" ||
           fail "'Action task' was not completed on the server"
         ;;
       worker_unreachable)
@@ -321,7 +321,7 @@ case "$SCENARIO" in
     new_account
     run_test sync_test.dart "create_join_local_modes: create"
     fresh_replica_has() { local d; d="$(fresh_replica)"; "$PRIO" --data "$d" show; }
-    fresh_replica_has | grep -q "Phone local" || fail "create: 'Phone local' not on the server"
+    grep -q "Phone local" <<< "$(fresh_replica_has)" || fail "create: 'Phone local' not on the server"
     for mode in merge keep_local keep_remote local; do
       new_account
       cli add "CLI one" > /dev/null
@@ -356,7 +356,7 @@ case "$SCENARIO" in
     TEST=$!
     wait_marker "$LOG" E2E-PHONE-PUSHED
     cli sync > /dev/null
-    cli show | grep -q "Phone B" || fail "'Phone B' did not reach the CLI"
+    grep -q "Phone B" <<< "$(cli show)" || fail "'Phone B' did not reach the CLI"
     cli add "CLI C" > /dev/null
     cli done "$(cli show | awk '/CLI A/ { print $1 }')" >&2
     cli sync >&2
@@ -440,7 +440,7 @@ case "$SCENARIO" in
     wait "$TEST" || { cat "$LOG" >&2; fail "offline_then_online"; }
     grep -q E2E-SYNCED-ONLINE "$LOG" || fail "the app never synced after the server returned"
     cli sync > /dev/null
-    cli show | grep -q "Offline edit" || fail "'Offline edit' did not reach the CLI"
+    grep -q "Offline edit" <<< "$(cli show)" || fail "'Offline edit' did not reach the CLI"
     echo "offline_then_online: ok"
     ;;
   tz_change_replans)
