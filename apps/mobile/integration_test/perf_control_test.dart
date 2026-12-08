@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'perf_frames.dart';
+import 'test_log.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -28,7 +29,7 @@ void main() {
     testWidgets('perf control (needs PRIO_PERF)', (_) async {}, skip: true);
     return;
   }
-  testWidgets('control_scroll_floor', (tester) async {
+  loggedTestWidgets('control_scroll_floor', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(

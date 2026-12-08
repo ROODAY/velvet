@@ -60,8 +60,13 @@ KEY="$(tr -d '[:space:]' < "$CLI_DIR/sync.key")"
 # Start the app from a clean store.
 "$ADB" -s "$DEVICE" shell pm clear "$APP_ID" > /dev/null 2>&1 || true
 
+# The script's own stderr, for progress lines that must reach the console
+# (and the CI test.log) at once even when a test's output goes to a file.
+exec 3>&2
+
 # 3. Runs one integration test on the device.
 run_test() { # <file> <test name>
+  echo "== $(date -u +%H:%M:%S) $SCENARIO: flutter test $1 --plain-name '$2'" >&3
   # Markers left by an earlier run (the app is not always uninstalled).
   adb_ shell run-as "$APP_ID" sh -c "'rm -f files/e2e-*'" > /dev/null 2>&1 || true
   (cd "$HERE" && timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \

@@ -2,9 +2,7 @@
 // second device. Each test is one scenario of `tool/e2e.sh` (the script does
 // the CLI, adb and server parts and waits for the `E2E-...` markers printed
 // here); a test file runs one test per `flutter test` run because the engine
-// is one per process. Every wait is bounded.
-@Timeout(Duration(minutes: 8))
-library;
+// is one per process. Every wait is bounded, and so is each test (_syncTest).
 
 import 'dart:async';
 
@@ -20,12 +18,24 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'rig.dart';
 import 'support.dart';
+import 'test_log.dart';
 
 /// The zone the script switches the device to (`tz_change_replans`).
 const _tzTarget = String.fromEnvironment(
   'TZ_TARGET',
   defaultValue: 'Asia/Tokyo',
 );
+
+/// A test of this file, limited to 3 minutes. On a device a test has no limit
+/// by default (see test_log.dart), so a hang would use up the whole CI group;
+/// this fails it with the test's name instead. The longest,
+/// `persists_across_force_stop: add`, waits 120 s on purpose.
+void _syncTest(String description, WidgetTesterCallback body) =>
+    loggedTestWidgets(
+      description,
+      body,
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
 
 String _key() {
   final key = e2eKey();
@@ -55,7 +65,7 @@ void main() {
   // "CLI two" (not in `create`, where the account is new and empty). The
   // phone has "Phone local" before it joins.
 
-  testWidgets('create_join_local_modes: create', (tester) async {
+  _syncTest('create_join_local_modes: create', (tester) async {
     final r = await bootRig();
     await r.add('Phone local');
     final check = await r.join(_key());
@@ -67,7 +77,7 @@ void main() {
     expect(await r.engine.sync(_key()).then((o) => o.changed), isFalse);
   });
 
-  testWidgets('create_join_local_modes: merge', (tester) async {
+  _syncTest('create_join_local_modes: merge', (tester) async {
     final r = await bootRig();
     await r.add('Phone local');
     final check = await r.join(_key(), mode: JoinModeDto.merge);
@@ -77,7 +87,7 @@ void main() {
     expect(r.all(), unorderedEquals(['CLI one', 'CLI two', 'Phone local']));
   });
 
-  testWidgets('create_join_local_modes: keep_local', (tester) async {
+  _syncTest('create_join_local_modes: keep_local', (tester) async {
     final r = await bootRig();
     await r.add('Phone local');
     final check = await r.join(_key(), mode: JoinModeDto.keepLocal);
@@ -85,7 +95,7 @@ void main() {
     expect(r.all(), ['Phone local']);
   });
 
-  testWidgets('create_join_local_modes: keep_remote', (tester) async {
+  _syncTest('create_join_local_modes: keep_remote', (tester) async {
     final r = await bootRig();
     await r.add('Phone local');
     final check = await r.join(_key(), mode: JoinModeDto.keepRemote);
@@ -95,7 +105,7 @@ void main() {
 
   // Local mode makes no request: the server's tasks never arrive and the
   // phone's never leave.
-  testWidgets('create_join_local_modes: local', (tester) async {
+  _syncTest('create_join_local_modes: local', (tester) async {
     final r = await bootRig();
     r.settings.mode = DeviceMode.local;
     await r.add('Phone only');
@@ -108,7 +118,7 @@ void main() {
   });
 
   // ---- both_directions_with_cli: the CLI's "CLI A" is on the server.
-  testWidgets('both_directions_with_cli', (tester) async {
+  _syncTest('both_directions_with_cli', (tester) async {
     final key = _key();
     final r = await bootRig();
     final check = await r.join(key);
@@ -138,7 +148,7 @@ void main() {
   // two days ago), synced, then completed it offline. The phone, which has
   // the open task from the server, completes it too and syncs; the host then
   // syncs the CLI and counts the open "Repeater" tasks.
-  testWidgets('completed_repeating_one_successor', (tester) async {
+  _syncTest('completed_repeating_one_successor', (tester) async {
     final key = _key();
     final r = await bootRig();
     await r.join(key);
@@ -159,7 +169,7 @@ void main() {
 
   // ---- persists_across_force_stop: the app's data outlives a kill of the
   // process (`adb shell am force-stop app.prio`).
-  testWidgets('persists_across_force_stop: add', (tester) async {
+  _syncTest('persists_across_force_stop: add', (tester) async {
     final r = await bootRig();
     r.settings.mode = DeviceMode.local;
     await r.add('Persist me');
@@ -182,7 +192,7 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 120));
   });
 
-  testWidgets('persists_across_force_stop: check', (tester) async {
+  _syncTest('persists_across_force_stop: check', (tester) async {
     final r = await bootRig();
     expect(r.open(), contains('Persist me'));
     expect(
@@ -202,9 +212,7 @@ void main() {
   // prints a marker. The host then stops its server. The phone edits with the
   // real UI (no error shows), prints another marker, and the host brings the
   // server back; the app syncs the pending edit by itself.
-  testWidgets('offline_then_online_syncs_pending_edits: offline', (
-    tester,
-  ) async {
+  _syncTest('offline_then_online_syncs_pending_edits: offline', (tester) async {
     final key = _key();
     final r = await bootRig();
     await r.join(key);
@@ -266,7 +274,7 @@ void main() {
 
   // ---- tz_change_replans: with the app running, the host moves the device
   // to _tzTarget. The view's today and the armed reminder follow.
-  testWidgets('tz_change_replans', (tester) async {
+  _syncTest('tz_change_replans', (tester) async {
     final r = await bootRig();
     r.settings.mode = DeviceMode.local;
     final before = tz.local;
