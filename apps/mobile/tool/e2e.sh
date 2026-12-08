@@ -113,12 +113,15 @@ wait_marker() { # <log> <marker, E2E-NAME>
   cat "$1" >&2; fail "never saw $2"
 }
   # flutter installs the app for each run and removes it afterwards, so the
-  # notification permission is granted from here once it is installed.
+  # notification permission is granted from here once it is installed. It is
+  # granted again every two seconds for the whole run (a no-op once granted):
+  # a grant that lands while the install is still settling can be lost, which
+  # left a test waiting on a permission that never came.
   run_granted() {
-    ( for _ in $(seq 120); do
+    ( for _ in $(seq 300); do
         adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2> /dev/null &&
-          adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow 2> /dev/null && break
-        sleep 1
+          adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow 2> /dev/null
+        sleep 2
       done ) &
     local g=$!
     run_test "$@"
