@@ -21,7 +21,7 @@ run() { local t="$1"; shift; echo "== $* (timeout ${t}s)"; timeout "$t" "$@"; }
 scenario() { run "$1" tool/e2e.sh "$2"; }
 
 case "$GROUP" in
-  integration | smoke-reminders | sync | workers | perf) ;;
+  integration | smoke-reminders | sync-a | sync-b | workers | perf) ;;
   *) echo "unknown group: $GROUP" >&2; exit 2 ;;
 esac
 
@@ -37,8 +37,19 @@ esac
       scenario 600 smoke
       scenario 900 reminders
       ;;
-    sync)
-      scenario 1500 sync
+    # The scenarios of `tool/e2e.sh sync`, in two halves of about the same
+    # length: sync-a is six `flutter test` runs of short tests, sync-b five
+    # runs with longer waits (a server restart, a force-stop, a zone change).
+    # The first scenario of a group also pays for the Gradle warm-up.
+    sync-a)
+      scenario 900 create_join_local_modes
+      scenario 420 both_directions_with_cli
+      ;;
+    sync-b)
+      scenario 420 completed_repeating_one_successor
+      scenario 600 persists_across_force_stop
+      scenario 480 offline_then_online
+      scenario 420 tz_change_replans
       ;;
     workers)
       for s in worker_syncs worker_foreground action_complete worker_unreachable; do

@@ -365,13 +365,15 @@ jobs:
     # each group's commands and timeouts). The largest is `workers`: four
     # scenarios at 600 s = 2400 s (40 min) in the worst case. Plus 30 min for
     # setup (debug build, toolchains), the emulator boot and one boot retry:
-    # 70 min. The others are shorter (smoke-reminders 25 min, sync 25 min,
-    # perf 30 min, integration 15 min).
+    # 70 min. The others are shorter (smoke-reminders 25 min, sync-a 22 min,
+    # sync-b 32 min, perf 30 min, integration 15 min).
     timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        group: [integration, smoke-reminders, sync, workers, perf]
+        # The emulator perf budgets (three profile builds) run on pushes to
+        # main only; the host `perf` job still runs everywhere.
+        group: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["integration","smoke-reminders","sync-a","sync-b","workers","perf"]' || '["integration","smoke-reminders","sync-a","sync-b","workers"]') }}
     steps:
       # The emulator image, the NDK, the Rust builds and Gradle together
       # can exhaust the runner's free disk, which kills the runner mid-build.
