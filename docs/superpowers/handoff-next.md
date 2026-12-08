@@ -1,126 +1,137 @@
-# Handoff: next session (Takeout cut-over, instant sync, polish, releases)
+# Handoff: next session
 
-Written 2026-12-07 for the next agent, who starts with a clean context. This document covers what to do next, in order. [`handoff-phase4.md`](handoff-phase4.md) is the full phase-4 reference, with the authority documents, what exists and the open questions per area. Read this first, then that, then the spec sections each item names.
+Written 2026-12-07 at the end of a session, for the next agent, who starts with a clean context. It covers where things stand and the candidate next items. **The owner picks which item comes next:** ask before you start one. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
-## State of the world (2026-12-07)
+## State of the world
 
-- **Phases 1–3 are merged into `main` and deployed.** The web app runs at https://prio.rooday.com and the sync server at `/sync`. It's tailnet-only, behind Traefik on the owner's server `intimidator`.
-  - The owner's real account has three devices: the owner's Chrome, their Pixel 10a (signed release APK) and the CLI on this machine (`%APPDATA%\prio-cli`).
-  - The account holds no tasks yet.
-  - The sync key is in the owner's password manager. **Never ask for it, print it, or type it into a page or field.** Only the owner pastes it, or scans it as a QR code.
-- **The repo is `ROODAY/prio`, public, AGPL-3.0-only, with a CLA** (`CLA.md`, `CONTRIBUTING.md`). It moved from the private `Prio-App/prio` on 2026-12-07, with its history rewritten: personal details were scrubbed and commit emails set to GitHub noreply addresses. `Prio-App/prio` is archived and private, the old PRs and branches are kept there. Never commit personal details: real paths, device serials, account names, IPs.
-- **CI is on again:** public repos get free Actions minutes on standard runners. The `ios` job stays manual-only (iOS is deferred). Still run the relevant checks locally before opening a PR; the emulator job is slow (up to about 2.5 h) and has not been green on GitHub yet. Its memory fix is unverified, so watch the first run. The local checks:
-  - Rust: `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`. Sync tests also need `PRIO_SYNC_URL`.
-  - Web: `npm run lint`, `npm run typecheck`, `npm test` and, for UI changes, `npm run e2e` (root README → "Web app").
-  - Mobile:
-    - `flutter analyze` and `flutter test --exclude-tags golden` from `apps/mobile`;
-    - `flutter test --tags golden` for UI changes (Windows only);
-    - for app-behaviour changes, the emulator suite: `flutter test integration_test`, then the `tool/e2e.sh` scenarios. See the root README → "Mobile app".
-  - Run the emulator suite with a hang watcher: fail fast on ANRs.
-  - **Also test release builds on the phone** (see "Release-only bugs" below).
-- **iOS is deferred** until the owner says otherwise: no iOS builds, tests or fixes.
-- **Merging:** the owner has been approving merges one PR at a time in chat. Open a PR, say what was verified locally, and merge only when the owner says to. Commits must be signed (the user's global instructions cover a locked 1Password).
+- **Released: v0.3.1.** It's tagged on `main`, at the merge of #9.
+  - The GitHub release has signed APKs for arm64-v8a, armeabi-v7a and x86_64. They're signed with the same key as the owner's installed app, so they install as updates.
+  - CI published `ghcr.io/rooday/prio-web` and `ghcr.io/rooday/prio-push` as `0.3.1`, `0.3` and `latest`.
+  - The release process is in `apps/mobile/README.md` → "Each release" and the root README → Deployment:
+    1. Bump `pubspec.yaml`. The number after `+` must increase.
+    2. Merge.
+    3. Push a signed `vX.Y.Z` tag to `public`. The `android-release` job then builds the APKs from the signing secrets in the repo.
+- **The owner's deployment** runs on the owner's server, behind Traefik, and is tailnet-only.
+  - **Sync server:** `https://prio.ts.rooday.com/sync`, moved there from `prio.rooday.com` this session with its data intact. `prio.rooday.com` is reserved for the public website. That site is a separate private repo, which another agent is building from its own handoff. It isn't this agent's job.
+  - **Web app:** `https://prio.ts.rooday.com`.
+  - **Compose PR ROODAY/docker-compose#110** (prio-web 0.3.0 → 0.3.1, which brings the favicon) is open. **The owner merges it.** Check whether it has been merged.
+- **The owner's data is in Prio.** The Takeout cut-over is done. The import carries lists, subtasks, stars, times and deadlines. Claude re-created the repeats with the CLI and checked the result against Google read-only in Chrome. The default list carries Google's name ("Inbox"; #10).
+  - Devices: the CLI on this machine (`%APPDATA%\prio-cli`, already moved to the new URL with `prio key-url`), the web app, and the Pixel (signed 0.3.1).
+  - **Never handle the sync key.** Don't print it, ask for it, or type it anywhere. The owner runs anything that prints it in their own terminal, not through `!`.
+- **CI is green and faster (#6, #17):**
+  - Emulator groups run in parallel and take about 9–16 min each.
+  - On PRs, the emulator job runs only when the app changed.
+  - Caches are saved on main only.
+  - A fresh emulator waits to settle before testing (`apps/mobile/tool/wait_device_settled.sh`). Without that wait, a test hangs on a cold boot. The cause is in the script's header comment.
+  - The owner gave a standing OK to merge PRs that are green and were tested locally or are safe. Otherwise, ask.
+  - A token without the `workflow` scope can't merge PRs that change `.github/workflows`. The owner can merge those, or run `gh auth refresh -h github.com -s workflow`.
+- **Also merged this session:**
+  - #11: `prio key-info` and `prio key-url`.
+  - #13: polish. Plurals, "Last synced …", `prio sync` reporting sent changes, `mounted` checks, large-text overflow, stale-notification cleanup, and the scroll perf test judged on the median of 5 runs.
+  - #12: README and `docs/self-hosting.md` (Caddy).
+  - #14 and #16: the instant-sync and server-URL designs.
+  - #15: prio-push.
+- **iOS is deferred** until the owner says otherwise.
 
 ### Tools on this machine
-- **Docker** runs only inside WSL: `wsl -e docker ...`. The `prio-web` image is published from there while CI is off (README → Deployment).
-- **The owner's Pixel** is reachable over `adb` when plugged in (serial `<adb-serial>`, Android 17). The phone has a second profile (user 11) that `adb` can't access, so pass `--user 0` to `adb install` and `pm` commands.
-- **Emulator:** `Medium_Phone_API_36.0` (see the caveats in `handoff-phase4.md`).
-- **Cloudflare CLI:** `cf`, for the `rooday.com` zone. Confirm any DNS change with the owner first.
-- **Keystore:** `C:\Users\<you>\.prio\release.jks`. The signing config is the worktree's git-ignored `apps/mobile/android/key.properties`. If that file is missing (a new worktree), ask the owner to recreate it from their password manager.
+- **Docker** runs only inside WSL: `wsl -e docker ...`.
+- **The owner's Pixel** is reachable over `adb` when plugged in and unlocked (serial `<adb-serial>`). It has a second profile that `adb` can't reach, so pass `--user 0` to `adb install` and `pm`.
+- **Emulators:**
+  - `Medium_Phone_API_36.0` for everyday work.
+  - `prio-ci-34` (API 34, google_apis, x86_64, pixel_6, 2 GB, 2 cores, swiftshader) matches CI exactly. Use it to reproduce CI-only emulator failures, cold-booted with `-wipe-data`. It's how this session's hang was found.
+- **Keystore:** `C:\Users\<you>\.prio\release.jks`. The signing config is the worktree's git-ignored `apps/mobile/android/key.properties`. If it's missing, ask the owner.
 
-## 1. Cut-over: import the real Google Tasks data
+## Candidate next items (owner chooses)
 
-**Why first:** the owner switches off Google Tasks only once their real data is in Prio. The Takeout import now carries subtasks, stars, times and deadlines. The Google Tasks API import (OAuth) was dropped on 2026-12-07; only manual order is missing, and the owner doesn't hand-order. Design: [`specs/2026-12-07-takeout-import-fixes-design.md`](specs/2026-12-07-takeout-import-fixes-design.md). That spec supersedes `handoff-phase4.md` §4 (API import).
+Suggested order, with reasons. Confirm with the owner first.
 
-**Steps** (after the import fixes are merged and released):
-1. The owner requests a fresh Takeout of their real account (Tasks only).
-2. The owner imports it on the web or with the CLI. The report ends with "Re-create these repeats by hand: …" when there are repeating tasks.
-3. Claude re-creates the listed repeats with the CLI (`prio edit --repeat`), from the rules the owner gives.
+### A. Server URL as a per-device setting (half-built, paused)
+**Spec:** [`specs/2026-12-07-server-url-setting-design.md`](specs/2026-12-07-server-url-setting-design.md), merged as #16.
 
-The owner's real Takeout data never goes into the repo (fixtures are synthetic). Google experiments use only the throwaway test account.
+**Why:** today the server URL is baked into the sync key. Moving servers this session forced a new key, a new password-manager entry and a re-join on every device. After the change:
+- the key is only the account;
+- each device has a server URL setting;
+- a "Change server" flow checks the new address first;
+- "this server doesn't have your account" replaces a misleading "Offline";
+- the QR carries both the address and the key;
+- existing devices migrate on update.
 
-**Done means:** the owner's lists, subtasks, stars, times and deadlines match Google, the repeats are set, and the web and phone show the result after a sync.
+The owner said old `prio1:` keys need no long-term support, because they're the only user. Still, migrate their devices without a re-join.
 
-## 2. Instant sync (push)
+**Also in scope:** the join screens show a spinner and "Downloading your tasks… This can take a few seconds for a large account." The owner's join takes 10–15 s. Measured: download takes under 1 s; the time goes to applying about 3,000 tasks. TaskChampion reports no progress, so no progress bar.
 
-**Why:** today the phone syncs when the app opens and about every 15 minutes in the background (WorkManager), and the web syncs every 60 s while open. A reminder set on the web can reach the phone up to 15 minutes late.
+**State:** uncommitted, unreviewed work in the worktree `C:\Users\<you>\Code\worktrees\prio-server-url` (branch `feat/server-url`):
+- core only, 8 files under `crates/prio-core`, about +400/−90;
+- 47 commits behind `main`.
 
-**Defined** (v1 spec §8.2, §8.3, §12 item 13; `handoff-phase4.md` §1–2):
-- **prio-push**, a small Rust service in this repo, sits on `/sync/` as a pass-through proxy in front of `taskchampion-sync-server`.
-  - After a successful "add version" request, it sends a content-free "sync now" to every other device registered under that client id.
-  - The sender is identified by an `X-Prio-Device` header.
-  - It coalesces pushes to at most one per device every few seconds.
-  - Registrations are kept in its own SQLite database.
-- **Transport:** UnifiedPush through **ntfy**, self-hosted in the same compose file. The public ntfy.sh is also safe, because pushes carry no content. FCM is not needed for the owner (`handoff-phase4.md` §3), so skip it unless the owner asks.
-- **On the phone,** a push runs the same sync-then-replan path as the 15-minute worker (`apps/mobile/lib/src/background/`).
+Read it before deciding whether to keep it. Rebasing onto `main` is fine; starting over from the spec is fine too.
 
-**Fits the real deployment like this:** today the Traefik router `prio-sync` (`Host(prio.rooday.com) && PathPrefix(/sync)`, with prefix stripped, priority 200) points at the sync server. prio-push takes over that router and forwards to `prio-sync`. ntfy needs its own route and tailnet name. These are compose changes in the owner's `docker-compose` repo: a PR the owner merges, plus `.env` values the owner sets. Remember the 05:00 auto-deploy fails the whole host if a required variable is unset (`intimidator/systemd/README.md` there).
+**Do it before B:** the phone's instant-sync URL rewrite (`<sync url>/d/<device-id>`) builds on wherever the sync URL lives.
 
-**Open (ask or decide with the owner):**
-- How prio-push detects a successful add-version request in the sync server's HTTP API.
-- How it confirms a client id is allowed.
-- Topic naming and registration.
-- Dropping dead endpoints, and abuse limits.
-- Adding `X-Prio-Device` to the Rust sync client (TaskChampion's HTTP client may need a wrapper).
-- The Settings UI for the transport.
+### B. Instant sync, phone side and deployment
+**Spec:** [`specs/2026-12-07-instant-sync-design.md`](specs/2026-12-07-instant-sync-design.md).
 
-Wake-ups reach the phone only while Tailscale is connected; the 15-minute worker stays as the fallback.
+**State:** the server half, `crates/prio-push`, is merged (#15), and its image is published. The owner approved:
+- the `unifiedpush` Flutter plugin;
+- `axum`, `tracing` and `tracing-subscriber`;
+- self-hosted ntfy (ntfy.sh must also work for other users).
 
-**Done means:** an edit on the web or CLI shows up on the phone within seconds while the app is in the background, and a reminder set on the web fires on the phone on time.
+**Left to do:**
+1. **Phone:** the "Instant sync" row in Settings → Sync, registration, the `/d/<device-id>` sync URL, and running the worker's sync-then-replan on a push. Add the spec's e2e scenario.
+2. **`docs/self-hosting.md`** and `deploy/docker-compose.yml`: Caddy routes `/sync/*` to prio-push, and ntfy is optional. Neither covers push yet.
+3. **Owner's compose PR** (ROODAY/docker-compose):
+   - prio-push takes over the sync router and forwards to the sync server;
+   - ntfy gets its own service and tailnet name.
 
-## 3. Scroll smoothness and polish bugs
+   The owner merges it and sets `.env` values. The 05:00 auto-deploy fails the whole host if a required variable is unset; see `intimidator/systemd/README.md` in that repo.
+4. **The owner installs the ntfy Android app** and points it at their ntfy server.
 
-**Scroll smoothness, the one perf miss.**
-- On the Pixel (120 Hz, profile build), `scroll_smooth` had 30, 37 and 39 of about 560 frames over 16 ms (5.4–6.9%), against a 5% budget.
-- Average build was 3.5–3.8 ms and raster 2.2–2.5 ms, with the worst build at 18–28 ms. So it's occasional spikes, most likely rows built mid-scroll.
-- Profile with DevTools on the phone before changing anything. The lazy list must keep drag-to-reorder and indent (`reorderable_tasks.dart` and its lazy-list rulings in the follow-ups list).
-- To re-measure:
+**Done means:** on the Pixel, with the app in the background, an edit on the web shows up within seconds, and a reminder set on the web for 2 minutes ahead fires on time.
 
-  ```
-  flutter drive --profile --driver=test_driver/integration_test.dart --target=integration_test/perf_test.dart -d <serial> --dart-define=PRIO_KEY=unused --dart-define=SYNC_URL=http://127.0.0.1:1 --dart-define=PRIO_PERF=true --dart-define=PRIO_EMULATOR=false --dart-define=PRIO_PERF_ONLY=scroll
-  ```
-- **Warning:** a profile build on the owner's phone replaces the signed release app and clears its data. Afterwards, reinstall the release APK; the owner joins again by scanning the web Settings QR. Tell the owner before you start.
+### C. Scroll smoothness
+**The miss:**
+- The perf test runs the scroll 5 times and judges the median run.
+- On the Pixel, the median had 68 of 568 frames over 16 ms (12%), against a 5% budget; runs ranged from 43 to 106. This is a real miss, not noise.
 
-**Release-only bugs.** The emulator suite runs debug builds, which missed a release-only failure: the resource shrinker removed the notification icon (fixed in #15). Before a release, install the signed release APK on the Pixel and check that a timed reminder fires and that Mark completed works. Consider adding that to `tool/e2e.sh` as a release-build scenario.
+**What's known:**
+- The cost is laying out each row's text as it scrolls in, about 3 ms per row.
+- The list structure is cheap.
+- No single row widget is to blame: removing keys, background, star, icons or ink changed nothing.
 
-**Bugs and rough edges seen during the 2026-12-07 testing:**
-- The tab label says "1 active tasks", with the wrong plural (`home_screen.dart`).
-- Offline, the status line reads "Offline · synced just now". "Last synced …" would read better.
-- `prio sync` printed "synced (no changes)" right after pushing a local add. It reports only incoming changes; make it say when local changes were sent (`crates/prio-cli`).
-- `tool/e2e.sh` on a real phone:
-  - `pm clear` and `pm list` fail when a second profile exists (use `--user 0`);
-  - the perf scenario uninstalls a release install.
-- Right after a cold emulator boot, one `flutter test integration_test` run had 1 failure that two re-runs didn't reproduce. It's unidentified, because only the log's tail was kept. Keep full logs next time.
-- **Still unchecked on a real device:** importing a Takeout file through the system file picker, and "Create new key" against a server from the app's own screen.
+**Next step:** a DevTools timeline trace against a profile build on the Pixel, before changing code. The likely fix is laying out upcoming rows ahead of time, which needs its own small design. Drag-to-reorder and indent must keep working.
 
-**Older polish items worth doing in the same pass** (details in `plans/2026-12-03-phase1-followups.md` → "Deferred in phase 3"):
-- reminders re-fired by the system at boot miss the "Late:" prefix;
-- the date dialog's time row overflows at 2× text;
-- the calendar rows clip at large text;
-- the `mounted` checks missing after awaits;
-- notifications older than 48 h aren't cleaned up.
+**Warning:** a profile build replaces the signed release app and wipes its data. The data is on the server, so nothing is lost, but tell the owner first. Afterwards:
+- reinstall the release APK from the v0.3.1 release;
+- the owner rejoins by scanning the web's Settings QR.
 
-Leave the rest of that list unless the owner asks.
+To re-measure, run this from `apps/mobile`:
 
-## 4. Releases (version bump and publishing)
+```
+flutter drive --profile --driver=test_driver/integration_test.dart --target=integration_test/perf_test.dart -d <serial> --dart-define=PRIO_KEY=unused --dart-define=SYNC_URL=http://127.0.0.1:1 --dart-define=PRIO_PERF=true --dart-define=PRIO_EMULATOR=false --dart-define=PRIO_PERF_ONLY=scroll
+```
 
-- **Version bump:** already in `apps/mobile/README.md` → "Each release". Bump `version` in `pubspec.yaml`; the number after `+` is the Android versionCode and must increase. Every build so far is `0.3.0+1`, so the first published release must be at least `+2`.
-- **To add to that README:** how to publish.
-  - Build with `flutter build apk --release --split-per-abi`; `app-arm64-v8a-release.apk` is the Pixel's.
-  - Publish it as a GitHub release on this repo, `ROODAY/prio`, which is public. Old org releases are in the archived `Prio-App/releases`.
+### D. Accounts: username and password (design only, later)
+The owner finds a sync key unfriendly and wants username/password eventually, and the same flow for the self-hosted and hosted service. Agreed direction, not designed yet:
+- a random data key, wrapped by an Argon2id key derived from the password (Bitwarden-style);
+- never derive the encryption key from the password directly, because the server operator could brute-force weak passwords;
+- sign-in enforced in prio-push.
 
-    ```
-    gh release upload v<version> -R ROODAY/prio <apk>   # or gh release create v<version> ... if the release doesn't exist yet --title "Prio Android <version>" --notes "..."
-    ```
-  - No Actions minutes are needed. The owner can then install from the release page, or have Obtainium track it.
-  - Publishing is an outward step: confirm with the owner first.
-- **Release tags drive everything** (README → Deployment → Releases): bump `pubspec.yaml`, merge, then tag `vX.Y.Z` and push the tag to `public`. CI publishes `ghcr.io/rooday/prio-web:X.Y.Z`; attach the APK to that tag's GitHub release; Renovate in the owner's `docker-compose` repo then proposes the image bump. `v0.3.0` is the first release tag.
+It needs its own brainstorm once billing is closer. A doesn't block it.
+
+### Smaller loose ends
+- **Release-build check:** the emulator suite runs debug builds. Before a release, install the signed APK on the Pixel and check that a timed reminder fires and that Mark completed works. A release-build `tool/e2e.sh` scenario would automate this.
+- **`tool/e2e.sh` on a real phone:** `pm clear` and `pm list` need `--user 0`, and the perf scenario uninstalls a release install.
+- **Unchecked on a real device:** importing a Takeout file through the system file picker.
+- **Cleanup:** the `prio-ci-34` AVD and the API 34 image take disk space. Ask before deleting them, since they're the CI reproduction setup.
 
 ## Standing rules
 
 Same as `handoff-phase4.md` → "Standing rules", plus:
-- iOS is deferred.
-- Don't trigger CI.
-- Never handle the sync key.
-- Keep the owner's real Google data out of the repo. The primary checkout `C:\Users\<you>\Code\Prio-Client` (with the real `Tasks.json`) is never touched.
-- Work in the worktree `C:\Users\<you>\Code\worktrees\prio-main`, branching from `main`.
+- **Work in worktrees** under `C:\Users\<you>\Code\worktrees\`. `prio-main` tracks `public/main`. Never use Agent `isolation: "worktree"`.
+- **Never touch the primary checkout** `C:\Users\<you>\Code\Prio-Client`.
+- **Push only to `public`** (github.com/ROODAY/prio), never to `origin` (the archived Prio-App/prio).
+- **Commits are signed.** Don't push unsigned commits.
+- **New dependencies need the owner's OK.**
+- **Never handle the sync key.**
+- **Never commit personal details:** real paths, serials, account names, IPs. Use placeholders.
+- **The owner's real Google Tasks account is read-only.** Experiments use only the throwaway test account.
