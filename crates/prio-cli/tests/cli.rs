@@ -380,3 +380,69 @@ fn import_google_lists_repeats_to_recreate() {
         serde_json::json!(["Repeat test", "Sub repeat"])
     );
 }
+
+#[test]
+fn key_info_shows_url_and_client_but_not_the_secret() {
+    let a = tempfile::tempdir().unwrap();
+    let key = prio(a.path(), &["key-generate", "http://127.0.0.1:1"])
+        .trim()
+        .to_string();
+    let info = json(a.path(), &["key-info"]);
+    assert_eq!(info["url"], "http://127.0.0.1:1");
+    let client = info["client_id"].as_str().unwrap().to_string();
+    assert_eq!(client.len(), 36, "{client}");
+    let human = prio(a.path(), &["key-info"]);
+    assert!(human.contains("server: http://127.0.0.1:1"), "{human}");
+    assert!(human.contains(&client), "{human}");
+    assert!(!human.contains(key.trim_start_matches("prio1:")), "{human}");
+    let none = tempfile::tempdir().unwrap();
+    assert!(fail(none.path(), &["key-info"]).contains("no sync key"));
+}
+
+#[test]
+fn key_url_keeps_the_account_and_rejects_bad_urls() {
+    let a = tempfile::tempdir().unwrap();
+    prio(a.path(), &["key-generate", "http://127.0.0.1:1"]);
+    let before = json(a.path(), &["key-info"]);
+    let new_key = prio(a.path(), &["key-url", "https://tasks.example.com/sync"])
+        .trim()
+        .to_string();
+    assert!(new_key.starts_with("prio1:"), "{new_key}");
+    let after = json(a.path(), &["key-info"]);
+    assert_eq!(after["url"], "https://tasks.example.com/sync");
+    assert_eq!(after["client_id"], before["client_id"]);
+    // The printed key is the saved one.
+    let b = tempfile::tempdir().unwrap();
+    prio(b.path(), &["key-set", &new_key]);
+    assert_eq!(json(b.path(), &["key-info"]), after);
+
+    let err = fail(a.path(), &["key-url", "ftp://tasks.example.com"]);
+    assert!(err.contains("http:// or https://"), "{err}");
+    assert_eq!(json(a.path(), &["key-info"]), after);
+}
+
+#[test]
+fn key_url_moves_a_device_to_the_new_address_of_the_same_server() {
+    let Some(url) = prio_core::test_support::sync_url() else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    prio(a.path(), &["add", "Before the move"]);
+    prio(a.path(), &["key-generate", &url]);
+    prio(a.path(), &["sync"]);
+    // Same server, another address for it.
+    let moved = url.replacen("127.0.0.1", "localhost", 1);
+    assert_ne!(moved, url, "the test server URL should use 127.0.0.1");
+    let key = prio(a.path(), &["key-url", &moved]).trim().to_string();
+    prio(a.path(), &["add", "After the move"]);
+    prio(a.path(), &["sync"]);
+    // Another device takes the new key and gets everything.
+    let b = tempfile::tempdir().unwrap();
+    prio(b.path(), &["key-set", &key]);
+    prio(b.path(), &["sync"]);
+    let shown = prio(b.path(), &["show"]);
+    assert!(
+        shown.contains("Before the move") && shown.contains("After the move"),
+        "{shown}"
+    );
+}
