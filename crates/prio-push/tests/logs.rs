@@ -1,0 +1,107 @@
+//! Logs never contain client ids, endpoints or bodies. Its own test binary,
+//! so the global log subscriber sees only this scenario.
+
+mod common;
+
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+
+use common::{Endpoint, Push, SEGMENT, add_version, post_raw};
+use prio_core::test_support::sync_url;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use uuid::Uuid;
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logs_hold_no_client_ids_endpoints_or_bodies() {
+    let Some(url) = sync_url() else { return };
+    let captured = Captured::default();
+    let writer = captured.clone();
+    // The binary's filter, at its most verbose.
+    tracing_subscriber::registry()
+        .with(prio_push::log_filter(tracing::Level::TRACE))
+        .with(tracing_subscriber::fmt::layer().with_writer(move || writer.clone()))
+        .init();
+
+    let push = Push::start(&url, |_| {}).await;
+    let ep = Endpoint::start().await;
+    let client = Uuid::new_v4();
+    let sender = Uuid::new_v4();
+    let names = ["ok-secretpath", "gone-secretpath", "fail-secretpath"];
+    for name in names {
+        assert_eq!(
+            push.register(client, Uuid::new_v4(), &ep.url(name)).await,
+            204
+        );
+    }
+    let body: &'static [u8] = b"segment-body-marker";
+    let dev_url = push.device_url(sender);
+    let resp = post_raw(
+        &dev_url,
+        &format!("add-version/{}", Uuid::nil()),
+        client,
+        SEGMENT,
+        body,
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    for name in names {
+        ep.wait_for(name, 1).await;
+    }
+    ep.wait_for("fail-secretpath", 3).await;
+    // A conflict, a refused endpoint and an unregister log too.
+    assert_eq!(
+        add_version(&dev_url, client, Uuid::nil()).await.status(),
+        409
+    );
+    assert_eq!(
+        push.register(client, sender, "ftp://push.example.com/secretpath")
+            .await,
+        400
+    );
+    let del = reqwest::Client::new()
+        .delete(format!("{}/push/register", push.base))
+        .header("X-Client-Id", client.to_string())
+        .body(format!(r#"{{"device":"{sender}"}}"#));
+    assert_eq!(del.send().await.unwrap().status(), 204);
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+
+    let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    // The capture works, and the interesting events were logged.
+    for event in [
+        "registered",
+        "endpoint gone",
+        "push failed",
+        "push dropped",
+        "unregistered",
+    ] {
+        assert!(logs.contains(event), "no {event:?} in:\n{logs}");
+    }
+    let lower = logs.to_lowercase();
+    let forbidden = [
+        client.to_string(),
+        client.simple().to_string(),
+        ep.base.clone(),
+        ep.base.trim_start_matches("http://").to_string(),
+        "secretpath".to_string(),
+        "push.example.com".to_string(),
+        String::from_utf8(body.to_vec()).unwrap(),
+        prio_push::PUSH_BODY.to_string(),
+    ];
+    for f in forbidden {
+        assert!(!lower.contains(&f.to_lowercase()), "{f:?} in logs:\n{logs}");
+    }
+}

@@ -1,0 +1,275 @@
+//! Shared helpers: an in-process prio-push, a fake UnifiedPush endpoint, a
+//! raw protocol client and a private sync server with an allow list.
+#![allow(dead_code)] // each test binary uses a different subset
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::post;
+use prio_push::{Config, PushService};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+pub const SEGMENT: &str = "application/vnd.taskchampion.history-segment";
+pub const SNAPSHOT: &str = "application/vnd.taskchampion.snapshot";
+
+/// An in-process prio-push on a random local port.
+pub struct Push {
+    /// `http://127.0.0.1:<port><prefix>`: the URL devices sync through.
+    pub base: String,
+    pub service: PushService,
+    _dir: TempDir,
+}
+
+impl Push {
+    pub async fn start(upstream: &str, tweak: impl FnOnce(&mut Config)) -> Push {
+        let dir = TempDir::new().unwrap();
+        let mut cfg = Config::new(upstream.parse().unwrap(), dir.path().to_path_buf());
+        cfg.allow_http_endpoints = true; // the fake endpoint is plain http
+        cfg.coalesce = Duration::from_millis(300);
+        cfg.retry_backoff = Duration::from_millis(50);
+        tweak(&mut cfg);
+        let prefix = cfg.prefix.clone();
+        let service = PushService::new(cfg).unwrap();
+        let addr = serve(service.router()).await;
+        Push {
+            base: format!("http://{addr}{prefix}"),
+            service,
+            _dir: dir,
+        }
+    }
+
+    /// The sync URL of a device with push turned on.
+    pub fn device_url(&self, device: Uuid) -> String {
+        format!("{}/d/{device}", self.base)
+    }
+
+    pub async fn register(&self, client: Uuid, device: Uuid, endpoint: &str) -> u16 {
+        let body = serde_json::json!({
+            "device": device,
+            "transport": "unifiedpush",
+            "endpoint": endpoint,
+        });
+        reqwest::Client::new()
+            .post(format!("{}/push/register", self.base))
+            .header("X-Client-Id", client.to_string())
+            .header("Content-Type", "application/json")
+            .body(serde_json::to_vec(&body).unwrap())
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
+    pub async fn devices(&self, client: Uuid) -> Vec<Uuid> {
+        self.service
+            .registrations(client)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.device)
+            .collect()
+    }
+}
+
+/// Serves `app` on a random local port.
+pub async fn serve(app: Router) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    addr
+}
+
+/// One POST the fake endpoint received.
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub name: String,
+    pub body: Bytes,
+    pub at: Instant,
+}
+
+/// A fake UnifiedPush endpoint. The endpoint `<base>/<name>` answers by the
+/// name's first word: `gone-*` 410, `missing-*` 404, `fail-*` 500, else 200.
+#[derive(Clone)]
+pub struct Endpoint {
+    pub base: String,
+    hits: Arc<Mutex<Vec<Hit>>>,
+}
+
+impl Endpoint {
+    pub async fn start() -> Endpoint {
+        let hits: Arc<Mutex<Vec<Hit>>> = Arc::default();
+        let app = Router::new()
+            .route("/{name}", post(record))
+            .with_state(hits.clone());
+        let addr = serve(app).await;
+        Endpoint {
+            base: format!("http://{addr}"),
+            hits,
+        }
+    }
+
+    pub fn url(&self, name: &str) -> String {
+        format!("{}/{name}", self.base)
+    }
+
+    pub fn hits(&self, name: &str) -> Vec<Hit> {
+        let hits = self.hits.lock().unwrap();
+        hits.iter().filter(|h| h.name == name).cloned().collect()
+    }
+
+    pub fn count(&self, name: &str) -> usize {
+        self.hits(name).len()
+    }
+
+    /// Waits until `name` has at least `n` hits; panics after 10 s.
+    pub async fn wait_for(&self, name: &str, n: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.count(name) < n {
+            assert!(
+                Instant::now() < deadline,
+                "{name}: {} hits, wanted {n}",
+                self.count(name)
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+async fn record(
+    State(hits): State<Arc<Mutex<Vec<Hit>>>>,
+    Path(name): Path<String>,
+    body: Bytes,
+) -> StatusCode {
+    hits.lock().unwrap().push(Hit {
+        name: name.clone(),
+        body,
+        at: Instant::now(),
+    });
+    match name.split('-').next() {
+        Some("gone") => StatusCode::GONE,
+        Some("missing") => StatusCode::NOT_FOUND,
+        Some("fail") => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => StatusCode::OK,
+    }
+}
+
+/// A raw protocol request: `POST <url>/v1/client/<what>` with a body.
+pub async fn post_raw(
+    url: &str,
+    what: &str,
+    client: Uuid,
+    content_type: &str,
+    body: &'static [u8],
+) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("{url}/v1/client/{what}"))
+        .header("X-Client-Id", client.to_string())
+        .header("Content-Type", content_type)
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+/// `add-version/<parent>` with an opaque body (the server doesn't decrypt).
+pub async fn add_version(url: &str, client: Uuid, parent: Uuid) -> reqwest::Response {
+    post_raw(
+        url,
+        &format!("add-version/{parent}"),
+        client,
+        SEGMENT,
+        b"opaque segment",
+    )
+    .await
+}
+
+/// The new version id from a `200` add-version.
+pub fn version_id(resp: &reqwest::Response) -> Uuid {
+    let v = resp.headers()["x-version-id"].to_str().unwrap();
+    Uuid::parse_str(v).unwrap()
+}
+
+/// A private `taskchampion-sync-server` started with `--allow-client-id`.
+/// Killed on drop.
+pub struct AllowListServer {
+    pub url: String,
+    child: Child,
+    _dir: TempDir,
+}
+
+impl Drop for AllowListServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The installed `taskchampion-sync-server`: `$TASKCHAMPION_SYNC_SERVER`, or
+/// the one `cargo install` put in `$CARGO_HOME/bin` (CI installs it there).
+fn sync_server_binary() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("TASKCHAMPION_SYNC_SERVER") {
+        return Some(PathBuf::from(p));
+    }
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|h| PathBuf::from(h).join(".cargo"))
+        })?;
+    let bin = cargo_home.join("bin").join(format!(
+        "taskchampion-sync-server{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    bin.exists().then_some(bin)
+}
+
+impl AllowListServer {
+    /// `None` (after an `eprintln!`) when the binary isn't installed locally.
+    /// Panics if `CI` is set and it's missing.
+    pub async fn start(allowed: Uuid) -> Option<AllowListServer> {
+        let Some(bin) = sync_server_binary() else {
+            if std::env::var_os("CI").is_some() {
+                panic!("taskchampion-sync-server must be installed when CI is set");
+            }
+            eprintln!("taskchampion-sync-server not found; skipping allow-list test");
+            return None;
+        };
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let dir = TempDir::new().unwrap();
+        let child = Command::new(bin)
+            .args(["--listen", &format!("127.0.0.1:{port}")])
+            .args(["--allow-client-id", &allowed.to_string()])
+            .arg("--data-dir")
+            .arg(dir.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let server = AllowListServer {
+            url: format!("http://127.0.0.1:{port}"),
+            child,
+            _dir: dir,
+        };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if reqwest::get(&server.url).await.is_ok() {
+                return Some(server);
+            }
+            assert!(Instant::now() < deadline, "sync server didn't start");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}

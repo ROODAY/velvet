@@ -1,0 +1,118 @@
+//! The prio-push binary. Configuration is read from the environment; see the
+//! crate docs and `deploy/push/README.md`.
+//!
+//! `prio-push healthcheck` checks a running instance's `/healthz` on the
+//! `LISTEN` port and exits 0 or 1, for container health checks (the image has
+//! no shell or curl).
+
+use std::net::SocketAddr;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use prio_push::{Config, DEFAULT_LISTEN, PushService};
+use tracing::{error, info};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return healthcheck().await;
+    }
+    init_logging();
+    let cfg = match Config::from_env() {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            error!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let listen = cfg.listen.clone();
+    let prefix = cfg.prefix.clone();
+    let service = match PushService::new(cfg) {
+        Ok(s) => s,
+        Err(e) => {
+            error!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let listener = match tokio::net::TcpListener::bind(&listen).await {
+        Ok(l) => l,
+        Err(e) => {
+            error!("listening on {listen} failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    service.spawn_sweeper();
+    info!(%listen, prefix = %if prefix.is_empty() { "/" } else { &prefix }, "prio-push listening");
+    match axum::serve(listener, service.router())
+        .with_graceful_shutdown(shutdown())
+        .await
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            error!("server failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `LOG_LEVEL`: error, warn, info (default), debug or trace.
+fn init_logging() {
+    let level = std::env::var("LOG_LEVEL")
+        .ok()
+        .and_then(|l| l.parse::<tracing::Level>().ok())
+        .unwrap_or(tracing::Level::INFO);
+    tracing_subscriber::registry()
+        .with(prio_push::log_filter(level))
+        .with(tracing_subscriber::fmt::layer().with_target(false))
+        .init();
+}
+
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = match signal(SignalKind::terminate()) {
+            Ok(s) => s,
+            Err(_) => return std::future::pending().await,
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+async fn healthcheck() -> ExitCode {
+    let listen = std::env::var("LISTEN")
+        .ok()
+        .filter(|l| !l.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_LISTEN.to_string());
+    let port = listen
+        .trim()
+        .parse::<SocketAddr>()
+        .map(|a| a.port())
+        .ok()
+        .or_else(|| listen.rsplit(':').next()?.parse().ok())
+        .unwrap_or(8080);
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return ExitCode::FAILURE,
+    };
+    match client
+        .get(format!("http://127.0.0.1:{port}/healthz"))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => ExitCode::SUCCESS,
+        _ => ExitCode::FAILURE,
+    }
+}
