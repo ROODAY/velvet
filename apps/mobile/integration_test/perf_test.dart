@@ -40,6 +40,7 @@ import 'package:prio/src/state/views.dart';
 
 import 'perf_frames.dart';
 import 'rig.dart';
+import 'test_log.dart';
 
 const _taskCount = 5000;
 
@@ -177,7 +178,7 @@ void main() {
   // engine is one per process), empty runs both.
   const only = String.fromEnvironment('PRIO_PERF_ONLY');
 
-  testWidgets(
+  loggedTestWidgets(
     'open_list_under_100ms',
     skip: only.isNotEmpty && only != 'open',
     (tester) async {
@@ -244,7 +245,7 @@ void main() {
     },
   );
 
-  testWidgets('scroll_smooth', skip: only.isNotEmpty && only != 'scroll', (
+  loggedTestWidgets('scroll_smooth', skip: only.isNotEmpty && only != 'scroll', (
     tester,
   ) async {
     final rig = await _bootWithFixture();
