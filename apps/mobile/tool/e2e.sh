@@ -114,13 +114,20 @@ wait_marker() { # <log> <marker, E2E-NAME>
 }
   # flutter installs the app for each run and removes it afterwards, so the
   # notification permission is granted from here once it is installed. It is
-  # granted again every two seconds for the whole run (a no-op once granted):
-  # a grant that lands while the install is still settling can be lost, which
-  # left a test waiting on a permission that never came.
+  # checked every two seconds for the whole run and granted again only when
+  # missing: a grant that lands while the install is still settling can be
+  # lost, which left a test waiting on a permission that never came. (Setting
+  # the alarm app-op again when it is already allowed is not harmless: exact
+  # alarms then went missing.)
   run_granted() {
     ( for _ in $(seq 300); do
-        adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2> /dev/null &&
-          adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow 2> /dev/null
+        local p a
+        p="$(adb_ shell dumpsys package "$APP_ID" 2> /dev/null)" || p=
+        grep -q "POST_NOTIFICATIONS: granted=true" <<< "$p" ||
+          adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
+        a="$(adb_ shell appops get "$APP_ID" SCHEDULE_EXACT_ALARM 2> /dev/null)" || a=
+        grep -q "SCHEDULE_EXACT_ALARM: allow" <<< "$a" ||
+          adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow > /dev/null 2>&1 || true
         sleep 2
       done ) &
     local g=$!
