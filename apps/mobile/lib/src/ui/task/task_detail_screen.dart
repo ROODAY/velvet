@@ -307,6 +307,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       context,
       helpText: 'Select deadline',
       initialDate: clampPickable(parseYmd(initial)),
+      currentDate: parseYmd(today),
     );
     if (picked == null || !mounted) return;
     setState(() => _deadline = formatYmd(picked));

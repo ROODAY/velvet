@@ -31,6 +31,9 @@ impl std::fmt::Debug for SyncConfig {
 pub struct SyncOutcome {
     /// Whether the synced data differs from what was there before.
     pub changed: bool,
+    /// Whether this device had changes of its own and they reached the
+    /// server. Joins report `false`: they say only whether data changed.
+    pub sent: bool,
 }
 
 /// Everything needed to pair a device: server, client id and encryption secret.

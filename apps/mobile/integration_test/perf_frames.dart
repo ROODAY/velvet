@@ -16,12 +16,24 @@ class FrameStats {
   double get worstBuild => build.reduce((a, b) => a > b ? a : b);
   int get over16 => total.where((v) => v > 16).length;
 
+  /// The share of frames over 16 ms (two missed vsyncs at 120 Hz).
+  double get over16Rate => over16 / frames;
+
+  /// The [p]th percentile (0–100) of total frame time, in ms.
+  double totalPercentile(double p) {
+    final sorted = [...total]..sort();
+    final i = ((p / 100) * (sorted.length - 1)).round();
+    return sorted[i];
+  }
+
   static double _avg(List<double> v) => v.reduce((a, b) => a + b) / v.length;
 
   String describe() =>
       'avg_build_ms=${avgBuild.toStringAsFixed(2)} '
       'avg_raster_ms=${avgRaster.toStringAsFixed(2)} '
       'worst_build_ms=${worstBuild.toStringAsFixed(2)} '
+      'p90_ms=${totalPercentile(90).toStringAsFixed(1)} '
+      'p99_ms=${totalPercentile(99).toStringAsFixed(1)} '
       'frames=$frames frames_over_16ms=$over16';
 }
 
