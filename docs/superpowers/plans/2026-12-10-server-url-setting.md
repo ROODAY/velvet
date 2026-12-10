@@ -52,7 +52,7 @@ The old address runs no sync server and holds no data while it redirects.
 
 **On the devices' side:**
 - **Native clients (CLI, Android).** TaskChampion's `reqwest` follows the `308` on its own, so syncing keeps working during the overlap. The stored URL still has to be updated.
-  - prio-core's `check_moved(&ServerUrl) -> Result<Option<ServerUrl>>` makes one request: `GET <url>/v1/client/latest-version-id`, with redirects turned off.
+  - prio-core's `check_moved(&ServerUrl) -> Result<Option<ServerUrl>>` makes one request: `GET <url>/v1/client/get-child-version/00000000-0000-0000-0000-000000000000`, with redirects turned off.
   - On a `301` or `308` whose `Location` ends with that same route, the new base is `Location` minus the route.
   - The new base is accepted only if the scheme doesn't downgrade (`https` → `http` is refused), and only if `probe(new, client_id)` reports `HasData`.
   - Clients run it at app start, at most once a day (the last check time is stored with the server URL), and right after any sync error. When it finds a move, the client saves the new URL, says so once ("Your server moved to <host>. Prio now syncs there."), and syncs.
@@ -70,8 +70,8 @@ This comes from reading taskchampion-sync-server 0.7.1 (`src/api/add_version.rs`
 
 **The guard (Task 1):**
 - prio-core wraps the `Server` it syncs through;
-- before an `add_version` with a non-nil parent, it checks `latest_version_id()`, once per sync;
-- if that's nil, the sync stops with `PrioError::UnknownAccount` before anything is uploaded.
+- before an `add_version` with a non-nil parent, it checks `get_child_version(nil)`, once per sync;
+- if that's NoSuchVersion (the server holds no versions for the account), the sync stops with `PrioError::UnknownAccount` before anything is uploaded.
 
 What each case then looks like:
 - **First-time setup:** a plain sync.
@@ -84,9 +84,11 @@ What each case then looks like:
 ## Global constraints
 
 - **Server URL:** `http://` or `https://`, a non-empty host, with surrounding whitespace and a trailing `/` trimmed (`ServerUrl::parse`).
-- **Probe:** `latest_version_id()` on TaskChampion's `Server`, with a throwaway secret.
-  - A nil version or a `404` means NoData; any other version means HasData.
+- **Probe:** `get_child_version(nil)` on TaskChampion's `Server` (`GET <url>/v1/client/get-child-version/00000000-0000-0000-0000-000000000000`), with a throwaway secret.
+  - A version, or `410 Gone`, means HasData. 0.7.1 answers `410` for the nil parent only when the account has data whose early versions were dropped.
+  - `404` (TaskChampion's NoSuchVersion) means NoData.
   - `401` or `403` means Refused; a network or TLS error means Unreachable; anything else means NotASyncServer.
+  - taskchampion-sync-server 0.7.1 has **no** `latest-version-id` route (verified 2026-12-10: its API registers only get-child-version, add-version, snapshot and add-snapshot), so `latest_version_id()` can't be used.
 - **QR and link payload:** `prio://join?server=<url-encoded>&key=<key>`.
 - **Copy:**
   - unknown account: "This server doesn't have your account";
@@ -113,8 +115,8 @@ What each case then looks like:
 ### Task 1: Core: probe, guard, move check, recovery calls
 
 **Files:**
-- Modify: `crates/prio-core/Cargo.toml` (`reqwest` under `native`, after the owner's OK), `src/sync.rs`, `src/engine.rs`, `src/join.rs`, `src/error.rs`, `src/ts.rs`, `src/lib.rs`, `src/test_support.rs`, `tests/wasm.rs`
-- Modify (compile fixes): `crates/prio-push/tests/common/mod.rs`, `tests/logs.rs`, `tests/push.rs`
+- Modify: `crates/prio-core/Cargo.toml` (`reqwest` under `native`; `async-trait` moved from dev to normal dependencies), `src/sync.rs`, `src/store/mod.rs`, `src/engine.rs`, `src/join.rs`, `src/error.rs`, `src/ts.rs`, `src/lib.rs`, `src/test_support.rs`, `tests/wasm.rs`
+- Modify (compile fixes only, keeping today's behaviour by parsing the key's `url` into a `ServerUrl`): `crates/prio-push/tests/*`, `crates/prio-cli/src/main.rs`, `crates/prio-wasm/src/lib.rs`, `apps/mobile/rust/src/api/*.rs`. Later tasks replace these.
 - Test: unit tests in `sync.rs`; `crates/prio-core/tests/server_url.rs` (new)
 
 **Interfaces (produced):**
@@ -137,7 +139,7 @@ What each case then looks like:
   - `probe_404_page_is_no_data` (Review focus 3);
   - `same_account_on_a_second_url_keeps_data` (`127.0.0.1` vs `localhost`);
   - `unguarded_sync_uploads_partial_history`: a raw `Replica::sync` of a synced device to `spawn_sync_server()` succeeds, and a fresh device there sees only the last edit. If TaskChampion errors instead, **stop and report**, because the guard's premise is wrong;
-  - `guard_stops_sync_to_a_server_without_the_account`: `UnknownAccount`, and server 2's latest version is still nil;
+  - `guard_stops_sync_to_a_server_without_the_account`: `UnknownAccount`, and server 2 still answers NoSuchVersion for `get_child_version(nil)`;
   - `guard_allows_first_sync`;
   - `upload_to_empty_server`;
   - `other_device_after_upload`: `HistoryMismatch`, then a same-account `join(..., Some(KeepRemote))` gives the uploader's tasks;
