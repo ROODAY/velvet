@@ -178,6 +178,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       SyncStatus.rejected => "The sync server rejected this device's key",
       SyncStatus.unknownAccount => unknownAccountText,
       SyncStatus.historyMismatch => historyMismatchText,
+      SyncStatus.uploadPending => uploadPendingText(sync.unfinishedUploadTo),
       SyncStatus.error => "Couldn't sync",
     };
     final server = scope.settings.serverUrl;
@@ -478,8 +479,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 /// After a `history_mismatch`: "Use the server's tasks" (asks first: it drops
-/// this device's unsynced changes) or "Merge" (at once). Runs on the stored
-/// key and server inside the sync controller.
+/// this device's unsynced changes) or "Merge" (at once). After
+/// `upload_pending`, "Retry the upload" (to its server) instead of "Merge".
+/// Runs on the stored key and server inside the sync controller.
 class _MismatchOffer extends StatefulWidget {
   const _MismatchOffer({required this.sync});
   final SyncController sync;
@@ -491,11 +493,16 @@ class _MismatchOffer extends StatefulWidget {
 class _MismatchOfferState extends State<_MismatchOffer> {
   bool _busy = false;
 
-  Future<void> _resolve(JoinModeDto mode) async {
+  Future<void> _resolve(JoinModeDto? mode) async {
     final messenger = ScaffoldMessenger.of(context);
+    final retryTo = widget.sync.unfinishedUploadTo;
     setState(() => _busy = true);
     try {
-      await widget.sync.resolveMismatch(mode);
+      if (mode == null) {
+        if (retryTo != null) await widget.sync.uploadTo(retryTo);
+      } else {
+        await widget.sync.resolveMismatch(mode);
+      }
     } on PrioException catch (e) {
       showNote(
         messenger,
@@ -515,7 +522,13 @@ class _MismatchOfferState extends State<_MismatchOffer> {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
-      child: MismatchChoices(busy: _busy, onChoose: _resolve),
+      child: MismatchChoices(
+        busy: _busy,
+        onChoose: _resolve,
+        onRetryUpload: widget.sync.unfinishedUploadTo == null
+            ? null
+            : () => _resolve(null),
+      ),
     );
   }
 }

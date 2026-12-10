@@ -484,6 +484,32 @@ void main() {
       expect(app.sync.status, SyncStatus.idle);
     });
 
+    testWidgets('an unfinished upload: its words, then retry or the '
+        "server's tasks", (tester) async {
+      const target = 'https://new.example.com/sync';
+      final engine = _engine()
+        ..pendingUploadResult = target
+        ..failSyncNext = const PrioException('upload_pending', 'pending');
+      final app = await openSynced(tester, engine);
+      await tester.tap(find.text('Sync now'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          "This device's upload to new.example.com hasn't finished. Retry "
+          "it, or use the server's tasks.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Merge'), findsNothing);
+      expect(find.text("Use the server's tasks"), findsOneWidget);
+      await tester.tap(find.text('Retry the upload'));
+      await tester.pumpAndSettle();
+      expect(engine.uploadServers, [target]);
+      expect(app.settings.serverUrl, target);
+      expect(app.sync.status, SyncStatus.idle);
+      expect(find.text('Retry the upload'), findsNothing);
+    });
+
     testWidgets('unknown account has its words', (tester) async {
       await openSynced(tester, _engine(), status: SyncStatus.unknownAccount);
       expect(

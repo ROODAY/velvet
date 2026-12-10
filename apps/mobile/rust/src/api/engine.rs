@@ -226,7 +226,8 @@ pub async fn join(
 }
 
 /// Uploads this replica to `server`, which must have no data for `key`'s
-/// account (the core probes and refuses otherwise with `invalid_input`).
+/// account (the core probes and refuses otherwise: `invalid_input`, or
+/// `sync_unreachable` / `sync_rejected` for those answers).
 pub async fn upload_to_server(server: String, key: String) -> BridgeResult<SyncResultDto> {
     let cfg = key_config(&server, &key)?;
     let e = engine()?;
@@ -238,6 +239,13 @@ pub async fn upload_to_server(server: String, key: String) -> BridgeResult<SyncR
         })
     })
     .await
+}
+
+/// The server an unfinished `upload_to_server` is for (normalized), if any.
+/// While there is one, syncs and joins to it retry the upload; to any other
+/// server they fail with `upload_pending`, except a `KeepRemote` join.
+pub async fn pending_upload() -> BridgeResult<Option<String>> {
+    Ok(engine()?.pending_upload().await?)
 }
 
 #[cfg(test)]

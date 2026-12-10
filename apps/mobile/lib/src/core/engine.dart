@@ -55,8 +55,14 @@ abstract class EngineApi {
   );
 
   /// Uploads this device's tasks to [server], which must have no data for
-  /// the account; the core probes and refuses otherwise (`invalid_input`).
+  /// the account; the core probes and refuses otherwise (`invalid_input`,
+  /// or `sync_unreachable` / `sync_rejected` for those answers).
   Future<SyncResultDto> uploadToServer(String server, String key);
+
+  /// The server an unfinished [uploadToServer] is for, or null. The core
+  /// keeps it: while set, syncs and joins to it retry the upload, and to any
+  /// other server fail with `upload_pending` (except a keep-remote join).
+  Future<String?> pendingUpload();
 
   /// The canonical form of a server URL. Throws [PrioException]
   /// (`invalid_input`) with the reason.
@@ -233,6 +239,9 @@ class RustEngineApi implements EngineApi {
   @override
   Future<SyncResultDto> uploadToServer(String server, String key) =>
       _guardAsync(() => rust.uploadToServer(server: server, key: key));
+
+  @override
+  Future<String?> pendingUpload() => _guardAsync(rust.pendingUpload);
 
   @override
   String normalizeServer(String url) =>

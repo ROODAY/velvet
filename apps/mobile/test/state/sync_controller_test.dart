@@ -458,6 +458,36 @@ void serverTests() {
     expect(r.settings.pendingUpload, isFalse);
   });
 
+  test('upload_pending names the server and offers a retry there', () async {
+    final r = await rig(DeviceMode.synced);
+    expect(
+      SyncController.statusFor('upload_pending'),
+      SyncStatus.uploadPending,
+    );
+    r.engine.pendingUploadResult = newServer;
+    r.engine.failSyncNext = const PrioException(
+      'upload_pending',
+      "This device's upload to $newServer hasn't finished. Retry it, or use "
+          "the server's tasks.",
+    );
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.uploadPending);
+    expect(r.sync.mismatchOffer, isTrue);
+    expect(r.sync.unfinishedUploadTo, newServer);
+    expect(
+      uploadPendingText(r.sync.unfinishedUploadTo),
+      "This device's upload to new.example.com hasn't finished. Retry it, or "
+      "use the server's tasks.",
+    );
+    // Retrying is the upload to that server, never a sync to the old one.
+    await r.sync.uploadTo(newServer);
+    expect(r.engine.uploadServers, [newServer]);
+    expect(r.engine.syncServers, [oldServer]);
+    expect(r.sync.status, SyncStatus.idle);
+    expect(r.sync.mismatchOffer, isFalse);
+    expect(r.sync.unfinishedUploadTo, isNull);
+  });
+
   test('setServer ends a pending upload', () async {
     final r = await rig(DeviceMode.synced);
     r.settings.pendingUpload = true;

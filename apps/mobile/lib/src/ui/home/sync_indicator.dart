@@ -51,6 +51,10 @@ class SyncIndicator extends StatelessWidget {
             '$historyMismatchText Check Settings.',
             true,
           ),
+          SyncStatus.uploadPending => (
+            '${uploadPendingText(sync.unfinishedUploadTo)} Check Settings.',
+            true,
+          ),
           SyncStatus.error => ('Couldn\'t sync. Check Settings.', true),
         };
         if (text.isEmpty) return const SizedBox.shrink();

@@ -55,6 +55,9 @@ class FakeEngineApi implements EngineApi {
   /// "couldn't ask".
   FutureOr<String?> Function(String server) checkMovedResult = (_) => null;
 
+  /// [pendingUpload]'s answer.
+  String? pendingUploadResult;
+
   /// Thrown by the next [uploadToServer] only.
   PrioException? failUploadNext;
 
@@ -208,6 +211,10 @@ class FakeEngineApi implements EngineApi {
       return syncResult;
     });
   }
+
+  @override
+  Future<String?> pendingUpload() =>
+      _async('pendingUpload', () => pendingUploadResult);
 
   /// Like the core: trims, drops a trailing `/`, needs http(s) and a host.
   @override

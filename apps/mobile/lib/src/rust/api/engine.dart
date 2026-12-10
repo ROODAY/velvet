@@ -89,9 +89,16 @@ Future<SyncResultDto> join({
 );
 
 /// Uploads this replica to `server`, which must have no data for `key`'s
-/// account (the core probes and refuses otherwise with `invalid_input`).
+/// account (the core probes and refuses otherwise: `invalid_input`, or
+/// `sync_unreachable` / `sync_rejected` for those answers).
 Future<SyncResultDto> uploadToServer({
   required String server,
   required String key,
 }) =>
     RustLib.instance.api.crateApiEngineUploadToServer(server: server, key: key);
+
+/// The server an unfinished `upload_to_server` is for (normalized), if any.
+/// While there is one, syncs and joins to it retry the upload; to any other
+/// server they fail with `upload_pending`, except a `KeepRemote` join.
+Future<String?> pendingUpload() =>
+    RustLib.instance.api.crateApiEnginePendingUpload();

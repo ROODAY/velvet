@@ -19,6 +19,7 @@ enum SyncStatus {
   rejected,
   unknownAccount,
   historyMismatch,
+  uploadPending,
   error,
 }
 
@@ -26,6 +27,12 @@ enum SyncStatus {
 const unknownAccountText = "This server doesn't have your account";
 const historyMismatchText =
     "This server's tasks don't match this device's. Choose which to keep.";
+
+/// The words for `upload_pending`: an upload to [server] hasn't finished,
+/// so this device syncs nowhere else until it does (also the web's).
+String uploadPendingText(String? server) =>
+    "This device's upload to ${server == null ? 'another server' : hostOf(server)} "
+    "hasn't finished. Retry it, or use the server's tasks.";
 
 /// How often the server is asked whether it moved, besides after a sync
 /// error.
@@ -111,10 +118,13 @@ class SyncController extends ChangeNotifier {
   SyncStatus status;
   DateTime? lastSynced;
 
-  /// Set by a `history_mismatch` and kept while a later sync runs (its status
-  /// flips to syncing for a moment), so the offer and its confirmation stay
-  /// up. Ended by any other outcome.
+  /// Set by a `history_mismatch` or `upload_pending` and kept while a later
+  /// sync runs (its status flips to syncing for a moment), so the offer and
+  /// its confirmation stay up. Ended by any other outcome.
   bool _mismatch = false;
+
+  /// With `upload_pending`: the server the core's unfinished upload is for.
+  String? _unfinishedUpload;
 
   final StreamController<void> _synced = StreamController<void>.broadcast();
   Timer? _debounceTimer;
@@ -155,12 +165,21 @@ class SyncController extends ChangeNotifier {
   void _setStatus(SyncStatus s) {
     if (_disposed || s == status) return;
     status = s;
-    if (s != SyncStatus.syncing) _mismatch = s == SyncStatus.historyMismatch;
+    if (s != SyncStatus.syncing) {
+      _mismatch =
+          s == SyncStatus.historyMismatch || s == SyncStatus.uploadPending;
+      if (s != SyncStatus.uploadPending) _unfinishedUpload = null;
+    }
     notifyListeners();
   }
 
-  /// Whether to offer "Use the server's tasks" and "Merge".
+  /// Whether to offer "Use the server's tasks" and "Merge" (or, with
+  /// [unfinishedUploadTo], the upload's retry in place of "Merge").
   bool get mismatchOffer => _mismatch;
+
+  /// After `upload_pending`: the server the unfinished upload is for, where
+  /// the offer retries it. Null otherwise.
+  String? get unfinishedUploadTo => _mismatch ? _unfinishedUpload : null;
 
   /// The host the server moved to, once: the next call returns null.
   String? takeMovedNotice() {
@@ -175,6 +194,7 @@ class SyncController extends ChangeNotifier {
     'sync_rejected' => SyncStatus.rejected,
     'unknown_account' => SyncStatus.unknownAccount,
     'history_mismatch' => SyncStatus.historyMismatch,
+    'upload_pending' => SyncStatus.uploadPending,
     _ => SyncStatus.error,
   };
 
@@ -329,7 +349,20 @@ class SyncController extends ChangeNotifier {
       if (result.changed && !_synced.isClosed) _synced.add(null);
     } on PrioException catch (e) {
       if (!_current(token)) return;
-      _setStatus(statusFor(e.kind));
+      final status = statusFor(e.kind);
+      if (status == SyncStatus.uploadPending) {
+        String? to;
+        try {
+          to = await _engine.pendingUpload();
+        } on Object {
+          to = null;
+        }
+        if (!_current(token)) return;
+        _unfinishedUpload = to;
+        // A status that is already uploadPending doesn't notify by itself.
+        if (status == this.status) notifyListeners();
+      }
+      _setStatus(status);
     } on TimeoutException {
       if (_current(token)) _setStatus(SyncStatus.offline);
     } on IOException {

@@ -93,6 +93,8 @@ class _CreateKeyScreenState extends State<CreateKeyScreen> {
         'sync_rejected' => 'The sync server rejected this key.',
         'unknown_account' => unknownAccountText,
         'history_mismatch' => historyMismatchText,
+        // The core's words name the server only, never a key.
+        'upload_pending' => e.message,
         _ => "Couldn't set up sync. Try again.",
       };
       _canRetry = true;
