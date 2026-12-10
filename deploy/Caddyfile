@@ -12,3 +12,11 @@
 		reverse_proxy web:8080
 	}
 }
+
+# Moving to a new address? Keep the old domain doing only this until your
+# devices have followed (see docs/self-hosting.md, "Moving your server").
+# Every request gets a 308 to the same path on the new address.
+#
+# tasks.example.com {
+# 	redir https://new.example.com{uri} 308
+# }

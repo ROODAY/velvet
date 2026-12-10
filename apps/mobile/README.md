@@ -4,8 +4,11 @@ Flutter app for Prio. Data is stored locally and can sync with a Prio server.
 
 ## Sync
 
-Open Settings in the app to join or sync. The server URL defaults to
-`https://prio.rooday.com/sync`.
+Open Settings in the app to join or sync. Pairing takes a server address and a
+key. Scanning the web app's QR code (`prio://join?server=<url>&key=<key>`)
+fills in both. Settings → Sync → Server changes the address later: **Change**,
+then **Check**, and Save is allowed only when the server has your account's
+data. If a server has moved and redirects, the app follows it by itself.
 
 ## Testing
 

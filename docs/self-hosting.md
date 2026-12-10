@@ -15,8 +15,9 @@ phone, browser, CLI -- HTTPS --> Caddy --+
                                          +-- the rest --> prio-web
 ```
 
-There are no accounts. Your devices share a **sync key**, which holds the
-server's address, an id and the encryption secret.
+There are no accounts. Your devices share a **sync key**, which holds an id and
+the encryption secret. Each device also stores the **server address** it syncs
+with, so pairing a device takes the address and the key.
 
 ## 1. Requirements
 
@@ -44,7 +45,7 @@ Use your own domain in the second line. [`deploy/.env.example`](../deploy/.env.e
 lists every setting.
 
 After a few seconds, `https://tasks.example.com` shows the Prio welcome screen.
-If it doesn't, see [Troubleshooting](#7-troubleshooting).
+If it doesn't, see [Troubleshooting](#8-troubleshooting).
 
 ## 3. Create your key and add devices
 
@@ -53,16 +54,18 @@ If it doesn't, see [Troubleshooting](#7-troubleshooting).
    decrypts your tasks. Anyone who has it can read and change your tasks; if
    you lose it and every device, your tasks can't be recovered. Tick "I've
    saved it" and continue.
-3. Add your other devices with the same key:
+3. Add your other devices with the same server address and key:
    - **Android:** install the APK from
      [Releases](https://github.com/ROODAY/prio/releases), choose **Join with
      existing key**, then **Scan QR code**. On the web app, open
      **Settings → Show key** to display the QR code.
    - **Another browser:** open your domain and choose **Join with existing
-     key**, then paste the key.
+     key**, then paste the key. The server field is filled in for you.
    - **Command line:** build the CLI (see the [README](../README.md#command-line)),
-     then read the key from stdin so it stays out of your shell history:
+     then set the server and read the key from stdin so it stays out of your
+     shell history:
      ```sh
+     prio server https://tasks.example.com/sync
      prio key-set -      # paste the key, then Ctrl-D (Ctrl-Z, Enter on Windows)
      prio sync
      ```
@@ -153,7 +156,56 @@ docker compose up -d
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
 
-## 7. Troubleshooting
+## 7. Moving your server
+
+To move Prio to a new address (a new domain, or a new machine), the key stays
+the same. The data moves, and each device changes its server address.
+
+1. Move the `sync-data` volume to the new machine (see
+   [Backups](#5-backups)) and make the new address serve the stack.
+2. Make the old address answer **every** request with a `308 Permanent
+   Redirect` to the same path on the new address. In Caddy:
+   ```
+   tasks.example.com {
+   	redir https://new.example.com{uri} 308
+   }
+   ```
+   [`deploy/Caddyfile`](../deploy/Caddyfile) has this as a commented example.
+   Traefik has an equivalent redirect middleware.
+3. Leave the old address doing only that until your devices have moved. Its
+   access log shows when nothing hits it any more.
+4. Then turn it off.
+
+What the devices do:
+
+- **Android and the CLI** follow the redirect on their own. They check at most
+  once a day and after a sync error, then save the new address and say so
+  ("Your server moved to <host>. Prio now syncs there."). You do nothing.
+- **The web app** can't follow a redirect, and its data belongs to its domain.
+  Open the new address and join again with your key. Your tasks are on the
+  server, so nothing is lost.
+- **A device that was offline** until after you turned the old address off
+  shows "Couldn't reach the server". Change the address by hand: Settings →
+  Sync → Server on Android and the web, `prio server <url>` on the CLI.
+
+### Moving to an empty server
+
+If the new server doesn't have your data (you didn't copy the volume), keep
+one device that has your tasks and:
+
+1. On that device, choose **Settings → Sync → Server → Change**, enter the new
+   address and **Check**. It reports "No Prio data for your account at this
+   address." and offers **Upload this device's tasks to this server**. On the
+   CLI: `prio server <url> --upload`. This is allowed only when the server has
+   no data for your account.
+2. On every other device, change the server the same way. Each one's history
+   no longer matches the server's, so it offers **Use the server's tasks** (it
+   asks first, then replaces this device's tasks) or **Merge**.
+
+The web app can sync only with a server at its own address, so in step 1 use
+the web app served from the new domain.
+
+## 8. Troubleshooting
 
 **The site doesn't load, or the browser warns about the certificate.**
 Caddy couldn't get a certificate. Check that the domain's DNS points at this
@@ -169,8 +221,8 @@ stack, `docker compose ps` shows `web` as `healthy`.
 **The web app's sync button says "Offline" or stays on "Not synced yet".**
 The app can't sync with `https://<your domain>/sync`. Check that
 `docker compose ps` shows `sync` running and look at
-`docker compose logs sync`. The key embeds the server address it was made for:
-a key created on another domain won't sync with this server.
+`docker compose logs sync`. Check the device's server address too (web and
+Android: **Settings → Sync → Server**; CLI: `prio server`).
 
 **An error ending in `404 Not Found`** (the web app shows "Offline"). The
 server doesn't know this key: either it is a new key and the server is locked
@@ -188,6 +240,8 @@ The stack only needs two routes on one origin, so any proxy works:
   stripped**;
 - everything else → prio-web on port 8080.
 
-The apps always sync with `<the web app's origin>/sync`, so keep both on the
-same domain. [`deploy/web/README.md`](../deploy/web/README.md) describes the
+Keep both on the same domain: **the web app can only sync with a server at its
+own address** (`<the web app's origin>/sync`), because its Content Security
+Policy allows connections to itself only and the sync server sends no CORS
+headers. Android and the CLI can use any server address. [`deploy/web/README.md`](../deploy/web/README.md) describes the
 web image.

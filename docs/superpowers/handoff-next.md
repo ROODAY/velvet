@@ -16,7 +16,7 @@ Written 2026-12-07 at the end of a session, for the next agent, who starts with 
   - **Web app:** `https://prio.ts.rooday.com`.
   - **Compose PR ROODAY/docker-compose#110** (prio-web 0.3.0 → 0.3.1, which brings the favicon) is open. **The owner merges it.** Check whether it has been merged.
 - **The owner's data is in Prio.** The Takeout cut-over is done. The import carries lists, subtasks, stars, times and deadlines. Claude re-created the repeats with the CLI and checked the result against Google read-only in Chrome. The default list carries Google's name ("Inbox"; #10).
-  - Devices: the CLI on this machine (`%APPDATA%\prio-cli`, already moved to the new URL with `prio key-url`), the web app, and the Pixel (signed 0.3.1).
+  - Devices: the CLI on this machine (`%APPDATA%\prio-cli`, already on the new URL), the web app, and the Pixel (signed 0.3.1).
   - **Never handle the sync key.** Don't print it, ask for it, or type it anywhere. The owner runs anything that prints it in their own terminal, not through `!`.
 - **CI is green and faster (#6, #17):**
   - Emulator groups run in parallel and take about 9–16 min each.
@@ -26,7 +26,7 @@ Written 2026-12-07 at the end of a session, for the next agent, who starts with 
   - The owner gave a standing OK to merge PRs that are green and were tested locally or are safe. Otherwise, ask.
   - A token without the `workflow` scope can't merge PRs that change `.github/workflows`. The owner can merge those, or run `gh auth refresh -h github.com -s workflow`.
 - **Also merged this session:**
-  - #11: `prio key-info` and `prio key-url`.
+  - #11: `prio key-info` (and a URL command that `prio server` replaced in A).
   - #13: polish. Plurals, "Last synced …", `prio sync` reporting sent changes, `mounted` checks, large-text overflow, stale-notification cleanup, and the scroll perf test judged on the median of 5 runs.
   - #12: README and `docs/self-hosting.md` (Caddy).
   - #14 and #16: the instant-sync and server-URL designs.
@@ -45,28 +45,16 @@ Written 2026-12-07 at the end of a session, for the next agent, who starts with 
 
 Suggested order, with reasons. Confirm with the owner first.
 
-### A. Server URL as a per-device setting (half-built, paused)
-**Spec:** [`specs/2026-12-07-server-url-setting-design.md`](specs/2026-12-07-server-url-setting-design.md), merged as #16.
+### A. Server URL as a per-device setting (done, in PR)
+**Spec:** [`specs/2026-12-07-server-url-setting-design.md`](specs/2026-12-07-server-url-setting-design.md). **Plan:** [`plans/2026-12-10-server-url-setting.md`](plans/2026-12-10-server-url-setting.md). Branch `feat/server-url`.
 
-**Why:** today the server URL is baked into the sync key. Moving servers this session forced a new key, a new password-manager entry and a re-join on every device. After the change:
-- the key is only the account;
-- each device has a server URL setting;
-- a "Change server" flow checks the new address first;
-- "this server doesn't have your account" replaces a misleading "Offline";
-- the QR carries both the address and the key;
-- existing devices migrate on update.
+Done:
+- Each device stores its server address next to its key. Keys stay `prio1:` (item D replaces them), and a key's URL only fills in the server field.
+- CLI: `prio server [url] [--upload]`, `key-generate [--server]`, `key-set`, `key-info`, `join [--server]`. `key-url` is gone.
+- Web and Android: Settings → Sync → Server → Change → Check, with the recovery offers. The QR and link are `prio://join?server=<url>&key=<key>`.
+- Phones and the CLI follow a `301`/`308` server move on their own; the web app can't. [`docs/self-hosting.md`](../self-hosting.md) → "Moving your server".
 
-The owner said old `prio1:` keys need no long-term support, because they're the only user. Still, migrate their devices without a re-join.
-
-**Also in scope:** the join screens show a spinner and "Downloading your tasks… This can take a few seconds for a large account." The owner's join takes 10–15 s. Measured: download takes under 1 s; the time goes to applying about 3,000 tasks. TaskChampion reports no progress, so no progress bar.
-
-**State:** uncommitted, unreviewed work in the worktree `C:\Users\<you>\Code\worktrees\prio-server-url` (branch `feat/server-url`):
-- core only, 8 files under `crates/prio-core`, about +400/−90;
-- 47 commits behind `main`.
-
-Read it before deciding whether to keep it. Rebasing onto `main` is fine; starting over from the spec is fine too.
-
-**Do it before B:** the phone's instant-sync URL rewrite (`<sync url>/d/<device-id>`) builds on wherever the sync URL lives.
+**Owner rollout:** the owner holds their compose update until D is done, so there's one account move. When it's deployed, existing devices fill their server from their key and keep syncing with no action.
 
 ### B. Instant sync, phone side and deployment
 **Spec:** [`specs/2026-12-07-instant-sync-design.md`](specs/2026-12-07-instant-sync-design.md).
@@ -77,7 +65,7 @@ Read it before deciding whether to keep it. Rebasing onto `main` is fine; starti
 - self-hosted ntfy (ntfy.sh must also work for other users).
 
 **Left to do:**
-1. **Phone:** the "Instant sync" row in Settings → Sync, registration, the `/d/<device-id>` sync URL, and running the worker's sync-then-replan on a push. Add the spec's e2e scenario.
+1. **Phone:** the "Instant sync" row in Settings → Sync, registration, the `/d/<device-id>` sync URL (built on the stored server URL from A), and running the worker's sync-then-replan on a push. Add the spec's e2e scenario.
 2. **`docs/self-hosting.md`** and `deploy/docker-compose.yml`: Caddy routes `/sync/*` to prio-push, and ntfy is optional. Neither covers push yet.
 3. **Owner's compose PR** (ROODAY/docker-compose):
    - prio-push takes over the sync router and forwards to the sync server;
@@ -85,6 +73,11 @@ Read it before deciding whether to keep it. Rebasing onto `main` is fine; starti
 
    The owner merges it and sets `.env` values. The 05:00 auto-deploy fails the whole host if a required variable is unset; see `intimidator/systemd/README.md` in that repo.
 4. **The owner installs the ntfy Android app** and points it at their ntfy server.
+
+**For B, cross-origin web sync.** The web CSP is `connect-src 'self'` and taskchampion-sync-server sends no CORS headers, so the web app can only sync with a server at its own address. The plan:
+- list the allowed sync origins in the web deploy config (the CSP);
+- add CORS headers in prio-push, which sits in front of the sync server in B, or in Caddy or Traefik;
+- otherwise keep the strict CSP, because the web app holds the key and the decrypted tasks.
 
 **Done means:** on the Pixel, with the app in the background, an edit on the web shows up within seconds, and a reminder set on the web for 2 minutes ahead fires on time.
 
@@ -110,13 +103,30 @@ To re-measure, run this from `apps/mobile`:
 flutter drive --profile --driver=test_driver/integration_test.dart --target=integration_test/perf_test.dart -d <serial> --dart-define=PRIO_KEY=unused --dart-define=SYNC_URL=http://127.0.0.1:1 --dart-define=PRIO_PERF=true --dart-define=PRIO_EMULATOR=false --dart-define=PRIO_PERF_ONLY=scroll
 ```
 
-### D. Accounts: username and password (design only, later)
-The owner finds a sync key unfriendly and wants username/password eventually, and the same flow for the self-hosted and hosted service. Agreed direction, not designed yet:
+### D. Accounts: username and password (next, then billing)
+**D is next, then billing.** The owner finds a sync key unfriendly and wants username/password eventually, and the same flow for the self-hosted and hosted service. A's keys stay `prio1:` until D replaces them with a 1Password-style Secret Key. Agreed direction, not designed yet:
 - a random data key, wrapped by an Argon2id key derived from the password (Bitwarden-style);
 - never derive the encryption key from the password directly, because the server operator could brute-force weak passwords;
 - sign-in enforced in prio-push.
 
-It needs its own brainstorm once billing is closer. A doesn't block it.
+It needs its own brainstorm. A is done, so the server setting is ready for it.
+
+**For D/billing, custom clients.** End-to-end encryption makes any client that speaks the TaskChampion protocol a full client, Taskwarrior included. Billing attaches to the hosted server.
+- Today the client_id is the only credential.
+- D's sign-in token would shut out stock Taskwarrior.
+- A middle path: prio-push also accepts client IDs tied to paid accounts. The sync server already has `--allow-client-id` (`-C`, repeatable; checked with `taskchampion-sync-server --help`).
+- Decide in the D/billing brainstorm.
+
+### Known follow-ups (from A)
+- **P1 (predates A):** fresh Prio devices can't join snapshot-only histories. Prio never creates one now that the guard exists.
+- **Stuck pending upload on Android:** if the new server gains data after a failed upload, retries are refused. Turning off sync and rejoining is the safe way out; "change back to the old server" is not safe. Add an in-place join-with-Merge/KeepRemote escape.
+- **The moved notice** appears only the next time Settings opens.
+- **Other deferred minors** (details in `.superpowers/sdd/2026-12-10-server-url-setting/progress.md`):
+  - core: `ServerUrl::parse` accepts `?` and `#`; `check_moved` returns Err when the old base is unreachable; `upload_to_server`'s error text says "already has data" for unreachable and refused servers;
+  - CLI: `prio server --json` prints two JSON documents; a corrupt `server.url` is silently refilled from the key; the CLI saves `server.url` before core refuses an upload;
+  - web: a `clearKey` versus fill-in race; `MismatchOffer` may show a raw error; the unknown-account status doesn't point to Change → Upload;
+  - Android: a stale per-isolate prefs cache can let a late move overwrite a newer server; the join form's server field is filled only when empty; `serverUrl` is written before the pending-upload marker; background and foreground upload retries may overlap; `tool/e2e.sh` doesn't fail when its second server never starts;
+  - wasm: a clippy `collapsible_if` on the wasm target.
 
 ### Smaller loose ends
 - **Release-build check:** the emulator suite runs debug builds. Before a release, install the signed APK on the Pixel and check that a timed reminder fires and that Mark completed works. A release-build `tool/e2e.sh` scenario would automate this.
