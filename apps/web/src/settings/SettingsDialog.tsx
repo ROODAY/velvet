@@ -50,6 +50,11 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
     };
   }, [open, engine, mode, serverVersion]);
   const foreign = foreignKeyWarning(server, location.origin);
+  // The mismatch offer stays up while a background sync runs (each one fails the same way until the person chooses):
+  // unmounting it would drop an open confirmation.
+  const [mismatch, setMismatch] = useState(false);
+  const settled = state.status === "syncing" ? mismatch : state.status === "history_mismatch";
+  if (settled !== mismatch) setMismatch(settled);
   const choices = prefs.reminderMinutes !== null && !REMINDER_CHOICES.includes(prefs.reminderMinutes) ? [...REMINDER_CHOICES, prefs.reminderMinutes].sort((a, b) => a - b) : REMINDER_CHOICES;
 
   return (
@@ -67,7 +72,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
                   Sync now
                 </Button>
               </Box>
-              {state.status === "history_mismatch" && <MismatchOffer />}
+              {mismatch && <MismatchOffer />}
               {server !== null && <ServerSetting server={server} onChanged={() => setServerVersion((v) => v + 1)} />}
               {foreign && <Alert severity="warning">{foreign}</Alert>}
               <KeyPanel />

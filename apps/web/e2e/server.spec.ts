@@ -201,13 +201,28 @@ secondServer("upload to an empty server, then another device keeps the server's 
   await twoDevices(a, b, "Before the move");
   await add(a, "Only on the new server");
   await uploadFrom(a);
+  // A change b never syncs to the old server (which b can't reach from here on; /sync2 is not matched).
+  await b.route("**/sync/**", (r) => r.abort());
+  await add(b, "Unsynced on b");
 
   const dialog = await moveToMismatch(b);
+  await expect(dialog.getByText("Remove this device's tasks and use the ones from the server.", { exact: false })).toBeVisible();
+  const confirm = b.getByRole("dialog", { name: "Replace the tasks on this device?" });
+  // Cancel changes nothing: the unsynced change stays and the offer remains.
   await dialog.getByRole("button", { name: "Use the server's tasks" }).click();
+  await expect(confirm.getByText("This device's tasks will be removed and replaced with the server's. Changes made on this device that never synced will be lost.")).toBeVisible();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toBeHidden();
+  await expect(dialog.getByText("This server's tasks don't match this device's. Choose which to keep.")).toBeVisible();
+  await expect(title(b, "Unsynced on b")).toBeVisible();
+  // Confirm replaces this device's tasks with the server's.
+  await dialog.getByRole("button", { name: "Use the server's tasks" }).click();
+  await confirm.getByRole("button", { name: "Replace this device's tasks" }).click();
   await expect(dialog.getByText(/^Synced /)).toBeVisible({ timeout: 15_000 });
   await expect(dialog.getByRole("button", { name: "Use the server's tasks" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(title(b, "Only on the new server")).toBeVisible();
+  await expect(title(b, "Unsynced on b")).toHaveCount(0);
   // And both keep syncing there.
   await add(b, "From b");
   await syncNow(b);
@@ -251,4 +266,48 @@ secondServer("a sync to a server without the account says so", async ({ freshPag
   await syncNow(a);
   await expect(a.getByRole("button", { name: "This server doesn't have your account" })).toBeVisible({ timeout: 15_000 });
   await expect(title(a, "Here")).toBeVisible();
+});
+
+/** A device with no tasks of its own uploads to the empty second server; a new device joining there finds the account. */
+async function uploadEmptyThenJoin(a: Page, browser: Browser, second: string) {
+  await uploadFrom(a);
+  const key = await a.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
+  const secondUrl = new URL("/sync2", a.url()).href;
+  const c = await newPage(browser);
+  await routeSecond(c, second);
+  await openApp(c, { paired: false });
+  await c.getByRole("button", { name: "Join with existing key" }).click();
+  await c.getByRole("textbox", { name: "Sync key" }).fill(key);
+  await c.getByRole("textbox", { name: "Server" }).fill(secondUrl);
+  await c.getByRole("button", { name: "Join", exact: true }).click();
+  await c.getByTestId("list-card").first().waitFor({ timeout: 15_000 });
+  expect((await serverInfo(c)).server).toBe(secondUrl);
+  expect(await c.evaluate((s) => window.__prio!.call({ op: "probeServer", server: s }), secondUrl)).toBe("has_data");
+  // The account works there: a change from c reaches a.
+  await add(c, "From c");
+  await syncNow(c);
+  await syncNow(a);
+  await expect(title(a, "From c")).toBeVisible();
+  await c.context().close();
+}
+
+secondServer("a freshly joined device with no tasks can upload to an empty server", async ({ freshPage: a, browser, second }) => {
+  test.setTimeout(90_000);
+  await routeSecond(a, second);
+  await openApp(a, { paired: false });
+  await a.getByRole("button", { name: "Create new key" }).click();
+  await a.getByRole("checkbox", { name: "I've saved it" }).check();
+  await a.getByRole("button", { name: "Continue" }).click();
+  await a.getByTestId("list-card").first().waitFor();
+  expect(await a.evaluate(() => window.__prio!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }).then((v) => v.open.length))).toBe(0);
+  await uploadEmptyThenJoin(a, browser, second);
+});
+
+secondServer("a device that never reached its server can upload to an empty server", async ({ freshPage: a, browser, second }) => {
+  test.setTimeout(90_000);
+  await routeSecond(a, second);
+  await a.route("**/sync/**", (r) => r.abort()); // the first server is never reached
+  await openApp(a);
+  expect((await syncNow(a)).status).toBe("offline");
+  await uploadEmptyThenJoin(a, browser, second);
 });

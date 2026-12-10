@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Alert, Box, Button, TextField, Typography } from "@mui/material";
 import type { ServerProbe } from "../engine/rpc";
 import { foreignKeyWarning } from "../lib/joinLink";
-import { CreateKey, JoinFlow, invalidKeyMessage } from "../onboarding/JoinFlow";
+import { ConfirmDialog } from "../dialogs/ConfirmDialog";
+import { CHOICES, CreateKey, JoinFlow, invalidKeyMessage } from "../onboarding/JoinFlow";
 import { useEngine } from "../state/EngineProvider";
 
 export const PROBE_TEXT: Record<ServerProbe, string> = {
@@ -116,13 +117,20 @@ export function ServerSetting({ server, onChanged }: { server: string; onChanged
   );
 }
 
-/** After "This server's tasks don't match this device's": rejoin keeping the server's tasks, or merge both. */
+const help = (mode: "KeepRemote" | "Merge") => CHOICES.find((c) => c.mode === mode)!.help;
+
+/**
+ * After "This server's tasks don't match this device's": rejoin keeping the server's tasks, or merge both. Keeping the
+ * server's tasks removes this device's, including changes that never synced anywhere, so it needs a confirmation.
+ */
 export function MismatchOffer() {
   const engine = useEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const resolve = async (mode: "KeepRemote" | "Merge") => {
     if (!engine) return;
+    setConfirming(false);
     setBusy(true);
     setError(null);
     try {
@@ -136,14 +144,26 @@ export function MismatchOffer() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-        <Button variant="outlined" disabled={!engine || busy} onClick={() => void resolve("KeepRemote")}>
+        <Button variant="outlined" disabled={!engine || busy} onClick={() => setConfirming(true)}>
           Use the server's tasks
         </Button>
         <Button variant="outlined" disabled={!engine || busy} onClick={() => void resolve("Merge")}>
           Merge
         </Button>
       </Box>
+      <Typography variant="body2" color="text.secondary">
+        Use the server's tasks: {help("KeepRemote")} Merge: {help("Merge")}
+      </Typography>
       {error && <Alert severity="error">{error}</Alert>}
+      <ConfirmDialog
+        open={confirming}
+        title="Replace the tasks on this device?"
+        message="This device's tasks will be removed and replaced with the server's. Changes made on this device that never synced will be lost."
+        confirmLabel="Replace this device's tasks"
+        destructive
+        onConfirm={() => void resolve("KeepRemote")}
+        onClose={() => setConfirming(false)}
+      />
     </Box>
   );
 }

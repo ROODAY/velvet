@@ -96,7 +96,7 @@ export function CreateKey({ onDone, onBack }: { onDone(): void; onBack(): void }
   );
 }
 
-const CHOICES: { mode: JoinMode; label: string; help: string }[] = [
+export const CHOICES: { mode: JoinMode; label: string; help: string }[] = [
   { mode: "Merge", label: "Merge", help: "Keep both. Lists with the same name are combined." },
   { mode: "KeepLocal", label: "Keep this device's tasks", help: "Replace the tasks on the server with this device's. Your other devices will lose their tasks the next time they sync." },
   { mode: "KeepRemote", label: "Keep the server's tasks", help: "Remove this device's tasks and use the ones from the server." },
