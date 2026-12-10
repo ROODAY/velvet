@@ -658,3 +658,45 @@ fn key_url_is_gone() {
     let err = fail(a.path(), &["key-url", "https://tasks.example.com/sync"]);
     assert!(err.contains("unrecognized subcommand"), "{err}");
 }
+
+/// After an upload that failed once the replica was rebuilt, the old server
+/// is refused (by `server`, `sync` and `join`) and the setting stays; the
+/// next sync to the new server finishes the upload.
+#[test]
+fn server_after_a_failed_upload_is_refused() {
+    use prio_core::test_support::{Fault, fault_proxy};
+    let (Some(s1), Some(s2)) = (spawn_sync_server(), spawn_sync_server()) else {
+        return;
+    };
+    let proxy = fault_proxy(&s2.url);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    prio(a, &["add", "from a"]);
+    prio(a, &["server", &s1.url]);
+    let key = prio(a, &["key-generate"]).trim().to_string();
+    prio(a, &["sync"]);
+    proxy.fail("add-version", Fault::Refuse);
+    fail(a, &["server", &proxy.url, "--upload"]);
+    assert_eq!(saved_server(a), proxy.url);
+
+    let err = fail(a, &["server", &s1.url]);
+    assert!(
+        err.contains(&format!(
+            "This device's upload to {} hasn't finished",
+            proxy.url
+        )) && err.contains(&format!("prio server {} --upload", proxy.url))
+            && err.contains("prio join --keep-server"),
+        "{err}"
+    );
+    assert!(!err.contains(key.trim_start_matches("prio1:")));
+    assert_eq!(saved_server(a), proxy.url, "the refused server isn't saved");
+    let err = fail(a, &["join", &key, "--server", &s1.url]);
+    assert!(err.contains("hasn't finished"), "{err}");
+    assert_eq!(saved_server(a), proxy.url);
+
+    proxy.heal();
+    prio(a, &["sync"]);
+    let b = tempfile::tempdir().unwrap();
+    prio(b.path(), &["join", &key, "--server", &proxy.url]);
+    assert!(prio(b.path(), &["show"]).contains("from a"));
+}

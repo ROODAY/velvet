@@ -522,6 +522,9 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     "{sentence} This device has synced before: run `prio server <url> --upload` to upload its tasks."
                 );
             }
+            if !upload {
+                refuse_if_upload_pending(engine, &url).await?;
+            }
             if json {
                 print_json(&serde_json::json!({ "probe": found }))?;
             } else {
@@ -530,7 +533,10 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             write_server(dir, &url, None)?;
             if upload {
                 let key = key.ok_or_else(|| anyhow!("no sync key: use key-generate or key-set"))?;
-                engine.upload_to_server(key.config(&url, false)).await?;
+                engine
+                    .upload_to_server(key.config(&url, false))
+                    .await
+                    .map_err(explain)?;
                 write_last_client(dir, key.client_id);
                 write_server(dir, &url, Some(Utc::now()))?;
             } else if key.is_some() {
@@ -573,6 +579,9 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     None => ServerUrl::parse(&key.url)?,
                 },
             };
+            if mode != Some(JoinMode::KeepRemote) {
+                refuse_if_upload_pending(engine, &server).await?;
+            }
             let cfg = key.config(&server, false);
             if mode.is_none() && engine.check_join(cfg.clone(), last).await?.ask {
                 bail!(
@@ -582,7 +591,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             // The key is stored only after the join succeeded, in every mode: a
             // failed join (even a keep-server wipe) rolls back or leaves an
             // emptied replica, and a retry converges.
-            let outcome = engine.join(cfg, last, mode).await?;
+            let outcome = engine.join(cfg, last, mode).await.map_err(explain)?;
             write_key(dir, &encoded, false)?;
             write_server(dir, &server, Some(Utc::now()))?;
             write_last_client(dir, key.client_id);
@@ -698,6 +707,27 @@ fn probe_sentence(p: ServerProbe) -> &'static str {
     }
 }
 
+/// The CLI's words for an error: an unfinished upload says how to finish it
+/// or leave it; anything else is the core's message.
+fn explain(e: PrioError) -> anyhow::Error {
+    match e {
+        PrioError::UploadPending(url) => anyhow!(
+            "This device's upload to {url} hasn't finished. Run `prio server {url} --upload` to retry it, or `prio join --keep-server <key> --server <url>` to use a server's tasks instead (this device's tasks are replaced)"
+        ),
+        e => e.into(),
+    }
+}
+
+/// Refuses, before anything is saved, to point this device at `server`
+/// while an upload to another server is unfinished (the core would refuse
+/// the sync anyway; this keeps the setting on the upload's server).
+async fn refuse_if_upload_pending(engine: &Engine, server: &ServerUrl) -> Result<()> {
+    match engine.pending_upload().await? {
+        Some(p) if p != server.as_str() => Err(explain(PrioError::UploadPending(p))),
+        _ => Ok(()),
+    }
+}
+
 /// The host (and port) of a server URL, for messages.
 fn host_of(url: &ServerUrl) -> &str {
     let rest = url.as_str().split_once("://").map_or("", |(_, r)| r);
@@ -758,7 +788,7 @@ async fn sync_saved(engine: &Engine, dir: &Path, json: bool, key: Option<String>
                 PrioError::HistoryMismatch(_) => anyhow!(
                     "This server's tasks don't match this device's. Choose which to keep. Run `prio join --keep-server <key>` (or `--merge`)"
                 ),
-                e => e.into(),
+                e => explain(e),
             });
         }
     };
