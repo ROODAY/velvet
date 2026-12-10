@@ -81,7 +81,9 @@ class _CreateKeyScreenState extends State<CreateKeyScreen> {
         'sync_unreachable' =>
           "Couldn't reach the sync server. Check the address and your "
               'connection, then try again.',
-        'sync_rejected' => 'The sync server rejected this key.',
+        'sync_rejected' ||
+        'unknown_account' ||
+        'history_mismatch' => 'The sync server rejected this key.',
         _ => "Couldn't set up sync. Try again.",
       };
       _canRetry = true;

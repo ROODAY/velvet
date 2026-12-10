@@ -136,7 +136,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     } catch (e) {
       if (epoch !== keyEpoch) return;
       const body = toErrorBody(e);
-      const status = body.kind === "sync_rejected" ? "rejected" : body.kind === "sync_unreachable" ? "offline" : "idle";
+      // unknown_account and history_mismatch show as rejected until they get statuses of their own.
+      const rejected = body.kind === "sync_rejected" || body.kind === "unknown_account" || body.kind === "history_mismatch";
+      const status = rejected ? "rejected" : body.kind === "sync_unreachable" ? "offline" : "idle";
       if (status === "idle") console.error("prio worker: sync failed", body);
       setSyncState({ status, lastSyncedMs: syncState.lastSyncedMs });
     }

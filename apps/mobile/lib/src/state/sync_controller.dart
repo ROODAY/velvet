@@ -139,7 +139,10 @@ class SyncController extends ChangeNotifier {
       _setStatus(switch (e.kind) {
         // Never an error to the person: offline, last synced unchanged.
         'sync_unreachable' => SyncStatus.offline,
-        'sync_rejected' => SyncStatus.rejected,
+        // Until they get statuses of their own.
+        'sync_rejected' ||
+        'unknown_account' ||
+        'history_mismatch' => SyncStatus.rejected,
         _ => SyncStatus.error,
       });
     } on TimeoutException {

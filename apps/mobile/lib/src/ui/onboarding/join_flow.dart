@@ -88,7 +88,9 @@ class _JoinFlowState extends State<JoinFlow> {
         'sync_unreachable' =>
           "Couldn't reach the sync server. Check your connection, then try "
               'again.',
-        'sync_rejected' => 'The sync server rejected this key.',
+        'sync_rejected' ||
+        'unknown_account' ||
+        'history_mismatch' => 'The sync server rejected this key.',
         _ => "Couldn't join. Try again.",
       };
     }

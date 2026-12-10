@@ -111,6 +111,11 @@ void main() {
     r.engine.failNext = const PrioException('sync_rejected', 'no');
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.rejected);
+    for (final kind in ['unknown_account', 'history_mismatch']) {
+      r.engine.failNext = PrioException(kind, 'no');
+      await r.sync.syncNow();
+      expect(r.sync.status, SyncStatus.rejected, reason: kind);
+    }
     r.engine.failNext = const PrioException('corrupt', 'bad');
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.error);

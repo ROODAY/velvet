@@ -290,6 +290,32 @@ void main() {
     expect(find.text('Settings'), findsOneWidget);
   });
 
+  for (final kind in ['unknown_account', 'history_mismatch']) {
+    testWidgets('join_$kind is shown as rejected', (tester) async {
+      final engine = _engine()..failNext = PrioException(kind, 'no');
+      final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+      await _joinWith(tester);
+      expect(find.text('The sync server rejected this key.'), findsOneWidget);
+      expect(app.backend.value, isNull);
+    });
+
+    testWidgets('create_$kind is shown as rejected', (tester) async {
+      final engine = _engine()
+        ..generatedKey = 'prio1:generatedkey'
+        ..failSyncNext = PrioException(kind, 'no');
+      final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+      await _open(tester, 'Create new key');
+      await tester.tap(find.text('Create key'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text("I've saved it"));
+      await tester.pump();
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('The sync server rejected this key.'), findsOneWidget);
+      expect(app.backend.value, isNull);
+    });
+  }
+
   testWidgets('create_offline_stores_nothing', (tester) async {
     final engine = _engine()
       ..generatedKey = 'prio1:generatedkey'
