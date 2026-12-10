@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/engine.dart';
 import '../../state/settings.dart';
+import '../../state/sync_controller.dart'
+    show historyMismatchText, unknownAccountText;
 import '../scope.dart';
 import 'key_display.dart';
 import 'pairing.dart';
@@ -19,8 +21,11 @@ class CreateKeyScreen extends StatefulWidget {
 }
 
 class _CreateKeyScreenState extends State<CreateKeyScreen> {
-  final _url = TextEditingController(text: defaultServerUrl);
+  final _url = TextEditingController();
   String? _key;
+
+  /// The normalized server the key was created for.
+  String? _server;
   bool _saved = false;
   bool _busy = false;
   String? _error;
@@ -46,15 +51,18 @@ class _CreateKeyScreenState extends State<CreateKeyScreen> {
 
   void _generate() {
     final scope = PrioScope.of(context);
-    final url = _url.text.trim();
     try {
-      final key = scope.engine.generateKey(url);
+      final server = checkServerField(scope.engine, _url.text);
+      final key = scope.engine.generateKey(server);
       setState(() {
         _key = key;
+        _server = server;
         _error = null;
         _canRetry = false;
         _saved = false;
       });
+    } on BadServer catch (e) {
+      setState(() => _error = e.message);
     } on PrioException {
       setState(() => _error = "That isn't a valid server address.");
     }
@@ -62,7 +70,8 @@ class _CreateKeyScreenState extends State<CreateKeyScreen> {
 
   Future<void> _continue() async {
     final key = _key;
-    if (key == null) return;
+    final server = _server;
+    if (key == null || server == null) return;
     final scope = PrioScope.of(context);
     setState(() {
       _busy = true;
@@ -72,8 +81,8 @@ class _CreateKeyScreenState extends State<CreateKeyScreen> {
     var ok = false;
     try {
       await scope.sync.holdForJoin(() async {
-        await scope.engine.sync(key);
-        await storeKey(scope, key);
+        await scope.engine.sync(server, key);
+        await storeKey(scope, key, server);
       });
       ok = true;
     } on PrioException catch (e) {
@@ -81,9 +90,9 @@ class _CreateKeyScreenState extends State<CreateKeyScreen> {
         'sync_unreachable' =>
           "Couldn't reach the sync server. Check the address and your "
               'connection, then try again.',
-        'sync_rejected' ||
-        'unknown_account' ||
-        'history_mismatch' => 'The sync server rejected this key.',
+        'sync_rejected' => 'The sync server rejected this key.',
+        'unknown_account' => unknownAccountText,
+        'history_mismatch' => historyMismatchText,
         _ => "Couldn't set up sync. Try again.",
       };
       _canRetry = true;

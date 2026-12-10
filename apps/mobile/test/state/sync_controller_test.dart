@@ -19,8 +19,22 @@ class Rig {
   late final SyncController sync;
   final FakeClock clock = FakeClock(DateTime(2026, 12, 3, 12));
 
-  Future<void> init({required DeviceMode mode, String? key = 'prio1:k'}) async {
-    SharedPreferences.setMockInitialValues({'mode': mode.name});
+  Future<void> init({
+    required DeviceMode mode,
+    String? key = 'prio1:k',
+    String? server = oldServer,
+    bool moveCheckDue = false,
+  }) async {
+    SharedPreferences.setMockInitialValues({
+      'mode': mode.name,
+      'serverUrl': ?server,
+      // Checked an hour ago unless the test wants the daily check.
+      if (!moveCheckDue)
+        'lastMoveCheck': clock
+            .now()
+            .subtract(const Duration(hours: 1))
+            .millisecondsSinceEpoch,
+    });
     settings = await AppSettings.load();
     sync = SyncController(
       engine,
@@ -33,14 +47,28 @@ class Rig {
   int get syncs => engine.calls.where((c) => c == 'sync').length;
 }
 
-Future<Rig> rig(DeviceMode mode, {String? key = 'prio1:k'}) async {
+const oldServer = 'https://tasks.example.com/sync';
+const newServer = 'https://new.example.com/sync';
+
+Future<Rig> rig(
+  DeviceMode mode, {
+  String? key = 'prio1:k',
+  String? server = oldServer,
+  bool moveCheckDue = false,
+}) async {
   final r = Rig();
-  await r.init(mode: mode, key: key);
+  await r.init(
+    mode: mode,
+    key: key,
+    server: server,
+    moveCheckDue: moveCheckDue,
+  );
   return r;
 }
 
 void main() {
   hangGuardTests();
+  serverTests();
   test('local_mode_never_syncs', () async {
     final r = await rig(DeviceMode.local);
     fakeAsync((fa) {
@@ -111,11 +139,12 @@ void main() {
     r.engine.failNext = const PrioException('sync_rejected', 'no');
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.rejected);
-    for (final kind in ['unknown_account', 'history_mismatch']) {
-      r.engine.failNext = PrioException(kind, 'no');
-      await r.sync.syncNow();
-      expect(r.sync.status, SyncStatus.rejected, reason: kind);
-    }
+    r.engine.failNext = const PrioException('unknown_account', 'no');
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.unknownAccount);
+    r.engine.failNext = const PrioException('history_mismatch', 'no');
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.historyMismatch);
     r.engine.failNext = const PrioException('corrupt', 'bad');
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.error);
@@ -128,7 +157,10 @@ void main() {
     expect(r.sync.status, SyncStatus.error);
 
     final r2 = Rig();
-    SharedPreferences.setMockInitialValues({'mode': 'synced'});
+    SharedPreferences.setMockInitialValues({
+      'mode': 'synced',
+      'serverUrl': oldServer,
+    });
     r2.settings = await AppSettings.load();
     r2.sync = SyncController(
       r2.engine,
@@ -143,7 +175,11 @@ void main() {
 
   test('join_holds_syncs', () async {
     final r = Rig();
-    SharedPreferences.setMockInitialValues({'mode': 'synced'});
+    SharedPreferences.setMockInitialValues({
+      'mode': 'synced',
+      'serverUrl': oldServer,
+      'lastMoveCheck': r.clock.now().millisecondsSinceEpoch,
+    });
     r.settings = await AppSettings.load();
     r.sync = SyncController(
       r.engine,
@@ -179,6 +215,190 @@ void main() {
     await r.sync.syncNow();
     await Future<void>.delayed(Duration.zero);
     expect(n, 1);
+  });
+}
+
+void serverTests() {
+  test('syncs with the server setting', () async {
+    final r = await rig(DeviceMode.synced);
+    await r.sync.syncNow();
+    expect(r.engine.syncServers, [oldServer]);
+    expect(r.sync.status, SyncStatus.idle);
+  });
+
+  test('no server: no sync and no request', () async {
+    final r = await rig(DeviceMode.synced, server: null, moveCheckDue: true);
+    await r.sync.syncNow();
+    expect(r.syncs, 0);
+    expect(r.engine.moveChecked, isEmpty);
+    expect(r.sync.status, SyncStatus.error);
+  });
+
+  test(
+    'a scripted move saves the new server and raises the notice once',
+    () async {
+      final r = await rig(DeviceMode.synced, moveCheckDue: true);
+      r.engine.checkMovedResult = (s) => s == oldServer ? newServer : null;
+      await r.sync.syncNow();
+      expect(r.engine.moveChecked, [oldServer]);
+      expect(r.settings.serverUrl, newServer);
+      expect(r.engine.syncServers, [newServer]);
+      expect(r.settings.lastMoveCheck, r.clock.now().millisecondsSinceEpoch);
+      expect(r.sync.status, SyncStatus.idle);
+      expect(r.sync.takeMovedNotice(), 'new.example.com');
+      expect(r.sync.takeMovedNotice(), isNull);
+      // Within a day there is no second check, so no second notice.
+      await r.sync.syncNow();
+      expect(r.engine.moveChecked, [oldServer]);
+      expect(r.sync.takeMovedNotice(), isNull);
+    },
+  );
+
+  test('no move changes nothing but the check time', () async {
+    final r = await rig(DeviceMode.synced, moveCheckDue: true);
+    await r.sync.syncNow();
+    expect(r.engine.moveChecked, [oldServer]);
+    expect(r.settings.serverUrl, oldServer);
+    expect(r.engine.syncServers, [oldServer]);
+    expect(r.settings.lastMoveCheck, r.clock.now().millisecondsSinceEpoch);
+    expect(r.sync.takeMovedNotice(), isNull);
+  });
+
+  test('the check is skipped within a day and runs after it', () async {
+    final r = await rig(DeviceMode.synced);
+    await r.sync.syncNow();
+    expect(r.engine.moveChecked, isEmpty);
+    r.clock.set(r.clock.now().add(const Duration(hours: 22)));
+    await r.sync.syncNow();
+    expect(r.engine.moveChecked, isEmpty);
+    r.clock.set(r.clock.now().add(const Duration(hours: 1)));
+    await r.sync.syncNow();
+    expect(r.engine.moveChecked, [oldServer]);
+    expect(r.syncs, 3);
+  });
+
+  test('a failed check is no move and is asked again next time', () async {
+    final r = await rig(DeviceMode.synced, moveCheckDue: true);
+    r.engine.checkMovedResult = (_) =>
+        throw const PrioException('sync_unreachable', 'down');
+    await r.sync.syncNow();
+    expect(r.settings.serverUrl, oldServer);
+    expect(r.settings.lastMoveCheck, isNull);
+    expect(r.sync.status, SyncStatus.idle);
+    await r.sync.syncNow();
+    expect(r.engine.moveChecked, [oldServer, oldServer]);
+  });
+
+  test('a sync error runs the check; a move found then syncs there', () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.failSyncNext = const PrioException('sync_rejected', 'gone');
+    r.engine.checkMovedResult = (s) => s == oldServer ? newServer : null;
+    await r.sync.syncNow();
+    expect(r.engine.moveChecked, [oldServer]);
+    expect(r.engine.syncServers, [oldServer, newServer]);
+    expect(r.settings.serverUrl, newServer);
+    expect(r.sync.status, SyncStatus.idle);
+    expect(r.sync.takeMovedNotice(), 'new.example.com');
+  });
+
+  test("the check's own failure never replaces the sync error", () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.failSyncNext = const PrioException('unknown_account', 'no');
+    r.engine.checkMovedResult = (_) =>
+        throw const PrioException('sync_unreachable', 'down');
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.unknownAccount);
+    r.engine.failSyncNext = const PrioException('history_mismatch', 'no');
+    r.engine.checkMovedResult = (_) => null;
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.historyMismatch);
+    expect(r.settings.serverUrl, oldServer);
+  });
+
+  test('the mismatch offer stays up while a later sync runs', () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.failSyncNext = const PrioException('history_mismatch', 'no');
+    await r.sync.syncNow();
+    expect(r.sync.mismatchOffer, isTrue);
+    final gate = Completer<void>();
+    r.engine.gate = gate;
+    r.engine.failSyncNext = const PrioException('history_mismatch', 'no');
+    final run = r.sync.syncNow();
+    await Future<void>.delayed(Duration.zero);
+    expect(r.sync.status, SyncStatus.syncing);
+    expect(r.sync.mismatchOffer, isTrue);
+    gate.complete();
+    await run;
+    expect(r.sync.mismatchOffer, isTrue);
+    r.engine.gate = null;
+    await r.sync.syncNow();
+    expect(r.sync.mismatchOffer, isFalse, reason: 'a good sync ends it');
+  });
+
+  test(
+    'resolveMismatch rejoins the stored key and server with the mode',
+    () async {
+      final r = await rig(DeviceMode.synced);
+      r.engine.keyClientIdResult = (_) => 'uuid-1';
+      r.engine.failSyncNext = const PrioException('history_mismatch', 'no');
+      await r.sync.syncNow();
+      r.engine.syncResult = const SyncResultDto(changed: true);
+      var changed = 0;
+      r.sync.synced.listen((_) => changed++);
+      await r.sync.resolveMismatch(JoinModeDto.keepRemote);
+      expect(r.engine.joinArgs.single, (
+        server: oldServer,
+        key: 'prio1:k',
+        lastClientId: 'uuid-1',
+        mode: JoinModeDto.keepRemote,
+      ));
+      expect(r.sync.status, SyncStatus.idle);
+      expect(r.sync.mismatchOffer, isFalse);
+      expect(r.sync.lastSynced, r.clock.now());
+      await Future<void>.delayed(Duration.zero);
+      expect(changed, 1);
+    },
+  );
+
+  test('a failed resolveMismatch throws and keeps the offer', () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.failSyncNext = const PrioException('history_mismatch', 'no');
+    await r.sync.syncNow();
+    r.engine.failJoinNext = const PrioException('sync_unreachable', 'down');
+    await expectLater(
+      r.sync.resolveMismatch(JoinModeDto.merge),
+      throwsA(isA<PrioException>()),
+    );
+    expect(r.sync.mismatchOffer, isTrue);
+  });
+
+  test('probe uses the stored key\'s account', () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.probeResult = (_) => ServerProbeDto.noData;
+    expect(await r.sync.probe(newServer), ServerProbeDto.noData);
+    expect(r.engine.probedServers, [newServer]);
+  });
+
+  test('uploadTo saves the server only after the upload worked', () async {
+    final r = await rig(DeviceMode.synced);
+    r.engine.failUploadNext = const PrioException('sync_unreachable', 'down');
+    await expectLater(
+      r.sync.uploadTo(newServer),
+      throwsA(isA<PrioException>()),
+    );
+    expect(r.settings.serverUrl, oldServer);
+    await r.sync.uploadTo(newServer);
+    expect(r.engine.uploadServers, [newServer, newServer]);
+    expect(r.settings.serverUrl, newServer);
+    expect(r.sync.status, SyncStatus.idle);
+    expect(r.sync.lastSynced, r.clock.now());
+  });
+
+  test('setServer saves and syncs there', () async {
+    final r = await rig(DeviceMode.synced);
+    await r.sync.setServer(newServer);
+    expect(r.settings.serverUrl, newServer);
+    expect(r.engine.syncServers, [newServer]);
   });
 }
 

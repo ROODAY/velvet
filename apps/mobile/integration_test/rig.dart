@@ -14,6 +14,8 @@ import 'package:prio/src/state/sync_controller.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'support.dart';
+
 export 'marker.dart';
 
 /// Prints a marker the host script (`tool/e2e.sh`) waits for.
@@ -71,13 +73,18 @@ class Rig {
   String idOfOpen(String title) =>
       view().open.firstWhere((n) => n.task.title == title).task.id;
 
-  /// What the Join screen does: check, join (syncing held), keep the key.
-  /// Returns the check so a test can assert on what the two sides held.
+  /// The server of the `tool/e2e.sh` run.
+  String get server => e2eServer()!;
+
+  /// What the Join screen does: check, join (syncing held), keep the key and
+  /// server. Returns the check so a test can assert on what the two sides
+  /// held.
   Future<JoinCheckDto> join(String key, {JoinModeDto? mode}) async {
-    final check = await engine.checkJoin(key, settings.lastClientId);
+    final check = await engine.checkJoin(server, key, settings.lastClientId);
     await sync.holdForJoin(() async {
-      await engine.join(key, settings.lastClientId, mode);
+      await engine.join(server, key, settings.lastClientId, mode);
       await keys.write(key);
+      settings.serverUrl = server;
       settings.lastClientId = engine.keyClientId(key);
     });
     settings.mode = DeviceMode.synced;

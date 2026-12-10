@@ -832,6 +832,29 @@ pub struct SyncResultDto {
     pub changed: bool,
 }
 
+/// What a server holds for an account ([`prio_core::sync::probe`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ServerProbeDto {
+    HasData,
+    NoData,
+    Refused,
+    NotASyncServer,
+    Unreachable,
+}
+
+impl From<prio_core::sync::ServerProbe> for ServerProbeDto {
+    fn from(p: prio_core::sync::ServerProbe) -> Self {
+        use prio_core::sync::ServerProbe as P;
+        match p {
+            P::HasData => ServerProbeDto::HasData,
+            P::NoData => ServerProbeDto::NoData,
+            P::Refused => ServerProbeDto::Refused,
+            P::NotASyncServer => ServerProbeDto::NotASyncServer,
+            P::Unreachable => ServerProbeDto::Unreachable,
+        }
+    }
+}
+
 /// What a key reveals: its server URL, never the secret.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeyInfoDto {

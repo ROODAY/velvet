@@ -38,7 +38,7 @@ new_account() {
   CLI_DATA="$(mktemp -d)"
   CLI_DATA="$(cygpath -m "$CLI_DATA" 2>/dev/null || echo "$CLI_DATA")"
   EXTRA_DIRS+=("$CLI_DATA")
-  cli key-generate "${1:-$SERVER_URL}" > /dev/null
+  cli key-generate --server "${1:-$SERVER_URL}" > /dev/null
   KEY="$(tr -d '[:space:]' < "$CLI_DATA/sync.key")"
 }
 # A second, empty CLI replica of the current account: what the server holds.
@@ -54,7 +54,7 @@ EXTRA_DIRS=()
 trap 'rm -rf "$CLI_DIR" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; [ -z "${SERVER2_PID:-}" ] || kill "$SERVER2_PID" 2> /dev/null || true; [ -z "${TZ_RESTORE:-}" ] || "$ADB" -s "$DEVICE" shell cmd alarm set-timezone "$TZ_RESTORE" > /dev/null 2>&1 || true' EXIT
 
 # 1. A fresh key for the host server. The CLI stores it in its data dir.
-cli key-generate "$SERVER_URL" > /dev/null
+cli key-generate --server "$SERVER_URL" > /dev/null
 KEY="$(tr -d '[:space:]' < "$CLI_DIR/sync.key")"
 
 # Start the app from a clean store.
@@ -453,6 +453,31 @@ case "$SCENARIO" in
     grep -q "Offline edit" <<< "$(cli show)" || fail "'Offline edit' did not reach the CLI"
     echo "offline_then_online: ok"
     ;;
+  server_upload_and_switch)
+    # A second, empty server (8190) the phone uploads to; 8080 stays up.
+    TCSS="$(command -v taskchampion-sync-server)" || fail "taskchampion-sync-server not found"
+    S2_DIR="$(mktemp -d)"; EXTRA_DIRS+=("$S2_DIR")
+    S2_WIN="$(cygpath -m "$S2_DIR" 2>/dev/null || echo "$S2_DIR")"
+    "$TCSS" --listen 127.0.0.1:8190 --data-dir "$S2_WIN" > "$S2_DIR/server.log" 2>&1 &
+    SERVER2_PID=$!
+    for _ in $(seq 30); do curl -s -m 2 http://127.0.0.1:8190/ > /dev/null && break; sleep 1; done
+    cli add "CLI base" > /dev/null
+    cli sync > /dev/null
+    LOG="$CLI_DIR/server.log"
+    EXTRA_DEFINES=(--dart-define=SERVER2=http://10.0.2.2:8190)
+    run_test sync_test.dart server_upload_and_switch > "$LOG" 2>&1 &
+    TEST=$!
+    wait_marker "$LOG" E2E-PHONE-UPLOADED
+    # The CLI's own history doesn't match the uploaded one: switching saves
+    # the server and its sync fails; it then keeps the server's tasks.
+    cli server http://127.0.0.1:8190 > /dev/null 2>&1 || true
+    printf %s "$KEY" | cli join --keep-server - > /dev/null
+    grep -q "Phone A" <<< "$(cli show)" || { cli show >&2; fail "'Phone A' is not on the new server"; }
+    cli add "CLI on new" > /dev/null
+    cli sync > /dev/null
+    wait "$TEST" || { cat "$LOG" >&2; fail "server_upload_and_switch"; }
+    echo "server_upload_and_switch: ok"
+    ;;
   tz_change_replans)
     NOW_TZ="$(adb_ shell getprop persist.sys.timezone | tr -d '\r\n')"
     # No property: use the zone `date` reports if it is an IANA name, else
@@ -499,7 +524,7 @@ case "$SCENARIO" in
     echo "perf: ok"
     ;;
   sync)
-    for sc in create_join_local_modes both_directions_with_cli completed_repeating_one_successor persists_across_force_stop offline_then_online tz_change_replans; do
+    for sc in create_join_local_modes both_directions_with_cli server_upload_and_switch completed_repeating_one_successor persists_across_force_stop offline_then_online tz_change_replans; do
       "$0" "$sc"
     done
     ;;

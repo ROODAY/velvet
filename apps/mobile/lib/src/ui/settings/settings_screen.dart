@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -9,7 +11,11 @@ import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
+import '../../util/join_link.dart';
+import '../onboarding/join_flow.dart' show joinChoices;
 import '../onboarding/key_display.dart';
+import '../onboarding/pairing.dart'
+    show BadServer, InlineError, checkServerField;
 import '../scope.dart';
 import '../theme.dart';
 
@@ -69,8 +75,33 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
+/// What a Check says about an address (the web's and the CLI's words).
+const probeText = {
+  ServerProbeDto.hasData: "This server has your account's data.",
+  ServerProbeDto.noData: 'No Prio data for your account at this address.',
+  ServerProbeDto.refused: 'This server refuses your account.',
+  ServerProbeDto.notASyncServer: "That address isn't a Prio sync server.",
+  ServerProbeDto.unreachable: "Couldn't reach that address.",
+};
+
+String movedText(String host) =>
+    'Your server moved to $host. Prio now syncs there.';
+
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // A move found since Settings was last open is told once, here.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final host = PrioScope.of(context).sync.takeMovedNotice();
+      if (host != null) {
+        showNote(ScaffoldMessenger.of(context), movedText(host));
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -145,15 +176,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
       SyncStatus.syncing => 'Syncing…',
       SyncStatus.offline => 'Offline',
       SyncStatus.rejected => "The sync server rejected this device's key",
+      SyncStatus.unknownAccount => unknownAccountText,
+      SyncStatus.historyMismatch => historyMismatchText,
       SyncStatus.error => "Couldn't sync",
     };
+    final server = scope.settings.serverUrl;
     return [
       SettingsTile(title: status, subtitle: since),
+      if (sync.mismatchOffer) _MismatchOffer(sync: sync),
       SettingsTile(
         icon: Icons.sync,
         title: 'Sync now',
         enabled: sync.status != SyncStatus.syncing,
         onTap: () => sync.syncNow(),
+      ),
+      SettingsTile(
+        icon: Icons.dns_outlined,
+        title: 'Server',
+        subtitle: server ?? 'Not set',
+        trailing: TextButton(
+          onPressed: () => _changeServer(scope),
+          child: const Text('Change'),
+        ),
+        onTap: () => _changeServer(scope),
       ),
       SettingsTile(
         icon: Icons.key,
@@ -168,8 +213,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ];
   }
 
+  Future<void> _changeServer(PrioScope scope) => showDialog<void>(
+    context: context,
+    builder: (_) => _ServerDialog(
+      engine: scope.engine,
+      sync: scope.sync,
+      current: scope.settings.serverUrl ?? '',
+    ),
+  );
+
   Future<void> _showKey(PrioScope scope) async {
     final messenger = ScaffoldMessenger.of(context);
+    final server = scope.settings.serverUrl;
     final String? key = await _readKey(scope);
     if (!mounted) return;
     if (key == null) {
@@ -196,7 +251,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Flexible(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: KeyDisplay(value: key, qr: true),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (server != null) ...[
+                        SelectableText('Server: $server'),
+                        const SizedBox(height: 12),
+                      ],
+                      KeyDisplay(
+                        value: key,
+                        qrData: server == null
+                            ? null
+                            : buildJoinLink(server, key),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               Padding(
@@ -254,7 +324,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       showNote(messenger, "Couldn't turn off sync");
       return;
     }
-    // lastClientId stays: a later join can tell the same account from another.
+    // The server is stored next to the key, so it goes too. lastClientId
+    // stays: a later join can tell the same account from another.
+    scope.settings.serverUrl = null;
     scope.settings.mode = DeviceMode.local;
   }
 
@@ -401,5 +473,286 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+}
+
+/// After a `history_mismatch`: "Use the server's tasks" (asks first: it drops
+/// this device's unsynced changes) or "Merge" (at once). Runs on the stored
+/// key and server inside the sync controller.
+class _MismatchOffer extends StatefulWidget {
+  const _MismatchOffer({required this.sync});
+  final SyncController sync;
+
+  @override
+  State<_MismatchOffer> createState() => _MismatchOfferState();
+}
+
+class _MismatchOfferState extends State<_MismatchOffer> {
+  bool _busy = false;
+
+  String _help(JoinModeDto m) =>
+      joinChoices.firstWhere((c) => c.mode == m).help;
+
+  Future<void> _resolve(JoinModeDto mode) async {
+    if (mode == JoinModeDto.keepRemote) {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (_) => const _ReplaceDeviceDialog(),
+      );
+      if (sure != true || !mounted) return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      await widget.sync.resolveMismatch(mode);
+    } on PrioException catch (e) {
+      showNote(
+        messenger,
+        e.kind == 'sync_unreachable'
+            ? "Couldn't reach the sync server. Check your connection, then "
+                  'try again.'
+            : "Couldn't sync. Try again.",
+      );
+    } on Object {
+      showNote(messenger, "Couldn't sync. Try again.");
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton(
+                onPressed: _busy
+                    ? null
+                    : () => _resolve(JoinModeDto.keepRemote),
+                child: const Text("Use the server's tasks"),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _resolve(JoinModeDto.merge),
+                child: const Text('Merge'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            "Use the server's tasks: ${_help(JoinModeDto.keepRemote)} "
+            'Merge: ${_help(JoinModeDto.merge)}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReplaceDeviceDialog extends StatelessWidget {
+  const _ReplaceDeviceDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('Replace the tasks on this device?'),
+      content: const Text(
+        "This device's tasks will be removed and replaced with the server's. "
+        'Changes made on this device that never synced will be lost.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: scheme.error,
+            foregroundColor: scheme.onError,
+          ),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text("Replace this device's tasks"),
+        ),
+      ],
+    );
+  }
+}
+
+/// Change → an address, Check (what the server says about this account),
+/// then Save (only when it has the account's data) or, when it has none,
+/// "Upload this device's tasks to this server". Nothing is saved until Save
+/// or the upload succeeds.
+class _ServerDialog extends StatefulWidget {
+  const _ServerDialog({
+    required this.engine,
+    required this.sync,
+    required this.current,
+  });
+  final EngineApi engine;
+  final SyncController sync;
+  final String current;
+
+  @override
+  State<_ServerDialog> createState() => _ServerDialogState();
+}
+
+class _ServerDialogState extends State<_ServerDialog> {
+  late final _text = TextEditingController(text: widget.current);
+
+  /// The normalized address [_probe] answers for.
+  String? _checked;
+  ServerProbeDto? _probe;
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  // A Check answers for the address it checked only.
+  void _edited(String _) => setState(() {
+    _probe = null;
+    _checked = null;
+    _error = null;
+  });
+
+  Future<void> _check() async {
+    final String server;
+    try {
+      server = checkServerField(widget.engine, _text.text);
+    } on BadServer catch (e) {
+      setState(() => _error = e.message);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _probe = null;
+    });
+    ServerProbeDto? probe;
+    try {
+      probe = await widget.sync.probe(server);
+    } on Object {
+      probe = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _checked = server;
+      _probe = probe;
+      if (probe == null) _error = "Couldn't check that address. Try again.";
+    });
+  }
+
+  void _save() {
+    final server = _checked;
+    if (server == null) return;
+    Navigator.pop(context);
+    unawaited(widget.sync.setServer(server));
+  }
+
+  Future<void> _upload() async {
+    final server = _checked;
+    if (server == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.sync.uploadTo(server);
+      if (mounted) Navigator.pop(context);
+      return;
+    } on Object {
+      // Say what the server says now rather than the core's message.
+    }
+    ServerProbeDto? now;
+    try {
+      now = await widget.sync.probe(server);
+    } on Object {
+      now = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (now != null && now != _probe) {
+        _probe = now;
+      } else {
+        _error = "Couldn't upload this device's tasks. Try again.";
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final probe = _probe;
+    final good =
+        probe == ServerProbeDto.hasData || probe == ServerProbeDto.noData;
+    return AlertDialog(
+      title: const Text('Server address'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const ValueKey('server-field'),
+              controller: _text,
+              enabled: !_busy,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: _edited,
+              decoration: const InputDecoration(
+                labelText: 'Server address',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (probe != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    probeText[probe]!,
+                    style: good ? null : TextStyle(color: scheme.error),
+                  ),
+                ),
+              ),
+            if (_error != null) InlineError(_error!),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: _busy ? null : _check,
+          child: const Text('Check'),
+        ),
+        if (probe == ServerProbeDto.noData)
+          FilledButton(
+            onPressed: _busy ? null : _upload,
+            child: const Text("Upload this device's tasks to this server"),
+          )
+        else
+          FilledButton(
+            onPressed: _busy || probe != ServerProbeDto.hasData ? null : _save,
+            child: const Text('Save'),
+          ),
+      ],
+    );
   }
 }

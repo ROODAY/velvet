@@ -3,16 +3,15 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/engine.dart';
 import '../../state/settings.dart';
+import '../../util/join_link.dart';
 import '../scope.dart';
 
-/// The default sync server for a new key.
-const defaultServerUrl = 'https://prio.rooday.com/sync';
-
-/// A key that passed [checkPastedKey].
+/// A key that passed [checkPastedKey], and the server for the fill-in: the
+/// link's, else the one the key was created on (null if neither is known).
 class CheckedKey {
-  const CheckedKey(this.key, this.url);
+  const CheckedKey(this.key, this.server);
   final String key;
-  final String url;
+  final String? server;
 }
 
 /// What to show when text isn't a usable sync key. Never contains the text.
@@ -23,15 +22,22 @@ class NotAKey implements Exception {
 
 const _notPrio = "That isn't a valid Prio sync key.";
 
-/// Cleans [raw] (whitespace from a wrapped paste is dropped) and has the core
-/// validate it. Throws [NotAKey]. Calls nothing else.
+/// Reads [raw] as a sync key or a `prio://join` link (whitespace from a
+/// wrapped paste is dropped) and has the core validate the key. Throws
+/// [NotAKey]. Calls nothing else.
 CheckedKey checkPastedKey(EngineApi engine, String raw) {
-  final key = raw.replaceAll(RegExp(r'\s+'), '');
+  final parsed = parseJoinInput(raw);
+  final key = parsed?.key ?? '';
   if (!key.startsWith('prio1:') || key.length <= 'prio1:'.length) {
     throw const NotAKey(_notPrio);
   }
   try {
-    return CheckedKey(key, engine.checkKey(key).url);
+    final url = engine.checkKey(key).url;
+    // A link's server is the other device's setting; a bare key only knows
+    // the server it was created on.
+    final fromLink = !raw.replaceAll(RegExp(r'\s+'), '').startsWith('prio1:');
+    final server = fromLink ? parsed?.server : null;
+    return CheckedKey(key, server ?? (url.isEmpty ? null : url));
   } on PrioException catch (e) {
     // "invalid input: invalid sync key: <reason>": show the reason unless it
     // could somehow hold key text.
@@ -49,12 +55,39 @@ CheckedKey checkPastedKey(EngineApi engine, String raw) {
   }
 }
 
-/// The key was accepted by the server: keep it and remember whose account it
+/// What to show when a server field isn't a usable address.
+class BadServer implements Exception {
+  const BadServer(this.message);
+  final String message;
+}
+
+/// The normalized server in [text] (the core's rules). Throws [BadServer].
+String checkServerField(EngineApi engine, String text) {
+  if (text.trim().isEmpty) throw const BadServer('Enter the server address.');
+  try {
+    return engine.normalizeServer(text);
+  } on PrioException catch (e) {
+    final reason = RegExp(
+      r'invalid server URL: (.*)$',
+      dotAll: true,
+    ).firstMatch(e.message)?.group(1)?.trim();
+    throw BadServer(
+      reason == null || reason.isEmpty
+          ? "That isn't a valid server address."
+          : "That isn't a valid server address ($reason).",
+    );
+  }
+}
+
+/// The key was accepted by [server]: keep both and remember whose account it
 /// is. Call inside `SyncController.holdForJoin`. Sync is turned on afterwards,
 /// by [finishPairing].
-Future<void> storeKey(PrioScope scope, String key) async {
+Future<void> storeKey(PrioScope scope, String key, String server) async {
   final id = scope.engine.keyClientId(key);
   await scope.keys.write(key);
+  scope.settings.serverUrl = server;
+  // The join or first sync just talked to it.
+  scope.settings.lastMoveCheck = scope.clock.now().millisecondsSinceEpoch;
   scope.settings.lastClientId = id;
   // The join or first sync just talked to the server.
   scope.sync.lastSynced = scope.clock.now();

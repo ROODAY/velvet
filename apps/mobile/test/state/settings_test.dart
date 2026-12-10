@@ -3,6 +3,8 @@ import 'package:prio/src/state/key_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:prio/src/rust/api/types.dart';
+
 import '../support/fake_engine.dart';
 import '../support/fakes.dart';
 
@@ -22,6 +24,25 @@ void main() {
     expect(s.askedExactAlarm, isFalse);
     expect(s.askedBatteryOpt, isFalse);
     expect(s.askedNotifications, isFalse);
+    expect(s.serverUrl, isNull);
+    expect(s.lastMoveCheck, isNull);
+    expect(s.movedNotice, isNull);
+  });
+
+  test('server setting round-trips through a reload', () async {
+    final s = await load();
+    s.serverUrl = 'https://tasks.example.com/sync';
+    s.lastMoveCheck = 1234;
+    s.movedNotice = 'new.example.com';
+    await Future<void>.delayed(Duration.zero);
+    final again = await AppSettings.load();
+    expect(again.serverUrl, 'https://tasks.example.com/sync');
+    expect(again.lastMoveCheck, 1234);
+    expect(again.movedNotice, 'new.example.com');
+    again.lastMoveCheck = null;
+    again.movedNotice = null;
+    expect(again.lastMoveCheck, isNull);
+    expect(again.movedNotice, isNull);
   });
 
   test('values round-trip through a reload', () async {
@@ -110,6 +131,38 @@ void main() {
         FakeEngineApi().keyClientId,
       );
       expect(s.lastClientId, isNull);
+    });
+  });
+
+  group('backfillServerUrl', () {
+    test("a stored key with no server gets the key's URL, offline", () async {
+      final s = await load();
+      final engine = FakeEngineApi()
+        ..keyInfoResult = const KeyInfoDto(
+          url: '  https://tasks.example.com/sync/ ',
+        );
+      await backfillServerUrl(s, KeyStore(MemoryKeyBackend('prio1:k')), engine);
+      expect(s.serverUrl, 'https://tasks.example.com/sync');
+      // Nothing touched the network.
+      expect(engine.calls, ['checkKey', 'normalizeServer']);
+    });
+
+    test('a set server wins and the key is not read', () async {
+      final s = await load({'serverUrl': 'https://new.example.com/sync'});
+      final engine = FakeEngineApi();
+      await backfillServerUrl(s, KeyStore(ThrowingKeyBackend()), engine);
+      expect(s.serverUrl, 'https://new.example.com/sync');
+      expect(engine.calls, isEmpty);
+    });
+
+    test('no key, or a key whose URL is unusable, leaves it unset', () async {
+      final s = await load();
+      final engine = FakeEngineApi();
+      await backfillServerUrl(s, KeyStore(MemoryKeyBackend()), engine);
+      expect(s.serverUrl, isNull);
+      engine.keyInfoResult = const KeyInfoDto(url: 'not a url');
+      await backfillServerUrl(s, KeyStore(MemoryKeyBackend('prio1:k')), engine);
+      expect(s.serverUrl, isNull);
     });
   });
 }

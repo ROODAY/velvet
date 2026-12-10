@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/engine.dart';
 import 'key_store.dart';
 
 enum DeviceMode { welcome, local, synced }
@@ -55,6 +56,19 @@ class AppSettings extends ChangeNotifier {
 
   String? get lastClientId => _prefs.getString('lastClientId');
   set lastClientId(String? v) => _put('lastClientId', v);
+
+  /// The sync server this device syncs with (normalized), stored next to the
+  /// key. The key's own URL only fills it in.
+  String? get serverUrl => _prefs.getString('serverUrl');
+  set serverUrl(String? v) => _put('serverUrl', v);
+
+  /// When the server was last asked whether it moved (ms since epoch).
+  int? get lastMoveCheck => _prefs.getInt('lastMoveCheck');
+  set lastMoveCheck(int? v) => _put('lastMoveCheck', v);
+
+  /// The host the server moved to, until the notice has been shown once.
+  String? get movedNotice => _prefs.getString('movedNotice');
+  set movedNotice(String? v) => _put('movedNotice', v);
 
   /// Minutes after midnight for all-day reminders; null means off.
   int? get reminderMinutes {
@@ -170,5 +184,23 @@ Future<void> backfillLastClientId(
     settings.lastClientId = keyClientId(key);
   } on Object {
     // A malformed stored key: leave it unset. Never report the key itself.
+  }
+}
+
+/// An install from before the server setting existed syncs with the server
+/// named in its key. Fill the setting from the stored key's URL, offline.
+/// A set server wins.
+Future<void> backfillServerUrl(
+  AppSettings settings,
+  KeyStore keys,
+  EngineApi engine,
+) async {
+  if (settings.serverUrl != null) return;
+  final key = await keys.read();
+  if (key == null) return;
+  try {
+    settings.serverUrl = engine.normalizeServer(engine.checkKey(key).url);
+  } on Object {
+    // A malformed key or URL: leave it unset (no sync). Never report the key.
   }
 }

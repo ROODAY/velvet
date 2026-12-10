@@ -154,42 +154,90 @@ pub fn watch_changes(sink: StreamSink<u64>) -> BridgeResult<()> {
     spawn_watch(move |rev| sink.add(rev).is_ok())
 }
 
-/// The sync configuration for `key`'s account on the server named in the
-/// key (phones avoid snapshots).
-fn key_config(key: &str) -> Result<SyncConfig, PrioError> {
-    let k = SyncKey::decode(key)?;
-    Ok(k.config(&ServerUrl::parse(&k.url)?, true))
+/// Runs a future that is not `Send` (anything that talks to a sync server
+/// outside the engine: TaskChampion's server futures are not `Send`) on a
+/// thread of its own, for the bridge's `Send` async functions. The future is
+/// built on that thread.
+pub(crate) async fn on_own_thread<T, Fut>(
+    make: impl FnOnce() -> Fut + Send + 'static,
+) -> BridgeResult<T>
+where
+    T: Send + 'static,
+    Fut: std::future::Future<Output = BridgeResult<T>>,
+{
+    let failed = |m: &str| -> BridgeError { PrioError::Storage(m.into()).into() };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| failed("cannot start runtime"))?;
+    let (tx, rx) = futures::channel::oneshot::channel();
+    std::thread::Builder::new()
+        .name("prio-server".into())
+        .spawn(move || {
+            let _ = tx.send(rt.block_on(make()));
+        })
+        .map_err(|_| failed("cannot start thread"))?;
+    rx.await.map_err(|_| failed("server thread stopped"))?
 }
 
-/// Syncs with the server named in `key` (phones avoid snapshots).
-pub async fn sync(key: String) -> BridgeResult<SyncResultDto> {
-    let cfg = key_config(&key)?;
+/// The sync configuration for `key`'s account on `server` (phones avoid
+/// snapshots). The key's own URL is not used: the device's server setting is
+/// the only one that counts.
+fn key_config(server: &str, key: &str) -> Result<SyncConfig, PrioError> {
+    Ok(SyncKey::decode(key)?.config(&ServerUrl::parse(server)?, true))
+}
+
+/// Syncs `key`'s account with `server`.
+pub async fn sync(server: String, key: String) -> BridgeResult<SyncResultDto> {
+    let cfg = key_config(&server, &key)?;
     let out = engine()?.sync(cfg).await?;
     Ok(SyncResultDto {
         changed: out.changed,
     })
 }
 
-/// Whether joining `key` needs a question. `last_client_id` is the uuid of
-/// the account this replica last synced with.
-pub async fn check_join(key: String, last_client_id: Option<String>) -> BridgeResult<JoinCheckDto> {
-    let cfg = key_config(&key)?;
+/// Whether joining `key` on `server` needs a question. `last_client_id` is
+/// the uuid of the account this replica last synced with.
+pub async fn check_join(
+    server: String,
+    key: String,
+    last_client_id: Option<String>,
+) -> BridgeResult<JoinCheckDto> {
+    let cfg = key_config(&server, &key)?;
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
     Ok(engine()?.check_join(cfg, last).await?.into())
 }
 
-/// Joins `key` and syncs. Retry with the same arguments after a failure.
+/// Joins `key` on `server` and syncs. Retry with the same arguments after a
+/// failure. With `last_client_id` equal to the key's account and a `mode`,
+/// it runs that mode (the recovery after `history_mismatch`).
 pub async fn join(
+    server: String,
     key: String,
     last_client_id: Option<String>,
     mode: Option<JoinModeDto>,
 ) -> BridgeResult<SyncResultDto> {
-    let cfg = key_config(&key)?;
+    let cfg = key_config(&server, &key)?;
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
     let out = engine()?.join(cfg, last, mode.map(Into::into)).await?;
     Ok(SyncResultDto {
         changed: out.changed,
     })
+}
+
+/// Uploads this replica to `server`, which must have no data for `key`'s
+/// account (the core probes and refuses otherwise with `invalid_input`).
+pub async fn upload_to_server(server: String, key: String) -> BridgeResult<SyncResultDto> {
+    let cfg = key_config(&server, &key)?;
+    let e = engine()?;
+    // The core probes the server first, which is not `Send`.
+    on_own_thread(move || async move {
+        let out = e.upload_to_server(cfg).await?;
+        Ok(SyncResultDto {
+            changed: out.changed,
+        })
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -285,9 +333,18 @@ mod tests {
         fn send<T: Send>(_: T) {}
         send(open_engine(String::new(), String::new()));
         send(exec(CommandDto::Undo));
-        send(sync(String::new()));
-        send(check_join(String::new(), None));
-        send(join(String::new(), None, None));
+        send(sync(String::new(), String::new()));
+        send(check_join(String::new(), String::new(), None));
+        send(join(String::new(), String::new(), None, None));
+        send(upload_to_server(String::new(), String::new()));
+        send(super::super::keys::probe_server(
+            String::new(),
+            String::new(),
+        ));
+        send(super::super::keys::check_moved(
+            String::new(),
+            String::new(),
+        ));
         send(set_tz(String::new()));
     }
 }

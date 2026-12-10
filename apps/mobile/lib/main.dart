@@ -101,7 +101,11 @@ Future<void> _start(Directory dir, String deviceZone) async {
   try {
     await bounded(
       'key store read',
-      backfillLastClientId(settings, keys, engine.keyClientId),
+      Future.wait([
+        backfillLastClientId(settings, keys, engine.keyClientId),
+        // An install from before the server setting: offline, from the key.
+        backfillServerUrl(settings, keys, engine),
+      ]),
       const Duration(seconds: 10),
     );
   } on Object catch (e) {

@@ -4,12 +4,89 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/engine.dart';
+import '../rust/api/types.dart';
 import '../util/bounded.dart';
+import '../util/join_link.dart';
 import 'clock.dart';
 import 'key_store.dart';
 import 'settings.dart';
 
-enum SyncStatus { local, idle, syncing, offline, rejected, error }
+enum SyncStatus {
+  local,
+  idle,
+  syncing,
+  offline,
+  rejected,
+  unknownAccount,
+  historyMismatch,
+  error,
+}
+
+/// The words for the two statuses, also the web's.
+const unknownAccountText = "This server doesn't have your account";
+const historyMismatchText =
+    "This server's tasks don't match this device's. Choose which to keep.";
+
+/// How often the server is asked whether it moved, besides after a sync
+/// error.
+const moveCheckEvery = Duration(days: 1);
+
+/// Whether the daily move check is due (never done, over a day ago, or in
+/// the future: the clock moved back).
+bool moveCheckDue(AppSettings settings, DateTime now) {
+  final last = settings.lastMoveCheck;
+  if (last == null) return true;
+  final at = DateTime.fromMillisecondsSinceEpoch(last);
+  return at.isAfter(now) || now.difference(at) >= moveCheckEvery;
+}
+
+/// Asks the stored server whether it moved. On a move, saves the new server
+/// and the one-time notice, and returns the new server. A check that could
+/// not be asked is no move, and is not counted as done.
+Future<String?> followServerMove(
+  EngineApi engine,
+  AppSettings settings,
+  String key,
+  DateTime now,
+) async {
+  final server = settings.serverUrl;
+  if (server == null) return null;
+  final String? found;
+  try {
+    found = await engine.checkMoved(server, engine.keyClientId(key));
+  } on Object {
+    return null;
+  }
+  settings.lastMoveCheck = now.millisecondsSinceEpoch;
+  if (found == null || found == server) return null;
+  settings.serverUrl = found;
+  settings.movedNotice = hostOf(found);
+  return found;
+}
+
+/// Syncs [key] with the stored server: first the move check when it is due,
+/// and again right after a sync error (a move found then is synced to at
+/// once). Returns null without a server. Throws the sync's own error; the
+/// move check's failures never replace it.
+Future<SyncResultDto?> syncWithServer(
+  EngineApi engine,
+  AppSettings settings,
+  String key,
+  DateTime now,
+) async {
+  var server = settings.serverUrl;
+  if (server == null) return null;
+  if (moveCheckDue(settings, now)) {
+    server = await followServerMove(engine, settings, key, now) ?? server;
+  }
+  try {
+    return await engine.sync(server, key);
+  } on Object {
+    final moved = await followServerMove(engine, settings, key, now);
+    if (moved == null) rethrow;
+    return engine.sync(moved, key);
+  }
+}
 
 class SyncController extends ChangeNotifier {
   final EngineApi _engine;
@@ -25,6 +102,11 @@ class SyncController extends ChangeNotifier {
 
   SyncStatus status;
   DateTime? lastSynced;
+
+  /// Set by a `history_mismatch` and kept while a later sync runs (its status
+  /// flips to syncing for a moment), so the offer and its confirmation stay
+  /// up. Ended by any other outcome.
+  bool _mismatch = false;
 
   final StreamController<void> _synced = StreamController<void>.broadcast();
   Timer? _debounceTimer;
@@ -65,7 +147,89 @@ class SyncController extends ChangeNotifier {
   void _setStatus(SyncStatus s) {
     if (_disposed || s == status) return;
     status = s;
+    if (s != SyncStatus.syncing) _mismatch = s == SyncStatus.historyMismatch;
     notifyListeners();
+  }
+
+  /// Whether to offer "Use the server's tasks" and "Merge".
+  bool get mismatchOffer => _mismatch;
+
+  /// The host the server moved to, once: the next call returns null.
+  String? takeMovedNotice() {
+    final host = _settings.movedNotice;
+    if (host != null) _settings.movedNotice = null;
+    return host;
+  }
+
+  static SyncStatus statusFor(String kind) => switch (kind) {
+    // Never an error to the person: offline, last synced unchanged.
+    'sync_unreachable' => SyncStatus.offline,
+    'sync_rejected' => SyncStatus.rejected,
+    'unknown_account' => SyncStatus.unknownAccount,
+    'history_mismatch' => SyncStatus.historyMismatch,
+    _ => SyncStatus.error,
+  };
+
+  /// Reads the key; null when there is none or the store fails. The key
+  /// never leaves this class.
+  Future<String?> _key() async {
+    try {
+      return await _keys.read();
+    } on Object {
+      return null;
+    }
+  }
+
+  /// What [server] holds for this device's account (the Change dialog's
+  /// Check).
+  Future<ServerProbeDto> probe(String server) async {
+    final key = await _key();
+    if (key == null) throw const PrioException('storage', 'no sync key');
+    return _engine.probeServer(server, _engine.keyClientId(key));
+  }
+
+  /// Saves [server] (normalized, and checked to have the account's data)
+  /// and syncs there.
+  Future<void> setServer(String server) async {
+    _settings.serverUrl = server;
+    _settings.lastMoveCheck = null;
+    await syncNow(reason: 'server');
+  }
+
+  /// Uploads this device's tasks to [server], which has no data for the
+  /// account, and saves it only once that worked. Throws [PrioException].
+  Future<void> uploadTo(String server) => _rejoin(
+    (key) => _engine.uploadToServer(server, key),
+    then: () {
+      _settings.serverUrl = server;
+      _settings.lastMoveCheck = null;
+    },
+  );
+
+  /// The history-mismatch recovery: rejoins the stored key's account on the
+  /// stored server with [mode]. Throws [PrioException]; the offer stays.
+  Future<void> resolveMismatch(JoinModeDto mode) async {
+    final server = _settings.serverUrl;
+    if (server == null) throw const PrioException('storage', 'no server');
+    await _rejoin(
+      (key) => _engine.join(server, key, _engine.keyClientId(key), mode),
+    );
+  }
+
+  Future<void> _rejoin(
+    Future<SyncResultDto> Function(String key) run, {
+    void Function()? then,
+  }) async {
+    final key = await _key();
+    if (key == null) throw const PrioException('storage', 'no sync key');
+    late SyncResultDto result;
+    await holdForJoin(() async {
+      result = await run(key);
+      then?.call();
+    });
+    lastSynced = _clock.now();
+    _setStatus(SyncStatus.idle);
+    if (result.changed && !_synced.isClosed) _synced.add(null);
   }
 
   /// Runs one sync now. Returns when it is done. Does nothing in local mode or
@@ -122,9 +286,22 @@ class SyncController extends ChangeNotifier {
         _setStatus(SyncStatus.error);
         return;
       }
+      if (_settings.serverUrl == null) {
+        _setStatus(SyncStatus.error);
+        return;
+      }
       _setStatus(SyncStatus.syncing);
-      final result = await _engine.sync(key);
+      final result = await syncWithServer(
+        _engine,
+        _settings,
+        key,
+        _clock.now(),
+      );
       if (!_current(token)) return;
+      if (result == null) {
+        _setStatus(SyncStatus.error);
+        return;
+      }
       lastSynced = _clock.now();
       try {
         final id = _engine.keyClientId(key);
@@ -136,15 +313,7 @@ class SyncController extends ChangeNotifier {
       if (result.changed && !_synced.isClosed) _synced.add(null);
     } on PrioException catch (e) {
       if (!_current(token)) return;
-      _setStatus(switch (e.kind) {
-        // Never an error to the person: offline, last synced unchanged.
-        'sync_unreachable' => SyncStatus.offline,
-        // Until they get statuses of their own.
-        'sync_rejected' ||
-        'unknown_account' ||
-        'history_mismatch' => SyncStatus.rejected,
-        _ => SyncStatus.error,
-      });
+      _setStatus(statusFor(e.kind));
     } on TimeoutException {
       if (_current(token)) _setStatus(SyncStatus.offline);
     } on IOException {

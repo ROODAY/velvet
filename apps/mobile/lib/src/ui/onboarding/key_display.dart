@@ -8,12 +8,13 @@ const keyWarning =
     "your tasks can't be recovered.";
 
 /// The key in a selectable box with Copy and the warning, and optionally a QR
-/// code of it. Only ever built after an explicit action by the person.
+/// code of the join link [qrData] (`prio://join?server=…&key=…`). Only ever
+/// built after an explicit action by the person.
 class KeyDisplay extends StatefulWidget {
-  const KeyDisplay({super.key, required this.value, this.qr = false});
+  const KeyDisplay({super.key, required this.value, this.qrData});
 
   final String value;
-  final bool qr;
+  final String? qrData;
 
   @override
   State<KeyDisplay> createState() => _KeyDisplayState();
@@ -79,16 +80,16 @@ class _KeyDisplayState extends State<KeyDisplay> {
             label: Text(_copied ? 'Copied' : 'Copy'),
           ),
         ),
-        if (widget.qr) ...[
+        if (widget.qrData case final qr?) ...[
           const SizedBox(height: 8),
           Center(
             child: Semantics(
-              label: 'QR code of the sync key',
+              label: 'QR code to join this account',
               child: Container(
                 color: Colors.white,
                 padding: const EdgeInsets.all(8),
                 child: QrImageView(
-                  data: widget.value,
+                  data: qr,
                   size: 220,
                   errorCorrectionLevel: QrErrorCorrectLevel.M,
                   backgroundColor: Colors.white,

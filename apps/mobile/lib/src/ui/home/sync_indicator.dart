@@ -43,6 +43,14 @@ class SyncIndicator extends StatelessWidget {
             'The sync server rejected this device\'s key. Check Settings.',
             true,
           ),
+          SyncStatus.unknownAccount => (
+            '$unknownAccountText. Check Settings.',
+            true,
+          ),
+          SyncStatus.historyMismatch => (
+            '$historyMismatchText Check Settings.',
+            true,
+          ),
           SyncStatus.error => ('Couldn\'t sync. Check Settings.', true),
         };
         if (text.isEmpty) return const SizedBox.shrink();

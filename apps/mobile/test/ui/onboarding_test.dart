@@ -42,9 +42,25 @@ Future<void> _open(WidgetTester tester, String choice) async {
   await tester.pumpAndSettle();
 }
 
+final _keyField = find.widgetWithText(TextField, 'Sync key');
+final _serverField = find.byKey(const ValueKey('join-server-field'));
+
 Future<void> _pasteAndContinue(WidgetTester tester, String text) async {
-  await tester.enterText(find.byType(TextField), text);
+  await tester.enterText(_keyField, text);
   await tester.tap(find.text('Continue'));
+  await tester.pumpAndSettle();
+}
+
+String _fieldText(WidgetTester tester, Finder f) =>
+    tester.widget<TextField>(f).controller!.text;
+
+/// Create new key: type the server, then Create key.
+Future<void> _createKey(
+  WidgetTester tester, [
+  String server = 'https://tasks.example.com/sync',
+]) async {
+  await tester.enterText(find.byType(TextField), server);
+  await tester.tap(find.text('Create key'));
   await tester.pumpAndSettle();
 }
 
@@ -139,6 +155,97 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('join-server-url')), findsOneWidget);
     expect(engine.calls, isNot(contains('checkJoin')));
+  });
+
+  testWidgets('join_scanned_link_fills_both_fields', (tester) async {
+    final io = FakeDeviceIo()
+      ..scanned =
+          'prio://join?server=${Uri.encodeComponent('https://new.example.com/sync')}&key=$_key';
+    final engine = _engine();
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      io: io,
+    );
+    await _open(tester, 'Join with existing key');
+    await tester.tap(find.text('Scan QR code'));
+    await tester.pumpAndSettle();
+    // The link's server, not the one the key was created on.
+    expect(find.text('https://new.example.com/sync'), findsOneWidget);
+    await tester.tap(find.text('Back'));
+    await tester.pumpAndSettle();
+    expect(_fieldText(tester, _keyField), _key);
+    expect(_fieldText(tester, _serverField), 'https://new.example.com/sync');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Join'));
+    await tester.pumpAndSettle();
+    expect(engine.checkJoinArgs.single.server, 'https://new.example.com/sync');
+    expect(engine.joinArgs.single.server, 'https://new.example.com/sync');
+    expect(app.settings.serverUrl, 'https://new.example.com/sync');
+    expect(app.backend.value, _key);
+  });
+
+  testWidgets('join_server_is_required_and_checked', (tester) async {
+    // A key whose own server is unknown: nothing fills the field.
+    final engine = _engine()..keyInfoResult = const KeyInfoDto(url: '');
+    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _open(tester, 'Join with existing key');
+    await _pasteAndContinue(tester, _key);
+    expect(find.text('Enter the server address.'), findsOneWidget);
+    expect(find.text('Join'), findsNothing);
+    await tester.enterText(_serverField, 'tasks.example.com');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        "That isn't a valid server address (must start with http:// or "
+        'https://).',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Join'), findsNothing);
+    await tester.enterText(_serverField, '  https://tasks.example.com/sync/ ');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('https://tasks.example.com/sync'), findsOneWidget);
+    await tester.tap(find.text('Join'));
+    await tester.pumpAndSettle();
+    expect(engine.joinArgs.single.server, 'https://tasks.example.com/sync');
+    expect(app.settings.serverUrl, 'https://tasks.example.com/sync');
+    expect(engine.calls, isNot(contains('probeServer')));
+  });
+
+  testWidgets('join_a_typed_server_is_kept', (tester) async {
+    final engine = _engine();
+    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _open(tester, 'Join with existing key');
+    await tester.enterText(_serverField, 'https://new.example.com/sync');
+    await _pasteAndContinue(tester, _key);
+    expect(find.text('https://new.example.com/sync'), findsOneWidget);
+    expect(find.text('http://127.0.0.1:8080'), findsNothing);
+  });
+
+  testWidgets('join_history_mismatch_asks_then_runs_the_mode', (tester) async {
+    final engine = _engine()
+      ..failJoinNext = const PrioException('history_mismatch', 'no');
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      lastClientId: 'client-of-$_key',
+    );
+    await _joinWith(tester);
+    expect(find.textContaining('This key already has tasks'), findsOneWidget);
+    await tester.tap(find.text('Merge'));
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(engine.joinArgs, hasLength(2));
+    expect(engine.joinArgs[0].mode, isNull);
+    expect(engine.joinArgs[1].mode, JoinModeDto.merge);
+    expect(engine.joinArgs[1].lastClientId, 'client-of-$_key');
+    expect(app.settings.mode, DeviceMode.synced);
   });
 
   testWidgets('join_shows_server_url_before_joining', (tester) async {
@@ -290,28 +397,33 @@ void main() {
     expect(find.text('Settings'), findsOneWidget);
   });
 
-  for (final kind in ['unknown_account', 'history_mismatch']) {
-    testWidgets('join_$kind is shown as rejected', (tester) async {
+  for (final (kind, text) in [
+    ('unknown_account', "This server doesn't have your account"),
+    (
+      'history_mismatch',
+      "This server's tasks don't match this device's. Choose which to keep.",
+    ),
+  ]) {
+    testWidgets('join_$kind has its own words', (tester) async {
       final engine = _engine()..failNext = PrioException(kind, 'no');
       final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
       await _joinWith(tester);
-      expect(find.text('The sync server rejected this key.'), findsOneWidget);
+      expect(find.text(text), findsOneWidget);
       expect(app.backend.value, isNull);
     });
 
-    testWidgets('create_$kind is shown as rejected', (tester) async {
+    testWidgets('create_$kind has its own words', (tester) async {
       final engine = _engine()
         ..generatedKey = 'prio1:generatedkey'
         ..failSyncNext = PrioException(kind, 'no');
       final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
       await _open(tester, 'Create new key');
-      await tester.tap(find.text('Create key'));
-      await tester.pumpAndSettle();
+      await _createKey(tester);
       await tester.tap(find.text("I've saved it"));
       await tester.pump();
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect(find.text('The sync server rejected this key.'), findsOneWidget);
+      expect(find.text(text), findsOneWidget);
       expect(app.backend.value, isNull);
     });
   }
@@ -322,10 +434,16 @@ void main() {
       ..failSyncNext = _unreachable();
     final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
     await _open(tester, 'Create new key');
-    expect(find.text('https://prio.rooday.com/sync'), findsOneWidget);
+    // No default server: it is required.
     await tester.tap(find.text('Create key'));
     await tester.pumpAndSettle();
-    expect(engine.calls, contains('generateKey:https://prio.rooday.com/sync'));
+    expect(find.text('Enter the server address.'), findsOneWidget);
+    expect(engine.calls.where((c) => c.startsWith('generateKey')), isEmpty);
+    await _createKey(tester, ' https://tasks.example.com/sync/ ');
+    expect(
+      engine.calls,
+      contains('generateKey:https://tasks.example.com/sync'),
+    );
     expect(
       find.textContaining("Save this key in your password manager"),
       findsOneWidget,
@@ -347,6 +465,8 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(app.backend.value, 'prio1:generatedkey');
+    expect(app.settings.serverUrl, 'https://tasks.example.com/sync');
+    expect(engine.syncServers.last, 'https://tasks.example.com/sync');
     expect(app.settings.mode, DeviceMode.synced);
     expect(app.settings.lastClientId, 'client-of-prio1:generatedkey');
     expect(find.text('My Tasks'), findsWidgets);
@@ -393,8 +513,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('Create new key'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Create key'));
-          await tester.pumpAndSettle();
+          await _createKey(tester);
           await tester.tap(find.text("I've saved it"));
           await tester.pump();
           engine.failSyncNext = _unreachable();
@@ -450,8 +569,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create new key'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Create key'));
-    await tester.pumpAndSettle();
+    await _createKey(tester);
     await tester.tap(find.text("I've saved it"));
     await tester.pump();
     await tester.tap(find.text('Continue'));
@@ -471,10 +589,15 @@ void main() {
     await tester.tap(find.text('Join'));
     await tester.pump();
     await tester.pump();
-    expect(find.text('Joining…'), findsOneWidget);
+    const joining =
+        'Downloading your tasks… This can take a few seconds for a large '
+        'account.';
+    expect(find.text(joining), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
     await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('Joining…'), findsOneWidget); // still here
+    // The spinner never settles.
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text(joining), findsOneWidget); // still here
     engine.gate!.complete();
     await tester.pumpAndSettle();
     expect(app.settings.mode, DeviceMode.synced);
@@ -486,8 +609,7 @@ void main() {
     final engine = _engine()..generatedKey = 'prio1:generatedkey';
     final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
     await _open(tester, 'Create new key');
-    await tester.tap(find.text('Create key'));
-    await tester.pumpAndSettle();
+    await _createKey(tester);
     await tester.tap(find.text("I've saved it"));
     await tester.pump();
     engine.gate = Completer<void>();
