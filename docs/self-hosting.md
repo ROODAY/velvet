@@ -185,8 +185,10 @@ What the devices do:
   Open the new address and join again with your key. Your tasks are on the
   server, so nothing is lost.
 - **A device that was offline** until after you turned the old address off
-  shows "Couldn't reach the server". Change the address by hand: Settings →
-  Sync → Server on Android and the web, `prio server <url>` on the CLI.
+  keeps showing that it's offline: "Offline · last synced …" on Android,
+  "Offline. Changes will sync when you're back online" on the web. Change the
+  address by hand: Settings → Sync → Server on Android and the web,
+  `prio server <url>` on the CLI.
 
 ### Moving to an empty server
 
@@ -197,13 +199,18 @@ one device that has your tasks and:
    address and **Check**. It reports "No Prio data for your account at this
    address." and offers **Upload this device's tasks to this server**. On the
    CLI: `prio server <url> --upload`. This is allowed only when the server has
-   no data for your account.
+   no data for your account. If the upload stops part way, that device syncs
+   only with the new address until the upload finishes: its next sync there
+   retries it.
 2. On every other device, change the server the same way. Each one's history
    no longer matches the server's, so it offers **Use the server's tasks** (it
    asks first, then replaces this device's tasks) or **Merge**.
 
 The web app can sync only with a server at its own address, so in step 1 use
 the web app served from the new domain.
+
+**Check** sends this device's account id (the client id in your key, not its
+secret) to the address you typed, so only check addresses you trust.
 
 ## 8. Troubleshooting
 
