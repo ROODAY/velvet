@@ -7,15 +7,18 @@ use clap::{Parser, Subcommand};
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use prio_core::index::Index;
 use prio_core::join::JoinMode;
-use prio_core::sync::{ServerUrl, SyncKey};
+use prio_core::sync::{ServerProbe, ServerUrl, SyncKey, check_moved, probe};
 use prio_core::views;
 use prio_core::{
-    ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch, TaskStatus, When,
+    ListKey, MoveTo, NewTask, PrioError, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch,
+    TaskStatus, When,
 };
 use std::path::{Path, PathBuf};
 
 const KEY_FILE: &str = "sync.key";
 const LAST_CLIENT_FILE: &str = "last_client_id";
+/// The server setting: its URL, then the time of the last move check.
+const SERVER_FILE: &str = "server.url";
 const MIN_ID_PREFIX: usize = 6;
 
 #[derive(Parser)]
@@ -140,6 +143,9 @@ enum Cmd {
     Join {
         /// The key, or `-` to read it from stdin (recommended).
         key: String,
+        /// The sync server. Default: the saved server, else the key's.
+        #[arg(long)]
+        server: Option<String>,
         /// Keep both sides' tasks.
         #[arg(long, conflicts_with_all = ["keep_local", "keep_server"])]
         merge: bool,
@@ -150,18 +156,22 @@ enum Cmd {
         #[arg(long)]
         keep_server: bool,
     },
-    /// Generate a new sync key, save it and print it once.
+    /// Show the sync server, or set it. Setting probes the address first.
+    Server {
+        url: Option<String>,
+        /// Save the server and upload this device's tasks to it (for a server
+        /// that has no data for your account).
+        #[arg(long, requires = "url")]
+        upload: bool,
+    },
+    /// Generate a new sync key, save it and print it once. The key's server is
+    /// the saved one, or `--server` (which is saved).
     KeyGenerate {
-        url: String,
+        #[arg(long)]
+        server: Option<String>,
     },
-    /// Show the saved key's server URL and account (client) id. Never the secret.
+    /// Show the sync server and account (client) id. Never the secret.
     KeyInfo,
-    /// Point the saved key at a new server URL, for when the same sync server
-    /// moves to a new address. Prints the new key once: give it to your other
-    /// devices (turn sync off and join with it; same account, so no merge).
-    KeyUrl {
-        url: String,
-    },
     /// Save an existing sync key.
     KeySet {
         /// The key, or `-` to read it from stdin (recommended: arguments are
@@ -189,6 +199,7 @@ fn main() {
     };
     let json = cli.json;
     let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
         .build()
         .expect("tokio runtime");
     if let Err(e) = rt.block_on(run(cli)) {
@@ -219,36 +230,31 @@ async fn run(cli: Cli) -> Result<()> {
     let dir = data_dir(&cli)?;
     let json = cli.json;
     backfill_last_client(&dir);
+    fill_server(&dir);
     match cli.cmd {
         // Key commands never need the engine.
-        Cmd::KeyGenerate { url } => {
-            let key = SyncKey::generate(&url);
-            let encoded = key.encode();
+        Cmd::KeyGenerate { server } => {
+            let server = match server {
+                Some(s) => ServerUrl::parse(&s)?,
+                None => read_server(&dir).ok_or_else(no_server)?.url,
+            };
+            let encoded = SyncKey::generate(server.as_str()).encode();
             write_key(&dir, &encoded, true)?;
+            write_server(&dir, &server, None)?;
             println!("{encoded}");
             Ok(())
         }
         Cmd::KeyInfo => {
             let key = SyncKey::decode(&read_key_file(&dir)?)?;
+            let server = read_server(&dir).map(|s| s.url.to_string());
             if json {
                 return print_json(&serde_json::json!({
-                    "url": key.url,
+                    "server": server,
                     "client_id": key.client_id,
                 }));
             }
-            println!("server: {}", key.url);
+            println!("server: {}", server.as_deref().unwrap_or("none"));
             println!("client id: {}", key.client_id);
-            Ok(())
-        }
-        Cmd::KeyUrl { url } => {
-            let mut key = SyncKey::decode(&read_key_file(&dir)?)?;
-            key.url = url;
-            let encoded = key.encode();
-            // The same checks as any key the apps accept.
-            SyncKey::decode(&encoded)?;
-            write_key(&dir, &encoded, false)?;
-            eprintln!("server URL changed; the new key (same account) is:");
-            println!("{encoded}");
             Ok(())
         }
         Cmd::KeySet { key } => {
@@ -262,6 +268,7 @@ async fn run(cli: Cli) -> Result<()> {
             };
             SyncKey::decode(&key)?;
             write_key(&dir, &key, false)?;
+            fill_server(&dir);
             println!("sync key saved");
             Ok(())
         }
@@ -490,40 +497,52 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             let list = resolve_list(&idx, &list)?;
             report(exec(Command::DeleteList { list }).await?, "list deleted")?;
         }
-        Cmd::Sync { key } => {
-            let encoded = match key {
-                Some(k) => k,
-                None => read_key_file(dir)?,
-            };
-            let key = SyncKey::decode(&encoded)?;
-            if let Some(last) = read_last_client(dir)
-                && last != key.client_id
-            {
+        Cmd::Server { url: None, .. } => {
+            println!("{}", read_server(dir).ok_or_else(no_server)?.url);
+        }
+        Cmd::Server {
+            url: Some(url),
+            upload,
+        } => {
+            let url = ServerUrl::parse(&url)?;
+            let key = read_key_file(dir)
+                .ok()
+                .and_then(|k| SyncKey::decode(&k).ok());
+            let id = key
+                .as_ref()
+                .map_or_else(uuid::Uuid::new_v4, |k| k.client_id);
+            let found = probe(&url, id).await;
+            let sentence = probe_sentence(found);
+            match found {
+                ServerProbe::HasData | ServerProbe::NoData => {}
+                _ => bail!("{sentence}"),
+            }
+            if found == ServerProbe::NoData && !upload && read_last_client(dir).is_some() {
                 bail!(
-                    "this key belongs to a different account than the one this device last synced with: use `prio join <key>` to switch accounts"
+                    "{sentence} This device has synced before: run `prio server <url> --upload` to upload its tasks."
                 );
             }
-            let outcome = engine
-                .sync(key.config(&ServerUrl::parse(&key.url)?, false))
-                .await?;
-            write_last_client(dir, key.client_id);
             if json {
-                return print_json(
-                    &serde_json::json!({ "changed": outcome.changed, "sent": outcome.sent }),
-                );
+                print_json(&serde_json::json!({ "probe": found }))?;
+            } else {
+                println!("{sentence}");
             }
-            println!(
-                "{}",
-                match (outcome.sent, outcome.changed) {
-                    (true, true) => "synced (changes sent and received)",
-                    (true, false) => "synced (changes sent)",
-                    (false, true) => "synced (changes received)",
-                    (false, false) => "synced (no changes)",
-                }
-            );
+            write_server(dir, &url, None)?;
+            if upload {
+                let key = key.ok_or_else(|| anyhow!("no sync key: use key-generate or key-set"))?;
+                engine.upload_to_server(key.config(&url, false)).await?;
+                write_last_client(dir, key.client_id);
+                write_server(dir, &url, Some(Utc::now()))?;
+            } else if key.is_some() {
+                sync_saved(engine, dir, json, None).await?;
+            }
+        }
+        Cmd::Sync { key } => {
+            sync_saved(engine, dir, json, key).await?;
         }
         Cmd::Join {
             key,
+            server,
             merge,
             keep_local,
             keep_server,
@@ -547,7 +566,14 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 None
             };
             let last = read_last_client(dir);
-            let cfg = key.config(&ServerUrl::parse(&key.url)?, false);
+            let server = match server {
+                Some(s) => ServerUrl::parse(&s)?,
+                None => match read_server(dir) {
+                    Some(s) => s.url,
+                    None => ServerUrl::parse(&key.url)?,
+                },
+            };
+            let cfg = key.config(&server, false);
             if mode.is_none() && engine.check_join(cfg.clone(), last).await?.ask {
                 bail!(
                     "this key already has tasks and so does this device: rerun with --merge, --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)"
@@ -558,6 +584,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             // emptied replica, and a retry converges.
             let outcome = engine.join(cfg, last, mode).await?;
             write_key(dir, &encoded, false)?;
+            write_server(dir, &server, Some(Utc::now()))?;
             write_last_client(dir, key.client_id);
             if json {
                 return print_json(&serde_json::json!({ "changed": outcome.changed }));
@@ -611,10 +638,145 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 println!("{when} {} {}", short_id(r.task), r.title);
             }
         }
-        Cmd::KeyGenerate { .. } | Cmd::KeySet { .. } | Cmd::KeyInfo | Cmd::KeyUrl { .. } => {
+        Cmd::KeyGenerate { .. } | Cmd::KeySet { .. } | Cmd::KeyInfo => {
             unreachable!("handled in run")
         }
     }
+    Ok(())
+}
+
+/// The server setting.
+struct ServerSetting {
+    url: ServerUrl,
+    /// When the server was last asked whether it moved. `None`: ask next time.
+    checked: Option<DateTime<Utc>>,
+}
+
+fn no_server() -> anyhow::Error {
+    anyhow!("no server set: use `prio server <url>`")
+}
+
+fn read_server(dir: &Path) -> Option<ServerSetting> {
+    let text = std::fs::read_to_string(dir.join(SERVER_FILE)).ok()?;
+    let mut lines = text.lines();
+    let url = ServerUrl::parse(lines.next()?.trim()).ok()?;
+    let checked = lines
+        .next()
+        .and_then(|l| DateTime::parse_from_rfc3339(l.trim()).ok())
+        .map(|t| t.with_timezone(&Utc));
+    Some(ServerSetting { url, checked })
+}
+
+fn write_server(dir: &Path, url: &ServerUrl, checked: Option<DateTime<Utc>>) -> Result<()> {
+    create_data_dir(dir)?;
+    let when = checked.map(|t| t.to_rfc3339()).unwrap_or_default();
+    std::fs::write(dir.join(SERVER_FILE), format!("{url}\n{when}\n"))
+        .map_err(|e| anyhow!("cannot write the server setting: {:?}", e.kind()))
+}
+
+/// An empty server setting takes the saved key's URL. Offline, best effort.
+fn fill_server(dir: &Path) {
+    if read_server(dir).is_some() {
+        return;
+    }
+    let url = read_key_file(dir)
+        .ok()
+        .and_then(|k| SyncKey::decode(&k).ok())
+        .and_then(|k| ServerUrl::parse(&k.url).ok());
+    if let Some(url) = url {
+        let _ = write_server(dir, &url, None);
+    }
+}
+
+fn probe_sentence(p: ServerProbe) -> &'static str {
+    match p {
+        ServerProbe::HasData => "This server has your account's data.",
+        ServerProbe::NoData => "No Prio data for your account at this address.",
+        ServerProbe::Refused => "This server refuses your account.",
+        ServerProbe::NotASyncServer => "That address isn't a Prio sync server.",
+        ServerProbe::Unreachable => "Couldn't reach that address.",
+    }
+}
+
+/// The host (and port) of a server URL, for messages.
+fn host_of(url: &ServerUrl) -> &str {
+    let rest = url.as_str().split_once("://").map_or("", |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or("")
+}
+
+/// Syncs with the saved server (or the key's, if none is saved) and prints
+/// the outcome. First asks whether the server moved, if that was last done
+/// over a day ago or the last sync failed.
+async fn sync_saved(engine: &Engine, dir: &Path, json: bool, key: Option<String>) -> Result<()> {
+    let encoded = match key {
+        Some(k) => k,
+        None => read_key_file(dir)?,
+    };
+    let key = SyncKey::decode(&encoded)?;
+    if let Some(last) = read_last_client(dir)
+        && last != key.client_id
+    {
+        bail!(
+            "this key belongs to a different account than the one this device last synced with: use `prio join <key>` to switch accounts"
+        );
+    }
+    let mut setting = match read_server(dir) {
+        Some(s) => s,
+        None => ServerSetting {
+            url: ServerUrl::parse(&key.url)?,
+            checked: None,
+        },
+    };
+    let now = Utc::now();
+    let due = setting
+        .checked
+        .is_none_or(|t| t > now || now - t > chrono::Duration::days(1));
+    if due {
+        // An error means "couldn't ask", not "moved": it neither moves nor
+        // marks the check done.
+        if let Ok(found) = check_moved(&setting.url, key.client_id).await {
+            if let Some(new) = found {
+                eprintln!(
+                    "Your server moved to {}. Prio now syncs there.",
+                    host_of(&new)
+                );
+                setting.url = new;
+            }
+            setting.checked = Some(now);
+        }
+    }
+    write_server(dir, &setting.url, setting.checked)?;
+    let outcome = match engine.sync(key.config(&setting.url, false)).await {
+        Ok(o) => o,
+        Err(e) => {
+            // Ask again next time.
+            let _ = write_server(dir, &setting.url, None);
+            return Err(match e {
+                PrioError::UnknownAccount(_) => anyhow!(
+                    "This server doesn't have your account. Run `prio server <url> --upload` to upload this device's tasks"
+                ),
+                PrioError::HistoryMismatch(_) => anyhow!(
+                    "This server's tasks don't match this device's. Choose which to keep. Run `prio join --keep-server <key>` (or `--merge`)"
+                ),
+                e => e.into(),
+            });
+        }
+    };
+    write_last_client(dir, key.client_id);
+    if json {
+        return print_json(
+            &serde_json::json!({ "changed": outcome.changed, "sent": outcome.sent }),
+        );
+    }
+    println!(
+        "{}",
+        match (outcome.sent, outcome.changed) {
+            (true, true) => "synced (changes sent and received)",
+            (true, false) => "synced (changes sent)",
+            (false, true) => "synced (changes received)",
+            (false, false) => "synced (no changes)",
+        }
+    );
     Ok(())
 }
 
