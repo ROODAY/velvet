@@ -17,10 +17,9 @@ use wasm_bindgen::prelude::*;
 
 type Res<T> = std::result::Result<T, JsError>;
 
-/// The sync configuration for `key`'s account on the server named in the key.
-fn key_config(key: &str) -> Result<SyncConfig, PrioError> {
-    let k = SyncKey::decode(key)?;
-    Ok(k.config(&ServerUrl::parse(&k.url)?, false))
+/// The sync configuration for `key`'s account on `server`.
+fn key_config(server: &str, key: &str) -> Result<SyncConfig, PrioError> {
+    Ok(SyncKey::decode(key)?.config(&ServerUrl::parse(server)?, false))
 }
 
 fn js_err(e: PrioError) -> JsError {
@@ -180,9 +179,9 @@ impl PrioWasm {
         });
     }
 
-    /// Syncs with the server named in `key`; returns `{"changed": bool}`.
-    pub async fn sync(&self, key: String) -> Res<String> {
-        let cfg = key_config(&key).map_err(js_err)?;
+    /// Syncs with `server`; returns `{"changed": bool}`.
+    pub async fn sync(&self, server: String, key: String) -> Res<String> {
+        let cfg = key_config(&server, &key).map_err(js_err)?;
         let out = self.engine.sync(cfg).await.map_err(js_err)?;
         Ok(serde_json::json!({"changed": out.changed}).to_string())
     }
@@ -190,8 +189,13 @@ impl PrioWasm {
     /// Whether joining `key` needs a question: a `JoinCheck`. `last_client_id`
     /// is the uuid of the account this replica last synced with, or null.
     #[wasm_bindgen(js_name = checkJoin)]
-    pub async fn check_join(&self, key: String, last_client_id: Option<String>) -> Res<String> {
-        let cfg = key_config(&key).map_err(js_err)?;
+    pub async fn check_join(
+        &self,
+        server: String,
+        key: String,
+        last_client_id: Option<String>,
+    ) -> Res<String> {
+        let cfg = key_config(&server, &key).map_err(js_err)?;
         let last = last_client(last_client_id)?;
         let check = self.engine.check_join(cfg, last).await.map_err(js_err)?;
         to_json(&check)
@@ -202,15 +206,46 @@ impl PrioWasm {
     /// arguments after a failure.
     pub async fn join(
         &self,
+        server: String,
         key: String,
         last_client_id: Option<String>,
         mode: Option<String>,
     ) -> Res<String> {
-        let cfg = key_config(&key).map_err(js_err)?;
+        let cfg = key_config(&server, &key).map_err(js_err)?;
         let last = last_client(last_client_id)?;
         let mode = join_mode(mode)?;
         let out = self.engine.join(cfg, last, mode).await.map_err(js_err)?;
         Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// Uploads this replica to an empty `server` for `key`'s account; returns
+    /// `{"changed": bool}`. The core refuses unless the server has no data.
+    #[wasm_bindgen(js_name = uploadToServer)]
+    pub async fn upload_to_server(&self, server: String, key: String) -> Res<String> {
+        let cfg = key_config(&server, &key).map_err(js_err)?;
+        let out = self.engine.upload_to_server(cfg).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// The canonical form of a server URL (trimmed, no trailing slash); throws
+    /// `invalid_input` if it is not an http(s) URL.
+    #[wasm_bindgen(js_name = normalizeServer)]
+    pub fn normalize_server(url: String) -> Res<String> {
+        Ok(ServerUrl::parse(&url).map_err(js_err)?.as_str().to_string())
+    }
+
+    /// What `server` says about the account `client_id`: one of "has_data",
+    /// "no_data", "refused", "not_a_sync_server", "unreachable".
+    #[wasm_bindgen(js_name = probeServer)]
+    pub async fn probe_server(server: String, client_id: String) -> Res<String> {
+        let server = ServerUrl::parse(&server).map_err(js_err)?;
+        let id = uuid::Uuid::parse_str(&client_id)
+            .map_err(|e| invalid(format!("bad client id {client_id:?}: {e}")))?;
+        let p = prio_core::sync::probe(&server, id).await;
+        match serde_json::to_value(p) {
+            Ok(serde_json::Value::String(s)) => Ok(s),
+            _ => Err(js_err(PrioError::Corrupt("bad probe".into()))),
+        }
     }
 
     /// The client id (uuid string) a valid key identifies its account by;

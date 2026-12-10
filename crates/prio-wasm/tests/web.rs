@@ -10,6 +10,7 @@ use wasm_bindgen_test::*;
 wasm_bindgen_test_configure!(run_in_browser);
 
 const TODAY: &str = "2026-12-03";
+const SERVER: &str = "http://127.0.0.1:1";
 
 fn db() -> String {
     format!("prio-wasm-test-{}", js_sys::Math::random())
@@ -139,22 +140,40 @@ async fn join_surfaces_validate_inputs() {
     let p = open(&db()).await;
     let key = PrioWasm::generate_key("http://127.0.0.1:1".into());
     let e = p
-        .check_join(key.clone(), Some("not-a-uuid".into()))
+        .check_join(SERVER.into(), key.clone(), Some("not-a-uuid".into()))
         .await
         .err()
         .expect("bad uuid");
     assert_eq!(err_kind(e), "invalid_input");
     let e = p
-        .join(key.clone(), None, Some("Replace".into()))
+        .join(SERVER.into(), key.clone(), None, Some("Replace".into()))
         .await
         .err()
         .expect("bad mode");
     assert_eq!(err_kind(e), "invalid_input");
     let e = p
-        .join("garbage".into(), None, None)
+        .join(SERVER.into(), "garbage".into(), None, None)
         .await
         .err()
         .expect("bad key");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = p
+        .join("not a url".into(), key.clone(), None, None)
+        .await
+        .err()
+        .expect("bad server");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = p
+        .sync("ftp://x".into(), key.clone())
+        .await
+        .err()
+        .expect("bad server");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = p
+        .upload_to_server("not a url".into(), key.clone())
+        .await
+        .err()
+        .expect("bad server");
     assert_eq!(err_kind(e), "invalid_input");
 }
 
@@ -221,4 +240,39 @@ fn check_repeat_applies_the_save_rules() {
     // A deadline, or no date, makes the core refuse.
     assert!(PrioWasm::check_repeat(rule.into(), when.into(), Some("2026-12-04".into())).is_err());
     assert!(PrioWasm::check_repeat(rule.into(), "null".into(), None).is_err());
+}
+
+#[wasm_bindgen_test]
+fn normalize_server_trims_and_validates() {
+    assert_eq!(
+        PrioWasm::normalize_server(" https://a.b/ ".into())
+            .ok()
+            .expect("valid"),
+        "https://a.b"
+    );
+    let e = PrioWasm::normalize_server("nope".into())
+        .err()
+        .expect("invalid");
+    assert_eq!(err_kind(e), "invalid_input");
+}
+
+#[wasm_bindgen_test]
+async fn probe_server_reports_unreachable() {
+    let key = PrioWasm::generate_key(SERVER.into());
+    let id = PrioWasm::key_client_id(key).ok().expect("id");
+    let out = PrioWasm::probe_server(SERVER.into(), id.clone())
+        .await
+        .ok()
+        .expect("probe");
+    assert_eq!(out, "unreachable");
+    let e = PrioWasm::probe_server("nope".into(), id)
+        .await
+        .err()
+        .expect("bad server");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = PrioWasm::probe_server(SERVER.into(), "x".into())
+        .await
+        .err()
+        .expect("bad id");
+    assert_eq!(err_kind(e), "invalid_input");
 }
