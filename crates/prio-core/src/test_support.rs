@@ -195,3 +195,100 @@ pub fn redirect_server(to: &str) -> String {
     let to = to.trim_end_matches('/').to_string();
     redirect_server_with(308, move |path| format!("{to}{path}"))
 }
+
+/// What a [`FaultProxy`] does to requests whose path contains a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// Answer `500` without passing the request on.
+    Refuse,
+    /// Pass the request on, then answer `500` instead of the server's reply
+    /// (a reply lost on the way back).
+    LoseReply,
+}
+
+/// A local proxy in front of a sync server that can fail chosen routes, to
+/// interrupt a sync part-way. Each connection serves one request.
+pub struct FaultProxy {
+    pub url: String,
+    faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault)>>>,
+}
+
+impl FaultProxy {
+    /// Fails every request whose path contains `route` (e.g. `"add-version"`).
+    pub fn fail(&self, route: &str, fault: Fault) {
+        self.faults.lock().unwrap().push((route.to_string(), fault));
+    }
+
+    /// Passes everything through again.
+    pub fn heal(&self) {
+        self.faults.lock().unwrap().clear();
+    }
+}
+
+/// Starts a [`FaultProxy`] in front of the server at `backend`
+/// (`http://host:port`).
+pub fn fault_proxy(backend: &str) -> FaultProxy {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let addr = backend
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+    let faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault)>>> = Default::default();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let url = format!("http://{}", listener.local_addr().expect("local address"));
+    let shared = faults.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().expect("clone the stream"));
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let path = line.split(' ').nth(1).unwrap_or("/").to_string();
+            let mut head = line.clone();
+            let mut len = 0usize;
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = h.split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        len = value.trim().parse().unwrap_or(0);
+                    }
+                    if name.eq_ignore_ascii_case("connection") {
+                        continue;
+                    }
+                }
+                head.push_str(&h);
+            }
+            head.push_str("Connection: close\r\n\r\n");
+            let mut body = Vec::new();
+            let _ = reader.by_ref().take(len as u64).read_to_end(&mut body);
+            let fault = shared
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(route, _)| path.contains(route.as_str()))
+                .map(|(_, f)| *f);
+            const FAILED: &str = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            if fault == Some(Fault::Refuse) {
+                let _ = stream.write_all(FAILED.as_bytes());
+                continue;
+            }
+            let mut reply = Vec::new();
+            if let Ok(mut up) = std::net::TcpStream::connect(&addr) {
+                let _ = up.write_all(head.as_bytes());
+                let _ = up.write_all(&body);
+                let _ = up.read_to_end(&mut reply);
+            }
+            if fault == Some(Fault::LoseReply) || reply.is_empty() {
+                let _ = stream.write_all(FAILED.as_bytes());
+            } else {
+                let _ = stream.write_all(&reply);
+            }
+        }
+    });
+    FaultProxy { url, faults }
+}

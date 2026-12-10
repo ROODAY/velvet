@@ -104,6 +104,22 @@ impl<S: Storage> Store<S> {
         self.sync_with(&mut server, cfg.avoid_snapshots).await
     }
 
+    /// [`Store::sync`], plus the first version this sync uploaded with the
+    /// nil parent, if the server accepted one (even when the sync then
+    /// failed).
+    pub(crate) async fn sync_recording(
+        &mut self,
+        cfg: &SyncConfig,
+    ) -> (Result<SyncOutcome>, Option<Uuid>) {
+        let (mut server, first) = match crate::sync::connect_recording(cfg).await {
+            Ok(c) => c,
+            Err(e) => return (Err(e), None),
+        };
+        let out = self.sync_with(&mut server, cfg.avoid_snapshots).await;
+        let first = *first.lock().unwrap_or_else(|e| e.into_inner());
+        (out, first)
+    }
+
     pub(crate) async fn sync_with(
         &mut self,
         server: &mut Box<dyn Server>,

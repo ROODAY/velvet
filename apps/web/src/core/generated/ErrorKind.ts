@@ -3,4 +3,4 @@
 /**
  * Mirrors [`crate::PrioError::kind`].
  */
-export type ErrorKind = "invalid_input" | "not_found" | "duplicate_list_name" | "sync_unreachable" | "sync_rejected" | "unknown_account" | "history_mismatch" | "storage" | "corrupt";
+export type ErrorKind = "invalid_input" | "not_found" | "duplicate_list_name" | "sync_unreachable" | "sync_rejected" | "unknown_account" | "history_mismatch" | "upload_pending" | "storage" | "corrupt";

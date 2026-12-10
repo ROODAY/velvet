@@ -24,6 +24,7 @@ pub enum ErrorKind {
     SyncRejected,
     UnknownAccount,
     HistoryMismatch,
+    UploadPending,
     Storage,
     Corrupt,
 }
@@ -75,6 +76,7 @@ mod tests {
             PrioError::SyncRejected(String::new()),
             PrioError::UnknownAccount(String::new()),
             PrioError::HistoryMismatch(String::new()),
+            PrioError::UploadPending(String::new()),
             PrioError::Storage(String::new()),
             PrioError::Corrupt(String::new()),
         ];

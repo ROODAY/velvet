@@ -9,7 +9,8 @@ use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::join::JoinMode;
 use prio_core::sync::{ServerProbe, ServerUrl, SyncConfig, SyncKey, check_moved, probe};
 use prio_core::test_support::{
-    http_server, redirect_server, redirect_server_with, spawn_sync_server, sync_url,
+    Fault, FaultProxy, fault_proxy, http_server, redirect_server, redirect_server_with,
+    spawn_sync_server, sync_url,
 };
 use prio_core::{ListKey, NewTask, PrioError, TaskStatus};
 use std::collections::BTreeSet;
@@ -369,4 +370,231 @@ async fn check_moved_on_a_normal_server_is_none() {
 async fn check_moved_unreachable_is_an_error() {
     let r = check_moved(&url("http://127.0.0.1:1"), Uuid::new_v4()).await;
     assert!(matches!(&r, Err(PrioError::SyncUnreachable(_))), "{r:?}");
+}
+
+// ---- an upload that didn't finish (the pending-upload marker) ----
+
+fn kind(r: &Result<prio_core::sync::SyncOutcome, PrioError>) -> &'static str {
+    match r {
+        Ok(_) => "ok",
+        Err(e) => e.kind(),
+    }
+}
+
+async fn delete(e: &Engine, title: &str) {
+    let id = e
+        .snapshot()
+        .tasks
+        .iter()
+        .find(|(_, t)| t.title == title)
+        .map(|(id, _)| *id)
+        .expect("the task exists");
+    e.exec(Command::DeleteTask { id }).await.unwrap();
+}
+
+/// Old server A with tasks "one" and "two" from device `d`; a second device
+/// deleted "two" there after `d` last synced. Then `d`'s upload to a new,
+/// empty server (behind a proxy failing as `fault` says) fails after the
+/// rebuild. Returns (A, the new server, its proxy, key, d).
+async fn failed_upload(
+    route: &str,
+    fault: Fault,
+) -> Option<(
+    prio_core::test_support::SyncServer,
+    prio_core::test_support::SyncServer,
+    FaultProxy,
+    SyncKey,
+    Engine,
+)> {
+    let a = spawn_sync_server()?;
+    let x = spawn_sync_server()?;
+    let proxy = fault_proxy(&x.url);
+    let key = SyncKey::generate(&a.url);
+    let d = device().await;
+    add(&d, "one").await;
+    add(&d, "two").await;
+    d.sync(cfg(&key, &a.url)).await.unwrap();
+    let other = device().await;
+    other.join(cfg(&key, &a.url), None, None).await.unwrap();
+    delete(&other, "two").await;
+    other.sync(cfg(&key, &a.url)).await.unwrap();
+
+    proxy.fail(route, fault);
+    let r = d.upload_to_server(cfg(&key, &proxy.url)).await;
+    assert!(r.is_err(), "the upload must fail: {r:?}");
+    proxy.heal();
+    Some((a, x, proxy, key, d))
+}
+
+/// What a fresh device sees on `server`.
+async fn server_titles(key: &SyncKey, server: &str) -> BTreeSet<String> {
+    let fresh = device().await;
+    fresh.join(cfg(key, server), None, None).await.unwrap();
+    titles(&fresh)
+}
+
+#[tokio::test]
+async fn after_a_failed_upload_the_old_server_is_refused() {
+    let Some((a, _x, proxy, key, d)) = failed_upload("add-version", Fault::Refuse).await else {
+        return;
+    };
+    assert_eq!(d.pending_upload().await.unwrap(), Some(proxy.url.clone()));
+    // A plain sync, a same-account join and a merge to A are all refused:
+    // the rebuilt replica would replay "two" over the other device's delete.
+    let r = d.sync(cfg(&key, &a.url)).await;
+    assert_eq!(kind(&r), "upload_pending", "{r:?}");
+    let r = d.join(cfg(&key, &a.url), Some(key.client_id), None).await;
+    assert_eq!(kind(&r), "upload_pending", "{r:?}");
+    let r = d
+        .join(
+            cfg(&key, &a.url),
+            Some(key.client_id),
+            Some(JoinMode::Merge),
+        )
+        .await;
+    assert_eq!(kind(&r), "upload_pending", "{r:?}");
+    let msg = r.unwrap_err().to_string();
+    assert!(
+        msg.contains(&proxy.url) && msg.contains("hasn't finished"),
+        "{msg}"
+    );
+    // A is as the other device left it.
+    assert_eq!(
+        server_titles(&key, &a.url).await,
+        BTreeSet::from(["one".into()])
+    );
+}
+
+#[tokio::test]
+async fn after_a_failed_upload_syncing_the_new_server_retries_it() {
+    let Some((_a, _x, proxy, key, d)) = failed_upload("add-version", Fault::Refuse).await else {
+        return;
+    };
+    // Trailing slash and spaces: the same server.
+    let r = d.sync(cfg(&key, &format!(" {}/ ", proxy.url))).await;
+    assert_eq!(kind(&r), "ok", "{r:?}");
+    assert_eq!(d.pending_upload().await.unwrap(), None);
+    assert_eq!(titles(&d), BTreeSet::from(["one".into(), "two".into()]));
+    assert_eq!(server_titles(&key, &proxy.url).await, titles(&d));
+}
+
+/// The new server got the upload but the sync failed after it (here, the
+/// snapshot): the retry finds this device's own history there and syncs.
+#[tokio::test]
+async fn retry_after_a_partly_finished_upload() {
+    let Some((_a, _x, proxy, key, d)) = failed_upload("add-snapshot", Fault::Refuse).await else {
+        return;
+    };
+    assert_eq!(
+        probe(&url(&proxy.url), key.client_id).await,
+        ServerProbe::HasData
+    );
+    let r = d.sync(cfg(&key, &proxy.url)).await;
+    assert_eq!(kind(&r), "ok", "{r:?}");
+    assert_eq!(d.pending_upload().await.unwrap(), None);
+    assert_eq!(server_titles(&key, &proxy.url).await, titles(&d));
+    assert_eq!(titles(&d).len(), 2);
+}
+
+/// The upload reached the new server but its reply was lost, so this device
+/// can't tell the history there is its own: it refuses to sync, and "Use
+/// the server's tasks" gets the uploaded tasks back.
+#[tokio::test]
+async fn lost_upload_reply_is_refused_then_keep_remote_recovers() {
+    let Some((_a, _x, proxy, key, d)) = failed_upload("add-version", Fault::LoseReply).await else {
+        return;
+    };
+    let r = d.sync(cfg(&key, &proxy.url)).await;
+    assert_eq!(kind(&r), "invalid_input", "{r:?}");
+    d.join(
+        cfg(&key, &proxy.url),
+        Some(key.client_id),
+        Some(JoinMode::KeepRemote),
+    )
+    .await
+    .unwrap();
+    assert_eq!(d.pending_upload().await.unwrap(), None);
+    assert_eq!(titles(&d), BTreeSet::from(["one".into(), "two".into()]));
+    d.sync(cfg(&key, &proxy.url)).await.unwrap();
+}
+
+/// "Use the server's tasks" on the old server drops the rebuilt replica and
+/// clears the marker.
+#[tokio::test]
+async fn keep_remote_clears_the_pending_upload() {
+    let Some((a, _x, _proxy, key, d)) = failed_upload("add-version", Fault::Refuse).await else {
+        return;
+    };
+    d.join(
+        cfg(&key, &a.url),
+        Some(key.client_id),
+        Some(JoinMode::KeepRemote),
+    )
+    .await
+    .unwrap();
+    assert_eq!(d.pending_upload().await.unwrap(), None);
+    assert_eq!(titles(&d), BTreeSet::from(["one".into()]));
+    d.sync(cfg(&key, &a.url)).await.unwrap();
+    assert_eq!(
+        server_titles(&key, &a.url).await,
+        BTreeSet::from(["one".into()])
+    );
+}
+
+/// A refused upload (the probe isn't "no data") changes nothing, and each
+/// probe answer keeps its own kind.
+#[tokio::test]
+async fn upload_probe_answers_keep_their_kind() {
+    let key = SyncKey::generate("http://127.0.0.1:1");
+    let d = device().await;
+    add(&d, "one").await;
+    let r = d.upload_to_server(cfg(&key, "http://127.0.0.1:1")).await;
+    assert_eq!(kind(&r), "sync_unreachable", "{r:?}");
+    let refused = http_server(|_| page("403 Forbidden", "text/plain", "no"));
+    let r = d.upload_to_server(cfg(&key, &refused)).await;
+    assert_eq!(kind(&r), "sync_rejected", "{r:?}");
+    let html = http_server(|_| page("200 OK", "text/html", "<html>hi</html>"));
+    let r = d.upload_to_server(cfg(&key, &html)).await;
+    assert!(
+        matches!(&r, Err(PrioError::InvalidInput(m)) if m.contains("not a sync server")),
+        "{r:?}"
+    );
+    assert_eq!(d.pending_upload().await.unwrap(), None);
+    assert_eq!(titles(&d).len(), 1);
+}
+
+/// The pending upload survives a restart (SQLite engines keep it in a file
+/// beside the database).
+#[tokio::test]
+async fn pending_upload_survives_reopening() {
+    let Some(a) = spawn_sync_server() else { return };
+    let Some(x) = spawn_sync_server() else { return };
+    let proxy = fault_proxy(&x.url);
+    let key = SyncKey::generate(&a.url);
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        Engine::open_sqlite(
+            dir.path().to_path_buf(),
+            EngineConfig { tz: chrono_tz::UTC },
+        )
+    };
+    let d = open().await.unwrap();
+    add(&d, "one").await;
+    d.sync(cfg(&key, &a.url)).await.unwrap();
+    proxy.fail("add-version", Fault::Refuse);
+    assert!(d.upload_to_server(cfg(&key, &proxy.url)).await.is_err());
+    drop(d);
+    // The engine thread closes the database shortly after the last handle.
+    let d = loop {
+        match open().await {
+            Ok(d) => break d,
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+        }
+    };
+    assert_eq!(d.pending_upload().await.unwrap(), Some(proxy.url.clone()));
+    let r = d.sync(cfg(&key, &a.url)).await;
+    assert_eq!(kind(&r), "upload_pending", "{r:?}");
+    proxy.heal();
+    d.sync(cfg(&key, &proxy.url)).await.unwrap();
+    assert_eq!(d.pending_upload().await.unwrap(), None);
 }

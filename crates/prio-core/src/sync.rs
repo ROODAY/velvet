@@ -302,18 +302,58 @@ fn moved_base(old: &ServerUrl, status: u16, location: Option<&str>) -> Option<Se
 /// The server every sync goes through: `cfg`'s sync server behind the
 /// [`GuardedServer`] check.
 pub(crate) async fn connect(cfg: &SyncConfig) -> Result<Box<dyn Server>> {
-    let inner = ServerConfig::Remote {
+    Ok(connect_recording(cfg).await?.0)
+}
+
+/// The first version an upload added with the nil parent, once the server
+/// accepted it (see [`connect_recording`]).
+pub(crate) type FirstUpload = std::sync::Arc<std::sync::Mutex<Option<VersionId>>>;
+
+/// [`connect`], plus where the guarded server notes the id of the first
+/// version it uploads with the nil parent (a replica's first upload to this
+/// server). It is noted as soon as the server accepts it, so it is known
+/// even when the sync fails afterwards.
+pub(crate) async fn connect_recording(cfg: &SyncConfig) -> Result<(Box<dyn Server>, FirstUpload)> {
+    let guarded = GuardedServer::new(raw_server(cfg).await?);
+    let first = guarded.first_upload.clone();
+    Ok((Box::new(guarded), first))
+}
+
+async fn raw_server(cfg: &SyncConfig) -> Result<Box<dyn Server>> {
+    ServerConfig::Remote {
         url: cfg.url.clone(),
         client_id: cfg.client_id,
         encryption_secret: cfg.secret.clone(),
     }
     .into_server()
     .await
-    .map_err(map_sync_error)?;
-    Ok(Box::new(GuardedServer {
-        inner,
-        checked: false,
-    }))
+    .map_err(map_sync_error)
+}
+
+/// The id of the account's first version on `cfg`'s server (the nil
+/// version's child), or `None` when it has none.
+pub(crate) async fn first_version(cfg: &SyncConfig) -> Result<Option<VersionId>> {
+    let mut server = raw_server(cfg).await?;
+    match server.get_child_version(Uuid::nil()).await {
+        Ok(GetVersionResult::Version { version_id, .. }) => Ok(Some(version_id)),
+        Ok(GetVersionResult::NoSuchVersion) => Ok(None),
+        Err(e) => Err(map_sync_error(e)),
+    }
+}
+
+/// Why an upload to a server that answered `probe` with anything but
+/// [`ServerProbe::NoData`] is refused, as the error its answer means.
+pub(crate) fn upload_refusal(probe: ServerProbe) -> PrioError {
+    match probe {
+        ServerProbe::Unreachable => {
+            PrioError::SyncUnreachable("couldn't reach that address".into())
+        }
+        ServerProbe::Refused => PrioError::SyncRejected("this server refuses your account".into()),
+        ServerProbe::NotASyncServer => PrioError::InvalidInput("not a sync server".into()),
+        ServerProbe::HasData | ServerProbe::NoData => PrioError::InvalidInput(
+            "this server already has data for your account; use join instead".into(),
+        ),
+    }
 }
 
 /// Refuses to upload a history that continues one the server doesn't have.
@@ -326,15 +366,28 @@ pub(crate) async fn connect(cfg: &SyncConfig) -> Result<Box<dyn Server>> {
 /// the nil version, and the server answers `410` for it.
 ///
 /// Before the first `add_version` with a non-nil parent in a sync, this asks
-/// for the nil version's child. `NoSuchVersion` (no versions for the
-/// account) stops the sync with [`NoAccount`], mapped to
-/// [`PrioError::UnknownAccount`], before anything is uploaded. A version, or
-/// any error (such as the `410` of an account whose history starts
-/// elsewhere), lets the upload go ahead; the server's own answer decides.
+/// for the nil version's child. Only an answer that shows the account's
+/// history lets the upload go ahead: a version, or the `410` of an account
+/// whose history starts elsewhere (the server's own answer then decides).
+/// `NoSuchVersion` (no versions for the account) stops the sync with
+/// [`NoAccount`], mapped to [`PrioError::UnknownAccount`], and any other
+/// failure (offline, a timeout, a `5xx`) stops it with that error; nothing
+/// is uploaded and the next upload asks again.
 struct GuardedServer {
     inner: Box<dyn Server>,
     /// Whether this sync already passed the check.
     checked: bool,
+    first_upload: FirstUpload,
+}
+
+impl GuardedServer {
+    fn new(inner: Box<dyn Server>) -> GuardedServer {
+        GuardedServer {
+            inner,
+            checked: false,
+            first_upload: Default::default(),
+        }
+    }
 }
 
 /// The guard's refusal (see [`GuardedServer`]).
@@ -352,16 +405,27 @@ impl Server for GuardedServer {
         history_segment: HistorySegment,
     ) -> TcResult<(AddVersionResult, SnapshotUrgency)> {
         if !parent_version_id.is_nil() && !self.checked {
-            if let Ok(GetVersionResult::NoSuchVersion) =
-                self.inner.get_child_version(Uuid::nil()).await
-            {
-                return Err(taskchampion::Error::Other(NoAccount.into()));
+            match self.inner.get_child_version(Uuid::nil()).await {
+                Ok(GetVersionResult::Version { .. }) => {}
+                Err(taskchampion::Error::Server(s)) if http_status(&s) == Some(410) => {}
+                Ok(GetVersionResult::NoSuchVersion) => {
+                    return Err(taskchampion::Error::Other(NoAccount.into()));
+                }
+                Err(e) => return Err(e),
             }
             self.checked = true;
         }
-        self.inner
+        let out = self
+            .inner
             .add_version(parent_version_id, history_segment)
-            .await
+            .await;
+        if parent_version_id.is_nil()
+            && let Ok((AddVersionResult::Ok(id), _)) = &out
+        {
+            let mut first = self.first_upload.lock().unwrap_or_else(|e| e.into_inner());
+            first.get_or_insert(*id);
+        }
+        out
     }
 
     async fn get_child_version(
@@ -794,5 +858,91 @@ mod tests {
                 .unwrap_err(),
         );
         assert_eq!(probe_error(&e), ServerProbe::HasData);
+    }
+
+    /// A `Server` whose nil-child read answers `check`, and that counts
+    /// uploads.
+    struct Scripted {
+        check: fn() -> TcResult<GetVersionResult>,
+        added: usize,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl Server for Scripted {
+        async fn add_version(
+            &mut self,
+            _: VersionId,
+            _: HistorySegment,
+        ) -> TcResult<(AddVersionResult, SnapshotUrgency)> {
+            self.added += 1;
+            Ok((AddVersionResult::Ok(Uuid::new_v4()), SnapshotUrgency::None))
+        }
+        async fn get_child_version(&mut self, _: VersionId) -> TcResult<GetVersionResult> {
+            (self.check)()
+        }
+        async fn add_snapshot(&mut self, _: VersionId, _: Snapshot) -> TcResult<()> {
+            Ok(())
+        }
+        async fn get_snapshot(&mut self) -> TcResult<Option<(VersionId, Snapshot)>> {
+            Ok(None)
+        }
+        async fn latest_version_id(&mut self) -> TcResult<VersionId> {
+            Err(taskchampion::Error::ServerUnimplemented)
+        }
+    }
+
+    fn guarded(check: fn() -> TcResult<GetVersionResult>) -> GuardedServer {
+        GuardedServer::new(Box::new(Scripted { check, added: 0 }))
+    }
+
+    async fn upload(g: &mut GuardedServer) -> TcResult<(AddVersionResult, SnapshotUrgency)> {
+        g.add_version(Uuid::new_v4(), b"x".to_vec()).await
+    }
+
+    /// The guard goes ahead only when the check shows the account's history
+    /// (a version, or `410`); a failed check is the sync's error, and nothing
+    /// is uploaded.
+    #[tokio::test]
+    async fn guard_goes_ahead_only_on_a_version_or_410() {
+        let transient = || {
+            Err(srv(
+                "http://h/v1/client/get-child-version/00000000-0000-0000-0000-000000000000 responded with 503 Service Unavailable",
+            ))
+        };
+        let mut g = guarded(transient);
+        let e = upload(&mut g).await.unwrap_err();
+        assert!(matches!(map_sync_error(e), PrioError::SyncUnreachable(_)));
+        assert!(!g.checked, "a failed check must not count as passed");
+        let e = upload(&mut g).await.unwrap_err();
+        assert!(matches!(map_sync_error(e), PrioError::SyncUnreachable(_)));
+
+        let offline = || Err(srv("error sending request for url (http://h/v1/x)"));
+        let mut g = guarded(offline);
+        assert!(upload(&mut g).await.is_err());
+
+        let gone = || {
+            Err(srv(
+                "http://h/v1/client/get-child-version/00000000-0000-0000-0000-000000000000 responded with 410 Gone",
+            ))
+        };
+        let mut g = guarded(gone);
+        upload(&mut g).await.unwrap();
+        assert!(g.checked);
+
+        let version = || {
+            Ok(GetVersionResult::Version {
+                version_id: Uuid::new_v4(),
+                parent_version_id: Uuid::nil(),
+                history_segment: Vec::new(),
+            })
+        };
+        let mut g = guarded(version);
+        upload(&mut g).await.unwrap();
+        upload(&mut g).await.unwrap();
+
+        let none = || Ok(GetVersionResult::NoSuchVersion);
+        let mut g = guarded(none);
+        let e = upload(&mut g).await.unwrap_err();
+        assert!(matches!(map_sync_error(e), PrioError::UnknownAccount(_)));
     }
 }

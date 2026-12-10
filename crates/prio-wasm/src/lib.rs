@@ -227,6 +227,14 @@ impl PrioWasm {
         Ok(serde_json::json!({"changed": out.changed}).to_string())
     }
 
+    /// The server an unfinished `uploadToServer` is for, or null. While set,
+    /// syncs and joins to it retry the upload, and to any other server throw
+    /// `upload_pending` (only a `KeepRemote` join goes anywhere).
+    #[wasm_bindgen(js_name = pendingUpload)]
+    pub async fn pending_upload(&self) -> Res<Option<String>> {
+        self.engine.pending_upload().await.map_err(js_err)
+    }
+
     /// The canonical form of a server URL (trimmed, no trailing slash); throws
     /// `invalid_input` if it is not an http(s) URL.
     #[wasm_bindgen(js_name = normalizeServer)]
