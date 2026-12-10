@@ -264,7 +264,7 @@ visual("keyboard shortcuts dialog", {}, async ({ page, shot }) => {
 
 visual("settings dialog", {}, async ({ page, shot }) => {
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("dialog", { name: "Settings" }).waitFor();
+  await page.getByRole("dialog", { name: "Settings" }).getByText(/^Server: /).waitFor();
   await shot("dialog-settings");
 });
 

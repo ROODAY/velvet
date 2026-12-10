@@ -7,16 +7,18 @@ import type { When } from "../core/generated/When";
 import type { ErrorKind } from "../core/generated/ErrorKind";
 import type { JoinCheck } from "../core/generated/JoinCheck";
 import type { JoinMode } from "../core/generated/JoinMode";
+import type { ServerProbe } from "../core/generated/ServerProbe";
 
 /** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has a sync key. */
 export type DeviceMode = "welcome" | "local" | "synced";
 
 export type SyncState = {
-  status: "idle" | "syncing" | "offline" | "rejected" | "local";
+  /** `unknown_account`: the server lacks this account. `history_mismatch`: its tasks don't follow this device's (offer KeepRemote or Merge). */
+  status: "idle" | "syncing" | "offline" | "rejected" | "unknown_account" | "history_mismatch" | "local";
   lastSyncedMs: number | null;
 };
 
-export type { JoinCheck, JoinMode };
+export type { JoinCheck, JoinMode, ServerProbe };
 
 export type Request = { id: number } & (
   | { op: "exec"; command: Command }
@@ -30,16 +32,27 @@ export type Request = { id: number } & (
   | { op: "planReminders"; list: Reminder[]; nowMs: number; shown: Record<string, number> }
   | { op: "pruneShown"; shown: Record<string, number>; nowMs: number }
   | { op: "sync" }
-  | { op: "setKey"; key: string }
+  /** `server` defaults to the key's URL (the fill-in). */
+  | { op: "setKey"; key: string; server?: string }
   /** Turns sync off on this device: forgets the key, keeps the tasks and `lastClientId`, and sets the mode to local. */
   | { op: "clearKey" }
   | { op: "deviceMode" }
   /** Welcome's "Use on this device only". */
   | { op: "setLocalOnly" }
   /** Whether joining `key` needs a question (resolves to a `JoinCheck`). */
-  | { op: "checkJoin"; key: string }
-  /** Joins `key`; the key is stored only after success, for every mode. `mode` is null when no question was asked. */
-  | { op: "join"; key: string; mode: JoinMode | null }
+  | { op: "checkJoin"; key: string; server: string }
+  /** Joins `key` on `server`; both are stored only after success, for every mode. `mode` is null when no question was asked. */
+  | { op: "join"; key: string; server: string; mode: JoinMode | null }
+  /** This device's server setting (resolves to `{server}`; null without a key). */
+  | { op: "serverInfo" }
+  /** What `server` says about this device's account, without syncing or saving (resolves to a `ServerProbe`). */
+  | { op: "probeServer"; server: string }
+  /** Saves the server setting and syncs there. */
+  | { op: "setServer"; server: string }
+  /** Uploads this device's tasks to `server`, which must have no data for the account, then saves the setting. */
+  | { op: "uploadToServer"; server: string }
+  /** After a `history_mismatch`: rejoin the stored key on the stored server, keeping the server's tasks or merging. */
+  | { op: "resolveMismatch"; mode: "KeepRemote" | "Merge" }
   /** Checks a repeat the way saving the task would (valid rule, a date, no deadline) without saving; rejects with the core's error. */
   | { op: "checkRepeat"; rule: RepeatRule; when: When | null; deadline: string | null }
   | { op: "keyInfo" }
@@ -112,4 +125,19 @@ export function toErrorBody(e: unknown): ErrorBody {
     // not JSON
   }
   return { kind: "storage", message };
+}
+
+/** The sync status a failed sync shows; `idle` for failures that aren't about the server (they are logged). */
+export function syncStatusFor(kind: ErrorKind): SyncState["status"] {
+  switch (kind) {
+    case "sync_rejected":
+      return "rejected";
+    case "unknown_account":
+    case "history_mismatch":
+      return kind;
+    case "sync_unreachable":
+      return "offline";
+    default:
+      return "idle";
+  }
 }

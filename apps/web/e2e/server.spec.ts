@@ -1,0 +1,254 @@
+import type { Browser, Locator, Page } from "@playwright/test";
+import type { Command } from "../src/core/generated/Command";
+import { expect, freePort, openApp, spawnSyncServer, test } from "./fixtures";
+
+const addTaskCmd = (title: string): Command => ({ AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } });
+const add = (page: Page, title: string) => page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), addTaskCmd(title));
+const syncNow = (page: Page) => page.evaluate(() => window.__prio!.call<{ status: string }>({ op: "sync" }));
+const serverInfo = (page: Page) => page.evaluate(() => window.__prio!.call<{ server: string | null }>({ op: "serverInfo" }));
+const title = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: new RegExp(`^${text}$`) });
+const ownServer = (page: Page) => new URL("/sync", page.url()).href;
+
+// Playwright routes requests made by the page and its dedicated workers, not by a SharedWorker: tests that route the
+// sync traffic run the engine as a dedicated worker (the app's own fallback when SharedWorker is missing).
+const noShared = () => {
+  delete (window as unknown as { SharedWorker?: unknown }).SharedWorker;
+};
+
+async function openSettings(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Settings → Sync → Change, then Check `address`. */
+async function checkServer(dialog: Locator, address: string) {
+  await dialog.getByRole("button", { name: "Change" }).click();
+  await dialog.getByRole("textbox", { name: "Server address" }).fill(address);
+  await dialog.getByRole("button", { name: "Check" }).click();
+}
+
+test("change to the same server under its other spelling keeps the data", async ({ freshPage: page }) => {
+  await openApp(page);
+  await add(page, "Kept");
+  await syncNow(page);
+  const own = ownServer(page);
+  const dialog = await openSettings(page);
+  await expect(dialog.getByText(`Server: ${own}`)).toBeVisible();
+  await checkServer(dialog, `  ${own}/  `);
+  await expect(dialog.getByText("This server has your account's data.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByText(`Server: ${own}`)).toBeVisible();
+  await expect(dialog.getByText(/^Synced /)).toBeVisible();
+  expect((await serverInfo(page)).server).toBe(own);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(title(page, "Kept")).toBeVisible();
+});
+
+test("check on a closed port says so and changes nothing", async ({ freshPage: page }) => {
+  await openApp(page);
+  const own = ownServer(page);
+  const dialog = await openSettings(page);
+  await checkServer(dialog, "http://127.0.0.1:9/sync");
+  await expect(dialog.getByText("Couldn't reach that address.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog.getByText(`Server: ${own}`)).toBeVisible();
+  expect((await serverInfo(page)).server).toBe(own);
+});
+
+test("join through a pasted prio://join link", async ({ freshPage: a, browser }) => {
+  await openApp(a);
+  await add(a, "Linked");
+  await syncNow(a);
+  const key = await a.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
+  const own = ownServer(a);
+  // Another spelling of this site's server, so the field shows the link's server and not its default.
+  const link = `prio://join?server=${encodeURIComponent(`${own}/`)}&key=${key}`;
+
+  const b = await newPage(browser);
+  await openApp(b, { paired: false });
+  await b.getByRole("button", { name: "Join with existing key" }).click();
+  await b.getByRole("textbox", { name: "Sync key" }).fill(link);
+  await expect(b.getByRole("textbox", { name: "Server" })).toHaveValue(`${own}/`);
+  await b.getByRole("button", { name: "Join", exact: true }).click();
+  await expect(title(b, "Linked")).toBeVisible({ timeout: 15_000 });
+  expect((await serverInfo(b)).server).toBe(own);
+  await b.context().close();
+});
+
+test("an existing device without a server setting takes its key's URL and keeps syncing", async ({ freshPage: page }) => {
+  // A dedicated worker restarts with the page, so the reload runs the worker's start-up again.
+  await page.addInitScript(noShared);
+  await openApp(page);
+  await add(page, "From before");
+  await syncNow(page);
+  const keyUrl = (await page.evaluate(() => window.__prio!.call<{ url: string }>({ op: "keyInfo" }))).url;
+  const stored = () =>
+    page.evaluate(
+      () =>
+        new Promise<unknown>((resolve, reject) => {
+          const open = indexedDB.open("prio-settings", 1);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const r = open.result.transaction("kv").objectStore("kv").get("server");
+            r.onsuccess = () => {
+              open.result.close();
+              resolve(r.result);
+            };
+          };
+        }),
+    );
+  // An install from before the setting: a key and no server.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("prio-settings", 1);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction("kv", "readwrite");
+          tx.objectStore("kv").delete("server");
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  expect(await stored()).toBeUndefined();
+  await page.reload();
+  await page.waitForFunction(() => window.__prio !== undefined);
+  expect(await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))).toBe("synced");
+  // Filled at start-up, before anything asked for it.
+  expect(await stored()).toBe(keyUrl);
+  expect((await syncNow(page)).status).toBe("idle");
+  expect((await serverInfo(page)).server).toBe(keyUrl);
+  await expect(title(page, "From before")).toBeVisible();
+});
+
+// ---- a second, empty sync server, reached at this site's `/sync2` ----
+
+async function newPage(browser: Browser): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  page.on("pageerror", (e) => console.log("[pageerror]", e.message));
+  return page;
+}
+
+/** Sends `/sync2/...` from this page's engine to `target` (the CSP keeps the app on its own origin). */
+async function routeSecond(page: Page, target: string) {
+  await page.addInitScript(noShared);
+  await page.route("**/sync2/**", async (route) => {
+    const u = new URL(route.request().url());
+    const response = await route.fetch({ url: target + u.pathname.replace(/^\/sync2/, "") + u.search });
+    await route.fulfill({ response });
+  });
+}
+
+const secondServer = test.extend<{ second: string }>({
+  // eslint-disable-next-line no-empty-pattern
+  second: async ({}, use) => {
+    const server = await spawnSyncServer(await freePort());
+    try {
+      await use(server.url);
+    } finally {
+      await server.stop();
+    }
+  },
+});
+
+/** Device `a` holds a synced task; `b` is a second synced device on the same key. Returns the key. */
+async function twoDevices(a: Page, b: Page, task: string): Promise<string> {
+  await openApp(a);
+  await add(a, task);
+  await syncNow(a);
+  const key = await a.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
+  await openApp(b, { paired: false });
+  await b.evaluate((k) => window.__prio!.call({ op: "setKey", key: k }), key);
+  await expect(title(b, task)).toBeVisible({ timeout: 15_000 });
+  return key;
+}
+
+/** Device `a` uploads its tasks to the empty second server through Settings. */
+async function uploadFrom(a: Page) {
+  const second = new URL("/sync2", a.url()).href;
+  const dialog = await openSettings(a);
+  await checkServer(dialog, second);
+  await expect(dialog.getByText("No Prio data for your account at this address.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Save" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Upload this device's tasks to this server" }).click();
+  await expect(dialog.getByText(`Server: ${second}`)).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByText(/^Synced /)).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+}
+
+/** Device `b` moves to the second server, which has data from another history: it is offered the recovery. */
+async function moveToMismatch(b: Page): Promise<Locator> {
+  const second = new URL("/sync2", b.url()).href;
+  const dialog = await openSettings(b);
+  await checkServer(dialog, second);
+  await expect(dialog.getByText("This server has your account's data.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByText("This server's tasks don't match this device's. Choose which to keep.")).toBeVisible({ timeout: 15_000 });
+  return dialog;
+}
+
+secondServer("upload to an empty server, then another device keeps the server's tasks", async ({ freshPage: a, browser, second }) => {
+  test.setTimeout(90_000);
+  await routeSecond(a, second);
+  const b = await newPage(browser);
+  await routeSecond(b, second);
+  await twoDevices(a, b, "Before the move");
+  await add(a, "Only on the new server");
+  await uploadFrom(a);
+
+  const dialog = await moveToMismatch(b);
+  await dialog.getByRole("button", { name: "Use the server's tasks" }).click();
+  await expect(dialog.getByText(/^Synced /)).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByRole("button", { name: "Use the server's tasks" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(title(b, "Only on the new server")).toBeVisible();
+  // And both keep syncing there.
+  await add(b, "From b");
+  await syncNow(b);
+  await syncNow(a);
+  await expect(title(a, "From b")).toBeVisible();
+  await b.context().close();
+});
+
+secondServer("after an upload, another device can merge its own changes", async ({ freshPage: a, browser, second }) => {
+  test.setTimeout(90_000);
+  await routeSecond(a, second);
+  const b = await newPage(browser);
+  await routeSecond(b, second);
+  await twoDevices(a, b, "Shared");
+  await add(a, "From a");
+  await uploadFrom(a);
+  // A change b never syncs to the old server (which b can't reach from here on; /sync2 is not matched).
+  await b.route("**/sync/**", (r) => r.abort());
+  await add(b, "Unsynced on b");
+
+  const dialog = await moveToMismatch(b);
+  await dialog.getByRole("button", { name: "Merge" }).click();
+  await expect(dialog.getByText(/^Synced /)).toBeVisible({ timeout: 15_000 });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(title(b, "From a")).toBeVisible();
+  await expect(title(b, "Unsynced on b")).toBeVisible();
+  await syncNow(a);
+  await expect(title(a, "Unsynced on b")).toBeVisible();
+  await b.context().close();
+});
+
+secondServer("a sync to a server without the account says so", async ({ freshPage: a, second }) => {
+  await routeSecond(a, second);
+  await openApp(a);
+  await add(a, "Here");
+  await syncNow(a);
+  // Not through Settings, which offers the upload instead: the request saves whatever it is given.
+  await a.evaluate((s) => window.__prio!.call({ op: "setServer", server: s }), new URL("/sync2", a.url()).href);
+  // With nothing to upload a sync sends nothing; a change makes the guard stop it before the upload.
+  await add(a, "After the move");
+  await syncNow(a);
+  await expect(a.getByRole("button", { name: "This server doesn't have your account" })).toBeVisible({ timeout: 15_000 });
+  await expect(title(a, "Here")).toBeVisible();
+});

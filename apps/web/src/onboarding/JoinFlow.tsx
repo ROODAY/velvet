@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Checkbox,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -18,16 +19,27 @@ import {
 } from "@mui/material";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import type { JoinCheck, JoinMode } from "../engine/rpc";
-import { foreignKeyWarning, keyServerUrl } from "../lib/keyUrl";
+import { foreignKeyWarning, ownSyncUrl, parseJoinInput } from "../lib/joinLink";
 import { KeyDisplay } from "../settings/KeyPanel";
 import { useEngine } from "../state/EngineProvider";
 
-/** "invalid sync key: prefix" becomes "That isn't a valid Prio sync key (prefix)."; other failures keep their message. */
-function invalidKeyMessage(e: unknown): string {
+/**
+ * "invalid sync key: prefix" becomes "That isn't a valid Prio sync key (prefix).", and "invalid server URL: no host"
+ * becomes "That isn't a valid server address (no host)."; other failures keep their message.
+ */
+export function invalidKeyMessage(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   const reason = /^(?:invalid input: )?invalid sync key: (.*)$/s.exec(m)?.[1];
-  return reason === undefined ? m : `That isn't a valid Prio sync key (${reason}).`;
+  if (reason !== undefined) return `That isn't a valid Prio sync key (${reason}).`;
+  const bad = /^(?:invalid input: )?invalid server URL: (.*)$/s.exec(m)?.[1];
+  return bad === undefined ? m : `That isn't a valid server address (${bad}).`;
 }
+
+/** A field that still holds nothing or the default, which a pasted key's server may fill (surrounding whitespace and a trailing `/` ignored). */
+const isDefaultServer = (field: string, fallback: string): boolean => {
+  const s = field.trim().replace(/\/+$/, "");
+  return s === "" || s === fallback;
+};
 
 /** Shows a new key, and joins it once the person has saved it. A new key's server is empty, so no question is asked. */
 export function CreateKey({ onDone, onBack }: { onDone(): void; onBack(): void }) {
@@ -58,7 +70,7 @@ export function CreateKey({ onDone, onBack }: { onDone(): void; onBack(): void }
     setBusy(true);
     setError(null);
     try {
-      await engine.call({ op: "join", key: generated, mode: null });
+      await engine.call({ op: "join", key: generated, server: ownSyncUrl(location.origin), mode: null });
       onDone();
     } catch (e) {
       setError(invalidKeyMessage(e));
@@ -91,12 +103,14 @@ const CHOICES: { mode: JoinMode; label: string; help: string }[] = [
 ];
 
 /**
- * Paste a key, check it, ask what to do with this device's tasks when both sides have data, then join.
+ * Paste a key or a `prio://join` link, check it, ask what to do with this device's tasks when both sides have data, then join.
  * The key is stored by the worker only after the join succeeds.
  */
 export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void }) {
   const engine = useEngine();
+  const fallback = ownSyncUrl(location.origin);
   const [pasted, setPasted] = useState("");
+  const [server, setServer] = useState(fallback);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -104,7 +118,15 @@ export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void })
   const [choice, setChoice] = useState<JoinMode>("Merge");
   const [confirmingKeepLocal, setConfirmingKeepLocal] = useState(false);
 
-  const foreign = foreignKeyWarning(keyServerUrl(pasted), location.origin);
+  const foreign = foreignKeyWarning(server, location.origin);
+  // What goes to the worker: the key out of a link, else the text as pasted (the worker says what is wrong with it).
+  const key = parseJoinInput(pasted)?.key ?? pasted;
+
+  const paste = (text: string) => {
+    setPasted(text);
+    const found = parseJoinInput(text)?.server;
+    if (found && isDefaultServer(server, fallback)) setServer(found);
+  };
 
   const run = async (mode: JoinMode | null) => {
     if (!engine) return;
@@ -113,7 +135,7 @@ export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void })
     setBusy(true);
     setError(null);
     try {
-      await engine.call({ op: "join", key: pasted, mode });
+      await engine.call({ op: "join", key, server, mode });
       onDone();
     } catch (e) {
       setError(invalidKeyMessage(e));
@@ -127,7 +149,7 @@ export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void })
     setChecking(true);
     setError(null);
     try {
-      const check = await engine.call<JoinCheck>({ op: "checkJoin", key: pasted });
+      const check = await engine.call<JoinCheck>({ op: "checkJoin", key, server });
       if (check.ask) {
         setAsking(true); // the last choice stays selected, so a retry after a failure offers the same one
       } else {
@@ -148,12 +170,12 @@ export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void })
 
   return (
     <>
-      <Typography color="text.secondary">Paste the sync key from your other device or the Prio command line.</Typography>
-      <Box>
+      <Typography color="text.secondary">Paste the sync key or join link from your other device or the Prio command line.</Typography>
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
         <TextField
           label="Sync key"
           value={pasted}
-          onChange={(e) => setPasted(e.target.value)}
+          onChange={(e) => paste(e.target.value)}
           multiline
           fullWidth
           size="small"
@@ -163,19 +185,17 @@ export function JoinFlow({ onDone, onBack }: { onDone(): void; onBack(): void })
           spellCheck={false}
           slotProps={{ input: { sx: { fontFamily: "monospace", fontSize: 12, overflowWrap: "anywhere" } } }}
         />
-        {foreign && (
-          <Alert severity="warning" sx={{ mt: 1 }}>
-            {foreign}
-          </Alert>
-        )}
+        <TextField label="Server" value={server} onChange={(e) => setServer(e.target.value)} fullWidth size="small" disabled={checking || busy} spellCheck={false} />
+        {foreign && <Alert severity="warning">{foreign}</Alert>}
         {checking && (
           <FormHelperText role="status" sx={{ mx: 0 }}>
             Checking your key…
           </FormHelperText>
         )}
         {busy && (
-          <FormHelperText role="status" sx={{ mx: 0 }}>
-            Joining…
+          <FormHelperText role="status" sx={{ mx: 0, display: "flex", alignItems: "center", gap: 1 }}>
+            <CircularProgress size={14} aria-hidden="true" />
+            Downloading your tasks… This can take a few seconds for a large account.
           </FormHelperText>
         )}
         {error && (

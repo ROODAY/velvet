@@ -1,6 +1,7 @@
 import { test as base, expect, type Page } from "@playwright/test";
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -33,6 +34,57 @@ function cliBin(): string {
   return existsSync(base + ".exe") ? base + ".exe" : base;
 }
 
+/** A taskchampion-sync-server on `127.0.0.1:<port>` with a temp data dir; `stop` kills it and removes the dir. */
+export async function spawnSyncServer(port: string): Promise<{ url: string; stop(): Promise<void> }> {
+  const url = `http://127.0.0.1:${port}`;
+  const dir = mkdtempSync(path.join(tmpdir(), "prio-tcss-"));
+  const proc = spawn(syncServerBin(), ["--listen", `127.0.0.1:${port}`, "--data-dir", dir], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  proc.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+  let dead: string | null = null;
+  const exited = new Promise<void>((resolve) => {
+    proc.once("error", (e) => {
+      dead = `failed to spawn: ${e.message}`;
+      resolve();
+    });
+    proc.once("exit", (code) => {
+      dead = `exited with code ${code}`;
+      resolve();
+    });
+  });
+  const stop = async () => {
+    proc.kill();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([exited, new Promise((r) => (timer = setTimeout(r, 5000)))]);
+    clearTimeout(timer);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  };
+  let up = false;
+  for (let i = 0; i < 50 && !up && dead === null; i++) {
+    up = await reachable(url);
+    if (!up) await new Promise((r) => setTimeout(r, 200));
+  }
+  if (!up) {
+    await stop();
+    throw new Error(`sync server did not start on ${url} (${dead ?? "timeout"}): ${stderr}`);
+  }
+  return { url, stop };
+}
+
+/** A port that was free a moment ago. */
+export function freePort(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      srv.close(() => (addr && typeof addr === "object" ? resolve(String(addr.port)) : reject(new Error("no port"))));
+    });
+  });
+}
+
 export type Cli = (args: string[], opts?: { key?: string }) => Promise<string>;
 
 type Fixtures = {
@@ -48,45 +100,11 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   syncServer: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
-      let child: ChildProcess | undefined;
-      let dir: string | undefined;
-      let exited: Promise<void> | undefined;
+      const own = (await reachable(syncTarget)) ? null : await spawnSyncServer(syncPort);
       try {
-        if (!(await reachable(syncTarget))) {
-          dir = mkdtempSync(path.join(tmpdir(), "prio-tcss-"));
-          const proc = spawn(syncServerBin(), ["--listen", `127.0.0.1:${syncPort}`, "--data-dir", dir], {
-            stdio: ["ignore", "ignore", "pipe"],
-          });
-          child = proc;
-          let stderr = "";
-          proc.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
-          let dead: string | null = null;
-          exited = new Promise<void>((resolve) => {
-            proc.once("error", (e) => {
-              dead = `failed to spawn: ${e.message}`;
-              resolve();
-            });
-            proc.once("exit", (code) => {
-              dead = `exited with code ${code}`;
-              resolve();
-            });
-          });
-          let up = false;
-          for (let i = 0; i < 50 && !up && dead === null; i++) {
-            up = await reachable(syncTarget);
-            if (!up) await new Promise((r) => setTimeout(r, 200));
-          }
-          if (!up) throw new Error(`sync server did not start on ${syncTarget} (${dead ?? "timeout"}): ${stderr}`);
-        }
         await use(syncTarget);
       } finally {
-        if (child && exited) {
-          child.kill();
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          await Promise.race([exited, new Promise((r) => (timer = setTimeout(r, 5000)))]);
-          clearTimeout(timer);
-        }
-        if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+        await own?.stop();
       }
     },
     { scope: "worker", auto: true },

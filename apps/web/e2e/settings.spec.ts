@@ -102,7 +102,9 @@ test("qr renders", async ({ freshPage: page }) => {
   await dialog.getByRole("button", { name: "Show key" }).click();
   await expect(dialog.getByRole("textbox", { name: "Sync key" })).toHaveValue(/^prio1:/);
   await expect(dialog.getByText("Save this key in your password manager. If you lose it and every device, your tasks can't be recovered.")).toBeVisible();
-  const qr = dialog.getByRole("img", { name: "QR code of the sync key" });
+  // The server shows beside the key (and in the Server row above it).
+  await expect(dialog.getByText(`Server: ${new URL("/sync", page.url()).href}`)).toHaveCount(2);
+  const qr = dialog.getByRole("img", { name: "QR code to join this account" });
   await expect(qr).toBeVisible();
   await expect.poll(() => qr.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(50);
 });
