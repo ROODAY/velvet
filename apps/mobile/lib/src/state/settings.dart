@@ -66,6 +66,13 @@ class AppSettings extends ChangeNotifier {
   int? get lastMoveCheck => _prefs.getInt('lastMoveCheck');
   set lastMoveCheck(int? v) => _put('lastMoveCheck', v);
 
+  /// An upload to [serverUrl] was started and has not finished. The core's
+  /// upload rebuilds this replica before it sends anything, so a rebuilt
+  /// replica must only ever go to that server, by retrying the upload; a
+  /// plain sync anywhere would put its whole state over others' changes.
+  bool get pendingUpload => _prefs.getBool('pendingUpload') ?? false;
+  set pendingUpload(bool v) => _put('pendingUpload', v ? true : null);
+
   /// The host the server moved to, until the notice has been shown once.
   String? get movedNotice => _prefs.getString('movedNotice');
   set movedNotice(String? v) => _put('movedNotice', v);

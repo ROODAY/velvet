@@ -379,19 +379,91 @@ void serverTests() {
     expect(r.engine.probedServers, [newServer]);
   });
 
-  test('uploadTo saves the server only after the upload worked', () async {
+  test('uploadTo saves the server and a pending marker first', () async {
     final r = await rig(DeviceMode.synced);
+    await r.sync.uploadTo(newServer);
+    expect(r.engine.uploadServers, [newServer]);
+    expect(r.engine.syncServers, isEmpty);
+    expect(r.settings.serverUrl, newServer);
+    expect(r.settings.pendingUpload, isFalse, reason: 'cleared on success');
+    expect(r.sync.pendingUploadTo, isNull);
+    expect(r.sync.status, SyncStatus.idle);
+    expect(r.sync.lastSynced, r.clock.now());
+  });
+
+  // The core rebuilds the replica before it uploads, so an upload that fails
+  // part way must never be followed by a plain sync to the old server.
+  test('a failed upload is retried to the new server, never synced to the '
+      'old one', () async {
+    final r = await rig(DeviceMode.synced, moveCheckDue: true);
     r.engine.failUploadNext = const PrioException('sync_unreachable', 'down');
     await expectLater(
       r.sync.uploadTo(newServer),
       throwsA(isA<PrioException>()),
     );
-    expect(r.settings.serverUrl, oldServer);
-    await r.sync.uploadTo(newServer);
-    expect(r.engine.uploadServers, [newServer, newServer]);
     expect(r.settings.serverUrl, newServer);
+    expect(r.settings.pendingUpload, isTrue);
+    expect(r.sync.pendingUploadTo, newServer);
+
+    // Still failing: the next sync retries the upload only.
+    r.engine.failUploadNext = const PrioException('sync_unreachable', 'down');
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.offline);
+    expect(r.engine.uploadServers, [newServer, newServer]);
+    expect(r.engine.syncServers, isEmpty);
+    expect(r.engine.moveChecked, isEmpty);
+    expect(r.settings.pendingUpload, isTrue);
+
+    // Then it goes through, and syncing is plain again.
+    await r.sync.syncNow();
+    expect(r.engine.uploadServers, [newServer, newServer, newServer]);
+    expect(r.settings.pendingUpload, isFalse);
     expect(r.sync.status, SyncStatus.idle);
-    expect(r.sync.lastSynced, r.clock.now());
+    await r.sync.syncNow();
+    expect(r.engine.syncServers, [newServer]);
+    expect(r.engine.syncServers, isNot(contains(oldServer)));
+  });
+
+  test('the background path retries a pending upload the same way', () async {
+    final r = await rig(DeviceMode.synced, moveCheckDue: true);
+    r.settings
+      ..serverUrl = newServer
+      ..pendingUpload = true;
+    // The new server has data by now: the core refuses; that is the error.
+    r.engine.failUploadNext = const PrioException(
+      'invalid_input',
+      'invalid input: this server already has data for your account',
+    );
+    await expectLater(
+      syncWithServer(r.engine, r.settings, 'prio1:k', r.clock.now()),
+      throwsA(
+        isA<PrioException>().having((e) => e.kind, 'kind', 'invalid_input'),
+      ),
+    );
+    expect(r.engine.uploadServers, [newServer]);
+    expect(r.engine.syncServers, isEmpty, reason: 'no fallback to any sync');
+    expect(r.engine.moveChecked, isEmpty);
+    expect(r.settings.serverUrl, newServer);
+    expect(r.settings.pendingUpload, isTrue);
+
+    final out = await syncWithServer(
+      r.engine,
+      r.settings,
+      'prio1:k',
+      r.clock.now(),
+    );
+    expect(out, isNotNull);
+    expect(r.engine.uploadServers, [newServer, newServer]);
+    expect(r.engine.syncServers, isEmpty);
+    expect(r.settings.pendingUpload, isFalse);
+  });
+
+  test('setServer ends a pending upload', () async {
+    final r = await rig(DeviceMode.synced);
+    r.settings.pendingUpload = true;
+    await r.sync.setServer(newServer);
+    expect(r.settings.pendingUpload, isFalse);
+    expect(r.engine.syncServers, [newServer]);
   });
 
   test('setServer saves and syncs there', () async {

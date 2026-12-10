@@ -8,6 +8,7 @@ import '../../state/settings.dart';
 import '../../state/sync_controller.dart'
     show historyMismatchText, unknownAccountText;
 import '../scope.dart';
+import 'mismatch_choices.dart';
 import 'pairing.dart';
 import '../theme.dart';
 
@@ -48,6 +49,9 @@ class _JoinFlowState extends State<JoinFlow> {
   // Remembered so a retry after a failed join repeats the same choice.
   bool _checked = false;
   JoinModeDto? _mode;
+
+  /// A same-account join hit `history_mismatch`: the two-way offer is shown.
+  bool _mismatch = false;
 
   @override
   void didChangeDependencies() {
@@ -131,6 +135,7 @@ class _JoinFlowState extends State<JoinFlow> {
       _busy = 'Checking your key…';
       _error = null;
       _retry = null;
+      _mismatch = false;
     });
     final JoinCheckDto check;
     try {
@@ -190,27 +195,27 @@ class _JoinFlowState extends State<JoinFlow> {
       unawaited(finishPairing(context, scope, _fromWelcome));
       return;
     }
-    // The same account's history differs on this server: ask which to keep,
-    // then join with that choice (the core runs the mode).
-    if (mode == null &&
+    // The same account's history differs on this server: offer the
+    // Settings choices (the core runs the mode on the next join).
+    final mismatch =
+        mode == null &&
         failure is PrioException &&
-        failure.kind == 'history_mismatch') {
-      setState(() => _busy = null);
-      final picked = await _askMode();
-      if (!mounted) return;
-      if (picked != null) {
-        _checked = true;
-        _mode = picked;
-        await _join();
-        return;
-      }
-    }
+        failure.kind == 'history_mismatch';
     final error = _failure(failure!);
     setState(() {
       _busy = null;
       _error = error;
-      _retry = _checked ? _join : _check;
+      _mismatch = mismatch;
+      _retry = mismatch ? null : (_checked ? _join : _check);
     });
+  }
+
+  /// A choice from [MismatchChoices]: join again with it.
+  void _chooseAfterMismatch(JoinModeDto mode) {
+    setState(() => _mismatch = false);
+    _checked = true;
+    _mode = mode;
+    _join();
   }
 
   /// The three-way question, with the extra confirmation for KeepLocal.
@@ -272,6 +277,14 @@ class _JoinFlowState extends State<JoinFlow> {
                 ),
               ),
             if (_error != null) InlineError(_error!),
+            if (_mismatch)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: MismatchChoices(
+                  busy: busy,
+                  onChoose: _chooseAfterMismatch,
+                ),
+              ),
             if (_retry != null)
               Align(
                 alignment: Alignment.centerLeft,
@@ -350,6 +363,7 @@ class _JoinFlowState extends State<JoinFlow> {
               ? null
               : () => setState(() {
                   _step = _Step.enterKey;
+                  _mismatch = false;
                   _key = null;
                   _server = null;
                   _error = null;
@@ -376,22 +390,14 @@ class JoinChoice {
 
 // The web's texts.
 const joinChoices = [
-  JoinChoice(
-    JoinModeDto.merge,
-    'Merge',
-    'Keep both. Lists with the same name are combined.',
-  ),
+  JoinChoice(JoinModeDto.merge, 'Merge', mergeHelp),
   JoinChoice(
     JoinModeDto.keepLocal,
     "Keep this device's tasks",
     'Replace the tasks on the server with this device\'s. Your other devices '
         'will lose their tasks the next time they sync.',
   ),
-  JoinChoice(
-    JoinModeDto.keepRemote,
-    "Keep the server's tasks",
-    'Remove this device\'s tasks and use the ones from the server.',
-  ),
+  JoinChoice(JoinModeDto.keepRemote, "Keep the server's tasks", keepServerHelp),
 ];
 
 class _AskDialog extends StatefulWidget {

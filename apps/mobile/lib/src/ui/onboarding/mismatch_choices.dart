@@ -1,0 +1,92 @@
+import 'package:flutter/material.dart';
+
+import '../../rust/api/types.dart';
+
+/// The help lines, also the join question's (and the web's).
+const mergeHelp = 'Keep both. Lists with the same name are combined.';
+const keepServerHelp =
+    "Remove this device's tasks and use the ones from the server.";
+
+/// The choices after a `history_mismatch`, in Settings and in Join: "Use the
+/// server's tasks" (asks first with [ReplaceDeviceDialog]: it drops this
+/// device's unsynced changes) or "Merge" (at once). Never "keep this
+/// device's", which would replace other devices' tasks on the server.
+/// [onChoose] gets the confirmed mode.
+class MismatchChoices extends StatelessWidget {
+  const MismatchChoices({
+    super.key,
+    required this.busy,
+    required this.onChoose,
+  });
+
+  final bool busy;
+  final void Function(JoinModeDto mode) onChoose;
+
+  Future<void> _keepRemote(BuildContext context) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (_) => const ReplaceDeviceDialog(),
+    );
+    if (sure == true) onChoose(JoinModeDto.keepRemote);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton(
+              onPressed: busy ? null : () => _keepRemote(context),
+              child: const Text("Use the server's tasks"),
+            ),
+            OutlinedButton(
+              onPressed: busy ? null : () => onChoose(JoinModeDto.merge),
+              child: const Text('Merge'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          "Use the server's tasks: $keepServerHelp Merge: $mergeHelp",
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+/// The confirmation before "Use the server's tasks" after a mismatch.
+class ReplaceDeviceDialog extends StatelessWidget {
+  const ReplaceDeviceDialog({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('Replace the tasks on this device?'),
+      content: const Text(
+        "This device's tasks will be removed and replaced with the server's. "
+        'Changes made on this device that never synced will be lost.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: scheme.error,
+            foregroundColor: scheme.onError,
+          ),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text("Replace this device's tasks"),
+        ),
+      ],
+    );
+  }
+}

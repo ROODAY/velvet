@@ -86,6 +86,7 @@ Future<void> storeKey(PrioScope scope, String key, String server) async {
   final id = scope.engine.keyClientId(key);
   await scope.keys.write(key);
   scope.settings.serverUrl = server;
+  scope.settings.pendingUpload = false;
   // The join or first sync just talked to it.
   scope.settings.lastMoveCheck = scope.clock.now().millisecondsSinceEpoch;
   scope.settings.lastClientId = id;

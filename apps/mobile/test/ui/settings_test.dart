@@ -391,9 +391,8 @@ void main() {
       expect(app.sync.status, SyncStatus.idle);
     });
 
-    testWidgets('a failed upload says what the server says now', (
-      tester,
-    ) async {
+    testWidgets('a failed upload keeps the new server with the upload '
+        'pending and offers only a retry', (tester) async {
       var probes = 0;
       final engine = _engine()
         ..probeResult = ((_) =>
@@ -406,10 +405,26 @@ void main() {
       await check(tester, newServer);
       await tester.tap(find.text("Upload this device's tasks to this server"));
       await tester.pumpAndSettle();
+      // What the server says now, never the core's message.
       expect(find.text("This server has your account's data."), findsOneWidget);
       expect(find.textContaining('already has data'), findsNothing);
-      expect(app.settings.serverUrl, testServer);
-      expect(button(tester, 'Save').onPressed, isNotNull);
+      expect(
+        find.text("Couldn't upload this device's tasks. Try again."),
+        findsOneWidget,
+      );
+      expect(app.settings.serverUrl, newServer);
+      expect(app.settings.pendingUpload, isTrue);
+      // No Save over a possibly rebuilt replica: only the retry.
+      expect(find.text('Save'), findsNothing);
+      expect(
+        find.text("Upload this device's tasks to this server"),
+        findsOneWidget,
+      );
+      // A new Check of the same address still offers no Save.
+      await tester.tap(find.text('Check'));
+      await tester.pumpAndSettle();
+      expect(button(tester, 'Save').onPressed, isNull);
+      expect(engine.syncServers, isEmpty);
     });
 
     testWidgets('the history-mismatch offer: Merge at once', (tester) async {

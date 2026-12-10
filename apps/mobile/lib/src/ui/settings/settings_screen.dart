@@ -12,8 +12,8 @@ import '../../util/date_labels.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
 import '../../util/join_link.dart';
-import '../onboarding/join_flow.dart' show joinChoices;
 import '../onboarding/key_display.dart';
+import '../onboarding/mismatch_choices.dart';
 import '../onboarding/pairing.dart'
     show BadServer, InlineError, checkServerField;
 import '../scope.dart';
@@ -327,6 +327,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // The server is stored next to the key, so it goes too. lastClientId
     // stays: a later join can tell the same account from another.
     scope.settings.serverUrl = null;
+    scope.settings.pendingUpload = false;
     scope.settings.mode = DeviceMode.local;
   }
 
@@ -490,17 +491,7 @@ class _MismatchOffer extends StatefulWidget {
 class _MismatchOfferState extends State<_MismatchOffer> {
   bool _busy = false;
 
-  String _help(JoinModeDto m) =>
-      joinChoices.firstWhere((c) => c.mode == m).help;
-
   Future<void> _resolve(JoinModeDto mode) async {
-    if (mode == JoinModeDto.keepRemote) {
-      final sure = await showDialog<bool>(
-        context: context,
-        builder: (_) => const _ReplaceDeviceDialog(),
-      );
-      if (sure != true || !mounted) return;
-    }
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
@@ -524,63 +515,7 @@ class _MismatchOfferState extends State<_MismatchOffer> {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton(
-                onPressed: _busy
-                    ? null
-                    : () => _resolve(JoinModeDto.keepRemote),
-                child: const Text("Use the server's tasks"),
-              ),
-              OutlinedButton(
-                onPressed: _busy ? null : () => _resolve(JoinModeDto.merge),
-                child: const Text('Merge'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            "Use the server's tasks: ${_help(JoinModeDto.keepRemote)} "
-            'Merge: ${_help(JoinModeDto.merge)}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ReplaceDeviceDialog extends StatelessWidget {
-  const _ReplaceDeviceDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: const Text('Replace the tasks on this device?'),
-      content: const Text(
-        "This device's tasks will be removed and replaced with the server's. "
-        'Changes made on this device that never synced will be lost.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: scheme.error,
-            foregroundColor: scheme.onError,
-          ),
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text("Replace this device's tasks"),
-        ),
-      ],
+      child: MismatchChoices(busy: _busy, onChoose: _resolve),
     );
   }
 }
@@ -588,7 +523,8 @@ class _ReplaceDeviceDialog extends StatelessWidget {
 /// Change → an address, Check (what the server says about this account),
 /// then Save (only when it has the account's data) or, when it has none,
 /// "Upload this device's tasks to this server". Nothing is saved until Save
-/// or the upload succeeds.
+/// or the upload starts; a failed upload keeps the address, with the upload
+/// pending (see `SyncController.uploadTo`), and offers only a retry there.
 class _ServerDialog extends StatefulWidget {
   const _ServerDialog({
     required this.engine,
@@ -612,6 +548,9 @@ class _ServerDialogState extends State<_ServerDialog> {
   String? _error;
   bool _busy = false;
 
+  /// An upload to [_checked] failed: only retrying it is offered.
+  bool _uploadFailed = false;
+
   @override
   void dispose() {
     _text.dispose();
@@ -623,6 +562,7 @@ class _ServerDialogState extends State<_ServerDialog> {
     _probe = null;
     _checked = null;
     _error = null;
+    _uploadFailed = false;
   });
 
   Future<void> _check() async {
@@ -637,6 +577,7 @@ class _ServerDialogState extends State<_ServerDialog> {
       _busy = true;
       _error = null;
       _probe = null;
+      _uploadFailed = false;
     });
     ServerProbeDto? probe;
     try {
@@ -681,13 +622,14 @@ class _ServerDialogState extends State<_ServerDialog> {
       now = null;
     }
     if (!mounted) return;
+    // The server setting is now this address, with the upload pending: later
+    // syncs retry it there. Saving instead is not offered, since this
+    // device's tasks may already be rebuilt for the upload.
     setState(() {
       _busy = false;
-      if (now != null && now != _probe) {
-        _probe = now;
-      } else {
-        _error = "Couldn't upload this device's tasks. Try again.";
-      }
+      if (now != null) _probe = now;
+      _uploadFailed = true;
+      _error = "Couldn't upload this device's tasks. Try again.";
     });
   }
 
@@ -742,14 +684,21 @@ class _ServerDialogState extends State<_ServerDialog> {
           onPressed: _busy ? null : _check,
           child: const Text('Check'),
         ),
-        if (probe == ServerProbeDto.noData)
+        if (probe == ServerProbeDto.noData || _uploadFailed)
           FilledButton(
             onPressed: _busy ? null : _upload,
             child: const Text("Upload this device's tasks to this server"),
           )
         else
           FilledButton(
-            onPressed: _busy || probe != ServerProbeDto.hasData ? null : _save,
+            // Not over an unfinished upload to the same address: a plain
+            // sync of the rebuilt replica would overwrite others' changes.
+            onPressed:
+                _busy ||
+                    probe != ServerProbeDto.hasData ||
+                    widget.sync.pendingUploadTo == _checked
+                ? null
+                : _save,
             child: const Text('Save'),
           ),
       ],

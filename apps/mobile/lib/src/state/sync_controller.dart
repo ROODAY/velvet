@@ -67,7 +67,8 @@ Future<String?> followServerMove(
 /// Syncs [key] with the stored server: first the move check when it is due,
 /// and again right after a sync error (a move found then is synced to at
 /// once). Returns null without a server. Throws the sync's own error; the
-/// move check's failures never replace it.
+/// move check's failures never replace it. With an upload pending, retries
+/// only that upload.
 Future<SyncResultDto?> syncWithServer(
   EngineApi engine,
   AppSettings settings,
@@ -76,6 +77,13 @@ Future<SyncResultDto?> syncWithServer(
 ) async {
   var server = settings.serverUrl;
   if (server == null) return null;
+  if (settings.pendingUpload) {
+    // An unfinished upload: retry it, only to the server it was for. The
+    // core refuses if that server now has data; that is the error to show.
+    final out = await engine.uploadToServer(server, key);
+    settings.pendingUpload = false;
+    return out;
+  }
   if (moveCheckDue(settings, now)) {
     server = await followServerMove(engine, settings, key, now) ?? server;
   }
@@ -188,23 +196,31 @@ class SyncController extends ChangeNotifier {
     return _engine.probeServer(server, _engine.keyClientId(key));
   }
 
+  /// The server an unfinished upload is for, if any.
+  String? get pendingUploadTo =>
+      _settings.pendingUpload ? _settings.serverUrl : null;
+
   /// Saves [server] (normalized, and checked to have the account's data)
   /// and syncs there.
   Future<void> setServer(String server) async {
+    _settings.pendingUpload = false;
     _settings.serverUrl = server;
     _settings.lastMoveCheck = null;
     await syncNow(reason: 'server');
   }
 
   /// Uploads this device's tasks to [server], which has no data for the
-  /// account, and saves it only once that worked. Throws [PrioException].
-  Future<void> uploadTo(String server) => _rejoin(
-    (key) => _engine.uploadToServer(server, key),
-    then: () {
-      _settings.serverUrl = server;
-      _settings.lastMoveCheck = null;
-    },
-  );
+  /// account. The server and a pending-upload marker are saved first: the
+  /// core rebuilds this replica before it sends anything, so if the upload
+  /// fails, later syncs (here or in the background) retry it to [server]
+  /// and never sync the rebuilt replica to the old one. Throws
+  /// [PrioException].
+  Future<void> uploadTo(String server) => _rejoin((key) {
+    _settings.serverUrl = server;
+    _settings.lastMoveCheck = null;
+    _settings.pendingUpload = true;
+    return _engine.uploadToServer(server, key);
+  }, then: () => _settings.pendingUpload = false);
 
   /// The history-mismatch recovery: rejoins the stored key's account on the
   /// stored server with [mode]. Throws [PrioException]; the offer stays.

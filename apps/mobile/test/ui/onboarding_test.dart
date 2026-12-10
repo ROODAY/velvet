@@ -227,7 +227,9 @@ void main() {
     expect(find.text('http://127.0.0.1:8080'), findsNothing);
   });
 
-  testWidgets('join_history_mismatch_asks_then_runs_the_mode', (tester) async {
+  testWidgets('join_history_mismatch_offers_the_two_way_choice', (
+    tester,
+  ) async {
     final engine = _engine()
       ..failJoinNext = const PrioException('history_mismatch', 'no');
     final app = await pumpPrio(
@@ -237,14 +239,59 @@ void main() {
       lastClientId: 'client-of-$_key',
     );
     await _joinWith(tester);
-    expect(find.textContaining('This key already has tasks'), findsOneWidget);
-    await tester.tap(find.text('Merge'));
-    await tester.tap(find.text('Continue'));
+    expect(
+      find.text(
+        "This server's tasks don't match this device's. Choose which to keep.",
+      ),
+      findsOneWidget,
+    );
+    // The Settings offer, not the first-join question: no "keep this
+    // device's", which would replace other devices' tasks on the server.
+    expect(find.textContaining('This key already has tasks'), findsNothing);
+    expect(find.text("Keep this device's tasks"), findsNothing);
+    expect(find.text('Merge'), findsOneWidget);
+    expect(
+      find.textContaining(
+        "Remove this device's tasks and use the ones from the server.",
+      ),
+      findsOneWidget,
+    );
+
+    // "Use the server's tasks" asks first; Cancel runs nothing.
+    await tester.tap(find.text("Use the server's tasks"));
+    await tester.pumpAndSettle();
+    expect(find.text('Replace the tasks on this device?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(engine.joinArgs, hasLength(1));
+    expect(app.backend.value, isNull);
+
+    await tester.tap(find.text("Use the server's tasks"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Replace this device's tasks"));
     await tester.pumpAndSettle();
     expect(engine.joinArgs, hasLength(2));
     expect(engine.joinArgs[0].mode, isNull);
-    expect(engine.joinArgs[1].mode, JoinModeDto.merge);
+    expect(engine.joinArgs[1].mode, JoinModeDto.keepRemote);
     expect(engine.joinArgs[1].lastClientId, 'client-of-$_key');
+    expect(app.settings.mode, DeviceMode.synced);
+    expect(app.backend.value, _key);
+  });
+
+  testWidgets('join_history_mismatch_merge_runs_at_once', (tester) async {
+    final engine = _engine()
+      ..failJoinNext = const PrioException('history_mismatch', 'no');
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      lastClientId: 'client-of-$_key',
+    );
+    await _joinWith(tester);
+    await tester.tap(find.text('Merge'));
+    await tester.pumpAndSettle();
+    expect(find.text('Replace the tasks on this device?'), findsNothing);
+    expect(engine.joinArgs[1].mode, JoinModeDto.merge);
     expect(app.settings.mode, DeviceMode.synced);
   });
 
