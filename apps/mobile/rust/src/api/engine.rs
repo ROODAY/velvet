@@ -6,7 +6,7 @@ use chrono::NaiveTime;
 use futures::StreamExt;
 use once_cell::sync::OnceCell;
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::sync::SyncKey;
+use prio_core::sync::{ServerUrl, SyncConfig, SyncKey};
 use prio_core::{PrioError, views};
 
 static ENGINE: OnceCell<Engine> = OnceCell::new();
@@ -154,9 +154,16 @@ pub fn watch_changes(sink: StreamSink<u64>) -> BridgeResult<()> {
     spawn_watch(move |rev| sink.add(rev).is_ok())
 }
 
+/// The sync configuration for `key`'s account on the server named in the
+/// key (phones avoid snapshots).
+fn key_config(key: &str) -> Result<SyncConfig, PrioError> {
+    let k = SyncKey::decode(key)?;
+    Ok(k.config(&ServerUrl::parse(&k.url)?, true))
+}
+
 /// Syncs with the server named in `key` (phones avoid snapshots).
 pub async fn sync(key: String) -> BridgeResult<SyncResultDto> {
-    let cfg = SyncKey::decode(&key)?.config(true);
+    let cfg = key_config(&key)?;
     let out = engine()?.sync(cfg).await?;
     Ok(SyncResultDto {
         changed: out.changed,
@@ -166,7 +173,7 @@ pub async fn sync(key: String) -> BridgeResult<SyncResultDto> {
 /// Whether joining `key` needs a question. `last_client_id` is the uuid of
 /// the account this replica last synced with.
 pub async fn check_join(key: String, last_client_id: Option<String>) -> BridgeResult<JoinCheckDto> {
-    let cfg = SyncKey::decode(&key)?.config(true);
+    let cfg = key_config(&key)?;
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
     Ok(engine()?.check_join(cfg, last).await?.into())
 }
@@ -177,7 +184,7 @@ pub async fn join(
     last_client_id: Option<String>,
     mode: Option<JoinModeDto>,
 ) -> BridgeResult<SyncResultDto> {
-    let cfg = SyncKey::decode(&key)?.config(true);
+    let cfg = key_config(&key)?;
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
     let out = engine()?.join(cfg, last, mode.map(Into::into)).await?;
     Ok(SyncResultDto {

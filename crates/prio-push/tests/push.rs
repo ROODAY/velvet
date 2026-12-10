@@ -8,7 +8,7 @@ use std::time::Duration;
 use common::{
     AllowListServer, Endpoint, Push, SEGMENT, SNAPSHOT, add_version, post_raw, version_id,
 };
-use prio_core::sync::SyncKey;
+use prio_core::sync::{ServerUrl, SyncKey};
 use prio_core::test_support::{mem_store, sync_url, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
@@ -47,9 +47,10 @@ async fn real_syncs_go_through_and_push_the_other_device() {
     assert_eq!(push.register(key.client_id, da, &ep.url("ok-a")).await, 204);
     assert_eq!(push.register(key.client_id, db, &ep.url("ok-b")).await, 204);
 
-    let mut cfg_a = key.config(false);
+    let server = ServerUrl::parse(&key.url).unwrap();
+    let mut cfg_a = key.config(&server, false);
     cfg_a.url = push.device_url(da);
-    let mut cfg_b = key.config(false);
+    let mut cfg_b = key.config(&server, false);
     cfg_b.url = push.device_url(db);
     let mut a = mem_store(TZ).await;
     let mut b = mem_store(TZ).await;

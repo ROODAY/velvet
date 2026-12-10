@@ -8,7 +8,7 @@ publish = false
 [features]
 default = ["native"]
 # Desktop/mobile: SQLite storage + HTTPS sync.
-native = ["taskchampion/storage-sqlite", "taskchampion/bundled", "taskchampion/tls-webpki-roots", "dep:tokio"]
+native = ["taskchampion/storage-sqlite", "taskchampion/bundled", "taskchampion/tls-webpki-roots", "dep:tokio", "dep:reqwest"]
 # Browser: IndexedDB storage, sync via fetch.
 web = ["taskchampion/storage-indexeddb"]
 # Test helpers (always available under cfg(test)).
@@ -30,7 +30,12 @@ base64 = "0.22"
 getrandom = "0.4"
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 iana-time-zone = "0.1"
+# Implements taskchampion's `Server` trait (`sync::GuardedServer`).
+async-trait = "0.1"
 tokio = { version = "1", default-features = false, features = ["rt", "time", "net"], optional = true }
+# The move check (`sync::check_moved`) reads a redirect without following it.
+# The version and TLS features match what taskchampion already pulls in.
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-webpki-roots"], optional = true }
 # no-serde-warnings: ts-rs cannot parse `skip_serializing_if` / `deserialize_with` on
 # `TaskPatch`; its `ts(optional ...)` attributes already describe those fields.
 ts-rs = { version = "10", features = ["chrono-impl", "uuid-impl", "serde-compat", "no-serde-warnings"], optional = true }
@@ -48,6 +53,5 @@ wasm-bindgen-test = "0.3"
 prio-core = { path = ".", default-features = false, features = ["test-support"] }
 tempfile = "3"
 anyhow = "1"
-async-trait = "0.1"
 proptest = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", default-features = false, features = ["rt", "macros"] }

@@ -1456,6 +1456,7 @@ dependencies = [
  "idb",
  "prio-core",
  "proptest",
+ "reqwest",
  "rrule",
  "serde",
  "serde_json",

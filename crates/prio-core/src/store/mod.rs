@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taskchampion::server::Server;
 use taskchampion::storage::Storage;
-use taskchampion::{Operation, Operations, Replica, ServerConfig, TaskData};
+use taskchampion::{Operation, Operations, Replica, TaskData};
 use uuid::Uuid;
 
 pub struct Store<S: Storage> {
@@ -100,14 +100,7 @@ impl<S: Storage> Store<S> {
     /// Syncs with the server. A failed sync leaves local data intact; the index
     /// always reflects whatever was applied.
     pub async fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
-        let mut server = ServerConfig::Remote {
-            url: cfg.url.clone(),
-            client_id: cfg.client_id,
-            encryption_secret: cfg.secret.clone(),
-        }
-        .into_server()
-        .await
-        .map_err(map_sync_error)?;
+        let mut server = crate::sync::connect(cfg).await?;
         self.sync_with(&mut server, cfg.avoid_snapshots).await
     }
 

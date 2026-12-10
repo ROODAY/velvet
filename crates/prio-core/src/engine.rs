@@ -91,6 +91,8 @@ enum Msg {
         keep_data: bool,
         reply: oneshot::Sender<Result<()>>,
     },
+    /// Rebuild, then sync (see [`Engine::upload_to_server`]).
+    Upload(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
     /// Probes the key and counts both sides (see [`Engine::check_join`]).
     CheckJoin(SyncConfig, Option<Uuid>, oneshot::Sender<Result<JoinCheck>>),
     /// The whole join, run in the owner so no command interleaves.
@@ -190,6 +192,21 @@ impl Engine {
         rx.await.map_err(|_| stopped())?
     }
 
+    /// Uploads everything on this device to `cfg`'s server as a new history:
+    /// the `wipe(keep_data = true)` rebuild (every live record becomes a new
+    /// unsynced operation; undo history and trashed records are dropped),
+    /// then a sync. For moving to a server that doesn't have the account,
+    /// where a plain sync would upload only unsynced changes, if any. A
+    /// failed sync leaves the rebuilt data on this device, so syncing again
+    /// finishes the upload.
+    pub async fn upload_to_server(&self, cfg: SyncConfig) -> Result<SyncOutcome> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .unbounded_send(Msg::Upload(cfg, tx))
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
     /// Switches the time zone. Republishes only if it differs from the current one.
     pub async fn set_tz(&self, tz: Tz) -> Result<()> {
         let (tx, rx) = oneshot::channel();
@@ -238,6 +255,11 @@ impl Engine {
     /// `last_client_id` (this key's client id) after this succeeds; the core
     /// keeps nothing. A failure leaves this device's data intact, and
     /// repeating the join converges.
+    ///
+    /// With `last_client_id == Some(cfg.client_id)` (the same account) and no
+    /// `mode` this is a plain sync. With a mode, for a server whose history
+    /// isn't this replica's ([`PrioError::HistoryMismatch`]), the mode runs
+    /// as it would for another account.
     pub async fn join(
         &self,
         cfg: SyncConfig,
@@ -502,6 +524,30 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             Msg::LocalOps(reply) => {
                 let _ = reply.send(store.num_local_operations().await);
             }
+            Msg::Upload(cfg, reply) => {
+                let before = store.index_arc();
+                let (reopened, out) = wipe_store(store, true, make, wipe, Body::None).await;
+                match reopened {
+                    Some(s) => store = s,
+                    None => {
+                        let _ = reply.send(out.map(|()| SyncOutcome {
+                            changed: true,
+                            sent: false,
+                        }));
+                        return;
+                    }
+                }
+                let out = match out {
+                    Ok(()) => store.sync(&cfg).await.map(|o| SyncOutcome {
+                        changed: *store.index_arc() != *before,
+                        sent: o.sent,
+                    }),
+                    Err(e) => Err(e),
+                };
+                // The rebuild replaced the store: publish as a wipe does.
+                publish(&store, out.is_ok());
+                let _ = reply.send(out);
+            }
             Msg::CheckJoin(cfg, last, reply) => {
                 let _ = reply.send(check_join(&mut store, &cfg, last).await);
             }
@@ -588,8 +634,11 @@ where
     WFut: Future<Output = Result<bool>>,
 {
     let before = store.index_arc();
-    // Same account: the replica already belongs to it, so this is a sync.
-    if last == Some(cfg.client_id) {
+    // Same account: the replica already belongs to it, so this is a sync,
+    // unless a mode is asked for (after `HistoryMismatch`, when the server's
+    // history is not this replica's: then the mode runs as for another
+    // account).
+    if last == Some(cfg.client_id) && mode.is_none() {
         let out = store.sync(cfg).await;
         return (Some(store), out);
     }
@@ -1364,7 +1413,7 @@ mod tests {
         drop(rx);
         let e = Engine::from_parts_for_test(tx);
         let stopped: Result<()> = Err(PrioError::Storage("engine stopped".into()));
-        let k = crate::sync::SyncKey::generate("http://127.0.0.1:9");
+        let k = crate::test_support::Account::new("http://127.0.0.1:9");
         assert_eq!(e.sync(k.config(false)).await.map(|_| ()), stopped);
         assert_eq!(e.set_tz(chrono_tz::Asia::Tokyo).await, stopped);
     }
@@ -1375,7 +1424,7 @@ mod tests {
         let Some(url) = crate::test_support::sync_url() else {
             return;
         };
-        let k = crate::sync::SyncKey::generate(&url);
+        let k = crate::test_support::Account::new(&url);
         let a = Engine::open_in_memory(cfg()).await.unwrap();
         let b = Engine::open_in_memory(cfg()).await.unwrap();
         a.exec(Command::AddTask(new_task("from a"))).await.unwrap();
@@ -1567,7 +1616,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let e = Engine::open_in_memory(cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("before"))).await.unwrap();
-        let sync_cfg = crate::sync::SyncKey::generate(&url).config(false);
+        let sync_cfg = crate::test_support::Account::new(&url).config(false);
         let mut fut = Box::pin(e.sync(sync_cfg));
         assert!(futures::poll!(fut.as_mut()).is_pending());
         // Wait until the owner is really talking to the listener. Generous: on
@@ -1645,7 +1694,7 @@ mod tests {
 
     #[tokio::test]
     async fn wipe_keep_data_rebuilds_unsynced() {
-        use crate::sync::SyncKey;
+        use crate::test_support::Account;
         let Some(url) = crate::test_support::sync_url() else {
             return;
         };
@@ -1661,7 +1710,7 @@ mod tests {
         })
         .await
         .unwrap();
-        e.sync(SyncKey::generate(&url).config(false)).await.unwrap();
+        e.sync(Account::new(&url).config(false)).await.unwrap();
         let before = e.snapshot();
         let rev = e.revision();
         e.wipe(true).await.unwrap();
@@ -1675,7 +1724,7 @@ mod tests {
         // account only succeeds from a NIL parent).
         assert!(e.local_operations_for_test().await > 0);
         // So a different account gets it all.
-        let other = SyncKey::generate(&url).config(false);
+        let other = Account::new(&url).config(false);
         let probe = crate::join::probe_remote(&other).await.unwrap();
         assert!(!probe.has_data);
         e.sync(other.clone()).await.unwrap();
@@ -2009,7 +2058,7 @@ mod tests {
     #[cfg(feature = "native")]
     use crate::join::{JoinMode, probe_remote};
     #[cfg(feature = "native")]
-    use crate::sync::SyncKey;
+    use crate::test_support::Account;
     #[cfg(feature = "native")]
     use std::collections::BTreeSet;
 
@@ -2034,8 +2083,8 @@ mod tests {
 
     /// An account with two tasks and a renamed My Tasks, plus a device on it.
     #[cfg(feature = "native")]
-    async fn account(url: &str) -> (SyncKey, Engine, Vec<TaskId>) {
-        let k = SyncKey::generate(url);
+    async fn account(url: &str) -> (Account, Engine, Vec<TaskId>) {
+        let k = Account::new(url);
         let s = Engine::open_in_memory(cfg()).await.unwrap();
         s.exec(Command::RenameList {
             list: ListKey::MyTasks,
@@ -2160,7 +2209,7 @@ mod tests {
             assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Server"));
             // Retrying a join that already succeeded, with `last` not stored:
             // an edit made since is kept.
-            let other = SyncKey::generate(&url).client_id;
+            let other = Account::new(&url).client_id;
             let id = s_ids[0];
             b.exec(Command::UpdateTask {
                 id,

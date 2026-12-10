@@ -2,7 +2,7 @@
 //! unless `PRIO_SYNC_URL` is set.
 
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
-use prio_core::sync::SyncKey;
+use prio_core::sync::{ServerUrl, SyncKey};
 use prio_core::{ListKey, NewTask};
 use prio_mobile::api::engine::*;
 use prio_mobile::api::keys::generate_key;
@@ -43,7 +43,8 @@ async fn sync_with_cli_roundtrip() {
     )
     .await
     .unwrap();
-    let cfg = SyncKey::decode(&key).unwrap().config(false);
+    let k = SyncKey::decode(&key).unwrap();
+    let cfg = k.config(&ServerUrl::parse(&k.url).unwrap(), false);
     other.sync(cfg).await.expect("second sync");
     let seen = prio_core::views::list_view(
         &other.snapshot(),
@@ -75,7 +76,7 @@ async fn sync_with_cli_roundtrip() {
         panic!("expected Task");
     };
     other
-        .sync(SyncKey::decode(&key).unwrap().config(false))
+        .sync(k.config(&ServerUrl::parse(&k.url).unwrap(), false))
         .await
         .unwrap();
     assert!(sync(key).await.unwrap().changed);

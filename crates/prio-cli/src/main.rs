@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use prio_core::index::Index;
 use prio_core::join::JoinMode;
-use prio_core::sync::SyncKey;
+use prio_core::sync::{ServerUrl, SyncKey};
 use prio_core::views;
 use prio_core::{
     ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch, TaskStatus, When,
@@ -503,7 +503,9 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     "this key belongs to a different account than the one this device last synced with: use `prio join <key>` to switch accounts"
                 );
             }
-            let outcome = engine.sync(key.config(false)).await?;
+            let outcome = engine
+                .sync(key.config(&ServerUrl::parse(&key.url)?, false))
+                .await?;
             write_last_client(dir, key.client_id);
             if json {
                 return print_json(
@@ -545,7 +547,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 None
             };
             let last = read_last_client(dir);
-            let cfg = key.config(false);
+            let cfg = key.config(&ServerUrl::parse(&key.url)?, false);
             if mode.is_none() && engine.check_join(cfg.clone(), last).await?.ask {
                 bail!(
                     "this key already has tasks and so does this device: rerun with --merge, --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)"

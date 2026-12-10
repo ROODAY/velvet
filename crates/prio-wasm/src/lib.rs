@@ -8,7 +8,7 @@ use futures::StreamExt;
 use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::join::JoinMode;
 use prio_core::reminders;
-use prio_core::sync::SyncKey;
+use prio_core::sync::{ServerUrl, SyncConfig, SyncKey};
 use prio_core::views;
 use prio_core::{ListKey, PrioError, TaskId};
 use std::cell::{Cell, RefCell};
@@ -16,6 +16,12 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 type Res<T> = std::result::Result<T, JsError>;
+
+/// The sync configuration for `key`'s account on the server named in the key.
+fn key_config(key: &str) -> Result<SyncConfig, PrioError> {
+    let k = SyncKey::decode(key)?;
+    Ok(k.config(&ServerUrl::parse(&k.url)?, false))
+}
 
 fn js_err(e: PrioError) -> JsError {
     JsError::new(&serde_json::json!({"kind": e.kind(), "message": e.to_string()}).to_string())
@@ -176,7 +182,7 @@ impl PrioWasm {
 
     /// Syncs with the server named in `key`; returns `{"changed": bool}`.
     pub async fn sync(&self, key: String) -> Res<String> {
-        let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
+        let cfg = key_config(&key).map_err(js_err)?;
         let out = self.engine.sync(cfg).await.map_err(js_err)?;
         Ok(serde_json::json!({"changed": out.changed}).to_string())
     }
@@ -185,7 +191,7 @@ impl PrioWasm {
     /// is the uuid of the account this replica last synced with, or null.
     #[wasm_bindgen(js_name = checkJoin)]
     pub async fn check_join(&self, key: String, last_client_id: Option<String>) -> Res<String> {
-        let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
+        let cfg = key_config(&key).map_err(js_err)?;
         let last = last_client(last_client_id)?;
         let check = self.engine.check_join(cfg, last).await.map_err(js_err)?;
         to_json(&check)
@@ -200,7 +206,7 @@ impl PrioWasm {
         last_client_id: Option<String>,
         mode: Option<String>,
     ) -> Res<String> {
-        let cfg = SyncKey::decode(&key).map_err(js_err)?.config(false);
+        let cfg = key_config(&key).map_err(js_err)?;
         let last = last_client(last_client_id)?;
         let mode = join_mode(mode)?;
         let out = self.engine.join(cfg, last, mode).await.map_err(js_err)?;
