@@ -16,6 +16,7 @@ import {
   syncStatusFor,
   toErrorBody,
 } from "./rpc";
+import { uploadToNewServer } from "./upload";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
 const DB_NAME = "prio";
@@ -155,7 +156,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       const body = toErrorBody(e);
       const status = syncStatusFor(body.kind);
       if (status === "idle") console.error("prio worker: sync failed", body);
-      setSyncState({ status, lastSyncedMs: syncState.lastSyncedMs });
+      const pendingUpload = status === "upload_pending" ? ((await prio.pendingUpload().catch(() => undefined)) ?? null) : undefined;
+      if (epoch !== keyEpoch) return;
+      setSyncState({ status, lastSyncedMs: syncState.lastSyncedMs, ...(pendingUpload !== undefined && { pendingUpload }) });
     }
   }
 
@@ -192,7 +195,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
    * Joins `key` on `server`. Retrying passes the same mode and the same lastClientId. The key, the server and the
    * account's client id are stored only after success, for every mode: a failure leaves the device in its previous
    * mode and setting (and, for a KeepRemote whose wipe already committed, an empty replica, so a retry is a plain sync
-   * that converges). With `upload`, it is instead `uploadToServer`, which the core refuses unless `server` has no data.
+   * that converges). With `upload`, it is instead `uploadToServer`, which the core refuses unless `server` has no data;
+   * its server is stored before the upload (see `uploadToNewServer`), so a failed upload is retried there.
    */
   async function join(key: string, server: string, mode: JoinMode | null, upload = false) {
     PrioWasm.checkKey(key);
@@ -211,8 +215,18 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         failNextJoin = false;
         throw new Error("injected join failure");
       }
-      if (upload) await prio.uploadToServer(server, key);
-      else await prio.join(server, key, last, mode);
+      if (upload) {
+        const target = server;
+        await uploadToNewServer(
+          {
+            getServer: () => getString(SERVER_NAME),
+            setServer: (s) => (s === null ? kv("readwrite", (st) => st.delete(SERVER_NAME)).then(() => undefined) : putString(SERVER_NAME, s).then(() => undefined)),
+            upload: () => prio.uploadToServer(target, key),
+            pendingUpload: async () => (await prio.pendingUpload()) ?? null,
+          },
+          target,
+        );
+      } else await prio.join(server, key, last, mode);
       await putString(SERVER_NAME, server);
       await putString(KEY_NAME, key);
       await putString(LAST_CLIENT_NAME, clientId);

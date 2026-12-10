@@ -13,9 +13,14 @@ import type { ServerProbe } from "../core/generated/ServerProbe";
 export type DeviceMode = "welcome" | "local" | "synced";
 
 export type SyncState = {
-  /** `unknown_account`: the server lacks this account. `history_mismatch`: its tasks don't follow this device's (offer KeepRemote or Merge). */
-  status: "idle" | "syncing" | "offline" | "rejected" | "unknown_account" | "history_mismatch" | "local";
+  /**
+   * `unknown_account`: the server lacks this account. `history_mismatch`: its tasks don't follow this device's (offer
+   * KeepRemote or Merge). `upload_pending`: an upload to another server hasn't finished (offer to retry it, or KeepRemote).
+   */
+  status: "idle" | "syncing" | "offline" | "rejected" | "unknown_account" | "history_mismatch" | "upload_pending" | "local";
   lastSyncedMs: number | null;
+  /** With `upload_pending`: the server the unfinished upload is for. */
+  pendingUpload?: string | null;
 };
 
 export type { JoinCheck, JoinMode, ServerProbe };
@@ -111,7 +116,7 @@ export class EngineError extends Error {
 }
 
 // A Record, so adding an ErrorKind in Rust (and regenerating) fails to compile until it is listed here.
-const KNOWN_KINDS: Record<ErrorKind, true> = { invalid_input: true, not_found: true, duplicate_list_name: true, sync_unreachable: true, sync_rejected: true, unknown_account: true, history_mismatch: true, storage: true, corrupt: true };
+const KNOWN_KINDS: Record<ErrorKind, true> = { invalid_input: true, not_found: true, duplicate_list_name: true, sync_unreachable: true, sync_rejected: true, unknown_account: true, history_mismatch: true, upload_pending: true, storage: true, corrupt: true };
 
 /** Parses the JSON body wasm errors carry; anything else (including an unknown `kind`) becomes a `storage` error. */
 export function toErrorBody(e: unknown): ErrorBody {
@@ -134,6 +139,7 @@ export function syncStatusFor(kind: ErrorKind): SyncState["status"] {
       return "rejected";
     case "unknown_account":
     case "history_mismatch":
+    case "upload_pending":
       return kind;
     case "sync_unreachable":
       return "offline";

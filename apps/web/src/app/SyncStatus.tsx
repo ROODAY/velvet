@@ -18,6 +18,8 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "This server doesn't have your account";
     case "history_mismatch":
       return "This server's tasks don't match this device's. Choose which to keep.";
+    case "upload_pending":
+      return `This device's upload to ${hostOf(s.pendingUpload ?? null)} hasn't finished. Retry it, or use the server's tasks.`;
     case "local":
       return "Sync is off on this device";
     case "idle":
@@ -26,7 +28,18 @@ export function syncText(s: SyncState, nowMs: number): string {
 }
 
 /** A sync state that needs the person to act, shown in red. */
-export const syncNeedsAction = (s: SyncState): boolean => s.status === "rejected" || s.status === "unknown_account" || s.status === "history_mismatch";
+export const syncNeedsAction = (s: SyncState): boolean =>
+  s.status === "rejected" || s.status === "unknown_account" || s.status === "history_mismatch" || s.status === "upload_pending";
+
+/** The host of a server URL, for messages ("another server" when unknown). */
+function hostOf(server: string | null): string {
+  if (server === null) return "another server";
+  try {
+    return new URL(server).host;
+  } catch {
+    return server;
+  }
+}
 
 /** Re-renders every `ms` so relative times stay fresh. */
 export function useNow(ms = 30_000): number {

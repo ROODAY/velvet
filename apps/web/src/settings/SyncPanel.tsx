@@ -122,19 +122,24 @@ const help = (mode: "KeepRemote" | "Merge") => CHOICES.find((c) => c.mode === mo
 /**
  * After "This server's tasks don't match this device's": rejoin keeping the server's tasks, or merge both. Keeping the
  * server's tasks removes this device's, including changes that never synced anywhere, so it needs a confirmation.
+ *
+ * With `pendingUpload` (an upload to that server hasn't finished, so this device can't sync anywhere else): retry the
+ * upload, or keep the server's tasks. Merge would sync the replica the upload rebuilt, so it isn't offered.
  */
-export function MismatchOffer() {
+export function MismatchOffer({ pendingUpload = null }: { pendingUpload?: string | null }) {
   const engine = useEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const resolve = async (mode: "KeepRemote" | "Merge") => {
+  const resolve = async (mode: "KeepRemote" | "Merge" | "RetryUpload") => {
     if (!engine) return;
     setConfirming(false);
     setBusy(true);
     setError(null);
     try {
-      await engine.call({ op: "resolveMismatch", mode });
+      if (mode === "RetryUpload") {
+        if (pendingUpload !== null) await engine.call({ op: "uploadToServer", server: pendingUpload });
+      } else await engine.call({ op: "resolveMismatch", mode });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -147,12 +152,24 @@ export function MismatchOffer() {
         <Button variant="outlined" disabled={!engine || busy} onClick={() => setConfirming(true)}>
           Use the server's tasks
         </Button>
-        <Button variant="outlined" disabled={!engine || busy} onClick={() => void resolve("Merge")}>
-          Merge
-        </Button>
+        {pendingUpload === null ? (
+          <Button variant="outlined" disabled={!engine || busy} onClick={() => void resolve("Merge")}>
+            Merge
+          </Button>
+        ) : (
+          <Button variant="outlined" disabled={!engine || busy} onClick={() => void resolve("RetryUpload")}>
+            Retry the upload
+          </Button>
+        )}
       </Box>
       <Typography variant="body2" color="text.secondary">
-        Use the server's tasks: {help("KeepRemote")} Merge: {help("Merge")}
+        {pendingUpload === null ? (
+          <>
+            Use the server's tasks: {help("KeepRemote")} Merge: {help("Merge")}
+          </>
+        ) : (
+          <>Use the server's tasks: {help("KeepRemote")}</>
+        )}
       </Typography>
       {error && <Alert severity="error">{error}</Alert>}
       <ConfirmDialog

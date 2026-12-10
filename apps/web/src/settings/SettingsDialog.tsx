@@ -53,8 +53,12 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
   // The mismatch offer stays up while a background sync runs (each one fails the same way until the person chooses):
   // unmounting it would drop an open confirmation.
   const [mismatch, setMismatch] = useState(false);
-  const settled = state.status === "syncing" ? mismatch : state.status === "history_mismatch";
+  const settled = state.status === "syncing" ? mismatch : state.status === "history_mismatch" || state.status === "upload_pending";
   if (settled !== mismatch) setMismatch(settled);
+  // Which offer: kept the same way, so a background sync doesn't switch it.
+  const [uploadTo, setUploadTo] = useState<string | null>(null);
+  const settledUpload = state.status === "syncing" ? uploadTo : state.status === "upload_pending" ? (state.pendingUpload ?? null) : null;
+  if (settledUpload !== uploadTo) setUploadTo(settledUpload);
   const choices = prefs.reminderMinutes !== null && !REMINDER_CHOICES.includes(prefs.reminderMinutes) ? [...REMINDER_CHOICES, prefs.reminderMinutes].sort((a, b) => a - b) : REMINDER_CHOICES;
 
   return (
@@ -72,7 +76,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
                   Sync now
                 </Button>
               </Box>
-              {mismatch && <MismatchOffer />}
+              {mismatch && <MismatchOffer pendingUpload={uploadTo} />}
               {server !== null && <ServerSetting server={server} onChanged={() => setServerVersion((v) => v + 1)} />}
               {foreign && <Alert severity="warning">{foreign}</Alert>}
               <KeyPanel />
