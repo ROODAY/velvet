@@ -8,7 +8,7 @@
 - No device can ever upload a partial history to a server that lacks the account.
 
 **Architecture:**
-- `prio-core::sync` owns `ServerUrl` validation, `probe`, the move check, and a guarded TaskChampion `Server` wrapper.
+- `prio-core::sync` owns `ServerUrl` validation, `probe` and the move check.
 - Every client (CLI, web worker, Flutter) stores the server URL next to its key and builds a `SyncConfig` from both.
 - The thin wrappers (`prio-wasm`, `apps/mobile/rust`) mirror the core API.
 - The UIs gain a Server row with Change, a server field on join, and the recovery offers. The QR becomes `prio://join?server=…&key=…`.
@@ -62,24 +62,21 @@ The old address runs no sync server and holds no data while it redirects.
 
 ## Servers without the account (first-time setup and moving to an empty server)
 
-This comes from reading taskchampion-sync-server 0.7.1 (`src/api/add_version.rs`, and `server.rs` in its core crate). Task 1 confirms it with a test.
+**Measured on 2026-12-10 against taskchampion-sync-server 0.7.1** (Task 1's tests pin it).
 
-- **What the server does:** by default (`create_clients`), it creates an unknown client on its first `add-version`, and it accepts any parent while that client has no versions.
-- **First-time setup works:** a new device's first upload has a nil parent.
-- **The danger is a device that synced before.** Pointed at a server without the account, its next sync uploads only the changes since its last sync, chained to a parent the server has never seen. The sync reports success, and later joiners get a partial account. This risk exists today if a server loses its data volume.
+- An unknown account's first `add-version` creates the client. The server then asks for a snapshot with high urgency, so TaskChampion uploads a full snapshot, even with `avoid_snapshots`.
+- So a device that synced before, pointed at an empty server, gives that server its **whole** state, not a partial one.
+- If the snapshot upload fails, the server keeps asking for one at high urgency, so the next sync sends it.
+- **No guard is needed.** The earlier plan's guard is dropped, and `async-trait` stays a dev-dependency.
+- A device with **no local changes** uploads nothing on a plain sync, because there's no `add-version` and so no snapshot. That's why `upload_to_server` exists.
 
-**The guard (Task 1):**
-- prio-core wraps the `Server` it syncs through;
-- before an `add_version` with a non-nil parent, it checks `get_child_version(nil)`, once per sync;
-- if that's NoSuchVersion (the server holds no versions for the account), the sync stops with `PrioError::UnknownAccount` before anything is uploaded.
-
-What each case then looks like:
+What each case looks like:
 - **First-time setup:** a plain sync.
-- **A server moved with its data:** the redirect above, or Change → HasData → save → sync.
+- **A server moved with its data:** the redirect, or Change → HasData → save → sync.
 - **Moving to an empty server with the same account:**
-  1. On the first device, Change → NoData → **"Upload this device's tasks to this server"**. This is `upload_to_server`: the engine's `wipe(keep_data = true)` rebuild, then a sync.
-  2. Every other device then changes its server too. Its sync gives `PrioError::HistoryMismatch`, which offers **"Use the server's tasks"** (join `KeepRemote`) or **"Merge"**.
-- **A background sync that hits the guard** shows "This server doesn't have your account" and uploads nothing.
+  1. On the first device, Change → NoData → **"Upload this device's tasks to this server"**. This is `upload_to_server`: the engine's `wipe(keep_data = true)` rebuild, then a sync, which works whether or not there are local changes.
+  2. Every other device then changes its server too. Its sync gets `410` for its old base, giving `PrioError::HistoryMismatch`, which offers **"Use the server's tasks"** (join `KeepRemote`) or **"Merge"**.
+- `PrioError::UnknownAccount` remains for a `404` on a client route: a server run with `--no-create-clients` that doesn't know the account.
 
 ## Global constraints
 
@@ -105,17 +102,17 @@ What each case then looks like:
 ## Review focus
 
 1. **A redirect to a different place than the move check expects.** Examples: a `308` to a login page, `http` from `https`, a `Location` not ending in the route, a `302`. None of these may change the setting. Only a `301`/`308` that matches the route, keeps or upgrades the scheme, and probes HasData counts.
-2. **A device that synced before, pointed at an empty server,** never uploads a partial history: the guard in Task 1, and the offers in Tasks 2, 5 and 6.
+2. **A device that synced before, pointed at an empty server,** gets the upload offer, and other devices get the history-mismatch offer (Tasks 2, 5 and 6). Core tests pin the server's full-snapshot behaviour.
 3. **A probe against a page that 404s everywhere** reports NoData, an accepted ambiguity. The test pins it, and the words don't claim it's a sync server.
 4. **A pasted key whose URL disagrees with the server field.** The key's URL fills the field only while it's empty or still holds its default. Whitespace and a trailing `/` in the field are trimmed.
 5. **An existing device after the update** (no stored server yet) takes its server from the stored key's URL on load, offline, and keeps syncing.
 
 ---
 
-### Task 1: Core: probe, guard, move check, recovery calls
+### Task 1: Core: probe, move check, recovery calls
 
 **Files:**
-- Modify: `crates/prio-core/Cargo.toml` (`reqwest` under `native`; `async-trait` moved from dev to normal dependencies), `src/sync.rs`, `src/store/mod.rs`, `src/engine.rs`, `src/join.rs`, `src/error.rs`, `src/ts.rs`, `src/lib.rs`, `src/test_support.rs`, `tests/wasm.rs`
+- Modify: `crates/prio-core/Cargo.toml` (`reqwest` under `native`), `src/sync.rs`, `src/engine.rs`, `src/join.rs`, `src/error.rs`, `src/ts.rs`, `src/lib.rs`, `src/test_support.rs`, `tests/wasm.rs`
 - Modify (compile fixes only, keeping today's behaviour by parsing the key's `url` into a `ServerUrl`): `crates/prio-push/tests/*`, `crates/prio-cli/src/main.rs`, `crates/prio-wasm/src/lib.rs`, `apps/mobile/rust/src/api/*.rs`. Later tasks replace these.
 - Test: unit tests in `sync.rs`; `crates/prio-core/tests/server_url.rs` (new)
 
@@ -138,18 +135,17 @@ What each case then looks like:
   - `probe_html_200_is_not_a_sync_server`;
   - `probe_404_page_is_no_data` (Review focus 3);
   - `same_account_on_a_second_url_keeps_data` (`127.0.0.1` vs `localhost`);
-  - `unguarded_sync_uploads_partial_history`: a raw `Replica::sync` of a synced device to `spawn_sync_server()` succeeds, and a fresh device there sees only the last edit. If TaskChampion errors instead, **stop and report**, because the guard's premise is wrong;
-  - `guard_stops_sync_to_a_server_without_the_account`: `UnknownAccount`, and server 2 still answers NoSuchVersion for `get_child_version(nil)`;
-  - `guard_allows_first_sync`;
+  - `sync_to_empty_server_uploads_full_snapshot`: a synced device with one local edit syncs to `spawn_sync_server()`, and a fresh device there sees **all** tasks (pins the measured 0.7.1 behaviour);
+  - `sync_without_local_changes_uploads_nothing`: the same with no local edit; server 2 still probes NoData (why `upload_to_server` exists);
   - `upload_to_empty_server`;
   - `other_device_after_upload`: `HistoryMismatch`, then a same-account `join(..., Some(KeepRemote))` gives the uploader's tasks;
   - `sync_follows_308`: a sync through `redirect_server(PRIO_SYNC_URL)` succeeds. This confirms that TaskChampion's `reqwest` re-sends POST bodies on a `308`. If it doesn't, **stop and report**: the operator steps change;
   - `check_moved_finds_new_base`: `redirect_server` → `Some(PRIO_SYNC_URL)`;
   - `check_moved_rejects` (Review focus 1): a `302`; a `Location` without the route; `https` → `http` (use a redirect server reached as `https`, or unit-test the URL rule separately if TLS is awkward); a new base that probes NoData. Each one gives `None`;
   - `check_moved_on_a_normal_server_is_none`.
-- [ ] **Step 4:** implement `GuardedServer` (private, in `sync.rs`), used by every sync path in `engine.rs` and `join.rs`, plus `HistoryMismatch`, `upload_to_server`, the same-account join mode and `check_moved` (a `reqwest::Client` with `redirect::Policy::none()`). Run `cargo test -p prio-core --features native` with `PRIO_SYNC_URL` set. Expect PASS.
+- [ ] **Step 4:** implement `HistoryMismatch`, `upload_to_server`, the same-account join mode and `check_moved` (a `reqwest::Client` with `redirect::Policy::none()`). Run `cargo test -p prio-core --features native` with `PRIO_SYNC_URL` set. Expect PASS.
 - [ ] **Step 5:** fix the `prio-push` tests and `tests/wasm.rs`. Run `cargo test --workspace --exclude prio-cli`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`. Expect clean.
-- [ ] **Step 6:** commit: `feat(core): server URL, probe, move check, guard against partial uploads`.
+- [ ] **Step 6:** commit: `feat(core): server URL, probe, move check, upload to an empty server`.
 
 ### Task 2: CLI
 
