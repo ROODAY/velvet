@@ -262,6 +262,40 @@ async fn other_device_after_upload() {
     assert!(titles(&a).contains("from b"));
 }
 
+/// An upload to a server that holds the account's data is refused before
+/// anything is rebuilt: the other device's tasks and this replica survive.
+#[tokio::test]
+async fn upload_refuses_a_server_with_data() {
+    let Some(base) = sync_url() else { return };
+    let key = SyncKey::generate(&base);
+    let (a, b) = (device().await, device().await);
+    add(&a, "from a").await;
+    a.sync(cfg(&key, &base)).await.unwrap();
+    add(&b, "from b").await;
+    b.join(cfg(&key, &base), None, Some(JoinMode::Merge))
+        .await
+        .unwrap();
+    b.sync(cfg(&key, &base)).await.unwrap();
+    add(&b, "local only").await;
+    let before = titles(&b);
+    let err = b.upload_to_server(cfg(&key, &base)).await.unwrap_err();
+    assert!(
+        matches!(&err, PrioError::InvalidInput(m) if m.contains("use join instead")),
+        "{err:?}"
+    );
+    // Nothing was rebuilt: same tasks, and the unsynced one still syncs.
+    assert_eq!(titles(&b), before);
+    // The server still has everyone's tasks.
+    b.sync(cfg(&key, &base)).await.unwrap();
+    a.sync(cfg(&key, &base)).await.unwrap();
+    assert_eq!(titles(&a), titles(&b));
+    assert!(
+        ["from a", "from b", "local only"]
+            .iter()
+            .all(|t| titles(&a).contains(*t))
+    );
+}
+
 // ---- server moves ----
 
 /// TaskChampion's `reqwest` follows a `308` and re-sends POST bodies.

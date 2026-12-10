@@ -199,7 +199,18 @@ impl Engine {
     /// where a plain sync would upload only unsynced changes, if any. A
     /// failed sync leaves the rebuilt data on this device, so syncing again
     /// finishes the upload.
+    ///
+    /// First probes the server for the account: unless it answers "no data"
+    /// (`ServerProbe::NoData`) this is `InvalidInput` ("this server already
+    /// has data for your account; use join instead"), before anything is
+    /// rebuilt, so other devices' tasks on the server are never replaced.
     pub async fn upload_to_server(&self, cfg: SyncConfig) -> Result<SyncOutcome> {
+        let server = crate::sync::ServerUrl::parse(&cfg.url)?;
+        if crate::sync::probe(&server, cfg.client_id).await != crate::sync::ServerProbe::NoData {
+            return Err(PrioError::InvalidInput(
+                "this server already has data for your account; use join instead".into(),
+            ));
+        }
         let (tx, rx) = oneshot::channel();
         self.tx
             .unbounded_send(Msg::Upload(cfg, tx))

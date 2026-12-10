@@ -540,6 +540,30 @@ fn upload_then_other_device_keep_server() {
 }
 
 #[test]
+fn server_upload_refuses_has_data() {
+    let Some(s) = spawn_sync_server() else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (a, b) = (a.path(), b.path());
+    prio(a, &["add", "from a"]);
+    prio(a, &["server", &s.url]);
+    let key = prio(a, &["key-generate"]).trim().to_string();
+    prio(a, &["sync"]);
+    prio(b, &["key-set", &key]);
+    prio(b, &["add", "only on b"]);
+    let err = fail(b, &["server", &s.url, "--upload"]);
+    assert!(
+        err.contains("this server already has data for your account; use join instead"),
+        "{err}"
+    );
+    assert!(prio(b, &["show"]).contains("only on b"));
+    prio(a, &["sync"]);
+    assert!(prio(a, &["show"]).contains("from a"));
+}
+
+#[test]
 fn existing_device_fills_server_offline() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
