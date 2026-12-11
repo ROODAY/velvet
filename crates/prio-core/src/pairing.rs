@@ -43,6 +43,10 @@ fn decode_component(s: &str) -> Option<String> {
     while i < b.len() {
         if b[i] == b'%' {
             let hex = s.get(i + 1..i + 3)?;
+            // `from_str_radix` alone would take "+f".
+            if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
             out.push(u8::from_str_radix(hex, 16).ok()?);
             i += 3;
         } else {
@@ -58,18 +62,22 @@ impl PairCode {
         format!(
             "prio://pair?server={}&grant={}&key={}",
             encode_component(server.as_str()),
-            grant,
+            encode_component(grant),
             key.to_raw()
         )
     }
 
     pub fn parse(input: &str) -> Result<PairCode> {
         let t: String = input.split_whitespace().collect();
-        let Some(rest) = t.strip_prefix("prio://") else {
+        let Some(rest) = t
+            .get(..7)
+            .filter(|p| p.eq_ignore_ascii_case("prio://"))
+            .map(|_| &t[7..])
+        else {
             return Err(bad("expected a prio:// link"));
         };
         let (head, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let kind = head.trim_end_matches('/');
+        let kind = head.trim_end_matches('/').to_ascii_lowercase();
         let mut server = None;
         let mut grant = None;
         let mut key = None;
@@ -86,20 +94,21 @@ impl PairCode {
         }
         let server = server.filter(|s| !s.is_empty());
         let key = key.filter(|s| !s.is_empty());
-        match kind {
+        match kind.as_str() {
             "pair" => {
                 let server = server.ok_or_else(|| bad("missing server"))?;
                 let grant = grant
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| bad("missing grant"))?;
                 let key = key.ok_or_else(|| bad("missing key"))?;
+                // Raw only: words and `prio1:` keys have no place in a pair link.
                 let parsed =
-                    crate::key::parse_key(&key).map_err(|_| bad("the key isn't a valid key"))?;
+                    crate::key::parse_raw(&key).map_err(|_| bad("the key isn't a valid key"))?;
                 Ok(PairCode::Pair {
                     server: ServerUrl::parse(&server)
                         .map_err(|_| bad("the server isn't a valid URL"))?,
                     grant,
-                    key: parsed.key,
+                    key: parsed,
                 })
             }
             "join" => {
@@ -224,5 +233,85 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(!e.contains("secretsecret"));
+    }
+
+    #[test]
+    fn escapes_are_strict_and_plus_is_a_plus() {
+        assert_eq!(decode_component("a%2Bb+c").as_deref(), Some("a+b+c"));
+        for bad in ["%+f", "%-1", "% 1", "%4", "%", "%zz", "%f+"] {
+            assert_eq!(decode_component(bad), None, "{bad}");
+        }
+        let key = EncryptionKey::generate().to_raw();
+        let link = format!("prio://pair?server=https%3A%2F%2Fa.b&grant=g%+f&key={key}");
+        assert!(PairCode::parse(&link).is_err());
+    }
+
+    #[test]
+    fn pair_link_encodes_the_grant() {
+        let server = ServerUrl::parse("https://a.example").unwrap();
+        let key = EncryptionKey::generate();
+        let grant = "g&key=x y+z#%/é";
+        let link = PairCode::pair_link(&server, grant, &key);
+        assert!(
+            link.contains("&grant=g%26key%3Dx%20y%2Bz%23%25%2F%C3%A9&key="),
+            "{link}"
+        );
+        assert_eq!(
+            PairCode::parse(&link).unwrap(),
+            PairCode::Pair {
+                server,
+                grant: grant.into(),
+                key
+            }
+        );
+    }
+
+    #[test]
+    fn a_pair_links_key_is_raw_only() {
+        let k = EncryptionKey::generate();
+        let server = "https%3A%2F%2Fa.b";
+        for key in [
+            encode_component(&k.to_words()),
+            k.to_words().replace(' ', "%20"),
+            encode_component(&format!("prio1:{}", k.to_raw())),
+            encode_component(
+                &SyncKey {
+                    url: "https://a.b".into(),
+                    client_id: uuid::Uuid::new_v4(),
+                    secret: [3; 32],
+                }
+                .encode(),
+            ),
+        ] {
+            let link = format!("prio://pair?server={server}&grant=g&key={key}");
+            assert!(PairCode::parse(&link).is_err(), "{link}");
+        }
+        let ok = format!("prio://pair?server={server}&grant=g&key={}", k.to_raw());
+        assert!(PairCode::parse(&ok).is_ok());
+    }
+
+    #[test]
+    fn the_scheme_and_kind_ignore_case() {
+        let key = EncryptionKey::generate();
+        let link = format!(
+            "PRIO://Pair?server=https%3A%2F%2Fa.b&grant=g&key={}",
+            key.to_raw()
+        );
+        assert!(matches!(PairCode::parse(&link), Ok(PairCode::Pair { .. })));
+        let sk = legacy("https://a.b").encode();
+        assert!(matches!(
+            PairCode::parse(&format!("Prio://JOIN?key={sk}")),
+            Ok(PairCode::LegacyJoin { .. })
+        ));
+    }
+
+    #[test]
+    fn a_server_with_a_query_is_not_a_valid_server() {
+        let key = EncryptionKey::generate().to_raw();
+        let link = format!(
+            "prio://pair?server={}&grant=g&key={key}",
+            encode_component("https://a.b/x?y=1")
+        );
+        assert!(PairCode::parse(&link).is_err());
     }
 }

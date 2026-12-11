@@ -91,10 +91,7 @@ impl EncryptionKey {
 }
 
 fn parse_words(input: &str) -> Result<EncryptionKey> {
-    let lower = input
-        .to_lowercase()
-        .replace("prio1:", " ")
-        .replace("prio://pair", " ");
+    let lower = input.to_lowercase();
     let words: Vec<&str> = lower
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|w| !w.is_empty())
@@ -116,10 +113,33 @@ fn parse_words(input: &str) -> Result<EncryptionKey> {
     Ok(EncryptionKey(bytes))
 }
 
+/// The key if `t` is in the 43-character raw form (`=` padding allowed);
+/// `None` if it isn't shaped like one.
+fn raw_key(t: &str) -> Result<Option<EncryptionKey>> {
+    let raw = t.trim_end_matches('=');
+    if raw.len() == 43
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        let bytes = B64.decode(raw).map_err(|_| bad("not a valid raw key"))?;
+        let bytes: [u8; 32] = bytes.try_into().map_err(|_| bad("not a valid raw key"))?;
+        return Ok(Some(EncryptionKey(bytes)));
+    }
+    Ok(None)
+}
+
+/// Accepts only the 43-character raw key (pairing codes carry no other form).
+pub fn parse_raw(input: &str) -> Result<EncryptionKey> {
+    raw_key(input.trim())?.ok_or_else(|| bad("expected the 43-character key"))
+}
+
 /// Accepts a `prio1:` key, the 43-character raw key, or 24 words.
 pub fn parse_key(input: &str) -> Result<ParsedKey> {
     let t = input.trim();
-    if t.starts_with("prio://") {
+    if t.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("prio://"))
+    {
         return Err(bad(
             "this is a pairing code: use it to set up the device, not as a key",
         ));
@@ -131,16 +151,9 @@ pub fn parse_key(input: &str) -> Result<ParsedKey> {
             legacy_client_id: Some(k.client_id),
         });
     }
-    let raw = t.trim_end_matches('=');
-    if raw.len() == 43
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        let bytes = B64.decode(raw).map_err(|_| bad("not a valid raw key"))?;
-        let bytes: [u8; 32] = bytes.try_into().map_err(|_| bad("not a valid raw key"))?;
+    if let Some(key) = raw_key(t)? {
         return Ok(ParsedKey {
-            key: EncryptionKey(bytes),
+            key,
             legacy_client_id: None,
         });
     }
@@ -253,12 +266,10 @@ mod tests {
         ];
         for input in inputs {
             let e = err(&input);
-            let lower = input
-                .to_lowercase()
-                .replace("prio1:", " ")
-                .replace("prio://pair", " ");
+            let lower = input.to_lowercase();
             for word in lower.split(|c: char| !c.is_alphanumeric()) {
-                if word.len() >= 4 {
+                // "prio1" and "pair" are the messages' own words.
+                if word.len() >= 4 && !["prio1", "pair"].contains(&word) {
                     assert!(!e.contains(word), "{e:?} echoes {word:?}");
                 }
             }
@@ -296,10 +307,21 @@ mod tests {
 
     #[test]
     fn pairing_code_in_key_prompt_is_explained() {
+        assert!(err("PRIO://pair?server=x").contains("this is a pairing code"));
         let e = err("prio://pair?server=x&grant=y&key=z");
         assert_eq!(
             e,
             "invalid key: this is a pairing code: use it to set up the device, not as a key"
         );
+    }
+
+    #[test]
+    fn parse_raw_takes_only_the_raw_form() {
+        let k = key(5);
+        assert_eq!(parse_raw(&k.to_raw()).unwrap(), k);
+        assert_eq!(parse_raw(&format!(" {}= ", k.to_raw())).unwrap(), k);
+        assert!(parse_raw(&k.to_words()).is_err());
+        assert!(parse_raw(&format!("prio1:{}", k.to_raw())).is_err());
+        assert!(parse_raw("short").is_err());
     }
 }
