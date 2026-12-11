@@ -53,7 +53,9 @@ fresh_replica() {
   echo "$d"
 }
 EXTRA_DIRS=()
-trap 'rm -rf "$CLI_DIR" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; [ -z "${SERVER2_PID:-}" ] || kill "$SERVER2_PID" 2> /dev/null || true; [ -z "${TZ_RESTORE:-}" ] || "$ADB" -s "$DEVICE" shell cmd alarm set-timezone "$TZ_RESTORE" > /dev/null 2>&1 || true' EXIT
+# Stop the second server before removing its data dir: on Windows its open
+# database can't be deleted, and a failed rm must not end the trap early.
+trap '{ [ -z "${SERVER2_PID:-}" ] || { kill "$SERVER2_PID"; wait "$SERVER2_PID"; }; } 2> /dev/null || true; rm -rf "$CLI_DIR" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"} 2> /dev/null || true; [ -z "${TZ_RESTORE:-}" ] || "$ADB" -s "$DEVICE" shell cmd alarm set-timezone "$TZ_RESTORE" > /dev/null 2>&1 || true' EXIT
 
 # 1. A fresh key for the host server. The CLI stores it in its data dir.
 cli key-generate --server "$SERVER_URL" > /dev/null
