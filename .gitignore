@@ -44,3 +44,6 @@ test-results/
 
 # Mobile app
 apps/mobile/android/key.properties
+
+# Python
+__pycache__/
