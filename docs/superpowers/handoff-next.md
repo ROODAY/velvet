@@ -112,7 +112,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 
 1. **The server: done** (merged as PR #22). Plan 2 branches from `public/main`.
 2. **Core and CLI: done** ([plan](plans/2026-12-10-accounts-2-core-cli.md); PR from `feat/accounts-core`). What it built is under "What plan 2 built" below.
-3. **Web: next.** Write its plan from the spec first. onboarding, pairing, Settings → Account/Devices, strength meter, signed-out and moved states, the `#/signup`, `#/reset` and `#/verify` routes the server's links point to.
+3. **Web: in progress** ([plan](plans/2026-12-11-accounts-3-web.md); branch `feat/accounts-web`): onboarding, pairing, Settings → Account/Devices, strength meter, signed-out and moved states, the `#/signup`, `#/reset` and `#/verify` routes the server's links point to.
 4. Android: as web, plus QR scanning and `tool/e2e.sh` scenarios.
 5. Deployment and migration: compose, Caddyfile, `docs/self-hosting.md`, a migration rehearsal on throwaway data, the owner's compose PR, release.
 
