@@ -40,8 +40,9 @@ function cliBin(): string {
  * A prio-server on `127.0.0.1:<port>` with a temp data dir (`dataDir`, for `prio-server admin`); `stop` kills it and
  * removes the dir. Anyone can sign up, and the rate limits are out of the way (every test makes an account). It also
  * accepts any client id on the plain `/v1/client/*` route (`ALLOW_ANY_CLIENT`), for the web's bare keys until Task 10.
+ * `env` adds to or overrides its settings (such as `SIGNUP` or the SMTP ones).
  */
-export async function spawnPrioServer(port: string): Promise<{ url: string; dataDir: string; stop(): Promise<void> }> {
+export async function spawnPrioServer(port: string, env: Record<string, string> = {}): Promise<{ url: string; dataDir: string; stop(): Promise<void> }> {
   const url = `http://127.0.0.1:${port}`;
   const bin = prioServerBin();
   if (!existsSync(bin)) throw new Error(`prio-server not found at ${bin}: build it: cargo build -p prio-server`);
@@ -60,6 +61,7 @@ export async function spawnPrioServer(port: string): Promise<{ url: string; data
       RATE_LOGIN_IP_PER_MIN: "100000",
       RATE_PAIR_PER_MIN: "100000",
       LOG_LEVEL: "info",
+      ...env,
     },
   });
   // Kept only until the server is up, for the start-up error; later output is dropped.
@@ -115,6 +117,40 @@ export function freePort(): Promise<string> {
   });
 }
 
+/**
+ * Runs `prio-server admin <args>` on the databases in `dataDir` and returns what it printed. `env` as the server's
+ * (`spawnPrioServer`'s), for the settings a command reads (such as `SIGNUP` for `invite`).
+ */
+export async function prioAdmin(dataDir: string, args: string[], env: Record<string, string> = {}): Promise<string> {
+  const { stdout } = await execFileAsync(prioServerBin(), ["admin", ...args], {
+    encoding: "utf8",
+    env: { ...process.env, DATA_DIR: dataDir, WEB_URL: "http://web.test", ...env },
+  });
+  return stdout;
+}
+
+/**
+ * Sends this page's `/sync/...` requests to `target` instead of the shared server (the CSP keeps the app on its own
+ * origin, and the preview's proxy goes to the shared one). Playwright routes only the page's and its dedicated
+ * workers' requests, so the engine runs as a dedicated worker (the app's fallback without SharedWorker). Call before
+ * opening the app. A target that is down answers as a network failure; a function target is read per request.
+ */
+export async function routeSync(page: Page, target: string | (() => string)): Promise<void> {
+  const to = typeof target === "string" ? () => target : target;
+  await page.addInitScript(() => {
+    delete (window as unknown as { SharedWorker?: unknown }).SharedWorker;
+  });
+  await page.route("**/sync/**", async (route) => {
+    const u = new URL(route.request().url());
+    try {
+      const response = await route.fetch({ url: to() + u.pathname.replace(/^\/sync/, "") + u.search, maxRedirects: 0 });
+      await route.fulfill({ response });
+    } catch {
+      await route.abort("connectionrefused").catch(() => {});
+    }
+  });
+}
+
 export type Cli = (args: string[], opts?: { key?: string }) => Promise<string>;
 
 type Fixtures = {
@@ -124,28 +160,34 @@ type Fixtures = {
   cli: Cli;
 };
 
-type WorkerFixtures = { syncServer: string };
+type WorkerFixtures = {
+  /** The shared server: its URL, and its data dir (null for a `PRIO_SYNC_TARGET`, which this run didn't start). */
+  sharedServer: { url: string; dataDir: string | null };
+  syncServer: string;
+};
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
-  syncServer: [
+  sharedServer: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
       if (process.env.PRIO_SYNC_TARGET) {
         if (!(await isPrioServer(syncTarget))) {
           throw new Error(`PRIO_SYNC_TARGET (${syncTarget}) isn't a reachable prio-server`);
         }
-        await use(syncTarget);
+        await use({ url: syncTarget, dataDir: null });
         return;
       }
       const own = await spawnPrioServer(syncPort);
       try {
-        await use(own.url);
+        await use({ url: own.url, dataDir: own.dataDir });
       } finally {
         await own.stop();
       }
     },
     { scope: "worker", auto: true },
   ],
+
+  syncServer: [async ({ sharedServer }, use) => use(sharedServer.url), { scope: "worker" }],
 
   freshPage: async ({ browser, syncServer }, use) => {
     void syncServer;
@@ -178,19 +220,24 @@ export { expect };
 
 /**
  * Opens the app with the test hook and waits for the engine and the board.
- * Unless `paired: false`, a fresh sync key for this test's sync server is stored first (when the browser has none),
- * so the app shows the board and not the welcome screen. Onboarding tests pass `paired: false`.
+ * Unless `paired: false`, a browser still at the welcome screen signs up a new account first (`signUp`), so the app
+ * shows the board. Onboarding tests pass `paired: false`. `legacyKey` stores a bare `prio1:` sync key instead, for the
+ * tests of the bare-key path that Task 10 removes (or ports) with it.
  */
-export async function openApp(page: Page, opts: { paired?: boolean } = {}): Promise<void> {
+export async function openApp(page: Page, opts: { paired?: boolean; legacyKey?: boolean } = {}): Promise<void> {
   await page.goto("/?test=1");
   await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
   if (opts.paired === false) return;
-  await page.evaluate(async () => {
-    const prio = window.__prio!;
-    if ((await prio.call({ op: "keyInfo" })) !== null) return;
-    const key = await prio.call<string>({ op: "generateKey" });
-    await prio.call({ op: "setKey", key });
-  });
+  if (opts.legacyKey) {
+    await page.evaluate(async () => {
+      const prio = window.__prio!;
+      if ((await prio.call({ op: "keyInfo" })) !== null) return;
+      const key = await prio.call<string>({ op: "generateKey" });
+      await prio.call({ op: "setKey", key });
+    });
+  } else if ((await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))) === "welcome") {
+    await signUp(page);
+  }
   // The engine can be ready before the app has rendered its lists. Until then the sidebar is still growing (its
   // "Create new list" button moves down when the rows arrive, so a click can miss it) and the board is a placeholder
   // that is replaced by the real one: wait for both.

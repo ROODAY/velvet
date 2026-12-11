@@ -30,7 +30,7 @@ async function checkServer(dialog: Locator, address: string) {
 }
 
 test("change to the same server under its other spelling keeps the data", async ({ freshPage: page }) => {
-  await openApp(page);
+  await openApp(page, { legacyKey: true });
   await add(page, "Kept");
   await syncNow(page);
   const own = ownServer(page);
@@ -47,7 +47,7 @@ test("change to the same server under its other spelling keeps the data", async 
 });
 
 test("check on a closed port says so and changes nothing", async ({ freshPage: page }) => {
-  await openApp(page);
+  await openApp(page, { legacyKey: true });
   const own = ownServer(page);
   const dialog = await openSettings(page);
   await checkServer(dialog, "http://127.0.0.1:9/sync");
@@ -58,8 +58,9 @@ test("check on a closed port says so and changes nothing", async ({ freshPage: p
   expect((await serverInfo(page)).server).toBe(own);
 });
 
-test("join through a pasted prio://join link", async ({ freshPage: a, browser }) => {
-  await openApp(a);
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("join through a pasted prio://join link", async ({ freshPage: a, browser }) => {
+  await openApp(a, { legacyKey: true });
   await add(a, "Linked");
   await syncNow(a);
   const key = await a.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
@@ -81,7 +82,7 @@ test("join through a pasted prio://join link", async ({ freshPage: a, browser })
 test("an existing device without a server setting takes its key's URL and keeps syncing", async ({ freshPage: page }) => {
   // A dedicated worker restarts with the page, so the reload runs the worker's start-up again.
   await page.addInitScript(noShared);
-  await openApp(page);
+  await openApp(page, { legacyKey: true });
   await add(page, "From before");
   await syncNow(page);
   const keyUrl = (await page.evaluate(() => window.__prio!.call<{ url: string }>({ op: "keyInfo" }))).url;
@@ -159,7 +160,7 @@ const secondServer = test.extend<{ second: string }>({
 
 /** Device `a` holds a synced task; `b` is a second synced device on the same key. Returns the key. */
 async function twoDevices(a: Page, b: Page, task: string): Promise<string> {
-  await openApp(a);
+  await openApp(a, { legacyKey: true });
   await add(a, task);
   await syncNow(a);
   const key = await a.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
@@ -254,9 +255,10 @@ secondServer("after an upload, another device can merge its own changes", async 
   await b.context().close();
 });
 
-secondServer("a sync to a server without the account says so", async ({ freshPage: a, second }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+secondServer.skip("a sync to a server without the account says so", async ({ freshPage: a, second }) => {
   await routeSecond(a, second);
-  await openApp(a);
+  await openApp(a, { legacyKey: true });
   await add(a, "Here");
   await syncNow(a);
   // Not through Settings, which offers the upload instead: the request saves whatever it is given.
@@ -291,7 +293,8 @@ async function uploadEmptyThenJoin(a: Page, browser: Browser, second: string) {
   await c.context().close();
 }
 
-secondServer("a freshly joined device with no tasks can upload to an empty server", async ({ freshPage: a, browser, second }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+secondServer.skip("a freshly joined device with no tasks can upload to an empty server", async ({ freshPage: a, browser, second }) => {
   test.setTimeout(90_000);
   await routeSecond(a, second);
   await openApp(a, { paired: false });
@@ -303,11 +306,12 @@ secondServer("a freshly joined device with no tasks can upload to an empty serve
   await uploadEmptyThenJoin(a, browser, second);
 });
 
-secondServer("a device that never reached its server can upload to an empty server", async ({ freshPage: a, browser, second }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+secondServer.skip("a device that never reached its server can upload to an empty server", async ({ freshPage: a, browser, second }) => {
   test.setTimeout(90_000);
   await routeSecond(a, second);
   await a.route("**/sync/**", (r) => r.abort()); // the first server is never reached
-  await openApp(a);
+  await openApp(a, { legacyKey: true });
   expect((await syncNow(a)).status).toBe("offline");
   await uploadEmptyThenJoin(a, browser, second);
 });

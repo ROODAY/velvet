@@ -36,7 +36,7 @@ test("sync status offline then recovers", async ({ freshPage: page }) => {
 
 test("rejected key shows error", async ({ freshPage: page }) => {
   await page.addInitScript(noShared);
-  await openApp(page);
+  await openApp(page, { legacyKey: true });
   await page.route("**/sync/**", (r) => r.fulfill({ status: 403, body: "" }));
   await syncNow(page);
   await expect(syncButton(page, "The server refused this device's sync.")).toBeVisible();
@@ -95,7 +95,7 @@ test("export downloads json", async ({ freshPage: page }) => {
 });
 
 test("qr renders", async ({ freshPage: page }) => {
-  await openApp(page);
+  await openApp(page, { legacyKey: true });
   const dialog = await openSettings(page);
   // Hidden until asked for.
   await expect(dialog.getByRole("textbox", { name: "Sync key" })).toHaveCount(0);
@@ -120,15 +120,12 @@ test("reminder time and theme are saved per device", async ({ freshPage: page })
   expect(prefs).toMatchObject({ reminderMinutes: null, theme: "dark" });
 });
 
-test("turn off sync returns to the local board and the same key turns it back on", async ({ freshPage: page }) => {
-  await openApp(page);
+test("turn off sync returns to the local board and offers to sign in", async ({ freshPage: page }) => {
+  await openApp(page, { legacyKey: true });
   await exec(page, { CreateList: { name: "Keepers" } });
   const sidebar = page.getByRole("navigation", { name: "Sidebar" });
   await expect(sidebar.getByText("Keepers")).toBeVisible();
   const dialog = await openSettings(page);
-  await dialog.getByRole("button", { name: "Show key" }).click();
-  const key = await dialog.getByRole("textbox", { name: "Sync key" }).inputValue();
-
   await dialog.getByRole("button", { name: "Turn off sync on this device" }).click();
   const confirm = page.getByRole("dialog", { name: "Turn off sync on this device?" });
   await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -140,11 +137,9 @@ test("turn off sync returns to the local board and the same key turns it back on
   await expect(dialog.getByRole("button", { name: "Turn on sync" })).toBeVisible();
   expect(await page.evaluate(() => window.__prio!.call({ op: "keyInfo" }))).toBeNull();
 
+  // Turning it on again is a sign-in now (the bare-key Join screen is gone).
   await dialog.getByRole("button", { name: "Turn on sync" }).click();
-  await dialog.getByRole("button", { name: "Join with existing key" }).click();
-  await dialog.getByRole("textbox", { name: "Sync key" }).fill(key);
-  await dialog.getByRole("button", { name: "Join", exact: true }).click();
-  await expect(dialog.getByRole("button", { name: "Turn off sync on this device" })).toBeVisible();
+  for (const name of ["Create account", "Sign in", "Set up with a code"]) await expect(dialog.getByRole("button", { name, exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(sidebar.getByText("Keepers")).toBeVisible();
 });

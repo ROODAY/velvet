@@ -22,7 +22,7 @@ import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import type { When } from "../src/core/generated/When";
-import { expect, openApp, test } from "./fixtures";
+import { expect, openApp, signUp, test } from "./fixtures";
 
 /** Thursday 2026-12-03, 10:00 UTC. */
 const NOW = new Date(Date.UTC(2026, 11, 3, 10, 0));
@@ -84,7 +84,8 @@ type Ctx = {
   shotOf(name: string, target: Locator): Promise<void>;
 };
 
-type Opts = { viewport?: { width: number; height: number }; paired?: boolean; seed?: boolean };
+/** `legacyKey`: a bare sync key instead of an account (see `openApp`). */
+type Opts = { viewport?: { width: number; height: number }; paired?: boolean; legacyKey?: boolean; seed?: boolean };
 
 /** Registers `name` once per theme. */
 function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
@@ -104,7 +105,7 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
           localStorage.setItem("prio.prefs", JSON.stringify({ theme: t, remindersBannerDismissed: true }));
         }, theme);
         await page.clock.setFixedTime(NOW);
-        await openApp(page, { paired: opts.paired });
+        await openApp(page, { paired: opts.paired, legacyKey: opts.legacyKey });
         await page.evaluate((ms) => window.__prio!.call({ op: "testNow", ms }), NOW.getTime());
         if (opts.seed !== false && opts.paired !== false) {
           await seed(page);
@@ -262,7 +263,7 @@ visual("keyboard shortcuts dialog", {}, async ({ page, shot }) => {
   await shot("dialog-shortcuts");
 });
 
-visual("settings dialog", {}, async ({ page, shot }) => {
+visual("settings dialog", { legacyKey: true }, async ({ page, shot }) => {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("dialog", { name: "Settings" }).getByText(/^Server: /).waitFor();
   await shot("dialog-settings");
@@ -285,10 +286,11 @@ visual("top bar, local only", { paired: false }, async ({ page, shot }) => {
 visual("join question", { paired: false }, async ({ page, shotOf }) => {
   // Another device holds a task on a key; this one is local with its own task.
   const other = await (await page.context().browser()!.newContext()).newPage();
-  await openApp(other);
+  await openApp(other, { paired: false });
+  const { email, password } = await signUp(other);
   await exec(other, { AddTask: { list: "MyTasks", parent: null, title: "Elsewhere", details: "", when: null, deadline: null, starred: false, repeat: null } });
   await other.evaluate(() => window.__prio!.call({ op: "sync" }));
-  const key = await other.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
+  const { words } = await other.evaluate((p) => window.__prio!.call<{ words: string }>({ op: "showKey", password: p }), password);
   await other.context().close();
   await page.getByRole("button", { name: "Use on this device only" }).click();
   await page.getByTestId("list-card").first().waitFor();
@@ -296,11 +298,14 @@ visual("join question", { paired: false }, async ({ page, shotOf }) => {
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Turn on sync" }).click();
-  await dialog.getByRole("button", { name: "Join with existing key" }).click();
-  await dialog.getByRole("textbox", { name: "Sync key" }).fill(key);
-  await dialog.getByRole("button", { name: "Join", exact: true }).click();
-  // Only the question: the pasted key behind it is random.
-  const question = page.getByRole("dialog", { name: /This key already has tasks/ });
+  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Email" }).fill(email);
+  await dialog.getByLabel("Password", { exact: true }).fill(password);
+  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Encryption key" }).fill(words);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  // Only the question: the account and the key behind it are random.
+  const question = page.getByRole("dialog", { name: /This account already has tasks/ });
   await question.waitFor();
   await shotOf("dialog-join-question", question);
 });
@@ -339,22 +344,21 @@ visual("deadline picker", {}, async ({ page, shot }) => {
 
 visual("welcome", { paired: false }, async ({ page, shot }) => {
   await expect(page.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+  // Shown once the server says anyone may sign up.
+  await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
   await shot("welcome");
 });
 
-visual("welcome, create a key", { paired: false }, async ({ page, theme }) => {
-  await page.getByRole("button", { name: "Create new key" }).click();
-  const field = page.getByRole("textbox", { name: "Sync key" });
-  await expect(field).toHaveValue(/^prio1:/);
-  await page.waitForTimeout(250);
-  // The generated key is random: mask it.
-  await expect(page).toHaveScreenshot(`welcome-new-key-${theme}.png`, { animations: "disabled", caret: "hide", maxDiffPixelRatio: 0.01, mask: [field] });
+visual("welcome, create account", { paired: false }, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByRole("textbox", { name: "Email" }).waitFor();
+  await shot("welcome-create");
 });
 
-visual("welcome, join", { paired: false }, async ({ page, shot }) => {
-  await page.getByRole("button", { name: "Join with existing key" }).click();
-  await page.getByRole("textbox", { name: "Sync key" }).waitFor();
-  await shot("welcome-join");
+visual("welcome, sign in", { paired: false }, async ({ page, shot }) => {
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("textbox", { name: "Email" }).waitFor();
+  await shot("welcome-signin");
 });
 
 visual("empty list", { seed: false }, async ({ shot }) => {

@@ -22,7 +22,7 @@ async function newPage(browser: Browser): Promise<Page> {
 
 /** A synced device (its own key) holding one task; returns its key. */
 async function syncedDevice(page: Page, task: string): Promise<string> {
-  await openApp(page);
+  await openApp(page, { legacyKey: true });
   await add(page, task);
   await syncNow(page);
   return page.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
@@ -52,9 +52,10 @@ const question = (page: Page) => page.getByRole("dialog", { name: "This key alre
 test("local only makes no sync requests", async ({ freshPage: page }) => {
   test.setTimeout(150_000);
   await page.addInitScript(noShared);
+  await localDevice(page, "Only here");
+  // From the choice on (the welcome screen asks the server what it offers before that).
   const requests: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
-  await localDevice(page, "Only here");
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.evaluate(() => window.__prio!.call({ op: "poke", reason: "focus" }));
   await page.evaluate(() => window.__prio!.call({ op: "sync" }));
@@ -67,7 +68,8 @@ test("local only makes no sync requests", async ({ freshPage: page }) => {
   expect(await deviceMode(page)).toBe("local");
 });
 
-test("turn on sync with a new key uploads", async ({ freshPage: page, browser }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("turn on sync with a new key uploads", async ({ freshPage: page, browser }) => {
   await localDevice(page, "Made offline");
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -90,7 +92,8 @@ test("turn on sync with a new key uploads", async ({ freshPage: page, browser })
   await other.context().close();
 });
 
-test("join with data on both sides asks, and merge keeps both", async ({ freshPage: a, browser }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("join with data on both sides asks, and merge keeps both", async ({ freshPage: a, browser }) => {
   const key = await syncedDevice(a, "Task A");
   const b = await newPage(browser);
   await localDevice(b, "Task B");
@@ -108,7 +111,8 @@ test("join with data on both sides asks, and merge keeps both", async ({ freshPa
   await b.context().close();
 });
 
-test("join: keep the server's tasks", async ({ freshPage: a, browser }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("join: keep the server's tasks", async ({ freshPage: a, browser }) => {
   const key = await syncedDevice(a, "Task A");
   const b = await newPage(browser);
   await localDevice(b, "Task B");
@@ -121,7 +125,8 @@ test("join: keep the server's tasks", async ({ freshPage: a, browser }) => {
   await b.context().close();
 });
 
-test("join: keep this device's tasks needs a second confirmation", async ({ freshPage: a, browser }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("join: keep this device's tasks needs a second confirmation", async ({ freshPage: a, browser }) => {
   const key = await syncedDevice(a, "Task A");
   const b = await newPage(browser);
   await localDevice(b, "Task B");
@@ -148,7 +153,8 @@ test("join: keep this device's tasks needs a second confirmation", async ({ fres
   await b.context().close();
 });
 
-test("join: cancel stores no key and the device stays local", async ({ freshPage: a, browser }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("join: cancel stores no key and the device stays local", async ({ freshPage: a, browser }) => {
   const key = await syncedDevice(a, "Task A");
   const b = await newPage(browser);
   await localDevice(b, "Task B");
@@ -165,7 +171,7 @@ test("join: cancel stores no key and the device stays local", async ({ freshPage
 });
 
 test("turn off sync keeps tasks", async ({ freshPage: page }) => {
-  await openApp(page);
+  await openApp(page, { legacyKey: true });
   await add(page, "Stays put");
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -182,7 +188,8 @@ test("turn off sync keeps tasks", async ({ freshPage: page }) => {
   expect(await deviceMode(page)).toBe("local");
 });
 
-test("turning sync off and on again with the same key never asks", async ({ freshPage: page }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("turning sync off and on again with the same key never asks", async ({ freshPage: page }) => {
   await openApp(page);
   await add(page, "Before");
   const key = await page.evaluate(() => window.__prio!.call<string>({ op: "showKey" }));
@@ -197,7 +204,8 @@ test("turning sync off and on again with the same key never asks", async ({ fres
   await expect(title(page, "While off")).toBeVisible();
 });
 
-test("fresh device joining needs no choice", async ({ freshPage: a, browser }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("fresh device joining needs no choice", async ({ freshPage: a, browser }) => {
   const key = await syncedDevice(a, "Task A");
   const b = await newPage(browser);
   await openApp(b, { paired: false });
@@ -208,7 +216,8 @@ test("fresh device joining needs no choice", async ({ freshPage: a, browser }) =
   await b.context().close();
 });
 
-test("a join that fails shows the error, stays local, and a retry succeeds", async ({ freshPage: a, browser }) => {
+// The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
+test.skip("a join that fails shows the error, stays local, and a retry succeeds", async ({ freshPage: a, browser }) => {
   const key = await syncedDevice(a, "Task A");
   const b = await newPage(browser);
   await localDevice(b, "Task B");

@@ -1,0 +1,635 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControl,
+  FormControlLabel,
+  FormHelperText,
+  Link,
+  Radio,
+  RadioGroup,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { ConfirmDialog } from "../dialogs/ConfirmDialog";
+import { EngineError, type JoinMode, type RequestBody, type ServerInfo, type SignInStep } from "../engine/rpc";
+import { changesAdded } from "../engine/signin";
+import { foreignKeyWarning, ownSyncUrl } from "../lib/joinLink";
+import { useEngine } from "../state/EngineProvider";
+import { useSnack } from "../tasks/Snackbar";
+import { StrengthMeter, longEnough } from "./StrengthMeter";
+
+export const SAVE_WORDS = "Save these in your password manager. Without them, nobody can recover your tasks.";
+const ROTATED = "This account's encryption key was replaced on another device: enter the new one.";
+
+export const CHOICES: { mode: JoinMode; label: string; help: string }[] = [
+  { mode: "Merge", label: "Merge", help: "Keep both. Lists with the same name are combined." },
+  { mode: "KeepLocal", label: "Keep this device's tasks", help: "Replace the tasks on the server with this device's. Your other devices will lose their tasks the next time they sync." },
+  { mode: "KeepRemote", label: "Keep the server's tasks", help: "Remove this device's tasks and use the ones from the server." },
+];
+
+const REJOIN = {
+  mode: "Rejoin" as const,
+  label: "Add this device's changes",
+  help: "This device's changes since it last synced are added to the account's tasks. Use this when they're the same tasks under a new key.",
+};
+
+const sentence = (s: string) => {
+  const t = s.charAt(0).toUpperCase() + s.slice(1);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+};
+
+/**
+ * A failed sign-in op as a sentence: "invalid input: invalid key: …" becomes "That isn't a valid key (…).", a bad
+ * pairing code likewise; other invalid input loses its prefix; anything else keeps its message.
+ */
+export function signInErrorText(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  const key = /^invalid input: invalid key: (.*)$/s.exec(m)?.[1];
+  if (key !== undefined) return `That isn't a valid key (${key}).`;
+  const code = /^invalid input: invalid pairing code: (.*)$/s.exec(m)?.[1];
+  if (code !== undefined) return `That isn't a valid pairing code (${code}).`;
+  const other = /^invalid input: (.*)$/s.exec(m)?.[1];
+  return other !== undefined ? sentence(other) : m;
+}
+
+const hostOf = (server: string) => {
+  try {
+    return new URL(server).host;
+  } catch {
+    return server;
+  }
+};
+
+export type SignInStart = "signin" | "create" | "code";
+
+type Props = {
+  start: SignInStart;
+  /** The server field's first value; `<origin>/sync` by default. */
+  server?: string;
+  email?: string;
+  /** An invite code (from a signup link): the invite field shows, filled in. */
+  invite?: string | null;
+  /** The server can't be changed (signing in again to the account this device has). */
+  fixedServer?: boolean;
+  /** Signed in (or signed up, waiting for the address to be confirmed); `applied` as the `done` step's. */
+  onDone(applied: number): void;
+  onBack(): void;
+};
+
+/** A step the worker waits at (a sign-in session exists there). */
+type Waiting = Exclude<SignInStep, { step: "done" } | { step: "unconfirmed" } | { step: "password" }>;
+
+/**
+ * Sign in, create an account, or set up with a code; then the steps the worker asks for (the key, the words, the
+ * question, the upload), until it is done. Nothing is stored until the worker says `done` (or `unconfirmed`). Back or
+ * Cancel once a session exists calls `signInCancel`, and so does leaving (unmount).
+ */
+export function SignInFlow({ start, server: initialServer, email: initialEmail, invite: initialInvite, fixedServer = false, onDone, onBack }: Props) {
+  const engine = useEngine();
+  const snack = useSnack();
+  const [form, setForm] = useState<SignInStart>(start);
+  const [server, setServer] = useState(initialServer ?? ownSyncUrl(location.origin));
+  const [email, setEmail] = useState(initialEmail ?? "");
+  const [password, setPassword] = useState("");
+  const [invite, setInvite] = useState(initialInvite ?? "");
+  const [code, setCode] = useState("");
+  const [info, setInfo] = useState<{ server: string; info: ServerInfo } | null>(null);
+  const [step, setStep] = useState<Waiting | { step: "unconfirmed" } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [forgot, setForgot] = useState<"idle" | "sending" | "sent">("idle");
+  // Bumped by every op and by Back: an answer for an older one is dropped.
+  const generation = useRef(0);
+  // The worker holds a sign-in for this flow (a session, or a legacy link's key).
+  const active = useRef(false);
+
+  const cancelInWorker = () => {
+    active.current = false;
+    engine?.call({ op: "signInCancel" }).catch(() => {});
+  };
+
+  // Leaving with a sign-in in progress drops it.
+  const engineRef = useRef(engine);
+  useEffect(() => {
+    engineRef.current = engine;
+  }, [engine]);
+  useEffect(
+    () => () => {
+      // An op still running is dropped too: run() cancels a session it makes.
+      generation.current++;
+      if (!active.current) return;
+      active.current = false;
+      engineRef.current?.call({ op: "signInCancel" }).catch(() => {});
+    },
+    [],
+  );
+
+  // What the server offers (signup mode, SMTP): asked for the server in the field when it is settled.
+  const [infoFor, setInfoFor] = useState(server);
+  useEffect(() => {
+    if (!engine || infoFor.trim() === "") return;
+    let stale = false;
+    engine.call<ServerInfo>({ op: "serverInfo", server: infoFor }).then(
+      (i) => {
+        if (!stale) setInfo({ server: infoFor, info: i });
+      },
+      () => {
+        if (!stale) setInfo(null);
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [engine, infoFor]);
+  const known = info !== null && info.server === server ? info.info : null;
+
+  const land = (next: SignInStep) => {
+    switch (next.step) {
+      case "done":
+        active.current = false;
+        if (next.applied > 0) snack(changesAdded(next.applied));
+        onDone(next.applied);
+        return;
+      case "unconfirmed":
+        active.current = false;
+        setStep(next);
+        return;
+      case "password":
+        // A legacy `prio://join` link: sign in with a password on its server; the worker keeps its key.
+        active.current = true;
+        setStep(null);
+        setForm("signin");
+        if (next.server !== null) {
+          setServer(next.server);
+          setInfoFor(next.server);
+        }
+        return;
+      default:
+        active.current = true;
+        setStep(next);
+    }
+  };
+
+  const run = async (body: RequestBody) => {
+    if (!engine) return;
+    const mine = ++generation.current;
+    const at = step;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await engine.call<SignInStep>(body);
+      if (mine !== generation.current) {
+        // Backed out while it ran: a session it made is dropped.
+        if (next.step !== "done" && next.step !== "unconfirmed") engine.call({ op: "signInCancel" }).catch(() => {});
+        return;
+      }
+      land(next);
+    } catch (e) {
+      if (mine !== generation.current) return;
+      setError(signInErrorText(e));
+      // A mistyped or wrong key keeps the key step (and its session); any other failure ended the sign-in.
+      const kind = e instanceof EngineError ? e.kind : null;
+      const stays = at?.step === "key" && (kind === "invalid_input" || kind === "wrong_key");
+      if (!stays && at !== null) {
+        active.current = false;
+        setStep(null);
+      }
+    } finally {
+      if (mine === generation.current) setBusy(false);
+    }
+  };
+
+  /** Back: from a step to its form (the sign-in is dropped), from a form to whoever opened the flow. */
+  const back = () => {
+    generation.current++;
+    setBusy(false);
+    setError(null);
+    if (active.current) cancelInWorker();
+    if (step !== null && step.step !== "unconfirmed") {
+      setStep(null);
+      return;
+    }
+    onBack();
+  };
+
+  const forgotPassword = async () => {
+    if (!engine) return;
+    setForgot("sending");
+    setError(null);
+    try {
+      await engine.call({ op: "resetRequest", server, email });
+      setForgot("sent");
+    } catch (e) {
+      setForgot("idle");
+      setError(signInErrorText(e));
+    }
+  };
+
+  const status = (text: string) =>
+    busy && (
+      <FormHelperText role="status" sx={{ mx: 0, display: "flex", alignItems: "center", gap: 1 }}>
+        <CircularProgress size={14} aria-hidden="true" />
+        {text}
+      </FormHelperText>
+    );
+  const errorLine = error && <Alert severity="error">{error}</Alert>;
+  const buttons = (primary: React.ReactNode, backLabel = "Back") => (
+    <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end", flexWrap: "wrap" }}>
+      <Button onClick={back}>{backLabel}</Button>
+      {primary}
+    </Box>
+  );
+
+  if (step !== null) {
+    switch (step.step) {
+      case "key":
+        return <KeyStep rotated={step.rotated} busy={busy} status={status("Checking your key…")} error={errorLine} buttons={buttons} onSubmit={(key) => void run({ op: "signInKey", key })} />;
+      case "words":
+        return <WordsStep words={step.words} busy={busy} status={status("Setting up…")} error={errorLine} buttons={buttons} onSubmit={() => void run({ op: "signInContinue", choice: "words_saved" })} />;
+      case "question":
+        return (
+          <QuestionStep
+            key={`${step.rejoin}-${step.recommendRejoin}`}
+            rejoin={step.rejoin}
+            recommendRejoin={step.recommendRejoin}
+            busy={busy}
+            status={status("Downloading your tasks… This can take a few seconds for a large account.")}
+            error={errorLine}
+            onCancel={back}
+            onChoose={(mode) => void run({ op: "signInContinue", choice: mode })}
+          />
+        );
+      case "upload":
+        return (
+          <>
+            <Typography>This server has no tasks for your account.</Typography>
+            {status("Uploading this device's tasks…")}
+            {errorLine}
+            {buttons(
+              <Button variant="contained" disabled={busy} onClick={() => void run({ op: "signInContinue", choice: "upload" })}>
+                Upload this device's tasks
+              </Button>,
+              "Cancel",
+            )}
+          </>
+        );
+      case "upload_pending":
+        return <UploadPendingStep server={step.server} busy={busy} status={status("Downloading your tasks…")} error={errorLine} buttons={buttons} onKeepRemote={() => void run({ op: "signInContinue", choice: "KeepRemote" })} />;
+      case "unconfirmed":
+        return (
+          <>
+            <Typography>Confirm your email to start syncing. Your tasks are safe on this device.</Typography>
+            <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+              <Button variant="contained" autoFocus onClick={() => onDone(0)}>
+                Continue
+              </Button>
+            </Box>
+          </>
+        );
+    }
+  }
+
+  const foreign = foreignKeyWarning(server, location.origin);
+  const serverField = (
+    <>
+      <TextField
+        label="Server"
+        value={server}
+        onChange={(e) => setServer(e.target.value)}
+        onBlur={() => setInfoFor(server)}
+        fullWidth
+        size="small"
+        disabled={busy}
+        slotProps={{ input: { readOnly: fixedServer } }}
+        spellCheck={false}
+      />
+      {foreign && <Alert severity="warning">{foreign}</Alert>}
+    </>
+  );
+  const emailField = (
+    <TextField
+      label="Email"
+      type="email"
+      autoComplete="username"
+      value={email}
+      onChange={(e) => {
+        setEmail(e.target.value);
+        setForgot("idle");
+      }}
+      fullWidth
+      size="small"
+      disabled={busy}
+      autoFocus={initialEmail === undefined}
+    />
+  );
+  const passwordField = (autoComplete: string) => (
+    <TextField
+      label="Password"
+      type="password"
+      autoComplete={autoComplete}
+      value={password}
+      onChange={(e) => setPassword(e.target.value)}
+      fullWidth
+      size="small"
+      disabled={busy}
+      autoFocus={initialEmail !== undefined}
+    />
+  );
+
+  if (form === "create") {
+    const showInvite = known?.signup === "invite" || (initialInvite ?? null) !== null;
+    const submit = () => void run({ op: "signup", server, email, password, invite: invite.trim() === "" ? null : invite.trim() });
+    return (
+      <Box component="form" noValidate onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }} sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Typography component="h2" variant="subtitle1">
+          Create account
+        </Typography>
+        {serverField}
+        {emailField}
+        {passwordField("new-password")}
+        <StrengthMeter password={password} email={email} />
+        {showInvite && <TextField label="Invite code" value={invite} onChange={(e) => setInvite(e.target.value)} fullWidth size="small" disabled={busy} spellCheck={false} />}
+        {status("Creating your account…")}
+        {errorLine}
+        {buttons(
+          <Button type="submit" variant="contained" disabled={!engine || busy || email.trim() === "" || !longEnough(password)}>
+            Create account
+          </Button>,
+        )}
+      </Box>
+    );
+  }
+
+  if (form === "signin") {
+    const submit = () => void run({ op: "login", server, email, password });
+    return (
+      <Box component="form" noValidate onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }} sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Typography component="h2" variant="subtitle1">
+          Sign in
+        </Typography>
+        {serverField}
+        {emailField}
+        {passwordField("current-password")}
+        {known?.smtp && (
+          <Box>
+            {forgot === "sent" ? (
+              <Typography variant="body2" role="status">
+                If that address has an account, we sent it a link.
+              </Typography>
+            ) : (
+              <Link component="button" type="button" variant="body2" disabled={busy || forgot === "sending" || email.trim() === ""} onClick={() => void forgotPassword()}>
+                Forgot password?
+              </Link>
+            )}
+          </Box>
+        )}
+        {status("Signing in…")}
+        {errorLine}
+        {buttons(
+          <Button type="submit" variant="contained" disabled={!engine || busy || email.trim() === "" || password === ""}>
+            Sign in
+          </Button>,
+        )}
+      </Box>
+    );
+  }
+
+  const submit = () => void run({ op: "redeemCode", code });
+  return (
+    <Box component="form" noValidate onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }} sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Typography component="h2" variant="subtitle1">
+        Set up with a code
+      </Typography>
+      <Typography color="text.secondary" id="code-help">
+        Paste the code from Settings → Devices on your other device
+      </Typography>
+      <TextField
+        label="Code"
+        value={code}
+        onChange={(e) => setCode(e.target.value)}
+        multiline
+        minRows={2}
+        fullWidth
+        size="small"
+        autoFocus
+        disabled={busy}
+        spellCheck={false}
+        slotProps={{ htmlInput: { "aria-describedby": "code-help" }, input: { sx: { fontFamily: "monospace", fontSize: 12, overflowWrap: "anywhere" } } }}
+      />
+      {status("Setting up this device…")}
+      {errorLine}
+      {buttons(
+        <Button type="submit" variant="contained" disabled={!engine || busy || code.trim() === ""}>
+          Continue
+        </Button>,
+      )}
+    </Box>
+  );
+}
+
+type StepProps = {
+  busy: boolean;
+  status: React.ReactNode;
+  error: React.ReactNode;
+  buttons(primary: React.ReactNode, backLabel?: string): React.ReactNode;
+};
+
+function KeyStep({ rotated, busy, status, error, buttons, onSubmit }: StepProps & { rotated: boolean; onSubmit(key: string): void }) {
+  const [key, setKey] = useState("");
+  return (
+    <Box component="form" noValidate onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit(key);
+      }} sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+      {rotated && <Typography>{ROTATED}</Typography>}
+      <Typography id="key-help">Enter your encryption key: the 24 words, or the 43-character key.</Typography>
+      <TextField
+        label="Encryption key"
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        multiline
+        minRows={3}
+        fullWidth
+        size="small"
+        autoFocus
+        disabled={busy}
+        spellCheck={false}
+        autoComplete="off"
+        slotProps={{ htmlInput: { "aria-describedby": "key-help", autoCapitalize: "none" }, input: { sx: { fontFamily: "monospace", fontSize: 13, overflowWrap: "anywhere" } } }}
+      />
+      {status}
+      {error}
+      {buttons(
+        <Button type="submit" variant="contained" disabled={busy || key.trim() === ""}>
+          Continue
+        </Button>,
+        "Cancel",
+      )}
+    </Box>
+  );
+}
+
+function WordsStep({ words, busy, status, error, buttons, onSubmit }: StepProps & { words: string; onSubmit(): void }) {
+  const [saved, setSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const list = words.split(" ");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(words);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard blocked: the words can be selected.
+    }
+  };
+  return (
+    <>
+      <Typography>Your encryption key, as 24 words:</Typography>
+      <Box
+        component="ol"
+        role="list"
+        aria-label="Your 24 words"
+        sx={{ listStyle: "none", m: 0, p: 1.5, display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 1, border: 1, borderColor: "divider", borderRadius: 1 }}
+      >
+        {list.map((w, i) => (
+          <Box component="li" key={i} sx={{ fontFamily: "monospace", fontSize: 14, whiteSpace: "nowrap" }}>
+            <Box component="span" sx={{ color: "text.secondary", display: "inline-block", minWidth: "2.5ch", textAlign: "right" }}>
+              {`${i + 1}.`}
+            </Box>{" "}
+            {w}
+          </Box>
+        ))}
+      </Box>
+      <Box>
+        <Button onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>
+      </Box>
+      <Alert severity="warning">{SAVE_WORDS}</Alert>
+      <FormControlLabel control={<Checkbox checked={saved} onChange={(e) => setSaved(e.target.checked)} disabled={busy} />} label="I've saved them" />
+      {status}
+      {error}
+      {buttons(
+        <Button variant="contained" disabled={!saved || busy} onClick={onSubmit}>
+          Continue
+        </Button>,
+        "Cancel",
+      )}
+    </>
+  );
+}
+
+function QuestionStep({
+  rejoin,
+  recommendRejoin,
+  busy,
+  status,
+  error,
+  onCancel,
+  onChoose,
+}: Omit<StepProps, "buttons"> & { rejoin: boolean; recommendRejoin: boolean; onCancel(): void; onChoose(mode: JoinMode): void }) {
+  const choices = rejoin ? [{ ...REJOIN, label: recommendRejoin ? `${REJOIN.label} (recommended)` : REJOIN.label }, ...CHOICES] : CHOICES;
+  const [choice, setChoice] = useState<JoinMode>(rejoin && recommendRejoin ? "Rejoin" : "Merge");
+  const [confirmingKeepLocal, setConfirmingKeepLocal] = useState(false);
+  const choose = () => {
+    if (choice === "KeepLocal") setConfirmingKeepLocal(true);
+    else onChoose(choice);
+  };
+  return (
+    <>
+      <Typography>This account already has tasks.</Typography>
+      {status}
+      {error}
+      <Dialog open={!confirmingKeepLocal} onClose={busy ? undefined : onCancel} maxWidth="xs" fullWidth aria-labelledby="join-question-title">
+        <DialogTitle id="join-question-title">This account already has tasks. What should happen to the tasks on this device?</DialogTitle>
+        <DialogContent>
+          <FormControl>
+            <RadioGroup value={choice} onChange={(e) => setChoice(e.target.value as JoinMode)}>
+              {choices.map((c) => (
+                <FormControlLabel
+                  key={c.mode}
+                  value={c.mode}
+                  disabled={busy}
+                  sx={{ alignItems: "flex-start", mb: 1 }}
+                  control={<Radio autoFocus={c.mode === choice} sx={{ pt: 0.5 }} />}
+                  label={
+                    <Box>
+                      <Typography>{c.label}</Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        {c.help}
+                      </Typography>
+                    </Box>
+                  }
+                />
+              ))}
+            </RadioGroup>
+          </FormControl>
+          {status}
+          {error}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button variant="contained" disabled={busy} onClick={choose}>
+            Continue
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <ConfirmDialog
+        open={confirmingKeepLocal}
+        title="Replace the tasks on the server?"
+        message="The tasks on the server will be removed and replaced with this device's. Your other devices will lose their tasks the next time they sync."
+        confirmLabel="Replace server tasks"
+        destructive
+        onConfirm={() => {
+          setConfirmingKeepLocal(false);
+          onChoose("KeepLocal");
+        }}
+        onClose={() => setConfirmingKeepLocal(false)}
+      />
+    </>
+  );
+}
+
+function UploadPendingStep({ server, busy, status, error, buttons, onKeepRemote }: StepProps & { server: string; onKeepRemote(): void }) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      <Typography>This device's upload to {hostOf(server)} hasn't finished.</Typography>
+      {status}
+      {error}
+      {buttons(
+        <Button variant="contained" disabled={busy} onClick={() => setConfirming(true)}>
+          Use the server's tasks
+        </Button>,
+        "Cancel",
+      )}
+      <ConfirmDialog
+        open={confirming}
+        title="Replace the tasks on this device?"
+        message="This device's tasks will be removed and replaced with the server's. Changes made on this device that never synced will be lost."
+        confirmLabel="Replace this device's tasks"
+        destructive
+        onConfirm={() => {
+          setConfirming(false);
+          onKeepRemote();
+        }}
+        onClose={() => setConfirming(false)}
+      />
+    </>
+  );
+}

@@ -8,6 +8,7 @@ import { CreateDialog } from "../dialogs/CreateDialog";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { Reminders } from "../reminders/Reminders";
 import { Welcome } from "../onboarding/Welcome";
+import { LinkPage } from "../account/LinkPage";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { useDeviceMode } from "../state/useDeviceMode";
 import { GlobalShortcuts } from "../keyboard/GlobalShortcuts";
@@ -21,6 +22,7 @@ import { Board } from "./Board";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { useRoute } from "./routes";
+import { useHashRoute } from "./hashRoute";
 
 const fetchLists = (c: EngineClient) => c.call<ListSummary[]>({ op: "lists" });
 
@@ -42,12 +44,28 @@ export function App() {
   );
 }
 
-/** The board once this device is local or synced; the welcome screen until then. */
+/** An emailed link's page first; then the board once this device is local or synced, the welcome screen until then. */
 function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
   const { mode, error, refresh } = useDeviceMode();
+  const link = useHashRoute();
   const failure = useEngineError() ?? error;
+  // A sign-in on the welcome screen can store the account before its last step (signup waiting for the address to be
+  // confirmed): the welcome screen stays until the person goes on.
+  const [signingIn, setSigningIn] = useState(false);
+  if (link !== null && failure === null) return <LinkPage route={link} mode={mode} onLeave={refresh} />;
+  if (signingIn && mode !== undefined) {
+    return (
+      <Welcome
+        onSigningIn={setSigningIn}
+        onPaired={() => {
+          setSigningIn(false);
+          refresh();
+        }}
+      />
+    );
+  }
   if (mode === undefined) return failure ? <Alert severity="error">{failure.message}</Alert> : null;
-  if (mode === "welcome") return <Welcome onPaired={refresh} />;
+  if (mode === "welcome") return <Welcome onSigningIn={setSigningIn} onPaired={refresh} />;
   return <Shell sidebarOpen={sidebarOpen} onMenu={onMenu} />;
 }
 

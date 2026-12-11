@@ -3,8 +3,20 @@ import { Alert, Box, Button, TextField, Typography } from "@mui/material";
 import type { ServerProbe } from "../engine/rpc";
 import { foreignKeyWarning } from "../lib/joinLink";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
-import { CHOICES, CreateKey, JoinFlow, invalidKeyMessage } from "../onboarding/JoinFlow";
+import { CHOICES, SignInFlow, type SignInStart } from "../account/SignInFlow";
 import { useEngine } from "../state/EngineProvider";
+
+/**
+ * "invalid sync key: prefix" becomes "That isn't a valid Prio sync key (prefix).", and "invalid server URL: no host"
+ * becomes "That isn't a valid server address (no host)."; other failures keep their message.
+ */
+function invalidKeyMessage(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  const reason = /^(?:invalid input: )?invalid sync key: (.*)$/s.exec(m)?.[1];
+  if (reason !== undefined) return `That isn't a valid Prio sync key (${reason}).`;
+  const bad = /^(?:invalid input: )?invalid server URL: (.*)$/s.exec(m)?.[1];
+  return bad === undefined ? m : `That isn't a valid server address (${bad}).`;
+}
 
 export const PROBE_TEXT: Record<ServerProbe, string> = {
   has_data: "This server has your account's data.",
@@ -185,14 +197,14 @@ export function MismatchOffer({ pendingUpload = null }: { pendingUpload?: string
   );
 }
 
-type Step = "off" | "choose" | "create" | "join";
+type Step = "off" | "choose" | SignInStart;
 
-/** Settings while this device is local only: "Turn on sync", then Create or Join, as on the Welcome screen. */
+/** Settings while this device is local only: "Turn on sync", then create an account, sign in or use a code, as on the Welcome screen. */
 export function SyncPanel() {
   const engine = useEngine();
   const [step, setStep] = useState<Step>("off");
   const back = () => setStep("choose");
-  // Once the join succeeds the worker reports a sync state, the device mode becomes synced and Settings shows the key panel.
+  // Once signed in the worker reports a sync state, the device mode becomes synced and Settings shows the synced panel.
   const done = () => setStep("off");
 
   return (
@@ -208,16 +220,18 @@ export function SyncPanel() {
       {step === "choose" && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
           <Button variant="contained" onClick={() => setStep("create")}>
-            Create new key
+            Create account
           </Button>
-          <Button variant="outlined" onClick={() => setStep("join")}>
-            Join with existing key
+          <Button variant="outlined" onClick={() => setStep("signin")}>
+            Sign in
+          </Button>
+          <Button variant="outlined" onClick={() => setStep("code")}>
+            Set up with a code
           </Button>
           <Button onClick={() => setStep("off")}>Cancel</Button>
         </Box>
       )}
-      {step === "create" && <CreateKey onDone={done} onBack={back} />}
-      {step === "join" && <JoinFlow onDone={done} onBack={back} />}
+      {(step === "create" || step === "signin" || step === "code") && <SignInFlow start={step} onDone={done} onBack={back} />}
     </Box>
   );
 }
