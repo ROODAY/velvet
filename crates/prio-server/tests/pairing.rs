@@ -15,6 +15,7 @@ const PASSWORD: &str = "correct horse";
 struct Answer {
     status: u16,
     body: Value,
+    retry_after: Option<String>,
 }
 
 impl Answer {
@@ -36,9 +37,17 @@ async fn post(server: &TestServer, path: &str, token: Option<&str>, body: Value)
     }
     let resp = req.send().await.unwrap();
     let status = resp.status().as_u16();
+    let retry_after = resp
+        .headers()
+        .get("retry-after")
+        .map(|v| v.to_str().unwrap().to_string());
     let bytes = resp.bytes().await.unwrap();
     let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    Answer { status, body }
+    Answer {
+        status,
+        body,
+        retry_after,
+    }
 }
 
 async fn get(server: &TestServer, path: &str, token: &str) -> Answer {
@@ -50,16 +59,25 @@ async fn get(server: &TestServer, path: &str, token: &str) -> Answer {
         .unwrap();
     let status = resp.status().as_u16();
     let body = serde_json::from_slice(&resp.bytes().await.unwrap()).unwrap_or(Value::Null);
-    Answer { status, body }
+    Answer {
+        status,
+        body,
+        retry_after: None,
+    }
 }
 
 async fn start() -> (TestServer, Arc<ManualClock>, String) {
+    start_with(|_| {}).await
+}
+
+async fn start_with(tweak: impl FnOnce(&mut Config)) -> (TestServer, Arc<ManualClock>, String) {
     let clock = Arc::new(ManualClock::default());
     let c = clock.clone();
     let server = TestServer::start_with(
         |cfg: &mut Config| {
             cfg.allow_any_client = false;
             cfg.signup = SignupMode::Open;
+            tweak(cfg);
         },
         move |cfg| PrioServer::with_mailer(cfg, Arc::new(MemoryMailer::default()), c).unwrap(),
     )
@@ -143,4 +161,73 @@ async fn a_token_without_pair_scope_cannot_make_grants() {
     .await;
     let yes = post(&server, "pair", Some(&with.text("token")), json!({})).await;
     assert_eq!(yes.status, 201, "{}", yes.body);
+}
+
+#[tokio::test]
+async fn a_grant_dies_with_the_session_that_made_it() {
+    let (server, _clock, phone) = start().await;
+    let grant = post(&server, "pair", Some(&phone), json!({}))
+        .await
+        .text("grant");
+    let out = post(&server, "logout", Some(&phone), json!({})).await;
+    assert_eq!(out.status, 204);
+    let late = post(
+        &server,
+        "pair/redeem",
+        None,
+        json!({ "grant": grant, "device_name": "laptop" }),
+    )
+    .await;
+    assert_eq!((late.status, late.error()), (400, "grant_invalid"));
+}
+
+#[tokio::test]
+async fn redeeming_for_a_disabled_account_is_refused() {
+    let (server, _clock, phone) = start().await;
+    let grant = post(&server, "pair", Some(&phone), json!({}))
+        .await
+        .text("grant");
+    let account = server
+        .db
+        .account_by_email("ana@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(server.db.set_disabled(account.id, true).await.unwrap());
+    let off = post(
+        &server,
+        "pair/redeem",
+        None,
+        json!({ "grant": grant, "device_name": "laptop" }),
+    )
+    .await;
+    assert_eq!((off.status, off.error()), (403, "account_disabled"));
+}
+
+#[tokio::test]
+async fn failed_redemptions_count_toward_the_rate_limit() {
+    let (server, _clock, phone) = start_with(|c| c.limits.rate_pair_per_min = 3).await;
+    let grant = post(&server, "pair", Some(&phone), json!({}))
+        .await
+        .text("grant");
+    for _ in 0..3 {
+        let bad = post(
+            &server,
+            "pair/redeem",
+            None,
+            json!({ "grant": "guess", "device_name": "x" }),
+        )
+        .await;
+        assert_eq!((bad.status, bad.error()), (400, "grant_invalid"));
+    }
+    // Even the right grant is refused once the guesses used the budget.
+    let limited = post(
+        &server,
+        "pair/redeem",
+        None,
+        json!({ "grant": grant, "device_name": "laptop" }),
+    )
+    .await;
+    assert_eq!((limited.status, limited.error()), (429, "rate_limited"));
+    assert_eq!(limited.retry_after.as_deref(), Some("60"));
 }
