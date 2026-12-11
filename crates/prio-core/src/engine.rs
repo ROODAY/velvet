@@ -272,7 +272,9 @@ impl Engine {
     /// drops the pending upload marker ([`Engine::pending_upload`]): this
     /// device holds nothing afterwards, unsynced changes included. If the
     /// wipe fails, the old store stays open (marker included) and the error
-    /// is returned. Always publishes on success.
+    /// is returned; if the wipe succeeds but dropping the marker fails, the
+    /// replica is empty, the marker stays and that error is returned (a
+    /// retry finishes it). Always publishes when the wipe succeeds.
     pub async fn clear(&self) -> Result<()> {
         self.wipe(false).await
     }
@@ -767,6 +769,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             }
             Msg::Wipe { keep_data, reply } => {
                 let (reopened, out) = wipe_store(store, keep_data, make, wipe, Body::None).await;
+                let wiped = out.is_ok();
                 // An empty replica has nothing to upload: a marker left
                 // behind would refuse syncs elsewhere and re-run the upload.
                 let out = match out {
@@ -782,7 +785,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                         return;
                     }
                 }
-                publish(&store, out.is_ok());
+                publish(&store, wiped);
                 let _ = reply.send(out);
             }
         }

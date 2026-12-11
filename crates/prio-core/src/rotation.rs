@@ -80,6 +80,68 @@ impl TryFrom<PendingKeyFile> for PendingKey {
     }
 }
 
+/// What [`prepare`] made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    pub pending: PendingKey,
+    /// A rotation left pending (begun here or elsewhere and never finished)
+    /// blocked the first sync, and was dropped (`rotate/abort`).
+    pub dropped_earlier: bool,
+}
+
+/// The step of [`prepare`] that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrepareStage {
+    /// Syncing this device under the old key.
+    Sync,
+    /// Dropping a rotation left pending, which blocked the first sync.
+    DropEarlier,
+    /// Reading the account's tasks into the copy, before the begin.
+    Read,
+    /// `rotate/begin` (e.g. a wrong password).
+    Begin,
+    /// Reading again after the begin: what other devices wrote until then.
+    ReadAfterBegin,
+    /// The upload under the new key.
+    Upload,
+}
+
+impl PrepareStage {
+    /// Whether the rotation was begun before this step failed (so
+    /// [`prepare`] tried to abort it).
+    pub fn begun(self) -> bool {
+        matches!(self, PrepareStage::ReadAfterBegin | PrepareStage::Upload)
+    }
+}
+
+/// A failed [`prepare`]: nothing changed on this device. Displays as `error`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrepareError {
+    pub stage: PrepareStage,
+    pub error: PrioError,
+    /// After the begin ([`PrepareStage::begun`]): whether the best-effort
+    /// `rotate/abort` went through, so the old key works everywhere again.
+    /// Before it, always `false` (nothing to abort, none sent).
+    pub aborted: bool,
+    /// As [`Prepared::dropped_earlier`]; at [`PrepareStage::DropEarlier`]
+    /// the drop was tried and failed.
+    pub dropped_earlier: bool,
+}
+
+impl std::fmt::Display for PrepareError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for PrepareError {}
+
+impl From<PrepareError> for PrioError {
+    fn from(e: PrepareError) -> PrioError {
+        e.error
+    }
+}
+
 /// Starts a rotation and uploads the account's tasks under a new key to the
 /// pending client id (step 1 of the module's sequence). `old` is this
 /// device's session sync configuration under the old key; `api` is the
@@ -87,16 +149,17 @@ impl TryFrom<PendingKeyFile> for PendingKey {
 ///
 /// A rotation left pending (begun here or elsewhere and never finished)
 /// blocks the first sync's writes (`RotationInProgress`): it is aborted with
-/// `password` and the sync runs again. A wrong password fails at
-/// `rotate/begin`, before anything is pending
-/// (`Account { code: "wrong_password" }`).
+/// `password`, the sync runs again, and [`Prepared::dropped_earlier`] says
+/// so. A wrong password fails at [`PrepareStage::Begin`], before anything
+/// is pending (`Account { code: "wrong_password" }`). Only a failure after
+/// the begin sends `rotate/abort` ([`PrepareError::aborted`]).
 pub async fn prepare<H: Http>(
     engine: &Engine,
     api: &AccountApi<H>,
     session: &Session,
     password: &str,
     old: &SyncConfig,
-) -> Result<PendingKey> {
+) -> std::result::Result<Prepared, PrepareError> {
     prepare_inner(engine, api, session, password, old, None).await
 }
 
@@ -110,7 +173,7 @@ pub(crate) async fn prepare_failing_at<H: Http>(
     password: &str,
     old: &SyncConfig,
     at: &'static str,
-) -> Result<PendingKey> {
+) -> std::result::Result<Prepared, PrepareError> {
     prepare_inner(engine, api, session, password, old, Some(at)).await
 }
 
@@ -121,48 +184,78 @@ async fn prepare_inner<H: Http>(
     password: &str,
     old: &SyncConfig,
     fail: Option<&'static str>,
-) -> Result<PendingKey> {
+) -> std::result::Result<Prepared, PrepareError> {
+    let mut dropped_earlier = false;
+    let failed = |stage, error, dropped_earlier| PrepareError {
+        stage,
+        error,
+        aborted: false,
+        dropped_earlier,
+    };
     match engine.sync(old.clone()).await {
         Ok(_) => {}
         // A new rotation would replace a pending one anyway.
         Err(PrioError::RotationInProgress) => {
-            api.rotate_abort(session, password).await?;
-            engine.sync(old.clone()).await?;
+            dropped_earlier = true;
+            api.rotate_abort(session, password)
+                .await
+                .map_err(|e| failed(PrepareStage::DropEarlier, e, true))?;
+            engine
+                .sync(old.clone())
+                .await
+                .map_err(|e| failed(PrepareStage::Sync, e, true))?;
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(failed(PrepareStage::Sync, e, false)),
     }
     // A bare copy only pulls. Once before the begin, so that a snapshot the
     // server asks for (a write) can still go in; once after it, to catch
     // what other devices wrote until the block, with snapshots avoided.
-    let copy = Engine::open_in_memory_bare(EngineConfig { tz: chrono_tz::UTC }).await?;
-    copy.sync(old.clone()).await?;
-    let pending = api.rotate_begin(session, password).await?;
+    let read = |e| failed(PrepareStage::Read, e, dropped_earlier);
+    let copy = Engine::open_in_memory_bare(EngineConfig { tz: chrono_tz::UTC })
+        .await
+        .map_err(read)?;
+    copy.sync(old.clone()).await.map_err(read)?;
+    let pending = api
+        .rotate_begin(session, password)
+        .await
+        .map_err(|e| failed(PrepareStage::Begin, e, dropped_earlier))?;
     let uploaded = async {
         let avoided = SyncConfig {
             avoid_snapshots: true,
             ..old.clone()
         };
-        copy.sync(avoided).await?;
+        copy.sync(avoided)
+            .await
+            .map_err(|e| (PrepareStage::ReadAfterBegin, e))?;
+        let up = |e| (PrepareStage::Upload, e);
         if fail == Some("upload") {
-            return Err(PrioError::Storage("injected failure at upload".into()));
+            return Err(up(PrioError::Storage("injected failure at upload".into())));
         }
         let key = EncryptionKey::generate();
-        let up = SyncConfig::session(&api.server, session, pending, &key, KeyFormat::Raw, false);
-        copy.upload_to_server(up).await?;
+        let cfg = SyncConfig::session(&api.server, session, pending, &key, KeyFormat::Raw, false);
+        copy.upload_to_server(cfg).await.map_err(up)?;
         Ok(key)
     }
     .await;
     match uploaded {
-        Ok(key) => Ok(PendingKey {
-            client_id: pending,
-            old_client_id: old.client_id,
-            key,
+        Ok(key) => Ok(Prepared {
+            pending: PendingKey {
+                client_id: pending,
+                old_client_id: old.client_id,
+                key,
+            },
+            dropped_earlier,
         }),
-        Err(e) => {
+        Err((stage, error)) => {
             // Best effort: the old key keeps working everywhere once it's
             // dropped; if not, the next rotation or abort drops it.
-            let _ = api.rotate_abort(session, password).await;
-            Err(e)
+            let aborted = api.rotate_abort(session, password).await.is_ok();
+            Err(PrepareError {
+                stage,
+                error,
+                aborted,
+                dropped_earlier,
+            })
         }
     }
 }
@@ -328,9 +421,11 @@ mod tests {
         };
         let (a, ea, b, _eb) = two_devices(&srv).await;
         let api = api(&a);
-        let pending = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
+        let prepared = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
             .await
             .unwrap();
+        assert!(!prepared.dropped_earlier);
+        let pending = prepared.pending;
         assert_ne!(pending.client_id, a.client_id);
         assert_eq!(pending.old_client_id, a.client_id);
         assert_ne!(pending.key, a.key);
@@ -351,7 +446,7 @@ mod tests {
             return;
         };
         let (a, ea, _b, _eb) = two_devices(&srv).await;
-        let api = api(&a);
+        let api = recording(&a);
         let e = prepare_failing_at(
             &ea,
             &api,
@@ -363,6 +458,9 @@ mod tests {
         .await
         .unwrap_err();
         assert!(e.to_string().contains("injected"), "{e}");
+        assert_eq!(e.stage, PrepareStage::Upload);
+        assert!(e.aborted, "{e:?}");
+        assert_eq!(api.http.aborts(), 1, "one abort, after the begin");
         assert_eq!(api.me(&a.session).await.unwrap().client_id, a.client_id);
         // The old key still syncs, writes included: nothing is pending.
         add(&ea, "d").await;
@@ -380,14 +478,17 @@ mod tests {
             return;
         };
         let (a, ea, _b, _eb) = two_devices(&srv).await;
-        let api = api(&a);
+        let api = recording(&a);
         let e = prepare(&ea, &api, &a.session, "not the password", &a.config(false))
             .await
             .unwrap_err();
         assert!(
-            matches!(&e, PrioError::Account { code, .. } if code == "wrong_password"),
+            matches!(&e.error, PrioError::Account { code, .. } if code == "wrong_password"),
             "{e:?}"
         );
+        assert_eq!(e.stage, PrepareStage::Begin);
+        assert!(!e.aborted && !e.dropped_earlier);
+        assert_eq!(api.http.aborts(), 0, "nothing was begun: no abort");
         add(&ea, "d").await;
         ea.sync(a.config(false)).await.unwrap();
         assert_eq!(api.me(&a.session).await.unwrap().client_id, a.client_id);
@@ -403,15 +504,46 @@ mod tests {
         // A rotation begun and never finished blocks the first sync's writes.
         api.rotate_begin(&a.session, TEST_PASSWORD).await.unwrap();
         add(&ea, "d").await;
-        let pending = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
+        let prepared = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
             .await
             .unwrap();
+        assert!(prepared.dropped_earlier);
+        let pending = prepared.pending;
         assert!(matches!(
             commit(&api, &a.session, TEST_PASSWORD, &pending).await,
             Committed::Done(KeyFormat::Raw)
         ));
         let f = pulled(&a, pending.client_id, &pending.key).await;
         assert_eq!(titles(&f), set(&["a", "b", "c", "d"]));
+    }
+
+    /// Passes everything on and counts the `rotate/abort` calls.
+    struct Recording {
+        inner: ReqwestHttp,
+        seen: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Recording {
+        fn aborts(&self) -> usize {
+            let seen = self.seen.borrow();
+            seen.iter().filter(|u| u.ends_with("rotate/abort")).count()
+        }
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl Http for Recording {
+        async fn call(&self, req: HttpRequest) -> Result<HttpResponse> {
+            self.seen.borrow_mut().push(req.url.clone());
+            self.inner.call(req).await
+        }
+    }
+
+    fn recording(a: &Account) -> AccountApi<Recording> {
+        let http = Recording {
+            inner: ReqwestHttp::new().unwrap(),
+            seen: Default::default(),
+        };
+        AccountApi::new(a.server.clone(), http)
     }
 
     /// Fails one `rotate/commit` call: after passing it on (a lost reply),
@@ -453,7 +585,8 @@ mod tests {
         let api = losing(&a, true);
         let pending = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
             .await
-            .unwrap();
+            .unwrap()
+            .pending;
         match commit(&api, &a.session, TEST_PASSWORD, &pending).await {
             Committed::Done(KeyFormat::Raw) => {}
             other => panic!("{other:?}"),
@@ -471,7 +604,8 @@ mod tests {
         let api = losing(&a, false);
         let pending = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
             .await
-            .unwrap();
+            .unwrap()
+            .pending;
         match commit(&api, &a.session, TEST_PASSWORD, &pending).await {
             Committed::Dropped(PrioError::SyncUnreachable(_)) => {}
             other => panic!("{other:?}"),

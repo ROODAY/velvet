@@ -1520,6 +1520,52 @@ fn key_rotate_abort() {
     );
 }
 
+/// A rotation another device began and never finished is dropped (and
+/// said so) before this one starts. A wrong password begins nothing.
+#[test]
+fn key_rotate_drops_a_rotation_left_pending() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "x"]);
+    ok(a, &["sync"]);
+    let out = run(a, &["key", "rotate", "--yes"], "not it\n");
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("The password is wrong."),
+        "{}",
+        out.all()
+    );
+    assert!(!out.stderr.contains("wasn't replaced"), "{}", out.all());
+    assert!(
+        !out.stderr.contains("Another key replacement"),
+        "{}",
+        out.all()
+    );
+
+    block_on(api(&acct).rotate_begin(&acct.session, &acct.password)).unwrap();
+    ok(a, &["add", "y"]);
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stderr.contains(
+            "Another key replacement was pending (started on this device or another, and never finished): dropping it first."
+        ),
+        "{}",
+        out.all()
+    );
+    assert!(
+        out.stdout.contains("Replaced the encryption key."),
+        "{}",
+        out.all()
+    );
+    let mut t = cli_titles(a);
+    t.sort();
+    assert_eq!(t, ["x", "y"]);
+}
+
 /// A damaged `encryption.key.pending` is reported on sync (which carries on
 /// with the saved key), blocks `key rotate`, and `--abort` sets it aside
 /// without deleting it.

@@ -1612,13 +1612,19 @@ impl Signed {
     /// drops it (best effort), so the old key keeps working everywhere.
     async fn not_replaced(&self, password: &str, e: anyhow::Error) -> anyhow::Error {
         let aborted = self.api.rotate_abort(&self.session, password).await.is_ok();
-        let next = if aborted {
-            "Run `prio key rotate` to try again."
-        } else {
-            "Run `prio key rotate` again or `prio key rotate --abort`."
-        };
-        anyhow!("{e:#}. The key wasn't replaced: this device keeps the old key. {next}")
+        not_replaced(aborted, e)
     }
+}
+
+/// The error for a rotation that failed before its commit was sent, after
+/// its abort (`aborted`: whether that went through).
+fn not_replaced(aborted: bool, e: anyhow::Error) -> anyhow::Error {
+    let next = if aborted {
+        "Run `prio key rotate` to try again."
+    } else {
+        "Run `prio key rotate` again or `prio key rotate --abort`."
+    };
+    anyhow!("{e:#}. The key wasn't replaced: this device keeps the old key. {next}")
 }
 
 /// Makes `key` (the account's new client id and format) this device's key:
@@ -1875,36 +1881,38 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
             avoid_snapshots,
         )
     };
-    // Synced here first (prepare syncs again), so the CLI can say what it
-    // drops.
-    let first = |e: PrioError| s.err(dir, e).context("couldn't sync this device first");
-    match engine.sync(old(false)).await {
-        Ok(_) => {}
-        // A rotation left pending (begun here or elsewhere) blocks writes; a
-        // new one would replace it anyway.
-        Err(PrioError::RotationInProgress) => {
-            eprintln!(
-                "Another key replacement was pending (started on this device or another, and never finished): dropping it first."
-            );
-            s.api
-                .rotate_abort(&s.session, &password)
-                .await
-                .map_err(|e| s.err(dir, e))?;
-            engine.sync(old(false)).await.map_err(first)?;
-        }
-        Err(e) => return Err(first(e)),
+    let prepared = rotation::prepare(engine, &s.api, &s.session, &password, &old(false)).await;
+    // A rotation left pending (begun here or elsewhere) blocked the first
+    // sync's writes; a new one would replace it anyway.
+    if matches!(
+        &prepared,
+        Ok(rotation::Prepared {
+            dropped_earlier: true,
+            ..
+        })
+    ) || matches!(&prepared, Err(e) if e.dropped_earlier)
+    {
+        eprintln!(
+            "Another key replacement was pending (started on this device or another, and never finished): dropping it first."
+        );
     }
-    let pending_key =
-        match rotation::prepare(engine, &s.api, &s.session, &password, &old(false)).await {
-            Ok(p) => p,
-            // Refused by the account API (a wrong password at the begin, a
-            // sign-out, ...): nothing was begun, or the begun rotation was
-            // dropped.
-            Err(e @ (PrioError::SignedOut | PrioError::Account { .. })) => {
-                return Err(s.err(dir, e));
-            }
-            Err(e) => return Err(s.not_replaced(&password, e.into()).await),
-        };
+    let read = |e: PrioError| s.err(dir, e).context("couldn't read this account's tasks");
+    let pending_key = match prepared {
+        Ok(p) => p.pending,
+        Err(e) => {
+            use rotation::PrepareStage as Stage;
+            return Err(match e.stage {
+                Stage::Sync => s
+                    .err(dir, e.error)
+                    .context("couldn't sync this device first"),
+                Stage::DropEarlier | Stage::Begin => s.err(dir, e.error),
+                Stage::Read => read(e.error),
+                // `prepare` aborted it already.
+                Stage::ReadAfterBegin => not_replaced(e.aborted, read(e.error)),
+                Stage::Upload => not_replaced(e.aborted, e.error.into()),
+            });
+        }
+    };
     let pending = pending_key.client_id;
     let new_key = pending_key.key.clone();
     // Kept on disk from before the commit until its outcome is known: the
