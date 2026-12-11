@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, TextField, Typography } from "@mui/material";
 import QRCode from "qrcode";
 import { useEngine } from "../state/EngineProvider";
-import { PAIR_WARNING, expiresInText } from "./devices";
+import { PAIR_WARNING, expiresInText, pairLeftMs } from "./devices";
 import { passwordErrorText } from "./PasswordPrompt";
 import { CopyButton } from "./CopyButton";
 
@@ -10,10 +10,11 @@ import { CopyButton } from "./CopyButton";
  * Set up another device: "Show a setup code" makes a pairing code (10 minutes, single use) and shows it as a QR and as
  * text with Copy, the warning and a countdown. The code is dropped (from state too) on Hide, on expiry and when the
  * dialog closes (this unmounts). `onHidden` runs when a shown code goes away, for the device list to refresh.
+ * `disabled`: no code can be made now (such as before the email is confirmed).
  */
-export function PairPanel({ onHidden }: { onHidden(): void }) {
+export function PairPanel({ onHidden, disabled = false }: { onHidden(): void; disabled?: boolean }) {
   const engine = useEngine();
-  const [shown, setShown] = useState<{ code: string; expiresMs: number; qr: string | null } | null>(null);
+  const [shown, setShown] = useState<{ code: string; receivedMs: number; qr: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [expired, setExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,9 +26,10 @@ export function PairPanel({ onHidden }: { onHidden(): void }) {
     setError(null);
     setExpired(false);
     try {
-      const r = await engine.call<{ code: string; expiresMs: number }>({ op: "pairCode" });
-      setNow(Date.now());
-      setShown({ code: r.code, expiresMs: r.expiresMs, qr: null });
+      const r = await engine.call<{ code: string }>({ op: "pairCode" });
+      const received = Date.now();
+      setNow(received);
+      setShown({ code: r.code, receivedMs: received, qr: null });
     } catch (e) {
       setError(passwordErrorText(e));
     } finally {
@@ -51,22 +53,23 @@ export function PairPanel({ onHidden }: { onHidden(): void }) {
     };
   }, [code]);
 
-  // The countdown, from the code's expiry on this page's clock; at expiry the code goes.
-  const expiresMs = shown?.expiresMs ?? null;
+  // The countdown, on this page's clock from when the code arrived (never the server's clock against the page's); at
+  // expiry the code goes.
+  const receivedMs = shown?.receivedMs ?? null;
   useEffect(() => {
-    if (expiresMs === null) return;
+    if (receivedMs === null) return;
     const t = setInterval(() => {
       const n = Date.now();
       setNow(n);
-      if (n >= expiresMs) {
+      if (pairLeftMs(receivedMs, n) === 0) {
         setShown(null);
         setExpired(true);
         onHidden();
       }
     }, 1000);
     return () => clearInterval(t);
-  }, [expiresMs, onHidden]);
-  const left = expiresMs === null ? null : expiresInText(expiresMs - now);
+  }, [receivedMs, onHidden]);
+  const left = receivedMs === null ? null : expiresInText(pairLeftMs(receivedMs, now));
 
   const hide = () => {
     setShown(null);
@@ -80,7 +83,7 @@ export function PairPanel({ onHidden }: { onHidden(): void }) {
           A setup code signs another device in to this account with its key: no password or key to type. It works once.
         </Typography>
         {expired && <Typography role="status">This code has expired.</Typography>}
-        <Button variant="outlined" disabled={!engine || busy} onClick={() => void show()}>
+        <Button variant="outlined" disabled={!engine || busy || disabled} onClick={() => void show()}>
           Show a setup code
         </Button>
         {error && <Alert severity="error">{error}</Alert>}

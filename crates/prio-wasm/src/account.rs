@@ -89,6 +89,12 @@ enum ExpiryJson {
     At {
         at_ms: i64,
     },
+    /// The last day the token works, in `tz` (IANA): `TokenExpiry::through_date`.
+    #[serde(untagged)]
+    Through {
+        date: String,
+        tz: String,
+    },
 }
 
 fn session_id(id: f64) -> Res<i64> {
@@ -183,7 +189,8 @@ impl PrioWasm {
     }
 
     /// `{token, id}` of a new agent token. `scopes_json` is a string array;
-    /// `expiry_json` is `"never"`, `{"days": 30|90}` or `{"at_ms": n}`.
+    /// `expiry_json` is `"never"`, `{"days": 30|90}`, `{"at_ms": n}` or
+    /// `{"date": "YYYY-MM-DD", "tz": "<IANA zone>"}` (the last day it works).
     #[wasm_bindgen(js_name = createToken)]
     pub async fn create_token(
         server: String,
@@ -197,6 +204,15 @@ impl PrioWasm {
             ExpiryJson::Never => TokenExpiry::Never,
             ExpiryJson::Days { days } => TokenExpiry::Days(days),
             ExpiryJson::At { at_ms } => TokenExpiry::At(at_ms),
+            ExpiryJson::Through { date, tz } => {
+                let tz = tz
+                    .parse::<chrono_tz::Tz>()
+                    .map_err(|_| invalid(format!("unknown time zone {tz:?}")))?;
+                // The page's clock (chrono's needs a feature this crate doesn't turn on).
+                let now = chrono::DateTime::from_timestamp_millis(js_sys::Date::now() as i64)
+                    .ok_or_else(|| invalid("the clock is out of range"))?;
+                TokenExpiry::through_date(&date, &tz, now).map_err(js_err)?
+            }
         };
         let t = server_api(&server)?
             .create_token(&session(token)?, &name, &scopes, expiry)

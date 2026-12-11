@@ -170,6 +170,48 @@ pub enum TokenExpiry {
     At(i64),
 }
 
+/// `TokenExpiry::through_date`'s refusal of a string that isn't a date.
+pub const EXPIRY_DATE_FORMAT: &str = "The expiry date must be a date (YYYY-MM-DD).";
+/// `TokenExpiry::through_date`'s refusal of a past date.
+pub const EXPIRY_DATE_PAST: &str = "The expiry date can't be before today.";
+
+impl TokenExpiry {
+    /// A token that works through `date` (`YYYY-MM-DD`, the last day it
+    /// works) in `tz`: it expires at 00:00 on the next day there, or, when
+    /// that midnight falls in a DST gap, at the first instant after the gap.
+    /// Today is the earliest date; an earlier one is refused. The CLI (in
+    /// local time) and the web (in the browser's zone) both use this.
+    pub fn through_date<Tz: chrono::TimeZone>(
+        date: &str,
+        tz: &Tz,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<TokenExpiry> {
+        use chrono::{Duration, LocalResult, NaiveDate, NaiveTime};
+        let date = date.trim();
+        let day = (date.len() == 10)
+            .then(|| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+            .flatten()
+            .ok_or_else(|| PrioError::InvalidInput(EXPIRY_DATE_FORMAT.into()))?;
+        if day < now.with_timezone(tz).date_naive() {
+            return Err(PrioError::InvalidInput(EXPIRY_DATE_PAST.into()));
+        }
+        let next = day
+            .succ_opt()
+            .ok_or_else(|| PrioError::InvalidInput(EXPIRY_DATE_FORMAT.into()))?
+            .and_time(NaiveTime::MIN);
+        // A gap is at most a day long; step through it a minute at a time.
+        for m in 0..=24 * 60 {
+            match tz.from_local_datetime(&(next + Duration::minutes(m))) {
+                LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => {
+                    return Ok(TokenExpiry::At(t.timestamp_millis()));
+                }
+                LocalResult::None => {}
+            }
+        }
+        Err(PrioError::InvalidInput(EXPIRY_DATE_FORMAT.into()))
+    }
+}
+
 /// `POST tokens`: the agent token, shown once, and its session id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewToken {
@@ -544,6 +586,68 @@ impl<H: Http> AccountApi<H> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn through_date_ends_after_the_picked_day_in_the_zone() {
+        use chrono::{DateTime, TimeZone, Utc};
+        let utc = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let ms = |s: &str| utc(s).timestamp_millis();
+        let la = chrono_tz::America::Los_Angeles;
+        // 2026-12-11 12:00 in Los Angeles.
+        let now = utc("2026-12-11T20:00:00Z");
+        let at = |d: &str, tz: &chrono_tz::Tz| TokenExpiry::through_date(d, tz, now);
+        // A later day: 00:00 the day after, in that zone.
+        assert_eq!(
+            at("2027-01-31", &la).unwrap(),
+            TokenExpiry::At(ms("2027-02-01T08:00:00Z"))
+        );
+        assert_eq!(
+            TokenExpiry::through_date("2027-01-31", &Utc, now).unwrap(),
+            TokenExpiry::At(ms("2027-02-01T00:00:00Z"))
+        );
+        // Today is fine, through its end; yesterday is refused.
+        assert_eq!(
+            at(" 2026-12-11 ", &la).unwrap(),
+            TokenExpiry::At(ms("2026-12-12T08:00:00Z"))
+        );
+        let past = at("2026-12-10", &la).unwrap_err();
+        assert!(
+            matches!(&past, PrioError::InvalidInput(m) if m == EXPIRY_DATE_PAST),
+            "{past}"
+        );
+        // "Today" is the zone's: at 20:00Z it is already Dec 12 in Tokyo.
+        assert!(at("2026-12-11", &chrono_tz::Asia::Tokyo).is_err());
+        for bad in [
+            "",
+            "tomorrow",
+            "2027-1-31",
+            "2027-02-30",
+            "31/01/2027",
+            "30",
+        ] {
+            let e = at(bad, &la).unwrap_err();
+            assert!(
+                matches!(&e, PrioError::InvalidInput(m) if m == EXPIRY_DATE_FORMAT),
+                "{bad}: {e}"
+            );
+        }
+        // Santiago starts DST at midnight (00:00 -> 01:00 on 2026-09-06): the
+        // first instant after the gap.
+        let scl = chrono_tz::America::Santiago;
+        let midnight = chrono::NaiveDate::from_ymd_opt(2026, 9, 6)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        assert!(
+            scl.from_local_datetime(&midnight).single().is_none(),
+            "no gap at Santiago's midnight"
+        );
+        let early = utc("2026-01-01T12:00:00Z");
+        assert_eq!(
+            TokenExpiry::through_date("2026-09-05", &scl, early).unwrap(),
+            TokenExpiry::At(ms("2026-09-06T04:00:00Z"))
+        );
+    }
 
     /// Answers every call with one response and records the requests.
     struct Canned {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { When } from "../core/generated/When";
-import { civilToIso, completedLabel, deadlineLabel, fullDate, nextHalfHour, nextLabel, relativeTime, whenLabel } from "./dateLabels";
+import { civilToIso, completedLabel, deadlineLabel, fullDate, fullDateTime, nextHalfHour, nextLabel, relativeTime, whenLabel } from "./dateLabels";
 
 const LA = "America/Los_Angeles";
 const at = (iso: string) => new Date(iso);
@@ -118,6 +118,13 @@ describe("fullDate", () => {
   it("gives the date in the zone, with its year", () => {
     expect(fullDate(Date.UTC(2026, 11, 11, 7, 0), "UTC")).toBe("Dec 11, 2026");
     expect(fullDate(Date.UTC(2027, 0, 1, 7, 0), LA)).toBe("Dec 31, 2026");
+  });
+});
+
+describe("fullDateTime", () => {
+  it("gives the date and the time in the zone", () => {
+    expect(fullDateTime(Date.UTC(2027, 0, 31, 8, 0), LA)).toBe("Jan 31, 2027, 12:00 AM");
+    expect(fullDateTime(Date.UTC(2026, 11, 11, 21, 7), "UTC")).toBe("Dec 11, 2026, 9:07 PM");
   });
 });
 

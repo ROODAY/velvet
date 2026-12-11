@@ -9,7 +9,7 @@ use crate::{host_of, print_json, prompt};
 use anyhow::{Result, anyhow, bail};
 use chrono::Utc;
 use prio_core::PrioError;
-use prio_core::account::{AccountApi, ReqwestHttp, SignedIn, TokenExpiry};
+use prio_core::account::{AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SignedIn, TokenExpiry};
 use prio_core::engine::Engine;
 use prio_core::join::JoinMode;
 use prio_core::key::{EncryptionKey, KeyFormat, parse_key};
@@ -1393,8 +1393,13 @@ pub fn token_scopes(asked: &[String]) -> Result<Vec<String>> {
     Ok(scopes)
 }
 
-/// `--expires`: 30 or 90 (days), or a date (`YYYY-MM-DD`, from 00:00 UTC).
-pub fn token_expiry(arg: Option<&str>, now: chrono::DateTime<Utc>) -> Result<TokenExpiry> {
+/// `--expires`: 30 or 90 (days), or a date (`YYYY-MM-DD`): the last day the
+/// token works, in `tz` (local time; `TokenExpiry::through_date`, as the web).
+pub fn token_expiry<Tz: chrono::TimeZone>(
+    arg: Option<&str>,
+    tz: &Tz,
+    now: chrono::DateTime<Utc>,
+) -> Result<TokenExpiry> {
     let Some(arg) = arg.map(str::trim) else {
         return Ok(TokenExpiry::Never);
     };
@@ -1403,15 +1408,13 @@ pub fn token_expiry(arg: Option<&str>, now: chrono::DateTime<Utc>) -> Result<Tok
         "90" => return Ok(TokenExpiry::Days(90)),
         _ => {}
     }
-    let date = (arg.len() == 10)
-        .then(|| chrono::NaiveDate::parse_from_str(arg, "%Y-%m-%d").ok())
-        .flatten()
-        .ok_or_else(|| anyhow!("--expires takes 30, 90 or a date (YYYY-MM-DD)."))?;
-    let at = date.and_time(chrono::NaiveTime::MIN).and_utc();
-    if at <= now {
-        bail!("The expiry date must be in the future.");
-    }
-    Ok(TokenExpiry::At(at.timestamp_millis()))
+    TokenExpiry::through_date(arg, tz, now).map_err(|e| match e {
+        PrioError::InvalidInput(m) if m == EXPIRY_DATE_FORMAT => {
+            anyhow!("--expires takes 30, 90 or a date (YYYY-MM-DD).")
+        }
+        PrioError::InvalidInput(m) => anyhow!(m),
+        e => e.into(),
+    })
 }
 
 /// `prio token create <name> [--scope <s>]… [--expires …]`: prints the
@@ -1426,7 +1429,7 @@ pub async fn token_create(
     let s = signed(dir)?;
     let name = token_name(name)?;
     let scopes = token_scopes(scopes)?;
-    let expiry = token_expiry(expires, Utc::now())?;
+    let expiry = token_expiry(expires, &chrono::Local, Utc::now())?;
     if scopes.iter().any(|x| x == "pair") {
         eprintln!("{PAIR_SCOPE}");
     }
@@ -2086,23 +2089,37 @@ mod tests {
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-11T12:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        assert_eq!(token_expiry(None, now).unwrap(), TokenExpiry::Never);
+        let la = chrono_tz::America::Los_Angeles;
+        assert_eq!(token_expiry(None, &la, now).unwrap(), TokenExpiry::Never);
         assert_eq!(
-            token_expiry(Some("30"), now).unwrap(),
+            token_expiry(Some("30"), &la, now).unwrap(),
             TokenExpiry::Days(30)
         );
         assert_eq!(
-            token_expiry(Some(" 90 "), now).unwrap(),
+            token_expiry(Some(" 90 "), &la, now).unwrap(),
             TokenExpiry::Days(90)
         );
-        let at = chrono::DateTime::parse_from_rfc3339("2027-01-31T00:00:00Z").unwrap();
+        // A date is the last day it works, in the given zone: it expires as
+        // the next day starts there. Today (in Los Angeles) is allowed.
+        let at = |s: &str| {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .unwrap()
+                .timestamp_millis()
+        };
         assert_eq!(
-            token_expiry(Some("2027-01-31"), now).unwrap(),
-            TokenExpiry::At(at.timestamp_millis())
+            token_expiry(Some("2027-01-31"), &la, now).unwrap(),
+            TokenExpiry::At(at("2027-02-01T08:00:00Z"))
         );
-        for bad in ["45", "2027-1-31", "tomorrow", "2026-12-11"] {
-            assert!(token_expiry(Some(bad), now).is_err(), "{bad}");
+        assert_eq!(
+            token_expiry(Some("2026-12-11"), &la, now).unwrap(),
+            TokenExpiry::At(at("2026-12-12T08:00:00Z"))
+        );
+        for bad in ["45", "2027-1-31", "tomorrow"] {
+            let e = token_expiry(Some(bad), &la, now).unwrap_err().to_string();
+            assert!(e.contains("--expires takes 30, 90 or a date"), "{bad}: {e}");
         }
+        let e = token_expiry(Some("2026-12-10"), &la, now).unwrap_err();
+        assert_eq!(e.to_string(), prio_core::account::EXPIRY_DATE_PAST);
     }
 
     #[test]

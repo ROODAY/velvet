@@ -471,7 +471,12 @@ async fn create_token_parses_the_expiry_forms() {
             expiry.into(),
         )
     };
-    for expiry in [r#""never""#, r#"{"days":30}"#, r#"{"at_ms":1900000000000}"#] {
+    for expiry in [
+        r#""never""#,
+        r#"{"days":30}"#,
+        r#"{"at_ms":1900000000000}"#,
+        r#"{"date":"2999-01-31","tz":"America/Los_Angeles"}"#,
+    ] {
         let e = call(expiry).await.err().expect("bad token");
         let msg = err_message(e);
         assert!(msg.contains("session token"), "{expiry}: {msg}");
@@ -487,6 +492,26 @@ async fn create_token_parses_the_expiry_forms() {
         assert!(
             json(&msg)["message"].as_str().unwrap().contains("expiry"),
             "{bogus}: {msg}"
+        );
+    }
+    // A date: a bad zone, a past day and a bad date are refused before the token is read.
+    for (bad, says) in [
+        (
+            r#"{"date":"2999-01-31","tz":"Mars/Olympus"}"#,
+            "unknown time zone",
+        ),
+        (r#"{"date":"2000-01-31","tz":"UTC"}"#, "before today"),
+        (r#"{"date":"31/01/2999","tz":"UTC"}"#, "YYYY-MM-DD"),
+    ] {
+        let v: JsValue = call(bad).await.err().expect("bad date").into();
+        let msg = js_sys::Reflect::get(&v, &"message".into())
+            .unwrap()
+            .as_string()
+            .unwrap();
+        assert_eq!(json(&msg)["kind"], "invalid_input", "{bad}");
+        assert!(
+            json(&msg)["message"].as_str().unwrap().contains(says),
+            "{bad}: {msg}"
         );
     }
 }

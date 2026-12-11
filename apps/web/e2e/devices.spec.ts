@@ -3,7 +3,9 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, cliJoin, expect, openApp, signUp, test } from "./fixtures";
+import { randomUUID } from "node:crypto";
+import { TEST_PASSWORD, cliJoin, expect, freePort, openApp, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
+import { startSmtpSink } from "./smtpSink";
 
 const PAIR_WARNING = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
 const PAIR_SCOPE = "A token with pair can set up devices, which is as strong as a device.";
@@ -259,19 +261,23 @@ test("a token is shown once with its settings", async ({ freshPage: page }) => {
   await expect(name).toHaveValue("");
   await expect(create.getByRole("textbox", { name: "Token" })).toHaveCount(0);
 
-  // A dated one: it expires at the start of that day.
+  // A dated one works through that day: it expires as the next one starts. Today is the earliest.
+  const ymdOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   await name.fill("dated agent");
   await create.getByRole("radio", { name: "A date" }).check();
+  const dateField = create.getByLabel("Expiry date");
+  await expect(dateField).toHaveAttribute("min", ymdOf(new Date()));
+  await expect(create.getByText("It works through this day.")).toBeVisible();
   const day = new Date(Date.now() + 40 * 86_400_000);
-  const ymd = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
-  await create.getByLabel("Expiry date").fill(ymd);
+  await dateField.fill(ymdOf(day));
   await submit.click();
   secrets.push(await create.getByRole("textbox", { name: "Token" }).inputValue());
   await create.getByRole("button", { name: "Done" }).click();
-  const label = `Expires ${day.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+  const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+  const label = `Expires ${end.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}, 12:00 AM`;
   await expect(rows.filter({ hasText: "dated agent" })).toContainText(label);
   const created = (await sessions(page)).find((s) => s.name === "dated agent")!;
-  expect(created.expires_ms).toBe(new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime());
+  expect(created.expires_ms).toBe(end.getTime());
 
   // 30 days.
   await dialog.getByRole("button", { name: "Create token" }).click();
@@ -282,6 +288,7 @@ test("a token is shown once with its settings", async ({ freshPage: page }) => {
   await create.getByRole("button", { name: "Done" }).click();
   const monthly = (await sessions(page)).find((s) => s.name === "monthly agent")!;
   expect(Math.abs(monthly.expires_ms! - (Date.now() + 30 * 86_400_000))).toBeLessThan(120_000);
+  await expect(rows.filter({ hasText: "monthly agent" })).toContainText(/Expires \w{3} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M/);
 
   // A token is revoked like a device.
   await rows.filter({ hasText: "claude on desktop" }).getByRole("button", { name: "Revoke" }).click();
@@ -300,4 +307,34 @@ test("the CLI joins with a setup code and syncs both ways", async ({ freshPage: 
   await cli(["sync"]);
   expect((await sync(page)).status).toBe("idle");
   await expect.poll(() => titles(page), { timeout: 10_000 }).toContain("From CLI");
+});
+
+test("an unconfirmed account can't add devices or tokens yet", async ({ freshPage: page }) => {
+  const sink = await startSmtpSink();
+  const server = await spawnPrioServer(await freePort(), { SMTP_URL: `smtp://127.0.0.1:${sink.port}`, SMTP_FROM: "Prio <prio@example.test>" });
+  try {
+    await routeSync(page, server.url);
+    await openApp(page, { paired: false });
+    const email = `t-${randomUUID()}@example.test`;
+    const last = await page.evaluate(
+      async ({ email, password }) => {
+        const prio = window.__prio!;
+        let step = await prio.call<SignInStep>({ op: "signup", server: `${location.origin}/sync`, email, password, invite: null });
+        while (step.step === "words") step = await prio.call<SignInStep>({ op: "signInContinue", choice: "words_saved" });
+        return step.step;
+      },
+      { email, password: TEST_PASSWORD },
+    );
+    expect(last).toBe("unconfirmed");
+    await page.getByTestId("list-card").first().waitFor();
+    const dialog = await openAccount(page);
+    await expect(dialog.getByText("(not confirmed)")).toBeVisible();
+    await expect(dialog.getByText("Confirm your email to add devices and tokens.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Show a setup code" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Create token" })).toBeDisabled();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await server.stop();
+    await sink.stop();
+  }
 });

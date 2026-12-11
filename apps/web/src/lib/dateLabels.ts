@@ -137,6 +137,12 @@ export function fullDate(ms: number, tz: string): string {
   return `${MONTHS[c.m - 1]} ${c.d}, ${c.y}`;
 }
 
+/** The date and time of the instant `ms` in `tz`: "Jan 31, 2027, 12:00 AM". */
+export function fullDateTime(ms: number, tz: string): string {
+  const c = zonedParts(ms, tz);
+  return `${fullDate(ms, tz)}, ${clock(c.h, c.min)}`;
+}
+
 /** "just now", "5 min ago", "2 hr ago", else the date ("Dec 2", or "Dec 30, 2025" in another year). */
 export function relativeTime(ms: number, nowMs: number, tz: string): string {
   const age = nowMs - ms;

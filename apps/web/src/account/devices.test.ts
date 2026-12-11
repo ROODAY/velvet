@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentEnv, expiresInText, scopesText, tokenExpiry, tokenExpiryText, tokenName } from "./devices";
+import { PAIR_LIFETIME_MS, agentEnv, expiresInText, pairLeftMs, scopesText, tokenExpiry, tokenExpiryText, tokenName, ymd } from "./devices";
 
 describe("expiresInText", () => {
   it("counts whole minutes up, and ends at expiry", () => {
@@ -23,24 +23,26 @@ describe("tokenName", () => {
 });
 
 describe("tokenExpiry", () => {
-  const now = new Date(2026, 11, 11, 12, 0).getTime();
-  it("maps the choices", () => {
-    expect(tokenExpiry("never", "", now)).toBe("never");
-    expect(tokenExpiry("30", "", now)).toEqual({ days: 30 });
-    expect(tokenExpiry("90", "", now)).toEqual({ days: 90 });
+  it("maps the choices; a date goes with the zone, for the core to resolve", () => {
+    expect(tokenExpiry("never", "", "UTC")).toBe("never");
+    expect(tokenExpiry("30", "", "UTC")).toEqual({ days: 30 });
+    expect(tokenExpiry("90", "", "UTC")).toEqual({ days: 90 });
+    expect(tokenExpiry("date", "2027-01-31", "America/Los_Angeles")).toEqual({ date: "2027-01-31", tz: "America/Los_Angeles" });
+    expect(tokenExpiry("date", "", "UTC")).toBeNull();
   });
-  it("starts a date's day on this device's clock, in the future only", () => {
-    expect(tokenExpiry("date", "2026-12-12", now)).toEqual({ at_ms: new Date(2026, 11, 12).getTime() });
-    expect(tokenExpiry("date", "2026-12-11", now)).toBeNull();
-    expect(tokenExpiry("date", "", now)).toBeNull();
-    expect(tokenExpiry("date", "12/12/2026", now)).toBeNull();
+});
+
+describe("ymd", () => {
+  it("is the local date as YYYY-MM-DD", () => {
+    expect(ymd(new Date(2027, 0, 5, 23, 59).getTime())).toBe("2027-01-05");
   });
 });
 
 describe("tokenExpiryText", () => {
   it("says never or the date", () => {
     expect(tokenExpiryText(null, "UTC")).toBe("Never expires");
-    expect(tokenExpiryText(Date.UTC(2027, 0, 10), "UTC")).toBe("Expires Jan 10, 2027");
+    expect(tokenExpiryText(Date.UTC(2027, 0, 10), "UTC")).toBe("Expires Jan 10, 2027, 12:00 AM");
+    expect(tokenExpiryText(Date.UTC(2027, 0, 10, 20, 5), "America/Los_Angeles")).toBe("Expires Jan 10, 2027, 12:05 PM");
   });
 });
 
@@ -56,5 +58,16 @@ describe("scopesText", () => {
   it("lists sync first, in the form's order, unknown ones last", () => {
     expect(scopesText(["account:read", "pair", "sync"])).toBe("sync, account:read, pair");
     expect(scopesText(["future", "taskwarrior", "sync"])).toBe("sync, taskwarrior, future");
+  });
+});
+
+describe("pairLeftMs", () => {
+  it("counts the code's lifetime down from when it arrived, never more than the pairing lifetime", () => {
+    expect(PAIR_LIFETIME_MS).toBe(600_000);
+    expect(pairLeftMs(1_000, 1_000)).toBe(600_000);
+    expect(pairLeftMs(1_000, 301_000)).toBe(300_000);
+    expect(pairLeftMs(1_000, 601_000)).toBe(0);
+    // A page clock that went backwards can't lengthen it.
+    expect(pairLeftMs(1_000, 0)).toBe(600_000);
   });
 });

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, List, ListItem, Typography } from "@mui/material";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { useNow } from "../app/SyncStatus";
-import type { SessionInfo } from "../engine/rpc";
+import { EngineError, type SessionInfo } from "../engine/rpc";
 import { fullDate, localTz, relativeTime } from "../lib/dateLabels";
 import { useEngine } from "../state/EngineProvider";
 import { scopesText, tokenExpiryText } from "./devices";
@@ -11,9 +11,10 @@ import { passwordErrorText } from "./PasswordPrompt";
 /**
  * The account's devices and tokens: name ("This device" for this one), kind, last used, created, and a token's scopes
  * and expiry. Every other row has Revoke (after "Sign <name> out?"); this one has none (Sign out is in Account). The
- * list is read again when `version` changes and after each revoke.
+ * list is read again when `version` changes and after each revoke. `unconfirmed`: the server refuses the list until
+ * the email is confirmed, so it isn't asked for (the section says so instead).
  */
-export function DevicesPanel({ version }: { version: number }) {
+export function DevicesPanel({ version, unconfirmed }: { version: number; unconfirmed: boolean }) {
   const engine = useEngine();
   const now = useNow();
   const tz = localTz();
@@ -24,7 +25,7 @@ export function DevicesPanel({ version }: { version: number }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!engine) return;
+    if (!engine || unconfirmed) return;
     let stale = false;
     engine.call<SessionInfo[]>({ op: "sessions" }).then(
       (l) => {
@@ -33,13 +34,14 @@ export function DevicesPanel({ version }: { version: number }) {
         setList([...l].sort((a, b) => Number(b.current) - Number(a.current) || b.last_used_ms - a.last_used_ms));
       },
       (e: unknown) => {
-        if (!stale) setError(passwordErrorText(e));
+        // Unconfirmed (found out before the dialog knew): the section says so.
+        if (!stale && !(e instanceof EngineError && e.kind === "email_unconfirmed")) setError(passwordErrorText(e));
       },
     );
     return () => {
       stale = true;
     };
-  }, [engine, version, reads]);
+  }, [engine, version, reads, unconfirmed]);
 
   const revoke = async (s: SessionInfo) => {
     if (!engine || busy) return;
@@ -58,7 +60,7 @@ export function DevicesPanel({ version }: { version: number }) {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-      {list !== null && (
+      {list !== null && !unconfirmed && (
         <List aria-label="Devices and tokens" disablePadding>
           {list.map((s) => (
             <ListItem

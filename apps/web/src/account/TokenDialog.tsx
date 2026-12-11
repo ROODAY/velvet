@@ -16,9 +16,10 @@ import {
   Typography,
 } from "@mui/material";
 import { useNow } from "../app/SyncStatus";
+import { localTz } from "../lib/dateLabels";
 import { useEngine } from "../state/EngineProvider";
 import { CopyButton } from "./CopyButton";
-import { type ExpiryChoice, SCOPES, agentEnv, tokenExpiry, tokenName } from "./devices";
+import { type ExpiryChoice, SCOPES, agentEnv, tokenExpiry, tokenName, ymd } from "./devices";
 import { passwordErrorText } from "./PasswordPrompt";
 
 type Created = { token: string; id: number; server: string; clientId: string; keyFormat: 1 | 2 };
@@ -29,27 +30,27 @@ type Created = { token: string; id: number; server: string; clientId: string; ke
  * `onCreated` runs once a token exists (for the device list to refresh).
  */
 export function TokenDialog({ open, onClose, onCreated }: { open: boolean; onClose(): void; onCreated(): void }) {
+  // While Create runs, Escape and the backdrop don't close it (the token would be made but never shown).
+  const [busy, setBusy] = useState(false);
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="token-title">
-      <TokenForm onClose={onClose} onCreated={onCreated} />
+    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth aria-labelledby="token-title">
+      <TokenForm onClose={onClose} onCreated={onCreated} busy={busy} setBusy={setBusy} />
     </Dialog>
   );
 }
 
-function TokenForm({ onClose, onCreated }: { onClose(): void; onCreated(): void }) {
+function TokenForm({ onClose, onCreated, busy, setBusy }: { onClose(): void; onCreated(): void; busy: boolean; setBusy(b: boolean): void }) {
   const engine = useEngine();
   const now = useNow();
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<Set<string>>(new Set(["sync"]));
   const [choice, setChoice] = useState<ExpiryChoice>("never");
   const [date, setDate] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<Created | null>(null);
 
   const validName = tokenName(name);
-  const expiry = tokenExpiry(choice, date, now);
-  const dateInvalid = choice === "date" && date !== "" && expiry === null;
+  const expiry = tokenExpiry(choice, date, localTz());
 
   const toggle = (scope: string, on: boolean) =>
     setScopes((s) => {
@@ -187,9 +188,8 @@ function TokenForm({ onClose, onCreated }: { onClose(): void; onCreated(): void 
                 onChange={(e) => setDate(e.target.value)}
                 size="small"
                 disabled={busy}
-                error={dateInvalid}
-                helperText={dateInvalid ? "Pick a day after today." : "It stops working as this day starts."}
-                slotProps={{ inputLabel: { shrink: true } }}
+                helperText="It works through this day."
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: ymd(now) } }}
                 sx={{ mt: 1 }}
               />
             )}

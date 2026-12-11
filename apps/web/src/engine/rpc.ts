@@ -72,8 +72,11 @@ export type SignInStep =
   /** Signed in; `applied`: this device's changes added onto a replaced key's history. */
   | { step: "done"; applied: number };
 
-/** An agent token's expiry: never, 30 or 90 days, or a time (ms). */
-export type TokenExpiry = "never" | { days: 30 | 90 } | { at_ms: number };
+/**
+ * An agent token's expiry: never, 30 or 90 days, a time (ms), or a date (`YYYY-MM-DD`) that is the last day it works
+ * in `tz` (IANA; the core resolves it, as the CLI's `--expires <date>`).
+ */
+export type TokenExpiry = "never" | { days: 30 | 90 } | { at_ms: number } | { date: string; tz: string };
 
 export type { JoinCheck, JoinMode, Me, ServerInfo, ServerProbe, SessionInfo, Strength };
 

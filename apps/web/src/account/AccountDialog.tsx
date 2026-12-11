@@ -180,15 +180,16 @@ function AccountContent({ onClose }: { onClose(): void }) {
           </Box>
         </Section>
         <Section title="Devices">
-          <DevicesPanel version={devicesVersion} />
+          {unconfirmed && <Typography color="text.secondary">Confirm your email to add devices and tokens.</Typography>}
+          <DevicesPanel version={devicesVersion} unconfirmed={unconfirmed} />
           <Box>
-            <Button variant="outlined" disabled={!engine || account === null} onClick={() => setConfirm("token")}>
+            <Button variant="outlined" disabled={!engine || account === null || unconfirmed} onClick={() => setConfirm("token")}>
               Create token
             </Button>
           </Box>
         </Section>
         <Section title="Set up another device">
-          <PairPanel onHidden={refreshDevices} />
+          <PairPanel onHidden={refreshDevices} disabled={unconfirmed} />
         </Section>
       </DialogContent>
       <DialogActions>
