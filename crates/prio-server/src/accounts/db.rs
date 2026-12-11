@@ -676,6 +676,21 @@ impl Db {
         Ok((decoy, token))
     }
 
+    /// Whether a decoy answered signup with `client_id`.
+    pub async fn is_decoy_client(&self, client_id: Uuid) -> Result<bool> {
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT 1 FROM sessions WHERE kind = 'decoy' AND decoy_client_id = ?1 LIMIT 1",
+                    [client_id.to_string()],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some())
+        })
+        .await
+    }
+
     /// Deletes the decoys created before `before_ms`. Returns how many.
     pub async fn delete_decoys(&self, before_ms: i64) -> Result<usize> {
         self.run(move |conn| {
@@ -1126,6 +1141,8 @@ mod tests {
             Some(Lookup::Real(s, a.clone()))
         );
         assert_eq!(db.lookup_session(&new_token(), NOW).await.unwrap(), None);
+        assert!(db.is_decoy_client(client(9)).await.unwrap());
+        assert!(!db.is_decoy_client(client(1)).await.unwrap());
         // Not an account's session.
         assert_eq!(db.session_by_token(&decoy_token, NOW).await.unwrap(), None);
         assert_eq!(db.sessions(a.id).await.unwrap().len(), 1);

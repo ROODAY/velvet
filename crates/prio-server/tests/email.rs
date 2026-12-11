@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -76,22 +77,28 @@ impl Mailing {
 
 /// `smtp`: SMTP settings present. `confirm`: `REQUIRE_EMAIL_CONFIRMATION`.
 async fn mailing(smtp: bool, confirm: bool) -> Mailing {
+    mailing_with(None, smtp, confirm, false).await
+}
+
+/// [`mailing`], on `data_dir` if given, with `ALLOW_ANY_CLIENT` as `any`.
+async fn mailing_with(data_dir: Option<&Path>, smtp: bool, confirm: bool, any: bool) -> Mailing {
     let mailer = Arc::new(MemoryMailer::default());
     let clock = Arc::new(ManualClock::default());
     let (m, c) = (mailer.clone(), clock.clone());
-    let server = TestServer::start_with(
-        |cfg| {
-            cfg.allow_any_client = false;
-            cfg.signup = SignupMode::Open;
-            if smtp {
-                cfg.smtp_url = Some("smtp://localhost:2525".into());
-                cfg.smtp_from = Some("Prio <prio@example.com>".into());
-            }
-            cfg.limits.require_email_confirmation = confirm;
-        },
-        move |cfg| PrioServer::with_mailer(cfg, m, c).unwrap(),
-    )
-    .await;
+    let tweak = move |cfg: &mut Config| {
+        cfg.allow_any_client = any;
+        cfg.signup = SignupMode::Open;
+        if smtp {
+            cfg.smtp_url = Some("smtp://localhost:2525".into());
+            cfg.smtp_from = Some("Prio <prio@example.com>".into());
+        }
+        cfg.limits.require_email_confirmation = confirm;
+    };
+    let build = move |cfg| PrioServer::with_mailer(cfg, m, c).unwrap();
+    let server = match data_dir {
+        Some(dir) => TestServer::start_built(dir, tweak, build).await,
+        None => TestServer::start_with(tweak, build).await,
+    };
     Mailing {
         server,
         mailer,
@@ -655,4 +662,69 @@ async fn missing_web_url_or_half_smtp_config_fails_start() {
     cfg.smtp_from = Some("not an address".into());
     assert!(err(cfg).contains("SMTP_FROM"));
     assert!(PrioServer::new(base()).is_ok());
+}
+
+/// The plain (Taskwarrior) route's answer for `client`: status and body.
+async fn plain(server: &TestServer, client: Uuid) -> (u16, Value) {
+    let a = answer(add_version(&server.base, client, Uuid::nil()).await).await;
+    (a.status, a.body)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_plain_route_cannot_tell_a_decoy_from_an_unconfirmed_account() {
+    for any in [false, true] {
+        let m = mailing_with(None, true, true, any).await;
+        let s = &m.server;
+        let real = signup(s, "ana@example.com").await;
+        assert_eq!(real.status, 201);
+        let decoy = signup(s, "ana@example.com").await;
+        assert_eq!(decoy.status, 201);
+        let real = plain(s, client_of(&real)).await;
+        let decoy = plain(s, client_of(&decoy)).await;
+        assert_eq!(real.0, 403, "any {any}: {}", real.1);
+        assert_eq!(real.1["error"], json!("email_unconfirmed"));
+        assert_eq!(decoy, real, "ALLOW_ANY_CLIENT {any}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sweeper_keeps_unconfirmed_accounts_that_have_tasks() {
+    let dir = tempfile::TempDir::new().unwrap();
+    // Before confirmation is turned on: one account syncs, one never does.
+    let before = mailing_with(Some(dir.path()), true, false, false).await;
+    let synced = signup(&before.server, "ana@example.com").await;
+    assert_eq!(signup(&before.server, "bo@example.com").await.status, 201);
+    let (token, client) = (token_of(&synced), client_of(&synced));
+    assert_eq!(sync(&before.server, &token, client).await.status, 200);
+
+    // Then the operator turns it on.
+    let after = mailing_with(Some(dir.path()), true, true, false).await;
+    after.clock.advance(DAY * 8);
+    after.server.service.sweep().await;
+    let db = &after.server.db;
+    assert!(
+        db.account_by_email("bo@example.com")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        db.account_by_email("ana@example.com")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    // Its version is still there (read through the first server, which
+    // doesn't require confirmation).
+    let child = reqwest::Client::new()
+        .get(format!(
+            "{}/v1/client/get-child-version/{}",
+            before.server.s(&token),
+            Uuid::nil()
+        ))
+        .header("X-Client-Id", client.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(child.status(), 200);
 }

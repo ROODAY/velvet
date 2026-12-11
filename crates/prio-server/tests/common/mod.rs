@@ -67,7 +67,8 @@ impl TestServer {
         server
     }
 
-    async fn start_built(
+    /// [`TestServer::start_with`] on an existing `DATA_DIR` (left in place).
+    pub async fn start_built(
         data_dir: &FsPath,
         tweak: impl FnOnce(&mut Config),
         build: impl FnOnce(Config) -> PrioServer,

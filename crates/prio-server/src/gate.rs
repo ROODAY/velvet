@@ -11,7 +11,8 @@
 //!   pending rotation id.
 //!
 //! While email confirmation is on, both routes refuse an unconfirmed
-//! account, and the session route a decoy, with `403 email_unconfirmed`.
+//! account with `403 email_unconfirmed`; decoys (their sessions, and their
+//! client ids on the plain route) get the same answer always.
 //!
 //! On either route, while the account has a pending rotation, its old client
 //! id is marked [`WriteBlocked`]. Refusals are JSON `{"error": "<code>"}`.
@@ -166,6 +167,15 @@ pub(crate) async fn plain(
         Ok(a) => a,
         Err(e) => return db_failed(e),
     };
+    // A decoy's id answers as an unconfirmed account's would, flag or not:
+    // otherwise the answer tells a taken address from a free one.
+    if owner.is_none() {
+        match state.db.is_decoy_client(client).await {
+            Ok(true) => return refuse(StatusCode::FORBIDDEN, "email_unconfirmed"),
+            Ok(false) => {}
+            Err(e) => return db_failed(e),
+        }
+    }
     match owner {
         Some(account) if account.disabled => refuse(StatusCode::FORBIDDEN, "account_disabled"),
         Some(account) if state.unconfirmed(&account) => {
