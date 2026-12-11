@@ -21,7 +21,7 @@ import {
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { EngineError, type JoinMode, type RequestBody, type ServerInfo, type SignInStep } from "../engine/rpc";
 import { changesAdded } from "../engine/signin";
-import { foreignKeyWarning, ownSyncUrl } from "../lib/joinLink";
+import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
 import { StrengthMeter, longEnough } from "./StrengthMeter";

@@ -8,7 +8,7 @@ use futures::StreamExt;
 use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::join::JoinMode;
 use prio_core::reminders;
-use prio_core::sync::{ServerUrl, SyncConfig, SyncKey};
+use prio_core::sync::ServerUrl;
 use prio_core::views;
 use prio_core::{ListKey, PrioError, TaskId};
 use std::cell::{Cell, RefCell};
@@ -19,11 +19,6 @@ mod account;
 mod http;
 
 type Res<T> = std::result::Result<T, JsError>;
-
-/// The sync configuration for `key`'s account on `server`.
-fn key_config(server: &str, key: &str) -> Result<SyncConfig, PrioError> {
-    Ok(SyncKey::decode(key)?.config(&ServerUrl::parse(server)?, false))
-}
 
 fn js_err(e: PrioError) -> JsError {
     JsError::new(&error_body(&e).to_string())
@@ -201,56 +196,6 @@ impl PrioWasm {
         });
     }
 
-    /// Syncs with `server`; returns `{"changed": bool}`.
-    #[wasm_bindgen(js_name = legacySync)]
-    pub async fn sync(&self, server: String, key: String) -> Res<String> {
-        let cfg = key_config(&server, &key).map_err(js_err)?;
-        let out = self.engine.sync(cfg).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed}).to_string())
-    }
-
-    /// Whether joining `key` needs a question: a `JoinCheck`. `last_client_id`
-    /// is the uuid of the account this replica last synced with, or null.
-    #[wasm_bindgen(js_name = legacyCheckJoin)]
-    pub async fn check_join(
-        &self,
-        server: String,
-        key: String,
-        last_client_id: Option<String>,
-    ) -> Res<String> {
-        let cfg = key_config(&server, &key).map_err(js_err)?;
-        let last = last_client(last_client_id)?;
-        let check = self.engine.check_join(cfg, last).await.map_err(js_err)?;
-        to_json(&check)
-    }
-
-    /// Joins `key` and syncs; returns `{"changed": bool}`. `mode` is
-    /// "Merge", "KeepLocal", "KeepRemote" or null. Retry with the same
-    /// arguments after a failure.
-    #[wasm_bindgen(js_name = legacyJoin)]
-    pub async fn join(
-        &self,
-        server: String,
-        key: String,
-        last_client_id: Option<String>,
-        mode: Option<String>,
-    ) -> Res<String> {
-        let cfg = key_config(&server, &key).map_err(js_err)?;
-        let last = last_client(last_client_id)?;
-        let mode = join_mode(mode)?;
-        let out = self.engine.join(cfg, last, mode).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed}).to_string())
-    }
-
-    /// Uploads this replica to an empty `server` for `key`'s account; returns
-    /// `{"changed": bool}`. The core refuses unless the server has no data.
-    #[wasm_bindgen(js_name = legacyUploadToServer)]
-    pub async fn upload_to_server(&self, server: String, key: String) -> Res<String> {
-        let cfg = key_config(&server, &key).map_err(js_err)?;
-        let out = self.engine.upload_to_server(cfg).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed}).to_string())
-    }
-
     /// Syncs through the session in `cfg_json` (`{server, token, client_id,
     /// key, key_format}`); returns `{"changed": bool}`.
     #[wasm_bindgen(js_name = syncSession)]
@@ -341,39 +286,6 @@ impl PrioWasm {
     #[wasm_bindgen(js_name = normalizeServer)]
     pub fn normalize_server(url: String) -> Res<String> {
         Ok(ServerUrl::parse(&url).map_err(js_err)?.as_str().to_string())
-    }
-
-    /// What `server` says about the account `client_id`: one of "has_data",
-    /// "no_data", "refused", "not_a_sync_server", "unreachable".
-    #[wasm_bindgen(js_name = legacyProbeServer)]
-    pub async fn probe_server(server: String, client_id: String) -> Res<String> {
-        let server = ServerUrl::parse(&server).map_err(js_err)?;
-        let id = uuid::Uuid::parse_str(&client_id)
-            .map_err(|e| invalid(format!("bad client id {client_id:?}: {e}")))?;
-        let p = prio_core::sync::probe(&server, id).await;
-        match serde_json::to_value(p) {
-            Ok(serde_json::Value::String(s)) => Ok(s),
-            _ => Err(js_err(PrioError::Corrupt("bad probe".into()))),
-        }
-    }
-
-    /// The client id (uuid string) a valid key identifies its account by;
-    /// store it as `lastClientId` after a successful join or sync.
-    #[wasm_bindgen(js_name = legacyKeyClientId)]
-    pub fn key_client_id(key: String) -> Res<String> {
-        Ok(SyncKey::decode(&key).map_err(js_err)?.client_id.to_string())
-    }
-
-    #[wasm_bindgen(js_name = legacyGenerateKey)]
-    pub fn generate_key(url: String) -> String {
-        SyncKey::generate(&url).encode()
-    }
-
-    /// Validates a key and returns `{"url": ...}` only; the secret never leaves.
-    #[wasm_bindgen(js_name = legacyCheckKey)]
-    pub fn check_key(key: String) -> Res<String> {
-        let k = SyncKey::decode(&key).map_err(js_err)?;
-        Ok(serde_json::json!({"url": k.url}).to_string())
     }
 
     /// Checks a repeat the way saving the task would (a valid rule, a date, no deadline) without saving anything.

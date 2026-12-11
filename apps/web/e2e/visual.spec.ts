@@ -84,8 +84,7 @@ type Ctx = {
   shotOf(name: string, target: Locator): Promise<void>;
 };
 
-/** `legacyKey`: a bare sync key instead of an account (see `openApp`). */
-type Opts = { viewport?: { width: number; height: number }; paired?: boolean; legacyKey?: boolean; seed?: boolean };
+type Opts = { viewport?: { width: number; height: number }; paired?: boolean; seed?: boolean };
 
 /** Registers `name` once per theme. */
 function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
@@ -105,7 +104,7 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
           localStorage.setItem("prio.prefs", JSON.stringify({ theme: t, remindersBannerDismissed: true }));
         }, theme);
         await page.clock.setFixedTime(NOW);
-        await openApp(page, { paired: opts.paired, legacyKey: opts.legacyKey });
+        await openApp(page, { paired: opts.paired });
         await page.evaluate((ms) => window.__prio!.call({ op: "testNow", ms }), NOW.getTime());
         if (opts.seed !== false && opts.paired !== false) {
           await seed(page);

@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
-import { expect, openApp, prioAdmin, signUp, test } from "./fixtures";
+import { expect, openApp, prioAdmin, signUp, test, writeSettings } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
 const syncNow = (page: Page) => page.evaluate(() => window.__prio!.call({ op: "sync" }));
@@ -108,18 +108,11 @@ test("reminder time and theme are saved per device", async ({ freshPage: page })
 });
 
 test("offline shows in the status with the shared engine worker", async ({ freshPage: page }) => {
-  // This is the SharedWorker path (no noShared), which neither page.route nor setOffline reaches. So the stored key
-  // names a server that refuses connections: the engine's own request fails the way a lost network does.
-  await openApp(page, { paired: false });
-  await page.evaluate(async () => {
-    const prio = window.__prio!;
-    const key = await prio.call<string>({ op: "generateKey" });
-    const wire = JSON.parse(atob(key.slice("prio1:".length).replace(/-/g, "+").replace(/_/g, "/") + "=="));
-    wire.u = "http://127.0.0.1:1/sync";
-    const b64 = btoa(JSON.stringify(wire)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    await prio.call({ op: "setKey", key: `prio1:${b64}` });
-  });
-  await page.getByTestId("list-card").first().waitFor();
+  // This is the SharedWorker path (no noShared), which neither page.route nor setOffline reaches. So the account's
+  // stored server is moved to an address that refuses connections: the engine's own request fails the way a lost
+  // network does.
+  await openApp(page);
+  await writeSettings(page, { server: "http://127.0.0.1:1/sync" });
   await syncNow(page);
   await expect(syncButton(page, "Offline. Changes will sync when you're back online")).toBeVisible({ timeout: 15_000 });
   // Still usable offline.

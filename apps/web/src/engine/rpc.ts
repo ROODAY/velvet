@@ -13,7 +13,7 @@ import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { SessionInfo } from "../core/generated/SessionInfo";
 import type { Strength } from "../core/generated/Strength";
 
-/** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has an account (or a legacy sync key). */
+/** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has an account (or a 0.3.x `prio1:` key, which signs in). */
 export type DeviceMode = "welcome" | "local" | "synced";
 
 export type SyncState = {
@@ -107,19 +107,9 @@ export type Request = { id: number } & (
   | { op: "planReminders"; list: Reminder[]; nowMs: number; shown: Record<string, number> }
   | { op: "pruneShown"; shown: Record<string, number>; nowMs: number }
   | { op: "sync" }
-  /** `server` defaults to the key's URL (the fill-in). */
-  | { op: "setKey"; key: string; server?: string }
-  /** Turns sync off on this device: forgets the key, keeps the tasks and `lastClientId`, and sets the mode to local. */
-  | { op: "clearKey" }
   | { op: "deviceMode" }
   /** Welcome's "Use on this device only". */
   | { op: "setLocalOnly" }
-  /** Whether joining `key` needs a question (resolves to a `JoinCheck`). */
-  | { op: "checkJoin"; key: string; server: string }
-  /** Joins `key` on `server`; both are stored only after success, for every mode. `mode` is null when no question was asked. */
-  | { op: "join"; key: string; server: string; mode: JoinMode | null }
-  /** This device's server setting (resolves to `{server}`; null without a key). Legacy: Task 10 removes this form. */
-  | { op: "serverInfo"; server?: undefined }
   /** What the server at `server` offers (resolves to a `ServerInfo`). */
   | { op: "serverInfo"; server: string }
   /** The account (resolves to an `AccountState`). */
@@ -163,27 +153,13 @@ export type Request = { id: number } & (
   | { op: "deleteAccount"; password: string }
   /** After `unknown_account`: uploads this device's tasks to the account's server. */
   | { op: "uploadSession" }
-  /** After `history_mismatch`: joins the account's server keeping its tasks, merging, or rejoining. */
+  /** After `history_mismatch`: joins the account's server keeping its tasks, merging, or rejoining. Resolves to `{applied}`: this device's changes a Rejoin added. */
   | { op: "resolveSession"; mode: "KeepRemote" | "Merge" | "Rejoin" }
-  /** What `server` says about this device's account, without syncing or saving (resolves to a `ServerProbe`). */
-  | { op: "probeServer"; server: string }
-  /** Saves the server setting and syncs there. */
-  | { op: "setServer"; server: string }
-  /** Uploads this device's tasks to `server`, which must have no data for the account, then saves the setting. */
-  | { op: "uploadToServer"; server: string }
-  /** After a `history_mismatch`: rejoin the stored key on the stored server, keeping the server's tasks or merging. */
-  | { op: "resolveMismatch"; mode: "KeepRemote" | "Merge" }
   /** Checks a repeat the way saving the task would (valid rule, a date, no deadline) without saving; rejects with the core's error. */
   | { op: "checkRepeat"; rule: RepeatRule; when: When | null; deadline: string | null }
-  | { op: "keyInfo" }
-  /** The stored sync key itself (the secret), for the Settings "Show key" panel; null when there is none. Legacy: Task 10 removes this form. */
-  | { op: "showKey"; password?: undefined }
   /** The account's encryption key after the password (resolves to `{words, raw}`). */
   | { op: "showKey"; password: string }
-  | { op: "generateKey" }
   | { op: "poke"; reason: "focus" | "edit" }
-  /** Test-only (e2e builds): the next `join` fails once with an injected error. */
-  | { op: "testFailNextJoin" }
   /** Test-only (reached through the `?test=1` hook): shifts the worker's notion of now; null restores the real clock. */
   | { op: "testNow"; ms: number | null }
   /** Test-only (e2e builds): makes the worker see this IANA zone as the machine's (a trip); null restores the real one. */

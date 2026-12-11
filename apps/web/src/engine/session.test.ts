@@ -49,10 +49,6 @@ function fakes(initial: Partial<SettingsMap>, over: Partial<SessionDeps> = {}) {
       log.push("isMoved");
       return Promise.resolve(false);
     },
-    legacySync: () => {
-      log.push("legacy");
-      return Promise.resolve({ status: "idle", synced: true });
-    },
     started: () => log.push("started"),
     ...over,
   };
@@ -67,16 +63,17 @@ describe("syncAttempt", () => {
     expect(f.log).toEqual([]);
   });
 
-  it("no account and no legacy key is local", async () => {
+  it("no account and no prio1 key is local", async () => {
     const f = fakes({});
     expect(await syncAttempt(f.deps)).toEqual({ status: "local" });
     expect(f.log).toEqual([]);
   });
 
-  it("a legacy key without an account syncs the old way", async () => {
-    const f = fakes({ syncKey: "prio1:abc" });
-    expect((await syncAttempt(f.deps)).synced).toBe(true);
-    expect(f.log).toEqual(["legacy"]);
+  it("a 0.3.x prio1 key without an account is signed out without a request", async () => {
+    const f = fakes({ syncKey: "prio1:abc", lastClientId: ID });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out" });
+    expect(f.log).toEqual([]);
+    expect(f.kv.get("syncKey")).toBe("prio1:abc"); // kept for the sign-in
   });
 
   it("a plain sync goes through the session", async () => {

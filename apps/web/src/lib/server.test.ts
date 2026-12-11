@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildJoinLink, foreignKeyWarning, ownSyncUrl } from "./joinLink";
-
-describe("buildJoinLink", () => {
-  it("encodes a server URL holding ? and &", () => {
-    const server = "https://tasks.example.com/sync?a=1&b=2";
-    expect(buildJoinLink(server, "prio1:abc")).toBe(`prio://join?server=${encodeURIComponent(server)}&key=prio1:abc`);
-  });
-});
+import { foreignKeyWarning, ownSyncUrl } from "./server";
 
 describe("ownSyncUrl", () => {
   it("is the origin's /sync", () => {

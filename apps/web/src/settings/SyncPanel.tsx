@@ -6,8 +6,10 @@ import { CHOICES, REJOIN, SignInFlow, type SignInStart } from "../account/SignIn
 import { AccountDialog, ResendEmail } from "../account/AccountDialog";
 import { CancelRotation } from "../account/KeyPanel";
 import { syncNeedsAction, syncText, useNow } from "../app/SyncStatus";
-import { ownSyncUrl } from "../lib/joinLink";
+import { ownSyncUrl } from "../lib/server";
 import { useEngine, useSyncState } from "../state/EngineProvider";
+import { changesAdded } from "../engine/signin";
+import { useSnack } from "../tasks/Snackbar";
 import { ExportButton } from "./ImportExport";
 
 const help = (mode: "KeepRemote" | "Merge") => CHOICES.find((c) => c.mode === mode)!.help;
@@ -20,17 +22,17 @@ const hostOf = (server: string) => {
   }
 };
 
-/** Runs one of the offers' account ops, with a busy flag and its error. */
+/** Runs one of the offers' account ops, with a busy flag and its error; resolves to its result (undefined on failure). */
 function useOp() {
   const engine = useEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const run = async (body: RequestBody) => {
+  const run = async <T = unknown,>(body: RequestBody): Promise<T | undefined> => {
     if (!engine) return;
     setBusy(true);
     setError(null);
     try {
-      await engine.call(body);
+      return await engine.call<T>(body);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -50,6 +52,11 @@ function useOp() {
  */
 export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendingUpload?: string | null; rejoin?: boolean }) {
   const { ready, busy, error, run } = useOp();
+  const snack = useSnack();
+  const addChanges = async () => {
+    const r = await run<{ applied: number }>({ op: "resolveSession", mode: "Rejoin" });
+    if (r !== undefined && r.applied > 0) snack(changesAdded(r.applied));
+  };
   const [confirming, setConfirming] = useState(false);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -63,7 +70,7 @@ export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendin
               Merge
             </Button>
             {rejoin && (
-              <Button variant="outlined" disabled={!ready || busy} onClick={() => void run({ op: "resolveSession", mode: "Rejoin" })}>
+              <Button variant="outlined" disabled={!ready || busy} onClick={() => void addChanges()}>
                 {REJOIN.label}
               </Button>
             )}
@@ -155,13 +162,15 @@ function Offer({ state, account }: { state: SyncState; account: AccountState }) 
 
 /**
  * Settings → Sync on a device with an account: the status and Sync now; who is signed in and "Account and devices"
- * (or, signed out, Sign in to the same account); and what to do about a status that needs it.
+ * (or, signed out, Sign in to the same account); and what to do about a status that needs it. A 0.3.x device (a
+ * `prio1:` key, no account yet) is signed out: its Sign in takes any account (the worker uses the key for its own).
  */
 export function SyncedPanel() {
   const engine = useEngine();
   const state = useSyncState();
   const now = useNow();
   const [account, setAccount] = useState<AccountState>(null);
+  const [loaded, setLoaded] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
 
@@ -171,7 +180,9 @@ export function SyncedPanel() {
     let stale = false;
     engine.call<AccountState>({ op: "account" }).then(
       (a) => {
-        if (!stale) setAccount(a);
+        if (stale) return;
+        setAccount(a);
+        setLoaded(true);
       },
       (e: unknown) => console.error("account failed", e),
     );
@@ -206,7 +217,7 @@ export function SyncedPanel() {
           </Button>
         </Box>
       )}
-      {account !== null && !account.signedIn && !signingIn && (
+      {loaded && (account === null || !account.signedIn) && !signingIn && (
         <Box>
           <Button variant="contained" disabled={!engine} onClick={() => setSigningIn(true)}>
             Sign in
@@ -216,6 +227,7 @@ export function SyncedPanel() {
       {account !== null && signingIn && (
         <SignInFlow start="signin" server={account.server} email={account.email} fixedServer onDone={() => setSigningIn(false)} onBack={() => setSigningIn(false)} />
       )}
+      {account === null && signingIn && <SignInFlow start="signin" onDone={() => setSigningIn(false)} onBack={() => setSigningIn(false)} />}
       <AccountDialog open={accountOpen} onClose={() => setAccountOpen(false)} />
     </>
   );

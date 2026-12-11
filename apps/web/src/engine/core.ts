@@ -2,9 +2,8 @@
 /// <reference types="vite/client" />
 import init, { PrioWasm } from "../../pkg/prio_wasm.js";
 import type { Grant } from "../core/generated/Grant";
-import type { KeyInfo } from "../core/generated/KeyInfo";
 import { webDeviceName } from "../lib/deviceName";
-import { ownSyncUrl } from "../lib/joinLink";
+import { ownSyncUrl } from "../lib/server";
 import {
   type AccountState,
   type AbortOutcome,
@@ -21,11 +20,9 @@ import {
   type SignInStep,
   type SyncState,
   type ToWorker,
-  syncStatusFor,
   toErrorBody,
 } from "./rpc";
 import {
-  type Attempt,
   type SessionConfig,
   type Signed,
   adoptPending,
@@ -39,7 +36,6 @@ import {
 } from "./session";
 import { type PendingKey, clearAll, del, get, put, settings } from "./settings";
 import { type PairCode, type Signed as NewSession, createSignIn } from "./signin";
-import { uploadToNewServer } from "./upload";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
 const DB_NAME = "prio";
@@ -56,24 +52,12 @@ const now = () => Date.now() + nowOffset;
 
 // ---- settings (see settings.ts), owned by this worker only ----
 
-/** The legacy sync key (until Task 10). */
-const getKey = () => get("syncKey");
-
-/** The URL `key` was created on, normalized: only ever the fill-in for a missing server setting. */
-const keyUrl = (key: string): string => PrioWasm.normalizeServer((JSON.parse(PrioWasm.legacyCheckKey(key)) as KeyInfo).url);
-
-/** The server setting for a stored `key`. A device from before the setting existed has none: it is filled from the key's URL, offline. */
-async function getServer(key: string): Promise<string> {
-  const stored = await get("server");
-  if (stored !== null) return stored;
-  const url = keyUrl(key);
-  await put("server", url);
-  return url;
-}
-
-/** The device mode: an account (or a legacy key) means synced; otherwise `mode = "local"` means local; otherwise nothing is chosen yet. */
+/**
+ * The device mode: an account means synced, and so does a 0.3.x device's `prio1:` key (it reads signed out until it
+ * signs in, which uses the key); otherwise `mode = "local"` means local; otherwise nothing is chosen yet.
+ */
 async function getMode(): Promise<DeviceMode> {
-  if ((await get("account")) !== null || (await getKey()) !== null) return "synced";
+  if ((await get("account")) !== null || (await get("syncKey")) !== null) return "synced";
   return (await get("mode")) === "local" ? "local" : "welcome";
 }
 
@@ -114,12 +98,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   let editTimer: ReturnType<typeof setTimeout> | undefined;
   let prio: PrioWasm;
   let zone: ReturnType<typeof tzTracker> | undefined;
-  // Bumped by setKey/clearKey so an in-flight sync cannot overwrite the newer state.
+  // Bumped when the device's session or mode changes, so an in-flight sync cannot overwrite the newer state.
   let keyEpoch = 0;
-  // True while a join runs: the scheduler stays off the engine until it is done.
+  // True while a sign-in, a join or a key replacement runs: the scheduler stays off the engine until it is done.
   let joining = false;
-  // Test-only (e2e builds): makes the next join fail once.
-  let failNextJoin = false;
 
   function setSyncState(next: SyncState) {
     syncState = next;
@@ -148,7 +130,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     parsePairCode: (text) => JSON.parse(PrioWasm.parsePairCode(text)) as PairCode,
     legacyKeyServer: (key) => {
       try {
-        return keyUrl(key);
+        return (JSON.parse(PrioWasm.parseKey(key)) as { legacy_server: string | null }).legacy_server;
       } catch {
         return null;
       }
@@ -164,21 +146,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     pendingUpload,
   });
 
-  /** The legacy `prio1:` sync of a device without an account (Task 10 removes it). */
-  async function legacyAttempt(key: string, started: () => void): Promise<Attempt> {
-    const server = await getServer(key);
-    started();
-    try {
-      await prio.legacySync(server, key);
-      return { status: "idle", synced: true };
-    } catch (e) {
-      const body = toErrorBody(e);
-      const status = syncStatusFor(body.kind);
-      if (status === "upload_pending") return { status, pendingUpload: (await prio.pendingUpload().catch(() => undefined)) ?? null };
-      return status === "idle" ? { status, error: body } : { status };
-    }
-  }
-
   async function syncOnce() {
     const epoch = keyEpoch;
     if (joining) return; // the join syncs by itself
@@ -193,7 +160,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       me,
       pendingUpload,
       isMoved,
-      legacySync: (key) => legacyAttempt(key, started),
       started,
     });
     if (epoch !== keyEpoch) return;
@@ -363,55 +329,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     editTimer = setTimeout(backgroundSync, EDIT_SYNC_DELAY_MS);
   }
 
-  /**
-   * Joins `key` on `server`. Retrying passes the same mode and the same lastClientId. The key, the server and the
-   * account's client id are stored only after success, for every mode: a failure leaves the device in its previous
-   * mode and setting (and, for a KeepRemote whose wipe already committed, an empty replica, so a retry is a plain sync
-   * that converges). With `upload`, it is instead `uploadToServer`, which the core refuses unless `server` has no data;
-   * its server is stored before the upload (see `uploadToNewServer`), so a failed upload is retried there.
-   */
-  async function join(key: string, server: string, mode: JoinMode | null, upload = false) {
-    PrioWasm.legacyCheckKey(key);
-    server = PrioWasm.normalizeServer(server);
-    const clientId = PrioWasm.legacyKeyClientId(key);
-    if (joining) throw new Error("A join is in progress");
-    // Before any await, so a sync cannot start in the gap; the bumped epoch also voids one already running.
-    joining = true;
-    keyEpoch++;
-    const before = syncState;
-    try {
-      const last = await get("lastClientId");
-      if (inflight) await inflight.catch(() => undefined);
-      setSyncState({ status: "syncing", lastSyncedMs: before.lastSyncedMs });
-      if (failNextJoin) {
-        failNextJoin = false;
-        throw new Error("injected join failure");
-      }
-      if (upload) {
-        const target = server;
-        await uploadToNewServer(
-          {
-            getServer: () => get("server"),
-            setServer: (s) => (s === null ? del("server") : put("server", s)),
-            upload: () => prio.legacyUploadToServer(target, key),
-            pendingUpload: async () => (await prio.pendingUpload()) ?? null,
-          },
-          target,
-        );
-      } else await prio.legacyJoin(server, key, last, mode);
-      await put("server", server);
-      await put("syncKey", key);
-      await put("lastClientId", clientId);
-    } catch (e) {
-      setSyncState(before);
-      throw e;
-    } finally {
-      joining = false;
-    }
-    setSyncState({ status: "idle", lastSyncedMs: Date.now() });
-    backgroundSync();
-  }
-
   // ---- day rollover ----
 
   let lastToday = todayIn(currentTz(), now());
@@ -471,103 +388,28 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return JSON.parse(PrioWasm.pruneShown(JSON.stringify(req.shown), req.nowMs));
       case "sync":
         return requestSync();
-      // Tests and fixtures only: stores a key without joining. The UI goes through "join".
-      case "setKey": {
-        if (joining) throw new Error("A join is in progress");
-        const key = req.key.trim(); // pasted keys often carry a newline or spaces
-        PrioWasm.legacyCheckKey(key); // throws on a malformed key
-        const clientId = PrioWasm.legacyKeyClientId(key);
-        // The key's URL only fills a missing setting.
-        const server = req.server !== undefined ? PrioWasm.normalizeServer(req.server) : ((await get("server")) ?? keyUrl(key));
-        await put("server", server);
-        await put("syncKey", key);
-        keyEpoch++; // after the write: a sync that starts in between would read the old key under the new epoch
-        // Only a first record: a join (or an earlier sync) already stored the account this replica belongs to.
-        if ((await get("lastClientId")) === null) await put("lastClientId", clientId);
-        backgroundSync();
-        return null;
-      }
-      case "clearKey": {
-        if (joining) throw new Error("A join is in progress");
-        await del("syncKey");
-        await del("server"); // stored next to the key: a new join sets it again
-        await put("mode", "local"); // lastClientId stays: turning sync on again with the same key is a plain sync
-        keyEpoch++;
-        setSyncState({ status: "local", lastSyncedMs: null });
-        return null;
-      }
       case "deviceMode":
         return getMode();
       case "setLocalOnly": {
         if (joining) throw new Error("A join is in progress");
-        if ((await getKey()) !== null || (await get("account")) !== null) throw new Error("A sync key is stored: remove it before choosing local only");
+        if ((await get("syncKey")) !== null || (await get("account")) !== null) throw new Error("This device syncs with an account: sign out before choosing local only");
         await put("mode", "local");
         keyEpoch++;
         setSyncState({ status: "local", lastSyncedMs: null });
         return null;
       }
-      case "checkJoin": {
-        const key = req.key.trim();
-        PrioWasm.legacyCheckKey(key);
-        const server = PrioWasm.normalizeServer(req.server);
-        return JSON.parse(await prio.legacyCheckJoin(server, key, await get("lastClientId"))) as JoinCheck;
-      }
-      case "join":
-        await join(req.key.trim(), req.server, req.mode);
-        return null;
-      case "serverInfo": {
-        if (req.server !== undefined) return JSON.parse(await PrioWasm.accountInfo(PrioWasm.normalizeServer(req.server))) as ServerInfo;
-        const key = await getKey();
-        return { server: key === null ? null : await getServer(key) };
-      }
-      case "probeServer": {
-        const key = await getKey();
-        // Without a key there is no account to ask about: a random one answers whether this is a sync server at all.
-        const clientId = key === null ? crypto.randomUUID() : PrioWasm.legacyKeyClientId(key);
-        return (await PrioWasm.legacyProbeServer(req.server, clientId)) as ServerProbe;
-      }
-      case "setServer": {
-        if (joining) throw new Error("A join is in progress");
-        const server = PrioWasm.normalizeServer(req.server);
-        await put("server", server);
-        keyEpoch++; // after the write, as in setKey
-        backgroundSync();
-        return null;
-      }
-      case "uploadToServer": {
-        const key = await getKey();
-        if (key === null) throw new Error("No sync key is stored");
-        await join(key, req.server, null, true);
-        return null;
-      }
-      case "resolveMismatch": {
-        const key = await getKey();
-        if (key === null) throw new Error("No sync key is stored");
-        // lastClientId is this key's account, so the core runs the mode against the server's history.
-        await join(key, await getServer(key), req.mode);
-        return null;
-      }
+      case "serverInfo":
+        return JSON.parse(await PrioWasm.accountInfo(PrioWasm.normalizeServer(req.server))) as ServerInfo;
       case "checkRepeat":
         PrioWasm.checkRepeat(JSON.stringify(req.rule), JSON.stringify(req.when), req.deadline ?? undefined);
         return null;
-      case "keyInfo": {
-        const key = await getKey();
-        return key === null ? null : (JSON.parse(PrioWasm.legacyCheckKey(key)) as KeyInfo);
-      }
       case "showKey": {
-        if (req.password === undefined) return getKey();
         const password = req.password;
         return withSession(async (x) => {
           await PrioWasm.checkPassword(x.server, x.token, password);
           return { words: PrioWasm.keyWords(x.key), raw: x.key };
         });
       }
-      case "generateKey":
-        return PrioWasm.legacyGenerateKey(ownSyncUrl(self.location.origin));
-      case "testFailNextJoin":
-        if (import.meta.env.VITE_E2E !== "1") throw new Error("testFailNextJoin is only available in e2e builds");
-        failNextJoin = true;
-        return null;
       case "testNow":
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testNow is only available in e2e builds");
         if (req.ms !== null && !Number.isFinite(req.ms)) throw new Error("testNow needs a finite ms or null");
@@ -722,7 +564,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           }),
         );
         setSyncState({ status: "idle", lastSyncedMs: Date.now(), ...(applied > 0 && { applied }) });
-        return null;
+        return { applied };
       }
       case "poke":
         if (req.reason === "focus") backgroundSync();
@@ -749,15 +591,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         console.error("prio worker: change callback", e);
       }
     });
-    // Installs from before the last-account memory have a key and no lastClientId: take it from the key.
-    // Installs from before the server setting have a key and no server: take it from the key's URL.
-    try {
-      const key = await getKey();
-      if (key !== null && (await get("lastClientId")) === null) await put("lastClientId", PrioWasm.legacyKeyClientId(key));
-      if (key !== null) await getServer(key);
-    } catch (e) {
-      console.error("prio worker: cannot record the last account or server", e);
-    }
     armMidnight();
     setInterval(() => {
       void checkDay();

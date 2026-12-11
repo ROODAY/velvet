@@ -270,3 +270,193 @@ test("use on this device only opens the board", async ({ freshPage: page }) => {
   await page.reload();
   await expect(board(page)).toBeVisible();
 });
+
+// ---- a browser with tasks of its own signs in to an account that has tasks (the join question) ----
+
+// Playwright sees the requests of the page and of a dedicated worker, not of a SharedWorker.
+const noShared = () => {
+  delete (window as unknown as { SharedWorker?: unknown }).SharedWorker;
+};
+const exactTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: new RegExp(`^${text}$`) });
+
+/** A second browser, local only, holding one task. */
+async function localBrowser(page: Page, task: string, opts: { noShared?: boolean } = {}): Promise<Page> {
+  const b = await (await page.context().browser()!.newContext()).newPage();
+  b.on("pageerror", (e) => console.log("[pageerror]", e.message));
+  if (opts.noShared) await b.addInitScript(noShared);
+  await openApp(b, { paired: false });
+  await b.getByRole("button", { name: "Use on this device only" }).click();
+  await expect(board(b)).toBeVisible();
+  await add(b, task);
+  await expect(exactTitle(b, task)).toBeVisible();
+  return b;
+}
+
+/** Settings → Turn on sync → Sign in, then the account's words at the key step. Returns the Settings dialog. */
+async function signInFromSettings(b: Page, email: string, words: string) {
+  await b.getByRole("button", { name: "Settings" }).click();
+  const dialog = b.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Turn on sync" }).click();
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await dialog.getByRole("textbox", { name: "Email" }).fill(email);
+  await dialog.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await dialog.getByRole("textbox", { name: "Encryption key" }).fill(words);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  return dialog;
+}
+
+const question = (page: Page) => page.getByRole("dialog", { name: "This account already has tasks. What should happen to the tasks on this device?" });
+
+test("local only makes no sync requests", async ({ freshPage: page }) => {
+  test.setTimeout(150_000);
+  await page.addInitScript(noShared);
+  await openApp(page, { paired: false });
+  await page.getByRole("button", { name: "Use on this device only" }).click();
+  await expect(board(page)).toBeVisible();
+  await add(page, "Only here");
+  // From the choice on (the welcome screen asks the server what it offers before that).
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(r.url()));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.evaluate(() => window.__prio!.call({ op: "poke", reason: "focus" }));
+  await page.evaluate(() => window.__prio!.call({ op: "sync" }));
+  await add(page, "Another one");
+  await page.waitForTimeout(65_000); // past the worker's 60 s timer
+  await page.reload();
+  await expect(exactTitle(page, "Only here")).toBeVisible();
+  expect(requests.filter((u) => u.includes("/sync"))).toEqual([]);
+  await expect(page.getByRole("button", { name: /sync/i })).toHaveCount(0);
+  expect(await deviceMode(page)).toBe("local");
+});
+
+test("join with data on both sides asks, and merge keeps both", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await localBrowser(a, "Task B");
+  try {
+    await signInFromSettings(b, email, words);
+    const q = question(b);
+    await expect(q).toBeVisible();
+    await expect(q.getByText("Keep both. Lists with the same name are combined.")).toBeVisible();
+    await expect(q.getByText("Replace the tasks on the server with this device's. Your other devices will lose their tasks the next time they sync.")).toBeVisible();
+    await expect(q.getByText("Remove this device's tasks and use the ones from the server.")).toBeVisible();
+    // This browser never synced: there are no changes of its own to add onto the account's.
+    await expect(q.getByRole("radio", { name: /^Add this device's changes/ })).toHaveCount(0);
+    await expect(q.getByRole("radio", { name: /^Merge/ })).toBeChecked();
+    await q.getByRole("button", { name: "Continue" }).click();
+    await expect(exactTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+    await expect(exactTitle(b, "Task B")).toBeVisible();
+    expect(await deviceMode(b)).toBe("synced");
+    // And the account has both.
+    await sync(b);
+    await sync(a);
+    await expect(exactTitle(a, "Task B")).toBeVisible();
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("join: keep the server's tasks", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await localBrowser(a, "Task B");
+  try {
+    await signInFromSettings(b, email, words);
+    const q = question(b);
+    await q.getByRole("radio", { name: /^Keep the server's tasks/ }).check();
+    await q.getByRole("button", { name: "Continue" }).click();
+    await expect(exactTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+    await expect(exactTitle(b, "Task B")).toHaveCount(0);
+    expect(await account(b)).toMatchObject({ email, signedIn: true });
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("join: keep this device's tasks needs a second confirmation", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await localBrowser(a, "Task B");
+  try {
+    const dialog = await signInFromSettings(b, email, words);
+    const q = question(b);
+    await q.getByRole("radio", { name: /^Keep this device's tasks/ }).check();
+    await q.getByRole("button", { name: "Continue" }).click();
+    const confirm = b.getByRole("dialog", { name: "Replace the tasks on the server?" });
+    await expect(confirm).toBeVisible();
+    // Backing out of the confirmation stores nothing.
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    expect(await deviceMode(b)).toBe("local");
+    expect(await account(b)).toBeNull();
+    await expect(q).toBeVisible();
+    await q.getByRole("button", { name: "Continue" }).click();
+    await confirm.getByRole("button", { name: "Replace server tasks" }).click();
+    await expect(dialog.getByText(`Signed in as ${email}`, { exact: false })).toBeVisible({ timeout: 15_000 });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(exactTitle(b, "Task B")).toBeVisible();
+    await expect(exactTitle(b, "From A")).toHaveCount(0);
+    // A loses its task at its next sync.
+    await sync(a);
+    await expect(exactTitle(a, "From A")).toHaveCount(0);
+    await expect(exactTitle(a, "Task B")).toBeVisible();
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("join: cancel stores nothing and the device stays local", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await localBrowser(a, "Task B");
+  try {
+    const dialog = await signInFromSettings(b, email, words);
+    const q = question(b);
+    await q.getByRole("button", { name: "Cancel" }).click();
+    await expect(q).toBeHidden();
+    expect(await deviceMode(b)).toBe("local");
+    expect(await account(b)).toBeNull();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(exactTitle(b, "Task B")).toBeVisible();
+    await expect(exactTitle(b, "From A")).toHaveCount(0);
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("a failed join shows the error and a retry succeeds", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  // A dedicated engine worker, whose requests Playwright can fail.
+  const b = await localBrowser(a, "Task B", { noShared: true });
+  try {
+    const dialog = await signInFromSettings(b, email, words);
+    const q = question(b);
+    await q.getByRole("radio", { name: /^Keep the server's tasks/ }).check();
+    // The join's first request through the session fails as a lost network does.
+    let failed = false;
+    await b.context().route("**/sync/s/**", async (route) => {
+      if (failed) return route.fallback();
+      failed = true;
+      await route.abort("connectionrefused");
+    });
+    await q.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible({ timeout: 15_000 });
+    expect(failed).toBe(true);
+    expect(await deviceMode(b)).toBe("local");
+    expect(await account(b)).toBeNull();
+    await expect(exactTitle(b, "Task B")).toBeVisible();
+    // Sign in again: the same steps, and this time the join goes through.
+    await dialog.getByRole("button", { name: "Sign in" }).click();
+    await dialog.getByRole("textbox", { name: "Encryption key" }).fill(words);
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await q.getByRole("radio", { name: /^Keep the server's tasks/ }).check();
+    await q.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByText(`Signed in as ${email}`, { exact: false })).toBeVisible({ timeout: 15_000 });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(exactTitle(b, "From A")).toBeVisible();
+    await expect(exactTitle(b, "Task B")).toHaveCount(0);
+  } finally {
+    await b.context().close();
+  }
+});

@@ -39,8 +39,6 @@ export type SessionDeps = {
   pendingUpload(): Promise<string | null>;
   /** Whether `server` redirects elsewhere (see {@link isMoved}). */
   isMoved(server: string): Promise<boolean>;
-  /** The legacy `prio1:` sync of a device without an account (until Task 10). */
-  legacySync(syncKey: string): Promise<Attempt>;
   /** Called once, before the first request. */
   started(): void;
 };
@@ -95,10 +93,8 @@ export async function isMoved(server: string): Promise<boolean> {
 export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
   const s = deps.settings;
   const account = await s.get("account");
-  if (account === null) {
-    const syncKey = await s.get("syncKey");
-    return syncKey === null ? { status: "local" } : deps.legacySync(syncKey);
-  }
+  // A 0.3.x device's `prio1:` key syncs only once it signs in (the sign-in uses the key): no request until then.
+  if (account === null) return { status: (await s.get("syncKey")) === null ? "local" : "signed_out" };
   let x = await signedSession(s);
   if (x === null) return { status: "signed_out" };
   deps.started();

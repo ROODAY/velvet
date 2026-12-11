@@ -3,6 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -14,7 +15,7 @@ const repoRoot = path.resolve(import.meta.dirname, "../../..");
 export const syncPort = process.env.PRIO_SYNC_PORT ?? "8080";
 export const syncTarget = process.env.PRIO_SYNC_TARGET ?? `http://127.0.0.1:${syncPort}`;
 
-/** True when `GET <url>/` answers "Prio server v…": the server under test is a prio-server, not a stock one. */
+/** True when `GET <url>/` answers "Prio server vâ€¦": the server under test is a prio-server, not a stock one. */
 async function isPrioServer(url: string): Promise<boolean> {
   try {
     const res = await fetch(`${url}/`, { signal: AbortSignal.timeout(1500) });
@@ -38,9 +39,8 @@ function cliBin(): string {
 
 /**
  * A prio-server on `127.0.0.1:<port>` with a temp data dir (`dataDir`, for `prio-server admin`); `stop` kills it and
- * removes the dir. Anyone can sign up, and the rate limits are out of the way (every test makes an account). It also
- * accepts any client id on the plain `/v1/client/*` route (`ALLOW_ANY_CLIENT`), for the web's bare keys until Task 10.
- * `env` adds to or overrides its settings (such as `SIGNUP` or the SMTP ones).
+ * removes the dir. Anyone can sign up, and the rate limits are out of the way (every test makes an account). `env`
+ * adds to or overrides its settings (such as `SIGNUP` or the SMTP ones).
  */
 export async function spawnPrioServer(port: string, env: Record<string, string> = {}): Promise<{ url: string; dataDir: string; stop(): Promise<void> }> {
   const url = `http://127.0.0.1:${port}`;
@@ -54,7 +54,6 @@ export async function spawnPrioServer(port: string, env: Record<string, string> 
       LISTEN: `127.0.0.1:${port}`,
       DATA_DIR: dir,
       WEB_URL: "http://web.test",
-      ALLOW_ANY_CLIENT: "true",
       SIGNUP: "open",
       RATE_SIGNUP_PER_HOUR: "100000",
       RATE_LOGIN_PER_MIN: "100000",
@@ -127,6 +126,23 @@ export async function prioAdmin(dataDir: string, args: string[], env: Record<str
     env: { ...process.env, DATA_DIR: dataDir, WEB_URL: "http://web.test", ...env },
   });
   return stdout;
+}
+
+/**
+ * Deletes the sync data of `clientId` from the server whose data dir is `dataDir`, as the server's own purge does
+ * (`SyncStorage::purge`): the account stays, its tasks are gone (a server restored without them). The server keeps
+ * running; SQLite's locking orders this against its own writes.
+ */
+export function purgeSyncData(dataDir: string, clientId: string): void {
+  const db = new DatabaseSync(path.join(dataDir, "taskchampion-sync-server.sqlite3"));
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    db.prepare("DELETE FROM versions WHERE client_id = ?").run(clientId);
+    db.prepare("DELETE FROM clients WHERE client_id = ?").run(clientId);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
 }
 
 /**
@@ -231,28 +247,64 @@ export async function cliJoin(page: Page, cli: Cli): Promise<string> {
 /**
  * Opens the app with the test hook and waits for the engine and the board.
  * Unless `paired: false`, a browser still at the welcome screen signs up a new account first (`signUp`), so the app
- * shows the board. Onboarding tests pass `paired: false`. `legacyKey` stores a bare `prio1:` sync key instead, for the
- * tests of the bare-key path that Task 10 removes (or ports) with it.
+ * shows the board. Onboarding tests pass `paired: false`.
  */
-export async function openApp(page: Page, opts: { paired?: boolean; legacyKey?: boolean } = {}): Promise<void> {
+export async function openApp(page: Page, opts: { paired?: boolean } = {}): Promise<void> {
   await page.goto("/?test=1");
   await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
   if (opts.paired === false) return;
-  if (opts.legacyKey) {
-    await page.evaluate(async () => {
-      const prio = window.__prio!;
-      if ((await prio.call({ op: "keyInfo" })) !== null) return;
-      const key = await prio.call<string>({ op: "generateKey" });
-      await prio.call({ op: "setKey", key });
-    });
-  } else if ((await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))) === "welcome") {
-    await signUp(page);
-  }
+  if ((await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))) === "welcome") await signUp(page);
   // The engine can be ready before the app has rendered its lists. Until then the sidebar is still growing (its
   // "Create new list" button moves down when the rows arrive, so a click can miss it) and the board is a placeholder
   // that is replaced by the real one: wait for both.
   await page.getByRole("navigation", { name: "Sidebar" }).getByRole("listitem").first().waitFor();
   await page.getByTestId("list-card").first().waitFor();
+}
+
+/**
+ * Writes `values` into the worker's settings store (IndexedDB `prio-settings`, object store `kv`), creating it as the
+ * worker does. `page` must be on the app's origin; the worker reads the settings at its next request.
+ */
+export async function writeSettings(page: Page, values: Record<string, unknown>): Promise<void> {
+  await page.evaluate(
+    (values) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("prio-settings", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("kv");
+        open.onerror = () => reject(open.error ?? new Error("cannot open settings"));
+        open.onsuccess = () => {
+          const tx = open.result.transaction("kv", "readwrite");
+          for (const [name, value] of Object.entries(values)) tx.objectStore("kv").put(value, name);
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error ?? new Error("settings write failed"));
+        };
+      }),
+    values,
+  );
+}
+
+/** One value of the worker's settings store (undefined when it is missing). */
+export function readSetting(page: Page, name: string): Promise<unknown> {
+  return page.evaluate(
+    (name) =>
+      new Promise<unknown>((resolve, reject) => {
+        const open = indexedDB.open("prio-settings", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("kv");
+        open.onerror = () => reject(open.error ?? new Error("cannot open settings"));
+        open.onsuccess = () => {
+          const r = open.result.transaction("kv").objectStore("kv").get(name);
+          r.onsuccess = () => {
+            open.result.close();
+            resolve(r.result);
+          };
+          r.onerror = () => reject(r.error ?? new Error("settings read failed"));
+        };
+      }),
+    name,
+  );
 }
 
 /** The password of every test account. */

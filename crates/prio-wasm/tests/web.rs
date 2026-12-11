@@ -40,6 +40,12 @@ async fn sleep(ms: u32) {
     JsFuture::from(p).await.unwrap();
 }
 
+/// A 0.3.x `prio1:` key on `url` and its client id.
+fn legacy_key(url: &str) -> (String, String) {
+    let k = prio_core::sync::SyncKey::generate(url);
+    (k.encode(), k.client_id.to_string())
+}
+
 fn err_kind(e: JsError) -> String {
     let v: JsValue = e.into();
     let msg = js_sys::Reflect::get(&v, &"message".into())
@@ -107,74 +113,6 @@ async fn on_change_fires() {
     sleep(50).await;
     assert_eq!(seen.get(), before);
     assert!(s2.get() >= 1);
-}
-
-#[wasm_bindgen_test]
-fn check_key_rejects_garbage_and_hides_secret() {
-    let e = PrioWasm::check_key("garbage".into())
-        .err()
-        .expect("garbage rejected");
-    assert_eq!(err_kind(e), "invalid_input");
-    let key = PrioWasm::generate_key("https://sync.example.com".into());
-    assert!(key.starts_with("prio1:"), "{key}");
-    let out = PrioWasm::check_key(key.clone()).ok().expect("valid key");
-    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["url"], "https://sync.example.com");
-    assert_eq!(v.as_object().unwrap().len(), 1);
-    assert!(!out.contains(key.trim_start_matches("prio1:")));
-}
-
-#[wasm_bindgen_test]
-fn key_client_id_is_a_uuid_and_rejects_garbage() {
-    let key = PrioWasm::generate_key("https://sync.example.com".into());
-    let id = PrioWasm::key_client_id(key).ok().expect("id");
-    assert_eq!(id.len(), 36, "{id}");
-    let e = PrioWasm::key_client_id("garbage".into())
-        .err()
-        .expect("err");
-    assert_eq!(err_kind(e), "invalid_input");
-}
-
-#[wasm_bindgen_test]
-async fn join_surfaces_validate_inputs() {
-    let p = open(&db()).await;
-    let key = PrioWasm::generate_key("http://127.0.0.1:1".into());
-    let e = p
-        .check_join(SERVER.into(), key.clone(), Some("not-a-uuid".into()))
-        .await
-        .err()
-        .expect("bad uuid");
-    assert_eq!(err_kind(e), "invalid_input");
-    let e = p
-        .join(SERVER.into(), key.clone(), None, Some("Replace".into()))
-        .await
-        .err()
-        .expect("bad mode");
-    assert_eq!(err_kind(e), "invalid_input");
-    let e = p
-        .join(SERVER.into(), "garbage".into(), None, None)
-        .await
-        .err()
-        .expect("bad key");
-    assert_eq!(err_kind(e), "invalid_input");
-    let e = p
-        .join("not a url".into(), key.clone(), None, None)
-        .await
-        .err()
-        .expect("bad server");
-    assert_eq!(err_kind(e), "invalid_input");
-    let e = p
-        .sync("ftp://x".into(), key.clone())
-        .await
-        .err()
-        .expect("bad server");
-    assert_eq!(err_kind(e), "invalid_input");
-    let e = p
-        .upload_to_server("not a url".into(), key.clone())
-        .await
-        .err()
-        .expect("bad server");
-    assert_eq!(err_kind(e), "invalid_input");
 }
 
 #[wasm_bindgen_test]
@@ -256,27 +194,6 @@ fn normalize_server_trims_and_validates() {
     assert_eq!(err_kind(e), "invalid_input");
 }
 
-#[wasm_bindgen_test]
-async fn probe_server_reports_unreachable() {
-    let key = PrioWasm::generate_key(SERVER.into());
-    let id = PrioWasm::key_client_id(key).ok().expect("id");
-    let out = PrioWasm::probe_server(SERVER.into(), id.clone())
-        .await
-        .ok()
-        .expect("probe");
-    assert_eq!(out, "unreachable");
-    let e = PrioWasm::probe_server("nope".into(), id)
-        .await
-        .err()
-        .expect("bad server");
-    assert_eq!(err_kind(e), "invalid_input");
-    let e = PrioWasm::probe_server(SERVER.into(), "x".into())
-        .await
-        .err()
-        .expect("bad id");
-    assert_eq!(err_kind(e), "invalid_input");
-}
-
 fn json(s: &str) -> serde_json::Value {
     serde_json::from_str(s).expect("JSON")
 }
@@ -316,11 +233,13 @@ fn parse_key_forms() {
     );
     assert_eq!(v["key"], raw.as_str());
 
-    // A `prio1:` key gives its client id.
-    let legacy = PrioWasm::generate_key("https://sync.example.com".into());
-    let id = PrioWasm::key_client_id(legacy.clone()).ok().expect("id");
+    assert!(v["legacy_server"].is_null(), "{v}");
+
+    // A `prio1:` key gives its client id and its server, normalized.
+    let (legacy, id) = legacy_key("https://sync.example.com/sync/");
     let v = json(&PrioWasm::parse_key(legacy).ok().expect("prio1 parses"));
     assert_eq!(v["legacy_client_id"], id.as_str());
+    assert_eq!(v["legacy_server"], "https://sync.example.com/sync");
     assert_eq!(v["key"].as_str().unwrap().len(), 43);
 
     // A pairing code is refused, and the message says why.
@@ -356,8 +275,7 @@ fn pair_code_round_trip() {
     assert_eq!(v["kind"], "pair");
 
     // A legacy join link gives the account's client id and the raw key.
-    let legacy = PrioWasm::generate_key("https://old.example.com".into());
-    let id = PrioWasm::key_client_id(legacy.clone()).ok().expect("id");
+    let (legacy, id) = legacy_key("https://old.example.com");
     let raw_legacy = json(&PrioWasm::parse_key(legacy.clone()).ok().unwrap())["key"].clone();
     let v = json(
         &PrioWasm::parse_pair_code(format!("prio://join?key={legacy}"))
@@ -415,6 +333,37 @@ fn session_cfg(token: &str) -> String {
         "key_format": 2,
     })
     .to_string()
+}
+
+#[wasm_bindgen_test]
+async fn join_surfaces_validate_inputs() {
+    let p = open(&db()).await;
+    let cfg = || session_cfg(&"t".repeat(43));
+    let e = p
+        .check_join_session(cfg(), Some("not-a-uuid".into()))
+        .await
+        .err()
+        .expect("bad uuid");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = p
+        .join_session(cfg(), None, Some("Replace".into()))
+        .await
+        .err()
+        .expect("bad mode");
+    assert_eq!(err_kind(e), "invalid_input");
+    let bad_server = cfg().replace(SERVER, "ftp://x");
+    let e = p
+        .sync_session(bad_server.clone())
+        .await
+        .err()
+        .expect("bad server");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = p
+        .upload_session(bad_server)
+        .await
+        .err()
+        .expect("bad server");
+    assert_eq!(err_kind(e), "invalid_input");
 }
 
 #[wasm_bindgen_test]

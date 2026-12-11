@@ -62,15 +62,6 @@ pub struct SyncResult {
     pub changed: bool,
 }
 
-/// The JSON result of `checkKey`; the secret is never included.
-#[derive(TS)]
-#[ts(export)]
-#[allow(dead_code)]
-pub struct KeyInfo {
-    /// The server this key was created on.
-    pub url: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,7 +113,6 @@ mod tests {
         ErrorBody::export_all().unwrap();
         Weekday::export_all().unwrap();
         SyncResult::export_all().unwrap();
-        KeyInfo::export_all().unwrap();
         crate::join::JoinMode::export_all().unwrap();
         crate::join::JoinCheck::export_all().unwrap();
         crate::sync::ServerProbe::export_all().unwrap();

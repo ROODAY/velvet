@@ -1,9 +1,4 @@
-/** The link (and QR payload) that joins another device: `prio://join?server=<url-encoded>&key=<key>`. */
-export function buildJoinLink(server: string, key: string): string {
-  return `prio://join?server=${encodeURIComponent(server)}&key=${key}`;
-}
-
-/** This site's own sync endpoint: the default server, and the one new keys are created on. */
+/** This site's own sync endpoint: the default server, and the one its emailed links are for. */
 export const ownSyncUrl = (origin: string): string => `${origin}/sync`;
 
 /**

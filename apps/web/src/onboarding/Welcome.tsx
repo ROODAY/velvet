@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Paper, Typography } from "@mui/material";
 import { SignInFlow, type SignInStart } from "../account/SignInFlow";
 import type { ServerInfo } from "../engine/rpc";
-import { ownSyncUrl } from "../lib/joinLink";
+import { ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
 
 /** The centred card the welcome screen and the link pages are drawn in. */
