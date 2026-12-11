@@ -2767,22 +2767,27 @@ mod tests {
     }
 
     #[cfg(feature = "native")]
-    async fn device(sqlite: bool) -> (Engine, Option<std::path::PathBuf>) {
+    /// The temp dir comes first so a `let (dir, engine)` drops the engine
+    /// (closing its files) before the dir is removed.
+    async fn device(sqlite: bool) -> (Option<tempfile::TempDir>, Engine) {
         if sqlite {
-            let dir = std::env::temp_dir().join(format!("prio-join-{}", uuid::Uuid::new_v4()));
-            (
-                Engine::open_sqlite(dir.clone(), cfg()).await.unwrap(),
-                Some(dir),
-            )
+            let dir = tempfile::Builder::new()
+                .prefix("prio-join-")
+                .tempdir()
+                .unwrap();
+            let engine = Engine::open_sqlite(dir.path().to_path_buf(), cfg())
+                .await
+                .unwrap();
+            (Some(dir), engine)
         } else {
-            (Engine::open_in_memory(cfg()).await.unwrap(), None)
+            (None, Engine::open_in_memory(cfg()).await.unwrap())
         }
     }
 
     #[cfg(feature = "native")]
-    fn assert_clean(dir: &Option<std::path::PathBuf>) {
+    fn assert_clean(dir: &Option<tempfile::TempDir>) {
         if let Some(dir) = dir {
-            let names: Vec<_> = std::fs::read_dir(dir)
+            let names: Vec<_> = std::fs::read_dir(dir.path())
                 .unwrap()
                 .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
                 .collect();
@@ -2804,7 +2809,7 @@ mod tests {
         for sqlite in [false, true] {
             for stage in ["after_pull", "after_commit", "after_push"] {
                 let (k, s, _) = account(&srv).await;
-                let (b, dir) = device(sqlite).await;
+                let (dir, b) = device(sqlite).await;
                 let mine = add(&b, "mine").await;
                 b.exec(Command::RenameList {
                     list: ListKey::MyTasks,
@@ -2856,7 +2861,7 @@ mod tests {
         };
         for sqlite in [false, true] {
             let (k, s, s_ids) = account(&srv).await;
-            let (b, _dir) = device(sqlite).await;
+            let (_dir, b) = device(sqlite).await;
             add(&b, "mine").await;
             // The wipe is done (this device's data is discarded, as chosen)
             // when the sync step fails.
@@ -2902,7 +2907,7 @@ mod tests {
             return;
         };
         let (k, s, s_ids) = account(&srv).await;
-        let (b, _dir) = device(true).await;
+        let (_dir, b) = device(true).await;
         let mine = add(&b, "mine").await;
         b.exec(Command::CreateList {
             name: "Home".into(),
@@ -2968,7 +2973,7 @@ mod tests {
         let a = Account::new(&srv).await;
         let b = a.device().await;
         let ea = Engine::open_in_memory(cfg()).await.unwrap();
-        let (eb, dir) = device(true).await;
+        let (dir, eb) = device(true).await;
         let shared = add(&ea, "shared").await;
         let other = add(&ea, "other").await;
         ea.sync(a.config(false)).await.unwrap();
@@ -3030,7 +3035,7 @@ mod tests {
             let a = Account::new(&srv).await;
             let b = a.device().await;
             let ea = Engine::open_in_memory(cfg()).await.unwrap();
-            let (eb, dir) = device(true).await;
+            let (dir, eb) = device(true).await;
             let shared = add(&ea, "shared").await;
             ea.sync(a.config(false)).await.unwrap();
             eb.sync(b.config(false)).await.unwrap();
@@ -3100,7 +3105,7 @@ mod tests {
         let a = Account::legacy(&s1).await;
         let b = a.device().await;
         let ea = Engine::open_in_memory(cfg()).await.unwrap();
-        let (eb, dir) = device(true).await;
+        let (dir, eb) = device(true).await;
         let by_b = add(&ea, "B edits").await;
         let by_a = add(&ea, "A edits").await;
         let gone = add(&ea, "gone").await;
@@ -3201,7 +3206,7 @@ mod tests {
             return;
         };
         let a = Account::new(&srv).await;
-        let (e, dir) = device(true).await;
+        let (dir, e) = device(true).await;
         add(&e, "one").await;
         e.sync(a.config(false)).await.unwrap();
         let ids = live_ids(&e);
@@ -3261,7 +3266,7 @@ mod tests {
         };
         let a = Account::new(&srv).await;
         let d = Engine::open_in_memory(cfg()).await.unwrap();
-        let (e, _dir) = device(true).await;
+        let (_dir, e) = device(true).await;
         let edited = add(&d, "edited").await;
         let deleted = add(&d, "deleted").await;
         d.sync(a.config(false)).await.unwrap();
