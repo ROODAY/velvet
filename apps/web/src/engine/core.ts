@@ -57,6 +57,24 @@ const now = () => Date.now() + nowOffset;
 
 const J = JSON.stringify;
 
+// The strength meter (zxcvbn) is its own wasm module, about a third of the engine's size: loaded on the first score a
+// password screen asks for, once per worker. A failed load is tried again on the next score.
+type StrengthModule = typeof import("../../pkg-strength/prio_strength.js");
+let strengthModule: Promise<StrengthModule> | null = null;
+function loadStrength(): Promise<StrengthModule> {
+  if (strengthModule === null) {
+    const loading = import("../../pkg-strength/prio_strength.js").then(async (m) => {
+      await m.default();
+      return m;
+    });
+    loading.catch(() => {
+      if (strengthModule === loading) strengthModule = null;
+    });
+    strengthModule = loading;
+  }
+  return strengthModule;
+}
+
 /** An error the page reads as the core's (`kind`, `message`). */
 const coreError = (kind: string, message: string) => new Error(J({ kind, message }));
 
@@ -455,7 +473,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       }
       case "strength": {
         const local = req.email.split("@")[0] ?? "";
-        return JSON.parse(PrioWasm.strength(req.password, J([req.email, local].filter((s) => s !== "")))) as unknown;
+        const { strength } = await loadStrength();
+        return JSON.parse(strength(req.password, J([req.email, local].filter((s) => s !== "")))) as unknown;
       }
       case "me":
         return withSession((x) => me(x.server, x.token));

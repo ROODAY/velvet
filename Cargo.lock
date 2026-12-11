@@ -1830,6 +1830,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "prio-strength"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "prio-core",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "prio-wasm"
 version = "0.0.0"
 dependencies = [

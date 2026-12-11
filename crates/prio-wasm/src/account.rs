@@ -1,7 +1,7 @@
-//! The account API, key forms, pairing codes and the strength meter: static
-//! functions of [`PrioWasm`], plus the session config every session binding
-//! takes. JSON strings in and out; errors are `{"kind", "message"}`, and no
-//! message carries a token, a key, a password or a pairing code.
+//! The account API, key forms and pairing codes: static functions of
+//! [`PrioWasm`], plus the session config every session binding takes. JSON
+//! strings in and out; errors are `{"kind", "message"}`, and no message
+//! carries a token, a key, a password or a pairing code.
 
 use crate::http::FetchHttp;
 use crate::{PrioWasm, Res, error_body, invalid, js_err, parse, to_json};
@@ -394,14 +394,6 @@ impl PrioWasm {
         let server = ServerUrl::parse(&server).map_err(js_err)?;
         let key = parse_raw(&key).map_err(js_err)?;
         Ok(PairCode::pair_link(&server, &grant, &key))
-    }
-
-    /// `Strength` of `password`; `inputs_json` is a string array of words it
-    /// shouldn't lean on (the email and its local part).
-    pub fn strength(password: String, inputs_json: String) -> Res<String> {
-        let inputs: Vec<String> = parse("strength inputs", &inputs_json)?;
-        let inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
-        to_json(&prio_core::strength::check(&password, &inputs))
     }
 
     /// What the server holds for the session's account, through the session:

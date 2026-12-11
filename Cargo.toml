@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/prio-core", "crates/prio-cli", "crates/prio-wasm", "crates/prio-server", "apps/mobile/rust"]
+members = ["crates/prio-core", "crates/prio-cli", "crates/prio-wasm", "crates/prio-strength", "crates/prio-server", "apps/mobile/rust"]
 
 # Cargo cannot set lto/strip per package; those would apply workspace-wide.
 [profile.release.package.prio-mobile]

@@ -295,35 +295,6 @@ fn pair_code_round_trip() {
     assert_eq!(err_kind(e), "invalid_input");
 }
 
-#[wasm_bindgen_test]
-fn strength_scores() {
-    let v = json(
-        &PrioWasm::strength("password1".into(), "[]".into())
-            .ok()
-            .expect("weak"),
-    );
-    assert!(v["score"].as_u64().unwrap() < 3, "{v}");
-    assert!(v["warning"].is_string(), "{v}");
-    let v = json(
-        &PrioWasm::strength("vX9#qL2!mZ7$wR4@tK8%".into(), "[]".into())
-            .ok()
-            .expect("strong"),
-    );
-    assert!(v["score"].as_u64().unwrap() >= 3, "{v}");
-    // The inputs count against the password.
-    let inputs = r#"["rosalind.franklin@example.test","rosalind.franklin"]"#;
-    let v = json(
-        &PrioWasm::strength("rosalindfranklin".into(), inputs.into())
-            .ok()
-            .unwrap(),
-    );
-    assert!(v["score"].as_u64().unwrap() < 3, "{v}");
-    let e = PrioWasm::strength("x".into(), "nope".into())
-        .err()
-        .expect("bad inputs");
-    assert_eq!(err_kind(e), "invalid_input");
-}
-
 fn session_cfg(token: &str) -> String {
     serde_json::json!({
         "server": SERVER,

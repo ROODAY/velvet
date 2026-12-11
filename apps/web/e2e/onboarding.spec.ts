@@ -109,6 +109,37 @@ test("the strength meter warns about a weak password and still allows it", async
   await expect(page.getByRole("list", { name: "Your 24 words" })).toBeVisible();
 });
 
+test("the strength meter loads only on a password screen", async ({ freshPage: page }) => {
+  // Playwright sees a dedicated worker's requests, not a SharedWorker's, so the engine runs as a dedicated worker here
+  // (the strength tests above load the meter in the SharedWorker). The engine's own wasm shows the requests are seen.
+  await page.addInitScript(() => {
+    delete (window as unknown as { SharedWorker?: unknown }).SharedWorker;
+  });
+  const wasm: string[] = [];
+  page.context().on("request", (r) => {
+    if (r.url().endsWith(".wasm")) wasm.push(new URL(r.url()).pathname);
+  });
+  const strength = () => wasm.filter((p) => p.includes("prio_strength"));
+  await openApp(page, { paired: false });
+  await expect(welcome(page)).toBeVisible();
+  await page.getByRole("button", { name: "Use on this device only" }).click();
+  await expect(board(page)).toBeVisible();
+  expect(wasm.filter((p) => p.includes("prio_wasm"))).toHaveLength(1);
+  expect(strength()).toEqual([]);
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Turn on sync" }).click();
+  await dialog.getByRole("button", { name: "Create account" }).click();
+  const password = dialog.getByLabel("Password", { exact: true });
+  await password.fill("password1");
+  await expect(dialog.getByText("Weak", { exact: true })).toBeVisible();
+  await password.fill("vX9#qL2!mZ7$wR4@tK8%");
+  await expect(dialog.getByText(/^(Good|Strong)$/)).toBeVisible();
+  // Loaded once, on the first score.
+  expect(strength()).toHaveLength(1);
+});
+
 test("under 8 characters can't submit", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
   await page.getByRole("button", { name: "Create account" }).click();

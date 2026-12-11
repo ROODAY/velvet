@@ -6,6 +6,7 @@ node_modules
 apps/web/node_modules
 apps/web/dist
 apps/web/pkg
+apps/web/pkg-strength
 apps/web/playwright-report
 apps/web/test-results
 apps/mobile/build
