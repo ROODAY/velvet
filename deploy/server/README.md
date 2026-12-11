@@ -91,10 +91,16 @@ The TaskChampion protocol, exactly upstream 0.7.1's: `POST v1/client/add-version
   pending id, for the device that began it). Refusals: `401 signed_out` (unknown or revoked
   session), `403 wrong_client` (another id), `403 account_disabled`, `403 email_unconfirmed`,
   `403 missing_scope` (a token without `sync`); while a rotation is pending, writes to the old id
-  get `423 rotation_in_progress`. A successful upload pushes the account's other devices.
+  get `423 rotation_in_progress`. A successful upload pushes the account's other devices (an
+  upload to a rotation's pending id pushes nobody).
 - **Plain route** `<PREFIX>/v1/client/*`, for Taskwarrior: `X-Client-Id` must be an enabled
   account's with Allow Taskwarrior on, else `401 sign_in_required` (or `403 account_disabled`,
-  `403 email_unconfirmed`). A successful upload pushes every device of the account.
+  `403 email_unconfirmed`); while a rotation is pending, writes get `423 rotation_in_progress`.
+  A successful upload pushes every device of the account.
+
+A rotation stops blocking writes once the device that began it is signed out (sign-out, a
+password change or reset that revoked it): nobody can finish it then. `rotate/abort` from any
+device, or a new `rotate/begin`, clears what it left.
 
 ### Account API
 
@@ -117,11 +123,11 @@ The TaskChampion protocol, exactly upstream 0.7.1's: `POST v1/client/add-version
 | `POST verify`          | none              | `{token}` from a verification link → `204`. `400 token_invalid`. |
 | `POST verify/resend`   | session           | A new verification link if the address is still unconfirmed: `202`. |
 | `POST reset/request`   | none              | `{email}` → always `202`; with SMTP, a confirmed address gets a reset link. |
-| `POST reset/confirm`   | none              | `{token, new_password}` → `204`: sets the password, confirms the address, revokes every session. |
-| `POST pair`            | `pair`            | `201 {grant, expires_ms}`: a single-use pairing code. |
+| `POST reset/confirm`   | none              | `{token, new_password}` → `204`: sets the password, confirms the address, revokes every session, and uses up the account's other email links. |
+| `POST pair`            | `pair`            | `201 {grant, expires_ms}`: a single-use pairing code. The code gives a full device session that never expires, even from an agent token that does: grant `pair` only to what you'd trust as a device. |
 | `POST pair/redeem`     | none              | `{grant, device_name}` → a device session, as `login` gives. `400 grant_invalid`. |
 | `POST rotate/begin`    | device + password | `{password}` → `{pending_client_id}`: starts a key rotation; the old id is write-blocked. |
-| `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions are revoked and the old id's data purged. |
+| `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions are revoked, Allow Taskwarrior is turned off and the old id's data purged. |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
 | `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. |
 
@@ -162,11 +168,11 @@ docker compose exec prio-server prio-server admin <command>
 
 | Command | Does |
 | ------- | ---- |
-| `create-user <email> [--client-id <uuid>] [--allow-taskwarrior]` | Creates an account without a password and prints `Created <email>. Set-password link (valid 7 days): <WEB_URL>/#/reset?token=…`. You never choose or see the password; opening the link also confirms the address. `--client-id` attaches sync data already stored under that id (the account is `key_format = 1`); refused if another account owns the id. `--allow-taskwarrior` turns the plain route on. |
+| `create-user <email> [--client-id <uuid>] [--allow-taskwarrior]` | Creates an account without a password and prints `Created <email>. Set-password link (valid 7 days): <WEB_URL>/#/reset?token=…`. You never choose or see the password; opening the link also confirms the address. `--client-id` attaches sync data already stored under that id (the account is `key_format = 1`, and its address counts as confirmed, so the builds syncing that id keep syncing); refused if another account owns the id. `--allow-taskwarrior` turns the plain route on. |
 | `invite [--expires <days>]` | `SIGNUP=invite`: `Invite link (valid N days): <WEB_URL>/#/signup?invite=…`. `SIGNUP=open`: the plain signup link. `SIGNUP=closed`: an error. |
 | `reset-link <email>` | `Reset link for <email> (valid 24 hours): …`, to pass on. |
 | `disable <email>`, `enable <email>` | A disabled account can't sign in or sync; its data stays. |
-| `delete <email> --yes` | Purges the account's sync data (and a pending rotation's), then deletes the account. Without `--yes` it only says what it would do. |
+| `delete <email> --yes` | Purges the account's sync data (and a pending rotation's), then deletes the account. Without `--yes` it changes nothing and exits 1 with an error asking for `--yes`. |
 | `list` | `EMAIL  VERIFIED  CLIENT ID  SESSIONS  TASKWARRIOR  LAST SYNC`, one row per account. Last sync is the latest use of any of its sessions, in UTC. |
 | `orphans` | Client ids in the sync database that no account owns (left from before accounts), one per line, then the count. Deletes nothing. |
 
@@ -179,10 +185,11 @@ No data moves:
 1. Run prio-server on the sync server's data volume (mounted at `/data`).
 2. `prio-server admin create-user <email> --client-id <existing client id> --allow-taskwarrior`
    (`prio key-info` shows the client id, never the secret). `--allow-taskwarrior` keeps the
-   0.3.x builds syncing on the plain route during the move.
+   0.3.x builds syncing on the plain route during the move; the address counts as confirmed, so
+   they keep syncing with email confirmation on too.
 3. Open the printed link and set a password; then sign in on each device.
-4. When every device is on the new build, turn Allow Taskwarrior off (or keep it, for
-   Taskwarrior).
+4. When every device is on the new build, turn Allow Taskwarrior off (or keep it on to use
+   Taskwarrior; after rotating the key, turn it on again to use Taskwarrior with the new id).
 
 ## The prefix
 
