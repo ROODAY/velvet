@@ -179,7 +179,8 @@ impl TokenExpiry {
     /// A token that works through `date` (`YYYY-MM-DD`, the last day it
     /// works) in `tz`: it expires at 00:00 on the next day there, or, when
     /// that midnight falls in a DST gap, at the first instant after the gap.
-    /// Today is the earliest date; an earlier one is refused. The CLI (in
+    /// A midnight that happens twice (a DST fall-back at midnight) is the
+    /// earlier of the two instants. Today is the earliest date; an earlier one is refused. The CLI (in
     /// local time) and the web (in the browser's zone) both use this.
     pub fn through_date<Tz: chrono::TimeZone>(
         date: &str,
@@ -646,6 +647,24 @@ mod tests {
         assert_eq!(
             TokenExpiry::through_date("2026-09-05", &scl, early).unwrap(),
             TokenExpiry::At(ms("2026-09-06T04:00:00Z"))
+        );
+        // Havana ends DST at 01:00 -> 00:00 (2026-11-01): that midnight
+        // happens twice, and the expiry is the earlier one (still CDT, -4).
+        let hav = chrono_tz::America::Havana;
+        let midnight = chrono::NaiveDate::from_ymd_opt(2026, 11, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        assert!(
+            matches!(
+                hav.from_local_datetime(&midnight),
+                chrono::LocalResult::Ambiguous(..)
+            ),
+            "Havana's midnight isn't ambiguous"
+        );
+        assert_eq!(
+            TokenExpiry::through_date("2026-10-31", &hav, early).unwrap(),
+            TokenExpiry::At(ms("2026-11-01T04:00:00Z"))
         );
     }
 

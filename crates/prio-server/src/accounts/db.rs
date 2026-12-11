@@ -947,29 +947,6 @@ impl Db {
         Ok((invite, token))
     }
 
-    pub async fn take_invite(&self, code: &str, now_ms: i64) -> Result<Option<Invite>> {
-        let hash = hash_token(code);
-        self.run(move |conn| {
-            Ok(conn
-                .query_row(
-                    "UPDATE invites SET used_ms = ?2
-                     WHERE code_hash = ?1 AND used_ms IS NULL AND expires_ms > ?2
-                     RETURNING id, created_by, expires_ms, created_ms",
-                    params![hash, now_ms],
-                    |r| {
-                        Ok(Invite {
-                            id: r.get(0)?,
-                            created_by: r.get(1)?,
-                            expires_ms: r.get(2)?,
-                            created_ms: r.get(3)?,
-                        })
-                    },
-                )
-                .optional()?)
-        })
-        .await
-    }
-
     pub async fn create_email_token(
         &self,
         account_id: i64,
@@ -1599,13 +1576,32 @@ mod tests {
         let a = account(&db, "ana@example.com", 1).await;
         let (s, _) = device(&db, a.id).await;
 
+        // An invite signs up one account, before it expires.
+        let signup = |code: String, email: &'static str, n: u128, now_ms: i64| {
+            let db = db.clone();
+            async move {
+                db.create_account_with_invite(&code, email, "$argon2id$fake", client(n), 2, now_ms)
+                    .await
+            }
+        };
         let (inv, code) = db.create_invite(None, NOW + MIN, NOW).await.unwrap();
         assert_eq!(inv.created_by, None);
-        assert_eq!(db.take_invite(&code, NOW).await.unwrap(), Some(inv));
-        assert_eq!(db.take_invite(&code, NOW).await.unwrap(), None);
+        signup(code.clone(), "inv1@example.com", 101, NOW)
+            .await
+            .unwrap();
+        assert!(matches!(
+            signup(code, "inv2@example.com", 102, NOW).await,
+            Err(DbError::InviteInvalid)
+        ));
         let (_, code) = db.create_invite(Some(a.id), NOW + MIN, NOW).await.unwrap();
-        assert_eq!(db.take_invite(&code, NOW + MIN).await.unwrap(), None);
-        assert_eq!(db.take_invite(&new_token(), NOW).await.unwrap(), None);
+        assert!(matches!(
+            signup(code, "inv3@example.com", 103, NOW + MIN).await,
+            Err(DbError::InviteInvalid)
+        ));
+        assert!(matches!(
+            signup(new_token(), "inv4@example.com", 104, NOW).await,
+            Err(DbError::InviteInvalid)
+        ));
 
         let (et, token) = db
             .create_email_token(a.id, EmailPurpose::Reset, NOW + MIN, NOW)
