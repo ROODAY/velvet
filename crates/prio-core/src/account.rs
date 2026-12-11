@@ -1,0 +1,689 @@
+//! The account API client: `<server>/account/api/*` on prio-server
+//! (`deploy/server/README.md`, "Account API").
+//!
+//! The transport is the [`Http`] trait, so the same client runs over
+//! `reqwest` ([`ReqwestHttp`], feature `native`) and over the browser's
+//! `fetch`. Every call maps a refusal to a [`PrioError`] the same way
+//! ([`error_of`]); messages never hold a session token.
+
+use crate::error::{PrioError, Result};
+use crate::key::KeyFormat;
+use crate::sync::{ServerUrl, Session, redact};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+use uuid::Uuid;
+
+/// One request. `bearer` is a session token; with a `body` the content type
+/// is JSON. `Debug` hides the token and the body (it may hold a password).
+#[derive(Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub method: &'static str,
+    pub url: String,
+    pub bearer: Option<String>,
+    pub body: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &redact(&self.url))
+            .field("bearer", &self.bearer.as_ref().map(|_| "<redacted>"))
+            .field(
+                "body",
+                &self.body.as_ref().map(|b| format!("<{} bytes>", b.len())),
+            )
+            .finish()
+    }
+}
+
+/// An answer: the status, the body and `Retry-After` in seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+    pub retry_after: Option<u64>,
+}
+
+/// Sends a request. A failure to get any answer is `SyncUnreachable`, with
+/// a redacted message.
+#[async_trait::async_trait(?Send)]
+pub trait Http {
+    async fn call(&self, req: HttpRequest) -> Result<HttpResponse>;
+}
+
+/// [`Http`] over `reqwest`: a 10 s connect timeout, a 60 s timeout, no
+/// redirects followed.
+#[cfg(feature = "native")]
+#[derive(Debug, Clone)]
+pub struct ReqwestHttp {
+    client: reqwest::Client,
+}
+
+#[cfg(feature = "native")]
+fn unreachable(e: reqwest::Error) -> PrioError {
+    PrioError::SyncUnreachable(redact(&e.to_string()))
+}
+
+#[cfg(feature = "native")]
+impl ReqwestHttp {
+    pub fn new() -> Result<ReqwestHttp> {
+        use std::time::Duration;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(unreachable)?;
+        Ok(ReqwestHttp { client })
+    }
+}
+
+#[cfg(feature = "native")]
+#[async_trait::async_trait(?Send)]
+impl Http for ReqwestHttp {
+    async fn call(&self, req: HttpRequest) -> Result<HttpResponse> {
+        use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
+        let method = reqwest::Method::from_bytes(req.method.as_bytes())
+            .map_err(|_| PrioError::InvalidInput(format!("bad HTTP method {}", req.method)))?;
+        let mut builder = self.client.request(method, &req.url);
+        if let Some(token) = &req.bearer {
+            builder = builder.bearer_auth(token);
+        }
+        if let Some(body) = req.body {
+            builder = builder.header(CONTENT_TYPE, "application/json").body(body);
+        }
+        let resp = builder.send().await.map_err(unreachable)?;
+        let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse().ok());
+        let body = resp.bytes().await.map_err(unreachable)?.to_vec();
+        Ok(HttpResponse {
+            status,
+            body,
+            retry_after,
+        })
+    }
+}
+
+/// `GET info`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ServerInfo {
+    /// `closed`, `invite` or `open`.
+    pub signup: String,
+    pub smtp: bool,
+    pub email_confirmation: bool,
+    pub version: String,
+}
+
+/// A new device session (`signup`, `login`, `pair/redeem`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    pub session: Session,
+    pub client_id: Uuid,
+    pub key_format: KeyFormat,
+}
+
+/// `GET me`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Me {
+    pub email: String,
+    pub email_verified: bool,
+    pub client_id: Uuid,
+    pub key_format: u8,
+    pub allow_taskwarrior: bool,
+}
+
+/// One entry of `GET sessions`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SessionInfo {
+    pub id: i64,
+    /// `device` or `token`.
+    pub kind: String,
+    pub name: String,
+    pub scopes: Vec<String>,
+    pub created_ms: i64,
+    pub last_used_ms: i64,
+    pub expires_ms: Option<i64>,
+    /// Whether this is the calling session.
+    pub current: bool,
+}
+
+/// When an agent token expires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenExpiry {
+    Never,
+    /// 30 or 90 (the server refuses other values).
+    Days(u32),
+    /// A time, in milliseconds since the epoch.
+    At(i64),
+}
+
+/// `POST tokens`: the agent token, shown once, and its session id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewToken {
+    pub token: Session,
+    pub id: i64,
+}
+
+/// `POST pair`: a single-use pairing code.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct Grant {
+    pub grant: String,
+    pub expires_ms: i64,
+}
+
+impl std::fmt::Debug for Grant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Grant")
+            .field("grant", &"<redacted>")
+            .field("expires_ms", &self.expires_ms)
+            .finish()
+    }
+}
+
+/// The account API of the server at `server` (the base devices sync
+/// through, e.g. `https://tasks.example.com/sync`).
+#[derive(Debug, Clone)]
+pub struct AccountApi<H: Http> {
+    pub server: ServerUrl,
+    pub http: H,
+}
+
+/// The error body: `{"error", "message", "scope"?}`.
+#[derive(Deserialize)]
+struct ErrorBody {
+    error: String,
+    message: String,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+/// The error for a non-2xx answer:
+/// - `423` is `RotationInProgress`, `401 signed_out` is `SignedOut` and
+///   `403 email_unconfirmed` is `EmailUnconfirmed`;
+/// - anything else is `Account { status, code, message }`, with the
+///   server's code and message, except that `missing_scope` names the scope
+///   and `429` says how long to wait; a body that isn't the error JSON gives
+///   the code `http_<status>`.
+pub fn error_of(resp: &HttpResponse) -> PrioError {
+    let status = resp.status;
+    if status == 423 {
+        return PrioError::RotationInProgress;
+    }
+    let parsed = serde_json::from_slice::<ErrorBody>(&resp.body).ok();
+    let code = parsed
+        .as_ref()
+        .map_or_else(|| format!("http_{status}"), |b| b.error.clone());
+    match (status, code.as_str()) {
+        (401, "signed_out") => return PrioError::SignedOut,
+        (403, "email_unconfirmed") => return PrioError::EmailUnconfirmed,
+        _ => {}
+    }
+    let message = if status == 429 {
+        match resp.retry_after {
+            Some(secs) => format!("too many attempts; try again in {secs} seconds"),
+            None => "too many attempts; try again later".to_string(),
+        }
+    } else if code == "missing_scope" {
+        match parsed.as_ref().and_then(|b| b.scope.as_deref()) {
+            Some(scope) => format!("this token lacks the {scope} scope"),
+            None => "this token lacks a scope this call needs".to_string(),
+        }
+    } else {
+        match parsed {
+            Some(b) => redact(&b.message),
+            None => format!("the server answered HTTP {status}"),
+        }
+    };
+    PrioError::Account {
+        status,
+        code,
+        message,
+    }
+}
+
+/// A 2xx answer whose body isn't what the call expects.
+fn bad_answer(status: u16) -> PrioError {
+    PrioError::Account {
+        status,
+        code: format!("http_{status}"),
+        message: "the server's answer isn't what this app expects".to_string(),
+    }
+}
+
+fn parse<T: DeserializeOwned>(resp: &HttpResponse) -> Result<T> {
+    serde_json::from_slice(&resp.body).map_err(|_| bad_answer(resp.status))
+}
+
+/// `{token, client_id, key_format}`.
+#[derive(Deserialize)]
+struct SignedInBody {
+    token: String,
+    client_id: Uuid,
+    key_format: u8,
+}
+
+fn signed_in(resp: &HttpResponse) -> Result<SignedIn> {
+    let b: SignedInBody = parse(resp)?;
+    Ok(SignedIn {
+        session: Session::new(b.token).map_err(|_| bad_answer(resp.status))?,
+        client_id: b.client_id,
+        key_format: KeyFormat::from_u8(b.key_format).map_err(|_| bad_answer(resp.status))?,
+    })
+}
+
+impl<H: Http> AccountApi<H> {
+    pub fn new(server: ServerUrl, http: H) -> AccountApi<H> {
+        AccountApi { server, http }
+    }
+
+    /// Sends `method <server>/account/api/<path>`; the answer if it is 2xx,
+    /// else [`error_of`].
+    async fn send(
+        &self,
+        method: &'static str,
+        path: &str,
+        session: Option<&Session>,
+        body: Option<serde_json::Value>,
+    ) -> Result<HttpResponse> {
+        let req = HttpRequest {
+            method,
+            url: format!("{}/account/api/{path}", self.server.as_str()),
+            bearer: session.map(|s| s.as_str().to_string()),
+            body: body.map(|b| b.to_string().into_bytes()),
+        };
+        let resp = self.http.call(req).await?;
+        if (200..300).contains(&resp.status) {
+            Ok(resp)
+        } else {
+            Err(error_of(&resp))
+        }
+    }
+
+    pub async fn info(&self) -> Result<ServerInfo> {
+        parse(&self.send("GET", "info", None, None).await?)
+    }
+
+    pub async fn signup(
+        &self,
+        email: &str,
+        password: &str,
+        device_name: &str,
+        invite: Option<&str>,
+    ) -> Result<SignedIn> {
+        let mut body = json!({ "email": email, "password": password, "device_name": device_name });
+        if let Some(invite) = invite {
+            body["invite"] = json!(invite);
+        }
+        signed_in(&self.send("POST", "signup", None, Some(body)).await?)
+    }
+
+    pub async fn login(&self, email: &str, password: &str, device_name: &str) -> Result<SignedIn> {
+        let body = json!({ "email": email, "password": password, "device_name": device_name });
+        signed_in(&self.send("POST", "login", None, Some(body)).await?)
+    }
+
+    /// Revokes the calling session.
+    pub async fn logout(&self, session: &Session) -> Result<()> {
+        self.send("POST", "logout", Some(session), None).await?;
+        Ok(())
+    }
+
+    pub async fn me(&self, session: &Session) -> Result<Me> {
+        parse(&self.send("GET", "me", Some(session), None).await?)
+    }
+
+    pub async fn sessions(&self, session: &Session) -> Result<Vec<SessionInfo>> {
+        parse(&self.send("GET", "sessions", Some(session), None).await?)
+    }
+
+    /// Revokes session `id`: the caller's own, or another with `devices:write`.
+    pub async fn revoke(&self, session: &Session, id: i64) -> Result<()> {
+        let path = format!("sessions/{id}");
+        self.send("DELETE", &path, Some(session), None).await?;
+        Ok(())
+    }
+
+    /// A new agent token with `scopes`.
+    pub async fn create_token(
+        &self,
+        session: &Session,
+        name: &str,
+        scopes: &[String],
+        expires: TokenExpiry,
+    ) -> Result<NewToken> {
+        let mut body = json!({ "name": name, "scopes": scopes });
+        match expires {
+            TokenExpiry::Never => {}
+            TokenExpiry::Days(days) => body["expires_days"] = json!(days),
+            TokenExpiry::At(ms) => body["expires_ms"] = json!(ms),
+        }
+        let resp = self
+            .send("POST", "tokens", Some(session), Some(body))
+            .await?;
+        #[derive(Deserialize)]
+        struct Body {
+            token: String,
+            id: i64,
+        }
+        let b: Body = parse(&resp)?;
+        Ok(NewToken {
+            token: Session::new(b.token).map_err(|_| bad_answer(resp.status))?,
+            id: b.id,
+        })
+    }
+
+    /// Sets a new password and revokes the sessions in `revoke` (never the
+    /// caller). Needs a device session and the current password.
+    pub async fn change_password(
+        &self,
+        session: &Session,
+        current: &str,
+        new: &str,
+        revoke: &[i64],
+    ) -> Result<()> {
+        let body = json!({ "password": current, "new_password": new, "revoke": revoke });
+        self.send("POST", "password", Some(session), Some(body))
+            .await?;
+        Ok(())
+    }
+
+    /// Turns the plain route (Allow Taskwarrior) on or off; the new setting.
+    pub async fn set_taskwarrior(&self, session: &Session, on: bool) -> Result<bool> {
+        let resp = self
+            .send(
+                "POST",
+                "taskwarrior",
+                Some(session),
+                Some(json!({ "on": on })),
+            )
+            .await?;
+        #[derive(Deserialize)]
+        struct Body {
+            allow_taskwarrior: bool,
+        }
+        Ok(parse::<Body>(&resp)?.allow_taskwarrior)
+    }
+
+    /// Confirms the address with the token from a verification link.
+    pub async fn verify(&self, token: &str) -> Result<()> {
+        self.send("POST", "verify", None, Some(json!({ "token": token })))
+            .await?;
+        Ok(())
+    }
+
+    /// Asks for a new verification link.
+    pub async fn verify_resend(&self, session: &Session) -> Result<()> {
+        self.send("POST", "verify/resend", Some(session), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Asks for a password reset link (always accepted).
+    pub async fn reset_request(&self, email: &str) -> Result<()> {
+        self.send(
+            "POST",
+            "reset/request",
+            None,
+            Some(json!({ "email": email })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Sets the password with the token from a reset or set-password link;
+    /// this confirms the address and revokes every session.
+    pub async fn reset_confirm(&self, token: &str, new_password: &str) -> Result<()> {
+        let body = json!({ "token": token, "new_password": new_password });
+        self.send("POST", "reset/confirm", None, Some(body)).await?;
+        Ok(())
+    }
+
+    /// A single-use pairing code.
+    pub async fn pair(&self, session: &Session) -> Result<Grant> {
+        parse(&self.send("POST", "pair", Some(session), None).await?)
+    }
+
+    /// A device session from a pairing code.
+    pub async fn redeem(&self, grant: &str, device_name: &str) -> Result<SignedIn> {
+        let body = json!({ "grant": grant, "device_name": device_name });
+        signed_in(&self.send("POST", "pair/redeem", None, Some(body)).await?)
+    }
+
+    /// Starts a key rotation: the pending client id.
+    pub async fn rotate_begin(&self, session: &Session, password: &str) -> Result<Uuid> {
+        let resp = self
+            .send(
+                "POST",
+                "rotate/begin",
+                Some(session),
+                Some(json!({ "password": password })),
+            )
+            .await?;
+        #[derive(Deserialize)]
+        struct Body {
+            pending_client_id: Uuid,
+        }
+        Ok(parse::<Body>(&resp)?.pending_client_id)
+    }
+
+    /// Finishes the rotation this session began: the new client id and key format.
+    pub async fn rotate_commit(
+        &self,
+        session: &Session,
+        password: &str,
+    ) -> Result<(Uuid, KeyFormat)> {
+        let resp = self
+            .send(
+                "POST",
+                "rotate/commit",
+                Some(session),
+                Some(json!({ "password": password })),
+            )
+            .await?;
+        #[derive(Deserialize)]
+        struct Body {
+            client_id: Uuid,
+            key_format: u8,
+        }
+        let b: Body = parse(&resp)?;
+        let format = KeyFormat::from_u8(b.key_format).map_err(|_| bad_answer(resp.status))?;
+        Ok((b.client_id, format))
+    }
+
+    /// Drops a pending rotation and what was uploaded for it.
+    pub async fn rotate_abort(&self, session: &Session, password: &str) -> Result<()> {
+        self.send(
+            "POST",
+            "rotate/abort",
+            Some(session),
+            Some(json!({ "password": password })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Purges the account's sync data and deletes the account.
+    pub async fn delete_account(&self, session: &Session, password: &str) -> Result<()> {
+        self.send(
+            "POST",
+            "delete",
+            Some(session),
+            Some(json!({ "password": password })),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Answers every call with one response and records the requests.
+    struct Canned {
+        resp: HttpResponse,
+        seen: RefCell<Vec<HttpRequest>>,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl Http for Canned {
+        async fn call(&self, req: HttpRequest) -> Result<HttpResponse> {
+            self.seen.borrow_mut().push(req);
+            Ok(self.resp.clone())
+        }
+    }
+
+    fn api(status: u16, body: &str, retry_after: Option<u64>) -> AccountApi<Canned> {
+        let resp = HttpResponse {
+            status,
+            body: body.as_bytes().to_vec(),
+            retry_after,
+        };
+        let server = ServerUrl::parse("http://h.test/sync").unwrap();
+        AccountApi::new(
+            server,
+            Canned {
+                resp,
+                seen: RefCell::new(vec![]),
+            },
+        )
+    }
+
+    fn token() -> Session {
+        Session::new("t".repeat(43)).unwrap()
+    }
+
+    async fn err(status: u16, body: &str, retry_after: Option<u64>) -> PrioError {
+        let api = api(status, body, retry_after);
+        api.me(&token()).await.unwrap_err()
+    }
+
+    fn account(status: u16, code: &str, message: &str) -> PrioError {
+        PrioError::Account {
+            status,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn errors_map_by_status_and_code() {
+        let body = |code: &str| format!(r#"{{"error":"{code}","message":"M"}}"#);
+        assert_eq!(
+            err(401, &body("signed_out"), None).await,
+            PrioError::SignedOut
+        );
+        assert_eq!(
+            err(403, &body("email_unconfirmed"), None).await,
+            PrioError::EmailUnconfirmed
+        );
+        assert_eq!(
+            err(423, &body("rotation_in_progress"), None).await,
+            PrioError::RotationInProgress
+        );
+        assert_eq!(err(423, "", None).await, PrioError::RotationInProgress);
+        assert_eq!(
+            err(401, &body("wrong_credentials"), None).await,
+            account(401, "wrong_credentials", "M")
+        );
+        assert_eq!(
+            err(
+                403,
+                r#"{"error":"missing_scope","message":"M","scope":"account:read"}"#,
+                None
+            )
+            .await,
+            account(
+                403,
+                "missing_scope",
+                "this token lacks the account:read scope"
+            )
+        );
+        assert_eq!(
+            err(429, &body("rate_limited"), Some(60)).await,
+            account(
+                429,
+                "rate_limited",
+                "too many attempts; try again in 60 seconds"
+            )
+        );
+        assert_eq!(
+            err(502, "<html>bad gateway</html>", None).await,
+            account(502, "http_502", "the server answered HTTP 502")
+        );
+        // A 401 without the error JSON is not a sign-out.
+        assert_eq!(
+            err(401, "", None).await,
+            account(401, "http_401", "the server answered HTTP 401")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_success_body_is_an_error() {
+        let api = api(200, "not json", None);
+        let e = api.me(&token()).await.unwrap_err();
+        assert!(
+            matches!(e, PrioError::Account { status: 200, ref code, .. } if code == "http_200")
+        );
+    }
+
+    #[tokio::test]
+    async fn requests_carry_the_route_the_token_and_json() {
+        let api = api(204, "", None);
+        api.revoke(&token(), 7).await.unwrap();
+        api.change_password(&token(), "old", "new", &[3])
+            .await
+            .unwrap();
+        let seen = api.http.seen.borrow();
+        assert_eq!(seen[0].method, "DELETE");
+        assert_eq!(seen[0].url, "http://h.test/sync/account/api/sessions/7");
+        assert_eq!(seen[0].bearer.as_deref(), Some(token().as_str()));
+        assert_eq!(seen[0].body, None);
+        let body: serde_json::Value =
+            serde_json::from_slice(seen[1].body.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({ "password": "old", "new_password": "new", "revoke": [3] })
+        );
+        // Debug shows neither the token nor the password.
+        let shown = format!("{:?}", seen[1]);
+        assert!(
+            !shown.contains(token().as_str()) && !shown.contains("old"),
+            "{shown}"
+        );
+    }
+
+    #[tokio::test]
+    async fn token_expiry_fields() {
+        let api = api(
+            201,
+            &format!(r#"{{"token":"{}","id":4}}"#, "k".repeat(43)),
+            None,
+        );
+        for expiry in [
+            TokenExpiry::Never,
+            TokenExpiry::Days(30),
+            TokenExpiry::At(99),
+        ] {
+            let t = api
+                .create_token(&token(), "n", &["sync".to_string()], expiry)
+                .await
+                .unwrap();
+            assert_eq!(t.id, 4);
+        }
+        let seen = api.http.seen.borrow();
+        let body = |i: usize| -> serde_json::Value {
+            serde_json::from_slice(seen[i].body.as_ref().unwrap()).unwrap()
+        };
+        assert_eq!(body(0), json!({ "name": "n", "scopes": ["sync"] }));
+        assert_eq!(body(1)["expires_days"], json!(30));
+        assert_eq!(body(2)["expires_ms"], json!(99));
+    }
+}

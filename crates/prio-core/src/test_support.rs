@@ -31,19 +31,20 @@ pub fn today() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(2100, 1, 1).expect("valid date")
 }
 
-/// A sync key plus the server it is used with, as tests pair them.
+/// A sync key plus the server it is used with, as tests pair them (the
+/// plain route, without an account).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Account {
+pub struct LegacyAccount {
     pub url: String,
     pub client_id: uuid::Uuid,
     pub secret: [u8; 32],
 }
 
-impl Account {
+impl LegacyAccount {
     /// A new account (a freshly generated key) on the server at `url`.
-    pub fn new(url: &str) -> Account {
+    pub fn new(url: &str) -> LegacyAccount {
         let k = crate::sync::SyncKey::generate(url);
-        Account {
+        LegacyAccount {
             url: url.to_string(),
             client_id: k.client_id,
             secret: k.secret,
@@ -136,6 +137,301 @@ pub fn spawn_sync_server() -> Option<SyncServer> {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     Some(server)
+}
+
+/// A prio-server process of its own ([`spawn_prio_server`]), on a free local
+/// port with an empty temporary `DATA_DIR`. Dropping it stops the server and
+/// removes the directory.
+pub struct PrioServer {
+    /// `http://127.0.0.1:<port>/sync`: the base devices sync through and the
+    /// account API is under.
+    pub url: String,
+    bin: std::path::PathBuf,
+    env: Vec<(&'static str, String)>,
+    child: std::process::Child,
+    dir: std::path::PathBuf,
+}
+
+impl PrioServer {
+    /// Runs `prio-server admin <args>` on this server's `DATA_DIR`, with the
+    /// server's environment, and returns what it printed. Panics if it fails.
+    pub fn admin(&self, args: &[&str]) -> String {
+        let out = std::process::Command::new(&self.bin)
+            .arg("admin")
+            .args(args)
+            .envs(self.env.iter().map(|(k, v)| (*k, v)))
+            .env_remove("SMTP_URL")
+            .env_remove("SMTP_FROM")
+            .output()
+            .expect("run prio-server admin");
+        assert!(
+            out.status.success(),
+            "prio-server admin {} failed: {}",
+            args.first().unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+}
+
+impl Drop for PrioServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // On Windows the files can stay locked for a moment after the exit.
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+/// `PRIO_SERVER_BIN`, else `<workspace>/target/debug/prio-server[.exe]`.
+fn prio_server_bin() -> std::path::PathBuf {
+    if let Some(bin) = std::env::var_os("PRIO_SERVER_BIN").filter(|b| !b.is_empty()) {
+        return bin.into();
+    }
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("target")
+        .join("debug")
+        .join(format!("prio-server{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Whether `GET /healthz` on `port` answers `200`.
+fn healthy(port: u16) -> bool {
+    use std::io::{Read, Write};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(1))
+    else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let req = "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    let mut answer = String::new();
+    s.write_all(req.as_bytes()).is_ok()
+        && s.read_to_string(&mut answer).is_ok()
+        && answer.starts_with("HTTP/1.1 200")
+}
+
+/// Starts a fresh prio-server ([`prio_server_bin`]) with `PREFIX=/sync`,
+/// open signup, no email, rate limits out of the way, and
+/// `ALLOW_ANY_CLIENT` set to `allow_any_client`; returns once `/healthz`
+/// answers. Returns `None` (after an `eprintln!`) when the binary is
+/// missing locally, so the test can skip. Panics if `CI` is set and it is
+/// missing.
+pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
+    use std::process::{Command, Stdio};
+    let bin = prio_server_bin();
+    if !bin.is_file() {
+        if std::env::var_os("CI").is_some() {
+            panic!(
+                "{} must exist when CI is set (cargo build -p prio-server)",
+                bin.display()
+            );
+        }
+        eprintln!(
+            "{} not found (cargo build -p prio-server); skipping prio-server test",
+            bin.display()
+        );
+        return None;
+    }
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("a free local port")
+        .port();
+    let dir = std::env::temp_dir().join(format!("prio-server-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("create the server's data dir");
+    let unlimited = || "100000".to_string();
+    let env: Vec<(&'static str, String)> = vec![
+        ("LISTEN", format!("127.0.0.1:{port}")),
+        ("PREFIX", "/sync".into()),
+        ("DATA_DIR", dir.to_string_lossy().into_owned()),
+        ("WEB_URL", "http://web.test".into()),
+        ("SIGNUP", "open".into()),
+        ("RATE_SIGNUP_PER_HOUR", unlimited()),
+        ("RATE_LOGIN_PER_MIN", unlimited()),
+        ("RATE_LOGIN_IP_PER_MIN", unlimited()),
+        ("RATE_PAIR_PER_MIN", unlimited()),
+        ("ALLOW_ANY_CLIENT", allow_any_client.to_string()),
+    ];
+    let log_path = dir.join("server.log");
+    let log = std::fs::File::create(&log_path).expect("create the server's log");
+    let child = Command::new(&bin)
+        .envs(env.iter().map(|(k, v)| (*k, v)))
+        .env_remove("SMTP_URL")
+        .env_remove("SMTP_FROM")
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .unwrap_or_else(|e| panic!("start {}: {e}", bin.display()));
+    let mut server = PrioServer {
+        url: format!("http://127.0.0.1:{port}/sync"),
+        bin,
+        env,
+        child,
+        dir,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !healthy(port) {
+        if let Ok(Some(status)) = server.child.try_wait() {
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            panic!("prio-server exited ({status}) before it was healthy:\n{log}");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "prio-server did not answer /healthz"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Some(server)
+}
+
+/// The password of every [`Account`].
+#[cfg(feature = "native")]
+pub const TEST_PASSWORD: &str = "correct horse battery staple";
+
+/// A throwaway account on a [`PrioServer`], with one device session and a
+/// fresh encryption key.
+#[cfg(feature = "native")]
+#[derive(Debug, Clone)]
+pub struct Account {
+    pub server: crate::sync::ServerUrl,
+    pub email: String,
+    pub password: String,
+    pub session: crate::sync::Session,
+    pub client_id: uuid::Uuid,
+    pub key: crate::key::EncryptionKey,
+    pub format: crate::key::KeyFormat,
+}
+
+#[cfg(feature = "native")]
+impl Account {
+    fn api(
+        server: &crate::sync::ServerUrl,
+    ) -> crate::account::AccountApi<crate::account::ReqwestHttp> {
+        let http = crate::account::ReqwestHttp::new().expect("build the HTTP client");
+        crate::account::AccountApi::new(server.clone(), http)
+    }
+
+    fn email() -> String {
+        format!("t-{}@example.test", uuid::Uuid::new_v4())
+    }
+
+    /// Signs up a new account (`t-<uuid>@example.test`, [`TEST_PASSWORD`],
+    /// key format 2) with a freshly generated key.
+    pub async fn new(server: &PrioServer) -> Account {
+        let url = crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid");
+        let email = Account::email();
+        let signed = Account::api(&url)
+            .signup(&email, TEST_PASSWORD, "test device", None)
+            .await
+            .expect("sign up a test account");
+        Account {
+            server: url,
+            email,
+            password: TEST_PASSWORD.to_string(),
+            session: signed.session,
+            client_id: signed.client_id,
+            key: crate::key::EncryptionKey::generate(),
+            format: signed.key_format,
+        }
+    }
+
+    /// A key format 1 account, as a migrated one is: made by `prio-server
+    /// admin create-user --client-id <new id> --allow-taskwarrior` (so its
+    /// address is confirmed and the plain route is on), its password set
+    /// through the printed link, then signed in. For [`Account::legacy_key`].
+    pub async fn legacy(server: &PrioServer) -> Account {
+        let url = crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid");
+        let email = Account::email();
+        let client_id = uuid::Uuid::new_v4();
+        let printed = server.admin(&[
+            "create-user",
+            &email,
+            "--client-id",
+            &client_id.to_string(),
+            "--allow-taskwarrior",
+        ]);
+        let token = printed
+            .split("token=")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .expect("create-user prints a set-password link");
+        let api = Account::api(&url);
+        api.reset_confirm(token, TEST_PASSWORD)
+            .await
+            .expect("set the password through the link");
+        let signed = api
+            .login(&email, TEST_PASSWORD, "test device")
+            .await
+            .expect("sign in to the legacy account");
+        assert_eq!(signed.client_id, client_id);
+        assert_eq!(signed.key_format, crate::key::KeyFormat::Legacy);
+        Account {
+            server: url,
+            email,
+            password: TEST_PASSWORD.to_string(),
+            session: signed.session,
+            client_id,
+            key: crate::key::EncryptionKey::generate(),
+            format: signed.key_format,
+        }
+    }
+
+    /// The session route's configuration for this device.
+    pub fn config(&self, avoid_snapshots: bool) -> crate::sync::SyncConfig {
+        crate::sync::SyncConfig::session(
+            &self.server,
+            &self.session,
+            self.client_id,
+            &self.key,
+            self.format,
+            avoid_snapshots,
+        )
+    }
+
+    /// Another device of the same account: a new sign-in, so a new session.
+    pub async fn device(&self) -> Account {
+        let signed = Account::api(&self.server)
+            .login(&self.email, &self.password, "test device")
+            .await
+            .expect("sign in another test device");
+        Account {
+            session: signed.session,
+            ..self.clone()
+        }
+    }
+
+    /// Turns Allow Taskwarrior (the plain route) on.
+    pub async fn with_taskwarrior(self) -> Account {
+        let on = Account::api(&self.server)
+            .set_taskwarrior(&self.session, true)
+            .await
+            .expect("turn Allow Taskwarrior on");
+        assert!(on);
+        self
+    }
+
+    /// The plain route's key for this account: `{url: server, client_id,
+    /// secret}`. Only a key format 1 account ([`Account::legacy`]) has one;
+    /// panics for another.
+    pub fn legacy_key(&self) -> crate::sync::SyncKey {
+        assert_eq!(
+            self.format,
+            crate::key::KeyFormat::Legacy,
+            "legacy_key needs a key format 1 account (Account::legacy)"
+        );
+        let secret = self.key.secret(crate::key::KeyFormat::Legacy);
+        crate::sync::SyncKey {
+            url: self.server.as_str().to_string(),
+            client_id: self.client_id,
+            secret: secret.try_into().expect("a format 1 secret is 32 bytes"),
+        }
+    }
 }
 
 /// A local HTTP server that answers every request with the raw response

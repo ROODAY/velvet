@@ -356,7 +356,7 @@ mod tests {
         let Some(url) = crate::test_support::sync_url() else {
             return;
         };
-        let k = crate::test_support::Account::new(&url);
+        let k = crate::test_support::LegacyAccount::new(&url);
         let mut a = mem_store(TZ).await;
         a.create_list("Work").await.unwrap();
         a.create_list("Errands").await.unwrap();

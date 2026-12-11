@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use common::{Endpoint, SEGMENT, SNAPSHOT, TestServer, add_version, post_raw, version_id};
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{Account, today};
+use prio_core::test_support::{LegacyAccount, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
 use prio_server::PUSH_BODY;
@@ -454,7 +454,7 @@ fn titles(e: &Engine) -> Vec<String> {
 #[tokio::test]
 async fn two_prio_devices_sync_through_the_server() {
     let server = TestServer::start(|c| c.prefix = "/sync".into()).await;
-    let account = Account::new(&server.base);
+    let account = LegacyAccount::new(&server.base);
     let (a, b) = (engine().await, engine().await);
 
     a.exec(Command::AddTask(new_task("from a"))).await.unwrap();

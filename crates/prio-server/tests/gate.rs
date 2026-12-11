@@ -11,7 +11,7 @@ use common::{SNAPSHOT, TestServer, add_version, post_raw, version_id};
 use prio_core::ListKey;
 use prio_core::NewTask;
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{Account as Key, today};
+use prio_core::test_support::{LegacyAccount as Key, today};
 use prio_core::views::list_view;
 use prio_server::accounts::db::{Account, Db, Session, SessionKind};
 use prio_server::accounts::scopes::Scopes;

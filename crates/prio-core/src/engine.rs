@@ -1803,7 +1803,7 @@ mod tests {
         drop(rx);
         let e = Engine::from_parts_for_test(tx);
         let stopped: Result<()> = Err(PrioError::Storage("engine stopped".into()));
-        let k = crate::test_support::Account::new("http://127.0.0.1:9");
+        let k = crate::test_support::LegacyAccount::new("http://127.0.0.1:9");
         assert_eq!(e.sync(k.config(false)).await.map(|_| ()), stopped);
         assert_eq!(e.set_tz(chrono_tz::Asia::Tokyo).await, stopped);
     }
@@ -1814,7 +1814,7 @@ mod tests {
         let Some(url) = crate::test_support::sync_url() else {
             return;
         };
-        let k = crate::test_support::Account::new(&url);
+        let k = crate::test_support::LegacyAccount::new(&url);
         let a = Engine::open_in_memory(cfg()).await.unwrap();
         let b = Engine::open_in_memory(cfg()).await.unwrap();
         a.exec(Command::AddTask(new_task("from a"))).await.unwrap();
@@ -2006,7 +2006,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let e = Engine::open_in_memory(cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("before"))).await.unwrap();
-        let sync_cfg = crate::test_support::Account::new(&url).config(false);
+        let sync_cfg = crate::test_support::LegacyAccount::new(&url).config(false);
         let mut fut = Box::pin(e.sync(sync_cfg));
         assert!(futures::poll!(fut.as_mut()).is_pending());
         // Wait until the owner is really talking to the listener. Generous: on
@@ -2084,7 +2084,7 @@ mod tests {
 
     #[tokio::test]
     async fn wipe_keep_data_rebuilds_unsynced() {
-        use crate::test_support::Account;
+        use crate::test_support::LegacyAccount;
         let Some(url) = crate::test_support::sync_url() else {
             return;
         };
@@ -2100,7 +2100,9 @@ mod tests {
         })
         .await
         .unwrap();
-        e.sync(Account::new(&url).config(false)).await.unwrap();
+        e.sync(LegacyAccount::new(&url).config(false))
+            .await
+            .unwrap();
         let before = e.snapshot();
         let rev = e.revision();
         e.wipe(true).await.unwrap();
@@ -2114,7 +2116,7 @@ mod tests {
         // account only succeeds from a NIL parent).
         assert!(e.local_operations_for_test().await > 0);
         // So a different account gets it all.
-        let other = Account::new(&url).config(false);
+        let other = LegacyAccount::new(&url).config(false);
         let probe = crate::join::probe_remote(&other).await.unwrap();
         assert!(!probe.has_data);
         e.sync(other.clone()).await.unwrap();
@@ -2451,7 +2453,7 @@ mod tests {
     #[cfg(feature = "native")]
     use crate::join::{JoinMode, probe_remote};
     #[cfg(feature = "native")]
-    use crate::test_support::Account;
+    use crate::test_support::LegacyAccount;
     #[cfg(feature = "native")]
     use std::collections::BTreeSet;
 
@@ -2476,8 +2478,8 @@ mod tests {
 
     /// An account with two tasks and a renamed My Tasks, plus a device on it.
     #[cfg(feature = "native")]
-    async fn account(url: &str) -> (Account, Engine, Vec<TaskId>) {
-        let k = Account::new(url);
+    async fn account(url: &str) -> (LegacyAccount, Engine, Vec<TaskId>) {
+        let k = LegacyAccount::new(url);
         let s = Engine::open_in_memory(cfg()).await.unwrap();
         s.exec(Command::RenameList {
             list: ListKey::MyTasks,
@@ -2602,7 +2604,7 @@ mod tests {
             assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Server"));
             // Retrying a join that already succeeded, with `last` not stored:
             // an edit made since is kept.
-            let other = Account::new(&url).client_id;
+            let other = LegacyAccount::new(&url).client_id;
             let id = s_ids[0];
             b.exec(Command::UpdateTask {
                 id,

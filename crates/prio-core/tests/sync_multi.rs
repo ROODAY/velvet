@@ -5,7 +5,7 @@
 use chrono::NaiveDate;
 use prio_core::store::Store;
 use prio_core::sync::SyncConfig;
-use prio_core::test_support::Account;
+use prio_core::test_support::LegacyAccount;
 use prio_core::test_support::sync_url;
 use prio_core::views::{list_view, lists};
 use prio_core::{Freq, ListKey, MoveTo, NewTask, PrioError, RepeatEnd, RepeatRule, SortMode, When};
@@ -23,7 +23,7 @@ struct Device {
 }
 
 impl Device {
-    async fn new(key: &Account) -> Device {
+    async fn new(key: &LegacyAccount) -> Device {
         let dir = TempDir::new().unwrap();
         let storage = SqliteStorage::new(dir.path(), AccessMode::ReadWrite, true)
             .await
@@ -39,8 +39,8 @@ impl Device {
     }
 }
 
-fn key(url: &str) -> Account {
-    Account::new(url)
+fn key(url: &str) -> LegacyAccount {
+    LegacyAccount::new(url)
 }
 
 fn new_task(list: ListKey, title: &str) -> NewTask {
@@ -461,12 +461,12 @@ use uuid::Uuid;
 struct J {
     engine: Engine,
     cfg: SyncConfig,
-    key: Account,
+    key: LegacyAccount,
     _dir: TempDir,
 }
 
 impl J {
-    async fn new(key: &Account) -> J {
+    async fn new(key: &LegacyAccount) -> J {
         let dir = TempDir::new().unwrap();
         let engine = Engine::open_sqlite(dir.path().to_path_buf(), EngineConfig { tz: TZ })
             .await
@@ -550,7 +550,7 @@ fn ids_of(v: &[TaskId]) -> BTreeSet<Uuid> {
     v.iter().map(|t| t.0).collect()
 }
 
-async fn remote_uuids(k: &Account) -> std::collections::HashSet<Uuid> {
+async fn remote_uuids(k: &LegacyAccount) -> std::collections::HashSet<Uuid> {
     probe_remote(&k.config(false)).await.unwrap().record_uuids
 }
 
@@ -609,7 +609,7 @@ async fn join_asks_only_when_both_sides_have_data() {
 
 /// The account in the merge tests: My Tasks renamed "Inbox" with sort Date,
 /// lists Errands then Work, a task in each.
-async fn account_with_layout(k: &Account) -> (J, Vec<TaskId>) {
+async fn account_with_layout(k: &LegacyAccount) -> (J, Vec<TaskId>) {
     let a = J::new(k).await;
     a.run(Command::RenameList {
         list: ListKey::MyTasks,
@@ -638,7 +638,7 @@ async fn account_with_layout(k: &Account) -> (J, Vec<TaskId>) {
 }
 
 /// B's offline data: "work" (lowercase), "Home", a task in each and one in My Tasks.
-async fn offline_device(k: &Account) -> (J, Vec<TaskId>) {
+async fn offline_device(k: &LegacyAccount) -> (J, Vec<TaskId>) {
     let b = J::new(k).await;
     b.create_list("work").await;
     b.create_list("Home").await;
@@ -909,7 +909,7 @@ async fn join_without_mode_when_asking_is_invalid_input() {
 }
 
 /// A device synced to account X with three tasks, now pointed at Y.
-async fn device_on_x_pointed_at_y(x: &Account, y: &Account) -> (J, Vec<TaskId>) {
+async fn device_on_x_pointed_at_y(x: &LegacyAccount, y: &LegacyAccount) -> (J, Vec<TaskId>) {
     let a = J::new(x).await;
     let mine = vec![
         a.add(ListKey::MyTasks, "1").await,

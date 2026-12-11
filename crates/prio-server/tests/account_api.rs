@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use common::{Endpoint, TestServer, add_version, now_ms};
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{Account as Key, today};
+use prio_core::test_support::{LegacyAccount as Key, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
 use prio_server::sync::storage::SyncStorage;
