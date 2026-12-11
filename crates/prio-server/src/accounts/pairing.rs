@@ -13,6 +13,7 @@ use super::api::{
     ApiError, ApiResult, MINUTE, caller, client_ip, device_session, json, limit, read_json,
 };
 use super::scopes::Scopes;
+use super::secret::check_name;
 use crate::{AppState, ms};
 
 /// `POST pair` (scope `pair`): `201 {grant, expires_ms}`. The grant is
@@ -51,6 +52,7 @@ pub(super) async fn redeem(State(state): State<Arc<AppState>>, req: Request) -> 
         MINUTE,
     )?;
     let body: RedeemBody = read_json(body).await?;
+    let device_name = check_name(&body.device_name)?;
     let grant_invalid = || ApiError::new(StatusCode::BAD_REQUEST, "grant_invalid");
     let grant = state
         .db
@@ -65,5 +67,5 @@ pub(super) async fn redeem(State(state): State<Arc<AppState>>, req: Request) -> 
     if account.disabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
     }
-    device_session(&state, &account, &body.device_name, StatusCode::OK).await
+    device_session(&state, &account, &device_name, StatusCode::OK).await
 }

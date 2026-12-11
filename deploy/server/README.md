@@ -111,28 +111,30 @@ device, or a new `rotate/begin`, clears what it left.
 | Route                  | Auth              | Does |
 | ---------------------- | ----------------- | ---- |
 | `GET info`             | none              | `{signup, smtp, email_confirmation, version}`. |
-| `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`. |
-| `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`. |
+| `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`. An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
+| `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. |
 | `POST logout`          | session           | Revokes the calling session: `204`. |
 | `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, allow_taskwarrior}`. |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
-| `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. |
+| `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. `400 name_invalid`. |
 | `POST password`        | device + password | `{password, new_password, revoke?}` (session ids) → `204`. |
+| `POST password/check`  | device + password | `{password}` → `204`: checks the password, nothing else. |
 | `POST taskwarrior`     | `taskwarrior`     | `{on}` → `{allow_taskwarrior}`: the plain route's switch. |
 | `POST verify`          | none              | `{token}` from a verification link → `204`. `400 token_invalid`. |
 | `POST verify/resend`   | session           | A new verification link if the address is still unconfirmed: `202`. |
 | `POST reset/request`   | none              | `{email}` → always `202`; with SMTP, a confirmed address gets a reset link. |
 | `POST reset/confirm`   | none              | `{token, new_password}` → `204`: sets the password, confirms the address, revokes every session, and uses up the account's other email links. |
 | `POST pair`            | `pair`            | `201 {grant, expires_ms}`: a single-use pairing code. The code gives a full device session that never expires, even from an agent token that does: grant `pair` only to what you'd trust as a device. |
-| `POST pair/redeem`     | none              | `{grant, device_name}` → a device session, as `login` gives. `400 grant_invalid`. |
+| `POST pair/redeem`     | none              | `{grant, device_name}` → a device session, as `login` gives. `400 grant_invalid`, `400 name_invalid`. |
 | `POST rotate/begin`    | device + password | `{password}` → `{pending_client_id}`: starts a key rotation; the old id is write-blocked. |
 | `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions are revoked, Allow Taskwarrior is turned off and the old id's data purged. |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
 | `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. |
 
 "device + password": a device session (an agent token gets `403 device_required`) and the
-account's password (`401 wrong_password`). Token scopes: `sync`, `account:read`, `devices:write`,
+account's password (`401 wrong_password`). Names (`device_name`, token `name`) are trimmed and
+1 to 100 characters, else `400 name_invalid`. Token scopes: `sync`, `account:read`, `devices:write`,
 `tokens:write`, `pair`, `taskwarrior`; a device session has them all.
 
 ### Push registration

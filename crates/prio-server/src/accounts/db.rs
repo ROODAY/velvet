@@ -287,6 +287,8 @@ pub enum DbError {
     EmailTaken,
     /// Not an email address ([`normalize_email`]).
     EmailInvalid,
+    /// The invite is missing, used or expired.
+    InviteInvalid,
     /// SQLite or the blocking task failed.
     Other(String),
 }
@@ -296,6 +298,7 @@ impl std::fmt::Display for DbError {
         match self {
             DbError::EmailTaken => f.write_str("email address taken"),
             DbError::EmailInvalid => f.write_str("invalid email address"),
+            DbError::InviteInvalid => f.write_str("invalid invite"),
             DbError::Other(e) => f.write_str(e),
         }
     }
@@ -372,6 +375,57 @@ fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
 fn is_unique_violation(e: &rusqlite::Error, column: &str) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, Some(msg))
         if f.code == ErrorCode::ConstraintViolation && msg.contains(column))
+}
+
+/// Inserts the account row (`email` already normalized).
+fn insert_account(
+    conn: &Connection,
+    email: String,
+    password_hash: String,
+    client_id: Uuid,
+    key_format: u8,
+    now_ms: i64,
+) -> Result<Account> {
+    let inserted = conn.execute(
+        "INSERT INTO accounts (email, password_hash, client_id, key_format, created_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            email,
+            password_hash,
+            client_id.to_string(),
+            key_format,
+            now_ms
+        ],
+    );
+    match inserted {
+        Err(e) if is_unique_violation(&e, "accounts.email") => Err(DbError::EmailTaken),
+        Err(e) => Err(e.into()),
+        Ok(_) => Ok(Account {
+            id: conn.last_insert_rowid(),
+            email,
+            email_verified: false,
+            password_hash,
+            client_id,
+            key_format,
+            allow_taskwarrior: false,
+            disabled: false,
+            created_ms: now_ms,
+        }),
+    }
+}
+
+/// Marks the invite with this hash used: `InviteInvalid` if there is none
+/// unused and unexpired.
+fn use_invite(conn: &Connection, hash: &str, now_ms: i64) -> Result<()> {
+    let used = conn.execute(
+        "UPDATE invites SET used_ms = ?2
+         WHERE code_hash = ?1 AND used_ms IS NULL AND expires_ms > ?2",
+        params![hash, now_ms],
+    )?;
+    if used == 0 {
+        return Err(DbError::InviteInvalid);
+    }
+    Ok(())
 }
 
 impl Db {
@@ -451,32 +505,32 @@ impl Db {
         let email = normalize_email(email).map_err(|_| DbError::EmailInvalid)?;
         let password_hash = password_hash.to_string();
         self.run(move |conn| {
-            let inserted = conn.execute(
-                "INSERT INTO accounts (email, password_hash, client_id, key_format, created_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    email,
-                    password_hash,
-                    client_id.to_string(),
-                    key_format,
-                    now_ms
-                ],
-            );
-            match inserted {
-                Err(e) if is_unique_violation(&e, "accounts.email") => Err(DbError::EmailTaken),
-                Err(e) => Err(e.into()),
-                Ok(_) => Ok(Account {
-                    id: conn.last_insert_rowid(),
-                    email,
-                    email_verified: false,
-                    password_hash,
-                    client_id,
-                    key_format,
-                    allow_taskwarrior: false,
-                    disabled: false,
-                    created_ms: now_ms,
-                }),
-            }
+            insert_account(conn, email, password_hash, client_id, key_format, now_ms)
+        })
+        .await
+    }
+
+    /// [`Db::create_account`], using up the invite `code` in the same
+    /// transaction: `InviteInvalid` if it is missing, used or expired, and
+    /// `EmailTaken` leaves it unused.
+    pub async fn create_account_with_invite(
+        &self,
+        code: &str,
+        email: &str,
+        password_hash: &str,
+        client_id: Uuid,
+        key_format: u8,
+        now_ms: i64,
+    ) -> Result<Account> {
+        let email = normalize_email(email).map_err(|_| DbError::EmailInvalid)?;
+        let password_hash = password_hash.to_string();
+        let hash = hash_token(code);
+        self.run(move |conn| {
+            let tx = conn.transaction()?;
+            use_invite(&tx, &hash, now_ms)?;
+            let account = insert_account(&tx, email, password_hash, client_id, key_format, now_ms)?;
+            tx.commit()?;
+            Ok(account)
         })
         .await
     }
@@ -677,12 +731,40 @@ impl Db {
         name: &str,
         now_ms: i64,
     ) -> Result<(Decoy, String)> {
+        self.decoy(None, client_id, name, now_ms).await
+    }
+
+    /// [`Db::create_decoy`], using up the invite `code` in the same
+    /// transaction, as a real signup does: `InviteInvalid` if it is missing,
+    /// used or expired.
+    pub async fn create_decoy_with_invite(
+        &self,
+        code: &str,
+        client_id: Uuid,
+        name: &str,
+        now_ms: i64,
+    ) -> Result<(Decoy, String)> {
+        self.decoy(Some(hash_token(code)), client_id, name, now_ms)
+            .await
+    }
+
+    async fn decoy(
+        &self,
+        invite_hash: Option<String>,
+        client_id: Uuid,
+        name: &str,
+        now_ms: i64,
+    ) -> Result<(Decoy, String)> {
         let token = new_token();
         let hash = hash_token(&token);
         let name = name.to_string();
         let decoy = self
             .run(move |conn| {
-                conn.execute(
+                let tx = conn.transaction()?;
+                if let Some(invite) = invite_hash {
+                    use_invite(&tx, &invite, now_ms)?;
+                }
+                tx.execute(
                     "INSERT INTO sessions
                          (decoy_client_id, token_hash, kind, name, scopes, created_ms,
                           last_used_ms)
@@ -695,11 +777,13 @@ impl Db {
                         now_ms
                     ],
                 )?;
-                Ok(Decoy {
-                    id: conn.last_insert_rowid(),
+                let decoy = Decoy {
+                    id: tx.last_insert_rowid(),
                     client_id,
                     created_ms: now_ms,
-                })
+                };
+                tx.commit()?;
+                Ok(decoy)
             })
             .await?;
         Ok((decoy, token))
