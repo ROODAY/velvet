@@ -16,7 +16,7 @@ As in [plan 1](2026-12-10-accounts-1-server.md#the-five-plans). This is plan 2. 
 
 ## Global Constraints
 
-- Worktree `C:\Users\Rudhra\Code\worktrees\prio-accounts-core`, branch `feat/accounts-core` from `public/main`. Never touch `C:\Users\Rudhra\Code\Prio-Client`. Never use Agent `isolation: "worktree"`.
+- Worktree `<worktrees>/prio-accounts-core`, branch `feat/accounts-core` from `public/main`. Never touch `<code>/Prio-Client`. Never use Agent `isolation: "worktree"`.
 - Never use the owner's real server, CLI data dir (`%APPDATA%\prio-cli`), keys or Pixel. Tests use temp dirs, local prio-servers and throwaway accounts and keys. Docker runs only in WSL (`wsl -e docker`); keep a `wsl -e sleep 3600` running during container work.
 - Commits are signed; push only to `public`. Never print or log a real sync key.
 - New dependencies, all approved: `bip39` (prio-core), `zxcvbn` (prio-core, optional feature `strength`, enabled by `native`), `rpassword` (prio-cli). Nothing else new. `reqwest` features stay as they are: JSON is (de)serialized with `serde_json` by hand.

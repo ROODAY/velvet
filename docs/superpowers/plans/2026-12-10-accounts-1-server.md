@@ -22,7 +22,7 @@ Each plan leaves `main` green and shippable.
 
 ## Global Constraints
 
-- Work in the worktree `C:\Users\Rudhra\Code\worktrees\prio-accounts` (branch per plan; this plan: `feat/accounts-server`). Never touch `C:\Users\Rudhra\Code\Prio-Client`; never use Agent `isolation: "worktree"`.
+- Work in the worktree `<worktrees>/prio-accounts` (branch per plan; this plan: `feat/accounts-server`). Never touch `<code>/Prio-Client`; never use Agent `isolation: "worktree"`.
 - Never use the owner's real server, data dirs, keys or Pixel. Tests use temp dirs and local servers only.
 - Commits are signed; push only to `public`.
 - Dependencies (all approved): `taskchampion-sync-server-core = "=0.7.1"`, `argon2`, `lettre`, `ring` (direct; already in the tree), plus `anyhow` and `async-trait` (already in the tree; needed to implement the core's `Storage` trait). Nothing else new.
