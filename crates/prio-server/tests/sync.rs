@@ -373,6 +373,52 @@ async fn the_prefix_is_enforced() {
     );
 }
 
+// ---- load ----
+
+/// More concurrent sync requests than the runtime has blocking threads all
+/// complete: a sync call must never wait on a blocking task queued behind it.
+#[test]
+fn a_burst_beyond_the_blocking_pool_completes() {
+    const BLOCKING_THREADS: usize = 4;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(BLOCKING_THREADS)
+        .enable_all()
+        .build()
+        .unwrap();
+    let done = rt.block_on(async {
+        let server = TestServer::start(|_| {}).await;
+        let burst = (0..BLOCKING_THREADS * 8).map(|i| {
+            let base = server.base.clone();
+            tokio::spawn(async move {
+                let client = Uuid::new_v4();
+                let status = if i % 2 == 0 {
+                    add_version(&base, client, Uuid::nil()).await.status()
+                } else {
+                    snapshot(&base, client).await.status()
+                };
+                (i, status.as_u16())
+            })
+        });
+        let all = join_all(burst.collect());
+        tokio::time::timeout(Duration::from_secs(30), all).await
+    });
+    // A deadlocked runtime would hang on drop; don't wait for it.
+    rt.shutdown_timeout(Duration::from_secs(1));
+    let results = done.expect("the burst deadlocked");
+    for (i, status) in results {
+        assert_eq!(status, if i % 2 == 0 { 200 } else { 404 }, "request {i}");
+    }
+}
+
+async fn join_all(handles: Vec<tokio::task::JoinHandle<(usize, u16)>>) -> Vec<(usize, u16)> {
+    let mut out = Vec::new();
+    for h in handles {
+        out.push(h.await.unwrap());
+    }
+    out
+}
+
 // ---- real syncs ----
 
 fn new_task(title: &str) -> NewTask {

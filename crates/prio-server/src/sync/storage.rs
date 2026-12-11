@@ -4,15 +4,17 @@
 //! (https://github.com/GothenburgBitFactory/taskchampion-sync-server, MIT
 //! license, (c) Dustin J. Mitchell and contributors): same file name, same
 //! schema, same SQL. Added: `Clone` (shared via `Arc`), `purge` and
-//! `has_versions`, and starting transactions off the async runtime.
+//! `has_versions`.
 //!
 //! A new connection is opened for each transaction, which begins with
 //! `BEGIN IMMEDIATE`, so only one transaction is active at a time; a second
 //! `txn` waits (rusqlite's default 5 s busy timeout) for the first to end.
-//! That wait, and the file open, happen in `spawn_blocking`. The queries
-//! inside a transaction are short local SQLite calls and run inline on the
-//! calling task, as upstream does (the transaction is `!Send`, so it cannot
-//! hop threads anyway).
+//!
+//! Everything here blocks the calling thread, `txn` included: the file
+//! open, that wait, and the queries. Call it from a blocking thread, never
+//! from an async worker: `sync::api` drives the core on one (`on_core`).
+//! `txn` must not `spawn_blocking` itself, or a burst of requests holding
+//! every blocking thread would each wait for a task that can't start.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -125,14 +127,10 @@ impl SyncStorage {
 #[async_trait::async_trait]
 impl Storage for SyncStorage {
     async fn txn(&self, client_id: Uuid) -> anyhow::Result<Box<dyn StorageTxn + '_>> {
-        let db_file = self.db_file.clone();
-        let con = tokio::task::spawn_blocking(move || -> anyhow::Result<Connection> {
-            let con = Self::new_connection(&db_file)?;
-            // An IMMEDIATE transaction holds the write lock from the start.
-            con.execute("BEGIN IMMEDIATE", [])?;
-            Ok(con)
-        })
-        .await??;
+        // Blocking, on purpose: see the module docs.
+        let con = Self::new_connection(&self.db_file)?;
+        // An IMMEDIATE transaction holds the write lock from the start.
+        con.execute("BEGIN IMMEDIATE", [])?;
         Ok(Box::new(Txn { con, client_id }))
     }
 }

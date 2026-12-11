@@ -12,7 +12,9 @@
 //!
 //! The core's storage transactions are `!Send`, so its calls can't be awaited
 //! in an axum handler. Each runs on a blocking thread, driven there by
-//! `Handle::block_on` (see [`on_core`]).
+//! `Handle::block_on` (see [`on_core`]). The storage blocks that thread
+//! itself and never waits on another blocking task, so a burst larger than
+//! the blocking pool queues instead of deadlocking.
 
 use std::future::Future;
 use std::sync::Arc;
