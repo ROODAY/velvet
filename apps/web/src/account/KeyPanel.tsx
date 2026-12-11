@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Box, Button, Checkbox, FormControlLabel, TextField, Typography } from "@mui/material";
-import type { RotateOutcome, SyncState } from "../engine/rpc";
+import type { AccountState, RotateOutcome, SyncState } from "../engine/rpc";
 import { changesAdded } from "../engine/signin";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { CopyButton } from "./CopyButton";
@@ -12,10 +12,14 @@ export const ROTATION_WARNING =
 const REPLACING = "Replacing the key… This can take a minute for a large account.";
 const UNKNOWN = "Couldn't tell whether the key was replaced. Prio keeps the new key on this device and finishes when the server answers.";
 const TASKWARRIOR_OFF = "Allow Taskwarrior was turned off. Turn it on again for the new settings.";
+const FINISHED = "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them.";
 const EARLIER = "An earlier key replacement from this device had gone through, so no new one was started. This is its key.";
 
 /** A key replacement is pending (this device's or another's): sync waits until it is cancelled (or finishes). */
 export const rotationPending = (s: SyncState) => s.status === "rotation_in_progress" || s.status === "rotation_unfinished";
+
+/** Whether an unknown replacement may still be pending in `s` (a sync attempt, or offline, says nothing either way). */
+const maybePending = (s: SyncState) => rotationPending(s) || s.status === "syncing" || s.status === "offline";
 
 /** "Cancel the key replacement": the password, then `rotateAbort` (this device's or another's pending replacement). */
 export function CancelRotation() {
@@ -52,15 +56,39 @@ type Shown = { kind: "key"; words: string; raw: string } | { kind: "replaced"; w
  * component's state while shown: Hide, Done and closing the dialog (which unmounts this) drop them.
  * `taskwarrior`: Allow Taskwarrior is on (a replacement turns it off, and says so). `onReplaced` runs after a
  * replacement went through (the account's client id, its key format and its devices changed). `ready`: the account
- * is known; `canReplace`: a replacement can start (not before the address is confirmed).
+ * and `me` are known (so `taskwarrior` is right); `confirmed`: the address is confirmed (the server refuses the
+ * password check until it is).
+ *
+ * After an unknown outcome the warning stays while the replacement may still be pending. Once the sync state says it
+ * settled (cancelled, or adopted by a sync), the warning goes and `onReplaced` runs; an adopted key says so.
  */
-export function KeyPanel({ taskwarrior, ready, canReplace, onReplaced }: { taskwarrior: boolean; ready: boolean; canReplace: boolean; onReplaced(): void }) {
+export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwarrior: boolean; ready: boolean; confirmed: boolean; onReplaced(): void }) {
   const engine = useEngine();
   const syncState = useSyncState();
   const [asking, setAsking] = useState<"show" | "replace" | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const [saved, setSaved] = useState(false);
-  const [unknown, setUnknown] = useState(false);
+  // An unknown outcome: the account's client id before it, and whether Taskwarrior was on.
+  const [unknown, setUnknown] = useState<{ clientId: string; taskwarrior: boolean } | null>(null);
+  const [finished, setFinished] = useState<{ taskwarrior: boolean } | null>(null);
+
+  // Settled (cancelled, or adopted by a sync): the warning goes, and the account is read again to tell which.
+  const [settled, setSettled] = useState<{ clientId: string; taskwarrior: boolean } | null>(null);
+  if (unknown !== null && !maybePending(syncState)) {
+    setUnknown(null);
+    setSettled(unknown);
+  }
+  useEffect(() => {
+    if (settled === null || !engine) return;
+    onReplaced();
+    engine.call<AccountState>({ op: "account" }).then(
+      (a) => {
+        if (a !== null && a.clientId !== settled.clientId) setFinished({ taskwarrior: settled.taskwarrior });
+        setSettled(null);
+      },
+      () => setSettled(null),
+    );
+  }, [settled, engine, onReplaced]);
 
   const show = async (password: string) => {
     if (!engine) return;
@@ -71,11 +99,13 @@ export function KeyPanel({ taskwarrior, ready, canReplace, onReplaced }: { taskw
 
   const replace = async (password: string) => {
     if (!engine) return;
-    setUnknown(false);
+    setUnknown(null);
+    setFinished(null);
+    const before = await engine.call<AccountState>({ op: "account" });
     const r = await engine.call<RotateOutcome>({ op: "rotateKey", password });
     setAsking(null);
     if (r.outcome === "unknown") {
-      setUnknown(true);
+      if (before !== null) setUnknown({ clientId: before.clientId, taskwarrior });
       return;
     }
     setSaved(false);
@@ -92,15 +122,21 @@ export function KeyPanel({ taskwarrior, ready, canReplace, onReplaced }: { taskw
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       {shown === null && (
         <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-          <Button variant="outlined" disabled={!engine || !ready} onClick={() => setAsking("show")}>
+          <Button variant="outlined" disabled={!engine || !ready || !confirmed} onClick={() => setAsking("show")}>
             Show encryption key
           </Button>
-          <Button color="error" disabled={!engine || !ready || !canReplace} onClick={() => setAsking("replace")}>
+          <Button color="error" disabled={!engine || !ready || !confirmed} onClick={() => setAsking("replace")}>
             Replace encryption key
           </Button>
         </Box>
       )}
-      {unknown && shown === null && <Alert severity="warning">{UNKNOWN}</Alert>}
+      {unknown !== null && shown === null && <Alert severity="warning">{UNKNOWN}</Alert>}
+      {finished !== null && shown === null && (
+        <Alert severity="info" onClose={() => setFinished(null)}>
+          {FINISHED}
+          {finished.taskwarrior && ` ${TASKWARRIOR_OFF}`}
+        </Alert>
+      )}
       {rotationPending(syncState) && <CancelRotation />}
 
       {shown?.kind === "key" && (

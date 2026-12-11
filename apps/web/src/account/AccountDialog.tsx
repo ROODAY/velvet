@@ -202,7 +202,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
           <PairPanel onHidden={refreshDevices} disabled={unconfirmed} />
         </Section>
         <Section title="Encryption key">
-          <KeyPanel taskwarrior={me !== null && me !== "unconfirmed" && me.allow_taskwarrior} ready={account !== null} canReplace={!unconfirmed} onReplaced={keyReplaced} />
+          <KeyPanel taskwarrior={me !== null && me !== "unconfirmed" && me.allow_taskwarrior} ready={account !== null && me !== null} confirmed={!unconfirmed} onReplaced={keyReplaced} />
         </Section>
         <Section title="Taskwarrior">
           <TaskwarriorPanel

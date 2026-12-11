@@ -208,6 +208,92 @@ test("replace key: the other browser is signed out, signs in with the new words,
   }
 });
 
+/**
+ * Cuts `page`'s browser off from the commit's answer and from what it asks afterwards (the abort, then `me`), so a
+ * key replacement's outcome is unknown. `land`: the commit reaches the server (only its answer is lost), else it never
+ * does and the rotation stays pending. `me` before the commit goes through. `restore` checks that a commit was
+ * attempted and lifts the cut.
+ */
+async function cutCommit(page: Page, land: boolean): Promise<{ restore(): Promise<void> }> {
+  let committing = false;
+  const cut = async (route: Route) => {
+    const path = new URL(route.request().url()).pathname;
+    const commit = path.endsWith("/account/api/rotate/commit");
+    if (commit) committing = true;
+    if (commit && land) await route.fetch();
+    const blocked = commit || (committing && (path.endsWith("/account/api/rotate/abort") || path.endsWith("/account/api/me")));
+    return blocked ? route.abort("connectionrefused") : route.fallback();
+  };
+  await page.context().route("**/account/api/**", cut);
+  return {
+    async restore() {
+      expect(committing).toBe(true);
+      await page.context().unroute("**/account/api/**", cut);
+    },
+  };
+}
+
+const UNKNOWN = "Couldn't tell whether the key was replaced. Prio keeps the new key on this device and finishes when the server answers.";
+
+async function replaceInPanel(page: Page, section: Locator) {
+  await section.getByRole("button", { name: "Replace encryption key" }).click();
+  const prompt = page.getByRole("dialog", { name: "Replace encryption key?" });
+  await prompt.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await prompt.getByRole("button", { name: "Replace key" }).click();
+  await expect(prompt).toBeHidden({ timeout: 60_000 });
+}
+
+test("an unknown replacement's warning goes when it is cancelled in the panel", async ({ freshPage: page }) => {
+  await signedUpWithTask(page, "Mine");
+  const old = (await account(page))!;
+  secrets.push((await showKey(page)).raw);
+  const dialog = await openAccount(page);
+  const section = dialog.getByRole("region", { name: "Encryption key" });
+
+  const cut = await cutCommit(page, false);
+  await replaceInPanel(page, section);
+  await expect(section.getByText(UNKNOWN)).toBeVisible();
+  await cut.restore();
+
+  await section.getByRole("button", { name: "Cancel the key replacement" }).click();
+  const prompt = page.getByRole("dialog", { name: "Cancel the key replacement?" });
+  await prompt.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await prompt.getByRole("button", { name: "Cancel the replacement" }).click();
+  await expect(prompt).toBeHidden();
+  await expect(section.getByText(UNKNOWN)).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Cancel the key replacement" })).toHaveCount(0);
+  await expect(section.getByText(/went through/)).toHaveCount(0);
+  expect((await sync(page)).status).toBe("idle");
+  expect((await account(page))!.clientId).toBe(old.clientId);
+});
+
+test("an unknown replacement that went through settles on the next sync and says so", async ({ freshPage: page }) => {
+  await signedUpWithTask(page, "Mine");
+  const old = (await account(page))!;
+  secrets.push((await showKey(page)).raw);
+  await page.evaluate(() => window.__prio!.call({ op: "setTaskwarrior", on: true }));
+  const dialog = await openAccount(page);
+  const section = dialog.getByRole("region", { name: "Encryption key" });
+
+  const cut = await cutCommit(page, true);
+  await replaceInPanel(page, section);
+  await expect(section.getByText(UNKNOWN)).toBeVisible();
+  await cut.restore();
+
+  expect((await sync(page)).status).toBe("idle");
+  await expect(section.getByText(UNKNOWN)).toHaveCount(0);
+  await expect(
+    section.getByText(
+      "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them. " + TASKWARRIOR_OFF,
+    ),
+  ).toBeVisible();
+  const next = await showKey(page);
+  secrets.push(next.raw, next.words);
+  expect((await account(page))!.clientId).not.toBe(old.clientId);
+  // The dialog read the account again: Taskwarrior is off.
+  await expect(dialog.getByRole("region", { name: "Taskwarrior" }).getByRole("switch", { name: "Allow Taskwarrior" })).not.toBeChecked();
+});
+
 test("an unfinished rotation is cancelled from Settings", async ({ freshPage: a }) => {
   test.setTimeout(120_000);
   await signedUpWithTask(a, "Before");
@@ -216,20 +302,11 @@ test("an unfinished rotation is cancelled from Settings", async ({ freshPage: a 
     const old = await account(b);
     secrets.push((await showKey(a)).raw);
 
-    // B's commit never reaches the server, and neither does what it asks afterwards (the abort, then `me`): the
-    // outcome is unknown and the rotation stays pending on the server. `me` before the commit goes through.
-    let committing = false;
-    const cut = (route: Route) => {
-      const path = new URL(route.request().url()).pathname;
-      if (path.endsWith("/account/api/rotate/commit")) committing = true;
-      const blocked = path.endsWith("/account/api/rotate/commit") || (committing && (path.endsWith("/account/api/rotate/abort") || path.endsWith("/account/api/me")));
-      return blocked ? route.abort("connectionrefused") : route.fallback();
-    };
-    await b.context().route("**/account/api/**", cut);
+    // B's commit never reaches the server: the outcome is unknown and the rotation stays pending on the server.
+    const cut = await cutCommit(b, false);
     const outcome = await b.evaluate((password) => window.__prio!.call<{ outcome: string }>({ op: "rotateKey", password }), TEST_PASSWORD);
     expect(outcome).toEqual({ outcome: "unknown" });
-    expect(committing).toBe(true);
-    await b.context().unroute("**/account/api/**", cut);
+    await cut.restore();
 
     const unfinished = "Your last key replacement didn't finish. Cancel it to keep syncing.";
     const bSettings = await openSettings(b);
