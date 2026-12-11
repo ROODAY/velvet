@@ -72,7 +72,7 @@ All under the configured prefix, which is the server URL a device stores (A's `S
 
 | Route | What |
 |---|---|
-| `<prefix>/s/<token>/v1/client/*` | Sync for a session. The gate checks the token, then that `X-Client-Id` is the session account's client id, its pending rotation id (rotating session only), or its previous client id during the post-rotation grace period (reads only). Otherwise `401`. |
+| `<prefix>/s/<token>/v1/client/*` | Sync for a session. The gate checks the token, then that `X-Client-Id` is the session account's client id, or its pending rotation id (rotating session only). Otherwise `401`. |
 | `<prefix>/v1/client/*` | Sync without a session (Taskwarrior, old builds). Allowed only if `X-Client-Id` belongs to an account with **Allow Taskwarrior** on. Otherwise `401`. |
 | `<prefix>/account/api/*` | JSON account API (below). |
 | `<prefix>/push/*` | Push registration from B, now authorized by session. |
@@ -97,7 +97,7 @@ Session tokens are 32 random bytes, base64url, stored server-side only as SHA-25
 - **invites:** code hash, created by, expires, used.
 - **email tokens:** purpose (`verify` | `reset`), token hash, account, expires (verify 7 days, reset 1 hour), used.
 - **pairing grants:** grant hash, account, created by session, expires (10 minutes), used. Single use.
-- **rotations:** account, pending client id, started by session, started; after commit, the previous client id, the sessions that existed at commit (to know when all have rejoined), and the purge deadline.
+- **rotations:** account, pending client id, started by session, started.
 - **push registrations:** moved from prio-push, keyed by session instead of B's device id.
 
 ### Account API
@@ -191,34 +191,39 @@ Settings → Account → Taskwarrior. Turning it on shows the three Taskwarrior 
 Settings → Account → Replace encryption key, on a device that has synced:
 1. `rotate/begin` reserves a new client id; the gate accepts it for this session only.
 2. The device generates a new key (format 2) and uploads all its tasks under the new client id (A's `upload_to_server` path).
-3. `rotate/commit`: the account switches to the new client id and `key_format = 2`, the old client id becomes read-only for the grace period (see below) and is purged after it, every other session is revoked, Taskwarrior is switched off.
+3. `rotate/commit`: the account switches to the new client id and `key_format = 2`, the old client's rows are purged, every other session is revoked, Taskwarrior is switched off.
 4. The device shows the new 24 words.
 
 While the rotation is pending, the gate refuses `add-version` and `add-snapshot` for the old client id (`423`, which the core maps to "Sync paused: your encryption key is being replaced."); reads still work. A crash or failure before commit leaves the old key working; `rotate/abort` (or a new `begin`) discards the pending client's rows. Rotation protects future data only: anyone who synced with the old key keeps what they have. The UI says so.
 
-**Other devices afterwards.** They are signed out. One that had unsynced changes meets, once signed in with the new key, a history that isn't its own. Measured on 2026-12-10 with throwaway tests against a local sync server:
+**Other devices afterwards.** They are signed out. One that had unsynced changes meets, once signed in with the new key, a history that isn't its own. Measured on 2026-12-10 with throwaway tests against a local sync server, comparing each method with what plain sync (no rotation) produced on the same edits:
 
-| Method | Result |
+| Method | Cases that differ from plain sync |
 |---|---|
-| A's **Merge** | Wrong: reverts newer edits from other devices and revives deleted tasks (it rebuilds the whole replica as new changes). |
-| A's **KeepRemote** | Wrong: loses the device's unsynced edits. |
-| Replay the device's unsynced operations on top | Wrong in conflicts: the replayed edit always wins, even when older. |
-| Rotation re-uploads with each property's original edit time, then replay drops edits older than the server's | Not possible: a replica's operation log holds only its own edits, not the times of edits it received by sync, so the original times are lost. |
-| **Catch up on the old history first (chosen)** | **Identical to plain sync** in all seven cases tested (below). |
+| A's **Merge** | Reverts newer edits from other devices and revives deleted tasks (it rebuilds the whole replica as new changes). |
+| A's **KeepRemote** (server wins) | Loses every unsynced edit. |
+| Export, then import by task id | 5 of 8: the device's stale values overwrite newer edits and undo deletes. An import only knows final values, not what the device last saw, so it can't tell its own edits from stale data. |
+| Replay unsynced edits on top | Every conflict goes to the replayed edit, even an older one. |
+| Re-upload with original edit times | Not possible: a replica's operation log has only its own edits, not the times of edits it received by sync. |
+| Catch up on the old history first | 0 of 7, but needs TaskChampion's private history-segment format, or a grace period with writes under the old key. Rejected by the owner (no private formats). |
+| **Replay with a conflict check (chosen)** | **1 of 8**, the rare case below. Public APIs only. |
 
-**The chosen method: catch up on the old history, read only.**
-1. Writes to the old client id are already refused once a rotation starts (decision 16), so the old history's final state is exactly what the rotation uploaded.
-2. After commit, the server keeps the old history **readable** (never writable) by the account's signed-in sessions for a grace period (below), instead of purging it at once.
-3. A device that signs in again and has unsynced changes syncs against the old history through a capturing `Server` wrapper in prio-core: reads pass through, so TaskChampion pulls what it missed and resolves its own pending operations against them with its normal rules (later edit wins per property, delete beats update). The operations it would then push are captured instead of sent.
-4. The device takes the new history into a fresh replica (it holds the old key for step 3 and the new key from sign-in), commits the captured operations and syncs.
+**The chosen method: replay with a conflict check.**
+1. Read the device's unsynced operations (`StorageTxn::unsynced_operations`, public). Group them per (task, property): the value the device last saw (the first edit's `old_value`), its final value, and its last edit time. Skip `modified`.
+2. Take the new history into a fresh replica.
+3. For each edit, look at the server's current value:
+   - equal to what the device last saw: nobody else changed it, so apply;
+   - equal to the device's final value: nothing to do;
+   - otherwise both changed it: the later wins, using the server task's `modified` time against the edit's time.
+4. Tasks the device created are created; edits to a task the server no longer has (and the device didn't create) are skipped. Commit, then sync.
 
-Cases tested, compared with what plain sync without a rotation produced (all matched, on both devices): an edit that loses to a later edit elsewhere; an edit that beats an earlier one; an edit on another property of a task deleted elsewhere (both apply); a status change against a later delete (delete wins); an edit that loses to a third device's later edit that the rotating device had received by sync; an untouched task; a task created offline.
+Cases tested (all matched plain sync, on both devices, except the last): an older edit losing to a newer one elsewhere; a newer edit beating an older one; an edit on another property of a task deleted elsewhere (both apply); a completion against a later delete (delete wins); an older edit losing to a third device's newer edit that the rotating device had received by sync; an untouched task; a task created offline. **The miss:** another device edited the same property *before* the offline edit and a different property of that task *after* it. `modified` then looks newer, so the other device's value wins where plain sync keeps the offline edit. The result is still a valid state, not corruption.
 
-**Grace period and purge.** The old history is purged when every session that existed at rotation has rejoined or been revoked, or after 30 days, whichever comes first *(designer's proposal)*. It is readable only by the account's sessions, which the rotation revoked, so reading it needs the password again; it is encrypted with the old key, which a holder of that key has probably already used. A device that comes back after the purge falls back to: "This device has N changes that weren't synced. Export them before continuing.", then KeepRemote.
+The old history is purged at commit; no grace period. A device with unsynced edits shows "N changes from this device were added after the key change." once it rejoins.
 
-**Coupling.** Step 3 parses TaskChampion's history-segment JSON (`{"operations": [{"Update": {...}}, ...]}`), which is internal to TaskChampion. It is pinned exactly already (`=3.2.0`); a test fails if the format changes.
+*(Builder: how the core reaches the storage the `Replica` owns, on SQLite and IndexedDB, for step 1; `modified` has one-second resolution, so a conflict inside the same second goes to the server.)*
 
-**The same flaw exists in A's flows today.** After "moving to an empty server", A offers other devices Merge; a device that was behind would revert newer edits and revive deleted tasks the same way. The same catch-up works there while the old server is still reachable (the operator's overlap period); otherwise the export fallback. Merge stays for joining a genuinely different account.
+**The same flaw exists in A's flows today.** After "moving to an empty server", A offers other devices Merge; a device that was behind would revert newer edits and revive deleted tasks the same way. The conflict-checked replay replaces Merge there too, when both sides share task ids (same tasks, new history). Merge stays for joining a genuinely different account.
 
 ### Account deletion
 Settings → Account → Delete account, with the password. Purges the sync data and all account rows. Local data stays on the device until the user removes it.
