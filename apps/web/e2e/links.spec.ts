@@ -38,9 +38,11 @@ test("reset link sets a password", async ({ freshPage: page, sharedServer }) => 
     await other.getByLabel("New password", { exact: true }).fill(next);
     await other.getByRole("button", { name: "Set password" }).click();
     await expect(other.getByText("Your password is set. Sign in with it on each device.")).toBeVisible();
-    await other.getByRole("button", { name: "Continue" }).click();
-    await expect(other.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+    // The used token left the URL: a reload doesn't send it again ("invalid or has expired").
     expect(new URL(other.url()).hash).toBe("");
+    await other.reload();
+    await expect(other.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+    await expect(other.getByText("This link is invalid or has expired.")).toHaveCount(0);
 
     // The new password signs in; the old one doesn't.
     await expect(login(other, email, TEST_PASSWORD)).rejects.toThrow();
@@ -103,6 +105,7 @@ test("verify link confirms the address", async ({ freshPage: page }) => {
     const hash = linkHash(messageText(sink.messages[0]), "verify");
     await openLink(page, hash);
     await expect(page.getByText("Your email is confirmed.")).toBeVisible();
+    expect(new URL(page.url()).hash).toBe(""); // used: a reload won't send it again
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(board(page)).toBeVisible();
     await expect.poll(async () => (await page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }))).status, { timeout: 15_000 }).toBe("idle");

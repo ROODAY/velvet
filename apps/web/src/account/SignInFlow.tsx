@@ -241,9 +241,13 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
       </FormHelperText>
     );
   const errorLine = error && <Alert severity="error">{error}</Alert>;
+  // Back stays on while a form's op runs (a hung sign-in can be left), but not while a step's does: cancelling a join
+  // midway can leave the server's tasks changed with this device not signed in, and a retried Merge would add them again.
   const buttons = (primary: React.ReactNode, backLabel = "Back") => (
     <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end", flexWrap: "wrap" }}>
-      <Button onClick={back}>{backLabel}</Button>
+      <Button onClick={back} disabled={busy && step !== null}>
+        {backLabel}
+      </Button>
       {primary}
     </Box>
   );
@@ -261,7 +265,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
             rejoin={step.rejoin}
             recommendRejoin={step.recommendRejoin}
             busy={busy}
-            status={status("Downloading your tasks… This can take a few seconds for a large account.")}
+            status={status}
             error={errorLine}
             onCancel={back}
             onChoose={(mode) => void run({ op: "signInContinue", choice: mode })}
@@ -542,7 +546,7 @@ function QuestionStep({
   error,
   onCancel,
   onChoose,
-}: Omit<StepProps, "buttons"> & { rejoin: boolean; recommendRejoin: boolean; onCancel(): void; onChoose(mode: JoinMode): void }) {
+}: Omit<StepProps, "buttons" | "status"> & { status(text: string): React.ReactNode; rejoin: boolean; recommendRejoin: boolean; onCancel(): void; onChoose(mode: JoinMode): void }) {
   const choices = rejoin ? [{ ...REJOIN, label: recommendRejoin ? `${REJOIN.label} (recommended)` : REJOIN.label }, ...CHOICES] : CHOICES;
   const [choice, setChoice] = useState<JoinMode>(rejoin && recommendRejoin ? "Rejoin" : "Merge");
   const [confirmingKeepLocal, setConfirmingKeepLocal] = useState(false);
@@ -553,8 +557,6 @@ function QuestionStep({
   return (
     <>
       <Typography>This account already has tasks.</Typography>
-      {status}
-      {error}
       <Dialog open={!confirmingKeepLocal} onClose={busy ? undefined : onCancel} maxWidth="xs" fullWidth aria-labelledby="join-question-title">
         <DialogTitle id="join-question-title">This account already has tasks. What should happen to the tasks on this device?</DialogTitle>
         <DialogContent>
@@ -579,11 +581,13 @@ function QuestionStep({
               ))}
             </RadioGroup>
           </FormControl>
-          {status}
+          {status(choice === "KeepLocal" ? "Uploading this device's tasks… This can take a few seconds for a large account." : "Downloading your tasks… This can take a few seconds for a large account.")}
           {error}
         </DialogContent>
         <DialogActions>
-          <Button onClick={onCancel}>Cancel</Button>
+          <Button onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
           <Button variant="contained" disabled={busy} onClick={choose}>
             Continue
           </Button>

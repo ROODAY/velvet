@@ -22,7 +22,7 @@ import { Board } from "./Board";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { useRoute } from "./routes";
-import { useHashRoute } from "./hashRoute";
+import { type HashRoute, useHashRoute } from "./hashRoute";
 
 const fetchLists = (c: EngineClient) => c.call<ListSummary[]>({ op: "lists" });
 
@@ -47,12 +47,32 @@ export function App() {
 /** An emailed link's page first; then the board once this device is local or synced, the welcome screen until then. */
 function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
   const { mode, error, refresh } = useDeviceMode();
-  const link = useHashRoute();
+  const hashLink = useHashRoute();
+  // The link page opened, kept here: a page whose token was used drops the hash (so a reload doesn't send it again)
+  // and stays until Continue.
+  const [link, setLink] = useState<HashRoute | null>(null);
+  const [seen, setSeen] = useState<string | null>(null);
+  const hashKey = hashLink === null ? null : JSON.stringify(hashLink);
+  if (hashKey !== seen) {
+    setSeen(hashKey);
+    if (hashLink !== null) setLink(hashLink);
+  }
   const failure = useEngineError() ?? error;
   // A sign-in on the welcome screen can store the account before its last step (signup waiting for the address to be
   // confirmed): the welcome screen stays until the person goes on.
   const [signingIn, setSigningIn] = useState(false);
-  if (link !== null && failure === null) return <LinkPage route={link} mode={mode} onLeave={refresh} />;
+  if (link !== null && failure === null) {
+    return (
+      <LinkPage
+        route={link}
+        mode={mode}
+        onLeave={() => {
+          setLink(null);
+          refresh();
+        }}
+      />
+    );
+  }
   if (signingIn && mode !== undefined) {
     return (
       <Welcome

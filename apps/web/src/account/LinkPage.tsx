@@ -13,7 +13,8 @@ const failure = (e: unknown) => (e instanceof EngineError && e.code === "token_i
 
 /**
  * The page an emailed link opens (`#/verify`, `#/reset`, `#/signup`), outside the board and the welcome screen.
- * `onLeave` runs once the hash is gone (the device's mode may have changed).
+ * `onLeave` runs once the hash is gone (the device's mode may have changed). A verify or reset page drops the hash
+ * as soon as its token is used; the caller keeps showing it until `onLeave`.
  */
 export function LinkPage({ route, mode, onLeave }: { route: HashRoute; mode: DeviceMode | undefined; onLeave(): void }) {
   const leave = () => {
@@ -50,7 +51,10 @@ function VerifyPage({ token, onLeave }: { token: string; onLeave(): void }) {
     if (!engine || asked.current === token) return;
     asked.current = token;
     engine.call({ op: "verifyEmail", token }).then(
-      () => setResult({ ok: true }),
+      () => {
+        leaveHashRoute(); // used: a reload mustn't send it again (the page stays until Continue)
+        setResult({ ok: true });
+      },
       (e: unknown) => setResult({ ok: false, message: failure(e) }),
     );
   }, [engine, token]);
@@ -91,6 +95,7 @@ function ResetPage({ token, onLeave }: { token: string; onLeave(): void }) {
     setError(null);
     try {
       await engine.call({ op: "resetConfirm", token, password });
+      leaveHashRoute(); // used: a reload mustn't send it again (the page stays until Continue)
       setDone(true);
     } catch (e) {
       setError(failure(e));

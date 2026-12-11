@@ -242,8 +242,16 @@ describe("sign-in", () => {
     expect(f.log).toContain(`join last=${OTHER} mode=Merge`);
   });
 
-  it("a device with tasks of no account here is asked when the core says so", async () => {
+  it("a device that never synced is asked when the core says so, without rejoin", async () => {
     const f = fakes({}, { ask: true });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
+    await expect(f.signIn.continue("Rejoin")).rejects.toThrow();
+    expect(await f.signIn.continue("Merge")).toEqual({ step: "done", applied: 0 });
+  });
+
+  it("a device that synced another server is asked with rejoin offered, not recommended", async () => {
+    const f = fakes({ server: "https://elsewhere.example/sync", lastClientId: OTHER, mode: "local" }, { ask: true });
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
   });
@@ -266,10 +274,10 @@ describe("sign-in", () => {
     expect(await f.signIn.key(KEY)).toEqual({ step: "upload" });
   });
 
-  it("a join that needs a mode asks", async () => {
+  it("a join that needs a mode asks (rejoin only for a device that synced before)", async () => {
     const f = fakes({}, {}, { joinSession: () => Promise.reject(err("invalid_input", "invalid input: x", "choose_join")) });
     await f.signIn.login(SERVER, EMAIL, "pw");
-    expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
+    expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
   });
 
   it("a join to an account without tasks asks to upload", async () => {

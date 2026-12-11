@@ -317,7 +317,8 @@ export function createSignIn(deps: SignInDeps) {
     if (rotated) return join(p, "Rejoin");
     const here = await syncedHere(p, last);
     const replaced = here && last !== null && last !== id && p.found === "unlocks";
-    if (replaced || (await deps.checkJoinSession(cfgOf(p), last)).ask) return { step: "question", recommendRejoin: here, rejoin: true };
+    // Rejoin adds the changes since this replica last synced: a replica that never synced has none to add.
+    if (replaced || (await deps.checkJoinSession(cfgOf(p), last)).ask) return { step: "question", recommendRejoin: here, rejoin: last !== null };
     return join(p, null);
   }
 
@@ -335,7 +336,7 @@ export function createSignIn(deps: SignInDeps) {
       if (body.code === "other_tasks") return { step: "question", recommendRejoin: false, rejoin: false };
       if (body.code === "no_tasks" || body.kind === "unknown_account") return { step: "upload" };
       if (body.kind === "history_mismatch") return { step: "question", recommendRejoin: true, rejoin: true };
-      if (body.code === "choose_join") return { step: "question", recommendRejoin: await syncedHere(p, last), rejoin: true };
+      if (body.code === "choose_join") return { step: "question", recommendRejoin: await syncedHere(p, last), rejoin: last !== null };
       if (body.kind === "upload_pending") {
         const upload = await deps.pendingUpload();
         if (upload !== null && upload !== p.server) return { step: "upload_pending", server: upload };
