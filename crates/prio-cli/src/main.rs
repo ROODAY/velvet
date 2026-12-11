@@ -704,7 +704,12 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             report(exec(Command::DeleteList { list }).await?, "list deleted")?;
         }
         Cmd::Server { url: None, .. } => {
-            println!("{}", account_cmd::shown_server(dir).ok_or_else(no_server)?);
+            let server = account_cmd::shown_server(dir).ok_or_else(no_server)?;
+            if json {
+                print_json(&serde_json::json!({ "server": server.as_str() }))?;
+            } else {
+                println!("{server}");
+            }
         }
         Cmd::Server {
             url: Some(url),
@@ -734,12 +739,12 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             if !upload {
                 refuse_if_upload_pending(engine, &url).await?;
             }
-            if json {
-                print_json(&serde_json::json!({ "probe": found }))?;
-            } else {
+            if !json {
                 println!("{sentence}");
             }
             write_server(dir, &url, None)?;
+            // With --json the probe and the sync's outcome are one document.
+            let mut doc = serde_json::json!({ "probe": found });
             if upload {
                 let key = key.ok_or_else(|| anyhow!("no sync key: use key-generate or key-set"))?;
                 engine
@@ -749,7 +754,15 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 write_last_client(dir, key.client_id);
                 write_server(dir, &url, Some(Utc::now()))?;
             } else if key.is_some() {
-                sync_saved(engine, dir, json, None).await?;
+                let o = sync_saved(engine, dir, None).await?;
+                if !json {
+                    println!("{}", sync_summary(&o));
+                }
+                doc["changed"] = o.changed.into();
+                doc["sent"] = o.sent.into();
+            }
+            if json {
+                print_json(&doc)?;
             }
         }
         Cmd::Sync {
@@ -788,7 +801,12 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     eprintln!(
                         "This device isn't signed in; it syncs with a bare key. Run `prio login`."
                     );
-                    sync_saved(engine, dir, json, key).await?;
+                    let o = sync_saved(engine, dir, key).await?;
+                    if json {
+                        print_json(&serde_json::json!({ "changed": o.changed, "sent": o.sent }))?;
+                    } else {
+                        println!("{}", sync_summary(&o));
+                    }
                 }
             }
         }
@@ -975,10 +993,10 @@ fn host_of(url: &ServerUrl) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or("")
 }
 
-/// Syncs with the saved server (or the key's, if none is saved) and prints
+/// Syncs with the saved server (or the key's, if none is saved) and returns
 /// the outcome. First asks whether the server moved, if that was last done
 /// over a day ago or the last sync failed.
-async fn sync_saved(engine: &Engine, dir: &Path, json: bool, key: Option<String>) -> Result<()> {
+async fn sync_saved(engine: &Engine, dir: &Path, key: Option<String>) -> Result<SyncOutcome> {
     let encoded = match key {
         Some(k) => k,
         None => read_key_file(dir)?,
@@ -1035,13 +1053,7 @@ async fn sync_saved(engine: &Engine, dir: &Path, json: bool, key: Option<String>
         }
     };
     write_last_client(dir, key.client_id);
-    if json {
-        return print_json(
-            &serde_json::json!({ "changed": outcome.changed, "sent": outcome.sent }),
-        );
-    }
-    println!("{}", sync_summary(&outcome));
-    Ok(())
+    Ok(outcome)
 }
 
 /// What a sync did, in words.

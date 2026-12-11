@@ -377,6 +377,31 @@ fn legacy_server_show_and_set() {
     assert_eq!(prio(b.path(), &["server"]).trim(), s.url);
 }
 
+/// `prio --json server <url>` prints one JSON document, probe and sync together.
+#[test]
+fn server_json_is_one_document() {
+    let Some(s) = spawn_prio_server(false) else {
+        return;
+    };
+    let key = legacy_key(&s);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    prio(a, &["key-set", &key]);
+    prio(a, &["add", "from a"]);
+    prio(a, &["server", &s.url, "--upload"]);
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    prio(b, &["key-set", &key]);
+    let doc = json(b, &["server", &s.url]);
+    assert_eq!(doc["probe"], "has_data", "{doc}");
+    assert!(
+        doc["changed"].is_boolean() && doc["sent"].is_boolean(),
+        "{doc}"
+    );
+    // Without a URL it shows the saved one, as JSON too.
+    assert_eq!(json(b, &["server"])["server"], s.url);
+}
+
 #[test]
 fn fresh_device_login_sets_the_server() {
     let Some(s) = spawn_prio_server(false) else {
