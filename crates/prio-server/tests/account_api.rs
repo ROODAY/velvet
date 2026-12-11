@@ -462,6 +462,42 @@ async fn tokens_cannot_exceed_their_creator() {
     )
     .await;
     assert_eq!(narrower.status, 201, "{}", narrower.body);
+
+    // A token that expires can't make one that outlives it.
+    let made = post(
+        &s,
+        "tokens",
+        Some(&device),
+        json!({ "name": "short", "scopes": ["tokens:write"], "expires_days": 30 }),
+    )
+    .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let short = token_of(&made);
+    let child = |extra: Value| {
+        let mut body = json!({ "name": "child", "scopes": [] });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        post(&s, "tokens", Some(&short), body)
+    };
+    let day = 24 * 60 * 60 * 1000;
+    for extra in [
+        json!({}),
+        json!({ "expires_days": 90 }),
+        json!({ "expires_ms": now_ms() + 31 * day }),
+    ] {
+        let refused = child(extra.clone()).await;
+        assert_eq!(
+            (refused.status, refused.error()),
+            (403, "expiry_exceeds_caller"),
+            "{extra}"
+        );
+    }
+    let sooner = child(json!({ "expires_ms": now_ms() + day })).await;
+    assert_eq!(sooner.status, 201, "{}", sooner.body);
+    // The same 30 days (it ends a moment after the parent's): refused too.
+    let same = child(json!({ "expires_days": 30 })).await;
+    assert_eq!(same.error(), "expiry_exceeds_caller");
 }
 
 #[tokio::test(flavor = "multi_thread")]

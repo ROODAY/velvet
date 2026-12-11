@@ -104,6 +104,7 @@ fn message(code: &str) -> &'static str {
         "password_too_long" => "The password is too long.",
         "unknown_scope" => "Unknown scope.",
         "scope_exceeds_caller" => "A token can't have scopes its creator lacks.",
+        "expiry_exceeds_caller" => "A token can't outlive the token that creates it.",
         "expires_invalid" => "Expiry must be 30 or 90 days, or a future time.",
         "rate_limited" => "Too many tries. Wait and try again.",
         "not_found" => "Not found.",
@@ -497,6 +498,15 @@ async fn tokens(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bo
         (None, Some(at)) if at > now => Some(at),
         _ => return Err(ApiError::new(StatusCode::BAD_REQUEST, "expires_invalid")),
     };
+    // Nor may it outlive the caller: never-expiring, or past its end.
+    if let Some(caller_end) = caller.session.expires_ms
+        && expires_ms.is_none_or(|end| end > caller_end)
+    {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "expiry_exceeds_caller",
+        ));
+    }
     let (session, token) = state
         .db
         .create_session(
