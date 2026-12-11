@@ -6,8 +6,12 @@
 //! - `server.url`: the sync server, then the time of the last move check.
 //! - `last_client_id`: the account this replica last synced with.
 //! - `sync.key`: a legacy `prio1:` key (bare-key sync and migration only).
+//! - `encryption.key.pending`: during `prio key rotate`, from just before
+//!   the commit until its outcome is known, the new key and the client ids
+//!   (secret).
 //!
-//! The first three, and `sync.key`, are written by [`write_private`].
+//! The first three, `sync.key` and the pending key are written by
+//! [`write_private`].
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -23,6 +27,7 @@ pub const SERVER_FILE: &str = "server.url";
 pub const SESSION_FILE: &str = "session.token";
 pub const ACCOUNT_FILE: &str = "account.json";
 pub const ENCRYPTION_KEY_FILE: &str = "encryption.key";
+pub const PENDING_KEY_FILE: &str = "encryption.key.pending";
 
 /// The server setting.
 pub struct ServerSetting {
@@ -183,4 +188,48 @@ pub fn remove(dir: &Path, name: &str) -> Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => bail!("cannot delete {name}: {:?}", e.kind()),
     }
+}
+
+/// A key rotation's new key, kept until the commit's outcome is known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingKey {
+    /// The client id the account moves to if the commit went through.
+    pub client_id: uuid::Uuid,
+    /// The client id before the rotation.
+    pub old_client_id: uuid::Uuid,
+    pub key: EncryptionKey,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PendingKeyFile {
+    client_id: uuid::Uuid,
+    old_client_id: uuid::Uuid,
+    key: String,
+}
+
+pub fn write_pending_key(dir: &Path, p: &PendingKey) -> Result<()> {
+    let text = serde_json::to_string(&PendingKeyFile {
+        client_id: p.client_id,
+        old_client_id: p.old_client_id,
+        key: p.key.to_raw(),
+    })?;
+    write_private(dir, PENDING_KEY_FILE, "pending key file", &text, false)
+}
+
+/// The pending rotation key, if any. A damaged file is an error that never
+/// shows its contents.
+pub fn read_pending_key(dir: &Path) -> Result<Option<PendingKey>> {
+    let text = match std::fs::read_to_string(dir.join(PENDING_KEY_FILE)) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => bail!("could not read {PENDING_KEY_FILE}: {:?}", e.kind()),
+    };
+    let damaged = || anyhow!("{PENDING_KEY_FILE} is damaged");
+    let f: PendingKeyFile = serde_json::from_str(&text).map_err(|_| damaged())?;
+    let key = parse_key(&f.key).map_err(|_| damaged())?.key;
+    Ok(Some(PendingKey {
+        client_id: f.client_id,
+        old_client_id: f.old_client_id,
+        key,
+    }))
 }

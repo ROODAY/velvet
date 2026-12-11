@@ -1040,6 +1040,16 @@ fn devices_list_and_revoke() {
     assert!(out.contains("Revoked"), "{out}");
     assert!(signed_out(&acct));
     assert_eq!(json(a, &["devices"]).as_array().unwrap().len(), 1);
+    // Revoking this device's own session signs it out here too.
+    let own = all.iter().find(|s| s["current"] == true).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let out = ok(a, &["devices", "revoke", &own.to_string()]);
+    assert!(out.contains("signed out"), "{out}");
+    assert!(!a.join("session.token").exists());
+    assert!(a.join("encryption.key").exists());
+    let err = fail(a, &["devices"]);
+    assert!(err.contains(NOT_SIGNED_IN), "{err}");
 }
 
 #[test]
@@ -1163,7 +1173,9 @@ fn key_show_needs_the_flag() {
     let err = fail(a, &["key", "show"]);
     assert!(err.contains("--yes-show-key"), "{err}");
     assert!(!err.contains(&words));
-    assert_eq!(ok(a, &["key", "show", "--yes-show-key"]).trim(), words);
+    let out = run_allowing(a, &["key", "show", "--yes-show-key"], "", &[], &[&words]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(out.stdout.trim(), words);
     let raw = raw_of(&words);
     let out = run_allowing(
         a,
@@ -1328,6 +1340,7 @@ fn key_rotate_failure_before_commit_keeps_the_old_key() {
         key_before
     );
     assert_eq!(account_json(a), account_before);
+    assert!(!a.join("encryption.key.pending").exists());
     proxy.heal();
     // The pending rotation was dropped: writes under the old key go through.
     ok(a, &["add", "after"]);
@@ -1434,4 +1447,164 @@ fn account_delete_keeps_local_tasks() {
     assert_eq!(cli_titles(a), ["mine"]);
     assert!(signed_out(&acct));
     assert!(block_on(api(&acct).login(&acct.email, &acct.password, "x")).is_err());
+}
+
+/// An agent token with `scopes` (plus `sync`), made through the API.
+fn agent_token(acct: &Account, scopes: &[&str]) -> String {
+    let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
+    let t = block_on(api(acct).create_token(&acct.session, "agent", &scopes, TokenExpiry::Never))
+        .unwrap()
+        .token
+        .as_str()
+        .to_string();
+    remember_secret(&t);
+    t
+}
+
+#[test]
+fn token_commands_without_account_read_change_nothing() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let acct = new_account(&srv);
+    let d = tempfile::tempdir().unwrap();
+    let d = d.path();
+    // Taskwarrior on with a token that can't read the client id: refused
+    // before the switch changes.
+    let tw = agent_token(&acct, &["taskwarrior"]);
+    let env = [
+        ("PRIO_TOKEN", tw.as_str()),
+        ("PRIO_SERVER", srv.url.as_str()),
+    ];
+    let out = run_env(d, &["taskwarrior", "on"], "", &env);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains("PRIO_CLIENT_ID"), "{}", out.all());
+    assert!(
+        !block_on(api(&acct).me(&acct.session))
+            .unwrap()
+            .allow_taskwarrior
+    );
+    // With the client id given, it works.
+    let id = acct.client_id.to_string();
+    let mut with_id = env.to_vec();
+    with_id.push(("PRIO_CLIENT_ID", id.as_str()));
+    with_id.push(("PRIO_KEY_FORMAT", "2"));
+    let out = run_env(d, &["taskwarrior", "on"], "", &with_id);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(out.stdout.contains(&format!("sync.server.client_id={id}")));
+    assert!(
+        block_on(api(&acct).me(&acct.session))
+            .unwrap()
+            .allow_taskwarrior
+    );
+    // `token rm` can't tell a token from a device without account:read: it
+    // refuses rather than revoke what may be a device.
+    let other = block_on(acct.device());
+    let other_id = own_session_id(&other).to_string();
+    let dw = agent_token(&acct, &["devices:write"]);
+    let env = [
+        ("PRIO_TOKEN", dw.as_str()),
+        ("PRIO_SERVER", srv.url.as_str()),
+    ];
+    let out = run_env(d, &["token", "rm", &other_id], "", &env);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains("couldn't check"), "{}", out.all());
+    assert!(!signed_out(&other));
+}
+
+#[test]
+fn key_rotate_with_an_unknown_outcome_is_settled_later() {
+    use prio_core::test_support::{Fault, fault_proxy};
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let proxy = fault_proxy(&srv.url);
+    let acct = new_account(&srv);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let out = login_ok(a, &proxy.url, &acct.email, &[""], &[]);
+    let words = words_in(&out.stdout);
+    ok(a, &["add", "kept"]);
+    ok(a, &["sync"]);
+    let key_before = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+
+    // The commit goes through, but its reply is lost and so is the `me`
+    // asked after it (the first `me`, before the rotation, passes).
+    proxy.fail("rotate/commit", Fault::LoseReply);
+    proxy.fail_after("account/api/me", Fault::Refuse, 1);
+    let out = run(a, &["--json", "key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains("Couldn't tell"), "{}", out.all());
+    // With --json the words were shown before the commit, on stderr.
+    assert!(out.stderr.contains(SAVE_THESE), "{}", out.all());
+    let new_words = words_in(&out.stderr);
+    remember_secret(&new_words);
+    assert!(a.join("encryption.key.pending").exists());
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key")).unwrap(),
+        key_before
+    );
+    proxy.heal();
+
+    // The next sync learns that it went through, adopts the key and rejoins.
+    let out = run(a, &["sync"], "");
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(out.stderr.contains("went through"), "{}", out.all());
+    assert!(!a.join("encryption.key.pending").exists());
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key"))
+            .unwrap()
+            .trim(),
+        raw_of(&new_words)
+    );
+    assert_ne!(account_json(a)["client_id"], acct.client_id.to_string());
+    ok(a, &["add", "after"]);
+    ok(a, &["sync"]);
+    // Another device signs in with the new words and gets everything.
+    let b = tempfile::tempdir().unwrap();
+    login_ok(b.path(), &srv.url, &acct.email, &[&new_words], &[]);
+    assert_eq!(cli_titles(b.path()), ["after", "kept"]);
+    assert!(!words.is_empty());
+}
+
+#[test]
+fn key_rotate_unknown_outcome_that_did_not_commit_is_dropped() {
+    use prio_core::test_support::{Fault, fault_proxy};
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let proxy = fault_proxy(&srv.url);
+    let acct = new_account(&srv);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    login_ok(a, &proxy.url, &acct.email, &[""], &[]);
+    ok(a, &["add", "kept"]);
+    ok(a, &["sync"]);
+    let key_before = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+    let id_before = account_json(a)["client_id"].clone();
+    // The commit never reaches the server, and the `me` after it fails.
+    proxy.fail("rotate/commit", Fault::Refuse);
+    proxy.fail_after("account/api/me", Fault::Refuse, 1);
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 1, "{}", out.all());
+    remember_secret(&words_in(&out.stdout));
+    assert!(a.join("encryption.key.pending").exists());
+    proxy.heal();
+    // `key rotate` settles it first: not committed, so the key is dropped.
+    // The rotation is still pending on the server; a new one replaces it.
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(!a.join("encryption.key.pending").exists());
+    let new_words = words_in(&out.stdout);
+    remember_secret(&new_words);
+    assert_ne!(
+        std::fs::read_to_string(a.join("encryption.key")).unwrap(),
+        key_before
+    );
+    assert_ne!(account_json(a)["client_id"], id_before);
+    ok(a, &["add", "after"]);
+    ok(a, &["sync"]);
+    let b = tempfile::tempdir().unwrap();
+    login_ok(b.path(), &srv.url, &acct.email, &[&new_words], &[]);
+    assert_eq!(cli_titles(b.path()), ["after", "kept"]);
 }

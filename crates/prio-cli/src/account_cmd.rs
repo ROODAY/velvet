@@ -213,6 +213,12 @@ fn pick_key(
     if let Some(k) = &args.key {
         return Ok((for_account(k)?, KeySource::Given));
     }
+    // A `prio key rotate` whose commit went through unnoticed.
+    if let Ok(Some(p)) = files::read_pending_key(dir)
+        && p.client_id == signed.client_id
+    {
+        return Ok((p.key, KeySource::Given));
+    }
     if let Some(k) = env("PRIO_KEY") {
         return Ok((for_account(&k)?, KeySource::Given));
     }
@@ -393,6 +399,10 @@ async fn signed_in(
     )?;
     write_last_client(dir, client_id);
     files::write_session(dir, &signed.session)?;
+    // Signed in with the account's key: a pending one is settled either way.
+    if let Err(e) = files::remove(dir, files::PENDING_KEY_FILE) {
+        eprintln!("warning: {e}");
+    }
     // Signed in from here on: what's left only warns.
     if let Err(e) = files::write_server(dir, server, Some(Utc::now())) {
         eprintln!("warning: {e}");
@@ -458,6 +468,9 @@ pub struct SessionSync {
     from_env: bool,
     /// When the server was last asked whether it moved.
     checked: Option<chrono::DateTime<Utc>>,
+    /// A pending key from `prio key rotate` was just adopted: the replica
+    /// rejoins the new history.
+    finish_rotation: bool,
 }
 
 /// The session to sync with, if there is one: `PRIO_TOKEN`, else
@@ -476,17 +489,32 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
             None => return Ok(None),
         },
     };
-    let account = files::read_account(dir);
     let setting = read_server(dir);
     let env_server = if from_env { env("PRIO_SERVER") } else { None };
     let (server, checked) = match (env_server, setting) {
         (Some(s), _) => (ServerUrl::parse(s.trim())?, None),
         (None, Some(s)) => (s.url, s.checked),
-        (None, None) => match &account {
+        (None, None) => match files::read_account(dir) {
             Some(a) => (ServerUrl::parse(&a.server)?, None),
             None => bail!("no server set: set PRIO_SERVER, or run `prio login --server <url>`"),
         },
     };
+    // A `prio key rotate` that didn't learn its commit's outcome.
+    let mut finish_rotation = false;
+    if !from_env {
+        match settle_pending_key(dir, &server, &session).await? {
+            Settled::Nothing => {}
+            Settled::Adopted => {
+                eprintln!("{ROTATION_FINISHED}");
+                finish_rotation = true;
+            }
+            Settled::Dropped => eprintln!(
+                "Your last `prio key rotate` didn't go through: this device keeps its key."
+            ),
+            Settled::Unknown(e) => eprintln!("warning: {ROTATION_UNKNOWN} ({e})"),
+        }
+    }
+    let account = files::read_account(dir);
     let from_vars = if from_env {
         match (env("PRIO_CLIENT_ID"), env("PRIO_KEY_FORMAT")) {
             (Some(id), Some(f)) => {
@@ -536,6 +564,7 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
         key,
         from_env,
         checked,
+        finish_rotation,
     }))
 }
 
@@ -556,6 +585,11 @@ pub async fn sync(
     mut s: SessionSync,
     mode: SyncMode,
 ) -> Result<()> {
+    let mode = if s.finish_rotation && mode == SyncMode::Plain {
+        SyncMode::Rejoin
+    } else {
+        mode
+    };
     let last = read_last_client(dir);
     if mode != SyncMode::KeepServer
         && let Some(last) = last
@@ -786,6 +820,7 @@ pub async fn logout(dir: &Path, json: bool, remove_data: bool, yes: bool) -> Res
     if remove_data {
         for f in [
             files::ENCRYPTION_KEY_FILE,
+            files::PENDING_KEY_FILE,
             files::KEY_FILE,
             files::ACCOUNT_FILE,
             files::LAST_CLIENT_FILE,
@@ -940,16 +975,34 @@ impl Signed {
     }
 
     /// The account's client id and key format: `me`, else `account.json`.
+    /// With `PRIO_TOKEN`: `me`, else `PRIO_CLIENT_ID` and `PRIO_KEY_FORMAT`.
     async fn client(&self, dir: &Path) -> Result<(Uuid, u8)> {
-        match self.api.me(&self.session).await {
-            Ok(me) => Ok((me.client_id, me.key_format)),
-            Err(e) => match files::read_account(dir) {
-                Some(a) if !self.from_env && !matches!(e, PrioError::SignedOut) => {
-                    Ok((a.client_id, a.key_format))
-                }
-                _ => Err(self.err(dir, e)),
-            },
+        let e = match self.api.me(&self.session).await {
+            Ok(me) => return Ok((me.client_id, me.key_format)),
+            Err(e) => e,
+        };
+        if matches!(e, PrioError::SignedOut) {
+            return Err(self.err(dir, e));
         }
+        if self.from_env {
+            if let (Some(id), Some(f)) = (env("PRIO_CLIENT_ID"), env("PRIO_KEY_FORMAT")) {
+                let id = Uuid::parse_str(id.trim())
+                    .map_err(|_| anyhow!("PRIO_CLIENT_ID isn't a client id"))?;
+                let f = f
+                    .trim()
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|n| KeyFormat::from_u8(*n).is_ok())
+                    .ok_or_else(|| anyhow!("PRIO_KEY_FORMAT must be 1 or 2"))?;
+                return Ok((id, f));
+            }
+            if matches!(&e, PrioError::Account { code, .. } if code == "missing_scope") {
+                bail!("{e}: {NO_ACCOUNT_READ}");
+            }
+        } else if let Some(a) = files::read_account(dir) {
+            return Ok((a.client_id, a.key_format));
+        }
+        Err(self.err(dir, e))
     }
 }
 
@@ -1363,14 +1416,17 @@ pub async fn token_create(
 /// `prio token rm <id>`.
 pub async fn token_rm(dir: &Path, json: bool, id: i64) -> Result<()> {
     let s = signed(dir)?;
-    if let Ok(list) = s.api.sessions(&s.session).await {
-        match list.iter().find(|x| x.id == id) {
-            None => bail!("No token has id {id} (see `prio devices`)."),
-            Some(x) if x.kind != "token" => {
-                bail!("{id} is a device, not a token: use `prio devices revoke {id}`.")
-            }
-            Some(_) => {}
+    let list = s.api.sessions(&s.session).await.map_err(|e| {
+        s.err(dir, e).context(format!(
+            "couldn't check that {id} is a token (`prio devices revoke {id}` signs out any device or token)"
+        ))
+    })?;
+    match list.iter().find(|x| x.id == id) {
+        None => bail!("No token has id {id} (see `prio devices`)."),
+        Some(x) if x.kind != "token" => {
+            bail!("{id} is a device, not a token: use `prio devices revoke {id}`.")
         }
+        Some(_) => {}
     }
     s.api
         .revoke(&s.session, id)
@@ -1407,6 +1463,8 @@ pub fn key_show(dir: &Path, json: bool, yes_show_key: bool, raw: bool) -> Result
 /// never the key itself.
 pub async fn taskwarrior(dir: &Path, json: bool, on: bool) -> Result<()> {
     let s = signed(dir)?;
+    // Read before anything changes: a token may lack account:read.
+    let client = if on { Some(s.client(dir).await?) } else { None };
     let now = s
         .api
         .set_taskwarrior(&s.session, on)
@@ -1419,7 +1477,10 @@ pub async fn taskwarrior(dir: &Path, json: bool, on: bool) -> Result<()> {
         println!("Allow Taskwarrior is off: no Taskwarrior can sync with this account.");
         return Ok(());
     }
-    let (client_id, format) = s.client(dir).await?;
+    let (client_id, format) = match client {
+        Some(c) => c,
+        None => s.client(dir).await?,
+    };
     if json {
         return print_json(&serde_json::json!({
             "allow_taskwarrior": true,
@@ -1460,13 +1521,18 @@ pub async fn key_rotate_abort(dir: &Path, json: bool) -> Result<()> {
 
 impl Signed {
     /// The error for a rotation that failed before its commit: drops it
-    /// (best effort), so the old key keeps working everywhere.
+    /// (best effort), so the old key keeps working everywhere, and forgets
+    /// the new key.
     async fn not_replaced(
         &self,
+        dir: &Path,
         password: &str,
         e: anyhow::Error,
         words_shown: bool,
     ) -> anyhow::Error {
+        if let Err(e) = files::remove(dir, files::PENDING_KEY_FILE) {
+            eprintln!("warning: {e}");
+        }
         let aborted = self.api.rotate_abort(&self.session, password).await.is_ok();
         let unused = if words_shown {
             " (the new words shown above aren't used)"
@@ -1482,21 +1548,118 @@ impl Signed {
     }
 }
 
+/// Makes `key` (the account's new client id and format) this device's key:
+/// `encryption.key`, `account.json` and `last_client_id`, then drops the
+/// pending key. The replica still needs a rejoin onto the new history.
+fn adopt_key(
+    dir: &Path,
+    server: &ServerUrl,
+    email: &str,
+    client_id: Uuid,
+    format: KeyFormat,
+    key: &EncryptionKey,
+) -> Result<()> {
+    files::write_encryption_key(dir, key)?;
+    let mut account = files::read_account(dir).unwrap_or_else(|| AccountFile {
+        server: server.as_str().to_string(),
+        email: email.to_string(),
+        client_id,
+        key_format: format as u8,
+    });
+    account.client_id = client_id;
+    account.key_format = format as u8;
+    files::write_account(dir, &account)?;
+    write_last_client(dir, client_id);
+    files::remove(dir, files::PENDING_KEY_FILE)?;
+    Ok(())
+}
+
+/// What became of a rotation whose outcome this device didn't learn.
+pub enum Settled {
+    /// No pending key.
+    Nothing,
+    /// The commit went through: the new key is this device's now, and the
+    /// replica must rejoin.
+    Adopted,
+    /// It didn't: the pending key was dropped.
+    Dropped,
+    /// Still unknown (the server didn't answer); the pending key stays.
+    Unknown(PrioError),
+}
+
+/// Settles a pending key left by `prio key rotate` (`encryption.key.pending`):
+/// asks `me` which client id the account has now.
+pub async fn settle_pending_key(
+    dir: &Path,
+    server: &ServerUrl,
+    session: &Session,
+) -> Result<Settled> {
+    let Some(p) = files::read_pending_key(dir)? else {
+        return Ok(Settled::Nothing);
+    };
+    match api(server)?.me(session).await {
+        Ok(me) if me.client_id == p.client_id => {
+            let format = KeyFormat::from_u8(me.key_format)?;
+            adopt_key(dir, server, &me.email, p.client_id, format, &p.key)?;
+            Ok(Settled::Adopted)
+        }
+        Ok(_) => {
+            files::remove(dir, files::PENDING_KEY_FILE)?;
+            Ok(Settled::Dropped)
+        }
+        Err(e) => Ok(Settled::Unknown(e)),
+    }
+}
+
+const ROTATION_FINISHED: &str =
+    "Your last `prio key rotate` went through: this device now uses the new key.";
+const ROTATION_UNKNOWN: &str = "Your last `prio key rotate` hasn't settled yet (the server didn't say whether it went through); its new key is kept on this device until it does.";
+
 /// `prio key rotate [--yes]` (the spec's "Key rotation"):
 /// 1. syncs this device under the old key;
-/// 2. reads the account's tasks into a copy in memory;
-/// 3. `rotate/begin`, then uploads the copy under a new key to the pending
-///    client id;
-/// 4. shows the new words, then `rotate/commit`;
-/// 5. saves the key and client id, and moves this replica to the new
+/// 2. reads the account's tasks into a bare copy in memory (a pull: it
+///    never writes to the old history);
+/// 3. `rotate/begin`, which write-blocks the old history; pulls again into
+///    the copy (what other devices wrote before the block), then uploads
+///    the copy under a new key to the pending client id;
+/// 4. saves the new key as `encryption.key.pending`, shows its words, then
+///    `rotate/commit`;
+/// 5. makes the new key this device's and moves this replica to the new
 ///    history (a rejoin: nothing of this device's is lost).
 ///
 /// This device's own replica isn't touched before the commit, so any
 /// failure before it leaves the old key and the session working; the
-/// pending rotation is dropped (`rotate/abort`).
+/// pending rotation is dropped (`rotate/abort`). If the commit's outcome is
+/// unknown, the pending key stays, and the next `prio sync`, `prio key
+/// rotate` or `prio login` settles it ([`settle_pending_key`]).
 pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> Result<()> {
     let s = signed(dir)?;
     s.device_only()?;
+    match settle_pending_key(dir, &s.server, &s.session).await? {
+        Settled::Nothing | Settled::Dropped => {}
+        Settled::Adopted => {
+            let (key, me) = (local_key(dir)?, s.me(dir).await?);
+            let format = KeyFormat::from_u8(me.key_format)?;
+            let cfg = SyncConfig::session(&s.server, &s.session, me.client_id, &key, format, false);
+            let moved = engine.rejoin(cfg).await.map_err(|e| {
+                anyhow!("{ROTATION_FINISHED} It couldn't sync yet: {e}. Run `prio sync --rejoin`.")
+            })?;
+            if json {
+                return print_json(&serde_json::json!({
+                    "finished_earlier_rotation": true,
+                    "applied": moved.applied,
+                }));
+            }
+            if moved.applied > 0 {
+                println!("{}", changes_added(moved.applied));
+            }
+            println!(
+                "{ROTATION_FINISHED} Nothing else changed: run `prio key rotate` again to replace it once more."
+            );
+            return Ok(());
+        }
+        Settled::Unknown(e) => bail!("{ROTATION_UNKNOWN} Try again when the server answers ({e})."),
+    }
     let me = s.me(dir).await?;
     if files::read_account(dir).is_some_and(|a| a.client_id != me.client_id) {
         bail!(
@@ -1510,37 +1673,47 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
         bail!("Nothing changed. To replace the key, confirm, or pass `--yes`.");
     }
     let password = prompt::secret("Password: ")?;
-    let old = SyncConfig::session(
-        &s.server,
-        &s.session,
-        me.client_id,
-        &old_key,
-        old_format,
-        false,
-    );
+    let old = |avoid_snapshots| {
+        SyncConfig::session(
+            &s.server,
+            &s.session,
+            me.client_id,
+            &old_key,
+            old_format,
+            avoid_snapshots,
+        )
+    };
     let first = |e: PrioError| s.err(dir, e).context("couldn't sync this device first");
-    match engine.sync(old.clone()).await {
+    match engine.sync(old(false)).await {
         Ok(_) => {}
         // A rotation left pending (begun here or elsewhere) blocks writes; a
         // new one would replace it anyway.
         Err(PrioError::RotationInProgress) => {
+            eprintln!(
+                "Another key replacement was pending (started on this device or another, and never finished): dropping it first."
+            );
             s.api
                 .rotate_abort(&s.session, &password)
                 .await
                 .map_err(|e| s.err(dir, e))?;
-            engine.sync(old.clone()).await.map_err(first)?;
+            engine.sync(old(false)).await.map_err(first)?;
         }
         Err(e) => return Err(first(e)),
     }
-    let copy = Engine::open_in_memory(prio_core::engine::EngineConfig::local()).await?;
-    copy.join(old, None, None)
-        .await
-        .map_err(|e| s.err(dir, e).context("couldn't read this account's tasks"))?;
+    // A bare copy only pulls. Once before the begin, so that a snapshot the
+    // server asks for (a write) can still go in; once after it, to catch
+    // what other devices wrote until the block, with snapshots avoided.
+    let read = |e: PrioError| s.err(dir, e).context("couldn't read this account's tasks");
+    let copy = Engine::open_in_memory_bare(prio_core::engine::EngineConfig::local()).await?;
+    copy.sync(old(false)).await.map_err(read)?;
     let pending = s
         .api
         .rotate_begin(&s.session, &password)
         .await
         .map_err(|e| s.err(dir, e))?;
+    if let Err(e) = copy.sync(old(true)).await {
+        return Err(s.not_replaced(dir, &password, read(e), false).await);
+    }
     let new_key = EncryptionKey::generate();
     let up = SyncConfig::session(
         &s.server,
@@ -1551,39 +1724,49 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
         false,
     );
     if let Err(e) = copy.upload_to_server(up).await {
-        return Err(s.not_replaced(&password, e.into(), false).await);
+        return Err(s.not_replaced(dir, &password, e.into(), false).await);
     }
     drop(copy);
+    // Kept on disk from before the commit until its outcome is known: the
+    // server's tasks are under this key once it goes through.
+    let saved = files::write_pending_key(
+        dir,
+        &files::PendingKey {
+            client_id: pending,
+            old_client_id: me.client_id,
+            key: new_key.clone(),
+        },
+    );
+    if let Err(e) = saved {
+        return Err(s.not_replaced(dir, &password, e, false).await);
+    }
     let words = new_key.to_words();
-    if !json {
+    // Shown before the commit (on stderr with --json, which keeps stdout
+    // for the JSON).
+    if json {
+        eprintln!("{SAVE_THESE}\n\n{words}\n");
+    } else {
         println!("{SAVE_THESE}");
         println!();
         println!("{words}");
         println!();
     }
-    let (client_id, format) = match s.api.rotate_commit(&s.session, &password).await {
-        Ok(c) => c,
+    let format = match s.api.rotate_commit(&s.session, &password).await {
+        Ok((id, f)) if id == pending => f,
+        Ok(_) => bail!(
+            "The server moved the account to a client id this device didn't upload to. {ROTATION_UNKNOWN}"
+        ),
         // The reply may be lost after the commit went through: ask.
         Err(e) => match s.api.me(&s.session).await {
-            Ok(m) if m.client_id == pending => (pending, KeyFormat::from_u8(m.key_format)?),
-            Ok(_) => return Err(s.not_replaced(&password, s.err(dir, e), !json).await),
+            Ok(m) if m.client_id == pending => KeyFormat::from_u8(m.key_format)?,
+            Ok(_) => return Err(s.not_replaced(dir, &password, s.err(dir, e), true).await),
             Err(_) => bail!(
-                "Couldn't tell whether the key was replaced ({e}). Run `prio sync`: if it says the key was replaced, run `prio login` with the new words{}; otherwise run `prio key rotate` again or `prio key rotate --abort`.",
-                if json { "" } else { " shown above" }
+                "Couldn't tell whether the key was replaced ({e}). {ROTATION_UNKNOWN} Run `prio sync` to finish it."
             ),
         },
     };
-    // From here on only the new key unlocks the account: saved at once.
-    files::write_encryption_key(dir, &new_key)?;
-    let account = AccountFile {
-        server: s.server.as_str().to_string(),
-        email: me.email.clone(),
-        client_id,
-        key_format: format as u8,
-    };
-    files::write_account(dir, &account)?;
-    write_last_client(dir, client_id);
-    let cfg = SyncConfig::session(&s.server, &s.session, client_id, &new_key, format, false);
+    adopt_key(dir, &s.server, &me.email, pending, format, &new_key)?;
+    let cfg = SyncConfig::session(&s.server, &s.session, pending, &new_key, format, false);
     let moved = engine.rejoin(cfg).await.map_err(|e| {
         anyhow!(
             "The key was replaced, but this device couldn't switch to it yet: {e}. Run `prio sync --rejoin`."
@@ -1591,7 +1774,7 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
     })?;
     if json {
         return print_json(&serde_json::json!({
-            "client_id": client_id,
+            "client_id": pending,
             "key_format": format as u8,
             "words": words,
             "applied": moved.applied,

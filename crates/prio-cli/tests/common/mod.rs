@@ -41,14 +41,28 @@ impl Out {
     }
 }
 
-/// The secrets a data dir holds: its session token and raw key, if any.
-fn dir_secrets(data: &Path) -> Vec<String> {
-    ["session.token", "encryption.key"]
-        .iter()
-        .filter_map(|f| std::fs::read_to_string(data.join(f)).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
+/// The secrets a data dir holds: its session token, and its key and a
+/// rotation's pending key, raw and (with `words`) as 24 words.
+fn dir_secrets(data: &Path, words: bool) -> Vec<String> {
+    let read = |f: &str| {
+        std::fs::read_to_string(data.join(f))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let mut keys: Vec<String> = read("encryption.key").into_iter().collect();
+    if let Some(p) = read("encryption.key.pending") {
+        let v: serde_json::Value = serde_json::from_str(&p).expect("pending key JSON");
+        keys.push(v["key"].as_str().expect("pending key").to_string());
+    }
+    let mut out: Vec<String> = read("session.token").into_iter().collect();
+    for k in keys {
+        if words && let Ok(p) = prio_core::key::parse_key(&k) {
+            out.push(p.key.to_words());
+        }
+        out.push(k);
+    }
+    out
 }
 
 /// Secrets a test learned from an output it allowed (a pairing grant, a new
@@ -76,7 +90,9 @@ pub fn run_allowing(
     env: &[(&str, &str)],
     allowed: &[&str],
 ) -> Out {
-    let mut secrets = dir_secrets(data);
+    // The words of a key the dir holds before the run: a run that makes a
+    // key (login, rotate) shows the new one's words once, on purpose.
+    let mut secrets = dir_secrets(data, true);
     secrets.push(prio_core::test_support::TEST_PASSWORD.to_string());
     secrets.extend(REMEMBERED.lock().unwrap().iter().cloned());
     let mut cmd = Command::cargo_bin("prio").unwrap();
@@ -96,7 +112,7 @@ pub fn run_allowing(
         .write_stdin(stdin.to_string())
         .output()
         .unwrap();
-    secrets.extend(dir_secrets(data));
+    secrets.extend(dir_secrets(data, false));
     let out = Out {
         code: out.status.code().unwrap_or(-1),
         stdout: String::from_utf8(out.stdout).unwrap(),

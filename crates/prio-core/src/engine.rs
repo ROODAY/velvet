@@ -398,6 +398,22 @@ impl Engine {
         .await
     }
 
+    /// [`Engine::open_in_memory`] without the meta record a new store
+    /// creates, so it holds no operations: its first [`Engine::sync`] only
+    /// pulls (a read-only copy of an account, e.g. to upload it under a new
+    /// key with [`Engine::upload_to_server`]). Meant for that copy, not for
+    /// commands.
+    pub async fn open_in_memory_bare(cfg: EngineConfig) -> Result<Engine> {
+        Self::start_with(
+            cfg.tz,
+            || async { Ok(taskchampion::storage::inmemory::InMemoryStorage::new()) },
+            |_| async { Ok(false) },
+            PendingSlot::memory(),
+            true,
+        )
+        .await
+    }
+
     /// Engine over SQLite storage in `dir`, owned by a dedicated thread.
     #[cfg(feature = "native")]
     pub async fn open_sqlite(dir: std::path::PathBuf, cfg: EngineConfig) -> Result<Engine> {
@@ -476,12 +492,31 @@ impl Engine {
         W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
         WFut: Future<Output = Result<bool>> + 'static,
     {
+        Self::start_with(tz, make, wipe, pending, false).await
+    }
+
+    /// [`Engine::start`]; with `bare` the store is opened without a meta
+    /// record (see [`Engine::open_in_memory_bare`]).
+    async fn start_with<S, F, Fut, W, WFut>(
+        tz: Tz,
+        make: F,
+        wipe: W,
+        pending: PendingSlot,
+        bare: bool,
+    ) -> Result<Engine>
+    where
+        S: Storage + 'static,
+        F: Fn() -> Fut + MaybeSend + 'static,
+        Fut: Future<Output = Result<S>> + 'static,
+        W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
+        WFut: Future<Output = Result<bool>> + 'static,
+    {
         let (tx, rx) = mpsc::unbounded();
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Shared>>>();
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(run_owner(make, wipe, pending, tz, rx, ready_tx));
+        wasm_bindgen_futures::spawn_local(run_owner(make, wipe, pending, tz, rx, ready_tx, bare));
         #[cfg(not(target_arch = "wasm32"))]
-        let thread = spawn_thread(move || run_owner(make, wipe, pending, tz, rx, ready_tx))?;
+        let thread = spawn_thread(move || run_owner(make, wipe, pending, tz, rx, ready_tx, bare))?;
         let shared = ready_rx.await.map_err(|_| stopped())??;
         #[cfg(all(test, feature = "native"))]
         {
@@ -551,6 +586,7 @@ async fn run_owner<S, F, Fut, W, WFut>(
     tz: Tz,
     rx: mpsc::UnboundedReceiver<Msg>,
     ready_tx: oneshot::Sender<Result<Arc<Shared>>>,
+    bare: bool,
 ) where
     S: Storage,
     F: Fn() -> Fut,
@@ -559,6 +595,7 @@ async fn run_owner<S, F, Fut, W, WFut>(
     WFut: Future<Output = Result<bool>>,
 {
     let store = match make().await {
+        Ok(storage) if bare => Store::open_bare(storage, tz).await,
         Ok(storage) => Store::open(storage, tz).await,
         Err(e) => Err(e),
     };
@@ -2283,6 +2320,39 @@ mod tests {
         // Still usable.
         e.exec(Command::AddTask(new_task("again"))).await.unwrap();
         assert_eq!(e.snapshot().tasks.len(), 1);
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_bare_engine_only_pulls_and_uploads_what_it_pulled() {
+        use crate::test_support::Account;
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+            return;
+        };
+        let acct = Account::new(&srv).await;
+        let a = Engine::open_in_memory(cfg()).await.unwrap();
+        a.exec(Command::AddTask(new_task("kept"))).await.unwrap();
+        a.exec(Command::CreateList {
+            name: "Work".into(),
+        })
+        .await
+        .unwrap();
+        a.sync(acct.config(false)).await.unwrap();
+        let copy = Engine::open_in_memory_bare(cfg()).await.unwrap();
+        assert_eq!(copy.local_operations_for_test().await, 0);
+        let pulled = copy.sync(acct.config(true)).await.unwrap();
+        assert!(!pulled.sent, "a bare engine's sync only pulls");
+        assert_eq!(copy.local_operations_for_test().await, 0);
+        assert_eq!(copy.snapshot().tasks, a.snapshot().tasks);
+        assert_eq!(copy.snapshot().lists, a.snapshot().lists);
+        assert_eq!(copy.snapshot().meta, a.snapshot().meta);
+        // Uploaded elsewhere, the copy carries the same tasks and lists.
+        let other = Account::new(&srv).await;
+        copy.upload_to_server(other.config(false)).await.unwrap();
+        let b = Engine::open_in_memory(cfg()).await.unwrap();
+        b.join(other.config(false), None, None).await.unwrap();
+        assert_eq!(b.snapshot().tasks, a.snapshot().tasks);
+        assert_eq!(b.snapshot().lists, a.snapshot().lists);
     }
 
     #[cfg(feature = "native")]

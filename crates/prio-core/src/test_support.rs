@@ -478,13 +478,22 @@ pub enum Fault {
 /// interrupt a sync part-way. Each connection serves one request.
 pub struct FaultProxy {
     pub url: String,
-    faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault)>>>,
+    faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault, usize)>>>,
 }
 
 impl FaultProxy {
     /// Fails every request whose path contains `route` (e.g. `"add-version"`).
     pub fn fail(&self, route: &str, fault: Fault) {
-        self.faults.lock().unwrap().push((route.to_string(), fault));
+        self.fail_after(route, fault, 0);
+    }
+
+    /// [`FaultProxy::fail`], but the first `pass` matching requests go
+    /// through untouched.
+    pub fn fail_after(&self, route: &str, fault: Fault, pass: usize) {
+        self.faults
+            .lock()
+            .unwrap()
+            .push((route.to_string(), fault, pass));
     }
 
     /// Passes everything through again.
@@ -503,7 +512,7 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
         Some(i) => (rest[..i].to_string(), &rest[i..]),
         None => (rest.to_string(), ""),
     };
-    let faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault)>>> = Default::default();
+    let faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault, usize)>>> = Default::default();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a local port");
     let url = format!(
         "http://{}{base_path}",
@@ -542,9 +551,15 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
             let fault = shared
                 .lock()
                 .unwrap()
-                .iter()
-                .find(|(route, _)| path.contains(route.as_str()))
-                .map(|(_, f)| *f);
+                .iter_mut()
+                .find(|(route, _, _)| path.contains(route.as_str()))
+                .and_then(|(_, f, pass)| match pass {
+                    0 => Some(*f),
+                    n => {
+                        *n -= 1;
+                        None
+                    }
+                });
             const FAILED: &str = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             if fault == Some(Fault::Refuse) {
                 let _ = stream.write_all(FAILED.as_bytes());
