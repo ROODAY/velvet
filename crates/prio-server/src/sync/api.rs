@@ -1,0 +1,352 @@
+//! The sync protocol's four HTTP endpoints, on the core's `Server`.
+//!
+//! Ported from `taskchampion-sync-server` 0.7.1's `src/api/*.rs`
+//! (https://github.com/GothenburgBitFactory/taskchampion-sync-server, MIT
+//! license, (c) Dustin J. Mitchell and contributors), from actix-web to axum:
+//! same paths, content types, headers, size limit and status codes. Unknown
+//! clients are created on their first add-version (upstream's
+//! `create_clients = true`).
+//!
+//! The handlers read the client id from the [`SyncClient`] request extension;
+//! whatever is mounted in front of them decides which ids get that far.
+//!
+//! The core's storage transactions are `!Send`, so its calls can't be awaited
+//! in an axum handler. Each runs on a blocking thread, driven there by
+//! `Handle::block_on` (see [`on_core`]).
+
+use std::future::Future;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::extract::{Extension, Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use taskchampion_sync_server_core::{
+    AddVersionResult, GetVersionResult, NIL_VERSION_ID, ServerError, SnapshotUrgency, VersionId,
+};
+use tracing::error;
+use uuid::Uuid;
+
+use crate::AppState;
+
+/// The content type of history segments (opaque bytes).
+pub(crate) const HISTORY_SEGMENT_CONTENT_TYPE: &str =
+    "application/vnd.taskchampion.history-segment";
+/// The content type of snapshots (opaque bytes).
+pub(crate) const SNAPSHOT_CONTENT_TYPE: &str = "application/vnd.taskchampion.snapshot";
+pub(crate) const VERSION_ID_HEADER: &str = "x-version-id";
+pub(crate) const CLIENT_ID_HEADER: &str = "x-client-id";
+pub(crate) const PARENT_VERSION_ID_HEADER: &str = "x-parent-version-id";
+pub(crate) const SNAPSHOT_REQUEST_HEADER: &str = "x-snapshot-request";
+
+/// Most bytes in a history segment or snapshot: 100 MiB.
+const MAX_SIZE: usize = 100 * 1024 * 1024;
+
+/// The client id a sync request acts for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SyncClient(pub(crate) Uuid);
+
+/// The session row that sent a request, when it came through a session.
+/// Its device isn't pushed about its own upload.
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code)] // inserted by the session route, which comes later
+pub(crate) struct SenderSession(pub(crate) i64);
+
+/// The four endpoints, relative to where they are mounted.
+pub(crate) fn router() -> Router<Arc<AppState>> {
+    Router::new()
+        .route(
+            "/v1/client/add-version/{parent_version_id}",
+            post(add_version),
+        )
+        .route(
+            "/v1/client/get-child-version/{parent_version_id}",
+            get(get_child_version),
+        )
+        .route("/v1/client/add-snapshot/{version_id}", post(add_snapshot))
+        .route("/v1/client/snapshot", get(get_snapshot))
+}
+
+/// Takes the client id from `X-Client-Id` as upstream does: missing or not a
+/// UUID is a `400`. Every id is let through.
+pub(crate) async fn client_id_header(mut req: Request, next: Next) -> Response {
+    let id = req
+        .headers()
+        .get(CLIENT_ID_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Uuid::parse_str(v).ok());
+    match id {
+        Some(id) => {
+            req.extensions_mut().insert(SyncClient(id));
+            next.run(req).await
+        }
+        None => (StatusCode::BAD_REQUEST, "bad x-client-id").into_response(),
+    }
+}
+
+/// `Cache-Control: no-store, max-age=0` on every response, as upstream.
+pub(crate) async fn no_store(mut resp: Response) -> Response {
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, max-age=0"),
+    );
+    resp
+}
+
+/// `POST /v1/client/add-version/{parent}`: the body is a history segment.
+/// `200` with `X-Version-Id` (and `X-Snapshot-Request` when a snapshot is
+/// wanted), or `409` with the expected parent in `X-Parent-Version-Id`.
+async fn add_version(
+    State(state): State<Arc<AppState>>,
+    Extension(SyncClient(client_id)): Extension<SyncClient>,
+    sender: Option<Extension<SenderSession>>,
+    Path(parent_version_id): Path<VersionId>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if content_type(&headers) != HISTORY_SEGMENT_CONTENT_TYPE {
+        return bad_request("Bad content-type");
+    }
+    let body = match read_body(body).await {
+        Ok(body) => body,
+        Err(resp) => return resp,
+    };
+    if body.is_empty() {
+        return bad_request("Empty body");
+    }
+
+    let core = state.clone();
+    let result = on_core(move || async move {
+        let server = &core.sync;
+        loop {
+            return match server
+                .add_version(client_id, parent_version_id, body.to_vec())
+                .await
+            {
+                Err(ServerError::NoSuchClient) => {
+                    // Create the client and repeat the `add_version` call.
+                    let mut txn = server.txn(client_id).await?;
+                    txn.new_client(NIL_VERSION_ID).await?;
+                    txn.commit().await?;
+                    continue;
+                }
+                other => other,
+            };
+        }
+    })
+    .await;
+
+    match result {
+        Ok((AddVersionResult::Ok(version_id), urgency)) => {
+            state
+                .pusher
+                .upload(client_id, sender.map(|Extension(SenderSession(id))| id));
+            let mut resp = StatusCode::OK.into_response();
+            let headers = resp.headers_mut();
+            headers.insert(VERSION_ID_HEADER, header_value(version_id));
+            match urgency {
+                SnapshotUrgency::None => {}
+                SnapshotUrgency::Low => {
+                    headers.insert(
+                        SNAPSHOT_REQUEST_HEADER,
+                        HeaderValue::from_static("urgency=low"),
+                    );
+                }
+                SnapshotUrgency::High => {
+                    headers.insert(
+                        SNAPSHOT_REQUEST_HEADER,
+                        HeaderValue::from_static("urgency=high"),
+                    );
+                }
+            }
+            resp
+        }
+        Ok((AddVersionResult::ExpectedParentVersion(parent_version_id), _)) => (
+            StatusCode::CONFLICT,
+            [(PARENT_VERSION_ID_HEADER, header_value(parent_version_id))],
+        )
+            .into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// `GET /v1/client/get-child-version/{parent}`: `200` with the segment and
+/// both id headers; `404` if there is no such child (or no such client);
+/// `410` if the parent is gone.
+async fn get_child_version(
+    State(state): State<Arc<AppState>>,
+    Extension(SyncClient(client_id)): Extension<SyncClient>,
+    Path(parent_version_id): Path<VersionId>,
+) -> Response {
+    let core = state.clone();
+    let result = on_core(move || async move {
+        core.sync
+            .get_child_version(client_id, parent_version_id)
+            .await
+    })
+    .await;
+    match result {
+        Ok(GetVersionResult::Success {
+            version_id,
+            parent_version_id,
+            history_segment,
+        }) => (
+            [
+                (
+                    header::CONTENT_TYPE.as_str(),
+                    HeaderValue::from_static(HISTORY_SEGMENT_CONTENT_TYPE),
+                ),
+                (VERSION_ID_HEADER, header_value(version_id)),
+                (PARENT_VERSION_ID_HEADER, header_value(parent_version_id)),
+            ],
+            history_segment,
+        )
+            .into_response(),
+        Ok(GetVersionResult::NotFound) => {
+            (StatusCode::NOT_FOUND, "no such version").into_response()
+        }
+        Ok(GetVersionResult::Gone) => {
+            (StatusCode::GONE, "version has been deleted").into_response()
+        }
+        // The client can't tell `NotFound` from `NoSuchClient`; either way it
+        // adds a version next, which creates the client.
+        Err(ServerError::NoSuchClient) => (StatusCode::NOT_FOUND, "no such client").into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// `POST /v1/client/add-snapshot/{version}`: the body is a snapshot. `200`
+/// even when the core declines to keep it.
+async fn add_snapshot(
+    State(state): State<Arc<AppState>>,
+    Extension(SyncClient(client_id)): Extension<SyncClient>,
+    Path(version_id): Path<VersionId>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if content_type(&headers) != SNAPSHOT_CONTENT_TYPE {
+        return bad_request("Bad content-type");
+    }
+    let body = match read_body(body).await {
+        Ok(body) => body,
+        Err(_) => return bad_request("Snapshot over maximum allowed size"),
+    };
+    if body.is_empty() {
+        return bad_request("No snapshot supplied");
+    }
+    let core = state.clone();
+    let result = on_core(move || async move {
+        core.sync
+            .add_snapshot(client_id, version_id, body.to_vec())
+            .await
+    })
+    .await;
+    match result {
+        Ok(()) => StatusCode::OK.into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// `GET /v1/client/snapshot`: `200` with the snapshot and its version in
+/// `X-Version-Id`, or `404`.
+async fn get_snapshot(
+    State(state): State<Arc<AppState>>,
+    Extension(SyncClient(client_id)): Extension<SyncClient>,
+) -> Response {
+    let core = state.clone();
+    let result = on_core(move || async move { core.sync.get_snapshot(client_id).await }).await;
+    match result {
+        Ok(Some((version_id, data))) => (
+            [
+                (
+                    header::CONTENT_TYPE.as_str(),
+                    HeaderValue::from_static(SNAPSHOT_CONTENT_TYPE),
+                ),
+                (VERSION_ID_HEADER, header_value(version_id)),
+            ],
+            data,
+        )
+            .into_response(),
+        Ok(None) => (StatusCode::NOT_FOUND, "no snapshot").into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// Runs a core call on a blocking thread and waits for it. The future is
+/// built and polled there, so it needn't be `Send`.
+async fn on_core<F, Fut, T>(f: F) -> Result<T, ServerError>
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, ServerError>>,
+    T: Send + 'static,
+{
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || handle.block_on(f()))
+        .await
+        .map_err(|e| ServerError::Other(anyhow::anyhow!("sync task failed: {e}")))?
+}
+
+/// The media type without parameters, as actix-web's `content_type()`; `""`
+/// if missing.
+fn content_type(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .map(str::trim)
+        .unwrap_or("")
+}
+
+/// The whole body, or a `400` past [`MAX_SIZE`] (or if reading it fails).
+async fn read_body(body: Body) -> Result<Bytes, Response> {
+    axum::body::to_bytes(body, MAX_SIZE)
+        .await
+        .map_err(|_| bad_request("overflow"))
+}
+
+fn header_value(id: Uuid) -> HeaderValue {
+    // A hyphenated UUID is always a valid header value.
+    HeaderValue::from_str(&id.to_string()).expect("a UUID is a valid header value")
+}
+
+fn bad_request(msg: &'static str) -> Response {
+    (StatusCode::BAD_REQUEST, msg).into_response()
+}
+
+/// `NoSuchClient` is a `404`; anything else is logged and a `500`.
+fn server_error(e: ServerError) -> Response {
+    match e {
+        ServerError::NoSuchClient => (StatusCode::NOT_FOUND, "no such client").into_response(),
+        ServerError::Other(e) => {
+            error!(error = %format!("{e:#}"), "sync request failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_type(v: &'static str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static(v));
+        h
+    }
+
+    #[test]
+    fn content_type_drops_parameters() {
+        assert_eq!(content_type(&HeaderMap::new()), "");
+        assert_eq!(
+            content_type(&with_type(SNAPSHOT_CONTENT_TYPE)),
+            SNAPSHOT_CONTENT_TYPE
+        );
+        assert_eq!(
+            content_type(&with_type("application/vnd.taskchampion.snapshot ; x=1")),
+            SNAPSHOT_CONTENT_TYPE
+        );
+    }
+}

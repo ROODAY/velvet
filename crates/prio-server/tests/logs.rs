@@ -6,8 +6,7 @@ mod common;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use common::{Endpoint, Push, SEGMENT, add_version, post_raw};
-use prio_core::test_support::sync_url;
+use common::{Endpoint, SEGMENT, TestServer, add_version, post_raw};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use uuid::Uuid;
@@ -27,7 +26,6 @@ impl Write for Captured {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn logs_hold_no_client_ids_endpoints_or_bodies() {
-    let Some(url) = sync_url() else { return };
     let captured = Captured::default();
     let writer = captured.clone();
     // The binary's filter, at its most verbose.
@@ -36,7 +34,7 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
         .with(tracing_subscriber::fmt::layer().with_writer(move || writer.clone()))
         .init();
 
-    let push = Push::start(&url, |_| {}).await;
+    let push = TestServer::start(|_| {}).await;
     let ep = Endpoint::start().await;
     let client = Uuid::new_v4();
     let sender = Uuid::new_v4();
@@ -48,9 +46,8 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
         );
     }
     let body: &'static [u8] = b"segment-body-marker";
-    let dev_url = push.device_url(sender);
     let resp = post_raw(
-        &dev_url,
+        &push.base,
         &format!("add-version/{}", Uuid::nil()),
         client,
         SEGMENT,
@@ -64,7 +61,7 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
     ep.wait_for("fail-secretpath", 3).await;
     // A conflict, a refused endpoint and an unregister log too.
     assert_eq!(
-        add_version(&dev_url, client, Uuid::nil()).await.status(),
+        add_version(&push.base, client, Uuid::nil()).await.status(),
         409
     );
     assert_eq!(

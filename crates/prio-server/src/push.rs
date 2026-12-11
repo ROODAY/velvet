@@ -52,9 +52,13 @@ impl Pusher {
         })
     }
 
-    /// Queues "sync now" for every device registered under `client`, except
-    /// `sender`. Returns at once; the pushes go out in the background.
-    pub(crate) fn upload(&self, client: Uuid, sender: Option<Uuid>) {
+    /// Queues "sync now" for every device registered under `client`.
+    /// Returns at once; the pushes go out in the background.
+    ///
+    /// `sender` is the uploading session, if known. Registrations are keyed
+    /// by device, not session, so it can't be matched to one yet and every
+    /// device is pushed.
+    pub(crate) fn upload(&self, client: Uuid, sender: Option<i64>) {
         let this = self.clone();
         tokio::spawn(async move {
             let since = now_ms() - this.inner.ttl_ms;
@@ -65,14 +69,10 @@ impl Pusher {
                     return;
                 }
             };
-            let targets: Vec<Uuid> = regs
-                .into_iter()
-                .map(|r| r.device)
-                .filter(|d| Some(*d) != sender)
-                .collect();
+            let targets: Vec<Uuid> = regs.into_iter().map(|r| r.device).collect();
             debug!(
                 client = %short(&client),
-                sender = %sender.map(|d| short(&d)).unwrap_or_else(|| "unknown".into()),
+                sender = %sender.map(|s| s.to_string()).unwrap_or_else(|| "unknown".into()),
                 devices = targets.len(),
                 "upload"
             );

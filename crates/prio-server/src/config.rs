@@ -3,20 +3,19 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use reqwest::Url;
-
 /// Settings for one prio-server instance.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Address to listen on (`LISTEN`, default `0.0.0.0:8080`).
     pub listen: String,
-    /// The sync server everything is forwarded to (`UPSTREAM`, required).
-    pub upstream: Url,
     /// Path prefix the sync routes are mounted under (`PREFIX`, default empty).
     /// Normalized to `""` or `/<path>` without a trailing slash.
     pub prefix: String,
-    /// Directory holding the SQLite database (`DATA_DIR`).
+    /// Directory holding the SQLite databases (`DATA_DIR`).
     pub data_dir: PathBuf,
+    /// Let any `X-Client-Id` sync on the plain route, without an account
+    /// (`ALLOW_ANY_CLIENT`, tests only).
+    pub allow_any_client: bool,
     /// Accept `http://` push endpoints (`ALLOW_HTTP_ENDPOINTS`, dev only).
     pub allow_http_endpoints: bool,
     /// Push endpoint hosts allowed to register (`ENDPOINT_HOSTS`,
@@ -41,13 +40,13 @@ pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
 pub const DEFAULT_DATA_DIR: &str = "/var/lib/prio-server";
 
 impl Config {
-    /// The spec's defaults for everything but the upstream and the data directory.
-    pub fn new(upstream: Url, data_dir: PathBuf) -> Config {
+    /// The spec's defaults for everything but the data directory.
+    pub fn new(data_dir: PathBuf) -> Config {
         Config {
             listen: DEFAULT_LISTEN.to_string(),
-            upstream,
             prefix: String::new(),
             data_dir,
+            allow_any_client: false,
             allow_http_endpoints: false,
             endpoint_hosts: None,
             coalesce: Duration::from_secs(5),
@@ -58,21 +57,24 @@ impl Config {
         }
     }
 
-    /// Reads `LISTEN`, `UPSTREAM`, `PREFIX`, `DATA_DIR` and `ALLOW_HTTP_ENDPOINTS`.
+    /// Reads `LISTEN`, `PREFIX`, `DATA_DIR`, `ALLOW_ANY_CLIENT`,
+    /// `ALLOW_HTTP_ENDPOINTS` and `ENDPOINT_HOSTS`.
     pub fn from_env() -> Result<Config, String> {
         Config::from_lookup(|k| std::env::var(k).ok())
     }
 
     fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         let set = |k: &str| get(k).filter(|v| !v.trim().is_empty());
-        let upstream = set("UPSTREAM").ok_or("UPSTREAM is required (the sync server's URL)")?;
-        let upstream = parse_upstream(upstream.trim())?;
         let data_dir = set("DATA_DIR").unwrap_or_else(|| DEFAULT_DATA_DIR.to_string());
-        let mut cfg = Config::new(upstream, PathBuf::from(data_dir));
+        let mut cfg = Config::new(PathBuf::from(data_dir));
         if let Some(listen) = set("LISTEN") {
             cfg.listen = listen.trim().to_string();
         }
         cfg.prefix = normalize_prefix(&get("PREFIX").unwrap_or_default())?;
+        cfg.allow_any_client = match get("ALLOW_ANY_CLIENT") {
+            None => false,
+            Some(v) => parse_bool(&v).ok_or("ALLOW_ANY_CLIENT must be true or false")?,
+        };
         cfg.allow_http_endpoints = match get("ALLOW_HTTP_ENDPOINTS") {
             None => false,
             Some(v) => parse_bool(&v).ok_or("ALLOW_HTTP_ENDPOINTS must be true or false")?,
@@ -91,17 +93,6 @@ pub(crate) fn parse_hosts(s: &str) -> Option<Vec<String>> {
         .filter(|h| !h.is_empty() && h != ".")
         .collect();
     (!hosts.is_empty()).then_some(hosts)
-}
-
-fn parse_upstream(s: &str) -> Result<Url, String> {
-    let url = Url::parse(s).map_err(|e| format!("UPSTREAM is not a URL: {e}"))?;
-    if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
-        return Err("UPSTREAM must be an http:// or https:// URL".into());
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        return Err("UPSTREAM must not have a query or fragment".into());
-    }
-    Ok(url)
 }
 
 /// `""`, `"/"` → `""`; `"sync"`, `"/sync/"` → `"/sync"`.
@@ -142,11 +133,11 @@ mod tests {
 
     #[test]
     fn defaults() {
-        let cfg = from(&[("UPSTREAM", "http://prio-sync:8080")]).unwrap();
+        let cfg = from(&[]).unwrap();
         assert_eq!(cfg.listen, "0.0.0.0:8080");
-        assert_eq!(cfg.upstream.as_str(), "http://prio-sync:8080/");
         assert_eq!(cfg.prefix, "");
         assert_eq!(cfg.data_dir, PathBuf::from("/var/lib/prio-server"));
+        assert!(!cfg.allow_any_client);
         assert!(!cfg.allow_http_endpoints);
         assert_eq!(cfg.endpoint_hosts, None);
         assert_eq!(cfg.coalesce, Duration::from_secs(5));
@@ -156,39 +147,35 @@ mod tests {
     #[test]
     fn reads_every_variable() {
         let cfg = from(&[
-            ("UPSTREAM", "http://prio-sync:8080/base/"),
             ("LISTEN", "127.0.0.1:9000"),
             ("PREFIX", "/sync/"),
             ("DATA_DIR", "/data"),
+            ("ALLOW_ANY_CLIENT", "yes"),
             ("ALLOW_HTTP_ENDPOINTS", "true"),
             ("ENDPOINT_HOSTS", " ntfy.example.com, .Example.org ,"),
         ])
         .unwrap();
         assert_eq!(cfg.listen, "127.0.0.1:9000");
-        assert_eq!(cfg.upstream.path(), "/base/");
         assert_eq!(cfg.prefix, "/sync");
         assert_eq!(cfg.data_dir, PathBuf::from("/data"));
+        assert!(cfg.allow_any_client);
         assert!(cfg.allow_http_endpoints);
         assert_eq!(
             cfg.endpoint_hosts,
             Some(vec!["ntfy.example.com".into(), ".example.org".into()])
         );
         // Set but empty: any host.
-        let cfg = from(&[("UPSTREAM", "http://prio-sync"), ("ENDPOINT_HOSTS", " , ")]).unwrap();
+        let cfg = from(&[("ENDPOINT_HOSTS", " , ")]).unwrap();
         assert_eq!(cfg.endpoint_hosts, None);
     }
 
     #[test]
     fn rejects_bad_values() {
-        assert!(from(&[]).is_err());
-        assert!(from(&[("UPSTREAM", "prio-sync:8080")]).is_err());
-        assert!(from(&[("UPSTREAM", "ftp://prio-sync")]).is_err());
-        assert!(from(&[("UPSTREAM", "http://prio-sync/?x=1")]).is_err());
-        let up = ("UPSTREAM", "http://prio-sync");
-        assert!(from(&[up, ("ALLOW_HTTP_ENDPOINTS", "maybe")]).is_err());
-        assert!(from(&[up, ("PREFIX", "/a//b")]).is_err());
-        assert!(from(&[up, ("PREFIX", "/a?b")]).is_err());
-        assert!(from(&[up, ("PREFIX", "C:/Program Files/Git/sync")]).is_err());
+        assert!(from(&[("ALLOW_ANY_CLIENT", "maybe")]).is_err());
+        assert!(from(&[("ALLOW_HTTP_ENDPOINTS", "maybe")]).is_err());
+        assert!(from(&[("PREFIX", "/a//b")]).is_err());
+        assert!(from(&[("PREFIX", "/a?b")]).is_err());
+        assert!(from(&[("PREFIX", "C:/Program Files/Git/sync")]).is_err());
     }
 
     #[test]

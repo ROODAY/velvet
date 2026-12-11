@@ -1,9 +1,9 @@
 //! Shared helpers: an in-process prio-server, a fake UnifiedPush endpoint, a
-//! raw protocol client and a private sync server with an allow list.
+//! raw protocol client and a stock `taskchampion-sync-server`.
 #![allow(dead_code)] // each test binary uses a different subset
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,18 +20,27 @@ use uuid::Uuid;
 pub const SEGMENT: &str = "application/vnd.taskchampion.history-segment";
 pub const SNAPSHOT: &str = "application/vnd.taskchampion.snapshot";
 
-/// An in-process prio-server on a random local port.
-pub struct Push {
+/// An in-process prio-server on a random local port, with
+/// `ALLOW_ANY_CLIENT` on.
+pub struct TestServer {
     /// `http://127.0.0.1:<port><prefix>`: the URL devices sync through.
     pub base: String,
     pub service: PrioServer,
-    _dir: TempDir,
+    _dir: Option<TempDir>,
 }
 
-impl Push {
-    pub async fn start(upstream: &str, tweak: impl FnOnce(&mut Config)) -> Push {
+impl TestServer {
+    pub async fn start(tweak: impl FnOnce(&mut Config)) -> TestServer {
         let dir = TempDir::new().unwrap();
-        let mut cfg = Config::new(upstream.parse().unwrap(), dir.path().to_path_buf());
+        let mut server = TestServer::start_in(dir.path(), tweak).await;
+        server._dir = Some(dir);
+        server
+    }
+
+    /// A server on an existing `DATA_DIR` (left in place afterwards).
+    pub async fn start_in(data_dir: &FsPath, tweak: impl FnOnce(&mut Config)) -> TestServer {
+        let mut cfg = Config::new(data_dir.to_path_buf());
+        cfg.allow_any_client = true;
         cfg.allow_http_endpoints = true; // the fake endpoint is plain http
         cfg.coalesce = Duration::from_millis(300);
         cfg.retry_backoff = Duration::from_millis(50);
@@ -39,16 +48,11 @@ impl Push {
         let prefix = cfg.prefix.clone();
         let service = PrioServer::new(cfg).unwrap();
         let addr = serve(service.router()).await;
-        Push {
+        TestServer {
             base: format!("http://{addr}{prefix}"),
             service,
-            _dir: dir,
+            _dir: None,
         }
-    }
-
-    /// The sync URL of a device with push turned on.
-    pub fn device_url(&self, device: Uuid) -> String {
-        format!("{}/d/{device}", self.base)
     }
 
     pub async fn register(&self, client: Uuid, device: Uuid, endpoint: &str) -> u16 {
@@ -168,7 +172,7 @@ pub async fn post_raw(
     what: &str,
     client: Uuid,
     content_type: &str,
-    body: &'static [u8],
+    body: impl Into<reqwest::Body>,
 ) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{url}/v1/client/{what}"))
@@ -187,7 +191,7 @@ pub async fn add_version(url: &str, client: Uuid, parent: Uuid) -> reqwest::Resp
         &format!("add-version/{parent}"),
         client,
         SEGMENT,
-        b"opaque segment",
+        b"opaque segment".as_slice(),
     )
     .await
 }
@@ -198,26 +202,35 @@ pub fn version_id(resp: &reqwest::Response) -> Uuid {
     Uuid::parse_str(v).unwrap()
 }
 
-/// A private `taskchampion-sync-server` started with `--allow-client-id`.
-/// Killed on drop.
-pub struct AllowListServer {
+/// A stock `taskchampion-sync-server` on a random local port. Killed on
+/// drop; its data directory is the caller's.
+pub struct StockServer {
     pub url: String,
     child: Child,
-    _dir: TempDir,
 }
 
-impl Drop for AllowListServer {
+impl Drop for StockServer {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
-/// The installed `taskchampion-sync-server`: `$TASKCHAMPION_SYNC_SERVER`, or
-/// the one `cargo install` put in `$CARGO_HOME/bin` (CI installs it there).
+/// The installed `taskchampion-sync-server`: `$TASKCHAMPION_SYNC_SERVER`, the
+/// one on `PATH`, or the one `cargo install` put in `$CARGO_HOME/bin` (CI
+/// installs it there).
 fn sync_server_binary() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("TASKCHAMPION_SYNC_SERVER") {
         return Some(PathBuf::from(p));
+    }
+    let name = format!("taskchampion-sync-server{}", std::env::consts::EXE_SUFFIX);
+    let on_path = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(&name))
+            .find(|bin| bin.is_file())
+    });
+    if on_path.is_some() {
+        return on_path;
     }
     let cargo_home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
@@ -226,42 +239,37 @@ fn sync_server_binary() -> Option<PathBuf> {
                 .or_else(|| std::env::var_os("USERPROFILE"))
                 .map(|h| PathBuf::from(h).join(".cargo"))
         })?;
-    let bin = cargo_home.join("bin").join(format!(
-        "taskchampion-sync-server{}",
-        std::env::consts::EXE_SUFFIX
-    ));
+    let bin = cargo_home.join("bin").join(name);
     bin.exists().then_some(bin)
 }
 
-impl AllowListServer {
-    /// `None` (after an `eprintln!`) when the binary isn't installed locally.
-    /// Panics if `CI` is set and it's missing.
-    pub async fn start(allowed: Uuid) -> Option<AllowListServer> {
+impl StockServer {
+    /// Starts the stock server on `data_dir`. `None` (after an `eprintln!`)
+    /// when the binary isn't installed locally. Panics if `CI` is set and
+    /// it's missing.
+    pub async fn start(data_dir: &FsPath) -> Option<StockServer> {
         let Some(bin) = sync_server_binary() else {
             if std::env::var_os("CI").is_some() {
                 panic!("taskchampion-sync-server must be installed when CI is set");
             }
-            eprintln!("taskchampion-sync-server not found; skipping allow-list test");
+            eprintln!("taskchampion-sync-server not found; skipping");
             return None;
         };
         let port = {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap().port()
         };
-        let dir = TempDir::new().unwrap();
         let child = Command::new(bin)
             .args(["--listen", &format!("127.0.0.1:{port}")])
-            .args(["--allow-client-id", &allowed.to_string()])
             .arg("--data-dir")
-            .arg(dir.path())
+            .arg(data_dir)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let server = AllowListServer {
+        let server = StockServer {
             url: format!("http://127.0.0.1:{port}"),
             child,
-            _dir: dir,
         };
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
