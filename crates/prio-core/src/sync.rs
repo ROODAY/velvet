@@ -138,7 +138,7 @@ pub struct SyncOutcome {
 }
 
 /// A sync server's base URL: `http://` or `https://`, a non-empty host, no
-/// surrounding whitespace and no trailing slash.
+/// query or fragment, no surrounding whitespace and no trailing slash.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ServerUrl(String);
 
@@ -155,6 +155,9 @@ impl ServerUrl {
         let host = rest.split(['/', '?', '#']).next().unwrap_or("");
         if host.is_empty() {
             return Err(bad("no host"));
+        }
+        if rest.contains(['?', '#']) {
+            return Err(bad("no query or fragment"));
         }
         Ok(ServerUrl(url.to_string()))
     }
@@ -846,7 +849,6 @@ mod tests {
                 "https://tasks.example.com/sync",
             ),
             ("http://127.0.0.1:8080/", "http://127.0.0.1:8080"),
-            ("http://h/x?y#z", "http://h/x?y#z"),
         ] {
             assert_eq!(ServerUrl::parse(input).unwrap().as_str(), want, "{input}");
         }
@@ -860,6 +862,9 @@ mod tests {
             "https:///x",
             "http://?q",
             "https://#f",
+            "http://h/x?y",
+            "http://h/x#z",
+            "http://h/x?y#z",
         ] {
             let r = ServerUrl::parse(bad);
             assert!(

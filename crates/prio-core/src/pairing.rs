@@ -121,13 +121,13 @@ mod tests {
 
     #[test]
     fn pair_link_round_trips() {
-        let server = ServerUrl::parse("https://tasks.example.com:8443/sync?a=1&b=2").unwrap();
+        let server = ServerUrl::parse("https://tasks.example.com:8443/sync/a/b").unwrap();
         let key = EncryptionKey::generate();
         let link = PairCode::pair_link(&server, "grant_abc-123", &key);
         assert_eq!(
             link,
             format!(
-                "prio://pair?server=https%3A%2F%2Ftasks.example.com%3A8443%2Fsync%3Fa%3D1%26b%3D2&grant=grant_abc-123&key={}",
+                "prio://pair?server=https%3A%2F%2Ftasks.example.com%3A8443%2Fsync%2Fa%2Fb&grant=grant_abc-123&key={}",
                 key.to_raw()
             )
         );
@@ -167,7 +167,7 @@ mod tests {
     fn legacy_join_links_parse() {
         let k = legacy("https://new.example.com/sync");
         let key = k.encode();
-        let server = "https://tasks.example.com/sync?a=1&b=2";
+        let server = "https://tasks.example.com/sync/a/b";
         let link = format!("prio://join?server={}&key={key}", encode_component(server));
         assert_eq!(
             PairCode::parse(&link).unwrap(),
