@@ -54,9 +54,14 @@ export async function spawnPrioServer(port: string): Promise<{ url: string; stop
       LOG_LEVEL: "info",
     },
   });
+  // Kept only until the server is up, for the start-up error; later output is dropped.
   let output = "";
-  proc.stdout.on("data", (d: Buffer) => (output += d.toString()));
-  proc.stderr.on("data", (d: Buffer) => (output += d.toString()));
+  let listening = true;
+  const collect = (d: Buffer) => {
+    if (listening) output += d.toString();
+  };
+  proc.stdout.on("data", collect);
+  proc.stderr.on("data", collect);
   let dead: string | null = null;
   const exited = new Promise<void>((resolve) => {
     proc.once("error", (e) => {
@@ -81,6 +86,8 @@ export async function spawnPrioServer(port: string): Promise<{ url: string; stop
     up = output.includes("prio-server listening") && (await isPrioServer(url));
     if (!up) await new Promise((r) => setTimeout(r, 200));
   }
+  listening = false;
+  output = up ? "" : output;
   if (!up) {
     await stop();
     throw new Error(`prio-server did not start on ${url} (${dead ?? "timeout"}): ${output}`);
