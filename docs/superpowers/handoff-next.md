@@ -152,7 +152,8 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - The web's `parseJoinInput` matches `prio://` case-sensitively and accepts a server URL with `?`; Rust now refuses both. Align them in plan 3.
 - The rejoin guard counts tasks, not lists. A device with synced lists but no live tasks could rejoin a different account and lose those lists locally (ruling R12).
 - Android now clears its move-check mark when a sync fails, because `check_moved` answers `None` when the server is unreachable.
-- The "N changes from this device were added" count counts records, including the meta record (ruling R8).
+- The "N changes from this device were added" count counts the tasks and lists that got an edit, not Prio's internal meta record (ruling R8; the owner asked that the number never be higher than expected).
+- The 180-day expiry of deleted tasks (ruling R7) is fixed inside TaskChampion, and the owner accepted it. Prio has no trash: a delete is final apart from the Undo snackbar.
 - Engine tests still leak one `prio-join-*` and some `prio-wipe3-*` temp dirs per run.
 
 **Plan 2 checked end to end (2026-12-11)** against the `prio-server` image in WSL (`ALLOW_ANY_CLIENT`, `SIGNUP=open`), following the manual checklist:
@@ -175,6 +176,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 **Deferred to later plans** (from plan 1's reviews; details in `.superpowers/sdd/2026-12-10-accounts-1-server/progress.md`, which is excluded from git and exists only on this machine):
 - **Plan 3 (clients; plan 2 did the CLI side of the rest):** an invite is used up even when signup then fails with `409 email_taken`; `device_name` and token names are unbounded and may be empty; show what the `pair` scope means (a grant becomes a non-expiring device session, even from an expiring token); offer `rotate/abort` on `423 rotation_in_progress`; a late sync write from a session that a rotation commit revoked gets `401 signed_out` (not `403 wrong_client`), so the client's error mapping must treat it as signed out.
 - **Plan 5 (deployment):**
+  - **after the owner's devices have moved to accounts, delete the legacy paths:** `prio1:` keys, `prio://join` links, the hidden `key-generate`/`key-set`/`key-info` commands, `ALLOW_ANY_CLIENT` in the harnesses, and the plain-route sync in the apps. The owner prefers clean code to backwards compatibility (they're the only user), as long as no data is lost; these paths exist only so the migration keeps their tasks;
   - the image rename from prio-push loses old push registrations (release note);
   - a client that disconnects after commit can miss a push;
   - `info`'s version and the index page say `0.0.0`;
@@ -200,6 +202,11 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
   - Android: a stale per-isolate prefs cache can let a late move overwrite a newer server; the join form's server field is filled only when empty; background and foreground upload retries may overlap; `tool/e2e.sh` doesn't fail when its second server never starts;
 
 ### Smaller loose ends
+- **Recoverable trash (deferred, owner's idea, 2026-12-11):** deleted tasks recoverable for a while before they expire. That needs Prio's own expiry, with its own window, in place of TaskChampion's fixed 180 days.
+- **Licenses (audit 2026-12-11):** nothing blocks a paid hosting-only service. Before distributing:
+  - ship third-party notices with the web bundle and the APK (there are none yet; tools like cargo-about need the owner's OK), and add a licenses page in the app;
+  - `mobile_scanner` bundles Google's proprietary ML Kit into the APK (Google's terms, no F-Droid). Consider its unbundled variant or a ZXing-based scanner;
+  - published images carry GPL base-image parts (glibc, busybox): link to the upstream sources.
 - **Reminders on a fresh Android 14+ install fire late** (about 2 minutes on the emulator): the app falls back to `inexactAllowWhileIdle` when exact alarms aren't granted, and Android denies `SCHEDULE_EXACT_ALARM` by default. This predates plan 2. Consider asking for the exact-alarm permission from the reminder UI.
 - **Release-build check:** the emulator suite runs debug builds. Before a release, install the signed APK on the Pixel and check that a timed reminder fires and that Mark completed works. A release-build `tool/e2e.sh` scenario would automate this.
 - **`tool/e2e.sh` on a real phone:** `pm clear` and `pm list` need `--user 0`, and the perf scenario uninstalls a release install.

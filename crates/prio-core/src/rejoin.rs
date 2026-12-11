@@ -8,7 +8,7 @@
 //! decides, against the server's current records, which of them to apply.
 //! Both are pure; [`crate::store::Store::replay`] applies the result.
 
-use crate::keys::{MODIFIED, decode_ts, encode_ts};
+use crate::keys::{META_UUID, MODIFIED, decode_ts, encode_ts};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use taskchampion::Operation;
@@ -131,10 +131,12 @@ pub fn collect(ops: &[Operation]) -> Edits {
 }
 
 /// The changes that replay `edits` onto `server` (every record the fresh
-/// replica holds), and how many records (tasks, lists or the meta record)
-/// get at least one applied edit, a created record counting once. That count
-/// is the "N changes from this device" the user is shown. Removals are not
-/// counted: they come from join cleanups and expiry, not from the user.
+/// replica holds), and how many tasks and lists get at least one applied
+/// edit, a created record counting once. That count is the "N changes from
+/// this device" the user is shown, so Prio's internal meta record
+/// isn't counted: the user never sees it as a thing they changed. Removals
+/// aren't counted either: they come from join cleanups and expiry, not from
+/// the user.
 ///
 /// Per edit, with the server's current value `s`: the task is missing and the
 /// device didn't create it, skip; missing and created, create it and apply
@@ -156,6 +158,7 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
     let none = BTreeMap::new();
     for uuid in uuids {
         let props = edits.props.get(&uuid).unwrap_or(&none);
+        let counts = uuid != META_UUID;
         let (task, server_modified) = match server.get(&uuid) {
             Some(task) => {
                 let m = task.get(MODIFIED).and_then(|m| decode_ts(m));
@@ -163,7 +166,7 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
             }
             None if edits.created.contains(&uuid) => {
                 changes.push(Change::Create(uuid));
-                applied += 1;
+                applied += usize::from(counts);
                 (None, 0)
             }
             None => continue,
@@ -193,7 +196,7 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
             }
         }
         if let Some(latest) = latest {
-            if task.is_some() {
+            if task.is_some() && counts {
                 applied += 1;
             }
             let stamp = DateTime::from_timestamp(latest.max(server_modified), 0)
@@ -404,6 +407,14 @@ mod tests {
             plan(&created, &HashMap::new()),
             (vec![Change::Create(U)], 1)
         );
+        // The meta record's edits apply but aren't counted, created or not.
+        let meta = collect(&[upd(META_UUID, "order", Some("a"), Some("b"), 200)]);
+        let server = HashMap::from([(META_UUID, map(&[("order", "a")]))]);
+        let (changes, n) = plan(&meta, &server);
+        assert!(!changes.is_empty());
+        assert_eq!(n, 0);
+        let meta = collect(&[Operation::Create { uuid: META_UUID }]);
+        assert_eq!(plan(&meta, &HashMap::new()).1, 0);
     }
 
     #[test]
