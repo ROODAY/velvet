@@ -9,7 +9,10 @@
 //!
 //! The handlers read the client id from the [`SyncClient`] request extension;
 //! the gate (`crate::gate`) in front of them decides which ids get that far,
-//! and marks writes it refuses with [`WriteBlocked`].
+//! and marks writes it refuses with [`WriteBlocked`]. Writes for an account
+//! re-check that decision once the body is in (`gate::recheck_write`),
+//! holding `AppState::sync_writes` shared until they are written, since key
+//! rotation may have changed it meanwhile.
 //!
 //! The core's storage transactions are `!Send`, so its calls can't be awaited
 //! in an axum handler. Each runs on a blocking thread, driven there by
@@ -34,7 +37,7 @@ use tracing::error;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::gate::refuse;
+use crate::gate::{recheck_write, refuse};
 
 /// The content type of history segments (opaque bytes).
 pub(crate) const HISTORY_SEGMENT_CONTENT_TYPE: &str =
@@ -131,6 +134,14 @@ async fn add_version(
     if body.is_empty() {
         return bad_request("Empty body");
     }
+    let sender = sender.map(|Extension(SenderSession(id))| id);
+    let account = account.map(|Extension(SyncAccount(id))| id);
+    let _writes = state.sync_writes.read().await;
+    if let Some(account) = account
+        && let Err(resp) = recheck_write(&state, account, sender, client_id).await
+    {
+        return resp;
+    }
 
     let core = state.clone();
     let result = on_core(move || async move {
@@ -156,8 +167,7 @@ async fn add_version(
     match result {
         Ok((AddVersionResult::Ok(version_id), urgency)) => {
             // An id no account owns (`ALLOW_ANY_CLIENT`) has nobody to push.
-            if let Some(Extension(SyncAccount(account))) = account {
-                let sender = sender.map(|Extension(SenderSession(id))| id);
+            if let Some(account) = account {
                 state.pusher.upload(account, sender);
             }
             let mut resp = StatusCode::OK.into_response();
@@ -236,9 +246,12 @@ async fn get_child_version(
 
 /// `POST /v1/client/add-snapshot/{version}`: the body is a snapshot. `200`
 /// even when the core declines to keep it.
+#[allow(clippy::too_many_arguments)] // one per axum extractor
 async fn add_snapshot(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
+    account: Option<Extension<SyncAccount>>,
+    sender: Option<Extension<SenderSession>>,
     blocked: Option<Extension<WriteBlocked>>,
     Path(SnapshotVersion { version_id }): Path<SnapshotVersion>,
     headers: HeaderMap,
@@ -256,6 +269,13 @@ async fn add_snapshot(
     };
     if body.is_empty() {
         return bad_request("No snapshot supplied");
+    }
+    let _writes = state.sync_writes.read().await;
+    if let Some(Extension(SyncAccount(account))) = account {
+        let sender = sender.map(|Extension(SenderSession(id))| id);
+        if let Err(resp) = recheck_write(&state, account, sender, client_id).await {
+            return resp;
+        }
     }
     let core = state.clone();
     let result = on_core(move || async move {

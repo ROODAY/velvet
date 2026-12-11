@@ -7,5 +7,6 @@
 pub(crate) mod api;
 pub mod db;
 pub(crate) mod pairing;
+pub(crate) mod rotation;
 pub mod scopes;
 pub mod secret;

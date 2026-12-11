@@ -1,0 +1,130 @@
+//! Key rotation: a device moves the account to a new client id, under a new
+//! key. All three calls need a device session and the password.
+//!
+//! - `POST rotate/begin {password}` → `{pending_client_id}`: reserves a new
+//!   client id that the gate accepts for this session only, and write-blocks
+//!   the old one. A rotation already pending is replaced and its rows
+//!   purged.
+//! - The device uploads everything under the pending id.
+//! - `POST rotate/commit {password}` → `{client_id, key_format}`, by the
+//!   session that began it: the account takes the pending id and key format
+//!   2 with Taskwarrior off, every other session is revoked, and the old
+//!   id's rows are purged. `409 no_rotation` if this session has no pending
+//!   rotation, `409 rotation_incomplete` if nothing was uploaded.
+//! - `POST rotate/abort {password}` → `204`, from any device of the
+//!   account: purges the pending id's rows and forgets the rotation.
+//!
+//! Each holds [`AppState::sync_writes`] exclusively while it changes the
+//! rotation and purges, so a sync write that passed the gate earlier can't
+//! land on an id afterwards (`sync::api` re-checks under the shared lock).
+
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::json;
+use tracing::error;
+use uuid::Uuid;
+
+use super::api::{
+    ApiError, ApiResult, Caller, KEY_FORMAT, blocking, check_password, device_caller, json,
+    new_client_id, no_content, read_json,
+};
+use crate::AppState;
+
+#[derive(Deserialize)]
+struct PasswordOnly {
+    password: String,
+}
+
+/// A device session that gave the account's password.
+async fn authorize(state: &AppState, req: Request) -> Result<Caller, ApiError> {
+    let (parts, body) = req.into_parts();
+    let caller = device_caller(state, &parts.headers).await?;
+    let body: PasswordOnly = read_json(body).await?;
+    check_password(state, &parts, &caller.account, body.password).await?;
+    Ok(caller)
+}
+
+/// Deletes `client`'s sync rows.
+async fn purge(state: &AppState, client: Uuid) -> Result<(), ApiError> {
+    let storage = state.sync_storage.clone();
+    blocking(move || storage.purge(client)).await?.map_err(|e| {
+        error!(error = %format!("{e:#}"), "rotation: purging failed");
+        ApiError::internal()
+    })
+}
+
+async fn has_versions(state: &AppState, client: Uuid) -> Result<bool, ApiError> {
+    let storage = state.sync_storage.clone();
+    blocking(move || storage.has_versions(client))
+        .await?
+        .map_err(|e| {
+            error!(error = %format!("{e:#}"), "rotation: reading the sync database failed");
+            ApiError::internal()
+        })
+}
+
+fn conflict(code: &'static str) -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, code)
+}
+
+pub(super) async fn begin(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let caller = authorize(&state, req).await?;
+    let account = caller.account.id;
+    let _writes = state.sync_writes.write().await;
+    // The replaced rotation's rows go first: if purging fails, its row
+    // stays, and the next begin or an abort purges again.
+    let replaced = state.db.rotation(account).await?;
+    if let Some(r) = &replaced {
+        purge(&state, r.pending_client_id).await?;
+    }
+    let pending = new_client_id();
+    let previous = state
+        .db
+        .begin_rotation(account, pending, caller.session.id, state.now_ms())
+        .await?;
+    // Under the lock nothing else can begin; purged above.
+    debug_assert_eq!(previous, replaced.map(|r| r.pending_client_id));
+    json(StatusCode::OK, json!({ "pending_client_id": pending }))
+}
+
+pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let caller = authorize(&state, req).await?;
+    let account = caller.account.id;
+    let _writes = state.sync_writes.write().await;
+    let rotation = state
+        .db
+        .rotation(account)
+        .await?
+        .filter(|r| r.session_id == caller.session.id)
+        .ok_or_else(|| conflict("no_rotation"))?;
+    if !has_versions(&state, rotation.pending_client_id).await? {
+        return Err(conflict("rotation_incomplete"));
+    }
+    let (old, new) = state
+        .db
+        .commit_rotation(account, caller.session.id, KEY_FORMAT)
+        .await?
+        .ok_or_else(|| conflict("no_rotation"))?;
+    // The account has moved; a failed purge is logged (`purge`), not
+    // undone, and the answer stays a success so the device moves too.
+    let _ = purge(&state, old).await;
+    json(
+        StatusCode::OK,
+        json!({ "client_id": new, "key_format": KEY_FORMAT }),
+    )
+}
+
+pub(super) async fn abort(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let caller = authorize(&state, req).await?;
+    let account = caller.account.id;
+    let _writes = state.sync_writes.write().await;
+    if let Some(r) = state.db.rotation(account).await? {
+        // Purged before the row goes, so a failure can be retried.
+        purge(&state, r.pending_client_id).await?;
+        state.db.delete_rotation(account).await?;
+    }
+    no_content()
+}

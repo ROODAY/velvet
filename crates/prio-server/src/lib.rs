@@ -104,6 +104,12 @@ pub(crate) struct AppState {
     pub(crate) sync: Server,
     /// The sync core's storage (the same one; it is shared via an `Arc`).
     pub(crate) sync_storage: SyncStorage,
+    /// Orders sync writes against key rotation. An add-version or
+    /// add-snapshot holds it shared while it re-checks that its client id
+    /// still takes writes and writes; `rotate/*` hold it exclusively while
+    /// they change the rotation and purge, so no write that passed the gate
+    /// earlier lands on an id after it was blocked or purged.
+    pub(crate) sync_writes: tokio::sync::RwLock<()>,
     /// The account API's rate limits.
     pub(crate) limiter: ratelimit::RateLimiter,
     /// Verified against when signing in to an unknown address
@@ -187,6 +193,7 @@ impl PrioServer {
                 mailer,
                 dummy_hash,
                 limiter: ratelimit::RateLimiter::new(),
+                sync_writes: tokio::sync::RwLock::new(()),
                 db,
                 store,
                 pusher,
@@ -244,9 +251,10 @@ impl PrioServer {
 
     /// Deletes expired registrations, decoys older than `UNCONFIRMED_DAYS`,
     /// and, while confirmation is on, accounts whose address is still
-    /// unconfirmed that long (freeing the address). An unconfirmed account
-    /// that has sync data (it synced before confirmation was turned on) is
-    /// kept: the sweeper never deletes tasks.
+    /// unconfirmed that long (freeing the address), with the data of a
+    /// rotation it left pending. An unconfirmed account that has sync data
+    /// (it synced before confirmation was turned on) is kept: the sweeper
+    /// never deletes tasks.
     pub async fn sweep(&self) {
         let state = &self.state;
         let before = now_ms() - push::ttl_ms(state.cfg.registration_ttl);
@@ -282,9 +290,14 @@ impl PrioServer {
         if has_data {
             return Ok(());
         }
+        // Read first: deleting the account deletes the rotation row.
+        let pending = self.state.db.rotation(account.id).await?;
         if self.state.db.delete_unverified_account(account.id).await? {
-            let storage = self.state.sync_storage.clone();
-            tokio::task::spawn_blocking(move || storage.purge(client)).await??;
+            let ids = std::iter::once(client).chain(pending.map(|r| r.pending_client_id));
+            for id in ids {
+                let storage = self.state.sync_storage.clone();
+                tokio::task::spawn_blocking(move || storage.purge(id)).await??;
+            }
             info!(account = account.id, "unconfirmed account removed");
         }
         Ok(())

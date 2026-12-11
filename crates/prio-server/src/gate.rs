@@ -153,6 +153,40 @@ pub(crate) async fn session(
     pass(req, next, client, Some(account.id), blocked).await
 }
 
+/// The rotation part of the gate's check again, for a write about to land:
+/// the gate ran before the body arrived, and a rotation may have begun,
+/// been replaced or committed since. `client` must still be `account`'s id
+/// with no rotation pending (else `423 rotation_in_progress`), or the
+/// pending id of a rotation `sender` began. Otherwise `403 wrong_client` on
+/// the session route, `401 sign_in_required` on the plain one (no
+/// `sender`), as the gate would answer now. Call it holding
+/// `AppState::sync_writes` shared, until the write is done.
+pub(crate) async fn recheck_write(
+    state: &AppState,
+    account: i64,
+    sender: Option<i64>,
+    client: Uuid,
+) -> Result<(), Response> {
+    let refused = || match sender {
+        Some(_) => refuse(StatusCode::FORBIDDEN, "wrong_client"),
+        None => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
+    };
+    let Some(owner) = state.db.account_by_id(account).await.map_err(db_failed)? else {
+        return Err(refused());
+    };
+    let rotation = state.db.rotation(account).await.map_err(db_failed)?;
+    if client == owner.client_id {
+        return match rotation {
+            None => Ok(()),
+            Some(_) => Err(refuse(StatusCode::LOCKED, "rotation_in_progress")),
+        };
+    }
+    match rotation {
+        Some(r) if r.pending_client_id == client && Some(r.session_id) == sender => Ok(()),
+        _ => Err(refused()),
+    }
+}
+
 /// The plain (Taskwarrior) route's check.
 pub(crate) async fn plain(
     State(state): State<Arc<AppState>>,

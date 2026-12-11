@@ -24,6 +24,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Path, Request, State};
+use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
@@ -36,9 +37,9 @@ use tracing::error;
 use uuid::Uuid;
 
 use super::db::{Account, DbError, EmailPurpose, Lookup, Session, SessionKind};
-use super::pairing;
 use super::scopes::Scopes;
 use super::secret::{check_password_rules, hash_password, normalize_email, verify_password};
+use super::{pairing, rotation};
 use crate::config::SignupMode;
 use crate::gate::json_response;
 use crate::{AppState, mail, ms};
@@ -47,7 +48,7 @@ use crate::{AppState, mail, ms};
 pub const MAX_BODY: usize = 16 * 1024;
 
 /// The key format of new accounts.
-const KEY_FORMAT: u8 = 2;
+pub(super) const KEY_FORMAT: u8 = 2;
 
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -73,6 +74,9 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         .route("/reset/confirm", post(reset_confirm))
         .route("/pair", post(pairing::create))
         .route("/pair/redeem", post(pairing::redeem))
+        .route("/rotate/begin", post(rotation::begin))
+        .route("/rotate/commit", post(rotation::commit))
+        .route("/rotate/abort", post(rotation::abort))
         // Answers hold tokens and account details.
         .layer(middleware::map_response(crate::sync::api::no_store))
 }
@@ -97,7 +101,7 @@ impl ApiError {
         }
     }
 
-    fn internal() -> ApiError {
+    pub(super) fn internal() -> ApiError {
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
     }
 }
@@ -125,6 +129,8 @@ fn message(code: &str) -> &'static str {
         "not_found" => "Not found.",
         "email_unconfirmed" => "Confirm your email address first.",
         "grant_invalid" => "The pairing code is invalid, used or expired.",
+        "no_rotation" => "No key replacement is in progress for this device.",
+        "rotation_incomplete" => "Upload the tasks under the new key first.",
         "token_invalid" => "The link is invalid, used or expired.",
         "body_too_large" => "The request body is too large.",
         "bad_request" => "The request body isn't valid JSON for this call.",
@@ -278,7 +284,7 @@ pub(super) fn limit(
 }
 
 /// Runs Argon2 (or anything CPU-heavy) off the async workers.
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(f).await.map_err(|e| {
@@ -308,7 +314,7 @@ fn password_rules(state: &AppState, password: &str) -> Result<(), ApiError> {
 }
 
 /// A random (version 4) client id, from `ring`.
-fn new_client_id() -> Uuid {
+pub(super) fn new_client_id() -> Uuid {
     let mut bytes = [0u8; 16];
     SystemRandom::new()
         .fill(&mut bytes)
@@ -320,8 +326,38 @@ pub(super) fn json(status: StatusCode, body: serde_json::Value) -> ApiResult {
     Ok(json_response(status, body))
 }
 
-fn no_content() -> ApiResult {
+pub(super) fn no_content() -> ApiResult {
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// The caller ([`caller`]), if a device session: `403 device_required` for
+/// a token.
+pub(super) async fn device_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Caller, ApiError> {
+    let caller = caller(state, headers).await?;
+    if caller.session.kind != SessionKind::Device {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "device_required"));
+    }
+    Ok(caller)
+}
+
+/// Checks `password` against the account's: `401 wrong_password`. Guesses
+/// count like signing in (`RATE_LOGIN_PER_MIN`).
+pub(super) async fn check_password(
+    state: &AppState,
+    parts: &Parts,
+    account: &Account,
+    password: String,
+) -> Result<(), ApiError> {
+    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
+    let key = format!("login:{ip}:{}", account.email);
+    limit(state, &key, state.cfg.limits.rate_login_per_min, MINUTE)?;
+    if !verify(password, account.password_hash.clone()).await? {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_password"));
+    }
+    Ok(())
 }
 
 /// `{token, client_id, key_format}` for a new device session.
@@ -643,19 +679,10 @@ struct PasswordBody {
 /// of this account, never the caller.
 async fn password(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let (parts, body) = req.into_parts();
-    let caller = caller(&state, &parts.headers).await?;
-    if caller.session.kind != SessionKind::Device {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "device_required"));
-    }
+    let caller = device_caller(&state, &parts.headers).await?;
     let body: PasswordBody = read_json(body).await?;
     password_rules(&state, &body.new_password)?;
-    // Guessing the current password here counts like signing in.
-    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
-    let key = format!("login:{ip}:{}", caller.account.email);
-    limit(&state, &key, state.cfg.limits.rate_login_per_min, MINUTE)?;
-    if !verify(body.password, caller.account.password_hash.clone()).await? {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_password"));
-    }
+    check_password(&state, &parts, &caller.account, body.password).await?;
     let phc = hash(&state, body.new_password).await?;
     state.db.set_password(caller.account.id, &phc).await?;
     state

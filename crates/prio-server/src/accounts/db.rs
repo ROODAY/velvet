@@ -1038,6 +1038,48 @@ impl Db {
         .await
     }
 
+    /// Finishes the account's pending rotation, if `session_id` began it, in
+    /// one transaction: the account takes the pending client id and
+    /// `key_format` with Taskwarrior off, the rotation row goes, and every
+    /// other session of the account is revoked (their push registrations and
+    /// pairing grants with them). Returns `(old, new)` client ids, `None` if
+    /// there is no such rotation. Purging the old id's rows is the caller's.
+    pub async fn commit_rotation(
+        &self,
+        account_id: i64,
+        session_id: i64,
+        key_format: u8,
+    ) -> Result<Option<(Uuid, Uuid)>> {
+        self.run(move |conn| {
+            let tx = conn.transaction()?;
+            let ids = tx
+                .query_row(
+                    "SELECT a.client_id, r.pending_client_id FROM rotations r
+                     JOIN accounts a ON a.id = r.account_id
+                     WHERE r.account_id = ?1 AND r.session_id = ?2",
+                    params![account_id, session_id],
+                    |r| Ok((uuid_at(r, 0)?, uuid_at(r, 1)?)),
+                )
+                .optional()?;
+            let Some((old, new)) = ids else {
+                return Ok(None);
+            };
+            tx.execute(
+                "UPDATE accounts SET client_id = ?2, key_format = ?3, allow_taskwarrior = 0
+                 WHERE id = ?1",
+                params![account_id, new.to_string(), key_format],
+            )?;
+            tx.execute("DELETE FROM rotations WHERE account_id = ?1", [account_id])?;
+            tx.execute(
+                "DELETE FROM sessions WHERE account_id = ?1 AND id != ?2",
+                params![account_id, session_id],
+            )?;
+            tx.commit()?;
+            Ok(Some((old, new)))
+        })
+        .await
+    }
+
     /// Forgets the account's pending rotation. Returns whether there was one.
     pub async fn delete_rotation(&self, account_id: i64) -> Result<bool> {
         self.run(move |conn| {
@@ -1451,6 +1493,53 @@ mod tests {
         assert_eq!(db.rotation_by_pending(client(11)).await.unwrap(), None);
         assert!(!db.delete_rotation(a.id).await.unwrap());
         assert_eq!(db.rotation(a.id).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn committing_a_rotation_switches_the_account_and_revokes_the_rest() {
+        let db = Db::in_memory().unwrap();
+        // A legacy (format 1) account.
+        let a = db
+            .create_account("ana@example.com", "$argon2id$fake", client(1), 1, NOW)
+            .await
+            .unwrap();
+        let b = account(&db, "bo@example.com", 2).await;
+        let (rotating, _) = device(&db, a.id).await;
+        let (other, _) = device(&db, a.id).await;
+        let (b_session, _) = device(&db, b.id).await;
+        db.set_allow_taskwarrior(a.id, true).await.unwrap();
+        db.begin_rotation(a.id, client(10), rotating.id, NOW)
+            .await
+            .unwrap();
+
+        // Only the session that began it.
+        assert_eq!(db.commit_rotation(a.id, other.id, 2).await.unwrap(), None);
+        assert_eq!(
+            db.commit_rotation(b.id, b_session.id, 2).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            db.commit_rotation(a.id, rotating.id, 2).await.unwrap(),
+            Some((client(1), client(10)))
+        );
+        let after = db.account_by_id(a.id).await.unwrap().unwrap();
+        assert_eq!(
+            (after.client_id, after.key_format, after.allow_taskwarrior),
+            (client(10), 2, false)
+        );
+        assert_eq!(db.rotation(a.id).await.unwrap(), None);
+        let ids = |s: Vec<Session>| s.into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(db.sessions(a.id).await.unwrap()), [rotating.id]);
+        assert_eq!(ids(db.sessions(b.id).await.unwrap()), [b_session.id]);
+        assert_eq!(
+            db.account_by_id(b.id).await.unwrap().unwrap().client_id,
+            client(2)
+        );
+        // Done once.
+        assert_eq!(
+            db.commit_rotation(a.id, rotating.id, 2).await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
