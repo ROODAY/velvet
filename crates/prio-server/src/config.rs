@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use reqwest::Url;
 
-/// Settings for one prio-push instance.
+/// Settings for one prio-server instance.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Address to listen on (`LISTEN`, default `0.0.0.0:8080`).
@@ -38,7 +38,7 @@ pub struct Config {
 /// Default `LISTEN`.
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
 /// Default `DATA_DIR`.
-pub const DEFAULT_DATA_DIR: &str = "/var/lib/prio-push";
+pub const DEFAULT_DATA_DIR: &str = "/var/lib/prio-server";
 
 impl Config {
     /// The spec's defaults for everything but the upstream and the data directory.
@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(cfg.listen, "0.0.0.0:8080");
         assert_eq!(cfg.upstream.as_str(), "http://prio-sync:8080/");
         assert_eq!(cfg.prefix, "");
-        assert_eq!(cfg.data_dir, PathBuf::from("/var/lib/prio-push"));
+        assert_eq!(cfg.data_dir, PathBuf::from("/var/lib/prio-server"));
         assert!(!cfg.allow_http_endpoints);
         assert_eq!(cfg.endpoint_hosts, None);
         assert_eq!(cfg.coalesce, Duration::from_secs(5));

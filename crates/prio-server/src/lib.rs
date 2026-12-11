@@ -1,4 +1,4 @@
-//! prio-push: a pass-through proxy in front of `taskchampion-sync-server`
+//! prio-server: a pass-through proxy in front of `taskchampion-sync-server`
 //! that sends a content-free "sync now" push to an account's other devices
 //! after each successful upload.
 //!
@@ -35,11 +35,11 @@ pub use push::PUSH_BODY;
 pub use store::Registration;
 
 /// File name of the database inside `DATA_DIR`.
-pub const DB_FILE: &str = "prio-push.sqlite3";
+pub const DB_FILE: &str = "prio-server.sqlite3";
 
-/// A configured prio-push: its database, its HTTP clients and its pusher.
+/// A configured prio-server: its database, its HTTP clients and its pusher.
 #[derive(Clone)]
-pub struct PushService {
+pub struct PrioServer {
     state: Arc<AppState>,
 }
 
@@ -52,9 +52,9 @@ pub(crate) struct AppState {
     pub(crate) pusher: push::Pusher,
 }
 
-impl PushService {
+impl PrioServer {
     /// Opens (or creates) the database in `cfg.data_dir`.
-    pub fn new(cfg: Config) -> Result<PushService, String> {
+    pub fn new(cfg: Config) -> Result<PrioServer, String> {
         std::fs::create_dir_all(&cfg.data_dir)
             .map_err(|e| format!("creating DATA_DIR failed: {e}"))?;
         let store = store::Store::open(&cfg.data_dir.join(DB_FILE))
@@ -66,7 +66,7 @@ impl PushService {
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
         let pusher = push::Pusher::new(store.clone(), &cfg)
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
-        Ok(PushService {
+        Ok(PrioServer {
             state: Arc::new(AppState {
                 cfg,
                 store,
@@ -180,7 +180,7 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// The log filter: prio-push's own events at `level`; other crates' (hyper,
+/// The log filter: prio-server's own events at `level`; other crates' (hyper,
 /// reqwest) at warn and above only, since their debug output names the hosts
 /// and ports they connect to, push endpoints included.
 pub fn log_filter(level: tracing::Level) -> tracing_subscriber::filter::Targets {
@@ -188,7 +188,7 @@ pub fn log_filter(level: tracing::Level) -> tracing_subscriber::filter::Targets 
     let ours = LevelFilter::from_level(level);
     tracing_subscriber::filter::Targets::new()
         .with_default(ours.min(LevelFilter::WARN))
-        .with_target("prio_push", ours)
+        .with_target("prio_server", ours)
 }
 
 /// A short, stable tag for an id in logs, so the id itself is never logged.

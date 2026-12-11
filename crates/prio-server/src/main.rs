@@ -1,7 +1,7 @@
-//! The prio-push binary. Configuration is read from the environment; see the
-//! crate docs and `deploy/push/README.md`.
+//! The prio-server binary. Configuration is read from the environment; see the
+//! crate docs and `deploy/server/README.md`.
 //!
-//! `prio-push healthcheck` checks a running instance's `/healthz` on the
+//! `prio-server healthcheck` checks a running instance's `/healthz` on the
 //! `LISTEN` port and exits 0 or 1, for container health checks (the image has
 //! no shell or curl).
 
@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use prio_push::{Config, DEFAULT_LISTEN, PushService};
+use prio_server::{Config, DEFAULT_LISTEN, PrioServer};
 use tracing::{error, info};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -29,7 +29,7 @@ async fn main() -> ExitCode {
     };
     let listen = cfg.listen.clone();
     let prefix = cfg.prefix.clone();
-    let service = match PushService::new(cfg) {
+    let service = match PrioServer::new(cfg) {
         Ok(s) => s,
         Err(e) => {
             error!("{e}");
@@ -44,7 +44,7 @@ async fn main() -> ExitCode {
         }
     };
     service.spawn_sweeper();
-    info!(%listen, prefix = %if prefix.is_empty() { "/" } else { &prefix }, "prio-push listening");
+    info!(%listen, prefix = %if prefix.is_empty() { "/" } else { &prefix }, "prio-server listening");
     match axum::serve(listener, service.router())
         .with_graceful_shutdown(shutdown())
         .await
@@ -64,7 +64,7 @@ fn init_logging() {
         .and_then(|l| l.parse::<tracing::Level>().ok())
         .unwrap_or(tracing::Level::INFO);
     tracing_subscriber::registry()
-        .with(prio_push::log_filter(level))
+        .with(prio_server::log_filter(level))
         .with(tracing_subscriber::fmt::layer().with_target(false))
         .init();
 }

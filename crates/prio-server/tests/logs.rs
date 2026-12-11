@@ -32,7 +32,7 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
     let writer = captured.clone();
     // The binary's filter, at its most verbose.
     tracing_subscriber::registry()
-        .with(prio_push::log_filter(tracing::Level::TRACE))
+        .with(prio_server::log_filter(tracing::Level::TRACE))
         .with(tracing_subscriber::fmt::layer().with_writer(move || writer.clone()))
         .init();
 
@@ -99,7 +99,7 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
         "secretpath".to_string(),
         "push.example.com".to_string(),
         String::from_utf8(body.to_vec()).unwrap(),
-        prio_push::PUSH_BODY.to_string(),
+        prio_server::PUSH_BODY.to_string(),
     ];
     for f in forbidden {
         assert!(!lower.contains(&f.to_lowercase()), "{f:?} in logs:\n{logs}");

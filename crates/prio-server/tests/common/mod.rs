@@ -1,4 +1,4 @@
-//! Shared helpers: an in-process prio-push, a fake UnifiedPush endpoint, a
+//! Shared helpers: an in-process prio-server, a fake UnifiedPush endpoint, a
 //! raw protocol client and a private sync server with an allow list.
 #![allow(dead_code)] // each test binary uses a different subset
 
@@ -13,18 +13,18 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
-use prio_push::{Config, PushService};
+use prio_server::{Config, PrioServer};
 use tempfile::TempDir;
 use uuid::Uuid;
 
 pub const SEGMENT: &str = "application/vnd.taskchampion.history-segment";
 pub const SNAPSHOT: &str = "application/vnd.taskchampion.snapshot";
 
-/// An in-process prio-push on a random local port.
+/// An in-process prio-server on a random local port.
 pub struct Push {
     /// `http://127.0.0.1:<port><prefix>`: the URL devices sync through.
     pub base: String,
-    pub service: PushService,
+    pub service: PrioServer,
     _dir: TempDir,
 }
 
@@ -37,7 +37,7 @@ impl Push {
         cfg.retry_backoff = Duration::from_millis(50);
         tweak(&mut cfg);
         let prefix = cfg.prefix.clone();
-        let service = PushService::new(cfg).unwrap();
+        let service = PrioServer::new(cfg).unwrap();
         let addr = serve(service.router()).await;
         Push {
             base: format!("http://{addr}{prefix}"),

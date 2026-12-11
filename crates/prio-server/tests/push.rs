@@ -1,4 +1,4 @@
-//! prio-push in front of a real taskchampion-sync-server, with a fake
+//! prio-server in front of a real taskchampion-sync-server, with a fake
 //! UnifiedPush endpoint. Skipped locally when `PRIO_SYNC_URL` is unset.
 
 mod common;
@@ -12,7 +12,7 @@ use prio_core::sync::{ServerUrl, SyncKey};
 use prio_core::test_support::{mem_store, sync_url, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
-use prio_push::PUSH_BODY;
+use prio_server::PUSH_BODY;
 use uuid::Uuid;
 
 const TZ: chrono_tz::Tz = chrono_tz::UTC;
@@ -250,7 +250,7 @@ async fn the_prefix_is_enforced() {
         http.get(format!("{base}/v1/client/snapshot"))
             .header("X-Client-Id", client.to_string())
     };
-    // Outside the prefix: prio-push's own 404, not forwarded.
+    // Outside the prefix: prio-server's own 404, not forwarded.
     assert_eq!(status_of(snapshot(&root)).await, 404);
     assert_eq!(status_of(snapshot(&format!("{root}/syncx"))).await, 404);
     assert_eq!(

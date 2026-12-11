@@ -1488,7 +1488,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "prio-push"
+name = "prio-server"
 version = "0.0.0"
 dependencies = [
  "axum",

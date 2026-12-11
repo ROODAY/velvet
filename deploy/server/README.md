@@ -1,6 +1,6 @@
-# prio-push image
+# prio-server image
 
-`ghcr.io/rooday/prio-push`: prio-push (`crates/prio-push`), the instant-sync service. It's a
+`ghcr.io/rooday/prio-server`: prio-server (`crates/prio-server`), the instant-sync service. It's a
 pass-through proxy in front of `taskchampion-sync-server`. After each successful upload it sends a
 content-free "sync now" UnifiedPush message to the account's other registered devices. Design:
 `docs/superpowers/specs/2026-12-07-instant-sync-design.md`.
@@ -9,7 +9,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 `nonroot`.
 
 - **Port:** `8080`.
-- **Volume:** `/data` holds `prio-push.sqlite3`, the push registrations. Losing it only means
+- **Volume:** `/data` holds `prio-server.sqlite3`, the push registrations. Losing it only means
   devices stop getting pushes until they re-register (the app does on every start). A bind
   mount must be writable by uid `65532` (`nonroot`).
 - **Environment:**
@@ -19,7 +19,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
   | `UPSTREAM`             | (required)     | The sync server, e.g. `http://prio-sync:8080`. A path in it is kept.                      |
   | `LISTEN`               | `0.0.0.0:8080` | Address to listen on.                                                                     |
   | `PREFIX`               | empty          | Path the sync routes are mounted under (see below).                                       |
-  | `DATA_DIR`             | `/data`        | Directory for the SQLite database. Outside the image the default is `/var/lib/prio-push`. |
+  | `DATA_DIR`             | `/data`        | Directory for the SQLite database. Outside the image the default is `/var/lib/prio-server`. |
   | `ALLOW_HTTP_ENDPOINTS` | `false`        | Accept `http://` push endpoints. Dev only; endpoints must be `https://` otherwise.        |
   | `ENDPOINT_HOSTS`       | any host       | Comma-separated push endpoint hosts allowed to register (see below).                      |
   | `LOG_LEVEL`            | `info`         | `error`, `warn`, `info`, `debug` or `trace`. Other crates log at `warn` and above only.   |
@@ -43,14 +43,14 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
   then dropped. Registrations not refreshed for 30 days are deleted; at most 20 per client id (the
   least recently registered is dropped).
 - **Logs** never contain client ids (only an 8-hex-digit hash), endpoints or bodies.
-- **If prio-push is down, sync is down** for every device that syncs through it.
+- **If prio-server is down, sync is down** for every device that syncs through it.
 - **Tags:** as for prio-web: a release tag `vX.Y.Z` publishes `X.Y.Z`, `X.Y` and `latest`; pushes
   to `main` publish `main` and `sha-<short>` only.
 
 ## The prefix
 
-The reverse proxy routes the sync path (the web app uses `<origin>/sync`) to prio-push instead of
-the sync server. Set `PREFIX` to match what arrives at prio-push:
+The reverse proxy routes the sync path (the web app uses `<origin>/sync`) to prio-server instead of
+the sync server. Set `PREFIX` to match what arrives at prio-server:
 
 - the proxy **strips** `/sync` (Caddy `handle_path /sync/*`, Traefik `StripPrefix`): leave
   `PREFIX` empty;
@@ -63,7 +63,7 @@ and registers at `https://tasks.example.com/sync/push/register`.
 ## Endpoint hosts
 
 By default any `https://` endpoint can be registered, and anyone who knows a client id can register
-one, so prio-push will POST `{"t":"sync"}` to a URL of their choosing. On a public deployment, set
+one, so prio-server will POST `{"t":"sync"}` to a URL of their choosing. On a public deployment, set
 `ENDPOINT_HOSTS` to the distributor your devices use: your ntfy host (`ENDPOINT_HOSTS=ntfy.example.com`)
 or the public one (`ENDPOINT_HOSTS=ntfy.sh`).
 
@@ -81,7 +81,7 @@ The image has no shell or curl; the binary checks itself (`/healthz` on the `LIS
 
 ```yaml
 healthcheck:
-  test: ["CMD", "/usr/local/bin/prio-push", "healthcheck"]
+  test: ["CMD", "/usr/local/bin/prio-server", "healthcheck"]
 ```
 
-Build locally from the repository root: `docker build -f deploy/push/Dockerfile -t prio-push .`
+Build locally from the repository root: `docker build -f deploy/server/Dockerfile -t prio-server .`

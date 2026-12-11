@@ -1,12 +1,12 @@
 [package]
-name = "prio-push"
+name = "prio-server"
 version = "0.0.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
 [[bin]]
-name = "prio-push"
+name = "prio-server"
 path = "src/main.rs"
 
 [dependencies]

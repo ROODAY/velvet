@@ -1,4 +1,4 @@
-//! Push registrations, in prio-push's own SQLite database.
+//! Push registrations, in prio-server's own SQLite database.
 //!
 //! One row per `(client id, device)`. `updated_at` (unix milliseconds) drives
 //! the 30-day expiry; `seq` orders rows by last registration for the device cap.
