@@ -9,6 +9,13 @@
 //! Argon2 runs on blocking threads. Sign-in for an unknown address verifies
 //! against a dummy hash of the same cost, so it takes as long as a wrong
 //! password.
+//!
+//! Email (with SMTP): signup mails a verification link, `reset/request` a
+//! reset link (to verified addresses only); mail is sent in the background.
+//! While confirmation is on ([`AppState::confirmation_on`]), an unconfirmed
+//! account's sessions and decoys (signup with a taken address) get `403
+//! email_unconfirmed` everywhere but `logout` and `verify/resend`, and
+//! signing in to an unconfirmed account answers as a wrong password.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -28,12 +35,12 @@ use serde_json::json;
 use tracing::error;
 use uuid::Uuid;
 
-use super::db::{Account, DbError, Session, SessionKind};
+use super::db::{Account, DbError, EmailPurpose, Lookup, Session, SessionKind};
 use super::scopes::Scopes;
 use super::secret::{check_password_rules, hash_password, normalize_email, verify_password};
 use crate::config::SignupMode;
 use crate::gate::json_response;
-use crate::{AppState, now_ms};
+use crate::{AppState, mail, ms};
 
 /// Most bytes in a request body.
 pub const MAX_BODY: usize = 16 * 1024;
@@ -43,6 +50,7 @@ const KEY_FORMAT: u8 = 2;
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// The routes, relative to `<prefix>/account/api`.
@@ -58,6 +66,10 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         .route("/tokens", post(tokens))
         .route("/password", post(password))
         .route("/taskwarrior", post(taskwarrior))
+        .route("/verify", post(verify_email))
+        .route("/verify/resend", post(resend))
+        .route("/reset/request", post(reset_request))
+        .route("/reset/confirm", post(reset_confirm))
         // Answers hold tokens and account details.
         .layer(middleware::map_response(crate::sync::api::no_store))
 }
@@ -108,6 +120,8 @@ fn message(code: &str) -> &'static str {
         "expires_invalid" => "Expiry must be 30 or 90 days, or a future time.",
         "rate_limited" => "Too many tries. Wait and try again.",
         "not_found" => "Not found.",
+        "email_unconfirmed" => "Confirm your email address first.",
+        "token_invalid" => "The link is invalid, used or expired.",
         "body_too_large" => "The request body is too large.",
         "bad_request" => "The request body isn't valid JSON for this call.",
         _ => "The server failed.",
@@ -163,9 +177,29 @@ impl Caller {
     }
 }
 
-/// The session named by `Authorization: Bearer <token>`: `401 signed_out`
-/// if missing, unknown, revoked or expired; `403 account_disabled`.
+/// Any caller, a decoy included ([`any_caller`]).
+pub(crate) enum AnyCaller {
+    Real(Caller),
+    /// A decoy session's id.
+    Decoy(i64),
+}
+
+/// The session named by `Authorization: Bearer <token>`, of an account with
+/// a confirmed address (or confirmation off): `401 signed_out` if missing,
+/// unknown, revoked or expired; `403 account_disabled`; `403
+/// email_unconfirmed` for a decoy or an unconfirmed account.
 pub(crate) async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, ApiError> {
+    match any_caller(state, headers).await? {
+        AnyCaller::Real(c) if !state.unconfirmed(&c.account) => Ok(c),
+        _ => Err(ApiError::new(StatusCode::FORBIDDEN, "email_unconfirmed")),
+    }
+}
+
+/// Like [`caller`], but unconfirmed accounts and decoys pass too.
+pub(crate) async fn any_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AnyCaller, ApiError> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -176,15 +210,20 @@ pub(crate) async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Call
     let Some(token) = token else {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "signed_out"));
     };
-    let now = now_ms();
-    let Some((session, account)) = state.db.session_by_token(token, now).await? else {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "signed_out"));
+    let now = state.now_ms();
+    let (session, account) = match state.db.lookup_session(token, now).await? {
+        None => return Err(ApiError::new(StatusCode::UNAUTHORIZED, "signed_out")),
+        Some(Lookup::Decoy(decoy)) => {
+            state.db.touch_session(decoy.id, now).await?;
+            return Ok(AnyCaller::Decoy(decoy.id));
+        }
+        Some(Lookup::Real(session, account)) => (session, account),
     };
     if account.disabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
     }
     state.db.touch_session(session.id, now).await?;
-    Ok(Caller { session, account })
+    Ok(AnyCaller::Real(Caller { session, account }))
 }
 
 /// The body as `T`: `413` past [`MAX_BODY`], `400 bad_request` if it isn't
@@ -291,7 +330,7 @@ async fn device_session(
             name,
             Scopes::ALL,
             None,
-            now_ms(),
+            state.now_ms(),
         )
         .await?;
     json(
@@ -311,7 +350,8 @@ async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
         StatusCode::OK,
         json!({
             "signup": state.cfg.signup.as_str(),
-            "smtp": false,
+            "smtp": state.mailer.is_some(),
+            "email_confirmation": state.confirmation_on(),
             "version": env!("CARGO_PKG_VERSION"),
         }),
     )
@@ -342,17 +382,71 @@ async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
         // Taken before the address is checked, so someone without a valid
         // invite can't probe which addresses have accounts.
         let code = body.invite.as_deref().unwrap_or("");
-        let taken = !code.is_empty() && state.db.take_invite(code, now_ms()).await?.is_some();
+        let taken = !code.is_empty() && state.db.take_invite(code, state.now_ms()).await?.is_some();
         if !taken {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "invite_invalid"));
         }
     }
     let phc = hash(&state, body.password).await?;
-    let account = state
+    let created = state
         .db
-        .create_account(&body.email, &phc, new_client_id(), KEY_FORMAT, now_ms())
-        .await?;
+        .create_account(
+            &body.email,
+            &phc,
+            new_client_id(),
+            KEY_FORMAT,
+            state.now_ms(),
+        )
+        .await;
+    let account = match created {
+        Ok(account) => account,
+        // The same answer, the same Argon2 work: a decoy session.
+        Err(DbError::EmailTaken) if state.confirmation_on() => {
+            return decoy_signup(&state, &body.email, &body.device_name).await;
+        }
+        Err(e) => return Err(e.into()),
+    };
+    send_verify_mail(&state, &account).await?;
     device_session(&state, &account, &body.device_name, StatusCode::CREATED).await
+}
+
+/// Signup with a taken address while confirmation is on: a decoy session
+/// shaped like a new account's, and at most once a day a notice to the
+/// address.
+async fn decoy_signup(state: &AppState, email: &str, device_name: &str) -> ApiResult {
+    let (decoy, token) = state
+        .db
+        .create_decoy(new_client_id(), device_name, state.now_ms())
+        .await?;
+    let email =
+        normalize_email(email).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
+    if state
+        .limiter
+        .check(&format!("signup-notice:{email}"), 1, DAY)
+    {
+        let (subject, body) = mail::signup_notice();
+        state.send_mail(email, subject, body.to_string());
+    }
+    json(
+        StatusCode::CREATED,
+        json!({ "token": token, "client_id": decoy.client_id, "key_format": KEY_FORMAT }),
+    )
+}
+
+/// Mails `account` a new verification link (with SMTP).
+async fn send_verify_mail(state: &AppState, account: &Account) -> Result<(), ApiError> {
+    if state.mailer.is_none() {
+        return Ok(());
+    }
+    let now = state.now_ms();
+    let expires = now + ms(state.cfg.limits.verify_link);
+    let (_, token) = state
+        .db
+        .create_email_token(account.id, EmailPurpose::Verify, expires, now)
+        .await?;
+    let (subject, body) = mail::verify_mail(&state.cfg.web_url, &token);
+    state.send_mail(account.email.clone(), subject, body);
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -386,7 +480,8 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
         .as_ref()
         .map_or_else(|| state.dummy_hash.clone(), |a| a.password_hash.clone());
     let matched = verify(body.password, phc).await?;
-    let Some(account) = account.filter(|_| matched) else {
+    // An unconfirmed account answers as a wrong password.
+    let Some(account) = account.filter(|a| matched && !state.unconfirmed(a)) else {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_credentials"));
     };
     if account.disabled {
@@ -396,8 +491,11 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
 }
 
 async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
-    let caller = caller(&state, &headers).await?;
-    state.db.revoke_session(caller.session.id).await?;
+    let id = match any_caller(&state, &headers).await? {
+        AnyCaller::Real(caller) => caller.session.id,
+        AnyCaller::Decoy(id) => id,
+    };
+    state.db.revoke_session(id).await?;
     no_content()
 }
 
@@ -420,7 +518,7 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
 async fn sessions(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
     let caller = caller(&state, &headers).await?;
     caller.need(Scopes::ACCOUNT_READ)?;
-    let now = now_ms();
+    let now = state.now_ms();
     let list: Vec<serde_json::Value> = state
         .db
         .sessions(caller.account.id)
@@ -491,7 +589,7 @@ async fn tokens(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bo
     if !caller.session.scopes.contains(scopes) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "scope_exceeds_caller"));
     }
-    let now = now_ms();
+    let now = state.now_ms();
     let expires_ms = match (body.expires_days, body.expires_ms) {
         (None, None) => None,
         (Some(days @ (30 | 90)), None) => Some(now + days * DAY_MS),
@@ -576,6 +674,109 @@ async fn taskwarrior(
         .set_allow_taskwarrior(caller.account.id, body.on)
         .await?;
     json(StatusCode::OK, json!({ "allow_taskwarrior": body.on }))
+}
+
+#[derive(Deserialize)]
+struct TokenOnly {
+    token: String,
+}
+
+fn token_invalid() -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, "token_invalid")
+}
+
+/// `POST verify {token}`: the verification link confirms the address.
+async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
+    let body: TokenOnly = read_json(body).await?;
+    let taken = state
+        .db
+        .take_email_token(&body.token, EmailPurpose::Verify, state.now_ms())
+        .await?
+        .ok_or_else(token_invalid)?;
+    state.db.set_verified(taken.account_id, true).await?;
+    no_content()
+}
+
+/// `POST verify/resend`: any session, decoys included; a new link only for
+/// a real account still unverified.
+async fn resend(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let who = any_caller(&state, &headers).await?;
+    let session = match &who {
+        AnyCaller::Real(caller) => caller.session.id,
+        AnyCaller::Decoy(id) => *id,
+    };
+    let per_hour = state.cfg.limits.rate_resend_per_hour;
+    limit(&state, &format!("resend:{session}"), per_hour, HOUR)?;
+    if let AnyCaller::Real(caller) = who
+        && !caller.account.email_verified
+    {
+        send_verify_mail(&state, &caller.account).await?;
+    }
+    Ok(StatusCode::ACCEPTED.into_response())
+}
+
+#[derive(Deserialize)]
+struct EmailOnly {
+    email: String,
+}
+
+/// `POST reset/request {email}`: always `202`. With SMTP, a verified
+/// address gets a reset link, at most `RATE_RESET_PER_HOUR` an hour.
+async fn reset_request(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
+    let body: EmailOnly = read_json(body).await?;
+    let accepted = Ok(StatusCode::ACCEPTED.into_response());
+    if state.mailer.is_none() {
+        return accepted;
+    }
+    let Ok(email) = normalize_email(&body.email) else {
+        return accepted;
+    };
+    let per_hour = state.cfg.limits.rate_reset_per_hour;
+    if !state
+        .limiter
+        .check(&format!("reset:{email}"), per_hour, HOUR)
+    {
+        return accepted;
+    }
+    let Some(account) = state.db.account_by_email(&email).await? else {
+        return accepted;
+    };
+    if !account.email_verified {
+        return accepted;
+    }
+    let now = state.now_ms();
+    let expires = now + ms(state.cfg.limits.reset_link);
+    let (_, token) = state
+        .db
+        .create_email_token(account.id, EmailPurpose::Reset, expires, now)
+        .await?;
+    let (subject, body) = mail::reset_mail(&state.cfg.web_url, &token);
+    state.send_mail(account.email, subject, body);
+    accepted
+}
+
+#[derive(Deserialize)]
+struct ResetBody {
+    token: String,
+    new_password: String,
+}
+
+/// `POST reset/confirm {token, new_password}`: sets the password, confirms
+/// the address and revokes every session of the account.
+async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
+    let body: ResetBody = read_json(body).await?;
+    // Checked first, so a refused password doesn't use the link up.
+    password_rules(&state, &body.new_password)?;
+    let taken = state
+        .db
+        .take_email_token(&body.token, EmailPurpose::Reset, state.now_ms())
+        .await?
+        .ok_or_else(token_invalid)?;
+    let phc = hash(&state, body.new_password).await?;
+    state.db.set_password(taken.account_id, &phc).await?;
+    state.db.set_verified(taken.account_id, true).await?;
+    state.db.revoke_sessions(taken.account_id, None).await?;
+    no_content()
 }
 
 #[cfg(test)]

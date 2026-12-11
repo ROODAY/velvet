@@ -10,6 +10,9 @@
 //!   tests only) an id no account owns, neither as its client id nor as a
 //!   pending rotation id.
 //!
+//! While email confirmation is on, both routes refuse an unconfirmed
+//! account, and the session route a decoy, with `403 email_unconfirmed`.
+//!
 //! On either route, while the account has a pending rotation, its old client
 //! id is marked [`WriteBlocked`]. Refusals are JSON `{"error": "<code>"}`.
 //!
@@ -25,10 +28,10 @@ use axum::response::{IntoResponse, Response};
 use tracing::{debug, error};
 use uuid::Uuid;
 
-use crate::accounts::db::{Account, DbError};
+use crate::AppState;
+use crate::accounts::db::{Account, DbError, Lookup};
 use crate::accounts::scopes::Scopes;
 use crate::sync::api::{CLIENT_ID_HEADER, SenderSession, SyncAccount, SyncClient, WriteBlocked};
-use crate::{AppState, now_ms};
 
 /// The session route's path parameter.
 const TOKEN_PARAM: &str = "token";
@@ -107,14 +110,19 @@ pub(crate) async fn session(
         .find(|(k, _)| *k == TOKEN_PARAM)
         .map(|(_, v)| v)
         .unwrap_or("");
-    let now = now_ms();
-    let (session, account) = match state.db.session_by_token(token, now).await {
-        Ok(Some(found)) => found,
+    let now = state.now_ms();
+    let (session, account) = match state.db.lookup_session(token, now).await {
+        Ok(Some(Lookup::Real(session, account))) => (session, account),
+        // A decoy never syncs, whatever client id it names.
+        Ok(Some(Lookup::Decoy(_))) => return refuse(StatusCode::FORBIDDEN, "email_unconfirmed"),
         Ok(None) => return refuse(StatusCode::UNAUTHORIZED, "signed_out"),
         Err(e) => return db_failed(e),
     };
     if account.disabled {
         return refuse(StatusCode::FORBIDDEN, "account_disabled");
+    }
+    if state.unconfirmed(&account) {
+        return refuse(StatusCode::FORBIDDEN, "email_unconfirmed");
     }
     // Every session has `sync` (`Db::create_session`); checked all the same,
     // with the account API's refusal.
@@ -160,6 +168,9 @@ pub(crate) async fn plain(
     };
     match owner {
         Some(account) if account.disabled => refuse(StatusCode::FORBIDDEN, "account_disabled"),
+        Some(account) if state.unconfirmed(&account) => {
+            refuse(StatusCode::FORBIDDEN, "email_unconfirmed")
+        }
         Some(account) if account.allow_taskwarrior => {
             let blocked = match state.db.rotation(account.id).await {
                 Ok(r) => r.is_some(),

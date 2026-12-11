@@ -18,6 +18,7 @@
 //! `/healthz` is served at the root, outside the prefix.
 
 pub mod accounts;
+pub mod mail;
 pub mod sync;
 
 mod config;
@@ -29,6 +30,7 @@ mod register;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
@@ -55,8 +57,45 @@ pub struct PrioServer {
     state: Arc<AppState>,
 }
 
+/// The time, in unix milliseconds, for every expiry decision of the
+/// accounts (links, sessions, unconfirmed accounts). Push timing uses the
+/// system clock.
+pub trait Clock: Send + Sync {
+    fn now_ms(&self) -> i64;
+}
+
+/// The system clock (production).
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_ms(&self) -> i64 {
+        now_ms()
+    }
+}
+
+/// The system clock moved forward by hand (tests).
+#[derive(Default)]
+pub struct ManualClock {
+    offset_ms: AtomicI64,
+}
+
+impl ManualClock {
+    pub fn advance(&self, by: Duration) {
+        self.offset_ms.fetch_add(ms(by), Ordering::SeqCst);
+    }
+}
+
+impl Clock for ManualClock {
+    fn now_ms(&self) -> i64 {
+        now_ms() + self.offset_ms.load(Ordering::SeqCst)
+    }
+}
+
 pub(crate) struct AppState {
     pub(crate) cfg: Config,
+    pub(crate) clock: Arc<dyn Clock>,
+    /// Sends email; `None` without SMTP settings.
+    pub(crate) mailer: Option<Arc<dyn mail::Mailer>>,
     /// Accounts, sessions and the rest of `prio-server.sqlite3`.
     pub(crate) db: accounts::db::Db,
     pub(crate) store: push_store::Store,
@@ -64,7 +103,6 @@ pub(crate) struct AppState {
     /// The sync protocol, on `sync_storage`.
     pub(crate) sync: Server,
     /// The sync core's storage (the same one; it is shared via an `Arc`).
-    #[allow(dead_code)] // purges and checks come with accounts
     pub(crate) sync_storage: SyncStorage,
     /// The account API's rate limits.
     pub(crate) limiter: ratelimit::RateLimiter,
@@ -73,9 +111,65 @@ pub(crate) struct AppState {
     pub(crate) dummy_hash: String,
 }
 
+impl AppState {
+    pub(crate) fn now_ms(&self) -> i64 {
+        self.clock.now_ms()
+    }
+
+    /// Whether accounts must confirm their address before they sync: SMTP is
+    /// set and `REQUIRE_EMAIL_CONFIRMATION` is on.
+    pub(crate) fn confirmation_on(&self) -> bool {
+        self.mailer.is_some() && self.cfg.limits.require_email_confirmation
+    }
+
+    /// Whether `account` is held back until it confirms its address.
+    pub(crate) fn unconfirmed(&self, account: &accounts::db::Account) -> bool {
+        self.confirmation_on() && !account.email_verified
+    }
+
+    /// Sends a mail in the background, so answers take as long whether or
+    /// not one is sent. Does nothing without SMTP.
+    pub(crate) fn send_mail(&self, to: String, subject: &'static str, body: String) {
+        let Some(mailer) = self.mailer.clone() else {
+            return;
+        };
+        tokio::spawn(async move {
+            if let Err(e) = mailer.send(&to, subject, &body).await {
+                warn!(error = %e, subject, "sending email failed");
+            }
+        });
+    }
+}
+
 impl PrioServer {
-    /// Opens (or creates) the databases in `cfg.data_dir`.
+    /// Opens (or creates) the databases in `cfg.data_dir`. Mail goes out
+    /// through `SMTP_URL` when it is set.
     pub fn new(cfg: Config) -> Result<PrioServer, String> {
+        let mailer: Option<Arc<dyn mail::Mailer>> = match (&cfg.smtp_url, &cfg.smtp_from) {
+            (Some(url), Some(from)) => Some(Arc::new(mail::SmtpMailer::new(url, from)?)),
+            _ => None,
+        };
+        PrioServer::build(cfg, mailer, Arc::new(SystemClock))
+    }
+
+    /// Like [`PrioServer::new`], with `mailer` sending the mail in place of
+    /// SMTP, and the time from `clock` (tests). Mail is still only sent when
+    /// the SMTP settings are present.
+    pub fn with_mailer(
+        cfg: Config,
+        mailer: Arc<dyn mail::Mailer>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<PrioServer, String> {
+        let smtp = cfg.smtp_url.is_some() && cfg.smtp_from.is_some();
+        PrioServer::build(cfg, smtp.then_some(mailer), clock)
+    }
+
+    fn build(
+        mut cfg: Config,
+        mailer: Option<Arc<dyn mail::Mailer>>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<PrioServer, String> {
+        cfg.check()?;
         std::fs::create_dir_all(&cfg.data_dir)
             .map_err(|e| format!("creating DATA_DIR failed: {e}"))?;
         let db = accounts::db::Db::open(&cfg.data_dir.join(DB_FILE))
@@ -89,6 +183,8 @@ impl PrioServer {
         Ok(PrioServer {
             state: Arc::new(AppState {
                 cfg,
+                clock,
+                mailer,
                 dummy_hash,
                 limiter: ratelimit::RateLimiter::new(),
                 db,
@@ -134,21 +230,64 @@ impl PrioServer {
             .with_state(self.state.clone())
     }
 
-    /// Deletes expired registrations now and then every hour, in the background.
+    /// Runs [`PrioServer::sweep`] now and then every hour, in the background.
     pub fn spawn_sweeper(&self) {
-        let state = self.state.clone();
+        let this = self.clone();
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(60 * 60));
             loop {
                 every.tick().await;
-                let before = now_ms() - push::ttl_ms(state.cfg.registration_ttl);
-                match state.store.expire(before).await {
-                    Ok(0) => {}
-                    Ok(n) => info!(removed = n, "expired registrations removed"),
-                    Err(e) => warn!(error = %e, "expiring registrations failed"),
-                }
+                this.sweep().await;
             }
         });
+    }
+
+    /// Deletes expired registrations, decoys older than `UNCONFIRMED_DAYS`,
+    /// and, while confirmation is on, accounts whose address is still
+    /// unconfirmed that long (freeing the address). An unconfirmed account
+    /// that has sync data (it synced before confirmation was turned on) is
+    /// kept: the sweeper never deletes tasks.
+    pub async fn sweep(&self) {
+        let state = &self.state;
+        let before = now_ms() - push::ttl_ms(state.cfg.registration_ttl);
+        match state.store.expire(before).await {
+            Ok(0) => {}
+            Ok(n) => info!(removed = n, "expired registrations removed"),
+            Err(e) => warn!(error = %e, "expiring registrations failed"),
+        }
+        let before = state.now_ms() - ms(state.cfg.limits.unconfirmed);
+        match state.db.delete_decoys(before).await {
+            Ok(0) => {}
+            Ok(n) => info!(removed = n, "expired decoy sessions removed"),
+            Err(e) => warn!(error = %e, "removing decoy sessions failed"),
+        }
+        if !state.confirmation_on() {
+            return;
+        }
+        let accounts = match state.db.unverified_before(before).await {
+            Ok(a) => a,
+            Err(e) => return warn!(error = %e, "listing unconfirmed accounts failed"),
+        };
+        for account in accounts {
+            if let Err(e) = self.sweep_unconfirmed(&account).await {
+                warn!(account = account.id, error = %e, "removing an unconfirmed account failed");
+            }
+        }
+    }
+
+    async fn sweep_unconfirmed(&self, account: &accounts::db::Account) -> anyhow::Result<()> {
+        let storage = self.state.sync_storage.clone();
+        let client = account.client_id;
+        let has_data = tokio::task::spawn_blocking(move || storage.has_versions(client)).await??;
+        if has_data {
+            return Ok(());
+        }
+        if self.state.db.delete_unverified_account(account.id).await? {
+            let storage = self.state.sync_storage.clone();
+            tokio::task::spawn_blocking(move || storage.purge(client)).await??;
+            info!(account = account.id, "unconfirmed account removed");
+        }
+        Ok(())
     }
 
     /// The account's live registrations, oldest first (for tests and tooling).
@@ -168,6 +307,11 @@ async fn healthz() -> Response {
 
 async fn index() -> String {
     format!("Prio server v{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// `d` in milliseconds.
+pub(crate) fn ms(d: Duration) -> i64 {
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX / 2)
 }
 
 pub(crate) fn now_ms() -> i64 {

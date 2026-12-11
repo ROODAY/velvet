@@ -173,6 +173,25 @@ pub struct Session {
     pub last_used_ms: i64,
 }
 
+/// A decoy session: what signup with a taken address returns while email
+/// confirmation is on. It belongs to no account and can do nothing but sign
+/// out, ask for a new link (which sends nothing) and expire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decoy {
+    pub id: i64,
+    /// The random client id signup answered with.
+    pub client_id: Uuid,
+    pub created_ms: i64,
+}
+
+/// What a session token names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    /// An account's session.
+    Real(Session, Account),
+    Decoy(Decoy),
+}
+
 /// An unused invite.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invite {
@@ -585,6 +604,114 @@ impl Db {
         .await
     }
 
+    /// The unexpired session with `token`: an account's, or a decoy.
+    pub async fn lookup_session(&self, token: &str, now_ms: i64) -> Result<Option<Lookup>> {
+        let hash = hash_token(token);
+        self.run(move |conn| {
+            let decoy = conn
+                .query_row(
+                    "SELECT id, decoy_client_id, created_ms FROM sessions
+                     WHERE token_hash = ?1 AND kind = 'decoy'
+                         AND (expires_ms IS NULL OR expires_ms > ?2)",
+                    params![hash, now_ms],
+                    |r| {
+                        Ok(Decoy {
+                            id: r.get(0)?,
+                            client_id: uuid_at(r, 1)?,
+                            created_ms: r.get(2)?,
+                        })
+                    },
+                )
+                .optional()?;
+            if let Some(decoy) = decoy {
+                return Ok(Some(Lookup::Decoy(decoy)));
+            }
+            Ok(conn
+                .query_row(
+                    &format!(
+                        "SELECT {SESSION}, {ACCOUNT} FROM sessions s
+                         JOIN accounts a ON a.id = s.account_id
+                         WHERE s.token_hash = ?1 AND (s.expires_ms IS NULL OR s.expires_ms > ?2)"
+                    ),
+                    params![hash, now_ms],
+                    |r| Ok(Lookup::Real(session_row(r)?, account_row(r, SESSION_COLS)?)),
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    /// Creates a decoy session with `client_id` and returns it with its token.
+    pub async fn create_decoy(
+        &self,
+        client_id: Uuid,
+        name: &str,
+        now_ms: i64,
+    ) -> Result<(Decoy, String)> {
+        let token = new_token();
+        let hash = hash_token(&token);
+        let name = name.to_string();
+        let decoy = self
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO sessions
+                         (decoy_client_id, token_hash, kind, name, scopes, created_ms,
+                          last_used_ms)
+                     VALUES (?1, ?2, 'decoy', ?3, ?4, ?5, ?5)",
+                    params![
+                        client_id.to_string(),
+                        hash,
+                        name,
+                        Scopes::ALL.names().join(" "),
+                        now_ms
+                    ],
+                )?;
+                Ok(Decoy {
+                    id: conn.last_insert_rowid(),
+                    client_id,
+                    created_ms: now_ms,
+                })
+            })
+            .await?;
+        Ok((decoy, token))
+    }
+
+    /// Deletes the decoys created before `before_ms`. Returns how many.
+    pub async fn delete_decoys(&self, before_ms: i64) -> Result<usize> {
+        self.run(move |conn| {
+            Ok(conn.execute(
+                "DELETE FROM sessions WHERE kind = 'decoy' AND created_ms < ?1",
+                [before_ms],
+            )?)
+        })
+        .await
+    }
+
+    /// The accounts with an unverified address created before `before_ms`.
+    pub async fn unverified_before(&self, before_ms: i64) -> Result<Vec<Account>> {
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {ACCOUNT} FROM accounts a
+                 WHERE a.email_verified = 0 AND a.created_ms < ?1 ORDER BY a.id"
+            ))?;
+            let rows = stmt.query_map([before_ms], |r| account_row(r, 0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+
+    /// Deletes the account if its address is still unverified (like
+    /// [`Db::delete_account`]). Returns whether it did.
+    pub async fn delete_unverified_account(&self, id: i64) -> Result<bool> {
+        self.run(move |conn| {
+            Ok(conn.execute(
+                "DELETE FROM accounts WHERE id = ?1 AND email_verified = 0",
+                [id],
+            )? > 0)
+        })
+        .await
+    }
+
     /// Records a use of the session, unless one was recorded in the last
     /// minute. Returns whether it wrote.
     pub async fn touch_session(&self, id: i64, now_ms: i64) -> Result<bool> {
@@ -981,6 +1108,48 @@ mod tests {
             .create_account("nope", "$argon2id$fake", client(3), 2, NOW)
             .await;
         assert!(matches!(bad, Err(DbError::EmailInvalid)), "{bad:?}");
+    }
+
+    #[tokio::test]
+    async fn decoys_are_found_and_swept() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let (s, token) = device(&db, a.id).await;
+        let (decoy, decoy_token) = db.create_decoy(client(9), "phone", NOW).await.unwrap();
+        assert_eq!(decoy.client_id, client(9));
+        assert_eq!(
+            db.lookup_session(&decoy_token, NOW).await.unwrap(),
+            Some(Lookup::Decoy(decoy.clone()))
+        );
+        assert_eq!(
+            db.lookup_session(&token, NOW).await.unwrap(),
+            Some(Lookup::Real(s, a.clone()))
+        );
+        assert_eq!(db.lookup_session(&new_token(), NOW).await.unwrap(), None);
+        // Not an account's session.
+        assert_eq!(db.session_by_token(&decoy_token, NOW).await.unwrap(), None);
+        assert_eq!(db.sessions(a.id).await.unwrap().len(), 1);
+
+        assert_eq!(db.delete_decoys(NOW).await.unwrap(), 0);
+        assert_eq!(db.delete_decoys(NOW + 1).await.unwrap(), 1);
+        assert_eq!(db.lookup_session(&decoy_token, NOW).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn unverified_accounts_can_be_swept() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let b = account(&db, "bo@example.com", 2).await;
+        db.set_verified(b.id, true).await.unwrap();
+        assert!(db.unverified_before(NOW).await.unwrap().is_empty());
+        assert_eq!(
+            db.unverified_before(NOW + 1).await.unwrap(),
+            vec![a.clone()]
+        );
+        assert!(!db.delete_unverified_account(b.id).await.unwrap());
+        assert!(db.delete_unverified_account(a.id).await.unwrap());
+        assert_eq!(db.account_by_id(a.id).await.unwrap(), None);
+        assert!(db.account_by_id(b.id).await.unwrap().is_some());
     }
 
     #[tokio::test]

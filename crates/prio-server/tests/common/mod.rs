@@ -22,8 +22,11 @@ use uuid::Uuid;
 pub const SEGMENT: &str = "application/vnd.taskchampion.history-segment";
 pub const SNAPSHOT: &str = "application/vnd.taskchampion.snapshot";
 
+/// The test servers' `WEB_URL`.
+pub const WEB_URL: &str = "http://web.test";
+
 /// An in-process prio-server on a random local port, with
-/// `ALLOW_ANY_CLIENT` on.
+/// `ALLOW_ANY_CLIENT` on and `WEB_URL` set to [`WEB_URL`].
 pub struct TestServer {
     /// `http://127.0.0.1:<port><prefix>`: the URL devices sync through.
     pub base: String,
@@ -49,14 +52,35 @@ impl TestServer {
 
     /// A server on an existing `DATA_DIR` (left in place afterwards).
     pub async fn start_in(data_dir: &FsPath, tweak: impl FnOnce(&mut Config)) -> TestServer {
+        TestServer::start_built(data_dir, tweak, |cfg| PrioServer::new(cfg).unwrap()).await
+    }
+
+    /// Like [`TestServer::start`], with the server built by `build` (for
+    /// `PrioServer::with_mailer`).
+    pub async fn start_with(
+        tweak: impl FnOnce(&mut Config),
+        build: impl FnOnce(Config) -> PrioServer,
+    ) -> TestServer {
+        let dir = TempDir::new().unwrap();
+        let mut server = TestServer::start_built(dir.path(), tweak, build).await;
+        server._dir = Some(dir);
+        server
+    }
+
+    async fn start_built(
+        data_dir: &FsPath,
+        tweak: impl FnOnce(&mut Config),
+        build: impl FnOnce(Config) -> PrioServer,
+    ) -> TestServer {
         let mut cfg = Config::new(data_dir.to_path_buf());
+        cfg.web_url = WEB_URL.to_string();
         cfg.allow_any_client = true;
         cfg.allow_http_endpoints = true; // the fake endpoint is plain http
         cfg.coalesce = Duration::from_millis(300);
         cfg.retry_backoff = Duration::from_millis(50);
         tweak(&mut cfg);
         let prefix = cfg.prefix.clone();
-        let service = PrioServer::new(cfg).unwrap();
+        let service = build(cfg);
         let db = Db::open(&data_dir.join(DB_FILE)).unwrap();
         let addr = serve(service.router()).await;
         TestServer {

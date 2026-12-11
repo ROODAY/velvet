@@ -40,6 +40,15 @@ pub struct Config {
     pub trust_forwarded: bool,
     /// Accounts: link lifetimes, rate limits, password rules and Argon2 cost.
     pub limits: Limits,
+    /// The web app's address, which every emailed link points to (`WEB_URL`,
+    /// required): `http(s)://` with a host, without a trailing `/`.
+    pub web_url: String,
+    /// The SMTP server, in lettre's URL form such as
+    /// `smtps://user:pass@mail.example.com:465` (`SMTP_URL`). Set together
+    /// with `smtp_from`, or neither: without them no email is sent.
+    pub smtp_url: Option<String>,
+    /// The sender address, such as `Prio <prio@example.com>` (`SMTP_FROM`).
+    pub smtp_from: Option<String>,
 }
 
 /// `SIGNUP`. Each mode allows what the one before it does: the operator
@@ -216,12 +225,30 @@ impl Config {
             signup: SignupMode::Closed,
             trust_forwarded: false,
             limits: Limits::default(),
+            web_url: String::new(),
+            smtp_url: None,
+            smtp_from: None,
+        }
+    }
+
+    /// Checks the settings that have no usable default: `WEB_URL` (and
+    /// normalizes it), and `SMTP_URL` and `SMTP_FROM` set together.
+    pub(crate) fn check(&mut self) -> Result<(), String> {
+        self.web_url = normalize_web_url(&self.web_url)?;
+        match (&self.smtp_url, &self.smtp_from) {
+            (Some(_), None) => {
+                Err("SMTP_URL is set but SMTP_FROM isn't; set both or neither".into())
+            }
+            (None, Some(_)) => {
+                Err("SMTP_FROM is set but SMTP_URL isn't; set both or neither".into())
+            }
+            _ => Ok(()),
         }
     }
 
     /// Reads `LISTEN`, `PREFIX`, `DATA_DIR`, `ALLOW_ANY_CLIENT`,
-    /// `ALLOW_HTTP_ENDPOINTS`, `ENDPOINT_HOSTS`, `SIGNUP`, `TRUST_FORWARDED`
-    /// and the [`Limits`] variables.
+    /// `ALLOW_HTTP_ENDPOINTS`, `ENDPOINT_HOSTS`, `SIGNUP`, `TRUST_FORWARDED`,
+    /// `WEB_URL`, `SMTP_URL`, `SMTP_FROM` and the [`Limits`] variables.
     pub fn from_env() -> Result<Config, String> {
         Config::from_lookup(|k| std::env::var(k).ok())
     }
@@ -250,7 +277,11 @@ impl Config {
             None => false,
             Some(v) => parse_bool(&v).ok_or("TRUST_FORWARDED must be true or false")?,
         };
+        cfg.web_url = set("WEB_URL").unwrap_or_default();
+        cfg.smtp_url = set("SMTP_URL").map(|v| v.trim().to_string());
+        cfg.smtp_from = set("SMTP_FROM").map(|v| v.trim().to_string());
         cfg.limits = Limits::from_lookup(set)?;
+        cfg.check()?;
         Ok(cfg)
     }
 }
@@ -264,6 +295,23 @@ pub(crate) fn parse_hosts(s: &str) -> Option<Vec<String>> {
         .filter(|h| !h.is_empty() && h != ".")
         .collect();
     (!hosts.is_empty()).then_some(hosts)
+}
+
+/// `"https://web.example/"` → `"https://web.example"`: `http(s)://` with a
+/// host, the trailing `/` removed.
+pub(crate) fn normalize_web_url(s: &str) -> Result<String, String> {
+    const BAD: &str =
+        "WEB_URL must be the web app's http(s):// address, such as https://prio.example.com";
+    let s = s.trim();
+    if s.is_empty() {
+        return Err("WEB_URL is required: the web app's address, used in emailed links".into());
+    }
+    let url = reqwest::Url::parse(s).map_err(|_| BAD)?;
+    let has_host = url.host_str().is_some_and(|h| !h.is_empty());
+    if !matches!(url.scheme(), "http" | "https") || !has_host {
+        return Err(BAD.into());
+    }
+    Ok(s.trim_end_matches('/').to_string())
 }
 
 /// `""`, `"/"` → `""`; `"sync"`, `"/sync/"` → `"/sync"`.
@@ -294,12 +342,53 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    /// `vars`, with `WEB_URL` set unless they name it.
     fn from(vars: &[(&str, &str)]) -> Result<Config, String> {
-        let map: HashMap<String, String> = vars
+        let mut map: HashMap<String, String> = vars
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
+        map.entry("WEB_URL".into())
+            .or_insert_with(|| "https://web.example".into());
         Config::from_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn web_url_is_required_and_smtp_comes_in_pairs() {
+        let cfg = from(&[("WEB_URL", " https://prio.example.com/app/ ")]).unwrap();
+        assert_eq!(cfg.web_url, "https://prio.example.com/app");
+        assert_eq!((cfg.smtp_url, cfg.smtp_from), (None, None));
+        assert_eq!(
+            from(&[("WEB_URL", "http://localhost:8080")])
+                .unwrap()
+                .web_url,
+            "http://localhost:8080"
+        );
+        for bad in [
+            "",
+            " ",
+            "web.example",
+            "ftp://web.example",
+            "https://",
+            "mailto:a@b.c",
+        ] {
+            let err = from(&[("WEB_URL", bad)]).expect_err(bad);
+            assert!(err.contains("WEB_URL"), "{bad}: {err}");
+        }
+        let cfg = from(&[
+            ("SMTP_URL", "smtps://u:p@mail.example.com:465"),
+            ("SMTP_FROM", "Prio <prio@example.com>"),
+        ])
+        .unwrap();
+        assert_eq!(
+            cfg.smtp_url.as_deref(),
+            Some("smtps://u:p@mail.example.com:465")
+        );
+        assert_eq!(cfg.smtp_from.as_deref(), Some("Prio <prio@example.com>"));
+        let err = from(&[("SMTP_URL", "smtp://localhost")]).unwrap_err();
+        assert!(err.contains("SMTP_FROM"), "{err}");
+        let err = from(&[("SMTP_FROM", "prio@example.com")]).unwrap_err();
+        assert!(err.contains("SMTP_URL"), "{err}");
     }
 
     #[test]
