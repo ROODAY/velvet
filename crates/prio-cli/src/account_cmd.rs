@@ -9,10 +9,11 @@ use crate::{host_of, print_json, prompt};
 use anyhow::{Result, anyhow, bail};
 use chrono::Utc;
 use prio_core::PrioError;
-use prio_core::account::{AccountApi, ReqwestHttp, SignedIn};
+use prio_core::account::{AccountApi, ReqwestHttp, SignedIn, TokenExpiry};
 use prio_core::engine::Engine;
 use prio_core::join::JoinMode;
 use prio_core::key::{EncryptionKey, KeyFormat, parse_key};
+use prio_core::pairing::PairCode;
 use prio_core::sync::{
     KeyCheck, ServerProbe, ServerUrl, Session, SyncConfig, SyncOutcome, check_key,
     check_moved_session, probe, session_url,
@@ -90,6 +91,10 @@ pub struct LoginArgs {
     pub key_stdin: bool,
     pub device_name: Option<String>,
     pub mode: Option<LoginMode>,
+    /// The key, already known (a pairing code's, a legacy link's `prio1:`).
+    pub key: Option<String>,
+    /// Signed in with a pairing code (`prio join`), which works once.
+    pub paired: bool,
 }
 
 /// The server for `prio login` without `--server`: the saved one.
@@ -150,8 +155,24 @@ pub async fn login(engine: &Engine, dir: &Path, json: bool, args: LoginArgs) -> 
         Ok(s) => s,
         Err(e) => return Err(login_error(&api, e).await),
     };
+    complete(engine, dir, json, &args, &server, &email, signed, &api).await
+}
+
+/// The rest of a sign-in (login or pairing) with the new session `signed`.
+/// On failure nothing is saved and the session is revoked.
+#[allow(clippy::too_many_arguments)]
+async fn complete(
+    engine: &Engine,
+    dir: &Path,
+    json: bool,
+    args: &LoginArgs,
+    server: &ServerUrl,
+    email: &str,
+    signed: SignedIn,
+    api: &AccountApi<ReqwestHttp>,
+) -> Result<()> {
     let session = signed.session.clone();
-    match signed_in(engine, dir, json, &args, &server, &email, signed).await {
+    match signed_in(engine, dir, json, args, server, email, signed).await {
         Ok(()) => Ok(()),
         Err(e) => {
             // Nothing was saved: don't leave the new session behind.
@@ -171,9 +192,15 @@ enum KeySource {
     Generated,
 }
 
-/// The key for `signed`'s account: `PRIO_KEY`, a legacy `sync.key` or a
-/// saved key of the same client id, else the prompt.
-fn pick_key(dir: &Path, args: &LoginArgs, signed: &SignedIn) -> Result<(EncryptionKey, KeySource)> {
+/// The key for `signed`'s account: a preset one, `PRIO_KEY`, a legacy
+/// `sync.key` or a saved key of the same client id, else the prompt.
+fn pick_key(
+    dir: &Path,
+    args: &LoginArgs,
+    server: &ServerUrl,
+    email: &str,
+    signed: &SignedIn,
+) -> Result<(EncryptionKey, KeySource)> {
     let for_account = |text: &str| -> Result<EncryptionKey> {
         let parsed = parse_key(text)?;
         match parsed.legacy_client_id {
@@ -183,6 +210,9 @@ fn pick_key(dir: &Path, args: &LoginArgs, signed: &SignedIn) -> Result<(Encrypti
             _ => Ok(parsed.key),
         }
     };
+    if let Some(k) = &args.key {
+        return Ok((for_account(k)?, KeySource::Given));
+    }
     if let Some(k) = env("PRIO_KEY") {
         return Ok((for_account(&k)?, KeySource::Given));
     }
@@ -192,10 +222,18 @@ fn pick_key(dir: &Path, args: &LoginArgs, signed: &SignedIn) -> Result<(Encrypti
     {
         return Ok((parsed.key, KeySource::Legacy));
     }
-    if files::read_account(dir).is_some_and(|a| a.client_id == signed.client_id)
+    let account = files::read_account(dir);
+    if account
+        .as_ref()
+        .is_some_and(|a| a.client_id == signed.client_id)
         && let Some(key) = files::read_encryption_key(dir)?
     {
         return Ok((key, KeySource::Given));
+    }
+    if account.is_some_and(|a| a.client_id != signed.client_id && same_account(&a, server, email)) {
+        eprintln!(
+            "This account's encryption key was replaced on another device: enter the new one."
+        );
     }
     let label = "Encryption key (24 words or the key; empty for a new account): ";
     let answer = if args.key_stdin {
@@ -219,7 +257,7 @@ async fn signed_in(
     signed: SignedIn,
 ) -> Result<()> {
     let client_id = signed.client_id;
-    let (key, source) = pick_key(dir, args, &signed)?;
+    let (key, source) = pick_key(dir, args, server, email, &signed)?;
     let cfg = SyncConfig::session(
         server,
         &signed.session,
@@ -280,11 +318,9 @@ async fn signed_in(
         .await?;
     }
     // A sign-in after another device replaced the key: same account, new id.
-    let rotated = account.as_ref().is_some_and(|a| {
-        a.client_id != client_id
-            && a.email.eq_ignore_ascii_case(email)
-            && ServerUrl::parse(&a.server).is_ok_and(|s| s == *server)
-    });
+    let rotated = account
+        .as_ref()
+        .is_some_and(|a| a.client_id != client_id && same_account(a, server, email));
     let mut applied = 0;
     let outcome = match args.mode {
         Some(LoginMode::Upload) => {
@@ -333,7 +369,11 @@ async fn signed_in(
             let replaced =
                 here_before && last.is_some_and(|l| l != client_id) && found == KeyCheck::Unlocks;
             if replaced || engine.check_join(cfg.clone(), last).await?.ask {
-                return Err(anyhow!(join_question(here_before)));
+                return Err(anyhow!(if args.paired {
+                    join_question_paired(here_before)
+                } else {
+                    join_question(here_before)
+                }));
             }
             engine.join(cfg, last, None).await.map_err(explain)?
         }
@@ -676,18 +716,40 @@ fn synced_here(dir: &Path, server: &ServerUrl, last: Option<Uuid>) -> bool {
     read_server(dir).is_some_and(|s| s.url == *server) || legacy.is_some_and(|u| u == *server)
 }
 
+/// Whether `a` is the account `email` on `server`.
+fn same_account(a: &AccountFile, server: &ServerUrl, email: &str) -> bool {
+    a.email.eq_ignore_ascii_case(email) && ServerUrl::parse(&a.server).is_ok_and(|s| s == *server)
+}
+
 /// The question when both this device and the account have tasks.
 /// `recommend_rejoin`: this device synced this server before.
 pub fn join_question(recommend_rejoin: bool) -> String {
+    question_with(recommend_rejoin, "Rerun `prio login`", "rerun `prio login`")
+}
+
+/// [`join_question`] after `prio join`: its pairing code is used up.
+pub fn join_question_paired(recommend_rejoin: bool) -> String {
+    let rerun = "make a new pairing code (this one is used up) and run `prio join <code>`";
+    question_with(recommend_rejoin, &capitalized(rerun), rerun)
+}
+
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+fn question_with(recommend_rejoin: bool, rerun_cap: &str, rerun: &str) -> String {
     let rejoin = "--rejoin (same tasks under a new key: keeps this device's changes)";
     let rest = "--merge (keeps both sides' tasks), --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)";
     if recommend_rejoin {
         format!(
-            "This account already has tasks and so does this device, which synced with this server before: its key was probably replaced. Rerun `prio login` with {rejoin} (recommended), or {rest}."
+            "This account already has tasks and so does this device, which synced with this server before: its key was probably replaced. {rerun_cap} with {rejoin} (recommended), or {rest}."
         )
     } else {
         format!(
-            "This account already has tasks and so does this device: rerun `prio login` with {rejoin}, {rest}."
+            "This account already has tasks and so does this device: {rerun} with {rejoin}, {rest}."
         )
     }
 }
@@ -785,6 +847,770 @@ pub fn shown_client_id(dir: &Path) -> Result<Uuid> {
     Ok(prio_core::sync::SyncKey::decode(&text)?.client_id)
 }
 
+// ---- Pairing, the account, devices and tokens, the password, Taskwarrior,
+// the key (show, rotate) and deleting the account.
+
+const NOT_SIGNED_IN: &str = "Not signed in. Run `prio login`.";
+const DEVICE_ONLY: &str =
+    "This needs this device's own session (`prio login`), not an agent token: unset PRIO_TOKEN.";
+const PAIR_WARNING: &str = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
+const BARE_KEY: &str =
+    "Use `prio login` with a key, or paste a pairing code from another device's Settings.";
+const EXPORT_FIRST: &str = "Export your tasks first: `prio export > tasks.json`.";
+const PAIR_SCOPE: &str = "A token with `pair` can set up devices, which is as strong as a device.";
+const ROTATE_EXPLAIN: &str = "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
+/// The scopes a token can have (`deploy/server/README.md`).
+pub const SCOPES: [&str; 6] = [
+    "sync",
+    "account:read",
+    "devices:write",
+    "tokens:write",
+    "pair",
+    "taskwarrior",
+];
+
+/// This device's session, for the account API: `PRIO_TOKEN` (its server is
+/// `PRIO_SERVER`, else the saved one), else `session.token`.
+struct Signed {
+    server: ServerUrl,
+    session: Session,
+    from_env: bool,
+    api: AccountApi<ReqwestHttp>,
+}
+
+fn signed(dir: &Path) -> Result<Signed> {
+    let (session, from_env) = match env("PRIO_TOKEN") {
+        Some(t) => (
+            Session::new(t.trim().to_string())
+                .map_err(|_| anyhow!("PRIO_TOKEN isn't a valid token"))?,
+            true,
+        ),
+        None => match files::read_session(dir)? {
+            Some(s) => (s, false),
+            None => bail!(NOT_SIGNED_IN),
+        },
+    };
+    let env_server = if from_env { env("PRIO_SERVER") } else { None };
+    let server = match (env_server, saved_server(dir)) {
+        (Some(s), _) => ServerUrl::parse(s.trim())?,
+        (None, Some(s)) => s,
+        (None, None) => {
+            bail!("no server set: set PRIO_SERVER, or run `prio login --server <url>`")
+        }
+    };
+    Ok(Signed {
+        api: api(&server)?,
+        server,
+        session,
+        from_env,
+    })
+}
+
+impl Signed {
+    /// The CLI's words for an account API (or sync) error. A sign-out
+    /// deletes `session.token`; the key and the tasks stay.
+    fn err(&self, dir: &Path, e: PrioError) -> anyhow::Error {
+        match e {
+            PrioError::SignedOut => {
+                if !self.from_env
+                    && let Err(e) = files::remove(dir, files::SESSION_FILE)
+                {
+                    eprintln!("warning: {e}");
+                }
+                anyhow!(SIGNED_OUT)
+            }
+            PrioError::Account { code, .. } if code == "device_required" => anyhow!(DEVICE_ONLY),
+            e => e.into(),
+        }
+    }
+
+    /// Password changes, key rotation and deletion need a device session.
+    fn device_only(&self) -> Result<()> {
+        if self.from_env {
+            bail!(DEVICE_ONLY);
+        }
+        Ok(())
+    }
+
+    async fn me(&self, dir: &Path) -> Result<prio_core::account::Me> {
+        self.api
+            .me(&self.session)
+            .await
+            .map_err(|e| self.err(dir, e))
+    }
+
+    /// The account's client id and key format: `me`, else `account.json`.
+    async fn client(&self, dir: &Path) -> Result<(Uuid, u8)> {
+        match self.api.me(&self.session).await {
+            Ok(me) => Ok((me.client_id, me.key_format)),
+            Err(e) => match files::read_account(dir) {
+                Some(a) if !self.from_env && !matches!(e, PrioError::SignedOut) => {
+                    Ok((a.client_id, a.key_format))
+                }
+                _ => Err(self.err(dir, e)),
+            },
+        }
+    }
+}
+
+/// This device's key: `PRIO_KEY`, else `encryption.key`.
+fn local_key(dir: &Path) -> Result<EncryptionKey> {
+    match env("PRIO_KEY") {
+        Some(k) => Ok(parse_key(&k)?.key),
+        None => files::read_encryption_key(dir)?.ok_or_else(|| {
+            anyhow!("No encryption key on this device. Run `prio login`, or set PRIO_KEY.")
+        }),
+    }
+}
+
+/// `prio join [<code>]`: a pairing code (from `prio pair` or Settings →
+/// Devices), or a legacy `prio://join` link, which signs in instead.
+pub async fn join(
+    engine: &Engine,
+    dir: &Path,
+    json: bool,
+    code: Option<String>,
+    device_name: Option<String>,
+    mode: Option<JoinMode>,
+) -> Result<()> {
+    let text = match code {
+        Some(c) if c != "-" => c,
+        _ => prompt::secret("Pairing code: ")?,
+    };
+    let parsed = match PairCode::parse(&text) {
+        Ok(p) => p,
+        Err(_) if parse_key(&text).is_ok() => bail!(BARE_KEY),
+        Err(e) => return Err(e.into()),
+    };
+    let mode = mode.map(LoginMode::Join);
+    match parsed {
+        PairCode::LegacyJoin { server, key } => {
+            let server = match server {
+                Some(s) => s,
+                None => ServerUrl::parse(&key.url)?,
+            };
+            eprintln!(
+                "This is an older link: sign in to {} instead.",
+                host_of(&server)
+            );
+            let args = LoginArgs {
+                server: Some(server.as_str().to_string()),
+                email: None,
+                key_stdin: false,
+                device_name,
+                mode,
+                key: Some(key.encode()),
+                paired: false,
+            };
+            login(engine, dir, json, args).await
+        }
+        PairCode::Pair { server, grant, key } => {
+            let device = device_name.clone().unwrap_or_else(default_device_name);
+            let api = api(&server)?;
+            let signed = api.redeem(&grant, &device).await.map_err(redeem_error)?;
+            let email = match api.me(&signed.session).await {
+                Ok(me) => me.email,
+                Err(e) => {
+                    let _ = api.logout(&signed.session).await;
+                    return Err(e.into());
+                }
+            };
+            let args = LoginArgs {
+                server: Some(server.as_str().to_string()),
+                email: Some(email.clone()),
+                key_stdin: false,
+                device_name,
+                mode,
+                key: Some(key.to_raw()),
+                paired: true,
+            };
+            complete(engine, dir, json, &args, &server, &email, signed, &api).await
+        }
+    }
+}
+
+fn redeem_error(e: PrioError) -> anyhow::Error {
+    match e {
+        PrioError::Account { code, .. } if code == "grant_invalid" => anyhow!(
+            "This pairing code is used up or expired. Make a new one on the other device (`prio pair`, or Settings → Devices → Set up another device)."
+        ),
+        PrioError::Account { code, .. } if code.starts_with("http_") => {
+            anyhow!("That address isn't a Prio server.")
+        }
+        PrioError::SyncUnreachable(_) => anyhow!("Couldn't reach that address."),
+        e => e.into(),
+    }
+}
+
+/// `prio pair`: a pairing code for another device, shown once.
+pub async fn pair(dir: &Path, json: bool) -> Result<()> {
+    let s = signed(dir)?;
+    let key = local_key(dir)?;
+    let grant = s.api.pair(&s.session).await.map_err(|e| s.err(dir, e))?;
+    let code = PairCode::pair_link(&s.server, &grant.grant, &key);
+    if json {
+        return print_json(&serde_json::json!({
+            "code": code,
+            "expires_ms": grant.expires_ms,
+        }));
+    }
+    eprintln!("{PAIR_WARNING}");
+    eprintln!(
+        "On the other device, run `prio join` and paste it, or paste it in Prio's sign-in screen."
+    );
+    println!("{code}");
+    Ok(())
+}
+
+fn yes_no(b: bool) -> &'static str {
+    if b { "yes" } else { "no" }
+}
+
+fn on_off(b: bool) -> &'static str {
+    if b { "on" } else { "off" }
+}
+
+/// `prio account`: who this device is signed in as. Never the key.
+pub async fn account(dir: &Path, json: bool) -> Result<()> {
+    let s = signed(dir)?;
+    let me = s.me(dir).await?;
+    if json {
+        return print_json(&serde_json::json!({
+            "server": s.server.as_str(),
+            "email": me.email,
+            "email_verified": me.email_verified,
+            "client_id": me.client_id,
+            "key_format": me.key_format,
+            "allow_taskwarrior": me.allow_taskwarrior,
+        }));
+    }
+    println!("server: {}", s.server);
+    println!("email: {}", me.email);
+    println!("verified: {}", yes_no(me.email_verified));
+    println!("client id: {}", me.client_id);
+    println!("key format: {}", me.key_format);
+    println!("Taskwarrior: {}", on_off(me.allow_taskwarrior));
+    Ok(())
+}
+
+/// `prio account delete [--yes]`: deletes the account on the server. This
+/// device keeps its tasks and its key; it is signed out.
+pub async fn account_delete(dir: &Path, json: bool, yes: bool) -> Result<()> {
+    let s = signed(dir)?;
+    s.device_only()?;
+    eprintln!("{EXPORT_FIRST}");
+    let question = format!(
+        "Delete your account on {}? Its tasks are deleted from the server; this device keeps its copy.",
+        host_of(&s.server)
+    );
+    if !prompt::confirm(&question, yes)? {
+        bail!("Nothing was deleted. To delete the account, confirm, or pass `--yes`.");
+    }
+    let password = prompt::secret("Password: ")?;
+    s.api
+        .delete_account(&s.session, &password)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    let mut removed = Vec::new();
+    for f in [files::SESSION_FILE, files::ACCOUNT_FILE] {
+        if files::remove(dir, f)? {
+            removed.push(f);
+        }
+    }
+    if json {
+        return print_json(&serde_json::json!({ "deleted": true, "removed": removed }));
+    }
+    println!(
+        "Deleted your account on {}. This device keeps its tasks and its key; `prio logout --remove-data` removes them.",
+        host_of(&s.server)
+    );
+    Ok(())
+}
+
+/// `prio password [--keep <id>…]`: signs out every other session but the
+/// kept ones (decision 6: all ticked by default).
+pub async fn password(dir: &Path, json: bool, keep: &[i64]) -> Result<()> {
+    let s = signed(dir)?;
+    s.device_only()?;
+    let current = prompt::secret("Current password: ")?;
+    let new = prompt::secret("New password: ")?;
+    let again = prompt::secret("New password again: ")?;
+    if new != again {
+        bail!("The new passwords don't match. Password not changed.");
+    }
+    let email = match files::read_account(dir) {
+        Some(a) => a.email,
+        None => s.me(dir).await?.email,
+    };
+    let local = email.split('@').next().unwrap_or_default().to_string();
+    let strength = prio_core::strength::check(&new, &[&email, &local]);
+    if strength.score < 3 {
+        match &strength.warning {
+            Some(w) => eprintln!("This password is weak: {w}"),
+            None => eprintln!("This password is weak: it is easy to guess."),
+        }
+        for tip in &strength.suggestions {
+            eprintln!("- {tip}");
+        }
+        if !prompt::ask("Use it anyway?")? {
+            bail!("Password not changed.");
+        }
+    }
+    let sessions = s
+        .api
+        .sessions(&s.session)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    let others: Vec<i64> = sessions
+        .iter()
+        .filter(|x| !x.current)
+        .map(|x| x.id)
+        .collect();
+    if let Some(k) = keep.iter().find(|k| !others.contains(k)) {
+        bail!("No other device or token has id {k} (see `prio devices`). Password not changed.");
+    }
+    let revoke: Vec<i64> = others.into_iter().filter(|id| !keep.contains(id)).collect();
+    s.api
+        .change_password(&s.session, &current, &new, &revoke)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    if json {
+        return print_json(&serde_json::json!({ "changed": true, "signed_out": revoke.len() }));
+    }
+    println!("Password changed.");
+    println!("Signed out {} other devices and tokens.", revoke.len());
+    Ok(())
+}
+
+/// A time in milliseconds since the epoch, for `prio devices`.
+fn shown_time(ms: i64) -> String {
+    use chrono::TimeZone;
+    match Utc.timestamp_millis_opt(ms).single() {
+        Some(t) if ms > 0 => t.format("%Y-%m-%d %H:%M UTC").to_string(),
+        _ => "never".to_string(),
+    }
+}
+
+/// `prio devices`: the account's devices and tokens; `*` is this one.
+pub async fn devices(dir: &Path, json: bool) -> Result<()> {
+    let s = signed(dir)?;
+    let list = s
+        .api
+        .sessions(&s.session)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    if json {
+        let v: Vec<_> = list
+            .iter()
+            .map(|x| {
+                serde_json::json!({
+                    "id": x.id,
+                    "kind": x.kind,
+                    "name": x.name,
+                    "scopes": x.scopes,
+                    "created_ms": x.created_ms,
+                    "last_used_ms": x.last_used_ms,
+                    "expires_ms": x.expires_ms,
+                    "current": x.current,
+                })
+            })
+            .collect();
+        return print_json(&v);
+    }
+    println!(
+        "  {:<6} {:<7} {:<30} {:<28} {:<21} EXPIRES",
+        "ID", "KIND", "NAME", "SCOPES", "LAST USED"
+    );
+    for x in &list {
+        let scopes = if x.kind == "token" {
+            x.scopes.join(",")
+        } else {
+            "-".to_string()
+        };
+        let expires = x.expires_ms.map_or_else(|| "never".to_string(), shown_time);
+        println!(
+            "{} {:<6} {:<7} {:<30} {:<28} {:<21} {expires}",
+            if x.current { '*' } else { ' ' },
+            x.id,
+            x.kind,
+            x.name,
+            scopes,
+            shown_time(x.last_used_ms),
+        );
+    }
+    Ok(())
+}
+
+/// `prio devices revoke <id>`: signs that device or token out.
+pub async fn devices_revoke(dir: &Path, json: bool, id: i64) -> Result<()> {
+    let s = signed(dir)?;
+    let own = s
+        .api
+        .sessions(&s.session)
+        .await
+        .ok()
+        .and_then(|l| l.into_iter().find(|x| x.current))
+        .is_some_and(|x| x.id == id);
+    s.api
+        .revoke(&s.session, id)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    if own && !s.from_env {
+        files::remove(dir, files::SESSION_FILE)?;
+    }
+    if json {
+        return print_json(&serde_json::json!({ "revoked": id, "signed_out": own }));
+    }
+    if own {
+        println!("Revoked {id}, this device's own session: signed out.");
+    } else {
+        println!("Revoked {id}.");
+    }
+    Ok(())
+}
+
+/// A token's name: 1 to 100 characters after trimming.
+pub fn token_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    let n = name.chars().count();
+    if !(1..=100).contains(&n) {
+        bail!("A token's name must be 1 to 100 characters.");
+    }
+    Ok(name.to_string())
+}
+
+/// A token's scopes: `sync` first and always, then the others asked for.
+pub fn token_scopes(asked: &[String]) -> Result<Vec<String>> {
+    let mut scopes = vec!["sync".to_string()];
+    for s in asked {
+        let s = s.trim();
+        if !SCOPES.contains(&s) {
+            bail!("unknown scope {s:?}: use {}", SCOPES.join(", "));
+        }
+        if !scopes.iter().any(|x| x == s) {
+            scopes.push(s.to_string());
+        }
+    }
+    Ok(scopes)
+}
+
+/// `--expires`: 30 or 90 (days), or a date (`YYYY-MM-DD`, from 00:00 UTC).
+pub fn token_expiry(arg: Option<&str>, now: chrono::DateTime<Utc>) -> Result<TokenExpiry> {
+    let Some(arg) = arg.map(str::trim) else {
+        return Ok(TokenExpiry::Never);
+    };
+    match arg {
+        "30" => return Ok(TokenExpiry::Days(30)),
+        "90" => return Ok(TokenExpiry::Days(90)),
+        _ => {}
+    }
+    let date = (arg.len() == 10)
+        .then(|| chrono::NaiveDate::parse_from_str(arg, "%Y-%m-%d").ok())
+        .flatten()
+        .ok_or_else(|| anyhow!("--expires takes 30, 90 or a date (YYYY-MM-DD)."))?;
+    let at = date.and_time(chrono::NaiveTime::MIN).and_utc();
+    if at <= now {
+        bail!("The expiry date must be in the future.");
+    }
+    Ok(TokenExpiry::At(at.timestamp_millis()))
+}
+
+/// `prio token create <name> [--scope <s>]… [--expires …]`: prints the
+/// token once, then the settings an agent needs besides the key.
+pub async fn token_create(
+    dir: &Path,
+    json: bool,
+    name: &str,
+    scopes: &[String],
+    expires: Option<&str>,
+) -> Result<()> {
+    let s = signed(dir)?;
+    let name = token_name(name)?;
+    let scopes = token_scopes(scopes)?;
+    let expiry = token_expiry(expires, Utc::now())?;
+    if scopes.iter().any(|x| x == "pair") {
+        eprintln!("{PAIR_SCOPE}");
+    }
+    let (client_id, format) = s.client(dir).await?;
+    let t = s
+        .api
+        .create_token(&s.session, &name, &scopes, expiry)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    if json {
+        return print_json(&serde_json::json!({
+            "id": t.id,
+            "name": name,
+            "scopes": scopes,
+            "token": t.token.as_str(),
+            "server": s.server.as_str(),
+            "client_id": client_id,
+            "key_format": format,
+        }));
+    }
+    println!("{}", t.token.as_str());
+    println!(
+        "PRIO_SERVER={} PRIO_CLIENT_ID={client_id} PRIO_KEY_FORMAT={format}",
+        s.server
+    );
+    eprintln!(
+        "Token {} ({name}) is shown only this once: set it as PRIO_TOKEN. The agent also needs PRIO_KEY (`prio key show --yes-show-key`).",
+        t.id
+    );
+    Ok(())
+}
+
+/// `prio token rm <id>`.
+pub async fn token_rm(dir: &Path, json: bool, id: i64) -> Result<()> {
+    let s = signed(dir)?;
+    if let Ok(list) = s.api.sessions(&s.session).await {
+        match list.iter().find(|x| x.id == id) {
+            None => bail!("No token has id {id} (see `prio devices`)."),
+            Some(x) if x.kind != "token" => {
+                bail!("{id} is a device, not a token: use `prio devices revoke {id}`.")
+            }
+            Some(_) => {}
+        }
+    }
+    s.api
+        .revoke(&s.session, id)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    if json {
+        return print_json(&serde_json::json!({ "removed": id }));
+    }
+    println!("Removed token {id}.");
+    Ok(())
+}
+
+/// `prio key show --yes-show-key [--raw]`: the words, or the raw string.
+pub fn key_show(dir: &Path, json: bool, yes_show_key: bool, raw: bool) -> Result<()> {
+    if !yes_show_key {
+        bail!(
+            "`prio key show` prints your encryption key, which unlocks all your tasks: anyone who sees it can read them. To print it, run `prio key show --yes-show-key` (add `--raw` for the 43-character form)."
+        );
+    }
+    let key = local_key(dir)?;
+    let (name, shown) = if raw {
+        ("raw", key.to_raw())
+    } else {
+        ("words", key.to_words())
+    };
+    if json {
+        return print_json(&serde_json::json!({ name: shown }));
+    }
+    println!("{shown}");
+    Ok(())
+}
+
+/// `prio taskwarrior on|off`: on shows Taskwarrior's three settings, but
+/// never the key itself.
+pub async fn taskwarrior(dir: &Path, json: bool, on: bool) -> Result<()> {
+    let s = signed(dir)?;
+    let now = s
+        .api
+        .set_taskwarrior(&s.session, on)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    if !now {
+        if json {
+            return print_json(&serde_json::json!({ "allow_taskwarrior": false }));
+        }
+        println!("Allow Taskwarrior is off: no Taskwarrior can sync with this account.");
+        return Ok(());
+    }
+    let (client_id, format) = s.client(dir).await?;
+    if json {
+        return print_json(&serde_json::json!({
+            "allow_taskwarrior": true,
+            "server": s.server.as_str(),
+            "client_id": client_id,
+            "key_format": format,
+        }));
+    }
+    println!("Allow Taskwarrior is on. Taskwarrior's settings:");
+    println!("sync.server.url={}", s.server);
+    println!("sync.server.client_id={client_id}");
+    if format == KeyFormat::Raw as u8 {
+        println!("sync.encryption_secret: run `prio key show --raw --yes-show-key`");
+    } else {
+        println!(
+            "This account's key can't be typed into Taskwarrior: run `prio key rotate` first."
+        );
+    }
+    Ok(())
+}
+
+/// `prio key rotate --abort`: drops a pending rotation (this device's or
+/// another's). Nothing pending is fine too.
+pub async fn key_rotate_abort(dir: &Path, json: bool) -> Result<()> {
+    let s = signed(dir)?;
+    s.device_only()?;
+    let password = prompt::secret("Password: ")?;
+    s.api
+        .rotate_abort(&s.session, &password)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    if json {
+        return print_json(&serde_json::json!({ "aborted": true }));
+    }
+    println!("No key rotation is pending now: the old key stays in use.");
+    Ok(())
+}
+
+impl Signed {
+    /// The error for a rotation that failed before its commit: drops it
+    /// (best effort), so the old key keeps working everywhere.
+    async fn not_replaced(
+        &self,
+        password: &str,
+        e: anyhow::Error,
+        words_shown: bool,
+    ) -> anyhow::Error {
+        let aborted = self.api.rotate_abort(&self.session, password).await.is_ok();
+        let unused = if words_shown {
+            " (the new words shown above aren't used)"
+        } else {
+            ""
+        };
+        let next = if aborted {
+            "Run `prio key rotate` to try again."
+        } else {
+            "Run `prio key rotate` again or `prio key rotate --abort`."
+        };
+        anyhow!("{e:#}. The key wasn't replaced: this device keeps the old key{unused}. {next}")
+    }
+}
+
+/// `prio key rotate [--yes]` (the spec's "Key rotation"):
+/// 1. syncs this device under the old key;
+/// 2. reads the account's tasks into a copy in memory;
+/// 3. `rotate/begin`, then uploads the copy under a new key to the pending
+///    client id;
+/// 4. shows the new words, then `rotate/commit`;
+/// 5. saves the key and client id, and moves this replica to the new
+///    history (a rejoin: nothing of this device's is lost).
+///
+/// This device's own replica isn't touched before the commit, so any
+/// failure before it leaves the old key and the session working; the
+/// pending rotation is dropped (`rotate/abort`).
+pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> Result<()> {
+    let s = signed(dir)?;
+    s.device_only()?;
+    let me = s.me(dir).await?;
+    if files::read_account(dir).is_some_and(|a| a.client_id != me.client_id) {
+        bail!(
+            "This account's encryption key was replaced on another device. Run `prio login` with the new key."
+        );
+    }
+    let old_format = KeyFormat::from_u8(me.key_format)?;
+    let old_key = local_key(dir)?;
+    eprintln!("{ROTATE_EXPLAIN}");
+    if !prompt::confirm("Replace the encryption key?", yes)? {
+        bail!("Nothing changed. To replace the key, confirm, or pass `--yes`.");
+    }
+    let password = prompt::secret("Password: ")?;
+    let old = SyncConfig::session(
+        &s.server,
+        &s.session,
+        me.client_id,
+        &old_key,
+        old_format,
+        false,
+    );
+    let first = |e: PrioError| s.err(dir, e).context("couldn't sync this device first");
+    match engine.sync(old.clone()).await {
+        Ok(_) => {}
+        // A rotation left pending (begun here or elsewhere) blocks writes; a
+        // new one would replace it anyway.
+        Err(PrioError::RotationInProgress) => {
+            s.api
+                .rotate_abort(&s.session, &password)
+                .await
+                .map_err(|e| s.err(dir, e))?;
+            engine.sync(old.clone()).await.map_err(first)?;
+        }
+        Err(e) => return Err(first(e)),
+    }
+    let copy = Engine::open_in_memory(prio_core::engine::EngineConfig::local()).await?;
+    copy.join(old, None, None)
+        .await
+        .map_err(|e| s.err(dir, e).context("couldn't read this account's tasks"))?;
+    let pending = s
+        .api
+        .rotate_begin(&s.session, &password)
+        .await
+        .map_err(|e| s.err(dir, e))?;
+    let new_key = EncryptionKey::generate();
+    let up = SyncConfig::session(
+        &s.server,
+        &s.session,
+        pending,
+        &new_key,
+        KeyFormat::Raw,
+        false,
+    );
+    if let Err(e) = copy.upload_to_server(up).await {
+        return Err(s.not_replaced(&password, e.into(), false).await);
+    }
+    drop(copy);
+    let words = new_key.to_words();
+    if !json {
+        println!("{SAVE_THESE}");
+        println!();
+        println!("{words}");
+        println!();
+    }
+    let (client_id, format) = match s.api.rotate_commit(&s.session, &password).await {
+        Ok(c) => c,
+        // The reply may be lost after the commit went through: ask.
+        Err(e) => match s.api.me(&s.session).await {
+            Ok(m) if m.client_id == pending => (pending, KeyFormat::from_u8(m.key_format)?),
+            Ok(_) => return Err(s.not_replaced(&password, s.err(dir, e), !json).await),
+            Err(_) => bail!(
+                "Couldn't tell whether the key was replaced ({e}). Run `prio sync`: if it says the key was replaced, run `prio login` with the new words{}; otherwise run `prio key rotate` again or `prio key rotate --abort`.",
+                if json { "" } else { " shown above" }
+            ),
+        },
+    };
+    // From here on only the new key unlocks the account: saved at once.
+    files::write_encryption_key(dir, &new_key)?;
+    let account = AccountFile {
+        server: s.server.as_str().to_string(),
+        email: me.email.clone(),
+        client_id,
+        key_format: format as u8,
+    };
+    files::write_account(dir, &account)?;
+    write_last_client(dir, client_id);
+    let cfg = SyncConfig::session(&s.server, &s.session, client_id, &new_key, format, false);
+    let moved = engine.rejoin(cfg).await.map_err(|e| {
+        anyhow!(
+            "The key was replaced, but this device couldn't switch to it yet: {e}. Run `prio sync --rejoin`."
+        )
+    })?;
+    if json {
+        return print_json(&serde_json::json!({
+            "client_id": client_id,
+            "key_format": format as u8,
+            "words": words,
+            "applied": moved.applied,
+        }));
+    }
+    if moved.applied > 0 {
+        println!("{}", changes_added(moved.applied));
+    }
+    println!(
+        "Replaced the encryption key. Your other devices are signed out: sign in on each with the new words."
+    );
+    if me.allow_taskwarrior {
+        println!(
+            "Allow Taskwarrior was turned off: `prio taskwarrior on` turns it on with the new settings."
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -873,6 +1699,61 @@ mod tests {
             );
             assert_eq!(q.contains("(recommended)"), recommend, "{q}");
         }
+    }
+
+    #[test]
+    fn token_names_scopes_and_expiry() {
+        assert_eq!(token_name("  agent ").unwrap(), "agent");
+        assert!(token_name(&"é".repeat(100)).is_ok());
+        for bad in ["", "   ", &"x".repeat(101)] {
+            assert!(token_name(bad).is_err(), "{bad:?}");
+        }
+        let s = |v: &[&str]| token_scopes(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(s(&[]).unwrap(), ["sync"]);
+        assert_eq!(s(&["pair", "sync", "pair"]).unwrap(), ["sync", "pair"]);
+        assert!(
+            s(&["admin"])
+                .unwrap_err()
+                .to_string()
+                .contains("unknown scope")
+        );
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-11T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(token_expiry(None, now).unwrap(), TokenExpiry::Never);
+        assert_eq!(
+            token_expiry(Some("30"), now).unwrap(),
+            TokenExpiry::Days(30)
+        );
+        assert_eq!(
+            token_expiry(Some(" 90 "), now).unwrap(),
+            TokenExpiry::Days(90)
+        );
+        let at = chrono::DateTime::parse_from_rfc3339("2027-01-31T00:00:00Z").unwrap();
+        assert_eq!(
+            token_expiry(Some("2027-01-31"), now).unwrap(),
+            TokenExpiry::At(at.timestamp_millis())
+        );
+        for bad in ["45", "2027-1-31", "tomorrow", "2026-12-11"] {
+            assert!(token_expiry(Some(bad), now).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_paired_join_question_asks_for_a_new_code() {
+        for recommend in [false, true] {
+            let q = join_question_paired(recommend);
+            assert!(
+                q.contains("make a new pairing code (this one is used up)")
+                    || q.contains("Make a new pairing code (this one is used up)"),
+                "{q}"
+            );
+            assert!(q.contains("--rejoin (same tasks under a new key"), "{q}");
+            assert_eq!(q.contains("(recommended)"), recommend, "{q}");
+        }
+        // The login wording is unchanged.
+        assert!(join_question(false).contains(": rerun `prio login` with --rejoin"));
+        assert!(join_question(true).contains(". Rerun `prio login` with --rejoin"));
     }
 
     #[test]

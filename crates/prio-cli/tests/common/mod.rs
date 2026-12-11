@@ -51,12 +51,34 @@ fn dir_secrets(data: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Secrets a test learned from an output it allowed (a pairing grant, a new
+/// token, a new password): no later run may print them.
+static REMEMBERED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Checks `s` in every later run (of any test in this binary).
+pub fn remember_secret(s: &str) {
+    REMEMBERED.lock().unwrap().push(s.trim().to_string());
+}
+
 /// Runs `prio --data <data> <args>` with `stdin` and `env`, and checks that
 /// no session token or raw key (the dir's, before and after, and any set in
 /// `env`) appears in what it printed.
 pub fn run_env(data: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Out {
+    run_allowing(data, args, stdin, env, &[])
+}
+
+/// [`run_env`], except that the secrets in `allowed` may be printed (the
+/// command's purpose is to show them: `pair`, `key show --raw`).
+pub fn run_allowing(
+    data: &Path,
+    args: &[&str],
+    stdin: &str,
+    env: &[(&str, &str)],
+    allowed: &[&str],
+) -> Out {
     let mut secrets = dir_secrets(data);
     secrets.push(prio_core::test_support::TEST_PASSWORD.to_string());
+    secrets.extend(REMEMBERED.lock().unwrap().iter().cloned());
     let mut cmd = Command::cargo_bin("prio").unwrap();
     for v in ENV {
         cmd.env_remove(v);
@@ -80,7 +102,7 @@ pub fn run_env(data: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) ->
         stdout: String::from_utf8(out.stdout).unwrap(),
         stderr: String::from_utf8(out.stderr).unwrap(),
     };
-    for s in &secrets {
+    for s in secrets.iter().filter(|s| !allowed.contains(&s.as_str())) {
         // A prio1 key's secret part, or the whole string.
         let s = s.trim_start_matches("prio1:");
         assert!(

@@ -4,8 +4,8 @@ use common::*;
 use prio_core::test_support::{Account, PrioServer, redirect_server, spawn_prio_server};
 use std::path::Path;
 
-// The hidden legacy commands (`key-set`, `key-generate`, `join <prio1 key>`)
-// and a bare-key `sync` still use the plain route, so their tests use key
+// The hidden legacy commands (`key-set`, `key-generate`) and a bare-key
+// `sync` still use the plain route, so their tests use key
 // format 1 accounts with Allow Taskwarrior on. The server, upload and move
 // tests sign in (`prio login`) and sync the session route. Each test has its
 // own prio-server; they are skipped locally when the binary is missing
@@ -80,49 +80,52 @@ fn cli_roundtrip() {
     }
 }
 
-#[test]
-fn join_without_flag_errors_when_both_have_data() {
-    let Some(srv) = spawn_prio_server(false) else {
-        return;
-    };
-    let a = tempfile::tempdir().unwrap();
-    let b = tempfile::tempdir().unwrap();
-    prio(a.path(), &["add", "from a"]);
-    let key = legacy_key(&srv);
-    prio(a.path(), &["key-set", &key]);
-    prio(a.path(), &["sync"]);
-    prio(b.path(), &["add", "from b"]);
-    let err = fail(b.path(), &["join", &key]);
-    assert!(
-        err.contains("this key already has tasks and so does this device: rerun with --merge, --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)"),
-        "{err}"
-    );
-    assert!(!err.contains(key.trim_start_matches("prio1:")));
-    assert!(!b.path().join("sync.key").exists());
+/// `prio login` with the prio1 key's words as the key, on `data`.
+fn login_legacy(data: &Path, srv: &PrioServer, acct: &Account, extra: &[&str]) -> Out {
+    let words = acct.key.to_words();
+    login(data, &srv.url, &acct.email, &[&words], extra)
 }
 
 #[test]
-fn join_merge_flag_merges() {
+fn login_without_flag_errors_when_both_have_data() {
     let Some(srv) = spawn_prio_server(false) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     prio(a.path(), &["add", "from a"]);
-    let key = legacy_key(&srv);
-    prio(a.path(), &["key-set", &key]);
+    let acct = legacy(&srv);
+    prio(a.path(), &["key-set", &acct.legacy_key().encode()]);
     prio(a.path(), &["sync"]);
     prio(b.path(), &["add", "from b"]);
-    let out = ok_in(b.path(), &["join", "-", "--merge"], &format!("{key}\n"));
-    assert!(!out.contains(&key));
+    let out = login_legacy(b.path(), &srv, &acct, &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("This account already has tasks and so does this device: rerun `prio login` with --rejoin"),
+        "{}",
+        out.all()
+    );
+    assert!(!b.path().join("session.token").exists());
+}
+
+#[test]
+fn login_merge_flag_merges() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    prio(a.path(), &["add", "from a"]);
+    let acct = legacy(&srv);
+    prio(a.path(), &["key-set", &acct.legacy_key().encode()]);
+    prio(a.path(), &["sync"]);
+    prio(b.path(), &["add", "from b"]);
+    let out = login_legacy(b.path(), &srv, &acct, &["--merge"]);
+    assert_eq!(out.code, 0, "{}", out.all());
     let shown = prio(b.path(), &["show"]);
     assert!(
         shown.contains("from a") && shown.contains("from b"),
         "{shown}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(b.path().join("sync.key")).unwrap(),
-        key
     );
     assert!(b.path().join("last_client_id").exists());
     // A later plain sync works and propagates to a.
@@ -250,8 +253,9 @@ fn key_set_reads_key_from_stdin() {
     assert_eq!(saved, key);
 }
 
+/// `prio join` takes pairing codes, not keys: a bare key changes nothing.
 #[test]
-fn failed_keep_server_join_stores_no_key() {
+fn join_with_a_bare_key_stores_nothing() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     prio(b.path(), &["add", "from b"]);
@@ -261,7 +265,8 @@ fn failed_keep_server_join_stores_no_key() {
     )
     .trim()
     .to_string();
-    fail(b.path(), &["join", &key, "--keep-server"]);
+    let err = fail(b.path(), &["join", &key, "--keep-server"]);
+    assert!(err.contains("Use `prio login` with a key"), "{err}");
     assert!(!b.path().join("sync.key").exists());
     assert!(!b.path().join("last_client_id").exists());
     assert!(prio(b.path(), &["show"]).contains("from b"));
@@ -290,7 +295,7 @@ fn sync_refuses_a_key_from_a_different_account() {
     assert!(b.path().join("last_client_id").exists());
     prio(b.path(), &["key-set", &k2]);
     let err = fail(b.path(), &["sync"]);
-    assert!(err.contains("prio join"), "{err}");
+    assert!(err.contains("prio login"), "{err}");
 }
 
 #[test]
@@ -301,15 +306,16 @@ fn legacy_dir_without_last_client_rebuilds_on_account_switch() {
     let y = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     prio(y.path(), &["add", "on y"]);
-    let ky = legacy_key(&srv);
-    prio(y.path(), &["key-set", &ky]);
+    let ay = legacy(&srv);
+    prio(y.path(), &["key-set", &ay.legacy_key().encode()]);
     prio(y.path(), &["sync"]);
     // A device that synced with account X before last_client_id existed.
     prio(b.path(), &["add", "legacy task"]);
     let kx = legacy_key(&srv);
     prio(b.path(), &["key-set", &kx]);
     assert!(!b.path().join("last_client_id").exists());
-    prio(b.path(), &["join", &ky, "--merge"]);
+    let out = login_legacy(b.path(), &srv, &ay, &["--merge"]);
+    assert_eq!(out.code, 0, "{}", out.all());
     prio(b.path(), &["sync"]);
     prio(y.path(), &["sync"]);
     let shown = prio(y.path(), &["show"]);

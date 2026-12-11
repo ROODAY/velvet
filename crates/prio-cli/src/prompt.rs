@@ -94,3 +94,15 @@ pub fn confirm(question: &str, yes: bool) -> Result<bool> {
     let answer = read_line()?.trim().to_lowercase();
     Ok(answer == "y" || answer == "yes")
 }
+
+/// Yes or no, asked even off a terminal (the answer is then the next line
+/// of stdin): for a choice that isn't destructive, such as keeping a weak
+/// password. Anything but `y` or `yes` is no.
+pub fn ask(question: &str) -> Result<bool> {
+    label(&format!("{question} [y/N] "));
+    let answer = read_line()?.trim().to_lowercase();
+    if !std::io::stdin().is_terminal() {
+        eprintln!();
+    }
+    Ok(answer == "y" || answer == "yes")
+}

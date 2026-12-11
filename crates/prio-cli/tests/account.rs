@@ -734,3 +734,704 @@ fn legacy_device_after_a_rotation_is_offered_rejoin() {
     block_on(ea.sync(rotated.config(false))).unwrap();
     assert_eq!(titles(&ea), ["from L", "other"]);
 }
+
+// ---- Task 9: pairing, account, devices, tokens, password, Taskwarrior,
+// key show and rotate, delete.
+
+const STRONG: &str = "vX9#qL2!mZ7$wR4@tK8%";
+const PAIR_WARNING: &str = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
+const NOT_SIGNED_IN: &str = "Not signed in. Run `prio login`.";
+
+/// A CLI device signed in to a new account whose key it generated: the dir,
+/// the account (its own session is another device) and the words.
+fn cli_device(srv: &PrioServer) -> (tempfile::TempDir, Account, String) {
+    let acct = new_account(srv);
+    let d = tempfile::tempdir().unwrap();
+    let out = login_ok(d.path(), &srv.url, &acct.email, &[""], &[]);
+    let words = words_in(&out.stdout);
+    (d, acct, words)
+}
+
+fn password_line() -> String {
+    format!("{}\n", prio_core::test_support::TEST_PASSWORD)
+}
+
+fn raw_of(words: &str) -> String {
+    parse_key(words).unwrap().key.to_raw()
+}
+
+fn account_json(data: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(data.join("account.json")).unwrap()).unwrap()
+}
+
+/// The id of the session that `a`'s own token is.
+fn own_session_id(a: &Account) -> i64 {
+    block_on(api(a).sessions(&a.session))
+        .unwrap()
+        .into_iter()
+        .find(|s| s.current)
+        .unwrap()
+        .id
+}
+
+fn signed_out(a: &Account) -> bool {
+    matches!(
+        block_on(api(a).me(&a.session)),
+        Err(prio_core::PrioError::SignedOut)
+    )
+}
+
+#[test]
+fn pair_code_sets_up_a_second_cli_device() {
+    use prio_core::pairing::PairCode;
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, words) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "from a"]);
+    ok(a, &["sync"]);
+    let raw = raw_of(&words);
+    let out = run_allowing(a, &["pair"], "", &[], &[&raw]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(out.all().contains(PAIR_WARNING), "{}", out.all());
+    let code = out
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("prio://pair?"))
+        .expect("the code")
+        .trim()
+        .to_string();
+    assert_eq!(out.all().matches(&code).count(), 1, "shown once");
+    let PairCode::Pair { server, grant, key } = PairCode::parse(&code).unwrap() else {
+        panic!("not a pair code: {code}");
+    };
+    assert_eq!(server.as_str(), srv.url);
+    assert_eq!(key.to_raw(), raw);
+    assert_eq!(out.all().matches(&grant).count(), 1);
+    remember_secret(&grant);
+
+    // B redeems it: no password, no key typed.
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    let out = run(
+        b,
+        &["join", "--device-name", "paired"],
+        &format!("{code}\n"),
+    );
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stdout.contains(&format!(
+            "Signed in as {} on {}.",
+            acct.email,
+            host(&srv.url)
+        )),
+        "{}",
+        out.all()
+    );
+    assert!(!out.all().contains(&code) && !out.all().contains(&words));
+    assert_eq!(cli_titles(b), ["from a"]);
+    assert_eq!(account_json(b)["email"], acct.email);
+    let names: Vec<String> = block_on(api(&acct).sessions(&acct.session))
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert!(names.contains(&"paired".to_string()), "{names:?}");
+    ok(b, &["add", "from b"]);
+    ok(b, &["sync"]);
+    ok(a, &["sync"]);
+    assert_eq!(cli_titles(a), ["from a", "from b"]);
+
+    // The code works once.
+    let c = tempfile::tempdir().unwrap();
+    let c = c.path();
+    let err = fail_in(c, &["join"], &format!("{code}\n"));
+    assert!(err.contains("pairing code"), "{err}");
+    assert!(!c.join("session.token").exists());
+    // A key isn't a pairing code.
+    let err = fail_in(c, &["join"], &format!("{words}\n"));
+    assert!(
+        err.contains(
+            "Use `prio login` with a key, or paste a pairing code from another device's Settings."
+        ),
+        "{err}"
+    );
+    assert!(!err.contains(&words));
+}
+
+#[test]
+fn legacy_join_link_points_to_login() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let acct = block_on(Account::legacy(&srv));
+    let e = engine();
+    add(&e, "legacy");
+    block_on(e.sync(acct.config(false))).unwrap();
+    let key = acct.legacy_key().encode();
+    let link = format!("prio://join?key={key}");
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let stdin = format!("{link}\n{}\n{}", acct.email, password_line());
+    let out = run(a, &["join"], &stdin);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stderr.contains(&format!(
+            "This is an older link: sign in to {} instead.",
+            host(&srv.url)
+        )),
+        "{}",
+        out.all()
+    );
+    assert!(!out.stderr.contains("Encryption key"), "{}", out.all());
+    assert!(!out.all().contains(key.trim_start_matches("prio1:")));
+    assert!(out.stdout.contains("Signed in as"), "{}", out.all());
+    assert_eq!(cli_titles(a), ["legacy"]);
+}
+
+#[test]
+fn account_shows_no_key() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, words) = cli_device(&srv);
+    let a = a.path();
+    let out = ok(a, &["account"]);
+    for want in [
+        format!("server: {}", srv.url),
+        format!("email: {}", acct.email),
+        "verified: no".to_string(),
+        format!("client id: {}", acct.client_id),
+        "key format: 2".to_string(),
+        "Taskwarrior: off".to_string(),
+    ] {
+        assert!(out.contains(&want), "{want} in:\n{out}");
+    }
+    assert!(!out.contains(&words));
+    let v = json(a, &["account"]);
+    assert_eq!(v["email"], acct.email);
+    assert_eq!(v["server"], srv.url);
+    assert_eq!(v["client_id"], acct.client_id.to_string());
+    assert_eq!(v["key_format"], 2);
+    assert_eq!(v["email_verified"], false);
+    assert_eq!(v["allow_taskwarrior"], false);
+    assert!(!v.to_string().contains(&words));
+    // Every account command needs a session.
+    let empty = tempfile::tempdir().unwrap();
+    for args in [
+        &["account"][..],
+        &["devices"],
+        &["pair"],
+        &["password"],
+        &["token", "create", "x"],
+        &["taskwarrior", "on"],
+        &["account", "delete", "--yes"],
+        &["key", "rotate", "--yes"],
+    ] {
+        let err = fail(empty.path(), args);
+        assert!(err.contains(NOT_SIGNED_IN), "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn password_change_revokes_others_and_keeps_listed() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    let keep = block_on(acct.device());
+    let gone = block_on(acct.device());
+    let keep_id = own_session_id(&keep).to_string();
+    remember_secret(STRONG);
+    // New passwords that don't match change nothing.
+    let out = run(
+        a,
+        &["password"],
+        &format!("{}{STRONG}\n{STRONG}x\n", password_line()),
+    );
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains("don't match"), "{}", out.all());
+    assert!(!signed_out(&gone));
+
+    let out = run(
+        a,
+        &["password", "--keep", &keep_id],
+        &format!("{}{STRONG}\n{STRONG}\n", password_line()),
+    );
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stdout
+            .contains("Signed out 2 other devices and tokens."),
+        "{}",
+        out.all()
+    );
+    assert!(!signed_out(&keep));
+    assert!(signed_out(&gone) && signed_out(&acct));
+    let http = api(&acct);
+    assert!(block_on(http.login(&acct.email, STRONG, "x")).is_ok());
+    assert!(block_on(http.login(&acct.email, &acct.password, "x")).is_err());
+    ok(a, &["sync"]);
+}
+
+#[test]
+fn weak_password_needs_confirmation() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    let weak = "password1";
+    let out = run(
+        a,
+        &["password"],
+        &format!("{}{weak}\n{weak}\nn\n", password_line()),
+    );
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains("Use it anyway?"), "{}", out.all());
+    assert!(
+        out.stderr.contains("Password not changed."),
+        "{}",
+        out.all()
+    );
+    // Nothing changed: the old password works, the other session is alive.
+    let http = api(&acct);
+    assert!(block_on(http.login(&acct.email, &acct.password, "x")).is_ok());
+    assert!(!signed_out(&acct));
+    let out = run(
+        a,
+        &["password"],
+        &format!("{}{weak}\n{weak}\ny\n", password_line()),
+    );
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(block_on(http.login(&acct.email, weak, "x")).is_ok());
+}
+
+#[test]
+fn devices_list_and_revoke() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    let out = ok(a, &["devices"]);
+    let mine = out
+        .lines()
+        .find(|l| l.contains("cli test"))
+        .expect("this device");
+    assert!(mine.starts_with('*'), "{out}");
+    let other = out
+        .lines()
+        .find(|l| l.contains("test device"))
+        .expect("the other device");
+    assert!(!other.starts_with('*'), "{out}");
+    let v = json(a, &["devices"]);
+    let all = v.as_array().unwrap();
+    assert_eq!(all.len(), 2, "{v}");
+    let other_id = all.iter().find(|s| s["name"] == "test device").unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    assert!(
+        all.iter()
+            .any(|s| s["name"] == "cli test" && s["current"] == true)
+    );
+    let out = ok(a, &["devices", "revoke", &other_id.to_string()]);
+    assert!(out.contains("Revoked"), "{out}");
+    assert!(signed_out(&acct));
+    assert_eq!(json(a, &["devices"]).as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn token_create_prints_once_and_syncs_with_prio_token() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, words) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "for the agent"]);
+    ok(a, &["sync"]);
+    let out = run(a, &["token", "create", "agent"], "");
+    assert_eq!(out.code, 0, "{}", out.all());
+    let token = out.stdout.lines().next().unwrap().trim().to_string();
+    assert_eq!(token.len(), 43, "{}", out.all());
+    assert_eq!(out.all().matches(&token).count(), 1);
+    remember_secret(&token);
+    assert!(!out.all().contains(&words) && !out.all().contains(&raw_of(&words)));
+    let line = out
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("PRIO_SERVER="))
+        .expect("the settings line");
+    let vars: Vec<(&str, &str)> = line
+        .split_whitespace()
+        .map(|kv| kv.split_once('=').unwrap())
+        .collect();
+    let id = acct.client_id.to_string();
+    assert_eq!(
+        vars,
+        [
+            ("PRIO_SERVER", srv.url.as_str()),
+            ("PRIO_CLIENT_ID", id.as_str()),
+            ("PRIO_KEY_FORMAT", "2")
+        ]
+    );
+    // A sync-only token syncs a fresh dir with those settings and the key.
+    let b = tempfile::tempdir().unwrap();
+    let mut env = vars.clone();
+    env.push(("PRIO_TOKEN", &token));
+    env.push(("PRIO_KEY", &words));
+    let out = run_env(b.path(), &["sync"], "", &env);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(cli_titles(b.path()), ["for the agent"]);
+    let listed = json(a, &["devices"]);
+    let entry = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "agent")
+        .unwrap()
+        .clone();
+    assert_eq!(entry["kind"], "token");
+    assert_eq!(entry["scopes"], serde_json::json!(["sync"]));
+
+    // `pair` is as strong as a device: said first.
+    let out = run(
+        a,
+        &[
+            "token",
+            "create",
+            "pairer",
+            "--scope",
+            "pair",
+            "--expires",
+            "30",
+        ],
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.all());
+    remember_secret(out.stdout.lines().next().unwrap());
+    assert!(
+        out.all()
+            .contains("A token with `pair` can set up devices, which is as strong as a device."),
+        "{}",
+        out.all()
+    );
+
+    // Removed: the token is signed out.
+    let tid = entry["id"].as_i64().unwrap().to_string();
+    let out = ok(a, &["token", "rm", &tid]);
+    assert!(out.contains("Removed"), "{out}");
+    let out = run_env(b.path(), &["sync"], "", &env);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains("Signed out."), "{}", out.all());
+}
+
+#[test]
+fn token_name_is_validated() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, _, _) = cli_device(&srv);
+    let a = a.path();
+    let long = "x".repeat(101);
+    for bad in ["", "   ", long.as_str()] {
+        let err = fail(a, &["token", "create", bad]);
+        assert!(err.contains("1 to 100 characters"), "{err}");
+    }
+    let err = fail(a, &["token", "create", "n", "--scope", "nope"]);
+    assert!(err.contains("unknown scope"), "{err}");
+    let err = fail(a, &["token", "create", "n", "--expires", "45"]);
+    assert!(err.contains("30, 90 or a date"), "{err}");
+    let err = fail(a, &["token", "create", "n", "--expires", "2001-01-01"]);
+    assert!(err.contains("future"), "{err}");
+    assert_eq!(json(a, &["devices"]).as_array().unwrap().len(), 2);
+    // 100 characters after trimming is fine.
+    let name = format!("  {}  ", "y".repeat(100));
+    let out = run(a, &["token", "create", &name], "");
+    assert_eq!(out.code, 0, "{}", out.all());
+    remember_secret(out.stdout.lines().next().unwrap());
+}
+
+#[test]
+fn key_show_needs_the_flag() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, _, words) = cli_device(&srv);
+    let a = a.path();
+    let err = fail(a, &["key", "show"]);
+    assert!(err.contains("--yes-show-key"), "{err}");
+    assert!(!err.contains(&words));
+    assert_eq!(ok(a, &["key", "show", "--yes-show-key"]).trim(), words);
+    let raw = raw_of(&words);
+    let out = run_allowing(
+        a,
+        &["key", "show", "--yes-show-key", "--raw"],
+        "",
+        &[],
+        &[&raw],
+    );
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(out.stdout.trim(), raw);
+}
+
+#[test]
+fn key_rotate_end_to_end() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, words) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "shared"]);
+    ok(a, &["add", "other"]);
+    ok(a, &["sync"]);
+    // B, signed in with the words, then offline with an edit.
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    login_ok(b, &srv.url, &acct.email, &[&words], &[]);
+    let v = json(b, &["show"]);
+    let id = v["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["task"]["title"] == "shared")
+        .unwrap()["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(b, &["edit", &id, "--title", "from B"]);
+
+    // Without --yes off a terminal: nothing happens.
+    let err = fail_in(a, &["key", "rotate"], &password_line());
+    assert!(err.contains("--yes"), "{err}");
+
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(out.all().contains("future data only"), "{}", out.all());
+    assert!(out.stdout.contains(SAVE_THESE), "{}", out.all());
+    let new_words = words_in(&out.stdout);
+    assert_ne!(new_words, words);
+    remember_secret(&new_words);
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key"))
+            .unwrap()
+            .trim(),
+        raw_of(&new_words)
+    );
+    let account = account_json(a);
+    assert_ne!(account["client_id"], acct.client_id.to_string());
+    assert_eq!(account["key_format"], 2);
+    assert_eq!(
+        std::fs::read_to_string(a.join("last_client_id"))
+            .unwrap()
+            .trim(),
+        account["client_id"].as_str().unwrap()
+    );
+    assert_eq!(cli_titles(a), ["other", "shared"]);
+    let synced = ok(a, &["sync"]);
+    assert!(synced.contains("synced"), "{synced}");
+    // The old words don't unlock the account any more.
+    let c = tempfile::tempdir().unwrap();
+    let out = login(c.path(), &srv.url, &acct.email, &[&words], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains(WRONG_KEY), "{}", out.all());
+
+    // B: signed out; signs in with the new words, keeping its edit.
+    let err = fail(b, &["sync"]);
+    assert!(err.contains("Signed out."), "{err}");
+    let out = login_ok(b, &srv.url, &acct.email, &[&new_words], &[]);
+    assert!(
+        out.stderr
+            .contains("This account's encryption key was replaced"),
+        "{}",
+        out.all()
+    );
+    assert!(
+        out.stdout
+            .contains("1 change from this device was added after the key change."),
+        "{}",
+        out.all()
+    );
+    assert_eq!(cli_titles(b), ["from B", "other"]);
+    ok(a, &["sync"]);
+    assert_eq!(cli_titles(a), ["from B", "other"]);
+}
+
+#[test]
+fn key_rotate_abort() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "x"]);
+    // Another device began a rotation: this one's writes wait.
+    block_on(api(&acct).rotate_begin(&acct.session, &acct.password)).unwrap();
+    let err = fail(a, &["sync"]);
+    assert!(
+        err.contains("Sync paused: your encryption key is being replaced."),
+        "{err}"
+    );
+    let out = run(a, &["key", "rotate", "--abort"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stdout
+            .contains("No key rotation is pending now: the old key stays in use."),
+        "{}",
+        out.all()
+    );
+    ok(a, &["sync"]);
+    // Nothing pending: aborting again is fine. A wrong password isn't.
+    let out = run(a, &["key", "rotate", "--abort"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    let out = run(a, &["key", "rotate", "--abort"], "not it\n");
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("The password is wrong."),
+        "{}",
+        out.all()
+    );
+}
+
+#[test]
+fn key_rotate_failure_before_commit_keeps_the_old_key() {
+    use prio_core::test_support::{Fault, fault_proxy};
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let proxy = fault_proxy(&srv.url);
+    let acct = new_account(&srv);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let out = login_ok(a, &proxy.url, &acct.email, &[""], &[]);
+    let words = words_in(&out.stdout);
+    ok(a, &["add", "kept"]);
+    ok(a, &["sync"]);
+    let key_before = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+    let account_before = account_json(a);
+
+    // The commit is refused: after the begin and the upload.
+    proxy.fail("rotate/commit", Fault::Refuse);
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("The key wasn't replaced"),
+        "{}",
+        out.all()
+    );
+    // The words were shown before the commit; they aren't used.
+    assert!(out.stdout.contains(SAVE_THESE), "{}", out.all());
+    assert!(out.stderr.contains("aren't used"), "{}", out.all());
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key")).unwrap(),
+        key_before
+    );
+    assert_eq!(account_json(a), account_before);
+    proxy.heal();
+    // The pending rotation was dropped: writes under the old key go through.
+    ok(a, &["add", "after"]);
+    ok(a, &["sync"]);
+    let old = Account {
+        key: parse_key(&words).unwrap().key,
+        ..acct.clone()
+    };
+    let e = engine();
+    block_on(e.sync(old.config(false))).unwrap();
+    assert_eq!(titles(&e), ["after", "kept"]);
+
+    // The commit's reply is lost, but it went through: the new key is saved.
+    proxy.fail("rotate/commit", Fault::LoseReply);
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    let new_words = words_in(&out.stdout);
+    remember_secret(&new_words);
+    proxy.heal();
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key"))
+            .unwrap()
+            .trim(),
+        raw_of(&new_words)
+    );
+    ok(a, &["sync"]);
+    assert_eq!(cli_titles(a), ["after", "kept"]);
+}
+
+#[test]
+fn taskwarrior_on_prints_settings_without_the_key() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, words) = cli_device(&srv);
+    let a = a.path();
+    let out = ok(a, &["taskwarrior", "on"]);
+    assert!(
+        out.contains(&format!("sync.server.url={}", srv.url)),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("sync.server.client_id={}", acct.client_id)),
+        "{out}"
+    );
+    assert!(
+        out.contains("sync.encryption_secret: run `prio key show --raw --yes-show-key`"),
+        "{out}"
+    );
+    assert!(!out.contains(&words));
+    assert!(
+        block_on(api(&acct).me(&acct.session))
+            .unwrap()
+            .allow_taskwarrior
+    );
+    assert!(ok(a, &["account"]).contains("Taskwarrior: on"));
+    ok(a, &["taskwarrior", "off"]);
+    assert!(
+        !block_on(api(&acct).me(&acct.session))
+            .unwrap()
+            .allow_taskwarrior
+    );
+
+    // A format 1 account's key can't be typed into Taskwarrior.
+    let legacy = block_on(Account::legacy(&srv));
+    let l = tempfile::tempdir().unwrap();
+    let l = l.path();
+    login_ok(l, &srv.url, &legacy.email, &[&legacy.key.to_words()], &[]);
+    let out = ok(l, &["taskwarrior", "on"]);
+    assert!(
+        out.contains(
+            "This account's key can't be typed into Taskwarrior: run `prio key rotate` first."
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("sync.encryption_secret:"), "{out}");
+}
+
+#[test]
+fn account_delete_keeps_local_tasks() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "mine"]);
+    ok(a, &["sync"]);
+    // Off a terminal without --yes: nothing is deleted.
+    let out = run(a, &["account", "delete"], &password_line());
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr
+            .contains("Export your tasks first: `prio export > tasks.json`."),
+        "{}",
+        out.all()
+    );
+    assert!(a.join("session.token").exists());
+    assert!(!signed_out(&acct));
+
+    let out = run(a, &["account", "delete", "--yes"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(!a.join("session.token").exists() && !a.join("account.json").exists());
+    assert!(a.join("encryption.key").exists());
+    assert_eq!(cli_titles(a), ["mine"]);
+    assert!(signed_out(&acct));
+    assert!(block_on(api(&acct).login(&acct.email, &acct.password, "x")).is_err());
+}
