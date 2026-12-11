@@ -405,6 +405,31 @@ fn login_keeps_another_accounts_pending_key() {
     assert_eq!(account_json(a)["email"], other.email);
 }
 
+/// A pairing code pasted at the key prompt points to `prio join`, and the
+/// code (it holds a key) is never echoed.
+#[test]
+fn pairing_code_at_the_key_prompt_points_to_join() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let acct = new_account(&srv);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let raw = EncryptionKey::generate().to_raw();
+    remember_secret(&raw);
+    let code = format!("PRIO://pair?server=https%3A%2F%2Fa.example&grant=g123&key={raw}");
+    let out = login(a, &srv.url, &acct.email, &[&code], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("this is a pairing code")
+            && out.stderr.contains("Run `prio join <code>` instead."),
+        "{}",
+        out.all()
+    );
+    assert!(!out.all().contains("g123"), "{}", out.all());
+    assert!(!a.join("account.json").exists());
+}
+
 #[test]
 fn login_unconfirmed_wording_follows_info() {
     let Some(srv) = spawn_prio_server(false) else {

@@ -202,7 +202,19 @@ fn pick_key(
     signed: &SignedIn,
 ) -> Result<(EncryptionKey, KeySource)> {
     let for_account = |text: &str| -> Result<EncryptionKey> {
-        let parsed = parse_key(text)?;
+        let parsed = parse_key(text).map_err(|e| {
+            // A pairing code pasted where the key goes: the core says so,
+            // the CLI says what to run.
+            let pair = text
+                .trim()
+                .get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case("prio://"));
+            if pair {
+                anyhow!("{e}. Run `prio join <code>` instead.")
+            } else {
+                e.into()
+            }
+        })?;
         match parsed.legacy_client_id {
             Some(id) if id != signed.client_id => {
                 bail!("This prio1 key belongs to another account.")
