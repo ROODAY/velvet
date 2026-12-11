@@ -282,6 +282,82 @@ fn login_after_rotation_rejoins_and_reports() {
     assert_eq!(titles(&ea), ["from B", "other"]);
 }
 
+/// An account deleted and created again under the same email has another
+/// client id, like a rotation, but other tasks: login must not rejoin it
+/// (that would drop this device's synced tasks) and asks instead.
+#[test]
+fn login_to_a_recreated_account_asks_instead_of_rejoining() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (b, acct, _) = cli_device(&srv);
+    let b = b.path();
+    ok(b, &["add", "mine"]);
+    ok(b, &["sync"]);
+    ok(b, &["add", "offline"]);
+    let before = account_json(b);
+    let token = std::fs::read_to_string(b.join("session.token")).unwrap();
+
+    // The account is deleted, and created again with the same email and
+    // another key; a device puts a task in it.
+    block_on(api(&acct).delete_account(&acct.session, &acct.password)).unwrap();
+    let signed = block_on(api(&acct).signup(&acct.email, &acct.password, "x", None)).unwrap();
+    assert_ne!(signed.client_id, acct.client_id);
+    let again = Account {
+        session: signed.session,
+        client_id: signed.client_id,
+        key: EncryptionKey::generate(),
+        format: signed.key_format,
+        ..acct.clone()
+    };
+    // Still empty: the rejoin is refused with the command to run.
+    let out = login(b, &srv.url, &acct.email, &[""], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains(&format!(
+            "Run `prio login --server {} --upload` to upload this device's tasks.",
+            srv.url
+        )),
+        "{}",
+        out.all()
+    );
+    assert_eq!(account_json(b), before);
+    let other = engine();
+    add(&other, "new account's");
+    block_on(other.sync(again.config(false))).unwrap();
+
+    let words = again.key.to_words();
+    for extra in [&[][..], &["--rejoin"][..]] {
+        let out = login(b, &srv.url, &acct.email, &[&words], extra);
+        assert_eq!(out.code, 1, "{extra:?}: {}", out.all());
+        let err = &out.stderr;
+        assert!(
+            err.contains("holds other tasks")
+                && err.contains("--merge")
+                && err.contains("--keep-local")
+                && err.contains("--keep-server")
+                && !err.contains("(recommended)")
+                && !err.contains("added after the key change"),
+            "{extra:?}: {}",
+            out.all()
+        );
+        // Nothing changed here, and nothing reached the account.
+        assert_eq!(cli_titles(b), ["mine", "offline"], "{extra:?}");
+        assert_eq!(account_json(b), before, "{extra:?}");
+        assert_eq!(
+            std::fs::read_to_string(b.join("session.token")).unwrap(),
+            token,
+            "{extra:?}"
+        );
+        let check = engine();
+        block_on(check.sync(again.config(false))).unwrap();
+        assert_eq!(titles(&check), ["new account's"], "{extra:?}");
+    }
+    // The choices it names work: merge keeps both.
+    login_ok(b, &srv.url, &acct.email, &[&words], &["--merge"]);
+    assert_eq!(cli_titles(b), ["mine", "new account's", "offline"]);
+}
+
 #[test]
 fn login_unconfirmed_wording_follows_info() {
     let Some(srv) = spawn_prio_server(false) else {

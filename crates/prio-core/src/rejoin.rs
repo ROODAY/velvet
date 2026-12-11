@@ -14,6 +14,38 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use taskchampion::Operation;
 use uuid::Uuid;
 
+/// The [`crate::PrioError::HistoryMismatch`] message of a rejoin refused
+/// because the account holds other tasks: none of the tasks this device
+/// synced is in it. Replay is only for the same tasks under a new history
+/// (spec: "when both sides share task ids"); anything else would drop this
+/// device's synced tasks silently. Callers offer merge, keep-local or
+/// keep-server instead.
+pub const OTHER_TASKS: &str = "this account holds other tasks than the ones this device synced, so rejoining would drop this device's tasks";
+
+/// The [`crate::PrioError::InvalidInput`] message of a rejoin refused
+/// because the server has no data for the account: rejoining would replace
+/// this replica with nothing. Callers point to the upload instead.
+pub const NO_TASKS: &str =
+    "this server has no tasks for your account: upload this device's tasks instead";
+
+/// Whether `e` is the [`NO_TASKS`] refusal.
+pub fn is_no_tasks(e: &crate::PrioError) -> bool {
+    matches!(e, crate::PrioError::InvalidInput(m) if m == NO_TASKS)
+}
+
+/// Whether `e` is the [`OTHER_TASKS`] refusal.
+pub fn is_other_tasks(e: &crate::PrioError) -> bool {
+    matches!(e, crate::PrioError::HistoryMismatch(m) if m == OTHER_TASKS)
+}
+
+/// Whether a rejoin must be refused ([`OTHER_TASKS`]): this device has
+/// `synced` tasks (live ones it didn't create offline) and none of them is
+/// in the freshly pulled replica's `fresh` tasks. A device with no synced
+/// task always rejoins.
+pub fn other_tasks(synced: &BTreeSet<Uuid>, fresh: impl Fn(&Uuid) -> bool) -> bool {
+    !synced.is_empty() && !synced.iter().any(fresh)
+}
+
 /// A record's properties, as TaskChampion stores them.
 pub type TaskMap = HashMap<String, String>;
 

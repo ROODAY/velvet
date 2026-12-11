@@ -308,7 +308,12 @@ async fn signed_in(
             "This server has no tasks for your account. Run `prio login --server {here} --upload` to upload this device's tasks."
         )
     };
+    // A rejoin refused because the account holds other tasks: the other
+    // choices, with no rejoin to recommend.
+    let other_tasks = || anyhow!(other_tasks_question(args.paired));
     let explain = |e: PrioError| match e {
+        e if prio_core::rejoin::is_other_tasks(&e) => other_tasks(),
+        e if prio_core::rejoin::is_no_tasks(&e) => no_data(),
         PrioError::HistoryMismatch(_) => mismatch(),
         PrioError::UnknownAccount(_) => no_data(),
         e => explain_session(e, &format!("prio login --server {here} --keep-server")),
@@ -678,6 +683,14 @@ async fn sync_error(dir: &Path, s: &SessionSync, e: PrioError) -> anyhow::Error 
             "{e} If you started it on this device, run `prio key rotate` again or `prio key rotate --abort`."
         ),
         PrioError::SyncRejected(_) => rejected_why(&s.server, &s.session, s.client_id, e).await,
+        e if prio_core::rejoin::is_other_tasks(&e) => anyhow!(
+            "This account holds other tasks than the ones this device synced, so `--rejoin` would drop this device's tasks. Run `prio login --server {}` with {OTHER_CHOICES}.",
+            s.server
+        ),
+        e if prio_core::rejoin::is_no_tasks(&e) => anyhow!(
+            "This server has no tasks for your account. Run `prio login --server {} --upload` to upload this device's tasks.",
+            s.server
+        ),
         PrioError::HistoryMismatch(_) => anyhow!(
             "This server's tasks don't match this device's. Run `prio sync --rejoin` (keeps this device's changes) or `prio sync --keep-server`."
         ),
@@ -768,9 +781,26 @@ fn capitalized(s: &str) -> String {
         .unwrap_or_default()
 }
 
+const OTHER_CHOICES: &str = "--merge (keeps both sides' tasks), --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)";
+
+/// The question after a rejoin was refused because the account holds none
+/// of the tasks this device synced (another account, or this one deleted
+/// and created again): the choices other than `--rejoin`. `paired`: after
+/// `prio join`, whose code is used up.
+pub fn other_tasks_question(paired: bool) -> String {
+    let rerun = if paired {
+        "Make a new pairing code (this one is used up) and run `prio join <code>`"
+    } else {
+        "Rerun `prio login`"
+    };
+    format!(
+        "This account holds other tasks than the ones this device synced (it may have been deleted and created again), so `--rejoin` would drop this device's tasks. {rerun} with {OTHER_CHOICES}."
+    )
+}
+
 fn question_with(recommend_rejoin: bool, rerun_cap: &str, rerun: &str) -> String {
     let rejoin = "--rejoin (same tasks under a new key: keeps this device's changes)";
-    let rest = "--merge (keeps both sides' tasks), --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)";
+    let rest = OTHER_CHOICES;
     if recommend_rejoin {
         format!(
             "This account already has tasks and so does this device, which synced with this server before: its key was probably replaced. {rerun_cap} with {rejoin} (recommended), or {rest}."

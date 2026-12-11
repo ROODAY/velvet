@@ -366,7 +366,10 @@ impl Engine {
     /// and synced, and only then is the old replica dropped. Any failure
     /// puts the old replica back, unsynced edits included, so a retry starts
     /// over. A server with no data for the account is refused before
-    /// anything changes (`InvalidInput`).
+    /// anything changes (`InvalidInput`), and so is an account holding none
+    /// of the tasks this device synced, after the pull and rolled back
+    /// (`HistoryMismatch` with [`crate::rejoin::OTHER_TASKS`]): replay is
+    /// for the same tasks under a new history only.
     ///
     /// While an upload is pending ([`Engine::pending_upload`]) it is refused
     /// with [`PrioError::UploadPending`] before anything changes: the
@@ -1017,10 +1020,7 @@ where
     if probe(&server, cfg.client_id).await == ServerProbe::NoData {
         return (
             Some(store),
-            Err(PrioError::InvalidInput(
-                "this server has no tasks for your account: upload this device's tasks instead"
-                    .into(),
-            )),
+            Err(PrioError::InvalidInput(crate::rejoin::NO_TASKS.into())),
         );
     }
     let edits = match store.unsynced_operations().await {
@@ -1028,10 +1028,22 @@ where
         Err(e) => return (Some(store), Err(e)),
     };
     let before = store.index_arc();
+    // The live tasks this device synced (not created by its unsynced ops):
+    // if the account has none of them, it holds other tasks, and rejoining
+    // would drop these. Trashed tasks don't count: a rotation's upload
+    // leaves them out.
+    let synced: std::collections::BTreeSet<Uuid> = before
+        .tasks
+        .values()
+        .filter(|t| t.status != crate::model::TaskStatus::Deleted)
+        .map(|t| t.id.0)
+        .filter(|id| !edits.created.contains(id))
+        .collect();
     let mut applied = 0;
     let body = Body::Rejoin {
         cfg,
         edits: &edits,
+        synced: &synced,
         fail,
         applied: &mut applied,
     };
@@ -1303,6 +1315,8 @@ enum Body<'a> {
     Rejoin {
         cfg: &'a SyncConfig,
         edits: &'a crate::rejoin::Edits,
+        /// This device's synced live task ids ([`crate::rejoin::other_tasks`]).
+        synced: &'a std::collections::BTreeSet<Uuid>,
         fail: Option<&'static str>,
         applied: &'a mut usize,
     },
@@ -1373,11 +1387,19 @@ where
             Body::Rejoin {
                 cfg,
                 edits,
+                synced,
                 fail,
                 applied,
             } => {
                 fresh.sync(cfg).await?;
                 inject(fail, "after_pull")?;
+                let pulled = fresh.index_arc();
+                if crate::rejoin::other_tasks(synced, |id| pulled.tasks.contains_key(&TaskId(*id)))
+                {
+                    return Err(PrioError::HistoryMismatch(
+                        crate::rejoin::OTHER_TASKS.into(),
+                    ));
+                }
                 *applied = fresh.replay(edits).await?;
                 inject(fail, "after_commit")?;
                 fresh.sync(cfg).await?;
@@ -1414,6 +1436,11 @@ where
                 Some(s) => (Some(s), by_storage),
                 None => (None, false),
             };
+            // A refused rejoin keeps its kind once the replica is back:
+            // callers offer the other choices.
+            if restored && crate::rejoin::is_other_tasks(&e) {
+                return (back, Err(e));
+            }
             let note = if restored {
                 "; previous data restored"
             } else if keep_data || by_storage {
@@ -3093,6 +3120,61 @@ mod tests {
                 assert_eq!(snap.tasks.len(), 2, "{stage}");
             }
         }
+    }
+
+    /// Rejoin replays onto the same tasks only: an account holding none of
+    /// the tasks this device synced (another account, or one deleted and
+    /// recreated) is refused, and the replica stays as it was.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn rejoin_refuses_an_account_with_other_tasks() {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+            return;
+        };
+        let mine = Account::new(&srv).await;
+        let (dir, e) = device(true).await;
+        let synced = add(&e, "synced").await;
+        e.sync(mine.config(false)).await.unwrap();
+        tick().await;
+        // Offline: an edit and a new task.
+        retitle(&e, synced, "edited").await;
+        add(&e, "offline").await;
+        let ids = live_ids(&e);
+        let ops = e.local_operations_for_test().await;
+        assert!(ops > 0);
+
+        let other = Account::new(&srv).await;
+        let o = Engine::open_in_memory(cfg()).await.unwrap();
+        add(&o, "someone else's").await;
+        o.sync(other.config(false)).await.unwrap();
+        let server_before = probe_remote(&other.config(false)).await.unwrap();
+
+        for refused in [
+            e.rejoin(other.config(false)).await.unwrap_err(),
+            e.join(other.config(false), None, Some(JoinMode::Rejoin))
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(crate::rejoin::is_other_tasks(&refused), "{refused:?}");
+            assert_eq!(live_ids(&e), ids);
+            assert_eq!(title(&e, synced), "edited");
+            assert_eq!(e.local_operations_for_test().await, ops);
+            assert_clean(&dir);
+        }
+        assert_eq!(
+            probe_remote(&other.config(false)).await.unwrap(),
+            server_before
+        );
+        // Still syncs its own account, the edits included.
+        e.sync(mine.config(false)).await.unwrap();
+        assert_eq!(e.local_operations_for_test().await, 0);
+
+        // A device with no synced task (only offline ones) rejoins.
+        let (_d2, fresh) = device(true).await;
+        let new = add(&fresh, "new here").await;
+        fresh.rejoin(other.config(false)).await.unwrap();
+        assert!(live_ids(&fresh).contains(&new.0));
+        assert_eq!(live_ids(&fresh).len(), 2);
     }
 
     #[cfg(feature = "native")]
