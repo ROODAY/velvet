@@ -120,27 +120,6 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sudo apt-get update && sudo apt-get install -y clang llvm
       - uses: jetli/wasm-pack-action@v0.4.0
-      # Caches are saved on main only and read by pull requests (a cache
-      # saved by a pull request is visible to that pull request alone).
-      - name: Restore taskchampion-sync-server
-        id: tcss-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-0.7.1
-      - name: Install taskchampion-sync-server
-        if: steps.tcss-cache.outputs.cache-hit != 'true'
-        # rust-cache also restores ~/.cargo/bin, so the binary may be there
-        # already; plain `cargo install` refuses to overwrite it.
-        run: |
-          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
-            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
-      - name: Save taskchampion-sync-server (main only)
-        if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-0.7.1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -185,33 +164,14 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sudo apt-get update && sudo apt-get install -y clang llvm
       - uses: jetli/wasm-pack-action@v0.4.0
-      # Caches are saved on main only and read by pull requests (a cache
-      # saved by a pull request is visible to that pull request alone).
-      - name: Restore taskchampion-sync-server
-        id: tcss-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-0.7.1
-      - name: Install taskchampion-sync-server
-        if: steps.tcss-cache.outputs.cache-hit != 'true'
-        # rust-cache also restores ~/.cargo/bin, so the binary may be there
-        # already; plain `cargo install` refuses to overwrite it.
-        run: |
-          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
-            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
-      - name: Save taskchampion-sync-server (main only)
-        if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-0.7.1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: cargo build -p prio-cli
+      # The Playwright fixture starts target/debug/prio-server.
+      - run: cargo build -p prio-server
       - run: npm ci
         working-directory: apps/web
       # The lock file pins the @playwright/test version, so the browser

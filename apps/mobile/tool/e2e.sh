@@ -2,8 +2,10 @@
 # Host-side driver for the on-device integration tests.
 #   tool/e2e.sh <scenario>
 # Needs: a running emulator/device (DEVICE, default emulator-5554), a
-# taskchampion-sync-server on 127.0.0.1:8080 (the emulator sees it as
-# 10.0.2.2:8080), cargo and flutter on PATH.
+# prio-server on 127.0.0.1:8080 started with ALLOW_ANY_CLIENT=true (the
+# emulator sees it as 10.0.2.2:8080; plan 4 moves this to accounts), cargo and
+# flutter on PATH. The scenarios that start a second server use
+# target/debug/prio-server (cargo build -p prio-server).
 # The sync key is passed only through --dart-define and is never printed.
 set -euo pipefail
 set +x
@@ -418,11 +420,13 @@ case "$SCENARIO" in
     ;;
   offline_then_online)
     # The host runs its own server (8190) so the one on 8080 stays up.
-    TCSS="$(command -v taskchampion-sync-server)" || fail "taskchampion-sync-server not found"
+    PS="$ROOT/target/debug/prio-server"
+    [ -x "$PS" ] || PS="$ROOT/target/debug/prio-server.exe"
+    [ -x "$PS" ] || fail "prio-server not built: cargo build -p prio-server"
     S2_DIR="$(mktemp -d)"; EXTRA_DIRS+=("$S2_DIR")
     S2_WIN="$(cygpath -m "$S2_DIR" 2>/dev/null || echo "$S2_DIR")"
     start_server2() {
-      "$TCSS" --listen 127.0.0.1:8190 --data-dir "$S2_WIN" > "$S2_DIR/server.log" 2>&1 &
+      LISTEN=127.0.0.1:8190 DATA_DIR="$S2_WIN" WEB_URL=http://web.test ALLOW_ANY_CLIENT=true "$PS" > "$S2_DIR/server.log" 2>&1 &
       SERVER2_PID=$!
       for _ in $(seq 30); do curl -s -m 2 http://127.0.0.1:8190/ > /dev/null && return 0; sleep 1; done
       fail "the test server did not start"
@@ -455,10 +459,12 @@ case "$SCENARIO" in
     ;;
   server_upload_and_switch)
     # A second, empty server (8190) the phone uploads to; 8080 stays up.
-    TCSS="$(command -v taskchampion-sync-server)" || fail "taskchampion-sync-server not found"
+    PS="$ROOT/target/debug/prio-server"
+    [ -x "$PS" ] || PS="$ROOT/target/debug/prio-server.exe"
+    [ -x "$PS" ] || fail "prio-server not built: cargo build -p prio-server"
     S2_DIR="$(mktemp -d)"; EXTRA_DIRS+=("$S2_DIR")
     S2_WIN="$(cygpath -m "$S2_DIR" 2>/dev/null || echo "$S2_DIR")"
-    "$TCSS" --listen 127.0.0.1:8190 --data-dir "$S2_WIN" > "$S2_DIR/server.log" 2>&1 &
+    LISTEN=127.0.0.1:8190 DATA_DIR="$S2_WIN" WEB_URL=http://web.test ALLOW_ANY_CLIENT=true "$PS" > "$S2_DIR/server.log" 2>&1 &
     SERVER2_PID=$!
     for _ in $(seq 30); do curl -s -m 2 http://127.0.0.1:8190/ > /dev/null && break; sleep 1; done
     cli add "CLI base" > /dev/null
@@ -470,8 +476,13 @@ case "$SCENARIO" in
     wait_marker "$LOG" E2E-PHONE-UPLOADED
     # The CLI's own history doesn't match the uploaded one: switching saves
     # the server and its sync fails; it then keeps the server's tasks.
-    cli server http://127.0.0.1:8190 > /dev/null 2>&1 || true
-    printf %s "$KEY" | cli join --keep-server - > /dev/null
+    # `prio join --keep-server` is gone with the bare-key join: a fresh data
+    # dir with the same key and the new server takes the server's tasks.
+    CLI_DATA="$(mktemp -d)"
+    CLI_DATA="$(cygpath -m "$CLI_DATA" 2>/dev/null || echo "$CLI_DATA")"
+    EXTRA_DIRS+=("$CLI_DATA")
+    printf %s "$KEY" | cli key-set - > /dev/null
+    cli server http://127.0.0.1:8190 > /dev/null
     grep -q "Phone A" <<< "$(cli show)" || { cli show >&2; fail "'Phone A' is not on the new server"; }
     cli add "CLI on new" > /dev/null
     cli sync > /dev/null

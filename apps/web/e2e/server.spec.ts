@@ -1,6 +1,6 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
-import { expect, freePort, openApp, spawnSyncServer, test } from "./fixtures";
+import { expect, freePort, openApp, spawnPrioServer, test } from "./fixtures";
 
 const addTaskCmd = (title: string): Command => ({ AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } });
 const add = (page: Page, title: string) => page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), addTaskCmd(title));
@@ -148,7 +148,7 @@ async function routeSecond(page: Page, target: string) {
 const secondServer = test.extend<{ second: string }>({
   // eslint-disable-next-line no-empty-pattern
   second: async ({}, use) => {
-    const server = await spawnSyncServer(await freePort());
+    const server = await spawnPrioServer(await freePort());
     try {
       await use(server.url);
     } finally {
