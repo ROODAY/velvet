@@ -170,10 +170,10 @@ impl PrioWasm {
         wasm_bindgen_futures::spawn_local(async move {
             while let Some(rev) = rx.next().await {
                 let cb = slot.borrow().clone();
-                if let Some(cb) = cb {
-                    if let Err(e) = cb.call1(&JsValue::NULL, &JsValue::from_f64(rev as f64)) {
-                        web_sys::console::error_1(&e);
-                    }
+                if let Some(cb) = cb
+                    && let Err(e) = cb.call1(&JsValue::NULL, &JsValue::from_f64(rev as f64))
+                {
+                    web_sys::console::error_1(&e);
                 }
             }
         });
