@@ -40,8 +40,9 @@ pub async fn probe_server(server: String, client_id: String) -> BridgeResult<Ser
 }
 
 /// The server's new address when `server` answers with a move redirect to a
-/// server that has the account's data; `None` otherwise. An error means the
-/// question could not be asked: treat it as no move.
+/// server that has the account's data; `None` otherwise, including when the
+/// server can't be reached (it hasn't said it moved). Callers that count a
+/// check as done must clear that when the sync that follows fails.
 pub async fn check_moved(server: String, client_id: String) -> BridgeResult<Option<String>> {
     let server = ServerUrl::parse(&server)?;
     let id = parse_uuid(&client_id)?;
