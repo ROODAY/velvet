@@ -7,17 +7,32 @@ use std::future::Future;
 use std::pin::Pin;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Headers, Request, RequestCache, RequestInit, RequestRedirect, Response};
+use web_sys::{
+    AbortSignal, Headers, Request, RequestCache, RequestInit, RequestRedirect, Response,
+};
 
 /// [`Http`] over the global `fetch` of the worker this runs in (a
 /// SharedWorker or a DedicatedWorker). Redirects aren't followed: a redirect
 /// is an `opaqueredirect` response, whose status is 0, so the core reports
-/// `http_0`. Nothing is cached.
+/// `http_0`. Nothing is cached. A request with no full answer within
+/// [`TIMEOUT_SECS`] (the native client's total timeout) is aborted.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FetchHttp;
 
+/// How long a request may take, body included, before it is aborted.
+const TIMEOUT_SECS: u32 = 60;
+
 /// A failure to get an answer, with every session URL redacted.
 fn unreachable(e: JsValue) -> PrioError {
+    // `AbortSignal.timeout` rejects with a DOMException named "TimeoutError".
+    let name = js_sys::Reflect::get(&e, &"name".into())
+        .ok()
+        .and_then(|n| n.as_string());
+    if name.as_deref() == Some("TimeoutError") {
+        return PrioError::SyncUnreachable(format!(
+            "the server didn't answer within {TIMEOUT_SECS} seconds"
+        ));
+    }
     let msg = e
         .dyn_ref::<js_sys::Error>()
         .map(|e| String::from(e.message()))
@@ -31,6 +46,8 @@ async fn fetch(req: HttpRequest) -> Result<HttpResponse, PrioError> {
     init.set_method(req.method);
     init.set_redirect(RequestRedirect::Manual);
     init.set_cache(RequestCache::NoStore);
+    // The signal also aborts reading the body.
+    init.set_signal(Some(&AbortSignal::timeout_with_u32(TIMEOUT_SECS * 1000)));
     let headers = Headers::new().map_err(unreachable)?;
     if let Some(token) = &req.bearer {
         headers

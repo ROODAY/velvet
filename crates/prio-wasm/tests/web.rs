@@ -457,3 +457,36 @@ async fn session_config_rejects_a_bad_token() {
     let out = PrioWasm::probe_session(good).await.ok().expect("probe");
     assert_eq!(out, "unreachable");
 }
+
+/// Every expiry form gets past parsing: the call then fails on the token,
+/// which is checked after the expiry and before any request.
+#[wasm_bindgen_test]
+async fn create_token_parses_the_expiry_forms() {
+    let call = |expiry: &str| {
+        PrioWasm::create_token(
+            SERVER.into(),
+            "not-a-token".into(),
+            "agent".into(),
+            r#"["sync"]"#.into(),
+            expiry.into(),
+        )
+    };
+    for expiry in [r#""never""#, r#"{"days":30}"#, r#"{"at_ms":1900000000000}"#] {
+        let e = call(expiry).await.err().expect("bad token");
+        let msg = err_message(e);
+        assert!(msg.contains("session token"), "{expiry}: {msg}");
+    }
+    for bogus in [r#"{"bogus":1}"#, r#""forever""#, r#"{"days":"x"}"#] {
+        let e = call(bogus).await.err().expect("bad expiry");
+        let v: JsValue = e.into();
+        let msg = js_sys::Reflect::get(&v, &"message".into())
+            .unwrap()
+            .as_string()
+            .unwrap();
+        assert_eq!(json(&msg)["kind"], "invalid_input", "{bogus}");
+        assert!(
+            json(&msg)["message"].as_str().unwrap().contains("expiry"),
+            "{bogus}: {msg}"
+        );
+    }
+}
