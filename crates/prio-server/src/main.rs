@@ -1,25 +1,50 @@
-//! The prio-push binary. Configuration is read from the environment; see the
-//! crate docs and `deploy/push/README.md`.
+//! The prio-server binary. Configuration is read from the environment; see the
+//! crate docs and `deploy/server/README.md`.
 //!
-//! `prio-push healthcheck` checks a running instance's `/healthz` on the
+//! `prio-server healthcheck` checks a running instance's `/healthz` on the
 //! `LISTEN` port and exits 0 or 1, for container health checks (the image has
 //! no shell or curl).
+//!
+//! `prio-server admin <command>` runs an operator command on the databases
+//! in `DATA_DIR` (`prio_server::admin`) and exits 0, or 1 with the error on
+//! stderr.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use prio_push::{Config, DEFAULT_LISTEN, PushService};
-use tracing::{error, info};
+use prio_server::{Config, DEFAULT_LISTEN, PrioServer};
+use tracing::{error, info, warn};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
-        return healthcheck().await;
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("healthcheck") => healthcheck(),
+        Some("admin") => admin(&args[2..]),
+        _ => serve(),
     }
-    init_logging();
+}
+
+/// `prio-server admin <args>`. Its own runtime (`admin::run`); logs go to
+/// stderr, so stdout is the command's output alone.
+fn admin(args: &[String]) -> ExitCode {
+    init_logging(true);
+    let result = Config::from_env()
+        .and_then(|cfg| prio_server::admin::run(args, &cfg, &mut std::io::stdout().lock()));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[tokio::main]
+async fn serve() -> ExitCode {
+    init_logging(false);
     let cfg = match Config::from_env() {
         Ok(cfg) => cfg,
         Err(e) => {
@@ -27,9 +52,12 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if cfg.allow_any_client {
+        warn!("ALLOW_ANY_CLIENT is on: any client id can sync without an account. For tests only.");
+    }
     let listen = cfg.listen.clone();
     let prefix = cfg.prefix.clone();
-    let service = match PushService::new(cfg) {
+    let service = match PrioServer::new(cfg) {
         Ok(s) => s,
         Err(e) => {
             error!("{e}");
@@ -44,8 +72,12 @@ async fn main() -> ExitCode {
         }
     };
     service.spawn_sweeper();
-    info!(%listen, prefix = %if prefix.is_empty() { "/" } else { &prefix }, "prio-push listening");
-    match axum::serve(listener, service.router())
+    info!(%listen, prefix = %if prefix.is_empty() { "/" } else { &prefix }, "prio-server listening");
+    // The peer address is the client IP for rate limits (`TRUST_FORWARDED` off).
+    let app = service
+        .router()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    match axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await
     {
@@ -57,15 +89,26 @@ async fn main() -> ExitCode {
     }
 }
 
-/// `LOG_LEVEL`: error, warn, info (default), debug or trace.
-fn init_logging() {
+/// `LOG_LEVEL`: error, warn, info (default), debug or trace. To stdout, or
+/// to stderr when `stderr`.
+fn init_logging(stderr: bool) {
     let level = std::env::var("LOG_LEVEL")
         .ok()
         .and_then(|l| l.parse::<tracing::Level>().ok())
         .unwrap_or(tracing::Level::INFO);
     tracing_subscriber::registry()
-        .with(prio_push::log_filter(level))
-        .with(tracing_subscriber::fmt::layer().with_target(false))
+        .with(prio_server::log_filter(level))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .with_writer(move || -> Box<dyn std::io::Write> {
+                    if stderr {
+                        Box::new(std::io::stderr())
+                    } else {
+                        Box::new(std::io::stdout())
+                    }
+                }),
+        )
         .init();
 }
 
@@ -88,6 +131,7 @@ async fn shutdown() {
     }
 }
 
+#[tokio::main]
 async fn healthcheck() -> ExitCode {
     let listen = std::env::var("LISTEN")
         .ok()

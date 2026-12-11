@@ -18,7 +18,7 @@ ENV CC_wasm32_unknown_unknown=clang \
     AR_wasm32_unknown_unknown=llvm-ar
 
 WORKDIR /src
-# Workspace manifest members: prio-core, prio-cli, prio-wasm, prio-push and the mobile bridge crate.
+# Workspace manifest members: prio-core, prio-cli, prio-wasm, prio-server and the mobile bridge crate.
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 COPY apps/mobile/rust ./apps/mobile/rust

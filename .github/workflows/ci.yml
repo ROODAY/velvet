@@ -68,21 +68,22 @@ jobs:
       - run: cargo test --workspace
         env:
           PRIO_SYNC_URL: http://127.0.0.1:8080
-      # prio-push must be transparent: prio-core's sync tests pass through it,
-      # with a device id in the URL and the prefix kept.
-      - name: prio-core's tests through prio-push
+      # prio-server speaks the sync protocol: prio-core's sync tests pass
+      # against it, under a prefix.
+      - name: prio-core's tests through prio-server
         shell: bash
         run: |
-          cargo build -p prio-push
-          mkdir -p "$RUNNER_TEMP/push"
-          UPSTREAM=http://127.0.0.1:8080 LISTEN=127.0.0.1:8081 PREFIX=/sync DATA_DIR="$RUNNER_TEMP/push"             nohup target/debug/prio-push > "$RUNNER_TEMP/push.log" 2>&1 &
+          cargo build -p prio-server
+          mkdir -p "$RUNNER_TEMP/server"
+          LISTEN=127.0.0.1:8081 PREFIX=/sync DATA_DIR="$RUNNER_TEMP/server" ALLOW_ANY_CLIENT=true WEB_URL=http://127.0.0.1 \
+            nohup target/debug/prio-server > "$RUNNER_TEMP/server.log" 2>&1 &
           for _ in $(seq 30); do curl -fsS http://127.0.0.1:8081/healthz > /dev/null 2>&1 && break; sleep 1; done
           cargo test -p prio-core
         env:
-          PRIO_SYNC_URL: http://127.0.0.1:8081/sync/d/00000000-0000-4000-8000-000000000001
-      - name: prio-push log
+          PRIO_SYNC_URL: http://127.0.0.1:8081/sync
+      - name: prio-server log
         if: always()
-        run: cat "$RUNNER_TEMP/push.log" || true
+        run: cat "$RUNNER_TEMP/server.log" || true
 
   wasm:
     # Tags only publish the images; main already tested the commit.
@@ -365,13 +366,13 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
 
-  push-image:
+  server-image:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/rooday/prio-push
+      IMAGE: ghcr.io/rooday/prio-server
     steps:
       - uses: actions/checkout@v4
       # Same tags as prio-web: release tags vX.Y.Z publish X.Y.Z, X.Y and
@@ -392,37 +393,39 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: deploy/push/Dockerfile
+          file: deploy/server/Dockerfile
           load: true
           push: false
-          tags: prio-push:ci
-          cache-from: type=gha,scope=prio-push
-          cache-to: type=gha,mode=max,scope=prio-push
-      # The crate's tests run in the core job (against a real sync server);
-      # this checks the image itself. No sync server here, so the upstream
-      # is unreachable and forwarded requests must be 502s.
+          tags: prio-server:ci
+          cache-from: type=gha,scope=prio-server
+          cache-to: type=gha,mode=max,scope=prio-server
+      # The crate's tests run in the core job; this checks the image itself.
       - name: Smoke test the image
         shell: bash
         run: |
           set -euo pipefail
-          docker run -d --name prio-push -p 8080:8080 -e UPSTREAM=http://127.0.0.1:9 -e PREFIX=/sync prio-push:ci
+          docker run -d --name prio-server -p 8080:8080 -e PREFIX=/sync -e ALLOW_ANY_CLIENT=true -e WEB_URL=http://localhost prio-server:ci
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1 && break
             sleep 1
           done
           test "$(curl -s http://127.0.0.1:8080/healthz)" = ok
-          docker exec prio-push /usr/local/bin/prio-push healthcheck
+          docker exec prio-server /usr/local/bin/prio-server healthcheck
           code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           id=00000000-0000-4000-8000-000000000001
-          test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/d/$id/v1/client/snapshot)" = 502
-          test "$(code -X POST -H "X-Client-Id: $id" -d "{\"device\":\"$id\",\"transport\":\"unifiedpush\",\"endpoint\":\"https://push.example.com/up\"}" http://127.0.0.1:8080/sync/push/register)" = 502
-          test "$(code http://127.0.0.1:8080/v1/client/snapshot)" = 404
+          curl -fsS http://127.0.0.1:8080/sync/ | grep -q '^Prio server v'
+          # No snapshot yet: the protocol's 404. Outside the prefix: not served.
+          test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/v1/client/snapshot)" = 404
+          test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/v1/client/snapshot)" = 404
+          # The operator CLI runs in the container: no accounts yet.
+          accounts="$(docker exec prio-server /usr/local/bin/prio-server admin list)"
+          test "$accounts" = 'EMAIL  VERIFIED  CLIENT ID  SESSIONS  TASKWARRIOR  LAST SYNC'
           # It started, as the unprivileged user.
-          docker logs prio-push 2>&1 | grep -q 'prio-push listening'
-          test "$(docker inspect -f '{{.Config.User}}' prio-push:ci)" = nonroot
+          docker logs prio-server 2>&1 | grep -q 'prio-server listening'
+          test "$(docker inspect -f '{{.Config.User}}' prio-server:ci)" = nonroot
       - name: Container log
         if: always()
-        run: docker logs prio-push || true
+        run: docker logs prio-server || true
       - uses: docker/login-action@v3
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         with:
@@ -434,11 +437,11 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: deploy/push/Dockerfile
+          file: deploy/server/Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=prio-push
+          cache-from: type=gha,scope=prio-server
 
   mobile:
     # Tags only publish the images; main already tested the commit.

@@ -1,0 +1,883 @@
+//! The account API, `<prefix>/account/api/*`: JSON in and out, bodies at most
+//! 16 KiB.
+//!
+//! Callers authenticate with `Authorization: Bearer <session token>`
+//! ([`caller`]); a token session also needs the scope each call names.
+//! Changing the password needs a device session and the current password.
+//! Errors are `{"error": "<code>", "message": "<text>"}` ([`ApiError`]).
+//!
+//! Argon2 runs on blocking threads. Sign-in for an unknown address verifies
+//! against a dummy hash of the same cost, so it takes as long as a wrong
+//! password.
+//!
+//! Email (with SMTP): signup mails a verification link, `reset/request` a
+//! reset link (to verified addresses only); mail is sent in the background.
+//! While confirmation is on ([`AppState::confirmation_on`]), an unconfirmed
+//! account's sessions and decoys (signup with a taken address) get `403
+//! email_unconfirmed` everywhere but `logout` and `verify/resend`, and
+//! signing in to an unconfirmed account answers as a wrong password.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{ConnectInfo, Path, Request, State};
+use axum::http::request::Parts;
+use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+use tracing::error;
+use uuid::Uuid;
+
+use super::db::{Account, DbError, EmailPurpose, Lookup, Session, SessionKind};
+use super::scopes::Scopes;
+use super::secret::{check_password_rules, hash_password, normalize_email, verify_password};
+use super::{pairing, rotation};
+use crate::config::SignupMode;
+use crate::gate::json_response;
+use crate::{AppState, mail, ms};
+
+/// Most bytes in a request body.
+pub const MAX_BODY: usize = 16 * 1024;
+
+/// The key format of new accounts.
+pub(crate) const KEY_FORMAT: u8 = 2;
+
+pub(super) const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The routes, relative to `<prefix>/account/api`.
+pub(crate) fn router() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/info", get(info))
+        .route("/signup", post(signup))
+        .route("/login", post(login))
+        .route("/logout", post(logout))
+        .route("/me", get(me))
+        .route("/sessions", get(sessions))
+        .route("/sessions/{id}", delete(revoke))
+        .route("/tokens", post(tokens))
+        .route("/password", post(password))
+        .route("/taskwarrior", post(taskwarrior))
+        .route("/verify", post(verify_email))
+        .route("/verify/resend", post(resend))
+        .route("/reset/request", post(reset_request))
+        .route("/reset/confirm", post(reset_confirm))
+        .route("/pair", post(pairing::create))
+        .route("/pair/redeem", post(pairing::redeem))
+        .route("/rotate/begin", post(rotation::begin))
+        .route("/rotate/commit", post(rotation::commit))
+        .route("/rotate/abort", post(rotation::abort))
+        .route("/delete", post(rotation::delete))
+        // Answers hold tokens and account details.
+        .layer(middleware::map_response(crate::sync::api::no_store))
+}
+
+/// An error answer: `{"error": code, "message": ...}`, plus `scope` for
+/// `missing_scope` and `Retry-After` for `rate_limited`.
+#[derive(Debug)]
+pub(crate) struct ApiError {
+    status: StatusCode,
+    code: &'static str,
+    scope: Option<&'static str>,
+    retry_after: Option<u64>,
+}
+
+impl ApiError {
+    pub(crate) fn new(status: StatusCode, code: &'static str) -> ApiError {
+        ApiError {
+            status,
+            code,
+            scope: None,
+            retry_after: None,
+        }
+    }
+
+    pub(super) fn internal() -> ApiError {
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+    }
+}
+
+/// The message for each error code.
+fn message(code: &str) -> &'static str {
+    match code {
+        "signed_out" => "Not signed in, or the session was revoked.",
+        "missing_scope" => "This token lacks the scope this call needs.",
+        "device_required" => "This needs a signed-in device, not a token.",
+        "wrong_password" => "The password is wrong.",
+        "wrong_credentials" => "The email address or password is wrong.",
+        "account_disabled" => "This account is disabled.",
+        "signup_closed" => "This server doesn't take signups.",
+        "invite_invalid" => "The invite code is missing, used or expired.",
+        "email_taken" => "An account already has this email address.",
+        "email_invalid" => "That isn't an email address.",
+        "password_too_short" => "The password is too short.",
+        "password_too_long" => "The password is too long.",
+        "unknown_scope" => "Unknown scope.",
+        "scope_exceeds_caller" => "A token can't have scopes its creator lacks.",
+        "expiry_exceeds_caller" => "A token can't outlive the token that creates it.",
+        "expires_invalid" => "Expiry must be 30 or 90 days, or a future time.",
+        "rate_limited" => "Too many tries. Wait and try again.",
+        "not_found" => "Not found.",
+        "email_unconfirmed" => "Confirm your email address first.",
+        "grant_invalid" => "The pairing code is invalid, used or expired.",
+        "no_rotation" => "No key replacement is in progress for this device.",
+        "rotation_incomplete" => "Upload the tasks under the new key first.",
+        "token_invalid" => "The link is invalid, used or expired.",
+        "body_too_large" => "The request body is too large.",
+        "bad_request" => "The request body isn't valid JSON for this call.",
+        _ => "The server failed.",
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let mut body = json!({ "error": self.code, "message": message(self.code) });
+        if let Some(scope) = self.scope {
+            body["scope"] = json!(scope);
+        }
+        let mut resp = json_response(self.status, body);
+        if let Some(secs) = self.retry_after {
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(secs));
+        }
+        resp
+    }
+}
+
+impl From<DbError> for ApiError {
+    fn from(e: DbError) -> ApiError {
+        match e {
+            DbError::EmailTaken => ApiError::new(StatusCode::CONFLICT, "email_taken"),
+            DbError::EmailInvalid => ApiError::new(StatusCode::BAD_REQUEST, "email_invalid"),
+            DbError::Other(e) => {
+                error!(error = %e, "account API: database failed");
+                ApiError::internal()
+            }
+        }
+    }
+}
+
+pub(super) type ApiResult = Result<Response, ApiError>;
+
+/// The authenticated caller.
+pub(crate) struct Caller {
+    pub(crate) session: Session,
+    pub(crate) account: Account,
+}
+
+impl Caller {
+    /// `403 missing_scope` unless the session has `scope` (one scope).
+    pub(crate) fn need(&self, scope: Scopes) -> Result<(), ApiError> {
+        if self.session.scopes.contains(scope) {
+            return Ok(());
+        }
+        Err(ApiError {
+            scope: scope.names().first().copied(),
+            ..ApiError::new(StatusCode::FORBIDDEN, "missing_scope")
+        })
+    }
+}
+
+/// Any caller, a decoy included ([`any_caller`]).
+pub(crate) enum AnyCaller {
+    Real(Caller),
+    /// A decoy session's id.
+    Decoy(i64),
+}
+
+/// The session named by `Authorization: Bearer <token>`, of an account with
+/// a confirmed address (or confirmation off): `401 signed_out` if missing,
+/// unknown, revoked or expired; `403 account_disabled`; `403
+/// email_unconfirmed` for a decoy or an unconfirmed account.
+pub(crate) async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, ApiError> {
+    match any_caller(state, headers).await? {
+        AnyCaller::Real(c) if !state.unconfirmed(&c.account) => Ok(c),
+        _ => Err(ApiError::new(StatusCode::FORBIDDEN, "email_unconfirmed")),
+    }
+}
+
+/// Like [`caller`], but unconfirmed accounts and decoys pass too.
+pub(crate) async fn any_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AnyCaller, ApiError> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token.trim())
+        .filter(|t| !t.is_empty());
+    let Some(token) = token else {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "signed_out"));
+    };
+    let now = state.now_ms();
+    let (session, account) = match state.db.lookup_session(token, now).await? {
+        None => return Err(ApiError::new(StatusCode::UNAUTHORIZED, "signed_out")),
+        Some(Lookup::Decoy(decoy)) => {
+            state.db.touch_session(decoy.id, now).await?;
+            return Ok(AnyCaller::Decoy(decoy.id));
+        }
+        Some(Lookup::Real(session, account)) => (session, account),
+    };
+    if account.disabled {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
+    }
+    state.db.touch_session(session.id, now).await?;
+    Ok(AnyCaller::Real(Caller { session, account }))
+}
+
+/// The body as `T`: `413` past [`MAX_BODY`], `400 bad_request` if it isn't
+/// such JSON.
+pub(super) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiError> {
+    let bytes = axum::body::to_bytes(body, MAX_BODY)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "bad_request"))
+}
+
+/// The client's IP for rate limits: the rightmost `X-Forwarded-For` entry
+/// with `TRUST_FORWARDED`, else the socket peer.
+pub(super) fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extensions) -> String {
+    if trust_forwarded {
+        let forwarded = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit(',').next())
+            .map(str::trim)
+            .filter(|ip| !ip.is_empty());
+        if let Some(ip) = forwarded {
+            return ip.to_string();
+        }
+    }
+    ext.get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Counts a try against `key`: `429 rate_limited` past `limit` per `window`.
+pub(super) fn limit(
+    state: &AppState,
+    key: &str,
+    limit: u32,
+    window: Duration,
+) -> Result<(), ApiError> {
+    if state.limiter.check(key, limit, window) {
+        return Ok(());
+    }
+    Err(ApiError {
+        retry_after: Some(window.as_secs()),
+        ..ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    })
+}
+
+/// Runs Argon2 (or anything CPU-heavy) off the async workers.
+pub(super) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| {
+        error!(error = %e, "account API: blocking task failed");
+        ApiError::internal()
+    })
+}
+
+async fn hash(state: &AppState, password: String) -> Result<String, ApiError> {
+    let limits = state.cfg.limits.clone();
+    blocking(move || hash_password(&password, &limits))
+        .await?
+        .map_err(|e| {
+            error!(error = %e, "account API: hashing failed");
+            ApiError::internal()
+        })
+}
+
+async fn verify(password: String, phc: String) -> Result<bool, ApiError> {
+    blocking(move || verify_password(&password, &phc)).await
+}
+
+/// `400` with the password rule `password` breaks.
+fn password_rules(state: &AppState, password: &str) -> Result<(), ApiError> {
+    let min = state.cfg.limits.password_min_length as usize;
+    check_password_rules(password, min).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))
+}
+
+/// A random (version 4) client id, from `ring`.
+pub(crate) fn new_client_id() -> Uuid {
+    let mut bytes = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .expect("the system's random number generator failed");
+    uuid::Builder::from_random_bytes(bytes).into_uuid()
+}
+
+pub(super) fn json(status: StatusCode, body: serde_json::Value) -> ApiResult {
+    Ok(json_response(status, body))
+}
+
+pub(super) fn no_content() -> ApiResult {
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// The caller ([`caller`]), if a device session: `403 device_required` for
+/// a token.
+pub(super) async fn device_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Caller, ApiError> {
+    let caller = caller(state, headers).await?;
+    if caller.session.kind != SessionKind::Device {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "device_required"));
+    }
+    Ok(caller)
+}
+
+/// Checks `password` against the account's: `401 wrong_password`. Guesses
+/// count like signing in (`RATE_LOGIN_PER_MIN`).
+pub(super) async fn check_password(
+    state: &AppState,
+    parts: &Parts,
+    account: &Account,
+    password: String,
+) -> Result<(), ApiError> {
+    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
+    let key = format!("login:{ip}:{}", account.email);
+    limit(state, &key, state.cfg.limits.rate_login_per_min, MINUTE)?;
+    if !verify(password, account.password_hash.clone()).await? {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_password"));
+    }
+    Ok(())
+}
+
+/// `{token, client_id, key_format}` for a new device session.
+pub(super) async fn device_session(
+    state: &AppState,
+    account: &Account,
+    name: &str,
+    status: StatusCode,
+) -> ApiResult {
+    let (_, token) = state
+        .db
+        .create_session(
+            account.id,
+            SessionKind::Device,
+            name,
+            Scopes::ALL,
+            None,
+            state.now_ms(),
+        )
+        .await?;
+    json(
+        status,
+        json!({
+            "token": token,
+            "client_id": account.client_id,
+            "key_format": account.key_format,
+        }),
+    )
+}
+
+// Handlers.
+
+async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
+    json(
+        StatusCode::OK,
+        json!({
+            "signup": state.cfg.signup.as_str(),
+            "smtp": state.mailer.is_some(),
+            "email_confirmation": state.confirmation_on(),
+            "version": env!("CARGO_PKG_VERSION"),
+        }),
+    )
+}
+
+#[derive(Deserialize)]
+struct SignupBody {
+    email: String,
+    password: String,
+    #[serde(default)]
+    invite: Option<String>,
+    device_name: String,
+}
+
+async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let mode = state.cfg.signup;
+    if mode == SignupMode::Closed {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "signup_closed"));
+    }
+    let (parts, body) = req.into_parts();
+    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
+    let per_hour = state.cfg.limits.rate_signup_per_hour;
+    limit(&state, &format!("signup:{ip}"), per_hour, HOUR)?;
+    let body: SignupBody = read_json(body).await?;
+    normalize_email(&body.email).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
+    password_rules(&state, &body.password)?;
+    if mode == SignupMode::Invite {
+        // Taken before the address is checked, so someone without a valid
+        // invite can't probe which addresses have accounts.
+        let code = body.invite.as_deref().unwrap_or("");
+        let taken = !code.is_empty() && state.db.take_invite(code, state.now_ms()).await?.is_some();
+        if !taken {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "invite_invalid"));
+        }
+    }
+    let phc = hash(&state, body.password).await?;
+    let created = state
+        .db
+        .create_account(
+            &body.email,
+            &phc,
+            new_client_id(),
+            KEY_FORMAT,
+            state.now_ms(),
+        )
+        .await;
+    let account = match created {
+        Ok(account) => account,
+        // The same answer, the same Argon2 work: a decoy session.
+        Err(DbError::EmailTaken) if state.confirmation_on() => {
+            return decoy_signup(&state, &body.email, &body.device_name).await;
+        }
+        Err(e) => return Err(e.into()),
+    };
+    send_verify_mail(&state, &account).await?;
+    device_session(&state, &account, &body.device_name, StatusCode::CREATED).await
+}
+
+/// Signup with a taken address while confirmation is on: a decoy session
+/// shaped like a new account's, and at most once a day a notice to the
+/// address.
+async fn decoy_signup(state: &AppState, email: &str, device_name: &str) -> ApiResult {
+    let (decoy, token) = state
+        .db
+        .create_decoy(new_client_id(), device_name, state.now_ms())
+        .await?;
+    let email =
+        normalize_email(email).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
+    if state
+        .limiter
+        .check(&format!("signup-notice:{email}"), 1, DAY)
+    {
+        let (subject, body) = mail::signup_notice();
+        state.send_mail(email, subject, body.to_string());
+    }
+    json(
+        StatusCode::CREATED,
+        json!({ "token": token, "client_id": decoy.client_id, "key_format": KEY_FORMAT }),
+    )
+}
+
+/// Mails `account` a new verification link (with SMTP).
+async fn send_verify_mail(state: &AppState, account: &Account) -> Result<(), ApiError> {
+    if state.mailer.is_none() {
+        return Ok(());
+    }
+    let now = state.now_ms();
+    let expires = now + ms(state.cfg.limits.verify_link);
+    let (_, token) = state
+        .db
+        .create_email_token(account.id, EmailPurpose::Verify, expires, now)
+        .await?;
+    let (subject, body) = mail::verify_mail(&state.cfg.web_url, &token);
+    state.send_mail(account.email.clone(), subject, body);
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct LoginBody {
+    email: String,
+    password: String,
+    device_name: String,
+}
+
+async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let (parts, body) = req.into_parts();
+    let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
+    let body: LoginBody = read_json(body).await?;
+    let limits = &state.cfg.limits;
+    let email = normalize_email(&body.email).unwrap_or_else(|_| body.email.trim().to_lowercase());
+    limit(
+        &state,
+        &format!("login-ip:{ip}"),
+        limits.rate_login_ip_per_min,
+        MINUTE,
+    )?;
+    limit(
+        &state,
+        &format!("login:{ip}:{email}"),
+        limits.rate_login_per_min,
+        MINUTE,
+    )?;
+    let account = state.db.account_by_email(&body.email).await?;
+    // No account: verify against the dummy all the same.
+    let phc = account
+        .as_ref()
+        .map_or_else(|| state.dummy_hash.clone(), |a| a.password_hash.clone());
+    let matched = verify(body.password, phc).await?;
+    // An unconfirmed account answers as a wrong password.
+    let Some(account) = account.filter(|a| matched && !state.unconfirmed(a)) else {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_credentials"));
+    };
+    if account.disabled {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
+    }
+    device_session(&state, &account, &body.device_name, StatusCode::OK).await
+}
+
+async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let id = match any_caller(&state, &headers).await? {
+        AnyCaller::Real(caller) => caller.session.id,
+        AnyCaller::Decoy(id) => id,
+    };
+    state.db.revoke_session(id).await?;
+    no_content()
+}
+
+async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let caller = caller(&state, &headers).await?;
+    caller.need(Scopes::ACCOUNT_READ)?;
+    let a = &caller.account;
+    json(
+        StatusCode::OK,
+        json!({
+            "email": a.email,
+            "email_verified": a.email_verified,
+            "client_id": a.client_id,
+            "key_format": a.key_format,
+            "allow_taskwarrior": a.allow_taskwarrior,
+        }),
+    )
+}
+
+async fn sessions(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let caller = caller(&state, &headers).await?;
+    caller.need(Scopes::ACCOUNT_READ)?;
+    let now = state.now_ms();
+    let list: Vec<serde_json::Value> = state
+        .db
+        .sessions(caller.account.id)
+        .await?
+        .into_iter()
+        .filter(|s| s.expires_ms.is_none_or(|at| at > now))
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "kind": match s.kind {
+                    SessionKind::Device => "device",
+                    SessionKind::Token => "token",
+                },
+                "name": s.name,
+                "scopes": s.scopes,
+                "created_ms": s.created_ms,
+                "last_used_ms": s.last_used_ms,
+                "expires_ms": s.expires_ms,
+                "current": s.id == caller.session.id,
+            })
+        })
+        .collect();
+    json(StatusCode::OK, json!(list))
+}
+
+/// `DELETE sessions/{id}`: the caller itself, or (with `devices:write`)
+/// another of the account's sessions. Another account's id is a `404`, like
+/// an unknown one.
+async fn revoke(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let caller = caller(&state, &headers).await?;
+    let not_found = || ApiError::new(StatusCode::NOT_FOUND, "not_found");
+    let id: i64 = id.parse().map_err(|_| not_found())?;
+    if id == caller.session.id {
+        state.db.revoke_session(id).await?;
+        return no_content();
+    }
+    caller.need(Scopes::DEVICES_WRITE)?;
+    let revoked = state
+        .db
+        .revoke_listed(caller.account.id, &[id], caller.session.id)
+        .await?;
+    if revoked == 0 {
+        return Err(not_found());
+    }
+    no_content()
+}
+
+#[derive(Deserialize)]
+struct TokenBody {
+    name: String,
+    scopes: Vec<String>,
+    #[serde(default)]
+    expires_days: Option<i64>,
+    #[serde(default)]
+    expires_ms: Option<i64>,
+}
+
+async fn tokens(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Body) -> ApiResult {
+    let caller = caller(&state, &headers).await?;
+    caller.need(Scopes::TOKENS_WRITE)?;
+    let body: TokenBody = read_json(body).await?;
+    let scopes = Scopes::parse(&body.scopes)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "unknown_scope"))?;
+    if !caller.session.scopes.contains(scopes) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "scope_exceeds_caller"));
+    }
+    let now = state.now_ms();
+    let expires_ms = match (body.expires_days, body.expires_ms) {
+        (None, None) => None,
+        (Some(days @ (30 | 90)), None) => Some(now + days * DAY_MS),
+        (None, Some(at)) if at > now => Some(at),
+        _ => return Err(ApiError::new(StatusCode::BAD_REQUEST, "expires_invalid")),
+    };
+    // Nor may it outlive the caller: never-expiring, or past its end.
+    if let Some(caller_end) = caller.session.expires_ms
+        && expires_ms.is_none_or(|end| end > caller_end)
+    {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "expiry_exceeds_caller",
+        ));
+    }
+    let (session, token) = state
+        .db
+        .create_session(
+            caller.account.id,
+            SessionKind::Token,
+            &body.name,
+            scopes,
+            expires_ms,
+            now,
+        )
+        .await?;
+    json(
+        StatusCode::CREATED,
+        json!({ "token": token, "id": session.id }),
+    )
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    password: String,
+    new_password: String,
+    #[serde(default)]
+    revoke: Vec<i64>,
+}
+
+/// Device + password: sets a new password and revokes the listed sessions
+/// of this account, never the caller.
+async fn password(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let (parts, body) = req.into_parts();
+    let caller = device_caller(&state, &parts.headers).await?;
+    let body: PasswordBody = read_json(body).await?;
+    password_rules(&state, &body.new_password)?;
+    check_password(&state, &parts, &caller.account, body.password).await?;
+    let phc = hash(&state, body.new_password).await?;
+    state.db.set_password(caller.account.id, &phc).await?;
+    state
+        .db
+        .revoke_listed(caller.account.id, &body.revoke, caller.session.id)
+        .await?;
+    no_content()
+}
+
+#[derive(Deserialize)]
+struct TaskwarriorBody {
+    on: bool,
+}
+
+async fn taskwarrior(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult {
+    let caller = caller(&state, &headers).await?;
+    caller.need(Scopes::TASKWARRIOR)?;
+    let body: TaskwarriorBody = read_json(body).await?;
+    state
+        .db
+        .set_allow_taskwarrior(caller.account.id, body.on)
+        .await?;
+    json(StatusCode::OK, json!({ "allow_taskwarrior": body.on }))
+}
+
+#[derive(Deserialize)]
+struct TokenOnly {
+    token: String,
+}
+
+fn token_invalid() -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, "token_invalid")
+}
+
+/// `POST verify {token}`: the verification link confirms the address.
+async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
+    let body: TokenOnly = read_json(body).await?;
+    let taken = state
+        .db
+        .take_email_token(&body.token, EmailPurpose::Verify, state.now_ms())
+        .await?
+        .ok_or_else(token_invalid)?;
+    {
+        // Shared, so the sweeper's exclusive section can't interleave.
+        let _writes = state.sync_writes.read().await;
+        state.db.set_verified(taken.account_id, true).await?;
+    }
+    no_content()
+}
+
+/// `POST verify/resend`: any session, decoys included; a new link only for
+/// a real account still unverified.
+async fn resend(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    let who = any_caller(&state, &headers).await?;
+    let session = match &who {
+        AnyCaller::Real(caller) => caller.session.id,
+        AnyCaller::Decoy(id) => *id,
+    };
+    let per_hour = state.cfg.limits.rate_resend_per_hour;
+    limit(&state, &format!("resend:{session}"), per_hour, HOUR)?;
+    if let AnyCaller::Real(caller) = who
+        && !caller.account.email_verified
+    {
+        send_verify_mail(&state, &caller.account).await?;
+    }
+    Ok(StatusCode::ACCEPTED.into_response())
+}
+
+#[derive(Deserialize)]
+struct EmailOnly {
+    email: String,
+}
+
+/// `POST reset/request {email}`: always `202`. With SMTP, a verified
+/// address gets a reset link, at most `RATE_RESET_PER_HOUR` an hour.
+async fn reset_request(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
+    let body: EmailOnly = read_json(body).await?;
+    let accepted = Ok(StatusCode::ACCEPTED.into_response());
+    if state.mailer.is_none() {
+        return accepted;
+    }
+    let Ok(email) = normalize_email(&body.email) else {
+        return accepted;
+    };
+    let per_hour = state.cfg.limits.rate_reset_per_hour;
+    if !state
+        .limiter
+        .check(&format!("reset:{email}"), per_hour, HOUR)
+    {
+        return accepted;
+    }
+    let Some(account) = state.db.account_by_email(&email).await? else {
+        return accepted;
+    };
+    if !account.email_verified {
+        return accepted;
+    }
+    let now = state.now_ms();
+    let expires = now + ms(state.cfg.limits.reset_link);
+    let (_, token) = state
+        .db
+        .create_email_token(account.id, EmailPurpose::Reset, expires, now)
+        .await?;
+    let (subject, body) = mail::reset_mail(&state.cfg.web_url, &token);
+    state.send_mail(account.email, subject, body);
+    accepted
+}
+
+#[derive(Deserialize)]
+struct ResetBody {
+    token: String,
+    new_password: String,
+}
+
+/// `POST reset/confirm {token, new_password}`: sets the password, confirms
+/// the address, revokes every session of the account and uses up its other
+/// email links (a second reset link, an operator's set-password link).
+async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
+    let body: ResetBody = read_json(body).await?;
+    // Checked first, so a refused password doesn't use the link up.
+    password_rules(&state, &body.new_password)?;
+    let taken = state
+        .db
+        .take_email_token(&body.token, EmailPurpose::Reset, state.now_ms())
+        .await?
+        .ok_or_else(token_invalid)?;
+    let phc = hash(&state, body.new_password).await?;
+    state.db.set_password(taken.account_id, &phc).await?;
+    {
+        // Shared (not across Argon2), so the sweeper can't interleave.
+        let _writes = state.sync_writes.read().await;
+        state.db.set_verified(taken.account_id, true).await?;
+    }
+    state.db.revoke_sessions(taken.account_id, None).await?;
+    state
+        .db
+        .use_email_tokens(taken.account_id, state.now_ms())
+        .await?;
+    no_content()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(ip: &str) -> Extensions {
+        let mut ext = Extensions::new();
+        ext.insert(ConnectInfo(SocketAddr::new(ip.parse().unwrap(), 4000)));
+        ext
+    }
+
+    fn forwarded(values: &[&str]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for v in values {
+            h.append("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn client_ip_is_the_peer_unless_forwarding_is_trusted() {
+        let h = forwarded(&["1.1.1.1, 2.2.2.2"]);
+        assert_eq!(client_ip(false, &h, &peer("10.0.0.1")), "10.0.0.1");
+        // The rightmost entry: the one the trusted proxy added.
+        assert_eq!(client_ip(true, &h, &peer("10.0.0.1")), "2.2.2.2");
+        let h = forwarded(&["1.1.1.1", "3.3.3.3 "]);
+        assert_eq!(client_ip(true, &h, &peer("10.0.0.1")), "3.3.3.3");
+        // Trusted but missing: the peer.
+        assert_eq!(client_ip(true, &HeaderMap::new(), &peer("::1")), "::1");
+        assert_eq!(
+            client_ip(false, &HeaderMap::new(), &Extensions::new()),
+            "unknown"
+        );
+    }
+
+    #[test]
+    fn errors_have_a_code_and_a_message() {
+        let resp = ApiError {
+            retry_after: Some(60),
+            ..ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+        }
+        .into_response();
+        assert_eq!(resp.status(), 429);
+        assert_eq!(resp.headers()[header::RETRY_AFTER], "60");
+    }
+
+    #[test]
+    fn client_ids_are_random_v4() {
+        let (a, b) = (new_client_id(), new_client_id());
+        assert_ne!(a, b);
+        assert_eq!(a.get_version_num(), 4);
+    }
+}

@@ -1,15 +1,18 @@
-//! `POST`/`DELETE <prefix>/push/register`.
+//! `POST`/`DELETE <prefix>/push/register`, for the session in
+//! `Authorization: Bearer` (the session is the device; it needs `sync`).
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use tracing::{info, warn};
-use uuid::Uuid;
 
-use crate::proxy::{CLIENT_ID, client_id};
-use crate::store::Registration;
-use crate::{AppState, now_ms, short};
+use crate::accounts::api::{Caller, caller};
+use crate::accounts::scopes::Scopes;
+use crate::push_store::Registration;
+use crate::{AppState, now_ms};
 
 /// Request bodies are capped at 4 KiB.
 pub const MAX_REGISTER_BODY: usize = 4 * 1024;
@@ -19,15 +22,22 @@ const UNIFIEDPUSH: &str = "unifiedpush";
 
 #[derive(Deserialize)]
 struct Body {
-    device: Uuid,
     transport: Option<String>,
     endpoint: Option<String>,
 }
 
-pub(crate) async fn register(state: &AppState, req: Request) -> Response {
-    let (client, body) = match read(state, req).await {
-        Ok(read) => read,
+pub(crate) async fn register(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let who = match session(&state, &parts.headers).await {
+        Ok(who) => who,
         Err(resp) => return resp,
+    };
+    let bytes = match axum::body::to_bytes(body, MAX_REGISTER_BODY).await {
+        Ok(bytes) => bytes,
+        Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    };
+    let Ok(body) = serde_json::from_slice::<Body>(&bytes) else {
+        return bad_request("body must be JSON");
     };
     if body.transport.as_deref() != Some(UNIFIEDPUSH) {
         return bad_request("transport must be \"unifiedpush\"");
@@ -43,14 +53,19 @@ pub(crate) async fn register(state: &AppState, req: Request) -> Response {
         return bad_request(msg);
     }
     let reg = Registration {
-        device: body.device,
+        session_id: who.session.id,
         transport: UNIFIEDPUSH.to_string(),
         endpoint,
         updated_at: now_ms(),
     };
-    match state.store.upsert(client, reg, state.cfg.max_devices).await {
+    let (account, session) = (who.account.id, who.session.id);
+    match state
+        .store
+        .upsert(account, reg, state.cfg.max_devices)
+        .await
+    {
         Ok(dropped) => {
-            info!(client = %short(&client), device = %short(&body.device), dropped, "registered");
+            info!(account, session, dropped, "registered");
             StatusCode::NO_CONTENT.into_response()
         }
         Err(e) => {
@@ -60,14 +75,16 @@ pub(crate) async fn register(state: &AppState, req: Request) -> Response {
     }
 }
 
-pub(crate) async fn unregister(state: &AppState, req: Request) -> Response {
-    let (client, body) = match read(state, req).await {
-        Ok(read) => read,
+/// Removes the session's registration. The body, if any, is ignored.
+pub(crate) async fn unregister(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let who = match session(&state, req.headers()).await {
+        Ok(who) => who,
         Err(resp) => return resp,
     };
-    match state.store.remove(client, body.device).await {
+    let (account, session) = (who.account.id, who.session.id);
+    match state.store.remove(session).await {
         Ok(existed) => {
-            info!(client = %short(&client), device = %short(&body.device), existed, "unregistered");
+            info!(account, session, existed, "unregistered");
             StatusCode::NO_CONTENT.into_response()
         }
         Err(e) => {
@@ -77,54 +94,14 @@ pub(crate) async fn unregister(state: &AppState, req: Request) -> Response {
     }
 }
 
-/// Reads the client id and the body, then checks the client id with the
-/// sync server.
-async fn read(state: &AppState, req: Request) -> Result<(Uuid, Body), Response> {
-    let Some(client) = client_id(req.headers()) else {
-        return Err(bad_request("X-Client-Id must be a UUID"));
-    };
-    let bytes = axum::body::to_bytes(req.into_body(), MAX_REGISTER_BODY)
+/// The calling session, with `sync`; else the account API's refusal.
+async fn session(state: &AppState, headers: &axum::http::HeaderMap) -> Result<Caller, Response> {
+    let who = caller(state, headers)
         .await
-        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE.into_response())?;
-    let body: Body = serde_json::from_slice(&bytes)
-        .map_err(|_| bad_request("body must be JSON with a device UUID"))?;
-    check_client(state, client).await?;
-    Ok((client, body))
-}
-
-/// Asks the sync server about the client. Its `403` means the client isn't on
-/// its `--allow-client-id` list. A `404` (no versions yet, or an unknown
-/// client under `--no-create-clients`) is accepted.
-async fn check_client(state: &AppState, client: Uuid) -> Result<(), Response> {
-    let url = format!(
-        "{}/v1/client/get-child-version/{}",
-        state.cfg.upstream.as_str().trim_end_matches('/'),
-        Uuid::nil()
-    );
-    let resp = state
-        .upstream
-        .get(url)
-        .header(CLIENT_ID, client.to_string())
-        .send()
-        .await
-        .map_err(|e| {
-            warn!(error = %e.without_url(), "client check failed");
-            StatusCode::BAD_GATEWAY.into_response()
-        })?;
-    match resp.status().as_u16() {
-        200..=299 | 404 | 410 => Ok(()),
-        403 => {
-            info!(client = %short(&client), "registration refused: client not allowed");
-            Err(StatusCode::FORBIDDEN.into_response())
-        }
-        status => {
-            warn!(
-                status,
-                "client check: unexpected status from the sync server"
-            );
-            Err(StatusCode::BAD_GATEWAY.into_response())
-        }
-    }
+        .map_err(IntoResponse::into_response)?;
+    who.need(Scopes::SYNC)
+        .map_err(IntoResponse::into_response)?;
+    Ok(who)
 }
 
 fn check_endpoint(

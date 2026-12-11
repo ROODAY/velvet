@@ -1,27 +1,33 @@
 [package]
-name = "prio-push"
+name = "prio-server"
 version = "0.0.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
 [[bin]]
-name = "prio-push"
+name = "prio-server"
 path = "src/main.rs"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
 # Same TLS setup as taskchampion's sync client (rustls with bundled webpki roots, no OpenSSL).
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 # The version taskchampion already pulls in; `bundled` compiles SQLite in.
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["serde"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+anyhow = "1"
+async-trait = "0.1"
+chrono = "0.4"
+taskchampion-sync-server-core = "=0.7.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+argon2 = "0.6"
+ring = "0.17.14"
+lettre = { version = "0.11.26", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
 
 [dev-dependencies]
 prio-core = { path = "../prio-core", features = ["native", "test-support"] }

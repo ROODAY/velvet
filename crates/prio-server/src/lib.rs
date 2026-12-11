@@ -1,0 +1,391 @@
+//! prio-server: the TaskChampion sync protocol, run in-process on its own
+//! SQLite storage, plus a content-free "sync now" push to an account's other
+//! devices after each successful upload.
+//!
+//! Design: `docs/superpowers/specs/2026-12-10-accounts-design.md` and
+//! `docs/superpowers/specs/2026-12-07-instant-sync-design.md`.
+//!
+//! Routes, under the configured prefix (`PREFIX`, default empty):
+//! - `GET <prefix>/`: `Prio server v<version>`;
+//! - `<prefix>/s/{token}/v1/client/*`: the sync protocol (`sync::api`) for a
+//!   session;
+//! - `<prefix>/v1/client/*`: the sync protocol without a session (Taskwarrior,
+//!   per account), both behind the `gate`;
+//! - `<prefix>/account/api/*`: the account API (`accounts::api`);
+//! - `POST`/`DELETE <prefix>/push/register`: add or remove the calling
+//!   session's push registration.
+//!
+//! `/healthz` is served at the root, outside the prefix.
+//!
+//! The operator CLI (`prio-server admin <command>`) is [`admin`].
+
+pub mod accounts;
+pub mod admin;
+pub mod mail;
+pub mod sync;
+
+mod config;
+mod gate;
+mod push;
+mod push_store;
+mod ratelimit;
+mod register;
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::Router;
+use axum::http::header;
+use axum::middleware;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use taskchampion_sync_server_core::{Server, ServerConfig};
+use tracing::{info, warn};
+use uuid::Uuid;
+
+use sync::storage::SyncStorage;
+
+pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN, Limits, SignupMode};
+pub use push::PUSH_BODY;
+pub use push_store::Registration;
+
+/// File name of the database inside `DATA_DIR`.
+pub const DB_FILE: &str = "prio-server.sqlite3";
+
+/// A configured prio-server: its databases, the sync core and its pusher.
+#[derive(Clone)]
+pub struct PrioServer {
+    state: Arc<AppState>,
+}
+
+/// The time, in unix milliseconds, for every expiry decision of the
+/// accounts (links, sessions, unconfirmed accounts). Push timing uses the
+/// system clock.
+pub trait Clock: Send + Sync {
+    fn now_ms(&self) -> i64;
+}
+
+/// The system clock (production).
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_ms(&self) -> i64 {
+        now_ms()
+    }
+}
+
+/// The system clock moved forward by hand (tests).
+#[derive(Default)]
+pub struct ManualClock {
+    offset_ms: AtomicI64,
+}
+
+impl ManualClock {
+    pub fn advance(&self, by: Duration) {
+        self.offset_ms.fetch_add(ms(by), Ordering::SeqCst);
+    }
+}
+
+impl Clock for ManualClock {
+    fn now_ms(&self) -> i64 {
+        now_ms() + self.offset_ms.load(Ordering::SeqCst)
+    }
+}
+
+pub(crate) struct AppState {
+    pub(crate) cfg: Config,
+    pub(crate) clock: Arc<dyn Clock>,
+    /// Sends email; `None` without SMTP settings.
+    pub(crate) mailer: Option<Arc<dyn mail::Mailer>>,
+    /// Accounts, sessions and the rest of `prio-server.sqlite3`.
+    pub(crate) db: accounts::db::Db,
+    pub(crate) store: push_store::Store,
+    pub(crate) pusher: push::Pusher,
+    /// The sync protocol, on `sync_storage`.
+    pub(crate) sync: Server,
+    /// The sync core's storage (the same one; it is shared via an `Arc`).
+    pub(crate) sync_storage: SyncStorage,
+    /// Orders sync writes against key rotation. An add-version or
+    /// add-snapshot holds it shared while it re-checks that its client id
+    /// still takes writes and writes; `rotate/*` hold it exclusively while
+    /// they change the rotation and purge, so no write that passed the gate
+    /// earlier lands on an id after it was blocked or purged.
+    pub(crate) sync_writes: tokio::sync::RwLock<()>,
+    /// The account API's rate limits.
+    pub(crate) limiter: ratelimit::RateLimiter,
+    /// Verified against when signing in to an unknown address
+    /// (`accounts::secret::dummy_hash`).
+    pub(crate) dummy_hash: String,
+}
+
+impl AppState {
+    pub(crate) fn now_ms(&self) -> i64 {
+        self.clock.now_ms()
+    }
+
+    /// Whether accounts must confirm their address before they sync: SMTP is
+    /// set and `REQUIRE_EMAIL_CONFIRMATION` is on.
+    pub(crate) fn confirmation_on(&self) -> bool {
+        self.mailer.is_some() && self.cfg.limits.require_email_confirmation
+    }
+
+    /// Whether `account` is held back until it confirms its address.
+    pub(crate) fn unconfirmed(&self, account: &accounts::db::Account) -> bool {
+        self.confirmation_on() && !account.email_verified
+    }
+
+    /// Sends a mail in the background, so answers take as long whether or
+    /// not one is sent. Does nothing without SMTP.
+    pub(crate) fn send_mail(&self, to: String, subject: &'static str, body: String) {
+        let Some(mailer) = self.mailer.clone() else {
+            return;
+        };
+        tokio::spawn(async move {
+            if let Err(e) = mailer.send(&to, subject, &body).await {
+                warn!(error = %e, subject, "sending email failed");
+            }
+        });
+    }
+}
+
+impl PrioServer {
+    /// Opens (or creates) the databases in `cfg.data_dir`. Mail goes out
+    /// through `SMTP_URL` when it is set.
+    pub fn new(cfg: Config) -> Result<PrioServer, String> {
+        let mailer: Option<Arc<dyn mail::Mailer>> = match (&cfg.smtp_url, &cfg.smtp_from) {
+            (Some(url), Some(from)) => Some(Arc::new(mail::SmtpMailer::new(url, from)?)),
+            _ => None,
+        };
+        PrioServer::build(cfg, mailer, Arc::new(SystemClock))
+    }
+
+    /// Like [`PrioServer::new`], with `mailer` sending the mail in place of
+    /// SMTP, and the time from `clock` (tests). Mail is still only sent when
+    /// the SMTP settings are present.
+    pub fn with_mailer(
+        cfg: Config,
+        mailer: Arc<dyn mail::Mailer>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<PrioServer, String> {
+        let smtp = cfg.smtp_url.is_some() && cfg.smtp_from.is_some();
+        PrioServer::build(cfg, smtp.then_some(mailer), clock)
+    }
+
+    fn build(
+        mut cfg: Config,
+        mailer: Option<Arc<dyn mail::Mailer>>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<PrioServer, String> {
+        cfg.check()?;
+        std::fs::create_dir_all(&cfg.data_dir)
+            .map_err(|e| format!("creating DATA_DIR failed: {e}"))?;
+        let db = accounts::db::Db::open(&cfg.data_dir.join(DB_FILE))
+            .map_err(|e| format!("opening the database failed: {e}"))?;
+        let store = push_store::Store::new(&db);
+        let sync_storage = SyncStorage::open(&cfg.data_dir)
+            .map_err(|e| format!("opening the sync database failed: {e:#}"))?;
+        let pusher = push::Pusher::new(store.clone(), &cfg)
+            .map_err(|e| format!("building the HTTP client failed: {e}"))?;
+        let dummy_hash = accounts::secret::dummy_hash(&cfg.limits);
+        Ok(PrioServer {
+            state: Arc::new(AppState {
+                cfg,
+                clock,
+                mailer,
+                dummy_hash,
+                limiter: ratelimit::RateLimiter::new(),
+                sync_writes: tokio::sync::RwLock::new(()),
+                db,
+                store,
+                pusher,
+                sync: Server::new(ServerConfig::default(), sync_storage.clone()),
+                sync_storage,
+            }),
+        })
+    }
+
+    /// The HTTP app.
+    pub fn router(&self) -> Router {
+        let prefix = self.state.cfg.prefix.as_str();
+        // Both routes nest the same handlers behind their own gate check.
+        let state = self.state.clone();
+        let by_session = sync::api::router()
+            .route_layer(middleware::from_fn_with_state(state.clone(), gate::session));
+        let plain =
+            sync::api::router().route_layer(middleware::from_fn_with_state(state, gate::plain));
+        let sync = Router::new()
+            .nest("/s/{token}", by_session)
+            .merge(plain)
+            .layer(middleware::map_response(sync::api::no_store));
+        let under_prefix = Router::new()
+            .route(
+                "/push/register",
+                post(register::register).delete(register::unregister),
+            )
+            .nest("/account/api", accounts::api::router())
+            .merge(sync);
+        let index = get(index).layer(middleware::map_response(sync::api::no_store));
+        let app = if prefix.is_empty() {
+            Router::new().route("/", index).merge(under_prefix)
+        } else {
+            Router::new()
+                .route(prefix, index.clone())
+                .route(&format!("{prefix}/"), index)
+                .nest(prefix, under_prefix)
+        };
+        app.route("/healthz", get(healthz))
+            .layer(middleware::from_fn(gate::log_request))
+            .with_state(self.state.clone())
+    }
+
+    /// Runs [`PrioServer::sweep`] now and then every hour, in the background.
+    pub fn spawn_sweeper(&self) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(60 * 60));
+            loop {
+                every.tick().await;
+                this.sweep().await;
+            }
+        });
+    }
+
+    /// Deletes expired registrations, decoys older than `UNCONFIRMED_DAYS`,
+    /// and, while confirmation is on, accounts whose address is still
+    /// unconfirmed that long (freeing the address), with the data of a
+    /// rotation it left pending. An unconfirmed account that has sync data
+    /// (it synced before confirmation was turned on) is kept: the sweeper
+    /// never deletes tasks.
+    pub async fn sweep(&self) {
+        let state = &self.state;
+        let before = now_ms() - push::ttl_ms(state.cfg.registration_ttl);
+        match state.store.expire(before).await {
+            Ok(0) => {}
+            Ok(n) => info!(removed = n, "expired registrations removed"),
+            Err(e) => warn!(error = %e, "expiring registrations failed"),
+        }
+        let before = state.now_ms() - ms(state.cfg.limits.unconfirmed);
+        match state.db.delete_decoys(before).await {
+            Ok(0) => {}
+            Ok(n) => info!(removed = n, "expired decoy sessions removed"),
+            Err(e) => warn!(error = %e, "removing decoy sessions failed"),
+        }
+        if !state.confirmation_on() {
+            return;
+        }
+        let accounts = match state.db.unverified_before(before).await {
+            Ok(a) => a,
+            Err(e) => return warn!(error = %e, "listing unconfirmed accounts failed"),
+        };
+        for account in accounts {
+            if let Err(e) = self.sweep_unconfirmed(&account).await {
+                warn!(account = account.id, error = %e, "removing an unconfirmed account failed");
+            }
+        }
+    }
+
+    /// Like the account API's `delete`: under the write lock, with the
+    /// account read again under it, its client id and pending rotation id
+    /// are purged (both attempted, each failure logged), and only then is
+    /// the account deleted, so a failed purge is retried at the next sweep.
+    async fn sweep_unconfirmed(&self, account: &accounts::db::Account) -> anyhow::Result<()> {
+        let state = &self.state;
+        // Accounts with data are kept, so look before pausing every write.
+        let storage = state.sync_storage.clone();
+        let client = account.client_id;
+        if tokio::task::spawn_blocking(move || storage.has_versions(client)).await?? {
+            return Ok(());
+        }
+        let _writes = state.sync_writes.write().await;
+        let Some(account) = state
+            .db
+            .account_by_id(account.id)
+            .await?
+            .filter(|a| !a.email_verified)
+        else {
+            return Ok(());
+        };
+        let storage = state.sync_storage.clone();
+        let client = account.client_id;
+        let has_data = tokio::task::spawn_blocking(move || storage.has_versions(client)).await??;
+        if has_data {
+            return Ok(());
+        }
+        if accounts::rotation::purge_account_data(state, &account)
+            .await
+            .is_err()
+        {
+            anyhow::bail!("purging its sync data failed");
+        }
+        if state.db.delete_unverified_account(account.id).await? {
+            info!(account = account.id, "unconfirmed account removed");
+        }
+        Ok(())
+    }
+
+    /// The account's live registrations, oldest first (for tests and tooling).
+    pub async fn registrations(&self, account_id: i64) -> Result<Vec<Registration>, String> {
+        let since = now_ms() - push::ttl_ms(self.state.cfg.registration_ttl);
+        self.state
+            .store
+            .list(account_id, since)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
+async fn healthz() -> Response {
+    ([(header::CONTENT_TYPE, "text/plain")], "ok").into_response()
+}
+
+async fn index() -> String {
+    format!("Prio server v{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// `d` in milliseconds.
+pub(crate) fn ms(d: Duration) -> i64 {
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX / 2)
+}
+
+pub(crate) fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// The log filter: prio-server's own events at `level`; other crates' (hyper,
+/// reqwest) at warn and above only, since their debug output names the hosts
+/// and ports they connect to, push endpoints included.
+pub fn log_filter(level: tracing::Level) -> tracing_subscriber::filter::Targets {
+    use tracing_subscriber::filter::LevelFilter;
+    let ours = LevelFilter::from_level(level);
+    tracing_subscriber::filter::Targets::new()
+        .with_default(ours.min(LevelFilter::WARN))
+        .with_target("prio_server", ours)
+}
+
+/// A short, stable tag for an id in logs, so the id itself is never logged.
+pub fn short(id: &Uuid) -> String {
+    let mut h = DefaultHasher::new();
+    id.hash(&mut h);
+    format!("{:08x}", h.finish() as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEV: &str = "6f1c3c1e-4b7a-4b8e-9d0a-1c2b3d4e5f60";
+
+    #[test]
+    fn short_hides_the_id() {
+        let id = Uuid::parse_str(DEV).unwrap();
+        let s = short(&id);
+        assert_eq!(s.len(), 8);
+        assert_eq!(s, short(&id));
+        assert!(!DEV.contains(&s));
+    }
+}
