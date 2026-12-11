@@ -89,8 +89,6 @@ export async function isMoved(server: string): Promise<boolean> {
   }
 }
 
-const CHOOSE = "choose how to join";
-
 /** One sync attempt of the scheduler. Never throws for the server's answers: they become statuses. */
 export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
   const s = deps.settings;
@@ -145,10 +143,11 @@ async function failed(deps: SessionDeps, x: Signed, e: unknown): Promise<Attempt
     case "account":
       if (body.code === "account_disabled") return { status: "disabled" };
       break;
-    case "invalid_input":
-      if (body.message.endsWith(CHOOSE)) return { status: "history_mismatch" };
-      break;
   }
+  // The core's join and rejoin refusals: a join that needs a mode, and a rejoin onto a server without the account's
+  // tasks (an adopted key's history that isn't there: offer the upload).
+  if (body.code === "choose_join") return { status: "history_mismatch" };
+  if (body.code === "no_tasks") return { status: "unknown_account" };
   const status = syncStatusFor(body.kind);
   return status === "idle" ? { status, error: body } : { status };
 }

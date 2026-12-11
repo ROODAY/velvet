@@ -6,7 +6,8 @@ import type { ErrorKind } from "./ErrorKind";
  */
 export type ErrorBody = { kind: ErrorKind, message: string, 
 /**
- * The server's error code (`wrong_credentials`, `account_disabled`,
- * `http_502`, ...), on `account` errors only.
+ * The server's error code on `account` errors (`wrong_credentials`,
+ * `account_disabled`, `http_502`, ...); `other_tasks` or `no_tasks` on
+ * a refused rejoin; `choose_join` on a join that needs a mode.
  */
 code?: string, };

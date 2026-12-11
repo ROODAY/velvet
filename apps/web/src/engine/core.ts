@@ -246,6 +246,16 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     }
   }
 
+  /**
+   * After an upload or a join the person chose: records the account, and finishes an adopted key's switch (its pending
+   * key is this account's now), so the scheduler doesn't adopt and rejoin it again.
+   */
+  async function joined(x: Signed) {
+    const p = await get("pendingKey");
+    if (p !== null && p.client_id === x.account.clientId) await finishAdopted(settings, x);
+    else await put("lastClientId", x.account.clientId);
+  }
+
   /** This device's session, or the signed-out error. */
   async function signed(): Promise<Signed> {
     const x = await signedSession(settings);
@@ -689,7 +699,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         await exclusive(() =>
           withSession(async (x) => {
             await prio.uploadSession(J(configOf(x)));
-            await put("lastClientId", x.account.clientId);
+            await joined(x);
           }),
         );
         setSyncState({ status: "idle", lastSyncedMs: Date.now() });
@@ -700,7 +710,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           withSession(async (x) => {
             const cfg = configOf(x);
             const n = mode === "Rejoin" ? (await rejoin(cfg)).applied : (await joinSession(cfg, await get("lastClientId"), mode), 0);
-            await put("lastClientId", x.account.clientId);
+            await joined(x);
             return n;
           }),
         );

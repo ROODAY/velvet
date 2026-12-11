@@ -58,11 +58,7 @@ const OTHER_PRIO1 = "This prio1 key belongs to another account.";
 const HAS_TASKS = "This account already has tasks: enter its 24 words or its key.";
 const DISABLED = "This account is disabled. Ask the server's operator.";
 
-// The core's rejoin refusals (prio-core `rejoin::OTHER_TASKS`, `rejoin::NO_TASKS`) and its join that needs a mode
-// (engine.rs): they come as a kind and a message only.
-const OTHER_TASKS = "this account holds other tasks than the ones this device synced, so rejoining would drop this device's tasks";
-const NO_TASKS = "this server has no tasks for your account: upload this device's tasks instead";
-const CHOOSE = "choose how to join";
+const CANCELLED = "invalid input: the sign-in was cancelled";
 
 /** An error carrying a core error body as its message, so `toErrorBody` reads the kind (and code) back. */
 const coreError = (kind: string, message: string, code?: string) => new Error(JSON.stringify({ kind, message, ...(code !== undefined && { code }) }));
@@ -97,6 +93,8 @@ const keyFormat = (n: number): 1 | 2 => {
 
 export function createSignIn(deps: SignInDeps) {
   const s = deps.settings;
+  // The sign-in in progress. The SharedWorker serves every tab, so there is one for all of them: a sign-in started in
+  // any tab replaces it (and revokes its session).
   let pending: Pending | null = null;
   // A legacy `prio://join` link's key, kept for the next `login` (rule 1).
   let kept: { key: string; clientId: string } | null = null;
@@ -212,7 +210,19 @@ export function createSignIn(deps: SignInDeps) {
     if (stored !== null && p.before?.clientId === id) return withKey(p, stored, "stored");
     if (p.signup) return generated(p);
     // The probe reads only what the server holds: any key will do for its config.
-    if ((await deps.probeSession(cfgOf(p, deps.newKey()))) === "no_data") return generated(p);
+    let probe: ServerProbe;
+    try {
+      probe = await deps.probeSession(cfgOf(p, deps.newKey()));
+    } catch (e) {
+      if (toErrorBody(e).kind === "sync_rejected") throw (await refusal(p)) ?? e;
+      throw e;
+    }
+    if (probe === "no_data") return generated(p);
+    if (probe === "refused") {
+      // An unconfirmed or disabled account says so here; otherwise the key step asks and its check explains.
+      const why = await refusal(p);
+      if (why !== null) throw why;
+    }
     return keyStep(p);
   }
 
@@ -245,8 +255,8 @@ export function createSignIn(deps: SignInDeps) {
     return check(p);
   }
 
-  /** Why the session route refused the check (the CLI's `rejected_why`). */
-  async function rejected(p: Pending, e: unknown): Promise<Error> {
+  /** Why the session route refuses (the CLI's `rejected_why`): an unconfirmed or disabled account, else null. */
+  async function refusal(p: Pending): Promise<Error | null> {
     try {
       await deps.me(p.server, p.signed.token);
     } catch (m) {
@@ -254,7 +264,12 @@ export function createSignIn(deps: SignInDeps) {
       if (body.kind === "email_unconfirmed") return m instanceof Error ? m : coreError(body.kind, body.message);
       if (body.kind === "account" && body.code === "account_disabled") return coreError("account", DISABLED, body.code);
     }
-    return e instanceof Error ? e : coreError("sync_rejected", toErrorBody(e).message);
+    return null;
+  }
+
+  /** The error for a refused check: {@link refusal}'s, else the refusal itself. */
+  async function rejected(p: Pending, e: unknown): Promise<Error> {
+    return (await refusal(p)) ?? (e instanceof Error ? e : coreError("sync_rejected", toErrorBody(e).message));
   }
 
   /** Rule 4: the key opens the account's data, or there is none. */
@@ -317,10 +332,10 @@ export function createSignIn(deps: SignInDeps) {
       else await deps.joinSession(cfg, last, mode);
     } catch (e) {
       const body = toErrorBody(e);
-      if (body.kind === "history_mismatch" && body.message.endsWith(OTHER_TASKS)) return { step: "question", recommendRejoin: false, rejoin: false };
-      if ((body.kind === "invalid_input" && body.message.endsWith(NO_TASKS)) || body.kind === "unknown_account") return { step: "upload" };
+      if (body.code === "other_tasks") return { step: "question", recommendRejoin: false, rejoin: false };
+      if (body.code === "no_tasks" || body.kind === "unknown_account") return { step: "upload" };
       if (body.kind === "history_mismatch") return { step: "question", recommendRejoin: true, rejoin: true };
-      if (body.kind === "invalid_input" && body.message.endsWith(CHOOSE)) return { step: "question", recommendRejoin: await syncedHere(p, last), rejoin: true };
+      if (body.code === "choose_join") return { step: "question", recommendRejoin: await syncedHere(p, last), rejoin: true };
       if (body.kind === "upload_pending") {
         const upload = await deps.pendingUpload();
         if (upload !== null && upload !== p.server) return { step: "upload_pending", server: upload };
@@ -333,6 +348,8 @@ export function createSignIn(deps: SignInDeps) {
 
   /** Rule 8: stores the sign-in, the session last; then drops the legacy key it used and settles a pending key. */
   async function store(p: Pending, joined: boolean) {
+    // Cancelled while its join ran (cancel doesn't wait): its session is revoked, so nothing may be stored.
+    if (pending !== p) throw coreError("invalid_input", CANCELLED);
     const id = p.signed.client_id;
     const thisAccount = await sameAccount(p); // before the server setting is written
     await s.put("encryptionKey", p.key!);

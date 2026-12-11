@@ -51,6 +51,16 @@ pub enum CommandOutput {
     Export(String),
 }
 
+/// The [`PrioError::InvalidInput`] message of a join that needs a mode:
+/// both sides have data and none was given ([`Engine::check_join`] says
+/// `ask`).
+pub const CHOOSE_JOIN: &str = "choose how to join";
+
+/// Whether `e` is the [`CHOOSE_JOIN`] refusal.
+pub fn is_choose_join(e: &PrioError) -> bool {
+    matches!(e, PrioError::InvalidInput(m) if m == CHOOSE_JOIN)
+}
+
 /// What [`Engine::rejoin`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RejoinOutcome {
@@ -312,7 +322,7 @@ impl Engine {
 
     /// Joins the sync key and syncs, in one step that no other command can
     /// interleave with. `mode` may be `None` only when [`Engine::check_join`]
-    /// would say `ask == false` (else `InvalidInput("choose how to join")`);
+    /// would say `ask == false` (else `InvalidInput(CHOOSE_JOIN)`);
     /// when no question is needed it is ignored. On a retry pass the same
     /// `mode` and `last_client_id` as the first call. The caller stores
     /// `last_client_id` (this key's client id) after this succeeds; the core
@@ -879,7 +889,7 @@ where
             None => {
                 return (
                     Some(store),
-                    Err(PrioError::InvalidInput("choose how to join".into())),
+                    Err(PrioError::InvalidInput(CHOOSE_JOIN.into())),
                 );
             }
         }

@@ -14,8 +14,7 @@ const TOKEN = "t".repeat(43);
 
 const err = (kind: string, message = kind, code?: string) => new Error(JSON.stringify({ kind, message, ...(code && { code }) }));
 
-const OTHER_TASKS =
-  "this server's history doesn't match this device's: this account holds other tasks than the ones this device synced, so rejoining would drop this device's tasks";
+const OTHER_TASKS = err("history_mismatch", "this server's history doesn't match this device's: this account holds other tasks", "other_tasks");
 
 type Opts = {
   info?: Partial<ServerInfo>;
@@ -251,12 +250,26 @@ describe("sign-in", () => {
 
   // Rule 7: join errors.
   it("a refused rejoin asks again without rejoin", async () => {
-    const f = fakes({ server: SERVER, lastClientId: OTHER }, {}, { rejoin: () => Promise.reject(err("history_mismatch", OTHER_TASKS)) });
+    const f = fakes({ server: SERVER, lastClientId: OTHER }, {}, { rejoin: () => Promise.reject(OTHER_TASKS) });
     await f.signIn.login(SERVER, EMAIL, "pw");
     await f.signIn.key(KEY);
     expect(await f.signIn.continue("Rejoin")).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
     await expect(f.signIn.continue("Rejoin")).rejects.toThrow();
     expect(await f.signIn.continue("KeepLocal")).toEqual({ step: "done", applied: 0 });
+  });
+
+  it("a refused rejoin onto no tasks asks to upload", async () => {
+    const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: WRONG, server: SERVER, lastClientId: OTHER }, {}, {
+      rejoin: () => Promise.reject(err("invalid_input", "invalid input: no tasks", "no_tasks")),
+    });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "upload" });
+  });
+
+  it("a join that needs a mode asks", async () => {
+    const f = fakes({}, {}, { joinSession: () => Promise.reject(err("invalid_input", "invalid input: x", "choose_join")) });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
   });
 
   it("a join to an account without tasks asks to upload", async () => {
@@ -309,6 +322,36 @@ describe("sign-in", () => {
     await f.signIn.cancel();
     expect(f.log).toEqual(["login", "logout"]);
     expect(f.kv.size).toBe(0);
+  });
+
+  it("cancel during a join stores nothing", async () => {
+    let finish = () => {};
+    const f = fakes({}, {}, { joinSession: () => new Promise<void>((resolve) => (finish = resolve)) });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    const step = f.signIn.key(KEY);
+    await expect.poll(() => f.log.includes("check right")).toBe(true);
+    await f.signIn.cancel();
+    finish();
+    await expect(step).rejects.toThrow("the sign-in was cancelled");
+    expect(f.kv.size).toBe(0);
+    expect(f.log.filter((l) => l === "logout")).toHaveLength(1);
+  });
+
+  it("an unconfirmed or disabled account says so before the key step", async () => {
+    const f = fakes({}, {}, {
+      probeSession: () => Promise.resolve("refused"),
+      me: () => Promise.reject(err("account", "disabled", "account_disabled")),
+    });
+    await expect(f.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("This account is disabled. Ask the server's operator.");
+    expect(f.log).toContain("logout");
+    const g = fakes({}, {}, {
+      probeSession: () => Promise.resolve("refused"),
+      me: () => Promise.reject(err("email_unconfirmed", "Confirm your email to start syncing. Your tasks are safe on this device.")),
+    });
+    await expect(g.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("Confirm your email to start syncing.");
+    // Refused for another reason: the key step asks.
+    const h = fakes({}, {}, { probeSession: () => Promise.resolve("refused") });
+    expect(await h.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "key", rotated: false });
   });
 
   it("a new sign-in revokes the one before", async () => {

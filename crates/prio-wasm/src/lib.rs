@@ -29,13 +29,21 @@ fn js_err(e: PrioError) -> JsError {
     JsError::new(&error_body(&e).to_string())
 }
 
-/// The `{"kind", "message"}` body of an error, plus the server's `code` on
-/// an `account` error (the worker tells wrong credentials, a disabled
-/// account and a non-Prio answer apart by it).
+/// The `{"kind", "message"}` body of an error, plus a `code` the worker
+/// tells refusals apart by: the server's on an `account` error (wrong
+/// credentials, a disabled account, a non-Prio answer), and `other_tasks`,
+/// `no_tasks` or `choose_join` for the core's rejoin and join refusals.
 fn error_body(e: &PrioError) -> serde_json::Value {
     let mut body = serde_json::json!({"kind": e.kind(), "message": e.to_string()});
-    if let PrioError::Account { code, .. } = e {
-        body["code"] = serde_json::Value::String(code.clone());
+    let code = match e {
+        PrioError::Account { code, .. } => Some(code.as_str()),
+        e if prio_core::rejoin::is_other_tasks(e) => Some("other_tasks"),
+        e if prio_core::rejoin::is_no_tasks(e) => Some("no_tasks"),
+        e if prio_core::engine::is_choose_join(e) => Some("choose_join"),
+        _ => None,
+    };
+    if let Some(code) = code {
+        body["code"] = serde_json::Value::String(code.to_string());
     }
     body
 }
@@ -399,5 +407,32 @@ impl PrioWasm {
     pub fn reminder_key(reminder_json: String) -> Res<String> {
         let r: prio_core::Reminder = parse("reminder", &reminder_json)?;
         Ok(reminders::reminder_key(&r))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test]
+    fn error_bodies_carry_the_codes_the_worker_matches() {
+        let code = |e: PrioError| error_body(&e)["code"].as_str().map(str::to_string);
+        let other = PrioError::HistoryMismatch(prio_core::rejoin::OTHER_TASKS.into());
+        assert_eq!(code(other).as_deref(), Some("other_tasks"));
+        let none = PrioError::InvalidInput(prio_core::rejoin::NO_TASKS.into());
+        assert_eq!(code(none).as_deref(), Some("no_tasks"));
+        let choose = PrioError::InvalidInput(prio_core::engine::CHOOSE_JOIN.into());
+        assert_eq!(code(choose).as_deref(), Some("choose_join"));
+        let account = PrioError::Account {
+            status: 403,
+            code: "account_disabled".into(),
+            message: "disabled".into(),
+        };
+        assert_eq!(code(account).as_deref(), Some("account_disabled"));
+        assert_eq!(code(PrioError::HistoryMismatch("gone".into())), None);
+        assert_eq!(code(PrioError::InvalidInput("other".into())), None);
     }
 }
