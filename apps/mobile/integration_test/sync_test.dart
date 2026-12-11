@@ -174,8 +174,9 @@ void main() {
   // process (`adb shell am force-stop app.prio`).
   // ---- server_upload_and_switch: the CLI's "CLI base" is on the server;
   // a second, empty server is at SERVER2. The phone checks the addresses,
-  // uploads its tasks there; the host's CLI switches to it (keeping the
-  // server's tasks) and adds "CLI on new", which reaches the phone there.
+  // uploads its tasks there ("CLI base" and "Phone A"); the host's CLI, as a
+  // fresh replica with the same key, points at it, gets both and adds
+  // "CLI on new", which reaches the phone there.
   _syncTest('server_upload_and_switch', (tester) async {
     const server2 = String.fromEnvironment('SERVER2');
     expect(server2, isNotEmpty, reason: 'run through tool/e2e.sh');

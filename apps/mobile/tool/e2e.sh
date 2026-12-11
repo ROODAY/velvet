@@ -467,22 +467,26 @@ case "$SCENARIO" in
     LISTEN=127.0.0.1:8190 DATA_DIR="$S2_WIN" WEB_URL=http://web.test ALLOW_ANY_CLIENT=true "$PS" > "$S2_DIR/server.log" 2>&1 &
     SERVER2_PID=$!
     for _ in $(seq 30); do curl -s -m 2 http://127.0.0.1:8190/ > /dev/null && break; sleep 1; done
+    cli add "CLI base" > /dev/null
+    cli sync > /dev/null
     LOG="$CLI_DIR/server.log"
     EXTRA_DEFINES=(--dart-define=SERVER2=http://10.0.2.2:8190)
     run_test sync_test.dart server_upload_and_switch > "$LOG" 2>&1 &
     TEST=$!
     wait_marker "$LOG" E2E-PHONE-UPLOADED
-    # The phone's tasks are now on the second server. A signed-out CLI can't
-    # keep the server's tasks over a conflicting history any more (--keep-server
-    # needs a session; plan 4 restores that case with a signed-in device), so
-    # this checks the move itself: a fresh CLI replica with the same key,
-    # pointed at the new server, receives the phone's tasks and syncs back.
+    # The phone joined 8080 ("CLI base"), added "Phone A" and uploaded all of
+    # it to the second server. A signed-out CLI can't keep the server's tasks
+    # over a conflicting history any more (--keep-server needs a session; plan 4
+    # restores that case with a signed-in device), so this checks the move: a
+    # fresh CLI replica with the same key, pointed at the new server, receives
+    # both tasks and its "CLI on new" goes back to the phone.
     CLI_DATA="$(mktemp -d)"
     CLI_DATA="$(cygpath -m "$CLI_DATA" 2>/dev/null || echo "$CLI_DATA")"
     EXTRA_DIRS+=("$CLI_DATA")
     printf %s "$KEY" | cli key-set - > /dev/null
     cli server http://127.0.0.1:8190 > /dev/null
     grep -q "Phone A" <<< "$(cli show)" || { cli show >&2; fail "'Phone A' is not on the new server"; }
+    grep -q "CLI base" <<< "$(cli show)" || { cli show >&2; fail "'CLI base' is not on the new server"; }
     cli add "CLI on new" > /dev/null
     cli sync > /dev/null
     wait "$TEST" || { cat "$LOG" >&2; fail "server_upload_and_switch"; }
