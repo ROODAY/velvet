@@ -1,0 +1,290 @@
+// Settings → Sync for a device with an account, and the account dialog: password change, sign out, delete.
+import { randomUUID } from "node:crypto";
+import type { Browser, Locator, Page } from "@playwright/test";
+import type { Command } from "../src/core/generated/Command";
+import type { AccountState, DeviceMode, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
+import { TEST_PASSWORD, expect, freePort, openApp, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
+import { startSmtpSink } from "./smtpSink";
+
+// Every console line of every page in this file, for the last test: none may carry a token or a key.
+const consoleLines: string[] = [];
+function watchConsole(page: Page) {
+  page.on("console", (m) => consoleLines.push(m.text()));
+  page.on("worker", (w) => w.on("console", (m) => consoleLines.push(m.text())));
+  page.on("pageerror", (e) => {
+    consoleLines.push(e.message);
+    console.log("[pageerror]", e.message);
+  });
+}
+
+test.beforeEach(({ freshPage }) => watchConsole(freshPage));
+
+async function newPage(browser: Browser): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  watchConsole(page);
+  return page;
+}
+
+const add = (page: Page, title: string) => {
+  const command: Command = { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } };
+  return page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
+};
+const sync = (page: Page) => page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }));
+const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
+const deviceMode = (page: Page) => page.evaluate(() => window.__prio!.call<DeviceMode>({ op: "deviceMode" }));
+const sessions = (page: Page) => page.evaluate(() => window.__prio!.call<SessionInfo[]>({ op: "sessions" }));
+const taskTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: new RegExp(`^${text}$`) });
+const hostOf = (page: Page) => new URL(page.url()).host;
+
+async function openSettings(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+async function openAccount(page: Page): Promise<Locator> {
+  const settings = await openSettings(page);
+  await settings.getByRole("button", { name: "Account and devices" }).click();
+  const dialog = page.getByRole("dialog", { name: "Account and devices" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** A second device on `a`'s account, set up with a pairing code. */
+async function pairedDevice(a: Page): Promise<Page> {
+  const code = await a.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  const b = await newPage(a.context().browser()!);
+  await openApp(b, { paired: false });
+  const step = await b.evaluate((c) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: c }), code);
+  expect(step.step).toBe("done");
+  await b.getByTestId("list-card").first().waitFor();
+  return b;
+}
+
+/** Signed up, with a synced task. */
+async function signedUpWithTask(page: Page, task: string): Promise<{ email: string; password: string }> {
+  await openApp(page, { paired: false });
+  const creds = await signUp(page);
+  await page.getByTestId("list-card").first().waitFor();
+  await add(page, task);
+  expect((await sync(page)).status).toBe("idle");
+  return creds;
+}
+
+test("settings shows who is signed in", async ({ freshPage: page }) => {
+  await openApp(page, { paired: false });
+  const { email } = await signUp(page);
+  await page.getByTestId("list-card").first().waitFor();
+  const settings = await openSettings(page);
+  await expect(settings.getByText(`Signed in as ${email} on ${hostOf(page)}`)).toBeVisible();
+  await settings.getByRole("button", { name: "Account and devices" }).click();
+  const dialog = page.getByRole("dialog", { name: "Account and devices" });
+  await expect(dialog.getByText(email)).toBeVisible();
+  await expect(dialog.getByText("(not confirmed)")).toHaveCount(0);
+  for (const name of ["Change password", "Sign out", "Sign out and remove this device's data", "Delete account"]) {
+    await expect(dialog.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+});
+
+test("change password signs out the ticked sessions only", async ({ freshPage: a }) => {
+  test.setTimeout(90_000);
+  await signedUpWithTask(a, "Shared");
+  const b = await pairedDevice(a);
+  const c = await pairedDevice(a);
+  try {
+    // b and c have the same name (the same browser): c's row is told apart by its session id.
+    const cId = (await sessions(c)).find((s) => s.current)!.id;
+    const dialog = await openAccount(a);
+    await dialog.getByRole("button", { name: "Change password" }).click();
+    const change = a.getByRole("dialog", { name: "Change password" });
+    await change.getByLabel("Current password", { exact: true }).fill(TEST_PASSWORD);
+    const next = "another long password for this test";
+    await change.getByLabel("New password", { exact: true }).fill(next);
+    await expect(change.getByRole("meter", { name: "Password strength" })).toBeVisible();
+    // Every other session, ticked.
+    const boxes = change.getByRole("checkbox");
+    await expect(boxes).toHaveCount(2);
+    for (const box of await boxes.all()) await expect(box).toBeChecked();
+    await expect(boxes.first()).toHaveAccessibleName(/^Prio web on .+, last used /);
+    await change.locator(`input[type="checkbox"][value="${cId}"]`).uncheck();
+    await change.getByRole("button", { name: "Change", exact: true }).click();
+    await expect(dialog.getByText("Password changed. 1 other device or token was signed out.")).toBeVisible();
+
+    expect((await sync(b)).status).toBe("signed_out");
+    expect((await sync(c)).status).toBe("idle");
+    expect((await sync(a)).status).toBe("idle");
+  } finally {
+    await b.context().close();
+    await c.context().close();
+  }
+});
+
+test("a revoked session signs this device out and signing in needs no key", async ({ freshPage: a }) => {
+  const { email } = await signedUpWithTask(a, "Before");
+  const b = await pairedDevice(a);
+  try {
+    await expect(taskTitle(b, "Before")).toBeVisible({ timeout: 15_000 });
+    const id = (await sessions(b)).find((s) => s.current)!.id;
+    await a.evaluate((sessionId) => window.__prio!.call({ op: "revokeSession", sessionId }), id);
+
+    expect((await sync(b)).status).toBe("signed_out");
+    const indicator = b.getByRole("button", { name: "Signed out. Sign in again to keep syncing." });
+    await expect(indicator).toBeVisible();
+    expect(await account(b)).toMatchObject({ email, signedIn: false });
+    await expect(taskTitle(b, "Before")).toBeVisible();
+
+    // The indicator opens Settings instead of syncing.
+    await indicator.click();
+    const settings = b.getByRole("dialog", { name: "Settings" });
+    await expect(settings.getByText("Signed out. Sign in again to keep syncing.")).toBeVisible();
+    await settings.getByRole("button", { name: "Sign in" }).click();
+    await expect(settings.getByRole("textbox", { name: "Email" })).toHaveValue(email);
+    await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await settings.getByRole("button", { name: "Sign in" }).click();
+    await expect(settings.getByText(`Signed in as ${email} on ${hostOf(b)}`)).toBeVisible({ timeout: 15_000 });
+    await expect(settings.getByRole("textbox", { name: "Encryption key" })).toHaveCount(0);
+    expect(await account(b)).toMatchObject({ email, signedIn: true });
+
+    await add(a, "After");
+    expect((await sync(a)).status).toBe("idle");
+    expect((await sync(b)).status).toBe("idle");
+    await settings.getByRole("button", { name: "Close" }).click();
+    await expect(taskTitle(b, "After")).toBeVisible();
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("sign out keeps the tasks", async ({ freshPage: page }) => {
+  const { email } = await signedUpWithTask(page, "Stays put");
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Sign out", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Sign out of this device?" });
+  await expect(confirm.getByText("Your tasks and key stay here, so signing back in needs only your password.")).toBeVisible();
+  // Cancel changes nothing.
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toBeHidden();
+  expect(await account(page)).toMatchObject({ signedIn: true });
+
+  await dialog.getByRole("button", { name: "Sign out", exact: true }).click();
+  await confirm.getByRole("button", { name: "Sign out" }).click();
+  await expect(dialog).toBeHidden();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByText("Signed out. Sign in again to keep syncing.")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Sign in" })).toBeVisible();
+  expect(await account(page)).toMatchObject({ email, signedIn: false });
+  await settings.getByRole("button", { name: "Close" }).click();
+  await expect(taskTitle(page, "Stays put")).toBeVisible();
+  await page.reload();
+  await expect(taskTitle(page, "Stays put")).toBeVisible();
+  expect(await deviceMode(page)).toBe("synced");
+});
+
+test("sign out and remove data shows welcome", async ({ freshPage: page }) => {
+  await signedUpWithTask(page, "Goes away");
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Sign out and remove this device's data" }).click();
+  const confirm = page.getByRole("dialog", { name: "Remove this device's tasks and key?" });
+  await expect(confirm.getByText("Tasks that haven't synced are lost.")).toBeVisible();
+  // Export first is offered.
+  const [download] = await Promise.all([page.waitForEvent("download"), confirm.getByRole("button", { name: "Export" }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^prio-export-/);
+  await confirm.getByRole("button", { name: "Sign out and remove data" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+  expect(await account(page)).toBeNull();
+  expect(await deviceMode(page)).toBe("welcome");
+});
+
+test("delete account leaves the device local with its tasks", async ({ freshPage: page }) => {
+  const { email } = await signedUpWithTask(page, "Mine still");
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Delete account" }).click();
+  const prompt = page.getByRole("dialog", { name: "Delete account?" });
+  await expect(prompt.getByText("The server's copy of every task is deleted. This device keeps its tasks, on this device only.")).toBeVisible();
+  await expect(prompt.getByRole("button", { name: "Export" })).toBeVisible();
+  await prompt.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await prompt.getByRole("button", { name: "Delete account" }).click();
+  await expect(dialog).toBeHidden();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByRole("button", { name: "Turn on sync" })).toBeVisible();
+  expect(await deviceMode(page)).toBe("local");
+  expect(await account(page)).toBeNull();
+  await settings.getByRole("button", { name: "Close" }).click();
+  await expect(taskTitle(page, "Mine still")).toBeVisible();
+  // The account is gone from the server.
+  await expect(
+    page.evaluate((e) => window.__prio!.call({ op: "login", server: `${location.origin}/sync`, email: e, password: "a long test password, not a real one" }), email),
+  ).rejects.toThrow();
+});
+
+test("email unconfirmed shows and resend answers", async ({ freshPage: page }) => {
+  test.setTimeout(90_000);
+  const sink = await startSmtpSink();
+  const server = await spawnPrioServer(await freePort(), { SMTP_URL: `smtp://127.0.0.1:${sink.port}`, SMTP_FROM: "Prio <prio@example.test>" });
+  try {
+    await routeSync(page, server.url);
+    await openApp(page, { paired: false });
+    await page.getByRole("button", { name: "Use on this device only" }).click();
+    await page.getByTestId("list-card").first().waitFor();
+    await add(page, "Local first");
+
+    // Turning sync on from Settings: the confirm step stays up although the account is stored.
+    const settings = await openSettings(page);
+    await settings.getByRole("button", { name: "Turn on sync" }).click();
+    await settings.getByRole("button", { name: "Create account" }).click();
+    const email = `t-${randomUUID()}@example.test`;
+    await settings.getByRole("textbox", { name: "Email" }).fill(email);
+    await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await settings.getByRole("button", { name: "Create account" }).click();
+    await settings.getByRole("checkbox", { name: "I've saved them" }).check();
+    await settings.getByRole("button", { name: "Continue" }).click();
+    await expect(settings.getByText("Confirm your email to start syncing. Your tasks are safe on this device.")).toBeVisible();
+    await settings.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => sink.messages.length, { timeout: 15_000 }).toBe(1);
+
+    await expect(settings.getByText(`Signed in as ${email} on ${hostOf(page)}`)).toBeVisible();
+    await settings.getByRole("button", { name: "Sync now" }).click();
+    await expect(settings.getByText("Confirm your email to start syncing. Your tasks are safe on this device.")).toBeVisible({ timeout: 15_000 });
+    await settings.getByRole("button", { name: "Resend the email" }).click();
+    await expect(settings.getByText(`We sent a new link to ${email}.`)).toBeVisible();
+    await expect.poll(() => sink.messages.length, { timeout: 15_000 }).toBe(2);
+
+    await settings.getByRole("button", { name: "Account and devices" }).click();
+    const dialog = page.getByRole("dialog", { name: "Account and devices" });
+    await expect(dialog.getByText("(not confirmed)")).toBeVisible();
+    await dialog.getByRole("button", { name: "Resend" }).click();
+    await expect(dialog.getByText(`We sent a new link to ${email}.`)).toBeVisible();
+    await expect.poll(() => sink.messages.length, { timeout: 15_000 }).toBe(3);
+  } finally {
+    await server.stop();
+    await sink.stop();
+  }
+});
+
+test("wrong password in the prompt says so", async ({ freshPage: page }) => {
+  await signedUpWithTask(page, "Kept");
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Delete account" }).click();
+  const prompt = page.getByRole("dialog", { name: "Delete account?" });
+  await prompt.getByLabel("Password", { exact: true }).fill("not the password at all");
+  await prompt.getByRole("button", { name: "Delete account" }).click();
+  await expect(prompt.getByText("That password isn't right.")).toBeVisible();
+  await prompt.getByRole("button", { name: "Cancel" }).click();
+  expect(await account(page)).toMatchObject({ signedIn: true });
+  expect((await sync(page)).status).toBe("idle");
+
+  // The same in the password change.
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  const change = page.getByRole("dialog", { name: "Change password" });
+  await change.getByLabel("Current password", { exact: true }).fill("not the password at all");
+  await change.getByLabel("New password", { exact: true }).fill("another long password for this test");
+  await change.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(change.getByText("That password isn't right.")).toBeVisible();
+});
+
+test("no secret reaches the console", () => {
+  // A token or a raw key is 43 base64url characters (32 bytes).
+  const leaks = consoleLines.filter((l) => /[A-Za-z0-9_-]{43}/.test(l));
+  expect(leaks).toEqual([]);
+});

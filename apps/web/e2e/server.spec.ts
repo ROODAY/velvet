@@ -29,7 +29,8 @@ async function checkServer(dialog: Locator, address: string) {
   await dialog.getByRole("button", { name: "Check" }).click();
 }
 
-test("change to the same server under its other spelling keeps the data", async ({ freshPage: page }) => {
+// The Server → Change row is gone (Task 7): changing server is signing out and signing in elsewhere. Task 10 deletes this file.
+test.skip("change to the same server under its other spelling keeps the data", async ({ freshPage: page }) => {
   await openApp(page, { legacyKey: true });
   await add(page, "Kept");
   await syncNow(page);
@@ -46,7 +47,8 @@ test("change to the same server under its other spelling keeps the data", async 
   await expect(title(page, "Kept")).toBeVisible();
 });
 
-test("check on a closed port says so and changes nothing", async ({ freshPage: page }) => {
+// The Server → Change row is gone (Task 7): changing server is signing out and signing in elsewhere. Task 10 deletes this file.
+test.skip("check on a closed port says so and changes nothing", async ({ freshPage: page }) => {
   await openApp(page, { legacyKey: true });
   const own = ownServer(page);
   const dialog = await openSettings(page);
@@ -194,7 +196,8 @@ async function moveToMismatch(b: Page): Promise<Locator> {
   return dialog;
 }
 
-secondServer("upload to an empty server, then another device keeps the server's tasks", async ({ freshPage: a, browser, second }) => {
+// The Server → Change row is gone (Task 7): changing server is signing out and signing in elsewhere. Task 10 deletes this file.
+secondServer.skip("upload to an empty server, then another device keeps the server's tasks", async ({ freshPage: a, browser, second }) => {
   test.setTimeout(90_000);
   await routeSecond(a, second);
   const b = await newPage(browser);
@@ -232,7 +235,8 @@ secondServer("upload to an empty server, then another device keeps the server's 
   await b.context().close();
 });
 
-secondServer("after an upload, another device can merge its own changes", async ({ freshPage: a, browser, second }) => {
+// The Server → Change row is gone (Task 7): changing server is signing out and signing in elsewhere. Task 10 deletes this file.
+secondServer.skip("after an upload, another device can merge its own changes", async ({ freshPage: a, browser, second }) => {
   test.setTimeout(90_000);
   await routeSecond(a, second);
   const b = await newPage(browser);

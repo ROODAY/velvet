@@ -1,0 +1,219 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
+import { ConfirmDialog } from "../dialogs/ConfirmDialog";
+import { type AccountState, EngineError, type Me, type ServerInfo } from "../engine/rpc";
+import { ExportButton } from "../settings/ImportExport";
+import { useEngine, useSyncState } from "../state/EngineProvider";
+import { ChangePassword, passwordChangedText } from "./ChangePassword";
+import { PasswordPrompt, passwordErrorText } from "./PasswordPrompt";
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Box component="section" aria-label={title} sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Typography component="h3" variant="subtitle2" color="text.secondary">
+        {title}
+      </Typography>
+      {children}
+    </Box>
+  );
+}
+
+/** A button that sends the confirmation email again, then says where it went. */
+export function ResendEmail({ email, label = "Resend the email" }: { email: string; label?: string }) {
+  const engine = useEngine();
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const resend = async () => {
+    if (!engine) return;
+    setState("sending");
+    setError(null);
+    try {
+      await engine.call({ op: "verifyResend" });
+      setState("sent");
+    } catch (e) {
+      setState("idle");
+      setError(passwordErrorText(e));
+    }
+  };
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-start" }}>
+      {state === "sent" ? (
+        <Typography role="status">We sent a new link to {email}.</Typography>
+      ) : (
+        <Button variant="outlined" size="small" disabled={!engine || state === "sending"} onClick={() => void resend()}>
+          {label}
+        </Button>
+      )}
+      {error && <Alert severity="error">{error}</Alert>}
+    </Box>
+  );
+}
+
+type Confirm = "signOut" | "remove" | "delete" | "password" | null;
+
+/**
+ * Settings → Account and devices. Account: the email (and whether it is confirmed), Change password, Sign out, Sign
+ * out and remove this device's data, Delete account. Tasks 8 and 9 add the Devices, Encryption key and Taskwarrior
+ * sections after it.
+ */
+export function AccountDialog({ open, onClose }: { open: boolean; onClose(): void }) {
+  // The content is mounted while the dialog is open: each opening reads the account afresh.
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="account-title">
+      <AccountContent onClose={onClose} />
+    </Dialog>
+  );
+}
+
+function AccountContent({ onClose }: { onClose(): void }) {
+  const engine = useEngine();
+  const syncState = useSyncState();
+  const [account, setAccount] = useState<AccountState>(null);
+  // `me`, or "unconfirmed" when the server refuses it until the address is confirmed.
+  const [me, setMe] = useState<Me | "unconfirmed" | null>(null);
+  const [info, setInfo] = useState<ServerInfo | null>(null);
+  const [confirm, setConfirm] = useState<Confirm>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!engine) return;
+    let stale = false;
+    void (async () => {
+      const a = await engine.call<AccountState>({ op: "account" });
+      if (stale || a === null) return;
+      setAccount(a);
+      engine.call<ServerInfo>({ op: "serverInfo", server: a.server }).then(
+        (i) => {
+          if (!stale) setInfo(i);
+        },
+        () => {},
+      );
+      try {
+        const m = await engine.call<Me>({ op: "me" });
+        if (!stale) setMe(m);
+      } catch (e) {
+        if (!stale && e instanceof EngineError && e.kind === "email_unconfirmed") setMe("unconfirmed");
+      }
+    })().catch((e: unknown) => {
+      if (!stale) setError(passwordErrorText(e));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [engine]);
+
+  // Signed out while open (here or by the server): nothing here works any more.
+  const signedOut = syncState.status === "signed_out" || syncState.status === "local";
+  useEffect(() => {
+    if (signedOut && confirm === null) onClose();
+  }, [signedOut, confirm, onClose]);
+
+  const email = me !== null && me !== "unconfirmed" ? me.email : (account?.email ?? "");
+  const unconfirmed = me === "unconfirmed" || (me !== null && !me.email_verified && info?.email_confirmation === true);
+
+  const signOut = async (removeData: boolean) => {
+    if (!engine) return;
+    setConfirm(null);
+    setError(null);
+    try {
+      await engine.call({ op: "signOut", removeData });
+      onClose();
+    } catch (e) {
+      setError(passwordErrorText(e));
+    }
+  };
+
+  const deleteAccount = async (password: string) => {
+    if (!engine) return;
+    await engine.call({ op: "deleteAccount", password });
+    setConfirm(null);
+    onClose();
+  };
+
+  return (
+    <>
+      <DialogTitle id="account-title">Account and devices</DialogTitle>
+      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+        <Section title="Account">
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+            <Typography sx={{ overflowWrap: "anywhere" }}>
+              {email}
+              {unconfirmed && (
+                <Typography component="span" color="text.secondary">
+                  {" "}
+                  (not confirmed)
+                </Typography>
+              )}
+            </Typography>
+            {unconfirmed && <ResendEmail email={email} label="Resend" />}
+          </Box>
+          {done && <Alert severity="success">{done}</Alert>}
+          {error && <Alert severity="error">{error}</Alert>}
+          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+            <Button variant="outlined" disabled={!engine || account === null} onClick={() => setConfirm("password")}>
+              Change password
+            </Button>
+            <Button variant="outlined" disabled={!engine} onClick={() => setConfirm("signOut")}>
+              Sign out
+            </Button>
+          </Box>
+          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+            <Button color="error" disabled={!engine} onClick={() => setConfirm("remove")}>
+              Sign out and remove this device's data
+            </Button>
+            <Button color="error" disabled={!engine} onClick={() => setConfirm("delete")}>
+              Delete account
+            </Button>
+          </Box>
+        </Section>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
+      <ChangePassword
+        open={confirm === "password"}
+        email={email}
+        onClose={() => setConfirm(null)}
+        onChanged={(n) => {
+          setConfirm(null);
+          setDone(passwordChangedText(n));
+        }}
+      />
+      <ConfirmDialog
+        open={confirm === "signOut"}
+        title="Sign out of this device?"
+        message="Your tasks and key stay here, so signing back in needs only your password."
+        confirmLabel="Sign out"
+        onConfirm={() => void signOut(false)}
+        onClose={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === "remove"}
+        title="Remove this device's tasks and key?"
+        message="Tasks that haven't synced are lost. Export them first if you need them."
+        confirmLabel="Sign out and remove data"
+        destructive
+        onConfirm={() => void signOut(true)}
+        onClose={() => setConfirm(null)}
+      >
+        <Box sx={{ mt: 2 }}>
+          <ExportButton />
+        </Box>
+      </ConfirmDialog>
+      <PasswordPrompt
+        open={confirm === "delete"}
+        title="Delete account?"
+        message="The server's copy of every task is deleted. This device keeps its tasks, on this device only. Export them first if you want a copy."
+        confirmLabel="Delete account"
+        destructive
+        onSubmit={deleteAccount}
+        onClose={() => setConfirm(null)}
+      >
+        <Box>
+          <ExportButton />
+        </Box>
+      </PasswordPrompt>
+    </>
+  );
+}

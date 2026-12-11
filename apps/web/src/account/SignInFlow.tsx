@@ -35,7 +35,7 @@ export const CHOICES: { mode: JoinMode; label: string; help: string }[] = [
   { mode: "KeepRemote", label: "Keep the server's tasks", help: "Remove this device's tasks and use the ones from the server." },
 ];
 
-const REJOIN = {
+export const REJOIN = {
   mode: "Rejoin" as const,
   label: "Add this device's changes",
   help: "This device's changes since it last synced are added to the account's tasks. Use this when they're the same tasks under a new key.",

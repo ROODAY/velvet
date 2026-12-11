@@ -47,8 +47,11 @@ export type SyncState = {
   applied?: number;
 };
 
-/** The account this device signs in to; never the token or the key. */
-export type AccountState = { server: string; email: string; clientId: string; keyFormat: 1 | 2; signedIn: boolean } | null;
+/**
+ * The account this device signs in to; never the token or the key. `syncedBefore`: this device's tasks have synced
+ * with an account before (so "Add this device's changes" can apply to a mismatch).
+ */
+export type AccountState = { server: string; email: string; clientId: string; keyFormat: 1 | 2; signedIn: boolean; syncedBefore: boolean } | null;
 
 /** Where a sign-in stands: every sign-in op resolves with the next step. */
 export type SignInStep =

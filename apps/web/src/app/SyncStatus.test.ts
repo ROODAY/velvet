@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { syncNeedsAction, syncText } from "./SyncStatus";
+import type { SyncState } from "../engine/rpc";
+import { syncNeedsAction, syncOpensSettings, syncText } from "./SyncStatus";
 
 describe("syncText", () => {
   it("names the server of an unfinished upload, and asks for action", () => {
     const s = { status: "upload_pending", lastSyncedMs: null, pendingUpload: "https://new.example.com/sync" } as const;
     expect(syncText(s, 0)).toBe("This device's upload to new.example.com hasn't finished. Retry it, or use the server's tasks.");
     expect(syncNeedsAction(s)).toBe(true);
+  });
+});
+
+describe("the account statuses", () => {
+  const at = (status: SyncState["status"]): SyncState => ({ status, lastSyncedMs: null });
+  it("ask for action, except a key replacement in progress", () => {
+    for (const s of ["signed_out", "email_unconfirmed", "rotation_unfinished", "disabled", "moved"] as const) expect(syncNeedsAction(at(s))).toBe(true);
+    expect(syncNeedsAction(at("rotation_in_progress"))).toBe(false);
+  });
+  it("open Settings from the indicator only when signed out", () => {
+    expect(syncOpensSettings(at("signed_out"))).toBe(true);
+    for (const s of ["idle", "offline", "email_unconfirmed", "disabled", "moved"] as const) expect(syncOpensSettings(at(s))).toBe(false);
   });
 });

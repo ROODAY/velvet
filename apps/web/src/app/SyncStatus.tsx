@@ -81,8 +81,14 @@ export function useNow(ms = 30_000): number {
   return now;
 }
 
-/** Top-bar sync indicator: a spinner while syncing, offline and error icons, else a quiet cloud. Click syncs now. */
-export function SyncStatus() {
+/** Whether clicking the top-bar indicator opens Settings (where the person can act) instead of syncing. */
+export const syncOpensSettings = (s: SyncState): boolean => s.status === "signed_out";
+
+/**
+ * Top-bar sync indicator: a spinner while syncing, offline and error icons, else a quiet cloud. Click syncs now, or,
+ * signed out, opens Settings (`onSettings`) to sign in again.
+ */
+export function SyncStatus({ onSettings }: { onSettings(): void }) {
   const engine = useEngine();
   const state = useSyncState();
   const now = useNow();
@@ -104,7 +110,10 @@ export function SyncStatus() {
     <Tooltip title={text}>
       <IconButton
         aria-label={text}
-        onClick={() => void engine?.call({ op: "sync" }).catch((e: unknown) => console.error("sync failed", e))}
+        onClick={() => {
+          if (syncOpensSettings(state)) onSettings();
+          else void engine?.call({ op: "sync" }).catch((e: unknown) => console.error("sync failed", e));
+        }}
         sx={{ color: syncNeedsAction(state) ? "error.main" : "text.secondary" }}
       >
         {icon}

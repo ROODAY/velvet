@@ -112,8 +112,8 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
           await page.getByTestId("list-card").nth(1).waitFor();
         }
         // The sync button's label is time-relative, and completion times come from the engine's real clock (which
-        // `testNow` does not move), so "Completed: Fri, Dec 4" is the real day.
-        const mask = (p: Page) => [p.locator('button[aria-label^="Sync"], button[aria-label^="Not synced"], button[aria-label^="Offline"]'), p.getByText(/^Completed: /)];
+        // `testNow` does not move), so "Completed: Fri, Dec 4" is the real day. Test accounts have random addresses.
+        const mask = (p: Page) => [p.locator('button[aria-label^="Sync"], button[aria-label^="Not synced"], button[aria-label^="Offline"]'), p.getByText(/^Completed: /), p.getByText(/^Signed in as /)];
         const settle = async () => {
           await page.evaluate(() => document.fonts.ready);
           // "Completed: Fri, Dec 4" varies in width with the real day; give the caption a fixed-size box, then mask it.
@@ -263,9 +263,9 @@ visual("keyboard shortcuts dialog", {}, async ({ page, shot }) => {
   await shot("dialog-shortcuts");
 });
 
-visual("settings dialog", { legacyKey: true }, async ({ page, shot }) => {
+visual("settings dialog", {}, async ({ page, shot }) => {
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("dialog", { name: "Settings" }).getByText(/^Server: /).waitFor();
+  await page.getByRole("dialog", { name: "Settings" }).getByText(/^Signed in as /).waitFor();
   await shot("dialog-settings");
 });
 

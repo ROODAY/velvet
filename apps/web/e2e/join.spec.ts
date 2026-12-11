@@ -170,24 +170,6 @@ test.skip("join: cancel stores no key and the device stays local", async ({ fres
   await b.context().close();
 });
 
-test("turn off sync keeps tasks", async ({ freshPage: page }) => {
-  await openApp(page, { legacyKey: true });
-  await add(page, "Stays put");
-  await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("button", { name: "Turn off sync on this device" }).click();
-  const confirm = page.getByRole("dialog", { name: "Turn off sync on this device?" });
-  await expect(confirm.getByText("Tasks stay on this device and on the server. This device stops syncing until you turn sync on again with your key.")).toBeVisible();
-  await confirm.getByRole("button", { name: "Turn off sync" }).click();
-  await expect(dialog.getByRole("button", { name: "Turn on sync" })).toBeVisible();
-  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Close" }).click();
-  await expect(title(page, "Stays put")).toBeVisible();
-  await expect(syncButton(page)).toHaveCount(0);
-  await page.reload();
-  await expect(title(page, "Stays put")).toBeVisible();
-  expect(await deviceMode(page)).toBe("local");
-});
-
 // The bare-key Join and Create screens are gone (Task 6): Task 10 ports what this covered to the session sign-in.
 test.skip("turning sync off and on again with the same key never asks", async ({ freshPage: page }) => {
   await openApp(page);

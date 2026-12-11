@@ -577,9 +577,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         await checkDay();
         return null;
       case "account": {
-        const [account, server, session] = await Promise.all([get("account"), get("server"), get("session")]);
+        const [account, server, session, last] = await Promise.all([get("account"), get("server"), get("session"), get("lastClientId")]);
         if (account === null || server === null) return null;
-        const state: AccountState = { server, email: account.email, clientId: account.clientId, keyFormat: account.keyFormat, signedIn: session !== null };
+        const state: AccountState = { server, email: account.email, clientId: account.clientId, keyFormat: account.keyFormat, signedIn: session !== null, syncedBefore: last !== null };
         return state;
       }
       case "signup":

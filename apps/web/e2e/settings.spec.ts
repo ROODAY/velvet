@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
-import { expect, openApp, test } from "./fixtures";
+import { expect, openApp, prioAdmin, signUp, test } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
 const syncNow = (page: Page) => page.evaluate(() => window.__prio!.call({ op: "sync" }));
@@ -34,14 +34,16 @@ test("sync status offline then recovers", async ({ freshPage: page }) => {
   await expect(syncButton(page, /^Synced /)).toBeVisible();
 });
 
-test("rejected key shows error", async ({ freshPage: page }) => {
-  await page.addInitScript(noShared);
-  await openApp(page, { legacyKey: true });
-  await page.route("**/sync/**", (r) => r.fulfill({ status: 403, body: "" }));
+test("a disabled account says so", async ({ freshPage: page, sharedServer }) => {
+  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with PRIO_SYNC_TARGET)");
+  await openApp(page, { paired: false });
+  const { email } = await signUp(page);
+  await page.getByTestId("list-card").first().waitFor();
+  await prioAdmin(sharedServer.dataDir!, ["disable", email]);
   await syncNow(page);
-  await expect(syncButton(page, "The server refused this device's sync.")).toBeVisible();
+  await expect(syncButton(page, "This account is disabled. Ask the server's operator.")).toBeVisible();
   const dialog = await openSettings(page);
-  await expect(dialog.getByText("The server refused this device's sync.")).toBeVisible();
+  await expect(dialog.getByText("This account is disabled. Ask the server's operator.")).toBeVisible();
 });
 
 test("settings shows sync status and syncs now", async ({ freshPage: page }) => {
@@ -94,21 +96,6 @@ test("export downloads json", async ({ freshPage: page }) => {
   expect(text).toContain("Exported task");
 });
 
-test("qr renders", async ({ freshPage: page }) => {
-  await openApp(page, { legacyKey: true });
-  const dialog = await openSettings(page);
-  // Hidden until asked for.
-  await expect(dialog.getByRole("textbox", { name: "Sync key" })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Show key" }).click();
-  await expect(dialog.getByRole("textbox", { name: "Sync key" })).toHaveValue(/^prio1:/);
-  await expect(dialog.getByText("Save this key in your password manager. If you lose it and every device, your tasks can't be recovered.")).toBeVisible();
-  // The server shows beside the key (and in the Server row above it).
-  await expect(dialog.getByText(`Server: ${new URL("/sync", page.url()).href}`)).toHaveCount(2);
-  const qr = dialog.getByRole("img", { name: "QR code to join this account" });
-  await expect(qr).toBeVisible();
-  await expect.poll(() => qr.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(50);
-});
-
 test("reminder time and theme are saved per device", async ({ freshPage: page }) => {
   await openApp(page);
   const dialog = await openSettings(page);
@@ -118,30 +105,6 @@ test("reminder time and theme are saved per device", async ({ freshPage: page })
   await page.getByRole("option", { name: "Dark" }).click();
   const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem("prio.prefs")!) as { reminderMinutes: number | null; theme: string });
   expect(prefs).toMatchObject({ reminderMinutes: null, theme: "dark" });
-});
-
-test("turn off sync returns to the local board and offers to sign in", async ({ freshPage: page }) => {
-  await openApp(page, { legacyKey: true });
-  await exec(page, { CreateList: { name: "Keepers" } });
-  const sidebar = page.getByRole("navigation", { name: "Sidebar" });
-  await expect(sidebar.getByText("Keepers")).toBeVisible();
-  const dialog = await openSettings(page);
-  await dialog.getByRole("button", { name: "Turn off sync on this device" }).click();
-  const confirm = page.getByRole("dialog", { name: "Turn off sync on this device?" });
-  await confirm.getByRole("button", { name: "Cancel" }).click();
-  await expect(confirm).toBeHidden();
-  expect(await page.evaluate(() => window.__prio!.call({ op: "keyInfo" }))).not.toBeNull();
-
-  await dialog.getByRole("button", { name: "Turn off sync on this device" }).click();
-  await confirm.getByRole("button", { name: "Turn off sync" }).click();
-  await expect(dialog.getByRole("button", { name: "Turn on sync" })).toBeVisible();
-  expect(await page.evaluate(() => window.__prio!.call({ op: "keyInfo" }))).toBeNull();
-
-  // Turning it on again is a sign-in now (the bare-key Join screen is gone).
-  await dialog.getByRole("button", { name: "Turn on sync" }).click();
-  for (const name of ["Create account", "Sign in", "Set up with a code"]) await expect(dialog.getByRole("button", { name, exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await expect(sidebar.getByText("Keepers")).toBeVisible();
 });
 
 test("offline shows in the status with the shared engine worker", async ({ freshPage: page }) => {
