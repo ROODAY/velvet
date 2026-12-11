@@ -29,9 +29,9 @@ Each plan leaves `main` green and shippable.
 - Sync protocol, exactly upstream 0.7.1: content types `application/vnd.taskchampion.history-segment` and `application/vnd.taskchampion.snapshot`; headers `X-Client-Id`, `X-Version-Id`, `X-Parent-Version-Id`, `X-Snapshot-Request` (`urgency=low` | `urgency=high`); 100 MiB body limit; `Cache-Control: no-store, max-age=0` on every sync response.
 - Sync database file: `taskchampion-sync-server.sqlite3` in `DATA_DIR`, schema byte-for-byte upstream's (below). Prio's own database: `prio-server.sqlite3` in `DATA_DIR`.
 - Tokens (session, invite, email, pairing): 32 bytes from `ring::rand::SystemRandom`, base64url without padding; stored only as SHA-256 (hex). Never logged.
-- Passwords: at least 8 characters, at most 1024 bytes, no composition rules; Argon2id, m = 19456 KiB, t = 2, p = 1 (OWASP minimum), PHC string.
+- Passwords: at least `PASSWORD_MIN_LENGTH` characters (default 8, start-up error below 8), at most 1024 bytes, no composition rules; Argon2id with `ARGON2_M_KIB`/`ARGON2_T`/`ARGON2_P` (defaults 19456/2/1, the OWASP minimum; start-up error below any default), PHC string. Verification reads the parameters from the stored hash, so raising them never breaks existing passwords.
 - Session tokens never appear in logs: any logged path has `/s/<anything>/` replaced with `/s/<token>/`.
-- Expiries: verify link 7 days; reset link 1 hour (operator `reset-link` 24 hours; `create-user` set-password link 7 days); invite 7 days by default; pairing grant 10 minutes, single use.
+- Operator settings (environment, defaults in brackets), all parsed into `Config.limits: Limits` in Task 4 and used by the tasks that own each value: `VERIFY_LINK_DAYS` [7], `RESET_LINK_HOURS` [1], `ADMIN_RESET_LINK_HOURS` [24], `SET_PASSWORD_LINK_DAYS` [7], `INVITE_DAYS` [7], `PAIRING_MINUTES` [10, single use], `UNCONFIRMED_DAYS` [7], `RATE_LOGIN_PER_MIN` [10 per (IP, email)], `RATE_LOGIN_IP_PER_MIN` [30 per IP], `RATE_SIGNUP_PER_HOUR` [5 per IP], `RATE_RESET_PER_HOUR` [3 per email], `RATE_RESEND_PER_HOUR` [3 per session], `RATE_PAIR_PER_MIN` [10 per IP], `PASSWORD_MIN_LENGTH` [8], `ARGON2_M_KIB` [19456], `ARGON2_T` [2], `ARGON2_P` [1], `REQUIRE_EMAIL_CONFIRMATION` [true; only meaningful with SMTP]. Zero or unparsable values are start-up errors naming the variable.
 - Errors from the account API are JSON `{"error": "<code>", "message": "<text>"}` with the codes named in each task.
 
 ## Review Focus
@@ -144,7 +144,8 @@ async fn opens_a_stock_0_7_1_data_directory()
 - Modify: `crates/prio-server/src/store.rs` (becomes `push_store.rs`; it now opens the shared `prio-server.sqlite3` connection), `Cargo.toml` (`argon2`, `ring`)
 
 **Interfaces:**
-- `accounts::secret`: `new_token() -> String` (32 random bytes, base64url, no padding); `hash_token(&str) -> String` (SHA-256 hex); `hash_password(&str) -> anyhow::Result<String>` (Argon2id, parameters from Global Constraints); `verify_password(&str, phc: &str) -> bool`; `check_password_rules(&str) -> Result<(), &'static str>` (`"password_too_short"` under 8 chars, `"password_too_long"` over 1024 bytes); `normalize_email(&str) -> Result<String, &'static str>` (trim, lowercase; `"email_invalid"` unless exactly one `@` with non-empty sides and no whitespace).
+- `accounts::secret`: `new_token() -> String` (32 random bytes, base64url, no padding); `hash_token(&str) -> String` (SHA-256 hex); `hash_password(&str) -> anyhow::Result<String>` (Argon2id, parameters from Global Constraints); `verify_password(&str, phc: &str) -> bool`; `check_password_rules(&str, min: usize) -> Result<(), &'static str>` (`"password_too_short"` under `min` chars, `"password_too_long"` over 1024 bytes); `normalize_email(&str) -> Result<String, &'static str>` (trim, lowercase; `"email_invalid"` unless exactly one `@` with non-empty sides and no whitespace).
+- `config::Limits` with one field per operator setting in Global Constraints (`Duration`s and `u32`s), `Limits::default()` holding the defaults, parsed in `Config::from_lookup`. Test `limits_have_defaults_and_floors` (unset → defaults; `PASSWORD_MIN_LENGTH=6` → error; `ARGON2_T=1` → error; `RATE_LOGIN_PER_MIN=0` → error).
 - `accounts::db::Db` (clone-able, same `spawn_blocking` pattern as the push store) with typed records `Account { id: i64, email, email_verified: bool, password_hash, client_id: Uuid, key_format: u8, allow_taskwarrior: bool, disabled: bool, created_ms: i64 }`, `Session { id: i64, account_id: i64, kind: SessionKind /* Device | Token */, name: String, scopes: Scopes, expires_ms: Option<i64>, created_ms: i64, last_used_ms: i64 }`, and methods used by later tasks:
   `create_account(email, password_hash, client_id, key_format) -> Result<Account, DbError>` (`DbError::EmailTaken` on a duplicate), `account_by_email`, `account_by_id`, `account_by_client_id(Uuid) -> Option<Account>`, `set_password(account_id, hash)`, `set_verified`, `set_allow_taskwarrior`, `set_disabled`, `delete_account`;
   `create_session(account_id, kind, name, scopes, expires_ms) -> (Session, String /* token */)`, `session_by_token(&str) -> Option<(Session, Account)>` (ignores expired), `touch_session(id)` (writes `last_used_ms` at most once a minute), `sessions(account_id)`, `revoke_session(id)`, `revoke_sessions(account_id, except: Option<i64>)`, `revoke_listed(account_id, ids: &[i64], except: i64)`;
@@ -214,14 +215,14 @@ async fn logs_never_contain_the_token()               // capture tracing output 
 **Interfaces:**
 - Config: `SIGNUP` = `closed` (default) | `invite` | `open`; `TRUST_FORWARDED` (bool, default false: when true the client IP for rate limits is the rightmost `X-Forwarded-For` entry, else the socket peer).
 - `scopes::Scopes` (bitset, serialized as a sorted list of strings): `sync` (always set), `account:read`, `devices:write`, `tokens:write`, `pair`, `taskwarrior`. `Scopes::ALL` for device sessions. `Scopes::parse(&[String]) -> Result<Scopes, String>` (unknown scope → `400 unknown_scope`).
-- `ratelimit::RateLimiter::check(&self, key: &str, limit: u32, window: Duration) -> bool` (fixed windows in memory, pruned every 10 minutes). Limits: login 10/min per (IP, email) and 30/min per IP; signup 5/hour per IP; pair/redeem 10/min per IP. Over the limit → `429` `rate_limited` with `Retry-After`.
+- `ratelimit::RateLimiter::check(&self, key: &str, limit: u32, window: Duration) -> bool` (fixed windows in memory, pruned every 10 minutes). Limits come from `cfg.limits` (login per (IP, email) and per IP, signup per IP, pair/redeem per IP). Over the limit → `429` `rate_limited` with `Retry-After`.
 - Auth for the account API: `Authorization: Bearer <session token>`. Missing or invalid → `401 signed_out`. A token session without a needed scope → `403 {"error":"missing_scope","scope":"<name>"}`. Endpoints marked **device + password** refuse token sessions with `403 device_required` and need `"password"` in the body (`401 wrong_password`).
 - Routes under `<prefix>/account/api/`, JSON in and out, bodies capped at 16 KiB (`413`):
 
 | Method, path | Auth / scope | Body → response |
 |---|---|---|
 | `GET info` | none | → `{signup, smtp: bool, version}` |
-| `POST signup` | none | `{email, password, invite?, device_name}` → `201 {token, client_id, key_format: 2}`. `closed` → `403 signup_closed`; `invite` without a valid invite → `403 invite_invalid`; duplicate email → `409 email_taken` (see note); bad email → `400 email_invalid`; password rules → `400 password_too_short`/`password_too_long`. New account: fresh `Uuid::new_v4()` client id, `key_format = 2`, unverified. |
+| `POST signup` | none | `{email, password, invite?, device_name}` → `201 {token, client_id, key_format: 2}`. `closed` → `403 signup_closed`; `invite` without a valid invite → `403 invite_invalid`; duplicate email → `409 email_taken` (Task 7 changes this when confirmation is on); bad email → `400 email_invalid`; password rules → `400 password_too_short`/`password_too_long`. New account: fresh `Uuid::new_v4()` client id, `key_format = 2`, unverified. |
 | `POST login` | none | `{email, password, device_name}` → `{token, client_id, key_format}`. Unknown email or wrong password → `401 wrong_credentials` (same answer, and the Argon2 verify still runs on a dummy hash for unknown emails). Disabled → `403 account_disabled`. |
 | `POST logout` | any session | → `204`; revokes the calling session. |
 | `GET me` | `account:read` | → `{email, email_verified, client_id, key_format, allow_taskwarrior}` |
@@ -231,7 +232,6 @@ async fn logs_never_contain_the_token()               // capture tracing output 
 | `POST password` | device + password | `{password, new_password, revoke: [ids]}` → `204`. Revokes the listed sessions of this account except the caller. |
 | `POST taskwarrior` | `taskwarrior` | `{on: bool}` → `{allow_taskwarrior}` |
 
-  Note: the spec asked for a uniform signup answer in `open` mode. That isn't achievable while new accounts can sign in before verifying (a login with the attacker's own password would reveal the address anyway), so signup answers `409 email_taken`, rate-limited as above.
 - Push registration moves to the session: `POST`/`DELETE <prefix>/push/register` with `Authorization: Bearer`, body `{transport: "unifiedpush", endpoint}` (no `device`; the session is the device). `registrations` rekeyed to `(account_id, session_id)` (schema version 2; drop old rows). `Pusher::upload(account_id, sender: Option<i64>)`. Revoking a session deletes its registrations.
 
 - [ ] **Step 1: Tests** (`tests/account_api.rs`), each against an in-process server with a temp `DATA_DIR`:
@@ -266,12 +266,25 @@ async fn upload_pushes_other_sessions_not_the_sender() // two sessions registere
 - Config: `WEB_URL` (required: the web app's address, used in every link; validated as `http(s)://` with a host, trailing `/` removed). `SMTP_URL` and `SMTP_FROM` optional, together (one without the other is a start-up error); `SMTP_URL` is lettre's URL form, e.g. `smtps://user:pass@mail.example.com:465`.
 - `mail::Mailer` trait `send(&self, to: &str, subject: &str, body: &str) -> anyhow::Result<()>`; `SmtpMailer` (lettre) and, for tests, `MemoryMailer` collecting messages (`PrioServer::with_mailer` constructor used by tests).
 - Links: `{WEB_URL}/#/verify?token=<t>`, `{WEB_URL}/#/reset?token=<t>`, `{WEB_URL}/#/signup?invite=<code>`.
-- Routes: `POST verify {token}` → `204` (or `400 token_invalid`); `POST reset/request {email}` → always `202`, sends only to a verified address and only when SMTP is set, rate-limited 3/hour per email (silently); `POST reset/confirm {token, new_password}` → `204`, sets the password and revokes every session of the account (`400 token_invalid`, password-rule errors). Signup sends a verification mail when SMTP is set. Mail text is plain: subject "Confirm your Prio email address" / "Reset your Prio password"; body one line of purpose, the link, and "If this wasn't you, ignore this email."
+- Routes: `POST verify {token}` → `204` (or `400 token_invalid`); `POST reset/request {email}` → always `202`, sends only to a verified address and only when SMTP is set, rate-limited 3/hour per email (silently); `POST reset/confirm {token, new_password}` → `204`, sets the password and revokes every session of the account (`400 token_invalid`, password-rule errors). Signup sends a verification mail when SMTP is set. `reset/confirm` also sets `email_verified`.
+- **Confirm before sync** (when SMTP is set and `REQUIRE_EMAIL_CONFIRMATION` is true; `info` gains `email_confirmation: bool`):
+  - Signup for an existing address returns the same `201 {token, client_id, key_format: 2}` shape: a **decoy** session (a `sessions` row with no account, kind `decoy`, a random client id stored on it) and, at most once a day per address, a mail to the owner: subject "Someone tried to sign up for Prio with your address", body "If it was you, sign in instead. If it wasn't, ignore this email."
+  - For an unconfirmed account's sessions and for decoys, the gate's session route and every account route except `logout` and `verify/resend` answer `403 {"error":"email_unconfirmed"}`.
+  - `POST verify/resend` (any session, `RATE_RESEND_PER_HOUR`) → `202`; sends a new verify link for a real unconfirmed account, nothing for a decoy or a confirmed account.
+  - `login` to an unconfirmed account → `401 wrong_credentials`, exactly as a wrong password.
+  - The hourly sweeper deletes unconfirmed accounts and decoys older than `UNCONFIRMED_DAYS`.
+- Mail text is plain: subject "Confirm your Prio email address" / "Reset your Prio password"; body one line of purpose, the link, and "If this wasn't you, ignore this email."
 
 - [ ] **Step 1: Tests:**
 
 ```rust
 async fn signup_sends_a_verification_link_when_smtp_is_set()
+async fn unconfirmed_sessions_cannot_sync_until_the_link_is_opened() // signup → session route 403 email_unconfirmed; POST verify with the mailed token; same session now syncs
+async fn signup_for_a_taken_address_looks_identical() // status, body shape and timing class match a new signup; the decoy session gets 403 email_unconfirmed forever; the owner gets one notice mail, not two on a second try the same day
+async fn login_to_an_unconfirmed_account_looks_like_a_wrong_password()
+async fn confirmation_off_or_no_smtp_keeps_409_email_taken()
+async fn unconfirmed_accounts_expire_and_free_the_address() // Clock moved UNCONFIRMED_DAYS + 1; sweeper; signup with the same address creates a real account
+async fn opening_a_reset_link_confirms_the_address()
 async fn no_smtp_sends_nothing_and_info_says_so()
 async fn reset_request_is_202_for_unknown_unverified_and_verified() // only the verified one produces a mail
 async fn reset_link_works_once_and_revokes_sessions()

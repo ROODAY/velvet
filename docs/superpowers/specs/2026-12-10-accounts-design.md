@@ -100,7 +100,7 @@ Session tokens are 32 random bytes, base64url, stored server-side only as SHA-25
 
 ### Account API
 
-JSON over `<prefix>/account/api/`. All write calls are rate-limited per IP and per email. The reset request answers the same whether or not the email has an account. Signup answers `409 email_taken` for an existing address: a uniform signup answer can't hide it while new accounts may sign in before verifying (the attacker's own login would reveal it), so signup is rate-limited instead. *(Designer's call, 2026-12-10, while planning.)*
+JSON over `<prefix>/account/api/`. All write calls are rate-limited per IP and per email. The reset request answers the same whether or not the email has an account. With email confirmation on (below), signup answers the same too; without it, signup answers `409 email_taken` for an existing address and is rate-limited. *(Owner, 2026-12-10.)*
 
 - `signup {email, password, invite?}` → per mode. Creates the account with a fresh client id and `key_format = 2`, plus a session. If SMTP is configured, sends a verification link.
 - `login {email, password, device_name}` → `{token, client_id, key_format}`.
@@ -131,12 +131,20 @@ Like GitHub's tokens: each token has a name, a set of scopes chosen at creation,
 
 Never available to a token, whatever its scopes: password change, account deletion, key rotation. These need a device session **and** the current password in the request, like GitHub's sudo mode. Any token can sign itself out. The server checks scopes on every account API call and answers `403 {"missing_scope": ...}`; the CLI with `PRIO_TOKEN` reports the missing scope. Settings → Devices lists tokens with their scopes, last use and expiry.
 
+**Operator settings** *(owner, 2026-12-10)*: every rate limit and link lifetime is an environment variable with the value given here as its default; the minimum password length is configurable but never below 8; Argon2 cost can only be raised. The server README lists them.
+
 Password rules (NIST SP 800-63B, revision 4, as the reference): at least 8 characters, at least 64 accepted, no composition rules. Every client shows a **zxcvbn strength meter** (the Rust `zxcvbn` crate in prio-core, approved by the owner; check what it adds to the wasm download) that warns about weak or common passwords and lets the user decide; the server enforces only the 8-character floor. Argon2id with at least OWASP's minimum parameters. *(Builder's call on exact numbers.)*
 
 ### Email
 
 Optional SMTP settings (`SMTP_URL`, `SMTP_FROM`) and `WEB_URL` (the address emailed links point to; links open the web app, which calls the API).
-- **With SMTP:** signup sends a verification link; `reset/request` sends a reset link, but only to verified addresses. Unverified accounts can sign in and sync.
+- **With SMTP:** signup sends a verification link; `reset/request` sends a reset link, but only to verified addresses.
+- **Confirm before sync** *(owner, 2026-12-10)*: on by default when SMTP is set (`REQUIRE_EMAIL_CONFIRMATION=false` turns it off; without SMTP it can't apply). Prio stays local-first: the app keeps working on the device; only the server waits.
+  - Signup returns a session at once, for a new and an existing address alike. For an existing address it is a **decoy** session tied to no account (with a random client id), and the real owner gets "Someone tried to sign up with your address. If it was you, sign in instead." (at most once a day per address).
+  - Until the address is confirmed, sync and the account API (except `logout` and `verify/resend`) answer `403 email_unconfirmed`, for real and decoy sessions alike. Clients show "Confirm your email to start syncing. Your tasks are safe on this device." and pick up the confirmation on their next normal sync attempt; no extra polling.
+  - Clicking the link confirms the account on the server. Opening a reset or set-password link also confirms the address.
+  - Signing in to an unconfirmed account answers like a wrong password; clients word that answer "Couldn't sign in. Check your password, or confirm your email first." when the server reports confirmation is on.
+  - Unconfirmed accounts and decoy sessions are deleted after `UNCONFIRMED_DAYS` (7), freeing the address.
 - **Without SMTP:** no email is sent; the operator CLI makes reset links (below). The web app hides "Forgot password?" when the server reports no SMTP (`account/api/info`).
 
 ### Signup modes and the operator CLI
