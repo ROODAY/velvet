@@ -5,16 +5,24 @@ import 'package:flutter/material.dart';
 import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../state/settings.dart';
+import '../../state/sync_controller.dart'
+    show historyMismatchText, unknownAccountText;
 import '../scope.dart';
+import 'mismatch_choices.dart';
 import 'pairing.dart';
 import '../theme.dart';
 
 /// Where the join is. The key is only ever held in [_JoinFlowState._key].
 enum _Step { enterKey, confirmServer }
 
-/// Join with an existing key: scan or paste it, see which server it uses,
-/// check, ask what to do with this device's tasks when both sides have some,
-/// join, and only then store the key.
+/// The join copy, also the web's.
+const joiningText =
+    'Downloading your tasks… This can take a few seconds for a large account.';
+
+/// Join with an existing key: scan or paste it (or a `prio://join` link),
+/// give the server (filled from the link or key while empty), check, ask
+/// what to do with this device's tasks when both sides have some, join, and
+/// only then store the key and server.
 class JoinFlow extends StatefulWidget {
   const JoinFlow({super.key});
 
@@ -24,8 +32,12 @@ class JoinFlow extends StatefulWidget {
 
 class _JoinFlowState extends State<JoinFlow> {
   final _text = TextEditingController();
+  final _serverText = TextEditingController();
   _Step _step = _Step.enterKey;
   CheckedKey? _key;
+
+  /// The normalized server, set with [_key].
+  String? _server;
   String? _error;
 
   /// What the error's Retry button repeats; null when there is no Retry.
@@ -37,6 +49,9 @@ class _JoinFlowState extends State<JoinFlow> {
   // Remembered so a retry after a failed join repeats the same choice.
   bool _checked = false;
   JoinModeDto? _mode;
+
+  /// A same-account join hit `history_mismatch`: the two-way offer is shown.
+  bool _mismatch = false;
 
   @override
   void didChangeDependencies() {
@@ -50,16 +65,25 @@ class _JoinFlowState extends State<JoinFlow> {
   @override
   void dispose() {
     _text.dispose();
+    _serverText.dispose();
     super.dispose();
   }
 
-  /// Validates [raw] and moves to the server confirmation.
+  /// Validates [raw] and the server field, filling the field from the link
+  /// or key while it is empty, and moves to the server confirmation.
   void _validate(String raw) {
     final scope = PrioScope.of(context);
     try {
       final checked = checkPastedKey(scope.engine, raw);
+      final found = checked.server;
+      if (_serverText.text.trim().isEmpty && found != null) {
+        _serverText.text = found;
+      }
+      if (_text.text != checked.key) _text.text = checked.key;
+      final server = checkServerField(scope.engine, _serverText.text);
       setState(() {
         _key = checked;
+        _server = server;
         _step = _Step.confirmServer;
         _error = null;
         _retry = null;
@@ -67,6 +91,11 @@ class _JoinFlowState extends State<JoinFlow> {
         _mode = null;
       });
     } on NotAKey catch (e) {
+      setState(() {
+        _error = e.message;
+        _retry = null;
+      });
+    } on BadServer catch (e) {
       setState(() {
         _error = e.message;
         _retry = null;
@@ -89,6 +118,10 @@ class _JoinFlowState extends State<JoinFlow> {
           "Couldn't reach the sync server. Check your connection, then try "
               'again.',
         'sync_rejected' => 'The sync server rejected this key.',
+        'unknown_account' => unknownAccountText,
+        'history_mismatch' => historyMismatchText,
+        // The core's words name the server only, never a key.
+        'upload_pending' => e.message,
         _ => "Couldn't join. Try again.",
       };
     }
@@ -98,15 +131,21 @@ class _JoinFlowState extends State<JoinFlow> {
   /// Step 3 onwards: check, maybe ask, join, store.
   Future<void> _check() async {
     final key = _key!.key;
+    final server = _server!;
     final scope = PrioScope.of(context);
     setState(() {
       _busy = 'Checking your key…';
       _error = null;
       _retry = null;
+      _mismatch = false;
     });
     final JoinCheckDto check;
     try {
-      check = await scope.engine.checkJoin(key, scope.settings.lastClientId);
+      check = await scope.engine.checkJoin(
+        server,
+        key,
+        scope.settings.lastClientId,
+      );
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -133,35 +172,52 @@ class _JoinFlowState extends State<JoinFlow> {
 
   Future<void> _join() async {
     final key = _key!.key;
+    final server = _server!;
     final scope = PrioScope.of(context);
     final mode = _mode;
     final lastClientId = scope.settings.lastClientId;
     setState(() {
-      _busy = 'Joining…';
+      _busy = joiningText;
       _error = null;
       _retry = null;
     });
     var ok = false;
-    String? error;
+    Object? failure;
     try {
       await scope.sync.holdForJoin(() async {
-        await scope.engine.join(key, lastClientId, mode);
-        await storeKey(scope, key);
+        await scope.engine.join(server, key, lastClientId, mode);
+        await storeKey(scope, key, server);
       });
       ok = true;
     } on Object catch (e) {
-      error = _failure(e);
+      failure = e;
     }
     if (!mounted) return;
     if (ok) {
       unawaited(finishPairing(context, scope, _fromWelcome));
       return;
     }
+    // The same account's history differs on this server: offer the
+    // Settings choices (the core runs the mode on the next join).
+    final mismatch =
+        mode == null &&
+        failure is PrioException &&
+        failure.kind == 'history_mismatch';
+    final error = _failure(failure!);
     setState(() {
       _busy = null;
       _error = error;
-      _retry = _checked ? _join : _check;
+      _mismatch = mismatch;
+      _retry = mismatch ? null : (_checked ? _join : _check);
     });
+  }
+
+  /// A choice from [MismatchChoices]: join again with it.
+  void _chooseAfterMismatch(JoinModeDto mode) {
+    setState(() => _mismatch = false);
+    _checked = true;
+    _mode = mode;
+    _join();
   }
 
   /// The three-way question, with the extra confirmation for KeepLocal.
@@ -207,9 +263,30 @@ class _JoinFlowState extends State<JoinFlow> {
             if (_busy != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Semantics(liveRegion: true, child: Text(_busy!)),
+                child: Row(
+                  children: [
+                    if (_busy == joiningText) ...[
+                      const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Semantics(liveRegion: true, child: Text(_busy!)),
+                    ),
+                  ],
+                ),
               ),
             if (_error != null) InlineError(_error!),
+            if (_mismatch)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: MismatchChoices(
+                  busy: busy,
+                  onChoose: _chooseAfterMismatch,
+                ),
+              ),
             if (_retry != null)
               Align(
                 alignment: Alignment.centerLeft,
@@ -226,8 +303,8 @@ class _JoinFlowState extends State<JoinFlow> {
 
   List<Widget> _enterKey(bool busy) => [
     const Text(
-      'Paste the sync key from your other device or the Prio command line, '
-      'or scan the QR code from Prio Settings.',
+      'Paste the sync key or join link from your other device or the Prio '
+      'command line, or scan the QR code from Prio Settings.',
     ),
     const SizedBox(height: 16),
     TextField(
@@ -239,6 +316,18 @@ class _JoinFlowState extends State<JoinFlow> {
       style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
       decoration: const InputDecoration(
         labelText: 'Sync key',
+        border: OutlineInputBorder(),
+      ),
+    ),
+    const SizedBox(height: 16),
+    TextField(
+      key: const ValueKey('join-server-field'),
+      controller: _serverText,
+      keyboardType: TextInputType.url,
+      autocorrect: false,
+      enableSuggestions: false,
+      decoration: const InputDecoration(
+        labelText: 'Server address',
         border: OutlineInputBorder(),
       ),
     ),
@@ -260,10 +349,10 @@ class _JoinFlowState extends State<JoinFlow> {
   ];
 
   List<Widget> _confirm(bool busy) => [
-    const Text('This key syncs with'),
+    const Text('This device will sync with'),
     const SizedBox(height: 8),
     SelectableText(
-      _key!.url,
+      _server!,
       key: const ValueKey('join-server-url'),
       style: Theme.of(context).textTheme.titleMedium,
     ),
@@ -276,7 +365,9 @@ class _JoinFlowState extends State<JoinFlow> {
               ? null
               : () => setState(() {
                   _step = _Step.enterKey;
+                  _mismatch = false;
                   _key = null;
+                  _server = null;
                   _error = null;
                   _retry = null;
                 }),
@@ -292,31 +383,23 @@ class _JoinFlowState extends State<JoinFlow> {
   ];
 }
 
-class _Choice {
-  const _Choice(this.mode, this.label, this.help);
+class JoinChoice {
+  const JoinChoice(this.mode, this.label, this.help);
   final JoinModeDto mode;
   final String label;
   final String help;
 }
 
 // The web's texts.
-const _choices = [
-  _Choice(
-    JoinModeDto.merge,
-    'Merge',
-    'Keep both. Lists with the same name are combined.',
-  ),
-  _Choice(
+const joinChoices = [
+  JoinChoice(JoinModeDto.merge, 'Merge', mergeHelp),
+  JoinChoice(
     JoinModeDto.keepLocal,
     "Keep this device's tasks",
     'Replace the tasks on the server with this device\'s. Your other devices '
         'will lose their tasks the next time they sync.',
   ),
-  _Choice(
-    JoinModeDto.keepRemote,
-    "Keep the server's tasks",
-    'Remove this device\'s tasks and use the ones from the server.',
-  ),
+  JoinChoice(JoinModeDto.keepRemote, "Keep the server's tasks", keepServerHelp),
 ];
 
 class _AskDialog extends StatefulWidget {
@@ -344,7 +427,7 @@ class _AskDialogState extends State<_AskDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final c in _choices)
+              for (final c in joinChoices)
                 RadioListTile<JoinModeDto>(
                   contentPadding: EdgeInsets.zero,
                   value: c.mode,

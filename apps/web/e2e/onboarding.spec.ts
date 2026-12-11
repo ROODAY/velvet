@@ -85,7 +85,9 @@ test("a key for another server is accepted with a warning", async ({ freshPage: 
   const foreign = withUrl(await generate(page), "http://127.0.0.1:9/sync");
   await page.getByRole("button", { name: "Join with existing key" }).click();
   await page.getByRole("textbox", { name: "Sync key" }).fill(foreign);
-  const warning = "This key syncs with http://127.0.0.1:9/sync, which this site can't reach.";
+  // The key's URL fills the server field, which still held its default.
+  await expect(page.getByRole("textbox", { name: "Server" })).toHaveValue("http://127.0.0.1:9/sync");
+  const warning = "This site can't reach http://127.0.0.1:9/sync. It can only sync with a server at its own address.";
   await expect(page.getByText(warning)).toBeVisible();
   // Joining checks the server first: an unreachable one is reported and nothing is stored.
   await page.getByRole("button", { name: "Join", exact: true }).click();
@@ -104,7 +106,24 @@ test("a key for this site shows no warning", async ({ freshPage: page }) => {
   await page.getByRole("button", { name: "Join with existing key" }).click();
   await page.getByRole("textbox", { name: "Sync key" }).fill(await generate(page));
   await expect(page.getByRole("button", { name: "Join", exact: true })).toBeVisible();
-  await expect(page.getByText(/which this site can't reach/)).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Server" })).toHaveValue(new URL("/sync", page.url()).href);
+  await expect(page.getByText(/This site can't reach/)).toHaveCount(0);
+});
+
+test("a pasted key's URL fills the server field only while it holds its default", async ({ freshPage: page }) => {
+  await openApp(page, { paired: false });
+  const foreign = withUrl(await generate(page), "https://tasks.example.com/sync");
+  await page.getByRole("button", { name: "Join with existing key" }).click();
+  const server = page.getByRole("textbox", { name: "Server" });
+  // A trailing slash and whitespace still count as the default.
+  await server.fill(` ${new URL("/sync", page.url()).href}/ `);
+  await page.getByRole("textbox", { name: "Sync key" }).fill(foreign);
+  await expect(server).toHaveValue("https://tasks.example.com/sync");
+  // A server the person typed stays.
+  await server.fill("https://new.example.com/sync");
+  await page.getByRole("textbox", { name: "Sync key" }).fill("");
+  await page.getByRole("textbox", { name: "Sync key" }).fill(foreign);
+  await expect(server).toHaveValue("https://new.example.com/sync");
 });
 
 test("use on this device only opens the board without a key", async ({ freshPage: page }) => {

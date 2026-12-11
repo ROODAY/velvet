@@ -1,9 +1,11 @@
-//! Sync keys. A key is a secret: nothing here returns or logs it.
+//! Sync keys and servers. A key is a secret: nothing here returns or logs it.
 
+use super::engine::on_own_thread;
 use super::types::*;
-use prio_core::sync::SyncKey;
+use prio_core::sync::{ServerUrl, SyncKey};
 
-/// A new key for the sync server at `url`.
+/// A new key for the sync server at `url` (the server it is created on; it
+/// fills the server field when the key is pasted elsewhere).
 #[flutter_rust_bridge::frb(sync)]
 pub fn generate_key(url: String) -> String {
     SyncKey::generate(&url).encode()
@@ -20,6 +22,35 @@ pub fn check_key(key: String) -> BridgeResult<KeyInfoDto> {
 #[flutter_rust_bridge::frb(sync)]
 pub fn key_client_id(key: String) -> BridgeResult<String> {
     Ok(SyncKey::decode(&key)?.client_id.to_string())
+}
+
+/// The canonical form of a server URL (trimmed, no trailing slash), or
+/// `invalid_input` with the reason.
+#[flutter_rust_bridge::frb(sync)]
+pub fn normalize_server(url: String) -> BridgeResult<String> {
+    Ok(ServerUrl::parse(&url)?.as_str().to_string())
+}
+
+/// What `server` holds for the account `client_id` (uuid), without its
+/// secret. Uploads nothing.
+pub async fn probe_server(server: String, client_id: String) -> BridgeResult<ServerProbeDto> {
+    let server = ServerUrl::parse(&server)?;
+    let id = parse_uuid(&client_id)?;
+    on_own_thread(move || async move { Ok(prio_core::sync::probe(&server, id).await.into()) }).await
+}
+
+/// The server's new address when `server` answers with a move redirect to a
+/// server that has the account's data; `None` otherwise. An error means the
+/// question could not be asked: treat it as no move.
+pub async fn check_moved(server: String, client_id: String) -> BridgeResult<Option<String>> {
+    let server = ServerUrl::parse(&server)?;
+    let id = parse_uuid(&client_id)?;
+    on_own_thread(move || async move {
+        Ok(prio_core::sync::check_moved(&server, id)
+            .await?
+            .map(|u| u.as_str().to_string()))
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -47,5 +78,84 @@ mod tests {
             check_key("garbage".into()).unwrap_err().kind,
             "invalid_input"
         );
+    }
+
+    #[test]
+    fn normalize_server_trims_and_rejects() {
+        assert_eq!(
+            normalize_server("  https://tasks.example.com/sync/ ".into()).unwrap(),
+            "https://tasks.example.com/sync"
+        );
+        for bad in [
+            "",
+            "tasks.example.com",
+            "ftp://tasks.example.com",
+            "https://",
+        ] {
+            assert_eq!(
+                normalize_server(bad.into()).unwrap_err().kind,
+                "invalid_input",
+                "{bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_and_move_check_reject_bad_input() {
+        let id = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            probe_server("nope".into(), id.clone())
+                .await
+                .unwrap_err()
+                .kind,
+            "invalid_input"
+        );
+        assert_eq!(
+            probe_server("http://127.0.0.1:9".into(), "x".into())
+                .await
+                .unwrap_err()
+                .kind,
+            "invalid_input"
+        );
+        assert_eq!(
+            check_moved("nope".into(), id).await.unwrap_err().kind,
+            "invalid_input"
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_closed_port_is_unreachable() {
+        let id = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            probe_server("http://127.0.0.1:9".into(), id).await.unwrap(),
+            ServerProbeDto::Unreachable
+        );
+    }
+
+    #[tokio::test]
+    async fn check_moved_follows_a_move_to_a_server_with_data() {
+        let Some(new) = prio_core::test_support::spawn_sync_server() else {
+            return;
+        };
+        // An account with data on the new server.
+        let k = SyncKey::generate(&new.url);
+        let dir = tempfile::tempdir().unwrap();
+        let e = prio_core::engine::Engine::open_sqlite(
+            dir.path().to_path_buf(),
+            prio_core::engine::EngineConfig { tz: chrono_tz::UTC },
+        )
+        .await
+        .unwrap();
+        e.sync(k.config(&ServerUrl::parse(&new.url).unwrap(), true))
+            .await
+            .unwrap();
+        let old = prio_core::test_support::redirect_server(&new.url);
+        let id = k.client_id.to_string();
+        assert_eq!(
+            check_moved(old, id.clone()).await.unwrap().as_deref(),
+            Some(new.url.trim_end_matches('/'))
+        );
+        // No redirect: no move.
+        assert_eq!(check_moved(new.url.clone(), id).await.unwrap(), None);
     }
 }

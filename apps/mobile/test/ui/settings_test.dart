@@ -5,6 +5,7 @@ import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 import 'package:prio/src/ui/device_io.dart';
+import 'package:prio/src/ui/onboarding/key_display.dart';
 import 'package:prio/src/ui/settings/settings_screen.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -257,5 +258,307 @@ void main() {
     await tester.tap(find.text('Import Google Tasks'));
     await tester.pumpAndSettle();
     expect(find.text("Couldn't import that file"), findsOneWidget);
+  });
+
+  group('server', () {
+    const newServer = 'https://new.example.com/sync';
+
+    Future<TestApp> openSynced(
+      WidgetTester tester,
+      FakeEngineApi engine, {
+      SyncStatus? status,
+    }) async {
+      final app = await pumpPrio(
+        tester,
+        engine,
+        mode: DeviceMode.synced,
+        syncKey: _secret,
+        status: status,
+      );
+      await _openSettings(tester);
+      return app;
+    }
+
+    Future<void> check(WidgetTester tester, String address) async {
+      await tester.tap(find.text('Change'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('server-field')),
+        address,
+      );
+      await tester.tap(find.text('Check'));
+      await tester.pumpAndSettle();
+    }
+
+    FilledButton button(WidgetTester tester, String label) =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, label));
+
+    testWidgets('the Server row shows the setting', (tester) async {
+      await openSynced(tester, _engine());
+      expect(find.text('Server'), findsOneWidget);
+      expect(find.text(testServer), findsOneWidget);
+      expect(find.text('Change'), findsOneWidget);
+    });
+
+    testWidgets('Check shows the words for each answer', (tester) async {
+      final engine = _engine();
+      await openSynced(tester, engine);
+      for (final (probe, words) in [
+        (ServerProbeDto.hasData, "This server has your account's data."),
+        (
+          ServerProbeDto.noData,
+          'No Prio data for your account at this address.',
+        ),
+        (ServerProbeDto.refused, 'This server refuses your account.'),
+        (
+          ServerProbeDto.notASyncServer,
+          "That address isn't a Prio sync server.",
+        ),
+        (ServerProbeDto.unreachable, "Couldn't reach that address."),
+      ]) {
+        engine.probeResult = (_) => probe;
+        await check(tester, '$newServer/');
+        expect(find.text(words), findsOneWidget, reason: '$probe');
+        expect(engine.probedServers.last, newServer, reason: 'normalized');
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('has data: Save switches and syncs there', (tester) async {
+      final engine = _engine();
+      final app = await openSynced(tester, engine);
+      await check(tester, newServer);
+      expect(
+        find.text("Upload this device's tasks to this server"),
+        findsNothing,
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(app.settings.serverUrl, newServer);
+      expect(engine.syncServers.last, newServer);
+      expect(find.text(newServer), findsOneWidget);
+    });
+
+    testWidgets('unreachable leaves the setting unchanged', (tester) async {
+      final engine = _engine()..probeResult = (_) => ServerProbeDto.unreachable;
+      final app = await openSynced(tester, engine);
+      await check(tester, 'http://127.0.0.1:9/sync');
+      expect(find.text("Couldn't reach that address."), findsOneWidget);
+      expect(button(tester, 'Save').onPressed, isNull);
+      // Editing clears the answer.
+      await tester.enterText(
+        find.byKey(const ValueKey('server-field')),
+        'http://127.0.0.1:9/syn',
+      );
+      await tester.pump();
+      expect(find.text("Couldn't reach that address."), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(app.settings.serverUrl, testServer);
+      expect(find.text(testServer), findsOneWidget);
+      expect(engine.syncServers, isEmpty);
+    });
+
+    testWidgets('a bad address says why and asks nothing', (tester) async {
+      final engine = _engine();
+      await openSynced(tester, engine);
+      await check(tester, 'tasks.example.com');
+      expect(
+        find.text(
+          "That isn't a valid server address (must start with http:// or "
+          'https://).',
+        ),
+        findsOneWidget,
+      );
+      expect(engine.probedServers, isEmpty);
+    });
+
+    testWidgets('no data offers only the upload', (tester) async {
+      final engine = _engine()..probeResult = (_) => ServerProbeDto.noData;
+      final app = await openSynced(tester, engine);
+      await check(tester, newServer);
+      expect(
+        find.text('No Prio data for your account at this address.'),
+        findsOneWidget,
+      );
+      expect(find.text('Save'), findsNothing);
+      await tester.tap(find.text("Upload this device's tasks to this server"));
+      await tester.pumpAndSettle();
+      expect(engine.uploadServers, [newServer]);
+      expect(app.settings.serverUrl, newServer);
+      expect(find.text('Server address'), findsNothing); // closed
+      expect(app.sync.status, SyncStatus.idle);
+    });
+
+    testWidgets('a failed upload keeps the new server with the upload '
+        'pending and offers only a retry', (tester) async {
+      var probes = 0;
+      final engine = _engine()
+        ..probeResult = ((_) =>
+            probes++ == 0 ? ServerProbeDto.noData : ServerProbeDto.hasData)
+        ..failUploadNext = const PrioException(
+          'invalid_input',
+          'invalid input: this server already has data for your account',
+        );
+      final app = await openSynced(tester, engine);
+      await check(tester, newServer);
+      await tester.tap(find.text("Upload this device's tasks to this server"));
+      await tester.pumpAndSettle();
+      // What the server says now, never the core's message.
+      expect(find.text("This server has your account's data."), findsOneWidget);
+      expect(find.textContaining('already has data'), findsNothing);
+      expect(
+        find.text("Couldn't upload this device's tasks. Try again."),
+        findsOneWidget,
+      );
+      expect(app.settings.serverUrl, newServer);
+      expect(app.settings.pendingUpload, isTrue);
+      // No Save over a possibly rebuilt replica: only the retry.
+      expect(find.text('Save'), findsNothing);
+      expect(
+        find.text("Upload this device's tasks to this server"),
+        findsOneWidget,
+      );
+      // A new Check of the same address still offers no Save.
+      await tester.tap(find.text('Check'));
+      await tester.pumpAndSettle();
+      expect(button(tester, 'Save').onPressed, isNull);
+      expect(engine.syncServers, isEmpty);
+    });
+
+    testWidgets('the history-mismatch offer: Merge at once', (tester) async {
+      final engine = _engine()
+        ..failSyncNext = const PrioException('history_mismatch', 'no');
+      final app = await openSynced(tester, engine);
+      await tester.tap(find.text('Sync now'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          "This server's tasks don't match this device's. Choose which to "
+          'keep.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          "Remove this device's tasks and use the ones from the server.",
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Merge'));
+      await tester.pumpAndSettle();
+      expect(engine.joinArgs.single.mode, JoinModeDto.merge);
+      expect(engine.joinArgs.single.server, testServer);
+      expect(engine.joinArgs.single.lastClientId, 'client-of-$_secret');
+      expect(app.sync.status, SyncStatus.idle);
+      expect(find.text('Merge'), findsNothing);
+    });
+
+    testWidgets("the history-mismatch offer: the server's tasks ask first", (
+      tester,
+    ) async {
+      final engine = _engine()
+        ..failSyncNext = const PrioException('history_mismatch', 'no');
+      final app = await openSynced(tester, engine);
+      await tester.tap(find.text('Sync now'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text("Use the server's tasks"));
+      await tester.pumpAndSettle();
+      expect(find.text('Replace the tasks on this device?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(engine.joinArgs, isEmpty);
+      expect(find.text("Use the server's tasks"), findsOneWidget);
+
+      // A background sync flips the status meanwhile: the offer stays.
+      await tester.tap(find.text("Use the server's tasks"));
+      await tester.pumpAndSettle();
+      app.sync.status = SyncStatus.syncing;
+      app.sync.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Replace the tasks on this device?'), findsOneWidget);
+      await tester.tap(find.text("Replace this device's tasks"));
+      await tester.pumpAndSettle();
+      expect(engine.joinArgs.single.mode, JoinModeDto.keepRemote);
+      expect(app.sync.status, SyncStatus.idle);
+    });
+
+    testWidgets('an unfinished upload: its words, then retry or the '
+        "server's tasks", (tester) async {
+      const target = 'https://new.example.com/sync';
+      final engine = _engine()
+        ..pendingUploadResult = target
+        ..failSyncNext = const PrioException('upload_pending', 'pending');
+      final app = await openSynced(tester, engine);
+      await tester.tap(find.text('Sync now'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          "This device's upload to new.example.com hasn't finished. Retry "
+          "it, or use the server's tasks.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Merge'), findsNothing);
+      expect(find.text("Use the server's tasks"), findsOneWidget);
+      await tester.tap(find.text('Retry the upload'));
+      await tester.pumpAndSettle();
+      expect(engine.uploadServers, [target]);
+      expect(app.settings.serverUrl, target);
+      expect(app.sync.status, SyncStatus.idle);
+      expect(find.text('Retry the upload'), findsNothing);
+    });
+
+    testWidgets('unknown account has its words', (tester) async {
+      await openSynced(tester, _engine(), status: SyncStatus.unknownAccount);
+      expect(
+        find.text("This server doesn't have your account"),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the moved notice shows once, on the next open', (
+      tester,
+    ) async {
+      final app = await pumpPrio(
+        tester,
+        _engine(),
+        mode: DeviceMode.synced,
+        syncKey: _secret,
+      );
+      app.settings.movedNotice = 'new.example.com';
+      await _openSettings(tester);
+      const text =
+          'Your server moved to new.example.com. Prio now syncs there.';
+      expect(find.text(text), findsOneWidget);
+      expect(app.settings.movedNotice, isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _openSettings(tester);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsNothing);
+    });
+
+    testWidgets('Show key shows the server, and the QR is the join link', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await openSynced(tester, _engine());
+      await tester.tap(find.text('Show key'));
+      await tester.pumpAndSettle();
+      expect(find.text('Server: $testServer'), findsOneWidget);
+      expect(
+        tester.widget<KeyDisplay>(find.byType(KeyDisplay)).qrData,
+        'prio://join?server=${Uri.encodeComponent(testServer)}&key=$_secret',
+      );
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('QR code to join this account')),
+        findsOneWidget,
+      );
+      semantics.dispose();
+    });
   });
 }

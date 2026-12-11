@@ -16,6 +16,7 @@ import '../rust/api/types.dart';
 import '../state/clock.dart';
 import '../state/key_store.dart';
 import '../state/settings.dart';
+import '../state/sync_controller.dart';
 import '../util/bounded.dart';
 import '../state/device_tz.dart';
 import 'pending_actions.dart';
@@ -77,15 +78,19 @@ class BackgroundContext {
     return BackgroundContext._(engine, settings, KeyStore(), scheduler);
   }
 
-  /// Syncs when the device is in synced mode. Never throws: an unreachable
-  /// server (or any other failure) is normal here, the next run tries again.
-  /// Only the error's kind or type is logged, never its text.
+  /// Syncs with the stored server when the device is in synced mode, with
+  /// the app's move check (a missing server is first filled from the key).
+  /// Never throws: an unreachable server (or any other failure) is normal
+  /// here, the next run tries again. Only the error's kind or type is logged,
+  /// never its text.
   Future<void> syncIfSynced() async {
     if (settings.mode != DeviceMode.synced) return;
     try {
+      await backfillServerUrl(settings, keys, engine);
       final key = await keys.read();
       if (key == null) return;
-      await engine.sync(key);
+      final out = await syncWithServer(engine, settings, key, DateTime.now());
+      if (out == null) debugPrint('background sync skipped: no server');
     } on PrioException catch (e) {
       debugPrint('background sync failed: ${e.kind}');
     } on Object catch (e) {

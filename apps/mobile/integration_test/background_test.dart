@@ -160,7 +160,7 @@ void main() {
     tester,
   ) async {
     final (engine, _) = await _boot();
-    await engine.sync(e2eKey()!);
+    await engine.sync(e2eServer()!, e2eKey()!);
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final id = engine
         .listView(const ListKeyDto.myTasks(), today)
@@ -178,7 +178,7 @@ void main() {
     );
     expect(engine.task(id)!.completed, isTrue);
     // The handler synced: nothing is left to push.
-    final again = await engine.sync(e2eKey()!);
+    final again = await engine.sync(e2eServer()!, e2eKey()!);
     expect(again.changed, isFalse);
   });
 
@@ -187,7 +187,7 @@ void main() {
     final (engine, plugin) = await _boot();
     await plugin.cancelAll();
     await expectLater(
-      engine.sync(e2eKey()!),
+      engine.sync(e2eServer()!, e2eKey()!),
       throwsA(
         isA<PrioException>().having((e) => e.kind, 'kind', 'sync_unreachable'),
       ),

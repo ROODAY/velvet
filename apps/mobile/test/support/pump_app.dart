@@ -18,6 +18,9 @@ import 'fakes.dart';
 /// 2026-12-04 10:00 UTC; the test zone is UTC.
 final testNow = DateTime.utc(2026, 12, 4, 10);
 
+/// The server setting of a synced test app.
+const testServer = 'https://tasks.example.com/sync';
+
 class TestApp {
   TestApp(
     this.engine,
@@ -94,6 +97,9 @@ Future<TestApp> pumpPrio(
   /// The stored sync key; without one a synced app never reaches the engine.
   String? syncKey,
   String? lastClientId,
+
+  /// The server setting; synced apps default to [testServer].
+  String? serverUrl,
   DeviceIo io = const PlatformIo(),
   AppHooks hooks = const AppHooks(),
   MemoryKeyBackend? backend,
@@ -106,6 +112,10 @@ Future<TestApp> pumpPrio(
     'mode': mode.name,
     'theme': theme.name,
     'lastClientId': ?lastClientId,
+    'serverUrl':
+        ?(serverUrl ?? (mode == DeviceMode.synced ? testServer : null)),
+    // The daily move check was just done.
+    'lastMoveCheck': testNow.millisecondsSinceEpoch,
   });
   final settings = await AppSettings.load();
   final clock = FakeClock(testNow);

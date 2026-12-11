@@ -35,13 +35,46 @@ abstract class EngineApi {
 
   /// A broadcast stream of engine revisions, one per change.
   Stream<int> changes();
-  Future<SyncResultDto> sync(String key);
-  Future<JoinCheckDto> checkJoin(String key, String? lastClientId);
+
+  /// Syncs [key]'s account with [server] (the device's server setting; the
+  /// key's own URL is not used).
+  Future<SyncResultDto> sync(String server, String key);
+  Future<JoinCheckDto> checkJoin(
+    String server,
+    String key,
+    String? lastClientId,
+  );
+
+  /// With [lastClientId] equal to the key's account and a [mode], runs that
+  /// mode: the recovery after `history_mismatch`.
   Future<SyncResultDto> join(
+    String server,
     String key,
     String? lastClientId,
     JoinModeDto? mode,
   );
+
+  /// Uploads this device's tasks to [server], which must have no data for
+  /// the account; the core probes and refuses otherwise (`invalid_input`,
+  /// or `sync_unreachable` / `sync_rejected` for those answers).
+  Future<SyncResultDto> uploadToServer(String server, String key);
+
+  /// The server an unfinished [uploadToServer] is for, or null. The core
+  /// keeps it: while set, syncs and joins to it retry the upload, and to any
+  /// other server fail with `upload_pending` (except a keep-remote join).
+  Future<String?> pendingUpload();
+
+  /// The canonical form of a server URL. Throws [PrioException]
+  /// (`invalid_input`) with the reason.
+  String normalizeServer(String url);
+
+  /// What [server] holds for the account [clientId], without its secret.
+  Future<ServerProbeDto> probeServer(String server, String clientId);
+
+  /// The server's new address when [server] answers with a move to a server
+  /// that has the account's data, else null. Throws when it couldn't ask:
+  /// treat that as no move.
+  Future<String?> checkMoved(String server, String clientId);
 
   /// The account's client id (uuid) for a sync key.
   String keyClientId(String key);
@@ -176,21 +209,51 @@ class RustEngineApi implements EngineApi {
   }
 
   @override
-  Future<SyncResultDto> sync(String key) =>
-      _guardAsync(() => rust.sync_(key: key));
+  Future<SyncResultDto> sync(String server, String key) =>
+      _guardAsync(() => rust.sync_(server: server, key: key));
 
   @override
-  Future<JoinCheckDto> checkJoin(String key, String? lastClientId) =>
-      _guardAsync(() => rust.checkJoin(key: key, lastClientId: lastClientId));
+  Future<JoinCheckDto> checkJoin(
+    String server,
+    String key,
+    String? lastClientId,
+  ) => _guardAsync(
+    () => rust.checkJoin(server: server, key: key, lastClientId: lastClientId),
+  );
 
   @override
   Future<SyncResultDto> join(
+    String server,
     String key,
     String? lastClientId,
     JoinModeDto? mode,
   ) => _guardAsync(
-    () => rust.join(key: key, lastClientId: lastClientId, mode: mode),
+    () => rust.join(
+      server: server,
+      key: key,
+      lastClientId: lastClientId,
+      mode: mode,
+    ),
   );
+
+  @override
+  Future<SyncResultDto> uploadToServer(String server, String key) =>
+      _guardAsync(() => rust.uploadToServer(server: server, key: key));
+
+  @override
+  Future<String?> pendingUpload() => _guardAsync(rust.pendingUpload);
+
+  @override
+  String normalizeServer(String url) =>
+      _guard(() => keys.normalizeServer(url: url));
+
+  @override
+  Future<ServerProbeDto> probeServer(String server, String clientId) =>
+      _guardAsync(() => keys.probeServer(server: server, clientId: clientId));
+
+  @override
+  Future<String?> checkMoved(String server, String clientId) =>
+      _guardAsync(() => keys.checkMoved(server: server, clientId: clientId));
 
   @override
   String keyClientId(String key) => _guard(() => keys.keyClientId(key: key));

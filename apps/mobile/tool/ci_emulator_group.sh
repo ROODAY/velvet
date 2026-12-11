@@ -43,12 +43,13 @@ tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
       scenario 900 reminders
       ;;
     # The scenarios of `tool/e2e.sh sync`, in two halves of about the same
-    # length: sync-a is six `flutter test` runs of short tests, sync-b five
+    # length: sync-a is seven `flutter test` runs of short tests, sync-b five
     # runs with longer waits (a server restart, a force-stop, a zone change).
     # The first scenario of a group also pays for the Gradle warm-up.
     sync-a)
       scenario 900 create_join_local_modes
       scenario 420 both_directions_with_cli
+      scenario 420 server_upload_and_switch
       ;;
     sync-b)
       scenario 420 completed_repeating_one_successor

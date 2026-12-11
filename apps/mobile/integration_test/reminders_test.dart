@@ -179,7 +179,7 @@ void main() {
     final r = await _boot();
     final key = e2eKey();
     expect(key, isNotNull, reason: 'run through tool/e2e.sh');
-    await r.engine.sync(key!);
+    await r.engine.sync(e2eServer()!, key!);
     await r.scheduler.replan();
     expect(await _activeTitles(r), contains('Late: E2E late'));
   });
@@ -199,7 +199,7 @@ void main() {
     await prefs.remove('armedReminders');
     final r = await _boot();
     await r.plugin.cancelAll();
-    await r.engine.sync(key);
+    await r.engine.sync(e2eServer()!, key);
     await r.scheduler.replan();
     expect(await _pendingTitles(r), contains('E2E elsewhere'));
     // Posted as "Late: …" once it is five minutes overdue (a slow runner).
@@ -219,7 +219,7 @@ void main() {
     var gone = false;
     for (var i = 0; i < 40 && !gone; i++) {
       await Future<void>.delayed(const Duration(seconds: 2));
-      await r.engine.sync(key);
+      await r.engine.sync(e2eServer()!, key);
       await r.scheduler.replan();
       gone =
           !(await _pendingTitles(r)).contains('E2E elsewhere') &&

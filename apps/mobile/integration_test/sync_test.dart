@@ -74,7 +74,10 @@ void main() {
     expect(check.remoteTasks, 0);
     expect(r.settings.mode, DeviceMode.synced);
     expect(r.all(), ['Phone local']);
-    expect(await r.engine.sync(_key()).then((o) => o.changed), isFalse);
+    expect(
+      await r.engine.sync(r.server, _key()).then((o) => o.changed),
+      isFalse,
+    );
   });
 
   _syncTest('create_join_local_modes: merge', (tester) async {
@@ -126,12 +129,12 @@ void main() {
     expect(r.open(), ['CLI A']);
 
     await r.add('Phone B');
-    await r.engine.sync(key);
+    await r.engine.sync(r.server, key);
     await marker('PHONE-PUSHED');
 
     // The host's CLI syncs, adds "CLI C", completes "CLI A" and syncs.
     final got = await eventually(() async {
-      await r.engine.sync(key);
+      await r.engine.sync(r.server, key);
       return r.open().contains('CLI C') && r.completed().contains('CLI A');
     });
     expect(
@@ -154,14 +157,14 @@ void main() {
     await r.join(key);
     expect(r.open(), ['Repeater']);
     await r.engine.exec(CommandDto.complete(id: r.idOfOpen('Repeater')));
-    await r.engine.sync(key);
+    await r.engine.sync(r.server, key);
     // The completed task's successor (yesterday) is the one open task.
     expect(r.open(), ['Repeater']);
     expect(r.completed(), ['Repeater']);
     await marker('PHONE-COMPLETED');
     // Give the host time to sync the CLI, then see its side merged too.
     final merged = await eventually(() async {
-      await r.engine.sync(key);
+      await r.engine.sync(r.server, key);
       return r.open().length == 1 && r.completed().length == 1;
     }, within: const Duration(seconds: 20));
     expect(merged, isTrue);
@@ -169,6 +172,41 @@ void main() {
 
   // ---- persists_across_force_stop: the app's data outlives a kill of the
   // process (`adb shell am force-stop app.prio`).
+  // ---- server_upload_and_switch: the CLI's "CLI base" is on the server;
+  // a second, empty server is at SERVER2. The phone checks the addresses,
+  // uploads its tasks there; the host's CLI switches to it (keeping the
+  // server's tasks) and adds "CLI on new", which reaches the phone there.
+  _syncTest('server_upload_and_switch', (tester) async {
+    const server2 = String.fromEnvironment('SERVER2');
+    expect(server2, isNotEmpty, reason: 'run through tool/e2e.sh');
+    final r = await bootRig();
+    await r.join(_key());
+    expect(r.open(), ['CLI base']);
+    await r.add('Phone A');
+    // The first sync asks the server whether it moved (it didn't).
+    expect(r.settings.lastMoveCheck, isNull);
+    await r.sync.syncNow();
+    expect(r.sync.status, SyncStatus.idle);
+    expect(r.settings.lastMoveCheck, isNotNull);
+    expect(r.settings.serverUrl, r.server);
+
+    expect(await r.sync.probe(r.server), ServerProbeDto.hasData);
+    expect(await r.sync.probe(server2), ServerProbeDto.noData);
+    expect(await r.sync.probe('http://10.0.2.2:9'), ServerProbeDto.unreachable);
+    await r.sync.uploadTo(server2);
+    expect(r.settings.serverUrl, server2);
+    expect(await r.sync.probe(server2), ServerProbeDto.hasData);
+    await marker('PHONE-UPLOADED');
+
+    final got = await eventually(() async {
+      await r.sync.syncNow();
+      return r.open().contains('CLI on new');
+    });
+    expect(got, isTrue, reason: "the CLI's task on the new server");
+    expect(r.sync.status, SyncStatus.idle);
+    expect(r.open(), containsAll(['CLI base', 'Phone A', 'CLI on new']));
+  });
+
   _syncTest('persists_across_force_stop: add', (tester) async {
     final r = await bootRig();
     r.settings.mode = DeviceMode.local;
@@ -217,7 +255,7 @@ void main() {
     final r = await bootRig();
     await r.join(key);
     expect(r.open(), ['Offline base']);
-    await r.engine.sync(key);
+    await r.engine.sync(r.server, key);
     await _startApp(tester);
     final scope = _scope(tester);
     await marker('ONLINE');
@@ -227,7 +265,7 @@ void main() {
     for (var i = 0; i < 120 && !down; i++) {
       await tester.pump(const Duration(milliseconds: 500));
       try {
-        await r.engine.sync(key);
+        await r.engine.sync(r.server, key);
       } on Object {
         down = true;
       }

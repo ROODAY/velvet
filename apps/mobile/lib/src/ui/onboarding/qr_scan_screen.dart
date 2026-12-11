@@ -48,8 +48,8 @@ class _QrScanScreenState extends State<QrScanScreen> {
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
-                  "The camera isn't available. Go back and paste the key "
-                  'instead.',
+                  "The camera isn't available. Go back and paste the key or "
+                  'join link instead.',
                   textAlign: TextAlign.center,
                 ),
               ),

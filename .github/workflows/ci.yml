@@ -628,7 +628,7 @@ jobs:
     # each group's commands and timeouts). The largest is `workers`: four
     # scenarios at 600 s = 2400 s (40 min) in the worst case. Plus 30 min for
     # setup (debug build, toolchains), the emulator boot and one boot retry:
-    # 70 min. The others are shorter (smoke-reminders 25 min, sync-a 22 min,
+    # 70 min. The others are shorter (smoke-reminders 25 min, sync-a 29 min,
     # sync-b 32 min, perf 30 min, integration 15 min).
     timeout-minutes: 70
     strategy:

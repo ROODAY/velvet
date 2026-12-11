@@ -31,7 +31,7 @@ Android, web and command line. Self-hosted in minutes. Open source.
 ## Why Prio
 
 - **End-to-end encrypted sync.** Your devices encrypt every change with your sync key before it leaves them. The server only stores ciphertext.
-- **Self-hosted, no accounts.** One Docker Compose file runs the web app and the sync server behind automatic HTTPS. Devices pair by sharing a key, often by scanning a QR code.
+- **Self-hosted, no accounts.** One Docker Compose file runs the web app and the sync server behind automatic HTTPS. Devices pair with a server address and a key, often by scanning a QR code.
 - **Android, web and command line**, all built on the same Rust core.
 - **Works offline.** Every device keeps its own copy of your tasks and syncs when it's back online.
 - **Everything a to-do app needs:** dates and times with reminders, repeats, subtasks, stars, deadlines, multiple lists, and light and dark themes.
@@ -57,7 +57,7 @@ Then open `https://tasks.example.com` and choose **Create new key**. The [self-h
 
 ### Android
 
-Download `prio-<version>-arm64-v8a.apk` from the [latest release](https://github.com/ROODAY/prio/releases/latest) and install it (other APKs in the release are for older phones). Choose **Join with existing key** and scan the QR code from the web app's **Settings → Show key**.
+Download `prio-<version>-arm64-v8a.apk` from the [latest release](https://github.com/ROODAY/prio/releases/latest) and install it (other APKs in the release are for older phones). Choose **Join with existing key** and scan the QR code from the web app's **Settings → Show key**. The QR code carries the server address and the key. To change the server later, use **Settings → Sync → Server**.
 
 ### Command line
 
@@ -68,15 +68,16 @@ git clone https://github.com/ROODAY/prio && cd prio
 cargo install --locked --path crates/prio-cli
 ```
 
-Join your key, reading it from stdin so it stays out of your shell history:
+Set the server address and join your key, reading the key from stdin so it stays out of your shell history:
 
 ```sh
+prio server https://tasks.example.com/sync
 prio key-set -    # paste the key, then Ctrl-D
 prio sync
 prio show
 ```
 
-On a device that already has tasks, use `prio join -` instead: it asks before mixing two sets of tasks. `prio --help` lists every command.
+On a device that already has tasks, use `prio join -` instead: it asks before mixing two sets of tasks. `prio server` shows the saved server, and `prio server <url>` changes it after checking the address. `prio --help` lists every command.
 
 ## How it works
 

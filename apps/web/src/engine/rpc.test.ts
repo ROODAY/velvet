@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { toErrorBody } from "./rpc";
+import { syncStatusFor, toErrorBody } from "./rpc";
 
 describe("toErrorBody", () => {
   it("passes a known kind through", () => {
     expect(toErrorBody(new Error(JSON.stringify({ kind: "sync_rejected", message: "no" })))).toEqual({ kind: "sync_rejected", message: "no" });
+  });
+  it("passes the server-setting kinds through", () => {
+    for (const kind of ["unknown_account", "history_mismatch", "upload_pending"] as const) {
+      expect(toErrorBody(new Error(JSON.stringify({ kind, message: "m" })))).toEqual({ kind, message: "m" });
+    }
   });
   it("rejects unknown kind", () => {
     const body = toErrorBody(new Error(JSON.stringify({ kind: "made_up", message: "boom" })));
@@ -12,5 +17,18 @@ describe("toErrorBody", () => {
   });
   it("turns non-JSON into a storage error", () => {
     expect(toErrorBody("plain")).toEqual({ kind: "storage", message: "plain" });
+  });
+});
+
+describe("syncStatusFor", () => {
+  it("gives each sync error kind its status", () => {
+    expect(syncStatusFor("sync_rejected")).toBe("rejected");
+    expect(syncStatusFor("unknown_account")).toBe("unknown_account");
+    expect(syncStatusFor("history_mismatch")).toBe("history_mismatch");
+    expect(syncStatusFor("sync_unreachable")).toBe("offline");
+    expect(syncStatusFor("upload_pending")).toBe("upload_pending");
+  });
+  it("leaves other failures idle", () => {
+    for (const kind of ["invalid_input", "storage", "corrupt"] as const) expect(syncStatusFor(kind)).toBe("idle");
   });
 });

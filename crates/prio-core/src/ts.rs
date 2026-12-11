@@ -22,6 +22,9 @@ pub enum ErrorKind {
     DuplicateListName,
     SyncUnreachable,
     SyncRejected,
+    UnknownAccount,
+    HistoryMismatch,
+    UploadPending,
     Storage,
     Corrupt,
 }
@@ -54,6 +57,7 @@ pub struct SyncResult {
 #[ts(export)]
 #[allow(dead_code)]
 pub struct KeyInfo {
+    /// The server this key was created on.
     pub url: String,
 }
 
@@ -70,6 +74,9 @@ mod tests {
             PrioError::DuplicateListName(String::new()),
             PrioError::SyncUnreachable(String::new()),
             PrioError::SyncRejected(String::new()),
+            PrioError::UnknownAccount(String::new()),
+            PrioError::HistoryMismatch(String::new()),
+            PrioError::UploadPending(String::new()),
             PrioError::Storage(String::new()),
             PrioError::Corrupt(String::new()),
         ];
@@ -99,5 +106,6 @@ mod tests {
         KeyInfo::export_all().unwrap();
         crate::join::JoinMode::export_all().unwrap();
         crate::join::JoinCheck::export_all().unwrap();
+        crate::sync::ServerProbe::export_all().unwrap();
     }
 }

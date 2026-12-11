@@ -37,7 +37,7 @@ void main() {
 
     final key = e2eKey();
     if (key != null) {
-      await api.sync(key);
+      await api.sync(e2eServer()!, key);
     }
 
     final today = DateTime.now().toIso8601String().substring(0, 10);

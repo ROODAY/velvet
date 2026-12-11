@@ -22,6 +22,21 @@ String? e2eKey() {
   return '$prefix$out';
 }
 
+/// The server the device syncs with in `tool/e2e.sh` runs: `SYNC_URL` (the
+/// host server as the emulator reaches it), else the key's own URL. Null when
+/// no key was passed.
+String? e2eServer() {
+  const url = String.fromEnvironment('SYNC_URL');
+  final key = e2eKey();
+  if (key == null) return null;
+  if (url.isNotEmpty) return url;
+  final body = key.substring('prio1:'.length);
+  final wire =
+      jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(body))))
+          as Map<String, dynamic>;
+  return wire['u'] as String;
+}
+
 /// For test files driven by `tool/e2e.sh` (the CLI, adb, a sync key) or
 /// specific to Android: when there is no host key, or the platform is not
 /// Android, registers one skipped placeholder and returns true, so a plain

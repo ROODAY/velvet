@@ -1,20 +1,21 @@
 import { useEffect, useState } from "react";
-import { Alert, Box, Button, TextField } from "@mui/material";
+import { Alert, Box, Button, TextField, Typography } from "@mui/material";
 import QRCode from "qrcode";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
+import { buildJoinLink } from "../lib/joinLink";
 import { useEngine } from "../state/EngineProvider";
 
 export const KEY_WARNING = "Save this key in your password manager. If you lose it and every device, your tasks can't be recovered.";
 
-/** The key in a read-only field with a Copy button and the warning; optionally a QR code of it. */
-export function KeyDisplay({ value, qr = false }: { value: string; qr?: boolean }) {
+/** The key in a read-only field with a Copy button and the warning; with a `server`, that server and a QR code of the join link for both. */
+export function KeyDisplay({ value, server = null }: { value: string; server?: string | null }) {
   const [copied, setCopied] = useState(false);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!qr) return;
+    if (server === null) return;
     let stale = false;
-    QRCode.toDataURL(value, { margin: 2, width: 220, errorCorrectionLevel: "M" }).then(
+    QRCode.toDataURL(buildJoinLink(server, value), { margin: 2, width: 220, errorCorrectionLevel: "M" }).then(
       (url) => {
         if (!stale) setQrUrl(url);
       },
@@ -23,7 +24,7 @@ export function KeyDisplay({ value, qr = false }: { value: string; qr?: boolean 
     return () => {
       stale = true;
     };
-  }, [qr, value]);
+  }, [server, value]);
 
   const copy = async () => {
     try {
@@ -52,7 +53,8 @@ export function KeyDisplay({ value, qr = false }: { value: string; qr?: boolean 
           {copied ? "Copied" : "Copy"}
         </Button>
       </Box>
-      {qr && qrUrl && <Box component="img" src={qrUrl} alt="QR code of the sync key" sx={{ width: 220, height: 220, alignSelf: "center", bgcolor: "#fff" }} />}
+      {server !== null && <Typography sx={{ overflowWrap: "anywhere" }}>Server: {server}</Typography>}
+      {server !== null && qrUrl && <Box component="img" src={qrUrl} alt="QR code to join this account" sx={{ width: 220, height: 220, alignSelf: "center", bgcolor: "#fff" }} />}
     </Box>
   );
 }
@@ -60,13 +62,15 @@ export function KeyDisplay({ value, qr = false }: { value: string; qr?: boolean 
 /** Settings: a button that reveals the stored key, its Copy button and its QR code, and one that turns sync off on this device. */
 export function KeyPanel() {
   const engine = useEngine();
-  const [key, setKey] = useState<string | null>(null);
+  const [key, setKey] = useState<{ key: string; server: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
 
   const reveal = async () => {
     try {
-      setKey(await engine!.call<string | null>({ op: "showKey" }));
+      const k = await engine!.call<string | null>({ op: "showKey" });
+      const { server } = await engine!.call<{ server: string | null }>({ op: "serverInfo" });
+      setKey(k === null ? null : { key: k, server });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -92,7 +96,7 @@ export function KeyPanel() {
         </Box>
       ) : (
         <Box>
-          <KeyDisplay value={key} qr />
+          <KeyDisplay value={key.key} server={key.server} />
           <Button onClick={() => setKey(null)} sx={{ mt: 1 }}>
             Hide key
           </Button>

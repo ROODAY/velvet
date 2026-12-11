@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from "@mui/material";
-import { syncText, useNow } from "../app/SyncStatus";
+import { syncNeedsAction, syncText, useNow } from "../app/SyncStatus";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { usePrefs, type Prefs } from "../state/prefs";
-import type { KeyInfo } from "../core/generated/KeyInfo";
-import { foreignKeyWarning } from "../lib/keyUrl";
+import { foreignKeyWarning } from "../lib/joinLink";
 import { ImportExport } from "./ImportExport";
 import { useDeviceMode } from "../state/useDeviceMode";
 import { KeyPanel } from "./KeyPanel";
-import { SyncPanel } from "./SyncPanel";
+import { MismatchOffer, ServerSetting, SyncPanel } from "./SyncPanel";
 
 const clock = (minutes: number): string => {
   const h = Math.floor(minutes / 60);
@@ -35,21 +34,31 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
   const now = useNow();
   const { mode } = useDeviceMode();
   const [prefs, setPrefs] = usePrefs();
-  const [keyUrl, setKeyUrl] = useState<string | null>(null);
+  const [server, setServer] = useState<string | null>(null);
+  const [serverVersion, setServerVersion] = useState(0);
   useEffect(() => {
     if (!open || !engine) return;
     let stale = false;
-    engine.call<KeyInfo | null>({ op: "keyInfo" }).then(
-      (k) => {
-        if (!stale) setKeyUrl(k?.url ?? null);
+    engine.call<{ server: string | null }>({ op: "serverInfo" }).then(
+      (r) => {
+        if (!stale) setServer(r.server);
       },
-      () => undefined, // the warning is optional
+      (e: unknown) => console.error("server info failed", e),
     );
     return () => {
       stale = true;
     };
-  }, [open, engine]);
-  const foreign = foreignKeyWarning(keyUrl, location.origin);
+  }, [open, engine, mode, serverVersion]);
+  const foreign = foreignKeyWarning(server, location.origin);
+  // The mismatch offer stays up while a background sync runs (each one fails the same way until the person chooses):
+  // unmounting it would drop an open confirmation.
+  const [mismatch, setMismatch] = useState(false);
+  const settled = state.status === "syncing" ? mismatch : state.status === "history_mismatch" || state.status === "upload_pending";
+  if (settled !== mismatch) setMismatch(settled);
+  // Which offer: kept the same way, so a background sync doesn't switch it.
+  const [uploadTo, setUploadTo] = useState<string | null>(null);
+  const settledUpload = state.status === "syncing" ? uploadTo : state.status === "upload_pending" ? (state.pendingUpload ?? null) : null;
+  if (settledUpload !== uploadTo) setUploadTo(settledUpload);
   const choices = prefs.reminderMinutes !== null && !REMINDER_CHOICES.includes(prefs.reminderMinutes) ? [...REMINDER_CHOICES, prefs.reminderMinutes].sort((a, b) => a - b) : REMINDER_CHOICES;
 
   return (
@@ -60,13 +69,15 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
           {mode === "synced" ? (
             <>
               <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                <Typography sx={{ flex: 1 }} color={state.status === "rejected" ? "error" : "text.primary"}>
+                <Typography sx={{ flex: 1 }} color={syncNeedsAction(state) ? "error" : "text.primary"}>
                   {syncText(state, now)}
                 </Typography>
                 <Button variant="outlined" disabled={!engine || state.status === "syncing"} onClick={() => void engine?.call({ op: "sync" }).catch((e: unknown) => console.error("sync failed", e))}>
                   Sync now
                 </Button>
               </Box>
+              {mismatch && <MismatchOffer pendingUpload={uploadTo} />}
+              {server !== null && <ServerSetting server={server} onChanged={() => setServerVersion((v) => v + 1)} />}
               {foreign && <Alert severity="warning">{foreign}</Alert>}
               <KeyPanel />
             </>

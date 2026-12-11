@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use taskchampion::storage::Storage;
 use taskchampion::storage::inmemory::InMemoryStorage;
-use taskchampion::{Operations, Replica, ServerConfig, TaskData};
+use taskchampion::{Operations, Replica, TaskData};
 use uuid::Uuid;
 
 /// What to do with this device's own data when joining a key whose server
@@ -65,14 +65,7 @@ pub struct RemoteSummary {
 /// opens a [`crate::store::Store`], so it creates no meta record, commits
 /// nothing and uploads nothing, not even to an empty account.
 pub async fn probe_remote(cfg: &SyncConfig) -> Result<RemoteSummary> {
-    let mut server = ServerConfig::Remote {
-        url: cfg.url.clone(),
-        client_id: cfg.client_id,
-        encryption_secret: cfg.secret.clone(),
-    }
-    .into_server()
-    .await
-    .map_err(map_sync_error)?;
+    let mut server = crate::sync::connect(cfg).await?;
     let mut replica = Replica::new(InMemoryStorage::new());
     replica
         .sync(&mut server, true)
@@ -363,7 +356,7 @@ mod tests {
         let Some(url) = crate::test_support::sync_url() else {
             return;
         };
-        let k = crate::sync::SyncKey::generate(&url);
+        let k = crate::test_support::Account::new(&url);
         let mut a = mem_store(TZ).await;
         a.create_list("Work").await.unwrap();
         a.create_list("Errands").await.unwrap();

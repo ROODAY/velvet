@@ -3,4 +3,8 @@
 /**
  * The JSON result of `checkKey`; the secret is never included.
  */
-export type KeyInfo = { url: string, };
+export type KeyInfo = { 
+/**
+ * The server this key was created on.
+ */
+url: string, };

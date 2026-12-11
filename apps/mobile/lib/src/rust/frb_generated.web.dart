@@ -219,6 +219,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatRuleDto dco_decode_repeat_rule_dto(dynamic raw);
 
   @protected
+  ServerProbeDto dco_decode_server_probe_dto(dynamic raw);
+
+  @protected
   SortModeDto dco_decode_sort_mode_dto(dynamic raw);
 
   @protected
@@ -478,6 +481,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepeatRuleDto sse_decode_repeat_rule_dto(SseDeserializer deserializer);
+
+  @protected
+  ServerProbeDto sse_decode_server_probe_dto(SseDeserializer deserializer);
 
   @protected
   SortModeDto sse_decode_sort_mode_dto(SseDeserializer deserializer);
@@ -811,6 +817,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_repeat_rule_dto(RepeatRuleDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_probe_dto(
+    ServerProbeDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_sort_mode_dto(SortModeDto self, SseSerializer serializer);

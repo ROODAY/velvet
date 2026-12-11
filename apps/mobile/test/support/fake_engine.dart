@@ -33,9 +33,33 @@ class FakeEngineApi implements EngineApi {
   KeyInfoDto Function(String key)? checkKeyFn;
 
   /// Arguments of every [checkJoin] and [join] call.
-  final List<({String key, String? lastClientId})> checkJoinArgs = [];
-  final List<({String key, String? lastClientId, JoinModeDto? mode})> joinArgs =
-      [];
+  final List<({String server, String key, String? lastClientId})>
+  checkJoinArgs = [];
+  final List<
+    ({String server, String key, String? lastClientId, JoinModeDto? mode})
+  >
+  joinArgs = [];
+
+  /// The server of every [sync], [uploadToServer], [probeServer] and
+  /// [checkMoved] call, in order.
+  final List<String> syncServers = [];
+  final List<String> uploadServers = [];
+  final List<String> probedServers = [];
+  final List<String> moveChecked = [];
+
+  /// [probeServer]'s answer for a server (default: has data).
+  ServerProbeDto Function(String server) probeResult = (_) =>
+      ServerProbeDto.hasData;
+
+  /// [checkMoved]'s answer for a server (default: no move). Throw to act as
+  /// "couldn't ask".
+  FutureOr<String?> Function(String server) checkMovedResult = (_) => null;
+
+  /// [pendingUpload]'s answer.
+  String? pendingUploadResult;
+
+  /// Thrown by the next [uploadToServer] only.
+  PrioException? failUploadNext;
 
   /// Thrown by the next [join] / [sync] only.
   PrioException? failJoinNext;
@@ -127,29 +151,42 @@ class FakeEngineApi implements EngineApi {
   }
 
   @override
-  Future<SyncResultDto> sync(String key) => _async('sync', () async {
-    await gate?.future;
-    final f = failSyncNext;
-    if (f != null) {
-      failSyncNext = null;
-      throw f;
-    }
-    return syncResult;
-  });
+  Future<SyncResultDto> sync(String server, String key) {
+    syncServers.add(server);
+    return _async('sync', () async {
+      await gate?.future;
+      final f = failSyncNext;
+      if (f != null) {
+        failSyncNext = null;
+        throw f;
+      }
+      return syncResult;
+    });
+  }
 
   @override
-  Future<JoinCheckDto> checkJoin(String key, String? lastClientId) {
-    checkJoinArgs.add((key: key, lastClientId: lastClientId));
+  Future<JoinCheckDto> checkJoin(
+    String server,
+    String key,
+    String? lastClientId,
+  ) {
+    checkJoinArgs.add((server: server, key: key, lastClientId: lastClientId));
     return _async('checkJoin', () => joinCheckResult!);
   }
 
   @override
   Future<SyncResultDto> join(
+    String server,
     String key,
     String? lastClientId,
     JoinModeDto? mode,
   ) {
-    joinArgs.add((key: key, lastClientId: lastClientId, mode: mode));
+    joinArgs.add((
+      server: server,
+      key: key,
+      lastClientId: lastClientId,
+      mode: mode,
+    ));
     return _async('join', () async {
       await gate?.future;
       final f = failJoinNext;
@@ -159,6 +196,52 @@ class FakeEngineApi implements EngineApi {
       }
       return syncResult;
     });
+  }
+
+  @override
+  Future<SyncResultDto> uploadToServer(String server, String key) {
+    uploadServers.add(server);
+    return _async('uploadToServer', () async {
+      await gate?.future;
+      final f = failUploadNext;
+      if (f != null) {
+        failUploadNext = null;
+        throw f;
+      }
+      return syncResult;
+    });
+  }
+
+  @override
+  Future<String?> pendingUpload() =>
+      _async('pendingUpload', () => pendingUploadResult);
+
+  /// Like the core: trims, drops a trailing `/`, needs http(s) and a host.
+  @override
+  String normalizeServer(String url) {
+    calls.add('normalizeServer');
+    final u = url.trim().replaceFirst(RegExp(r'/+$'), '');
+    final m = RegExp(r'^(https?)://([^/]+)').firstMatch(u);
+    if (m == null) {
+      throw const PrioException(
+        'invalid_input',
+        'invalid input: invalid server URL: must start with http:// or '
+            'https://',
+      );
+    }
+    return u;
+  }
+
+  @override
+  Future<ServerProbeDto> probeServer(String server, String clientId) {
+    probedServers.add(server);
+    return _async('probeServer', () => probeResult(server));
+  }
+
+  @override
+  Future<String?> checkMoved(String server, String clientId) {
+    moveChecked.add(server);
+    return _async('checkMoved', () => checkMovedResult(server));
   }
 
   @override
