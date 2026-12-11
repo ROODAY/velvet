@@ -16,7 +16,7 @@ use prio_core::rejoin;
 use prio_core::store::Store;
 use prio_core::sync::SyncConfig;
 use prio_core::test_support::{Account, PrioServer, spawn_prio_server};
-use prio_core::{ListKey, NewTask, TaskId, TaskPatch, TaskStatus};
+use prio_core::{ListKey, NewTask, TaskId, TaskPatch, TaskStatus, When};
 use std::time::Duration;
 use taskchampion::storage::inmemory::InMemoryStorage;
 
@@ -83,6 +83,8 @@ struct Shown {
     status: TaskStatus,
     starred: bool,
     completed: bool,
+    list: ListKey,
+    when: Option<When>,
 }
 
 fn shown(d: &Device, id: TaskId) -> Option<Shown> {
@@ -92,6 +94,8 @@ fn shown(d: &Device, id: TaskId) -> Option<Shown> {
         status: t.status,
         starred: t.starred_at.is_some(),
         completed: t.completed_at.is_some(),
+        list: t.list.clone(),
+        when: t.when.clone(),
     })
 }
 
@@ -107,7 +111,7 @@ struct World {
     a: Device,
     b: Device,
     c: Device,
-    /// Edits the replay applied (rejoin only).
+    /// Records the replay changed (rejoin only).
     applied: usize,
 }
 
@@ -314,12 +318,28 @@ async fn untouched_task_is_unchanged() {
 async fn created_offline(srv: &PrioServer, mode: Mode) -> (Outcome, usize) {
     let mut w = World::new(srv).await;
     w.task("existing").await;
+    // A list and a dated task in it, both made offline.
+    let list = w.a.store.create_list("Errands").await.unwrap();
     let id = w.a.add("new offline").await;
+    w.a.store
+        .move_task(
+            id,
+            prio_core::MoveTo {
+                list,
+                parent: None,
+                after: None,
+            },
+        )
+        .await
+        .unwrap();
     w.a.patch(
         id,
         TaskPatch {
             details: Some("notes".into()),
             starred: Some(true),
+            when: Some(Some(When::AllDay(
+                chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(),
+            ))),
             ..Default::default()
         },
     )
@@ -336,8 +356,11 @@ async fn task_created_offline_is_created() {
         (t.title.as_str(), t.details.as_str(), t.starred),
         ("new offline", "notes", true)
     );
+    assert_eq!(t.list, ListKey::Named("Errands".into()));
+    assert!(t.when.is_some());
     assert_eq!(rejoin, plain);
-    assert!(applied > 0);
+    // The list and the task, at least (the list may also reorder others).
+    assert!(applied >= 2, "{applied}");
 }
 
 async fn known_miss(srv: &PrioServer, mode: Mode) -> (Outcome, usize) {

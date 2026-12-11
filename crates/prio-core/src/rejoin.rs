@@ -35,7 +35,9 @@ pub struct Edits {
     pub props: BTreeMap<Uuid, BTreeMap<String, Edit>>,
     /// Records the device created.
     pub created: BTreeSet<Uuid>,
-    /// Records the device removed outright (in Prio only join cleanups do).
+    /// Records the device removed outright: join cleanups, and TaskChampion's
+    /// expiry of deleted records whose `modified` is over 180 days old (run at
+    /// every open). Replayed like plain sync would: removed if still there.
     pub deleted: BTreeSet<Uuid>,
 }
 
@@ -97,7 +99,10 @@ pub fn collect(ops: &[Operation]) -> Edits {
 }
 
 /// The changes that replay `edits` onto `server` (every record the fresh
-/// replica holds), and how many edits that applies.
+/// replica holds), and how many records (tasks, lists or the meta record)
+/// get at least one applied edit, a created record counting once. That count
+/// is the "N changes from this device" the user is shown. Removals are not
+/// counted: they come from join cleanups and expiry, not from the user.
 ///
 /// Per edit, with the server's current value `s`: the task is missing and the
 /// device didn't create it, skip; missing and created, create it and apply
@@ -126,6 +131,7 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
             }
             None if edits.created.contains(&uuid) => {
                 changes.push(Change::Create(uuid));
+                applied += 1;
                 (None, 0)
             }
             None => continue,
@@ -151,11 +157,13 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
                     property: property.clone(),
                     value: edit.value.clone(),
                 });
-                applied += 1;
                 latest = latest.max(Some(edit.at.timestamp()));
             }
         }
         if let Some(latest) = latest {
+            if task.is_some() {
+                applied += 1;
+            }
             let stamp = DateTime::from_timestamp(latest.max(server_modified), 0)
                 .expect("a stored timestamp is in range");
             changes.push(Change::Update {
@@ -328,8 +336,41 @@ mod tests {
                     set(U, "status", "pending"),
                     modified(U, 201),
                 ],
-                2
+                1
             )
+        );
+    }
+
+    #[test]
+    fn the_count_is_records_changed() {
+        // Two properties of one task, one of another, one lost to the server.
+        let e = collect(&[
+            upd(T, "description", Some("a"), Some("b"), 200),
+            upd(T, "status", Some("pending"), Some("completed"), 200),
+            upd(U, "description", Some("x"), Some("y"), 200),
+            upd(U, "status", Some("pending"), Some("completed"), 200),
+        ]);
+        let server = HashMap::from([
+            (T, map(&[("description", "a"), ("status", "pending")])),
+            (
+                U,
+                map(&[
+                    ("description", "x"),
+                    ("status", "deleted"),
+                    (MODIFIED, "300"),
+                ]),
+            ),
+        ]);
+        let (changes, n) = plan(&e, &server);
+        assert_eq!(n, 2, "{changes:?}");
+        // Nothing applied on a record: it doesn't count.
+        let server = HashMap::from([(T, map(&[("description", "b"), ("status", "completed")]))]);
+        assert_eq!(plan(&e, &server).1, 0);
+        // A created record with no properties still counts once.
+        let created = collect(&[Operation::Create { uuid: U }]);
+        assert_eq!(
+            plan(&created, &HashMap::new()),
+            (vec![Change::Create(U)], 1)
         );
     }
 

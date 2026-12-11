@@ -3,7 +3,7 @@
 
 use crate::error::Result;
 use crate::index::Index;
-use crate::keys::META_UUID;
+use crate::keys::{META_UUID, MODIFIED, decode_ts};
 use crate::model::{ListRecord, MetaRecord, TaskStatus};
 use crate::order::key_between;
 use crate::record::{Record, force_meta_fields, parse_record, write_list_fields};
@@ -227,11 +227,14 @@ impl<S: Storage> Store<S> {
             };
             match want.remove(&uuid) {
                 None => data.delete(&mut ops),
-                Some(props) => {
+                Some(mut props) => {
+                    // `modified` never moves back: the later of the two is
+                    // kept (or the commit stamps now).
+                    let exported = props.remove(MODIFIED);
                     let stale: Vec<String> = data
                         .iter()
                         .map(|(k, _)| k.clone())
-                        .filter(|k| !props.contains_key(k))
+                        .filter(|k| k != MODIFIED && !props.contains_key(k))
                         .collect();
                     for k in stale {
                         data.update(k, None, &mut ops);
@@ -240,6 +243,12 @@ impl<S: Storage> Store<S> {
                         if data.get(&k) != Some(v.as_str()) {
                             data.update(k, Some(v), &mut ops);
                         }
+                    }
+                    let secs = |v: Option<&str>| v.and_then(decode_ts).map(|t| t.timestamp());
+                    if let Some(exported) = exported
+                        && secs(Some(&exported)) > secs(data.get(MODIFIED))
+                    {
+                        data.update(MODIFIED, Some(exported), &mut ops);
                     }
                 }
             }
@@ -279,6 +288,39 @@ mod tests {
             starred: false,
             repeat: None,
         }
+    }
+
+    #[tokio::test]
+    async fn replace_all_never_moves_modified_back() {
+        let mut s = mem_store(TZ).await;
+        let a = s.add_task(new_task("a")).await.unwrap();
+        let b = s.add_task(new_task("b")).await.unwrap();
+        let mut recs = s.export_all().await.unwrap();
+        let ts = |s: &str| (MODIFIED.to_string(), s.to_string());
+        // Here: `a` changed later than the export, `b` earlier.
+        let set = |uuid: Uuid, v: &str| (uuid, HashMap::from([ts(v)]));
+        s.import_as_new(vec![set(a.0, "4000000000"), set(b.0, "1000")])
+            .await
+            .unwrap();
+        for (uuid, props) in &mut recs {
+            if *uuid == a.0 || *uuid == b.0 {
+                props.insert("description".into(), "kept".into());
+                props.insert(MODIFIED.into(), "3000".into());
+            }
+        }
+        s.replace_all_with(recs, &MetaRecord::default())
+            .await
+            .unwrap();
+        let modified = |data: Option<TaskData>| data.unwrap().get(MODIFIED).map(String::from);
+        assert_eq!(
+            modified(s.load_data(a.0).await.unwrap()).as_deref(),
+            Some("4000000000")
+        );
+        assert_eq!(
+            modified(s.load_data(b.0).await.unwrap()).as_deref(),
+            Some("3000")
+        );
+        assert_eq!(s.index().task(a).unwrap().title, "kept");
     }
 
     #[tokio::test]
