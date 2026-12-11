@@ -1,13 +1,22 @@
 //! `prio`: development CLI over the prio-core engine.
 
+mod account_cmd;
+mod files;
+mod prompt;
+
+use account_cmd::{LoginArgs, LoginMode, SyncMode};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use clap::{Parser, Subcommand};
+use files::{
+    KEY_FILE, LAST_CLIENT_FILE, ServerSetting, create_data_dir, read_key_file, read_last_client,
+    read_server, write_key, write_last_client, write_server,
+};
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use prio_core::index::Index;
 use prio_core::join::JoinMode;
-use prio_core::sync::{ServerProbe, ServerUrl, SyncKey, check_moved, probe};
+use prio_core::sync::{ServerProbe, ServerUrl, SyncKey, SyncOutcome, check_moved, probe};
 use prio_core::views;
 use prio_core::{
     ListKey, MoveTo, NewTask, PrioError, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch,
@@ -15,10 +24,6 @@ use prio_core::{
 };
 use std::path::{Path, PathBuf};
 
-const KEY_FILE: &str = "sync.key";
-const LAST_CLIENT_FILE: &str = "last_client_id";
-/// The server setting: its URL, then the time of the last move check.
-const SERVER_FILE: &str = "server.url";
 const MIN_ID_PREFIX: usize = 6;
 
 #[derive(Parser)]
@@ -129,12 +134,65 @@ enum Cmd {
     ListDelete {
         list: String,
     },
-    /// Sync with the server using the sync key.
+    /// Sync with the server. A signed-in device syncs through its session
+    /// (or `PRIO_TOKEN`); otherwise a legacy sync key is used.
     Sync {
-        /// Sync key. Prefer PRIO_SYNC_KEY or a saved key: arguments are
-        /// visible to other users and in shell history.
-        #[arg(long, env = "PRIO_SYNC_KEY", hide_env_values = true)]
+        /// Legacy sync key, for a device that isn't signed in. Prefer
+        /// PRIO_SYNC_KEY or a saved key: arguments are visible to other users
+        /// and in shell history.
+        #[arg(long, env = "PRIO_SYNC_KEY", hide_env_values = true, hide = true)]
         key: Option<String>,
+        /// After "this server's tasks don't match": take the server's tasks
+        /// and add this device's unsynced changes on top.
+        #[arg(long, conflicts_with = "keep_server")]
+        rejoin: bool,
+        /// After "this server's tasks don't match": discard this device's
+        /// tasks and take the server's.
+        #[arg(long)]
+        keep_server: bool,
+    },
+    /// Sign in to a Prio server. Asks for the password, then the encryption
+    /// key (24 words or the key) unless this device has it; an empty key
+    /// answer on an account with no tasks creates a key and shows its words.
+    Login {
+        /// The server. Default: the saved one.
+        #[arg(long)]
+        server: Option<String>,
+        /// The account's email. Default: asked.
+        #[arg(long)]
+        email: Option<String>,
+        /// Read the key from stdin, even on a terminal (for scripts).
+        #[arg(long)]
+        key_stdin: bool,
+        /// This device's name in the account's device list.
+        #[arg(long)]
+        device_name: Option<String>,
+        /// Upload this device's tasks to an account with no tasks on this server.
+        #[arg(long, conflicts_with_all = ["merge", "keep_local", "keep_server", "rejoin"])]
+        upload: bool,
+        /// Keep both sides' tasks.
+        #[arg(long, conflicts_with_all = ["keep_local", "keep_server", "rejoin"])]
+        merge: bool,
+        /// Replace the tasks on the server and your other devices with this device's.
+        #[arg(long, conflicts_with_all = ["keep_server", "rejoin"])]
+        keep_local: bool,
+        /// Discard this device's tasks and take the server's.
+        #[arg(long, conflicts_with = "rejoin")]
+        keep_server: bool,
+        /// Same account, new history: take the server's tasks and add this
+        /// device's unsynced changes on top.
+        #[arg(long)]
+        rejoin: bool,
+    },
+    /// Sign out: revokes this device's session. The tasks and the key stay,
+    /// so signing back in needs only the password.
+    Logout {
+        /// Also delete this device's tasks, key and settings.
+        #[arg(long)]
+        remove_data: bool,
+        /// Don't ask before removing data.
+        #[arg(long)]
+        yes: bool,
     },
     /// Join a sync key (first sync of a device that already has tasks).
     ///
@@ -164,15 +222,24 @@ enum Cmd {
         #[arg(long, requires = "url")]
         upload: bool,
     },
-    /// Generate a new sync key, save it and print it once. The key's server is
-    /// the saved one, or `--server` (which is saved).
+    /// Legacy, for the web and Android e2e harnesses until plans 3–4.
+    ///
+    /// Generates a new sync key, saves it and prints it once. The key's
+    /// server is the saved one, or `--server` (which is saved).
+    #[command(hide = true)]
     KeyGenerate {
         #[arg(long)]
         server: Option<String>,
     },
-    /// Show the sync server and account (client) id. Never the secret.
+    /// Legacy, for the web and Android e2e harnesses until plans 3–4.
+    ///
+    /// Shows the sync server and account (client) id. Never the secret.
+    #[command(hide = true)]
     KeyInfo,
-    /// Save an existing sync key.
+    /// Legacy, for the web and Android e2e harnesses until plans 3–4.
+    ///
+    /// Saves an existing sync key.
+    #[command(hide = true)]
     KeySet {
         /// The key, or `-` to read it from stdin (recommended: arguments are
         /// visible to other users and in shell history).
@@ -245,18 +312,19 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::KeyInfo => {
-            let key = SyncKey::decode(&read_key_file(&dir)?)?;
-            let server = read_server(&dir).map(|s| s.url.to_string());
+            let client_id = account_cmd::shown_client_id(&dir)?;
+            let server = account_cmd::shown_server(&dir).map(|s| s.to_string());
             if json {
                 return print_json(&serde_json::json!({
                     "server": server,
-                    "client_id": key.client_id,
+                    "client_id": client_id,
                 }));
             }
             println!("server: {}", server.as_deref().unwrap_or("none"));
-            println!("client id: {}", key.client_id);
+            println!("client id: {client_id}");
             Ok(())
         }
+        Cmd::Logout { remove_data, yes } => account_cmd::logout(&dir, json, remove_data, yes).await,
         Cmd::KeySet { key } => {
             let key = if key == "-" {
                 let mut buf = String::new();
@@ -498,12 +566,15 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             report(exec(Command::DeleteList { list }).await?, "list deleted")?;
         }
         Cmd::Server { url: None, .. } => {
-            println!("{}", read_server(dir).ok_or_else(no_server)?.url);
+            println!("{}", account_cmd::shown_server(dir).ok_or_else(no_server)?);
         }
         Cmd::Server {
             url: Some(url),
             upload,
         } => {
+            if let Some(e) = account_cmd::server_change_refused(dir) {
+                return Err(e);
+            }
             let url = ServerUrl::parse(&url)?;
             let key = read_key_file(dir)
                 .ok()
@@ -543,8 +614,71 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 sync_saved(engine, dir, json, None).await?;
             }
         }
-        Cmd::Sync { key } => {
-            sync_saved(engine, dir, json, key).await?;
+        Cmd::Sync {
+            key,
+            rejoin,
+            keep_server,
+        } => {
+            let mode = if rejoin {
+                SyncMode::Rejoin
+            } else if keep_server {
+                SyncMode::KeepServer
+            } else {
+                SyncMode::Plain
+            };
+            match account_cmd::session_sync(dir).await? {
+                Some(s) => account_cmd::sync(engine, dir, json, s, mode).await?,
+                None if dir.join(files::ACCOUNT_FILE).exists() && key.is_none() => {
+                    bail!("This device is signed out. Run `prio login`.")
+                }
+                None => {
+                    if mode != SyncMode::Plain {
+                        bail!(
+                            "--rejoin and --keep-server need a signed-in device. Run `prio login`."
+                        );
+                    }
+                    if key.is_none() && !dir.join(KEY_FILE).exists() {
+                        bail!("This device isn't signed in. Run `prio login`.");
+                    }
+                    eprintln!(
+                        "This device isn't signed in; it syncs with a bare key. Run `prio login`."
+                    );
+                    sync_saved(engine, dir, json, key).await?;
+                }
+            }
+        }
+        Cmd::Login {
+            server,
+            email,
+            key_stdin,
+            device_name,
+            upload,
+            merge,
+            keep_local,
+            keep_server,
+            rejoin,
+        } => {
+            let mode = if upload {
+                Some(LoginMode::Upload)
+            } else if merge {
+                Some(LoginMode::Join(JoinMode::Merge))
+            } else if keep_local {
+                Some(LoginMode::Join(JoinMode::KeepLocal))
+            } else if keep_server {
+                Some(LoginMode::Join(JoinMode::KeepRemote))
+            } else if rejoin {
+                Some(LoginMode::Join(JoinMode::Rejoin))
+            } else {
+                None
+            };
+            let args = LoginArgs {
+                server,
+                email,
+                key_stdin,
+                device_name,
+                mode,
+            };
+            account_cmd::login(engine, dir, json, args).await?;
         }
         Cmd::Join {
             key,
@@ -647,40 +781,15 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 println!("{when} {} {}", short_id(r.task), r.title);
             }
         }
-        Cmd::KeyGenerate { .. } | Cmd::KeySet { .. } | Cmd::KeyInfo => {
+        Cmd::KeyGenerate { .. } | Cmd::KeySet { .. } | Cmd::KeyInfo | Cmd::Logout { .. } => {
             unreachable!("handled in run")
         }
     }
     Ok(())
 }
 
-/// The server setting.
-struct ServerSetting {
-    url: ServerUrl,
-    /// When the server was last asked whether it moved. `None`: ask next time.
-    checked: Option<DateTime<Utc>>,
-}
-
 fn no_server() -> anyhow::Error {
-    anyhow!("no server set: use `prio server <url>`")
-}
-
-fn read_server(dir: &Path) -> Option<ServerSetting> {
-    let text = std::fs::read_to_string(dir.join(SERVER_FILE)).ok()?;
-    let mut lines = text.lines();
-    let url = ServerUrl::parse(lines.next()?.trim()).ok()?;
-    let checked = lines
-        .next()
-        .and_then(|l| DateTime::parse_from_rfc3339(l.trim()).ok())
-        .map(|t| t.with_timezone(&Utc));
-    Some(ServerSetting { url, checked })
-}
-
-fn write_server(dir: &Path, url: &ServerUrl, checked: Option<DateTime<Utc>>) -> Result<()> {
-    create_data_dir(dir)?;
-    let when = checked.map(|t| t.to_rfc3339()).unwrap_or_default();
-    std::fs::write(dir.join(SERVER_FILE), format!("{url}\n{when}\n"))
-        .map_err(|e| anyhow!("cannot write the server setting: {:?}", e.kind()))
+    anyhow!("no server set: run `prio login --server <url>`")
 }
 
 /// An empty server setting takes the saved key's URL. Offline, best effort.
@@ -798,32 +907,18 @@ async fn sync_saved(engine: &Engine, dir: &Path, json: bool, key: Option<String>
             &serde_json::json!({ "changed": outcome.changed, "sent": outcome.sent }),
         );
     }
-    println!(
-        "{}",
-        match (outcome.sent, outcome.changed) {
-            (true, true) => "synced (changes sent and received)",
-            (true, false) => "synced (changes sent)",
-            (false, true) => "synced (changes received)",
-            (false, false) => "synced (no changes)",
-        }
-    );
+    println!("{}", sync_summary(&outcome));
     Ok(())
 }
 
-fn read_key_file(dir: &Path) -> Result<String> {
-    match std::fs::read_to_string(dir.join(KEY_FILE)) {
-        Ok(s) => Ok(s.trim().to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("no sync key: use --key, PRIO_SYNC_KEY, or key-set")
-        }
-        Err(e) => bail!("could not read sync key file: {:?}", e.kind()),
+/// What a sync did, in words.
+fn sync_summary(outcome: &SyncOutcome) -> &'static str {
+    match (outcome.sent, outcome.changed) {
+        (true, true) => "synced (changes sent and received)",
+        (true, false) => "synced (changes sent)",
+        (false, true) => "synced (changes received)",
+        (false, false) => "synced (no changes)",
     }
-}
-
-/// The client id of the account this data dir last synced with, if known.
-fn read_last_client(dir: &Path) -> Option<uuid::Uuid> {
-    let s = std::fs::read_to_string(dir.join(LAST_CLIENT_FILE)).ok()?;
-    uuid::Uuid::parse_str(s.trim()).ok()
 }
 
 /// Data dirs that synced before `last_client_id` existed have a key but no
@@ -842,58 +937,11 @@ fn backfill_last_client(dir: &Path) {
     }
 }
 
-/// Best effort: the sync already happened, so a failure only warns.
-fn write_last_client(dir: &Path, id: uuid::Uuid) {
-    if let Err(e) = std::fs::write(dir.join(LAST_CLIENT_FILE), id.to_string()) {
-        eprintln!("warning: cannot write {LAST_CLIENT_FILE}: {:?}", e.kind());
-    }
-}
-
 /// Parent to keep when moving to `list` without `--parent`/`--top`: the
 /// current parent only if the list is unchanged.
 fn keep_parent(idx: &Index, id: TaskId, list: &ListKey) -> Option<TaskId> {
     let t = idx.task(id)?;
     (t.list == *list).then_some(t.parent).flatten()
-}
-
-/// Writes the sync key file. With `exclusive`, fails if it already exists.
-fn write_key(dir: &Path, encoded: &str, exclusive: bool) -> Result<()> {
-    create_data_dir(dir)?;
-    let path = dir.join(KEY_FILE);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true);
-    if exclusive {
-        opts.create_new(true);
-    } else {
-        opts.create(true).truncate(true);
-    }
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut f = opts.open(&path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            anyhow!("a sync key already exists; delete {KEY_FILE} in the data dir to replace it")
-        } else {
-            anyhow!("cannot write the sync key file: {:?}", e.kind())
-        }
-    })?;
-    // An existing file may have looser permissions; tighten it.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| anyhow!("cannot restrict the sync key file: {:?}", e.kind()))?;
-    }
-    std::io::Write::write_all(&mut f, encoded.as_bytes())
-        .map_err(|e| anyhow!("cannot write the sync key file: {:?}", e.kind()))?;
-    Ok(())
-}
-
-fn create_data_dir(dir: &Path) -> Result<()> {
-    let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(dir).context("cannot create the data dir")
 }
 
 fn short_id(id: TaskId) -> String {

@@ -20,6 +20,8 @@ anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 chrono-tz = "0.10"
 uuid = "1"
+# Hidden password and key prompts on a terminal.
+rpassword = "7.5.5"
 
 [dev-dependencies]
 prio-core = { path = "../prio-core", features = ["native", "test-support"] }

@@ -1,0 +1,172 @@
+//! Helpers shared by the CLI's integration tests.
+//!
+//! Every run passes `--data <dir>` and clears the variables that would point
+//! the CLI at real data or real credentials, except those a test sets.
+
+#![allow(dead_code)]
+
+use assert_cmd::Command;
+use std::path::Path;
+
+/// Variables the CLI reads; cleared from every child unless a test sets them.
+pub const ENV: [&str; 7] = [
+    "PRIO_DATA",
+    "PRIO_SYNC_KEY",
+    "PRIO_TOKEN",
+    "PRIO_KEY",
+    "PRIO_SERVER",
+    "PRIO_CLIENT_ID",
+    "PRIO_KEY_FORMAT",
+];
+
+pub fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(f)
+}
+
+/// What one run printed.
+#[derive(Debug)]
+pub struct Out {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Out {
+    pub fn all(&self) -> String {
+        format!("{}\n{}", self.stdout, self.stderr)
+    }
+}
+
+/// The secrets a data dir holds: its session token and raw key, if any.
+fn dir_secrets(data: &Path) -> Vec<String> {
+    ["session.token", "encryption.key"]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(data.join(f)).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Runs `prio --data <data> <args>` with `stdin` and `env`, and checks that
+/// no session token or raw key (the dir's, before and after, and any set in
+/// `env`) appears in what it printed.
+pub fn run_env(data: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Out {
+    let mut secrets = dir_secrets(data);
+    let mut cmd = Command::cargo_bin("prio").unwrap();
+    for v in ENV {
+        cmd.env_remove(v);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+        if matches!(*k, "PRIO_TOKEN" | "PRIO_KEY" | "PRIO_SYNC_KEY") {
+            secrets.push(v.to_string());
+        }
+    }
+    let out = cmd
+        .arg("--data")
+        .arg(data)
+        .args(args)
+        .write_stdin(stdin.to_string())
+        .output()
+        .unwrap();
+    secrets.extend(dir_secrets(data));
+    let out = Out {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    };
+    for s in &secrets {
+        // A prio1 key's secret part, or the whole string.
+        let s = s.trim_start_matches("prio1:");
+        assert!(
+            !out.all().contains(s),
+            "prio {args:?} printed a secret:\n{}",
+            out.all()
+        );
+    }
+    out
+}
+
+pub fn run(data: &Path, args: &[&str], stdin: &str) -> Out {
+    run_env(data, args, stdin, &[])
+}
+
+/// Runs and expects success; stdout.
+pub fn ok(data: &Path, args: &[&str]) -> String {
+    ok_in(data, args, "")
+}
+
+pub fn ok_in(data: &Path, args: &[&str], stdin: &str) -> String {
+    let out = run(data, args, stdin);
+    assert_eq!(out.code, 0, "prio {args:?} failed:\n{}", out.all());
+    out.stdout
+}
+
+/// Runs and expects exit 1; stderr.
+pub fn fail(data: &Path, args: &[&str]) -> String {
+    fail_in(data, args, "")
+}
+
+pub fn fail_in(data: &Path, args: &[&str], stdin: &str) -> String {
+    let out = run(data, args, stdin);
+    assert_eq!(out.code, 1, "prio {args:?} didn't exit 1:\n{}", out.all());
+    out.stderr
+}
+
+pub fn json(data: &Path, args: &[&str]) -> serde_json::Value {
+    let mut all = vec!["--json"];
+    all.extend_from_slice(args);
+    serde_json::from_str(&ok(data, &all)).expect("valid json")
+}
+
+/// `prio login --server <server> --email <email> <extra>`, answering the
+/// password prompt and then each of `answers`.
+pub fn login(data: &Path, server: &str, email: &str, answers: &[&str], extra: &[&str]) -> Out {
+    let mut args = vec![
+        "login",
+        "--server",
+        server,
+        "--email",
+        email,
+        "--device-name",
+        "cli test",
+    ];
+    args.extend_from_slice(extra);
+    let mut stdin = format!("{}\n", prio_core::test_support::TEST_PASSWORD);
+    for a in answers {
+        stdin.push_str(a);
+        stdin.push('\n');
+    }
+    run(data, &args, &stdin)
+}
+
+/// [`login`] that must succeed.
+pub fn login_ok(data: &Path, server: &str, email: &str, answers: &[&str], extra: &[&str]) -> Out {
+    let out = login(data, server, email, answers, extra);
+    assert_eq!(out.code, 0, "login failed:\n{}", out.all());
+    out
+}
+
+/// The first line of `server.url`.
+pub fn saved_server(data: &Path) -> String {
+    std::fs::read_to_string(data.join("server.url"))
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// The host (and port) of a URL.
+pub fn host(url: &str) -> String {
+    url.split_once("://")
+        .map_or(url, |(_, r)| r)
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string()
+}
