@@ -29,7 +29,7 @@ docs/                Self-hosting guide, screenshots, design and plans.
 
 ## Development
 
-CI runs on every push and pull request (`.github/workflows/ci.yml`). Run the checks below locally before opening a PR: the Rust commands here, the web checks (see [Web app](#web-app)), and for the Android app `flutter analyze`, `flutter test`, and the emulator suite (see [Mobile app](#mobile-app-android)).
+CI runs on every push and pull request (`.github/workflows/ci.yml`). Run the checks below locally before opening a PR: the Rust commands here, the web checks (see [Web app](#web-app)), and for the Android app `flutter analyze`, `flutter test`, and the emulator suite (see [Mobile app](#mobile-app-android)). Changes to core, sync, the server or a client's UI also get the manual pass in [docs/testing/manual-regression.md](docs/testing/manual-regression.md), recorded in the PR.
 
 ```sh
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo build -p prio-server && cargo test --workspace
