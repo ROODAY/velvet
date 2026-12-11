@@ -296,6 +296,22 @@ export function createSignIn(deps: SignInDeps) {
     return mode(p);
   }
 
+  /**
+   * The account this replica last synced with: `lastClientId`, or, on an install from before that setting (pre-0.3.0,
+   * which never ran 0.3.x's fill-in), its `prio1:` key's client id.
+   */
+  async function lastClientId(): Promise<string | null> {
+    const last = await s.get("lastClientId");
+    if (last !== null) return last;
+    const syncKey = await s.get("syncKey");
+    if (syncKey === null) return null;
+    try {
+      return deps.parseKey(syncKey).legacy_client_id;
+    } catch {
+      return null; // a damaged legacy key is no key
+    }
+  }
+
   /** Whether this device synced this server before (its last account, and the server setting or a legacy key's). */
   async function syncedHere(p: Pending, last: string | null): Promise<boolean> {
     if (last === null) return false;
@@ -307,7 +323,7 @@ export function createSignIn(deps: SignInDeps) {
   /** Rule 6: how this device's tasks meet the account's, when nothing was chosen. */
   async function mode(p: Pending): Promise<SignInStep> {
     const id = p.signed.client_id;
-    const last = await s.get("lastClientId");
+    const last = await lastClientId();
     if (last === id) {
       // This replica synced this account before: a server without its data needs the upload, not a sync.
       if (p.found === "no_data") return { step: "upload" };
@@ -325,7 +341,7 @@ export function createSignIn(deps: SignInDeps) {
   /** Joins (rule 7 maps its refusals to steps), then stores (rule 8). */
   async function join(p: Pending, mode: JoinMode | "upload" | null): Promise<SignInStep> {
     const cfg = cfgOf(p);
-    const last = await s.get("lastClientId");
+    const last = await lastClientId();
     let applied = 0;
     try {
       if (mode === "upload") await deps.uploadSession(cfg);
@@ -347,7 +363,7 @@ export function createSignIn(deps: SignInDeps) {
     return { step: "done", applied };
   }
 
-  /** Rule 8: stores the sign-in, the session last; then drops the legacy key it used and settles a pending key. */
+  /** Rule 8: stores the sign-in, the session last; then drops a legacy key and settles a pending key. */
   async function store(p: Pending, joined: boolean) {
     // Cancelled while its join ran (cancel doesn't wait): its session is revoked, so nothing may be stored.
     if (pending !== p) throw coreError("invalid_input", CANCELLED);
@@ -360,7 +376,10 @@ export function createSignIn(deps: SignInDeps) {
     await s.put("session", p.signed.token);
     // Signed in from here on: what's left only warns.
     try {
-      if (p.source === "legacy") await s.del("syncKey"); // encryptionKey holds the same secret now
+      // A legacy key is done with once an account is stored: this device's tasks go to the account (by the join, or by
+      // the scheduler's first sync after a confirmation), and a key left behind would keep the device synced after
+      // the account is gone. Its own account's key is in encryptionKey now when it was the one used.
+      if ((await s.get("syncKey")) !== null) await s.del("syncKey");
       const pk = await s.get("pendingKey");
       if (pk !== null) {
         // A pending key is settled by the account's client id; one of another account is never dropped (it may be

@@ -5,7 +5,7 @@
 import type { ErrorBody } from "../core/generated/ErrorBody";
 import type { JoinMode } from "../core/generated/JoinMode";
 import type { Me } from "../core/generated/Me";
-import { type SyncState, syncStatusFor, toErrorBody } from "./rpc";
+import { type DeviceMode, type SyncState, syncStatusFor, toErrorBody } from "./rpc";
 import type { AccountRecord, PendingKey, Settings } from "./settings";
 
 /** The core's session config: `{server, token, client_id, key, key_format}`. */
@@ -193,4 +193,29 @@ async function rejectedWhy(deps: SessionDeps, x: Signed): Promise<Attempt> {
     return { status: "signed_out" };
   }
   return { status: "rejected" };
+}
+
+/**
+ * The device mode: an account means synced, and so does a 0.3.x device's `prio1:` key (it reads signed out until it
+ * signs in, which uses the key); otherwise `mode = "local"` means local; otherwise nothing is chosen yet.
+ */
+export async function deviceModeOf(s: Settings): Promise<DeviceMode> {
+  if ((await s.get("account")) !== null || (await s.get("syncKey")) !== null) return "synced";
+  return (await s.get("mode")) === "local" ? "local" : "welcome";
+}
+
+/**
+ * "Use on this device only": refused with an account (sign out first). A 0.3.x device's `prio1:` key is dropped: it
+ * keeps every task, local only (the key's account keeps what it had synced).
+ */
+export async function chooseLocalOnly(s: Settings): Promise<void> {
+  if ((await s.get("account")) !== null) throw new Error("This device syncs with an account: sign out before choosing local only");
+  await s.del("syncKey");
+  await s.put("mode", "local");
+}
+
+/** After the account was deleted: the device keeps its tasks, local only. */
+export async function forgetAccount(s: Settings): Promise<void> {
+  for (const name of ["session", "account", "server", "encryptionKey", "pendingKey", "syncKey"] as const) await s.del(name);
+  await s.put("mode", "local");
 }

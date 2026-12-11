@@ -31,7 +31,7 @@ export function syncText(s: SyncState, nowMs: number): string {
     case "history_mismatch":
       return "This server's tasks don't match this device's. Choose which to keep.";
     case "upload_pending":
-      return `This device's upload to ${hostOf(s.pendingUpload ?? null)} hasn't finished. Retry it, or use the server's tasks.`;
+      return `This device's upload to ${hostOf(s.pendingUpload ?? null)} hasn't finished. Use the server's tasks to keep syncing.`;
     case "local":
       return "Sync is off on this device";
     case "idle":

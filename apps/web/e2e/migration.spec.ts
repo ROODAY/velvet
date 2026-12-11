@@ -155,3 +155,43 @@ test("a pasted 0.3.x prio://join link asks for the password, then needs no key",
     await page.context().close();
   }
 });
+
+test("a 0.3.x web device can stay on this device only and keeps its tasks", async ({ browser, cli, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  const generated = await cli(["key-generate", "--server", `${origin}/sync`]);
+  const key = /prio1:[A-Za-z0-9_-]+/.exec(generated)?.[0];
+  if (key === undefined) throw new Error("key-generate printed no key");
+  secrets.push(key);
+  const { client_id: clientId } = JSON.parse(await cli(["key-info", "--json"])) as { client_id: string };
+
+  const page = await (await browser.newContext()).newPage();
+  watchConsole(page);
+  try {
+    await page.goto("/favicon.ico");
+    await writeSettings(page, { syncKey: key, lastClientId: clientId });
+    await openApp(page);
+    await add(page, "Kept local");
+    await page.getByRole("button", { name: "Signed out. Sign in again to keep syncing." }).click();
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    for (const name of ["Sign in", "Create account", "Use on this device only"]) await expect(dialog.getByRole("button", { name, exact: true })).toBeVisible();
+    // From the choice on: no sync request.
+    const requests: string[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname.startsWith("/sync/")) requests.push(r.url());
+    });
+    await dialog.getByRole("button", { name: "Use on this device only" }).click();
+    await expect(dialog.getByText("Sync is off on this device. Your tasks are stored only here.")).toBeVisible();
+    expect(await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))).toBe("local");
+    expect(await readSetting(page, "syncKey")).toBeUndefined();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(taskTitle(page, "Kept local")).toBeVisible();
+    await page.evaluate(() => window.__prio!.call({ op: "sync" }));
+    await page.waitForTimeout(2500); // past the worker's sync after an edit
+    await page.reload();
+    await expect(taskTitle(page, "Kept local")).toBeVisible();
+    await expect(page.getByRole("button", { name: /sync/i })).toHaveCount(0);
+    expect(requests).toEqual([]);
+  } finally {
+    await page.context().close();
+  }
+});

@@ -19,7 +19,7 @@ export type DeviceMode = "welcome" | "local" | "synced";
 export type SyncState = {
   /**
    * `unknown_account`: the server lacks this account. `history_mismatch`: its tasks don't follow this device's (offer
-   * KeepRemote or Merge). `upload_pending`: an upload to another server hasn't finished (offer to retry it, or KeepRemote).
+   * KeepRemote or Merge). `upload_pending`: an upload to another server hasn't finished (offer KeepRemote).
    * `signed_out`: the account is kept but has no session (sign in again). `email_unconfirmed`: the account's address
    * isn't confirmed yet. `rotation_in_progress`: the account's key is being replaced (sync waits). `rotation_unfinished`:
    * this device's key replacement didn't settle (cancel it). `disabled`: the server's operator disabled the account.

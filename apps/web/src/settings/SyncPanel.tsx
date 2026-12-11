@@ -47,8 +47,8 @@ function useOp() {
  * synced with an account before) add this device's changes onto the account's history. Keeping the server's tasks
  * removes this device's, including changes that never synced anywhere, so it needs a confirmation.
  *
- * With `pendingUpload` (an upload to the account's server hasn't finished): retry the upload, or keep the server's
- * tasks. Merge would sync the replica the upload rebuilt, so it isn't offered.
+ * With `pendingUpload` (an upload to another server hasn't finished; one to the account's own server is retried by
+ * the next sync): keep the server's tasks. Merge would sync the replica the upload rebuilt, so it isn't offered.
  */
 export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendingUpload?: string | null; rejoin?: boolean }) {
   const { ready, busy, error, run } = useOp();
@@ -64,7 +64,7 @@ export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendin
         <Button variant="outlined" disabled={!ready || busy} onClick={() => setConfirming(true)}>
           Use the server's tasks
         </Button>
-        {pendingUpload === null ? (
+        {pendingUpload === null && (
           <>
             <Button variant="outlined" disabled={!ready || busy} onClick={() => void run({ op: "resolveSession", mode: "Merge" })}>
               Merge
@@ -75,10 +75,6 @@ export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendin
               </Button>
             )}
           </>
-        ) : (
-          <Button variant="outlined" disabled={!ready || busy} onClick={() => void run({ op: "uploadSession" })}>
-            Retry the upload
-          </Button>
         )}
       </Box>
       <Typography variant="body2" color="text.secondary">
@@ -163,7 +159,8 @@ function Offer({ state, account }: { state: SyncState; account: AccountState }) 
 /**
  * Settings → Sync on a device with an account: the status and Sync now; who is signed in and "Account and devices"
  * (or, signed out, Sign in to the same account); and what to do about a status that needs it. A 0.3.x device (a
- * `prio1:` key, no account yet) is signed out: its Sign in takes any account (the worker uses the key for its own).
+ * `prio1:` key, no account yet) is signed out: it can sign in to any account (the worker uses the key for its own),
+ * create one when the server takes signups, or use Prio on this device only (the key goes, every task stays).
  */
 export function SyncedPanel() {
   const engine = useEngine();
@@ -171,8 +168,28 @@ export function SyncedPanel() {
   const now = useNow();
   const [account, setAccount] = useState<AccountState>(null);
   const [loaded, setLoaded] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
+  const [signingIn, setSigningIn] = useState<"signin" | "create" | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
+  // What this site's server offers, for a 0.3.x device's Create account; "failed": it couldn't be reached.
+  const [info, setInfo] = useState<ServerInfo | "failed" | null>(null);
+  const legacy = loaded && account === null;
+  const done = () => setSigningIn(null);
+
+  useEffect(() => {
+    if (!engine || !legacy) return;
+    let stale = false;
+    engine.call<ServerInfo>({ op: "serverInfo", server: ownSyncUrl(location.origin) }).then(
+      (i) => {
+        if (!stale) setInfo(i);
+      },
+      () => {
+        if (!stale) setInfo("failed");
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [engine, legacy]);
 
   // Every change of session comes with a sync state.
   useEffect(() => {
@@ -207,7 +224,7 @@ export function SyncedPanel() {
         </Button>
       </Box>
       <Offer state={settled} account={account} />
-      {account !== null && account.signedIn && !signingIn && (
+      {account !== null && account.signedIn && signingIn === null && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
           <Typography sx={{ flex: 1, overflowWrap: "anywhere" }}>
             Signed in as {account.email} on {hostOf(account.server)}
@@ -217,17 +234,25 @@ export function SyncedPanel() {
           </Button>
         </Box>
       )}
-      {loaded && (account === null || !account.signedIn) && !signingIn && (
-        <Box>
-          <Button variant="contained" disabled={!engine} onClick={() => setSigningIn(true)}>
+      {loaded && (account === null || !account.signedIn) && signingIn === null && (
+        <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+          <Button variant="contained" disabled={!engine} onClick={() => setSigningIn("signin")}>
             Sign in
           </Button>
+          {legacy && info !== null && info !== "failed" && info.signup !== "closed" && (
+            <Button variant="outlined" disabled={!engine} onClick={() => setSigningIn("create")}>
+              Create account
+            </Button>
+          )}
+          {legacy && (
+            <Button variant="outlined" disabled={!engine} onClick={() => void engine?.call({ op: "setLocalOnly" }).catch((e: unknown) => console.error("local only failed", e))}>
+              Use on this device only
+            </Button>
+          )}
         </Box>
       )}
-      {account !== null && signingIn && (
-        <SignInFlow start="signin" server={account.server} email={account.email} fixedServer onDone={() => setSigningIn(false)} onBack={() => setSigningIn(false)} />
-      )}
-      {account === null && signingIn && <SignInFlow start="signin" onDone={() => setSigningIn(false)} onBack={() => setSigningIn(false)} />}
+      {account !== null && signingIn !== null && <SignInFlow start="signin" server={account.server} email={account.email} fixedServer onDone={done} onBack={done} />}
+      {account === null && signingIn !== null && <SignInFlow start={signingIn} onDone={done} onBack={done} />}
       <AccountDialog open={accountOpen} onClose={() => setAccountOpen(false)} />
     </>
   );

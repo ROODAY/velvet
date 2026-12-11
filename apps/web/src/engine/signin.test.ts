@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import { type SignInDeps, changesAdded, createSignIn } from "./signin";
+import { deviceModeOf, forgetAccount } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
 const SERVER = "https://tasks.example.com/sync";
@@ -103,7 +104,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     pendingUpload: () => Promise.resolve(opts.pendingUpload ?? null),
     ...over,
   };
-  return { kv: kv.data, log, signIn: createSignIn(deps) };
+  return { kv: kv.data, log, settings: deps.settings, signIn: createSignIn(deps) };
 }
 
 const stored = (f: { kv: Map<string, unknown> }) => [...f.kv.keys()].sort();
@@ -147,6 +148,23 @@ describe("sign-in", () => {
     expect(f.log).toContain(`join last=${ID} mode=null`);
     expect(f.kv.has("syncKey")).toBe(false);
     expect(f.kv.get("encryptionKey")).toBe(KEY);
+  });
+
+  it("a pre-0.3.0 install (a prio1 key, no lastClientId) rejoins its own account without the question", async () => {
+    const f = fakes({ syncKey: `prio1:${ID}:${KEY}` }, { ask: true });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+    expect(f.log).toContain(`join last=${ID} mode=null`);
+    expect(f.kv.get("lastClientId")).toBe(ID);
+  });
+
+  it("a legacy key goes with any stored account: deleting that account leaves the device local", async () => {
+    // A 0.3.x device signs up to a new account (its key's account is another one).
+    const f = fakes({ syncKey: `prio1:${OTHER}:${KEY}`, lastClientId: OTHER }, { data: "no_data" });
+    expect(await f.signIn.signup(SERVER, EMAIL, "pw", null)).toEqual({ step: "words", words: "words of the new key" });
+    expect(await f.signIn.continue("words_saved")).toEqual({ step: "done", applied: 0 });
+    expect(f.kv.has("syncKey")).toBe(false);
+    await forgetAccount(f.settings);
+    expect(await deviceModeOf(f.settings)).toBe("local");
   });
 
   it("a prio1 key of another client id is refused", async () => {

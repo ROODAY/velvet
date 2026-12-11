@@ -129,9 +129,11 @@ export async function prioAdmin(dataDir: string, args: string[], env: Record<str
 }
 
 /**
- * Deletes the sync data of `clientId` from the server whose data dir is `dataDir`, as the server's own purge does
- * (`SyncStorage::purge`): the account stays, its tasks are gone (a server restored without them). The server keeps
- * running; SQLite's locking orders this against its own writes.
+ * Deletes the sync data of `clientId` from the server whose data dir is `dataDir`: the account stays, its tasks are
+ * gone (a server restored without them). It mirrors the server's own `SyncStorage::purge`
+ * (crates/prio-server/src/sync/storage.rs): the `versions` rows and the `clients` row (snapshot included) of the
+ * client id, in one transaction, in `taskchampion-sync-server.sqlite3` (`SYNC_DB_FILE`). The server keeps running;
+ * SQLite's locking orders this against its own writes.
  */
 export function purgeSyncData(dataDir: string, clientId: string): void {
   const db = new DatabaseSync(path.join(dataDir, "taskchampion-sync-server.sqlite3"));

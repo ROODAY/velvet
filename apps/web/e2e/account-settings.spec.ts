@@ -478,8 +478,9 @@ test("an unfinished upload elsewhere offers the server's tasks", async ({ freshP
     // The account's own server: its sync waits on the unfinished upload.
     expect((await sync(page)).status).toBe("upload_pending");
     const dialog = await openSettings(page);
-    await expect(dialog.getByText(/^This device's upload to .* hasn't finished\. Retry it, or use the server's tasks\.$/)).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Merge", exact: true })).toHaveCount(0);
+    await expect(dialog.getByText(/^This device's upload to .* hasn't finished\. Use the server's tasks to keep syncing\.$/)).toBeVisible();
+    // Only the server's tasks: Merge would sync the replica the upload rebuilt, and a retry can only go to that other server.
+    for (const name of ["Merge", "Retry the upload"]) await expect(dialog.getByRole("button", { name, exact: true })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Use the server's tasks" }).click();
     await page.getByRole("dialog", { name: "Replace the tasks on this device?" }).getByRole("button", { name: "Replace this device's tasks" }).click();
     await expect(dialog.getByText(/^Synced /)).toBeVisible({ timeout: 15_000 });

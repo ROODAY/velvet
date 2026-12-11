@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "../core/generated/Me";
-import { type SessionDeps, pendingOutcome, settleAborted, signedSession, syncAttempt } from "./session";
+import { type SessionDeps, chooseLocalOnly, deviceModeOf, pendingOutcome, settleAborted, signedSession, syncAttempt } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
 const SERVER = "https://tasks.example.com/sync";
@@ -265,5 +265,21 @@ describe("settleAborted", () => {
   it("without a pending key is a plain cancel", async () => {
     const r = await run(signedIn, ID);
     expect(r.out).toEqual({ outcome: "cancelled", dropped: false });
+  });
+});
+
+describe("local only", () => {
+  it("a 0.3.x device drops its prio1 key and keeps its tasks, local", async () => {
+    const s = createSettings(memoryKv({ syncKey: "prio1:abc", lastClientId: ID }));
+    expect(await deviceModeOf(s)).toBe("synced");
+    await chooseLocalOnly(s);
+    expect(await s.get("syncKey")).toBeNull();
+    expect(await deviceModeOf(s)).toBe("local");
+  });
+
+  it("is refused with an account", async () => {
+    const s = createSettings(memoryKv({ account: { email: "a@example.test", clientId: ID, keyFormat: 2 } }));
+    await expect(chooseLocalOnly(s)).rejects.toThrow("sign out before choosing local only");
+    expect(await deviceModeOf(s)).toBe("synced");
   });
 });

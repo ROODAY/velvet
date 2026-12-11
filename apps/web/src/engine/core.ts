@@ -7,7 +7,6 @@ import { ownSyncUrl } from "../lib/server";
 import {
   type AccountState,
   type AbortOutcome,
-  type DeviceMode,
   type Event,
   type FromWorker,
   type JoinCheck,
@@ -26,8 +25,11 @@ import {
   type SessionConfig,
   type Signed,
   adoptPending,
+  chooseLocalOnly,
   configOf,
+  deviceModeOf,
   finishAdopted,
+  forgetAccount,
   isMoved,
   pendingOutcome,
   settleAborted,
@@ -52,14 +54,6 @@ const now = () => Date.now() + nowOffset;
 
 // ---- settings (see settings.ts), owned by this worker only ----
 
-/**
- * The device mode: an account means synced, and so does a 0.3.x device's `prio1:` key (it reads signed out until it
- * signs in, which uses the key); otherwise `mode = "local"` means local; otherwise nothing is chosen yet.
- */
-async function getMode(): Promise<DeviceMode> {
-  if ((await get("account")) !== null || (await get("syncKey")) !== null) return "synced";
-  return (await get("mode")) === "local" ? "local" : "welcome";
-}
 
 const J = JSON.stringify;
 
@@ -389,11 +383,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "sync":
         return requestSync();
       case "deviceMode":
-        return getMode();
+        return deviceModeOf(settings);
       case "setLocalOnly": {
         if (joining) throw new Error("A join is in progress");
-        if ((await get("syncKey")) !== null || (await get("account")) !== null) throw new Error("This device syncs with an account: sign out before choosing local only");
-        await put("mode", "local");
+        await chooseLocalOnly(settings);
         keyEpoch++;
         setSyncState({ status: "local", lastSyncedMs: null });
         return null;
@@ -537,8 +530,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           withSession(async (x) => {
             await PrioWasm.deleteAccount(x.server, x.token, password);
             // Local data stays on the device: it is local only now.
-            for (const name of ["session", "account", "server", "encryptionKey", "pendingKey"] as const) await del(name);
-            await put("mode", "local");
+            await forgetAccount(settings);
           }),
         );
         setSyncState({ status: "local", lastSyncedMs: null });
