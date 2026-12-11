@@ -119,14 +119,19 @@ It needs its own brainstorm. A is done, so the server setting is ready for it.
 
 ### Known follow-ups (from A)
 - **P1 (predates A):** fresh Prio devices can't join snapshot-only histories. Prio never creates one now that the guard exists.
-- **Stuck pending upload on Android:** if the new server gains data after a failed upload, retries are refused. Turning off sync and rejoining is the safe way out; "change back to the old server" is not safe. Add an in-place join-with-Merge/KeepRemote escape.
+- **Unfinished uploads:** the core keeps a local marker (`upload-pending.json` beside the database; its own IndexedDB on the web). While it's set, only the upload target or "Use the server's tasks" can sync. Rough edges:
+  - when the retry finds someone else's data on the target (lost reply or crash right after the upload), the web shows idle and never syncs, and Android shows "Couldn't sync"; neither offers "Use the server's tasks" in place;
+  - the marker's directory isn't fsynced after the rename;
+  - while the marker is set, every sync probes inside the engine's owner task, so local commands queue behind a slow probe;
+  - Android keeps the new address after a refused upload that changed nothing (the web puts the old one back).
 - **The moved notice** appears only the next time Settings opens.
 - **Other deferred minors** (details in `.superpowers/sdd/2026-12-10-server-url-setting/progress.md`):
-  - core: `ServerUrl::parse` accepts `?` and `#`; `check_moved` returns Err when the old base is unreachable; `upload_to_server`'s error text says "already has data" for unreachable and refused servers;
-  - CLI: `prio server --json` prints two JSON documents; a corrupt `server.url` is silently refilled from the key; the CLI saves `server.url` before core refuses an upload;
+  - core: `ServerUrl::parse` accepts `?` and `#`; `check_moved` returns Err when the old base is unreachable;
+  - CLI: `prio server --json` prints two JSON documents; a corrupt `server.url` is silently refilled from the key;
   - web: a `clearKey` versus fill-in race; `MismatchOffer` may show a raw error; the unknown-account status doesn't point to Change → Upload;
-  - Android: a stale per-isolate prefs cache can let a late move overwrite a newer server; the join form's server field is filled only when empty; `serverUrl` is written before the pending-upload marker; background and foreground upload retries may overlap; `tool/e2e.sh` doesn't fail when its second server never starts;
-  - wasm: a clippy `collapsible_if` on the wasm target.
+  - Android: a stale per-isolate prefs cache can let a late move overwrite a newer server; the join form's server field is filled only when empty; background and foreground upload retries may overlap; `tool/e2e.sh` doesn't fail when its second server never starts;
+  - wasm: a clippy `collapsible_if` on the wasm target;
+  - tests: `engine.rs` tests leave `prio-join-*` dirs in the temp folder.
 
 ### Smaller loose ends
 - **Release-build check:** the emulator suite runs debug builds. Before a release, install the signed APK on the Pixel and check that a timed reminder fires and that Mark completed works. A release-build `tool/e2e.sh` scenario would automate this.
