@@ -408,13 +408,33 @@ async fn run(cli: Cli) -> Result<()> {
     let dir = data_dir(&cli)?;
     let json = cli.json;
     backfill_last_client(&dir);
-    // Commands that set the server again are the way out of a damaged setting.
-    let sets_server = matches!(
-        cli.cmd,
-        Cmd::Server { url: Some(_), .. } | Cmd::Login { .. } | Cmd::Logout { .. }
-    );
-    if !sets_server && files::server_setting_damaged(&dir) {
-        bail!("the server setting is unreadable: run prio server <url>");
+    // Commands that set the server again are the way out of a damaged
+    // setting. Commands that need the server stop; local ones only warn.
+    if files::server_setting_damaged(&dir) {
+        let sets_server = matches!(
+            cli.cmd,
+            Cmd::Server { url: Some(_), .. } | Cmd::Login { .. } | Cmd::Logout { .. }
+        );
+        let needs_server = matches!(
+            cli.cmd,
+            Cmd::Sync { .. }
+                | Cmd::Join { .. }
+                | Cmd::Pair
+                | Cmd::Account { .. }
+                | Cmd::Password { .. }
+                | Cmd::Devices { .. }
+                | Cmd::Token { .. }
+                | Cmd::Key { .. }
+                | Cmd::Taskwarrior { .. }
+                | Cmd::Server { .. }
+                | Cmd::KeyGenerate { .. }
+        );
+        if needs_server && !sets_server {
+            bail!("the server setting is unreadable: run prio server <url>");
+        }
+        if !sets_server {
+            eprintln!("warning: the server setting is unreadable: run prio server <url>");
+        }
     }
     fill_server(&dir);
     match cli.cmd {

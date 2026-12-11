@@ -1363,6 +1363,48 @@ fn a_damaged_pending_key_file_is_reported_and_set_aside() {
     );
 }
 
+/// A damaged pending file whose rotation actually went through: `--abort`
+/// says so and keeps the file for the new key.
+#[test]
+fn abort_with_a_damaged_file_after_a_committed_rotation_says_so() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    // This device's own session commits (as an interrupted `prio key rotate`
+    // would have), so it stays signed in.
+    let own = prio_core::sync::Session::new(
+        std::fs::read_to_string(a.join("session.token"))
+            .unwrap()
+            .trim()
+            .to_string(),
+    )
+    .unwrap();
+    let ea = engine();
+    let pending = block_on(api(&acct).rotate_begin(&own, &acct.password)).unwrap();
+    let up = SyncConfig::session(
+        &acct.server,
+        &own,
+        pending,
+        &EncryptionKey::generate(),
+        KeyFormat::Raw,
+        false,
+    );
+    block_on(ea.upload_to_server(up)).unwrap();
+    block_on(api(&acct).rotate_commit(&own, &acct.password)).unwrap();
+    std::fs::write(a.join("encryption.key.pending"), "{ damaged").unwrap();
+    let out = run(a, &["key", "rotate", "--abort"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stdout.contains("The key rotation went through"),
+        "{}",
+        out.all()
+    );
+    assert!(out.stdout.contains("prio login"), "{}", out.all());
+    assert!(a.join("encryption.key.pending.damaged").exists());
+}
+
 #[test]
 fn key_rotate_failure_before_commit_keeps_the_old_key() {
     use prio_core::test_support::{Fault, fault_proxy};

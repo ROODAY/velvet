@@ -1523,13 +1523,27 @@ pub async fn key_rotate_abort(engine: &Engine, dir: &Path, json: bool) -> Result
             // The abort above went through. The file may hold the only copy
             // of a key: move it aside, never delete it.
             let name = files::set_pending_key_aside(dir)?;
+            // The abort runs after any commit still in flight, so `me` is
+            // final: a different client id means the rotation went through.
+            let went_through = match (s.api.me(&s.session).await, files::read_account(dir)) {
+                (Ok(me), Some(a)) => me.client_id != a.client_id,
+                _ => false,
+            };
             if json {
-                return print_json(&serde_json::json!({ "aborted": true, "set_aside": name }));
+                return print_json(
+                    &serde_json::json!({ "aborted": true, "set_aside": name, "rotated": went_through }),
+                );
             }
             println!(
                 "{why}. It is set aside as {name}; delete it once you're sure it isn't needed."
             );
-            println!("No key rotation is pending now: the old key stays in use.");
+            if went_through {
+                println!(
+                    "The key rotation went through: the account has a new key, and this device's copy of it is in {name}. Run `prio login` with the new key."
+                );
+            } else {
+                println!("No key rotation is pending now: the old key stays in use.");
+            }
             return Ok(());
         }
         Settled::Nothing | Settled::Dropped => {}

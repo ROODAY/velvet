@@ -422,6 +422,16 @@ fn corrupt_server_setting_is_reported() {
         std::fs::read_to_string(a.join("server.url")).unwrap(),
         "not a url\n\n"
     );
+    // Local commands only warn.
+    let out = run(a, &["add", "local"], "");
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stderr.contains("the server setting is unreadable"),
+        "{}",
+        out.all()
+    );
+    assert!(prio(a, &["show"]).contains("local"));
+    assert!(fail(a, &["server"]).contains("the server setting is unreadable"));
     prio(a, &["server", &s.url, "--upload"]);
     assert_eq!(saved_server(a), s.url);
 }
