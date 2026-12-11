@@ -33,11 +33,11 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and again when accou
   - #14 and #16: the instant-sync and server-URL designs.
   - #15: prio-push.
 - **Merged 2026-12-10:** #19, A (server URL as a per-device setting, server moves, safe uploads). Not released yet; it ships with D.
-- **Done 2026-12-10, branch `feat/accounts-server`:** D's plan 1, the server (`crates/prio-server`, which replaces `crates/prio-push`). Details under D.
+- **Done 2026-12-10, PR #22 (branch `feat/accounts-server`, CI green, not merged yet):** D's plan 1, the server (`crates/prio-server`, which replaces `crates/prio-push`). Details under D.
 - **iOS is deferred** until the owner says otherwise.
 
 ### Tools on this machine
-- **Docker** runs only inside WSL: `wsl -e docker ...`.
+- **Docker** runs only inside WSL: `wsl -e docker ...`. The WSL VM shuts down a couple of minutes after the last `wsl` process exits, which stops every container; keep a `wsl -e sleep <seconds>` running in the background during long container work.
 - **The owner's Pixel** is reachable over `adb` when plugged in and unlocked (serial `<adb-serial>`). It has a second profile that `adb` can't reach, so pass `--user 0` to `adb install` and `pm`.
 - **Emulators:**
   - `Medium_Phone_API_36.0` (AVD folder `Medium_Phone.avd`) for everyday work. It has 4 GB RAM since 2026-12-10; the old config is backed up next to it as `config.ini.bak-2026-12-10`.
@@ -110,7 +110,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 ### D. Accounts: username and password (in progress, then billing)
 **Spec:** [`specs/2026-12-10-accounts-design.md`](specs/2026-12-10-accounts-design.md) (the brainstorm's answers are in it). **Plan 1:** [`plans/2026-12-10-accounts-1-server.md`](plans/2026-12-10-accounts-1-server.md); its "The five plans" list is the order:
 
-1. **The server: done** (branch `feat/accounts-server`).
+1. **The server: done** (PR #22, branch `feat/accounts-server`). If #22 isn't merged when plan 2 starts, branch plan 2 from `feat/accounts-server` and rebase onto `main` once it merges.
 2. **Core and CLI: next.** Account API client, key forms (24 words, raw string, legacy `prio1:`), key formats 1/2, key check, the session sync URL `<server>/s/<token>`, `PrioError::SignedOut`, conflict-checked rejoin (also in A's server-move flow, replacing Merge there), zxcvbn, every CLI command in the spec, the rare-case test that pins option 3's known miss, and moving prio-core's test setups to prio-server with seeded accounts. Write its plan from the spec first.
 3. Web: onboarding, pairing, Settings → Account/Devices, strength meter, signed-out and moved states, the `#/signup`, `#/reset` and `#/verify` routes the server's links point to.
 4. Android: as web, plus QR scanning and `tool/e2e.sh` scenarios.
@@ -122,6 +122,13 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - `prio-server.sqlite3`: accounts (Argon2id passwords), device sessions and scoped agent tokens, invites, email links, pairing grants, pending rotations, push registrations keyed to sessions.
 - The account API `<prefix>/account/api/*`: signup (`SIGNUP` closed/invite/open, with decoys for taken addresses while confirmation is on), login, sessions, tokens, password change, email verification and reset over SMTP, pairing, key rotation (`rotate/begin|commit|abort`, old id write-blocked meanwhile), account deletion with purge. Rate limits and link lifetimes are operator settings.
 - The operator CLI `prio-server admin` (`create-user [--client-id] [--allow-taskwarrior]`, `invite`, `reset-link`, `disable`/`enable`, `delete --yes`, `list`, `orphans`) and an hourly sweeper (decoys, unconfirmed accounts without data, expired registrations).
+
+**Checked end to end (2026-12-10)** against the `prio-server` image running in WSL, with today's (unchanged) clients:
+- web: the Playwright suite (521 passed; the one failure, webkit `dnd.spec.ts:111`, is a flake that also fails on the stock server), and driven by hand in Chrome;
+- Android: all 13 `tool/e2e.sh` scenarios on the emulator, and driven by hand;
+- the migration path (`admin create-user --client-id … --allow-taskwarrior`): both apps sync both ways with the CLI; with Taskwarrior off they show the key as rejected, keep local tasks, retry once a minute without a busy loop, and resume losslessly when it's back on; a key no account owns is refused; a disabled account recovers after `admin enable`.
+- Neither app has a push client yet, so the session-only `/push/register` changes nothing for them today.
+- For plan 2: `apps/web/e2e/fixtures.ts` silently spawns a stock server when `PRIO_SYNC_TARGET` isn't reachable, so a run aimed at prio-server can quietly test the stock server. Make it fail instead when moving the test setups to prio-server.
 
 **`ALLOW_ANY_CLIENT=true` is a test flag:** the plain route then serves any client id that no account owns (as the stock server did). CI's "prio-core's tests through prio-server" step and the image smoke test use it, and prio-core's tests rely on it until plan 2 moves them to seeded accounts. Never set it in a deployment.
 
