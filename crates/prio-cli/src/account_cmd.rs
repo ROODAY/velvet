@@ -407,12 +407,27 @@ async fn signed_in(
     // A pending key is settled by the account's client id, unless that is
     // still the old one: then a commit may be in flight, and only an abort
     // makes it final (`prio sync` or `prio key rotate --abort`).
-    if let Ok(Some(p)) = files::read_pending_key(dir)
-        && pending_outcome(p.client_id, p.old_client_id, false, Some(client_id))
-            != PendingOutcome::Keep
-        && let Err(e) = files::remove(dir, files::PENDING_KEY_FILE)
-    {
-        eprintln!("warning: {e}");
+    // A pending key of another account (another server or email) is never
+    // dropped: it may be the only copy of that account's new key.
+    if let Ok(Some(p)) = files::read_pending_key(dir) {
+        let outcome = pending_outcome(p.client_id, p.old_client_id, false, Some(client_id));
+        let this_account = account
+            .as_ref()
+            .is_some_and(|a| same_account(a, server, email));
+        let done = match outcome {
+            PendingOutcome::Keep => Ok(()),
+            PendingOutcome::Drop if !this_account => {
+                files::set_pending_key_aside(dir).map(|name| {
+                    eprintln!(
+                        "The new key of a key replacement for another account was kept as {name}."
+                    )
+                })
+            }
+            _ => files::remove(dir, files::PENDING_KEY_FILE).map(|_| ()),
+        };
+        if let Err(e) = done {
+            eprintln!("warning: {e}");
+        }
     }
     // Signed in from here on: what's left only warns.
     if let Err(e) = files::write_server(dir, server, Some(Utc::now())) {

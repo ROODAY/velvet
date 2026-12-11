@@ -358,6 +358,53 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
     assert_eq!(cli_titles(b), ["mine", "new account's", "offline"]);
 }
 
+/// A pending key settles on sign-in by the account's client id. Signing in
+/// to another account keeps another account's pending key (set aside: it
+/// may be the only copy of its new key); for the same account it's dropped.
+#[test]
+fn login_keeps_another_accounts_pending_key() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    let pending_file = |key: &EncryptionKey| {
+        remember_secret(&key.to_raw());
+        serde_json::json!({
+            "client_id": uuid::Uuid::new_v4(),
+            "old_client_id": uuid::Uuid::new_v4(),
+            "key": key.to_raw(),
+        })
+        .to_string()
+    };
+    // Same account: neither id is the account's now, so it's dropped.
+    std::fs::write(
+        a.join("encryption.key.pending"),
+        pending_file(&EncryptionKey::generate()),
+    )
+    .unwrap();
+    login_ok(a, &srv.url, &acct.email, &[], &[]);
+    assert!(!a.join("encryption.key.pending").exists());
+    assert!(!a.join("encryption.key.pending.damaged").exists());
+
+    // Another account: kept aside, unchanged.
+    let text = pending_file(&EncryptionKey::generate());
+    std::fs::write(a.join("encryption.key.pending"), &text).unwrap();
+    let other = new_account(&srv);
+    let out = login_ok(a, &srv.url, &other.email, &[""], &["--keep-server"]);
+    assert!(
+        out.stderr.contains("encryption.key.pending.damaged"),
+        "{}",
+        out.all()
+    );
+    assert!(!a.join("encryption.key.pending").exists());
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key.pending.damaged")).unwrap(),
+        text
+    );
+    assert_eq!(account_json(a)["email"], other.email);
+}
+
 #[test]
 fn login_unconfirmed_wording_follows_info() {
     let Some(srv) = spawn_prio_server(false) else {
