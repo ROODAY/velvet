@@ -201,20 +201,18 @@ fn prio_server_bin() -> std::path::PathBuf {
         .join(format!("prio-server{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Whether `GET /healthz` on `port` answers `200`.
-fn healthy(port: u16) -> bool {
+/// The raw answer to `GET <path>` on `port`, or `None` without one.
+fn get(port: u16, path: &str) -> Option<String> {
     use std::io::{Read, Write};
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(1))
-    else {
-        return false;
-    };
+    let mut s =
+        std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(1)).ok()?;
     let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-    let req = "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     let mut answer = String::new();
-    s.write_all(req.as_bytes()).is_ok()
-        && s.read_to_string(&mut answer).is_ok()
-        && answer.starts_with("HTTP/1.1 200")
+    s.write_all(req.as_bytes()).ok()?;
+    s.read_to_string(&mut answer).ok()?;
+    Some(answer)
 }
 
 /// Starts a fresh prio-server ([`prio_server_bin`]) with `PREFIX=/sync`,
@@ -223,8 +221,11 @@ fn healthy(port: u16) -> bool {
 /// answers. Returns `None` (after an `eprintln!`) when the binary is
 /// missing locally, so the test can skip. Panics if `CI` is set and it is
 /// missing.
+///
+/// The port is picked by binding and dropping a listener, so a test running
+/// in parallel can take it first. A server that exits early, or a port
+/// answered by another process, is retried on a new port (three tries).
 pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
-    use std::process::{Command, Stdio};
     let bin = prio_server_bin();
     if !bin.is_file() {
         if std::env::var_os("CI").is_some() {
@@ -239,6 +240,23 @@ pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
         );
         return None;
     }
+    let mut why = Vec::new();
+    for _ in 0..3 {
+        match try_spawn_prio_server(&bin, allow_any_client) {
+            Ok(server) => return Some(server),
+            Err(e) => why.push(e),
+        }
+    }
+    panic!("prio-server did not start in 3 tries:\n{}", why.join("\n"));
+}
+
+/// One try of [`spawn_prio_server`] on a fresh port. On `Err` the child is
+/// stopped and its directory removed (by dropping the [`PrioServer`]).
+fn try_spawn_prio_server(
+    bin: &std::path::Path,
+    allow_any_client: bool,
+) -> Result<PrioServer, String> {
+    use std::process::{Command, Stdio};
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .expect("a free local port")
@@ -257,37 +275,62 @@ pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
         ("RATE_LOGIN_IP_PER_MIN", unlimited()),
         ("RATE_PAIR_PER_MIN", unlimited()),
         ("ALLOW_ANY_CLIENT", allow_any_client.to_string()),
+        // The "listening" line below is logged at info.
+        ("LOG_LEVEL", "info".into()),
     ];
     let log_path = dir.join("server.log");
-    let log = std::fs::File::create(&log_path).expect("create the server's log");
-    let child = Command::new(&bin)
+    let opened = std::fs::File::create(&log_path).and_then(|out| Ok((out.try_clone()?, out)));
+    let (out, err) = match opened {
+        Ok(files) => files,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("create the server's log: {e}");
+        }
+    };
+    let child = match Command::new(bin)
         .envs(env.iter().map(|(k, v)| (*k, v)))
         .env_remove("SMTP_URL")
         .env_remove("SMTP_FROM")
-        .stdout(Stdio::null())
-        .stderr(log)
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err))
         .spawn()
-        .unwrap_or_else(|e| panic!("start {}: {e}", bin.display()));
+    {
+        Ok(child) => child,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("start {}: {e}", bin.display());
+        }
+    };
     let mut server = PrioServer {
         url: format!("http://127.0.0.1:{port}/sync"),
-        bin,
+        bin: bin.to_path_buf(),
         env,
         child,
         dir,
     };
+    let log = || std::fs::read_to_string(&log_path).unwrap_or_default();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !healthy(port) {
+    loop {
         if let Ok(Some(status)) = server.child.try_wait() {
-            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            panic!("prio-server exited ({status}) before it was healthy:\n{log}");
+            return Err(format!("port {port}: exited ({status}):\n{}", log()));
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "prio-server did not answer /healthz"
-        );
+        // Only this child logs that it bound the port; then the answers are its own.
+        if log().contains("prio-server listening")
+            && get(port, "/healthz").is_some_and(|a| a.starts_with("HTTP/1.1 200"))
+        {
+            let root = get(port, "/sync/").unwrap_or_default();
+            if root.starts_with("HTTP/1.1 200") && root.contains("Prio server v") {
+                return Ok(server);
+            }
+            return Err(format!(
+                "port {port}: GET /sync/ is not prio-server's:\n{root}"
+            ));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("port {port}: no answer on /healthz:\n{}", log()));
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    Some(server)
 }
 
 /// The password of every [`Account`].
@@ -346,9 +389,28 @@ impl Account {
     /// address is confirmed and the plain route is on), its password set
     /// through the printed link, then signed in. For [`Account::legacy_key`].
     pub async fn legacy(server: &PrioServer) -> Account {
+        Account::legacy_with(
+            server,
+            uuid::Uuid::new_v4(),
+            crate::key::EncryptionKey::generate(),
+        )
+        .await
+    }
+
+    /// The same key format 1 account (client id and key, a new address) made
+    /// on `server`, where it has no data yet: what a server the account moves
+    /// to holds before the upload.
+    pub async fn legacy_on(&self, server: &PrioServer) -> Account {
+        Account::legacy_with(server, self.client_id, self.key.clone()).await
+    }
+
+    async fn legacy_with(
+        server: &PrioServer,
+        client_id: uuid::Uuid,
+        key: crate::key::EncryptionKey,
+    ) -> Account {
         let url = crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid");
         let email = Account::email();
-        let client_id = uuid::Uuid::new_v4();
         let printed = server.admin(&[
             "create-user",
             &email,
@@ -377,7 +439,7 @@ impl Account {
             password: TEST_PASSWORD.to_string(),
             session: signed.session,
             client_id,
-            key: crate::key::EncryptionKey::generate(),
+            key,
             format: signed.key_format,
         }
     }
@@ -522,16 +584,21 @@ impl FaultProxy {
 }
 
 /// Starts a [`FaultProxy`] in front of the server at `backend`
-/// (`http://host:port`).
+/// (`http://host:port`, with a path or without). The proxy's URL has the
+/// same path, and requests are passed on with theirs unchanged.
 pub fn fault_proxy(backend: &str) -> FaultProxy {
     use std::io::{BufRead, BufReader, Read, Write};
-    let addr = backend
-        .trim_start_matches("http://")
-        .trim_end_matches('/')
-        .to_string();
+    let rest = backend.trim_start_matches("http://").trim_end_matches('/');
+    let (addr, base_path) = match rest.find('/') {
+        Some(i) => (rest[..i].to_string(), &rest[i..]),
+        None => (rest.to_string(), ""),
+    };
     let faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault)>>> = Default::default();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a local port");
-    let url = format!("http://{}", listener.local_addr().expect("local address"));
+    let url = format!(
+        "http://{}{base_path}",
+        listener.local_addr().expect("local address")
+    );
     let shared = faults.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {

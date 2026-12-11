@@ -427,6 +427,52 @@ fn moved_base(
     (!downgrade && new != *old).then_some(new)
 }
 
+/// What [`check_key`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCheck {
+    /// The account has data and the key decrypts it.
+    Unlocks,
+    /// The account has no data, so any key fits.
+    NoData,
+}
+
+/// Whether `cfg`'s key opens the account's data, without uploading anything.
+/// It reads the nil version's child through TaskChampion's remote server: a
+/// version (it decrypted) is [`KeyCheck::Unlocks`], a decrypt failure is
+/// [`PrioError::WrongKey`]. With no such version (`NoSuchVersion`, or the
+/// `410` of a history that starts elsewhere) the latest snapshot decides:
+/// one that decrypts unlocks, one that doesn't is the wrong key, none is
+/// [`KeyCheck::NoData`]. Other errors are [`map_sync_error`]'s.
+pub async fn check_key(cfg: &SyncConfig) -> Result<KeyCheck> {
+    let mut server = raw_server(cfg).await?;
+    check_key_on(server.as_mut()).await
+}
+
+async fn check_key_on(server: &mut dyn Server) -> Result<KeyCheck> {
+    match server.get_child_version(Uuid::nil()).await {
+        Ok(GetVersionResult::Version { .. }) => return Ok(KeyCheck::Unlocks),
+        Ok(GetVersionResult::NoSuchVersion) => {}
+        Err(taskchampion::Error::Server(s)) if http_status(&s) == Some(410) => {}
+        Err(e) => return Err(key_error(e)),
+    }
+    match server.get_snapshot().await {
+        Ok(Some(_)) => Ok(KeyCheck::Unlocks),
+        Ok(None) => Ok(KeyCheck::NoData),
+        Err(e) => Err(key_error(e)),
+    }
+}
+
+/// [`PrioError::WrongKey`] for a decrypt failure, else [`map_sync_error`].
+fn key_error(e: taskchampion::Error) -> PrioError {
+    if let taskchampion::Error::Other(a) = &e {
+        let root = a.chain().last().map(|c| c.to_string()).unwrap_or_default();
+        if root.starts_with("error while unsealing") {
+            return PrioError::WrongKey;
+        }
+    }
+    map_sync_error(e)
+}
+
 /// The server every sync goes through: `cfg`'s sync server behind the
 /// [`GuardedServer`] check.
 pub(crate) async fn connect(cfg: &SyncConfig) -> Result<Box<dyn Server>> {
@@ -1231,5 +1277,50 @@ mod tests {
         let mut g = guarded(none);
         let e = upload(&mut g).await.unwrap_err();
         assert!(matches!(map_sync_error(e), PrioError::UnknownAccount(_)));
+    }
+
+    /// `check_key`'s reading of each answer (the scripted server has no
+    /// snapshot); it never uploads.
+    #[tokio::test]
+    async fn check_key_answers() {
+        async fn check(answer: fn() -> TcResult<GetVersionResult>) -> Result<KeyCheck> {
+            let mut s = Scripted {
+                check: answer,
+                added: 0,
+            };
+            let r = check_key_on(&mut s).await;
+            assert_eq!(s.added, 0);
+            r
+        }
+        let version = || {
+            Ok(GetVersionResult::Version {
+                version_id: Uuid::new_v4(),
+                parent_version_id: Uuid::nil(),
+                history_segment: Vec::new(),
+            })
+        };
+        assert_eq!(check(version).await, Ok(KeyCheck::Unlocks));
+        let none = || Ok(GetVersionResult::NoSuchVersion);
+        assert_eq!(check(none).await, Ok(KeyCheck::NoData));
+        let gone = || {
+            Err(srv(
+                "http://h/s/x/v1/client/get-child-version/00000000-0000-0000-0000-000000000000 responded with 410 Gone",
+            ))
+        };
+        assert_eq!(check(gone).await, Ok(KeyCheck::NoData));
+        let sealed = || {
+            use anyhow::Context;
+            Err(taskchampion::Error::Other(
+                Err::<(), _>(anyhow::anyhow!("error while unsealing encrypted value: x"))
+                    .context("ctx")
+                    .unwrap_err(),
+            ))
+        };
+        assert_eq!(check(sealed).await, Err(PrioError::WrongKey));
+        let offline = || Err(srv("error sending request for url (http://h/v1/x)"));
+        assert!(matches!(
+            check(offline).await,
+            Err(PrioError::SyncUnreachable(_))
+        ));
     }
 }
