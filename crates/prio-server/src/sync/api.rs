@@ -137,11 +137,15 @@ async fn add_version(
     let sender = sender.map(|Extension(SenderSession(id))| id);
     let account = account.map(|Extension(SyncAccount(id))| id);
     let _writes = state.sync_writes.read().await;
-    if let Some(account) = account
-        && let Err(resp) = recheck_write(&state, account, sender, client_id).await
-    {
-        return resp;
-    }
+    // Pushed after the upload: the account's other sessions, unless this is
+    // a rotation's pending id, which only the rotating device uses.
+    let push = match account {
+        Some(account) => match recheck_write(&state, account, sender, client_id).await {
+            Ok(owner) => (owner.client_id == client_id).then_some(account),
+            Err(resp) => return resp,
+        },
+        None => None,
+    };
 
     let core = state.clone();
     let result = on_core(move || async move {
@@ -167,7 +171,7 @@ async fn add_version(
     match result {
         Ok((AddVersionResult::Ok(version_id), urgency)) => {
             // An id no account owns (`ALLOW_ANY_CLIENT`) has nobody to push.
-            if let Some(account) = account {
+            if let Some(account) = push {
                 state.pusher.upload(account, sender);
             }
             let mut resp = StatusCode::OK.into_response();

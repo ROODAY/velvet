@@ -13,7 +13,7 @@ use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::test_support::{Account as Key, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
-use prio_server::accounts::db::{Account, Session, SessionKind};
+use prio_server::accounts::db::{Account, EmailPurpose, Session, SessionKind};
 use prio_server::accounts::scopes::Scopes;
 use prio_server::mail::MemoryMailer;
 use prio_server::sync::storage::SyncStorage;
@@ -383,16 +383,17 @@ async fn untouched_session(s: &TestServer, account: &Account) -> (Session, Strin
     .unwrap()
 }
 
-/// An add-version whose body is only partly sent: the gate has passed it,
-/// the handler waits for the rest.
+/// A request whose body is only partly sent: the gate (or the account
+/// API's session check) has passed it, the handler waits for the rest.
 struct SlowWrite {
     stream: TcpStream,
-    rest: &'static [u8],
+    rest: Vec<u8>,
 }
 
 const BODY: &[u8] = b"opaque segment";
 
 impl SlowWrite {
+    /// An add-version on the session route.
     async fn start(
         s: &TestServer,
         session: &Session,
@@ -401,46 +402,74 @@ impl SlowWrite {
         parent: Uuid,
     ) -> SlowWrite {
         let url = s.s(token);
-        let (host, path) = url
-            .strip_prefix("http://")
+        let path = url.split_once("//").unwrap().1.split_once('/').unwrap().1;
+        let head = format!(
+            "POST /{path}/v1/client/add-version/{parent} HTTP/1.1\r\n\
+             X-Client-Id: {client}\r\nContent-Type: {SEGMENT}\r\n"
+        );
+        SlowWrite::open(s, session, head, BODY.to_vec()).await
+    }
+
+    /// An account API call with `token`, `{"password": ...}` as its body.
+    async fn account_call(s: &TestServer, session: &Session, token: &str, path: &str) -> SlowWrite {
+        let base = s.base.split_once("//").unwrap().1;
+        let prefix = base.find('/').map_or("", |at| &base[at..]);
+        let head = format!(
+            "POST {prefix}/account/api/{path} HTTP/1.1\r\n\
+             Authorization: Bearer {token}\r\nContent-Type: application/json\r\n"
+        );
+        let body = json!({ "password": PASSWORD }).to_string().into_bytes();
+        SlowWrite::open(s, session, head, body).await
+    }
+
+    /// Sends `head` and the start of `body`, then waits until `session` was
+    /// used (its `last_used_ms` moved), which shows the request got past
+    /// the session check.
+    async fn open(s: &TestServer, session: &Session, head: String, body: Vec<u8>) -> SlowWrite {
+        let used = |sessions: &[Session]| {
+            sessions
+                .iter()
+                .find(|x| x.id == session.id)
+                .map(|x| x.last_used_ms)
+        };
+        let before = used(&s.db.sessions(session.account_id).await.unwrap()).unwrap();
+        let host = s
+            .base
+            .split_once("//")
             .unwrap()
-            .split_once('/')
+            .1
+            .split('/')
+            .next()
             .unwrap();
         let mut stream = TcpStream::connect(host).await.unwrap();
         let head = format!(
-            "POST /{path}/v1/client/add-version/{parent} HTTP/1.1\r\nHost: {host}\r\n\
-             X-Client-Id: {client}\r\nContent-Type: {SEGMENT}\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n",
-            BODY.len()
+            "{head}Host: {host}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
         );
         stream.write_all(head.as_bytes()).await.unwrap();
-        stream.write_all(&BODY[..3]).await.unwrap();
+        stream.write_all(&body[..3]).await.unwrap();
         stream.flush().await.unwrap();
-        // Wait until the gate has let it through.
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             let sessions = s.db.sessions(session.account_id).await.unwrap();
-            if sessions
-                .iter()
-                .any(|x| x.id == session.id && x.last_used_ms > 0)
-            {
+            if used(&sessions).is_some_and(|at| at > before) {
                 break;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the gate never passed it"
+                "the session check never passed it"
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         SlowWrite {
             stream,
-            rest: &BODY[3..],
+            rest: body[3..].to_vec(),
         }
     }
 
     /// Sends the rest of the body: the response's status and error code.
     async fn finish(mut self) -> (u16, String) {
-        self.stream.write_all(self.rest).await.unwrap();
+        self.stream.write_all(&self.rest).await.unwrap();
         let mut resp = Vec::new();
         self.stream.read_to_end(&mut resp).await.unwrap();
         let resp = String::from_utf8_lossy(&resp);
@@ -475,12 +504,177 @@ async fn writes_that_passed_the_gate_earlier_never_land_on_the_old_id() {
         (423, "rotation_in_progress".into())
     );
 
-    // The second lands after commit purged the old id: refused, and the old
-    // id stays empty (it would otherwise be created again).
+    // The second lands after commit purged the old id (and revoked its
+    // session): refused, and the old id stays empty (it would otherwise be
+    // created again).
     assert_eq!(sync(&s, &token, pending, Uuid::nil()).await.0, 200);
     assert_eq!(rotate(&s, "commit", &token).await.status, 200);
-    assert_eq!(before_commit.finish().await, (403, "wrong_client".into()));
+    assert_eq!(before_commit.finish().await, (401, "signed_out".into()));
     assert!(!has_versions(dir.path(), old).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_that_passed_the_gate_does_not_land_after_disable_or_revoke() {
+    let dir = TempDir::new().unwrap();
+    let s = start_in(dir.path()).await;
+    let (_, client) = signup(&s, "ana@example.com").await;
+    let account = s.db.account_by_client_id(client).await.unwrap().unwrap();
+
+    let (revoked, revoked_token) = untouched_session(&s, &account).await;
+    let write = SlowWrite::start(&s, &revoked, &revoked_token, client, Uuid::nil()).await;
+    s.db.revoke_session(revoked.id).await.unwrap();
+    assert_eq!(write.finish().await, (401, "signed_out".into()));
+    assert!(!has_versions(dir.path(), client).await);
+
+    let (slow, slow_token) = untouched_session(&s, &account).await;
+    let write = SlowWrite::start(&s, &slow, &slow_token, client, Uuid::nil()).await;
+    s.db.set_disabled(account.id, true).await.unwrap();
+    assert_eq!(write.finish().await, (403, "account_disabled".into()));
+    assert!(!has_versions(dir.path(), client).await);
+}
+
+/// A server whose clock the test moves (to make a session's use show again).
+async fn start_with_clock(dir: &Path, clock: Arc<ManualClock>) -> TestServer {
+    let tweak = |c: &mut Config| {
+        c.allow_any_client = false;
+        c.signup = SignupMode::Open;
+    };
+    let build =
+        move |cfg| PrioServer::with_mailer(cfg, Arc::new(MemoryMailer::default()), clock).unwrap();
+    TestServer::start_built(dir, tweak, build).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_begin_from_a_session_another_commit_revoked_is_signed_out() {
+    let dir = TempDir::new().unwrap();
+    let s = start_in(dir.path()).await;
+    let (token_a, old) = signup(&s, "ana@example.com").await;
+    let account = s.db.account_by_client_id(old).await.unwrap().unwrap();
+    let (b, token_b) = untouched_session(&s, &account).await;
+
+    // B's begin is past the session check when A's rotation commits.
+    let stale = SlowWrite::account_call(&s, &b, &token_b, "rotate/begin").await;
+    let pending = begin(&s, &token_a).await;
+    let v = version_id(&add_version(&s.s(&token_a), pending, Uuid::nil()).await);
+    assert_eq!(rotate(&s, "commit", &token_a).await.status, 200);
+
+    assert_eq!(stale.finish().await, (401, "signed_out".into()));
+    assert_eq!(s.db.rotation(account.id).await.unwrap(), None);
+    // The rotated account takes writes.
+    assert_eq!(sync(&s, &token_a, pending, v).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_from_a_session_revoked_meanwhile_is_signed_out() {
+    let dir = TempDir::new().unwrap();
+    let clock = Arc::new(ManualClock::default());
+    let s = start_with_clock(dir.path(), clock.clone()).await;
+    let (token_b, old) = signup(&s, "ana@example.com").await;
+    let account = s.db.account_by_client_id(old).await.unwrap().unwrap();
+    let (a, token_a) = untouched_session(&s, &account).await;
+    let pending = begin(&s, &token_a).await;
+    assert_eq!(sync(&s, &token_a, pending, Uuid::nil()).await.0, 200);
+
+    // A's commit is past the session check when B revokes A.
+    clock.advance(Duration::from_secs(120));
+    let commit = SlowWrite::account_call(&s, &a, &token_a, "rotate/commit").await;
+    let resp = reqwest::Client::new()
+        .delete(format!("{}/account/api/sessions/{}", s.base, a.id))
+        .bearer_auth(&token_b)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    assert_eq!(commit.finish().await, (401, "signed_out".into()));
+    // Nothing moved, and B is still signed in.
+    let me = get(&s, "me", &token_b).await;
+    assert_eq!(me.status, 200, "{}", me.body);
+    assert_eq!(me.uuid("client_id"), old);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rotation_whose_session_is_gone_does_not_block_writes() {
+    let dir = TempDir::new().unwrap();
+    let s = start_in(dir.path()).await;
+    let (token_a, old) = signup(&s, "ana@example.com").await;
+    let token_b = login(&s, "ana@example.com").await;
+    let on = post(&s, "taskwarrior", Some(&token_a), json!({ "on": true })).await;
+    assert_eq!(on.status, 200, "{}", on.body);
+    let v1 = version_id(&add_version(&s.s(&token_a), old, Uuid::nil()).await);
+    let pending = begin(&s, &token_a).await;
+    assert_eq!(
+        sync(&s, &token_b, old, v1).await,
+        (423, "rotation_in_progress".into())
+    );
+    let plain = answer(add_version(&s.base, old, v1).await).await;
+    assert_eq!((plain.status, plain.error()), (423, "rotation_in_progress"));
+
+    // The rotating device signs out: the old id takes writes on both routes.
+    assert_eq!(
+        post(&s, "logout", Some(&token_a), json!({})).await.status,
+        204
+    );
+    let v2 = version_id(&add_version(&s.s(&token_b), old, v1).await);
+    let plain = add_version(&s.base, old, v2).await;
+    assert_eq!(plain.status(), 200);
+    // Nobody can use the pending id or commit; abort still clears it.
+    assert_eq!(
+        sync(&s, &token_b, pending, Uuid::nil()).await,
+        (403, "wrong_client".into())
+    );
+    let commit = rotate(&s, "commit", &token_b).await;
+    assert_eq!((commit.status, commit.error()), (409, "no_rotation"));
+    assert_eq!(rotate(&s, "abort", &token_b).await.status, 204);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reset_ends_the_write_block_of_a_rotation_it_signed_out() {
+    let dir = TempDir::new().unwrap();
+    let s = start_in(dir.path()).await;
+    let (token, old) = signup(&s, "ana@example.com").await;
+    let account = s.db.account_by_client_id(old).await.unwrap().unwrap();
+    let on = post(&s, "taskwarrior", Some(&token), json!({ "on": true })).await;
+    assert_eq!(on.status, 200, "{}", on.body);
+    let v1 = version_id(&add_version(&s.s(&token), old, Uuid::nil()).await);
+    begin(&s, &token).await;
+
+    let now = common::now_ms();
+    let (_, link) =
+        s.db.create_email_token(account.id, EmailPurpose::Reset, now + 3_600_000, now)
+            .await
+            .unwrap();
+    let reset = post(
+        &s,
+        "reset/confirm",
+        None,
+        json!({ "token": link, "new_password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(reset.status, 204, "{}", reset.body);
+
+    let v2 = version_id(&add_version(&s.base, old, v1).await);
+    let fresh = login(&s, "ana@example.com").await;
+    assert_eq!(sync(&s, &fresh, old, v2).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_to_the_pending_id_push_nobody() {
+    let dir = TempDir::new().unwrap();
+    let s = start_in(dir.path()).await;
+    let (token_a, old) = signup(&s, "ana@example.com").await;
+    let token_b = login(&s, "ana@example.com").await;
+    let push = Endpoint::start().await;
+    assert_eq!(s.register(&token_b, &push.url("b")).await, 204);
+
+    assert_eq!(sync(&s, &token_a, old, Uuid::nil()).await.0, 200);
+    push.wait_for("b", 1).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let pending = begin(&s, &token_a).await;
+    assert_eq!(sync(&s, &token_a, pending, Uuid::nil()).await.0, 200);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(push.count("b"), 1);
 }
 
 // ---- the sweeper ----

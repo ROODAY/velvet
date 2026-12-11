@@ -14,8 +14,11 @@
 //! account with `403 email_unconfirmed`; decoys (their sessions, and their
 //! client ids on the plain route) get the same answer always.
 //!
-//! On either route, while the account has a pending rotation, its old client
-//! id is marked [`WriteBlocked`]. Refusals are JSON `{"error": "<code>"}`.
+//! On either route, while the account has a pending rotation whose session
+//! is still live, its old client id is marked [`WriteBlocked`]. (Once the
+//! rotating session is gone nobody can finish the rotation, so it no longer
+//! blocks; its row waits for a begin, abort or delete to purge it.)
+//! Refusals are JSON `{"error": "<code>"}`.
 //!
 //! [`log_request`] logs every request with any `/s/<token>/` path segment
 //! redacted.
@@ -130,7 +133,7 @@ pub(crate) async fn session(
     if !session.scopes.contains(Scopes::SYNC) {
         return missing_scope(Scopes::SYNC);
     }
-    let rotation = match state.db.rotation(account.id).await {
+    let rotation = match state.db.live_rotation(account.id, now).await {
         Ok(r) => r,
         Err(e) => return db_failed(e),
     };
@@ -153,20 +156,22 @@ pub(crate) async fn session(
     pass(req, next, client, Some(account.id), blocked).await
 }
 
-/// The rotation part of the gate's check again, for a write about to land:
-/// the gate ran before the body arrived, and a rotation may have begun,
-/// been replaced or committed since. `client` must still be `account`'s id
-/// with no rotation pending (else `423 rotation_in_progress`), or the
-/// pending id of a rotation `sender` began. Otherwise `403 wrong_client` on
-/// the session route, `401 sign_in_required` on the plain one (no
-/// `sender`), as the gate would answer now. Call it holding
+/// The gate's check again, for a write about to land: the gate ran before
+/// the body arrived, and since then the account may have been disabled, the
+/// sending session revoked (`403 account_disabled`, `401 signed_out`), or a
+/// rotation begun, replaced or committed. `client` must still be
+/// `account`'s id with no live rotation pending (else `423
+/// rotation_in_progress`), or the pending id of a live rotation `sender`
+/// began. Otherwise `403 wrong_client` on the session route, `401
+/// sign_in_required` on the plain one (no `sender`), as the gate would
+/// answer now. Returns the account as it is now. Call it holding
 /// `AppState::sync_writes` shared, until the write is done.
 pub(crate) async fn recheck_write(
     state: &AppState,
     account: i64,
     sender: Option<i64>,
     client: Uuid,
-) -> Result<(), Response> {
+) -> Result<Account, Response> {
     let refused = || match sender {
         Some(_) => refuse(StatusCode::FORBIDDEN, "wrong_client"),
         None => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
@@ -174,15 +179,32 @@ pub(crate) async fn recheck_write(
     let Some(owner) = state.db.account_by_id(account).await.map_err(db_failed)? else {
         return Err(refused());
     };
-    let rotation = state.db.rotation(account).await.map_err(db_failed)?;
+    if owner.disabled {
+        return Err(refuse(StatusCode::FORBIDDEN, "account_disabled"));
+    }
+    let now = state.now_ms();
+    if let Some(sender) = sender
+        && !state
+            .db
+            .session_live(sender, now)
+            .await
+            .map_err(db_failed)?
+    {
+        return Err(refuse(StatusCode::UNAUTHORIZED, "signed_out"));
+    }
+    let rotation = state
+        .db
+        .live_rotation(account, now)
+        .await
+        .map_err(db_failed)?;
     if client == owner.client_id {
         return match rotation {
-            None => Ok(()),
+            None => Ok(owner),
             Some(_) => Err(refuse(StatusCode::LOCKED, "rotation_in_progress")),
         };
     }
     match rotation {
-        Some(r) if r.pending_client_id == client && Some(r.session_id) == sender => Ok(()),
+        Some(r) if r.pending_client_id == client && Some(r.session_id) == sender => Ok(owner),
         _ => Err(refused()),
     }
 }
@@ -216,7 +238,7 @@ pub(crate) async fn plain(
             refuse(StatusCode::FORBIDDEN, "email_unconfirmed")
         }
         Some(account) if account.allow_taskwarrior => {
-            let blocked = match state.db.rotation(account.id).await {
+            let blocked = match state.db.live_rotation(account.id, state.now_ms()).await {
                 Ok(r) => r.is_some(),
                 Err(e) => return db_failed(e),
             };

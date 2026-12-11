@@ -751,6 +751,23 @@ impl Db {
         .await
     }
 
+    /// Whether session `id` exists (an account's or a decoy) and hasn't
+    /// expired.
+    pub async fn session_live(&self, id: i64, now_ms: i64) -> Result<bool> {
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT 1 FROM sessions
+                     WHERE id = ?1 AND (expires_ms IS NULL OR expires_ms > ?2)",
+                    params![id, now_ms],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some())
+        })
+        .await
+    }
+
     /// The account's sessions, oldest first.
     pub async fn sessions(&self, account_id: i64) -> Result<Vec<Session>> {
         self.run(move |conn| {
@@ -978,6 +995,33 @@ impl Db {
                     "SELECT pending_client_id, session_id, started_ms FROM rotations
                      WHERE account_id = ?1",
                     [account_id],
+                    |r| {
+                        Ok(Rotation {
+                            account_id,
+                            pending_client_id: uuid_at(r, 0)?,
+                            session_id: r.get(1)?,
+                            started_ms: r.get(2)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    /// The account's pending rotation, if the session that began it is still
+    /// live: only such a rotation blocks the old id's writes. (A rotation
+    /// whose session is gone can't be committed; it stays until a begin,
+    /// abort or delete purges it.)
+    pub async fn live_rotation(&self, account_id: i64, now_ms: i64) -> Result<Option<Rotation>> {
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT r.pending_client_id, r.session_id, r.started_ms FROM rotations r
+                     JOIN sessions s ON s.id = r.session_id AND s.account_id = r.account_id
+                     WHERE r.account_id = ?1
+                         AND (s.expires_ms IS NULL OR s.expires_ms > ?2)",
+                    params![account_id, now_ms],
                     |r| {
                         Ok(Rotation {
                             account_id,

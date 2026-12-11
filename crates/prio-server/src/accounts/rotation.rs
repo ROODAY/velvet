@@ -94,6 +94,7 @@ pub(super) async fn begin(State(state): State<Arc<AppState>>, req: Request) -> A
     let caller = authorize(&state, req).await?;
     let account = caller.account.id;
     let _writes = state.sync_writes.write().await;
+    current(&state, &caller).await?;
     // The replaced rotation's rows go first: if purging fails, its row
     // stays, and the next begin or an abort purges again.
     let replaced = state.db.rotation(account).await?;
@@ -114,6 +115,7 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
     let caller = authorize(&state, req).await?;
     let account = caller.account.id;
     let _writes = state.sync_writes.write().await;
+    current(&state, &caller).await?;
     let rotation = state
         .db
         .rotation(account)
