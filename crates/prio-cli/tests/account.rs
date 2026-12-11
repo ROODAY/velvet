@@ -523,6 +523,28 @@ fn logout_keeps_data_and_remove_data_removes_it() {
     let err = fail(a, &["logout", "--remove-data"]);
     assert!(err.contains("--yes"), "{err}");
     assert!(a.join("session.token").exists() && a.join("encryption.key").exists());
+    // Leftovers of the engine and the CLI go too; anything else stays, and
+    // nothing below the data dir is touched.
+    let tmp = format!(".session.token.{}.tmp", uuid::Uuid::new_v4());
+    let leftovers = [
+        "taskchampion.prio-wipe-pending",
+        "upload-pending.json.tmp",
+        "encryption.key.pending.damaged",
+        "encryption.key.pending.damaged.2",
+        &tmp,
+    ];
+    let other_tmp = format!(".notes.{}.tmp", uuid::Uuid::new_v4());
+    let unrelated = [
+        "notes.txt",
+        "encryption.key.pending.damagedx",
+        ".session.token.tmp",
+        &other_tmp,
+    ];
+    for f in leftovers.iter().chain(&unrelated) {
+        std::fs::write(a.join(f), "x").unwrap();
+    }
+    std::fs::create_dir(a.join("sub")).unwrap();
+    std::fs::write(a.join("sub").join("encryption.key.pending.damaged"), "x").unwrap();
     let out = ok(a, &["logout", "--remove-data", "--yes"]);
     for f in [
         "session.token",
@@ -531,10 +553,21 @@ fn logout_keeps_data_and_remove_data_removes_it() {
         "last_client_id",
         "server.url",
         "taskchampion.sqlite3",
-    ] {
+    ]
+    .iter()
+    .chain(&leftovers)
+    {
         assert!(!a.join(f).exists(), "{f} still there");
-        assert!(out.contains(f), "{f} not reported: {out}");
+        assert!(out.contains(*f), "{f} not reported: {out}");
     }
+    for f in &unrelated {
+        assert!(a.join(f).exists(), "{f} removed");
+    }
+    assert!(
+        a.join("sub")
+            .join("encryption.key.pending.damaged")
+            .exists()
+    );
     assert!(cli_titles(a).is_empty());
 }
 

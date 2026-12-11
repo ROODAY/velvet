@@ -28,21 +28,6 @@ const CONFIRM_OR_PASSWORD: &str =
 const SIGNED_OUT: &str = "Signed out. Sign in again to keep syncing. Run `prio login`.";
 const NO_ACCOUNT_READ: &str =
     "set PRIO_CLIENT_ID and PRIO_KEY_FORMAT, or give the token the account:read scope";
-/// The task database files `logout --remove-data` deletes, beside the
-/// settings: the engine's SQLite files (and a wipe's backups) and its
-/// pending-upload marker.
-const DATABASE_FILES: [&str; 9] = [
-    "taskchampion.sqlite3",
-    "taskchampion.sqlite3-wal",
-    "taskchampion.sqlite3-shm",
-    "taskchampion.sqlite3-journal",
-    "taskchampion.sqlite3.prio-wipe-bak",
-    "taskchampion.sqlite3-wal.prio-wipe-bak",
-    "taskchampion.sqlite3-shm.prio-wipe-bak",
-    "taskchampion.sqlite3-journal.prio-wipe-bak",
-    "upload-pending.json",
-];
-
 fn api(server: &ServerUrl) -> Result<AccountApi<ReqwestHttp>> {
     Ok(AccountApi::new(server.clone(), ReqwestHttp::new()?))
 }
@@ -864,23 +849,32 @@ pub async fn logout(dir: &Path, json: bool, remove_data: bool, yes: bool) -> Res
             }
         }
     }
-    let mut removed = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
     if files::remove(dir, files::SESSION_FILE)? && remove_data {
-        removed.push(files::SESSION_FILE);
+        removed.push(files::SESSION_FILE.to_string());
     }
     if remove_data {
-        for f in [
-            files::ENCRYPTION_KEY_FILE,
-            files::PENDING_KEY_FILE,
-            files::KEY_FILE,
-            files::ACCOUNT_FILE,
-            files::LAST_CLIENT_FILE,
-            files::SERVER_FILE,
-        ]
-        .into_iter()
-        .chain(DATABASE_FILES)
-        {
-            if files::remove(dir, f)? {
+        // The CLI's files, the engine's (its database, a wipe's backups and
+        // marker, the pending-upload record), then the leftovers: pending
+        // keys set aside and crashed writes' temporary files. Only this
+        // directory, never below it.
+        let leftovers: Vec<String> = match std::fs::read_dir(dir) {
+            Ok(entries) => entries
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| files::is_leftover(n))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        let all = files::CLI_FILES
+            .iter()
+            .filter(|f| **f != files::SESSION_FILE)
+            .map(|f| f.to_string())
+            .chain(prio_core::engine::sqlite_data_files())
+            .chain(leftovers);
+        for f in all {
+            if files::remove(dir, &f)? {
                 removed.push(f);
             }
         }

@@ -1508,6 +1508,25 @@ const SQLITE_FILES: [&str; 4] = [
 #[cfg(feature = "native")]
 const BACKUP_SUFFIX: &str = ".prio-wipe-bak";
 
+/// Every file [`Engine::open_sqlite`] may keep in its directory: the SQLite
+/// database and its auxiliary files, a wipe's backups and marker, and the
+/// pending-upload record with its temporary file. For removing a device's
+/// data (`prio logout --remove-data`) without listing them anywhere else.
+#[cfg(feature = "native")]
+pub fn sqlite_data_files() -> Vec<String> {
+    SQLITE_FILES
+        .iter()
+        .map(|f| f.to_string())
+        .chain(SQLITE_FILES.iter().map(|f| format!("{f}{BACKUP_SUFFIX}")))
+        .chain([
+            WIPE_MARKER.to_string(),
+            PENDING_UPLOAD_FILE.to_string(),
+            // `PendingSlot::File` writes it aside, then renames it over.
+            format!("{PENDING_UPLOAD_FILE}.tmp"),
+        ])
+        .collect()
+}
+
 /// Runs `op`, retrying briefly: a dropped store's connection may close a
 /// moment later, and Windows refuses to move or delete an open file.
 #[cfg(feature = "native")]

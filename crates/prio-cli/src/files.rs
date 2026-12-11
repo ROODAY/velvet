@@ -29,6 +29,40 @@ pub const ACCOUNT_FILE: &str = "account.json";
 pub const ENCRYPTION_KEY_FILE: &str = "encryption.key";
 pub const PENDING_KEY_FILE: &str = "encryption.key.pending";
 
+/// Every file of the CLI's own in the data dir.
+pub const CLI_FILES: [&str; 7] = [
+    SESSION_FILE,
+    ENCRYPTION_KEY_FILE,
+    PENDING_KEY_FILE,
+    KEY_FILE,
+    ACCOUNT_FILE,
+    LAST_CLIENT_FILE,
+    SERVER_FILE,
+];
+
+/// Whether `name` is a leftover the CLI made beside its files: a pending key
+/// set aside ([`set_pending_key_aside`]: `encryption.key.pending.damaged`,
+/// `.damaged.2`, ...) or a [`write_private`] temporary file
+/// (`.<file>.<uuid>.tmp`) that a crash left behind.
+pub fn is_leftover(name: &str) -> bool {
+    let aside = format!("{PENDING_KEY_FILE}.damaged");
+    if let Some(rest) = name.strip_prefix(&aside) {
+        return rest.is_empty()
+            || rest
+                .strip_prefix('.')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    }
+    let Some(inner) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".tmp")) else {
+        return false;
+    };
+    CLI_FILES.iter().any(|f| {
+        inner
+            .strip_prefix(f)
+            .and_then(|r| r.strip_prefix('.'))
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+    })
+}
+
 /// The server setting.
 pub struct ServerSetting {
     pub url: ServerUrl,
