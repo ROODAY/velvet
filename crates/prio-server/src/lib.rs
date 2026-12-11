@@ -11,7 +11,9 @@
 //!   session;
 //! - `<prefix>/v1/client/*`: the sync protocol without a session (Taskwarrior,
 //!   per account), both behind the `gate`;
-//! - `POST`/`DELETE <prefix>/push/register`: add or remove a registration.
+//! - `<prefix>/account/api/*`: the account API (`accounts::api`);
+//! - `POST`/`DELETE <prefix>/push/register`: add or remove the calling
+//!   session's push registration.
 //!
 //! `/healthz` is served at the root, outside the prefix.
 
@@ -22,6 +24,7 @@ mod config;
 mod gate;
 mod push;
 mod push_store;
+mod ratelimit;
 mod register;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -39,7 +42,7 @@ use uuid::Uuid;
 
 use sync::storage::SyncStorage;
 
-pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN, Limits};
+pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN, Limits, SignupMode};
 pub use push::PUSH_BODY;
 pub use push_store::Registration;
 
@@ -63,6 +66,11 @@ pub(crate) struct AppState {
     /// The sync core's storage (the same one; it is shared via an `Arc`).
     #[allow(dead_code)] // purges and checks come with accounts
     pub(crate) sync_storage: SyncStorage,
+    /// The account API's rate limits.
+    pub(crate) limiter: ratelimit::RateLimiter,
+    /// Verified against when signing in to an unknown address
+    /// (`accounts::secret::dummy_hash`).
+    pub(crate) dummy_hash: String,
 }
 
 impl PrioServer {
@@ -77,9 +85,12 @@ impl PrioServer {
             .map_err(|e| format!("opening the sync database failed: {e:#}"))?;
         let pusher = push::Pusher::new(store.clone(), &cfg)
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
+        let dummy_hash = accounts::secret::dummy_hash(&cfg.limits);
         Ok(PrioServer {
             state: Arc::new(AppState {
                 cfg,
+                dummy_hash,
+                limiter: ratelimit::RateLimiter::new(),
                 db,
                 store,
                 pusher,
@@ -107,6 +118,7 @@ impl PrioServer {
                 "/push/register",
                 post(register::register).delete(register::unregister),
             )
+            .nest("/account/api", accounts::api::router())
             .merge(sync);
         let index = get(index).layer(middleware::map_response(sync::api::no_store));
         let app = if prefix.is_empty() {
@@ -139,12 +151,12 @@ impl PrioServer {
         });
     }
 
-    /// The client's live registrations, oldest first (for tests and tooling).
-    pub async fn registrations(&self, client: Uuid) -> Result<Vec<Registration>, String> {
+    /// The account's live registrations, oldest first (for tests and tooling).
+    pub async fn registrations(&self, account_id: i64) -> Result<Vec<Registration>, String> {
         let since = now_ms() - push::ttl_ms(self.state.cfg.registration_ttl);
         self.state
             .store
-            .list(client, since)
+            .list(account_id, since)
             .await
             .map_err(|e| e.to_string())
     }

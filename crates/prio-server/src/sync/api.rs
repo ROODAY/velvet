@@ -53,6 +53,11 @@ const MAX_SIZE: usize = 100 * 1024 * 1024;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SyncClient(pub(crate) Uuid);
 
+/// The account that owns the request's client id, if one does. Its other
+/// sessions are pushed after an upload.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SyncAccount(pub(crate) i64);
+
 /// The session row that sent a request, when it came through a session.
 /// Its device isn't pushed about its own upload.
 #[derive(Clone, Copy, Debug)]
@@ -102,9 +107,11 @@ pub(crate) async fn no_store(mut resp: Response) -> Response {
 /// `POST /v1/client/add-version/{parent}`: the body is a history segment.
 /// `200` with `X-Version-Id` (and `X-Snapshot-Request` when a snapshot is
 /// wanted), or `409` with the expected parent in `X-Parent-Version-Id`.
+#[allow(clippy::too_many_arguments)] // one per axum extractor
 async fn add_version(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
+    account: Option<Extension<SyncAccount>>,
     sender: Option<Extension<SenderSession>>,
     blocked: Option<Extension<WriteBlocked>>,
     Path(ParentVersion { parent_version_id }): Path<ParentVersion>,
@@ -148,9 +155,11 @@ async fn add_version(
 
     match result {
         Ok((AddVersionResult::Ok(version_id), urgency)) => {
-            state
-                .pusher
-                .upload(client_id, sender.map(|Extension(SenderSession(id))| id));
+            // An id no account owns (`ALLOW_ANY_CLIENT`) has nobody to push.
+            if let Some(Extension(SyncAccount(account))) = account {
+                let sender = sender.map(|Extension(SenderSession(id))| id);
+                state.pusher.upload(account, sender);
+            }
             let mut resp = StatusCode::OK.into_response();
             let headers = resp.headers_mut();
             headers.insert(VERSION_ID_HEADER, header_value(version_id));

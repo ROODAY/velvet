@@ -13,7 +13,9 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
-use prio_server::{Config, PrioServer};
+use prio_server::accounts::db::{Account, Db, Session, SessionKind};
+use prio_server::accounts::scopes::Scopes;
+use prio_server::{Config, DB_FILE, PrioServer};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -26,8 +28,16 @@ pub struct TestServer {
     /// `http://127.0.0.1:<port><prefix>`: the URL devices sync through.
     pub base: String,
     pub service: PrioServer,
+    /// A second connection to the server's accounts database.
+    pub db: Db,
     _dir: Option<TempDir>,
 }
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+static NEXT_EMAIL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 impl TestServer {
     pub async fn start(tweak: impl FnOnce(&mut Config)) -> TestServer {
@@ -47,23 +57,54 @@ impl TestServer {
         tweak(&mut cfg);
         let prefix = cfg.prefix.clone();
         let service = PrioServer::new(cfg).unwrap();
+        let db = Db::open(&data_dir.join(DB_FILE)).unwrap();
         let addr = serve(service.router()).await;
         TestServer {
             base: format!("http://{addr}{prefix}"),
             service,
+            db,
             _dir: None,
         }
     }
 
-    pub async fn register(&self, client: Uuid, device: Uuid, endpoint: &str) -> u16 {
+    /// A new account (made in the database) with `client_id`.
+    pub async fn account(&self, client_id: Uuid) -> Account {
+        let n = NEXT_EMAIL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.db
+            .create_account(&format!("user{n}@example.com"), "x", client_id, 2, now_ms())
+            .await
+            .unwrap()
+    }
+
+    /// A new device session for the account, with its token.
+    pub async fn session(&self, account: &Account) -> (Session, String) {
+        self.db
+            .create_session(
+                account.id,
+                SessionKind::Device,
+                "phone",
+                Scopes::ALL,
+                None,
+                now_ms(),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The session route's base URL for `token`.
+    pub fn s(&self, token: &str) -> String {
+        format!("{}/s/{token}", self.base)
+    }
+
+    /// Registers `endpoint` for the session with `token`.
+    pub async fn register(&self, token: &str, endpoint: &str) -> u16 {
         let body = serde_json::json!({
-            "device": device,
             "transport": "unifiedpush",
             "endpoint": endpoint,
         });
         reqwest::Client::new()
             .post(format!("{}/push/register", self.base))
-            .header("X-Client-Id", client.to_string())
+            .bearer_auth(token)
             .header("Content-Type", "application/json")
             .body(serde_json::to_vec(&body).unwrap())
             .send()
@@ -73,21 +114,24 @@ impl TestServer {
             .as_u16()
     }
 
-    pub async fn devices(&self, client: Uuid) -> Vec<Uuid> {
+    /// The sessions with a live registration for the account, oldest first.
+    pub async fn registered(&self, account_id: i64) -> Vec<i64> {
         self.service
-            .registrations(client)
+            .registrations(account_id)
             .await
             .unwrap()
             .into_iter()
-            .map(|r| r.device)
+            .map(|r| r.session_id)
             .collect()
     }
 }
 
-/// Serves `app` on a random local port.
+/// Serves `app` on a random local port, with the peer address available
+/// (as the binary serves it).
 pub async fn serve(app: Router) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     addr
 }

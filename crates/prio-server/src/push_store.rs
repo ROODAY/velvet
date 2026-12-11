@@ -1,26 +1,26 @@
 //! Push registrations, in prio-server's own SQLite database (the `registrations`
 //! table of [`Db`]'s schema, on its connection).
 //!
-//! One row per `(client id, device)`. `updated_at` (unix milliseconds) drives
-//! the 30-day expiry; `seq` orders rows by last registration for the device cap.
+//! One row per session (the session is the device), under its account.
+//! Revoking the session deletes the row (`ON DELETE CASCADE`). `updated_at`
+//! (unix milliseconds) drives the 30-day expiry; `seq` orders rows by last
+//! registration for the per-account device cap.
 
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use uuid::Uuid;
 
 use crate::accounts::db::Db;
 
-/// One registered device.
+/// One registered session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registration {
-    pub device: Uuid,
+    pub session_id: i64,
     pub transport: String,
     pub endpoint: String,
     /// Unix milliseconds of the last registration.
     pub updated_at: i64,
 }
-
 #[derive(Clone)]
 pub(crate) struct Store {
     conn: Arc<Mutex<Connection>>,
@@ -53,12 +53,6 @@ impl Store {
         }
     }
 
-    #[cfg(test)]
-    fn in_memory() -> Result<Store> {
-        let db = Db::in_memory().map_err(|e| StoreError(e.to_string()))?;
-        Ok(Store::new(&db))
-    }
-
     /// Runs `f` on the connection off the async runtime.
     async fn run<T: Send + 'static>(
         &self,
@@ -73,38 +67,38 @@ impl Store {
         .map_err(|e| StoreError(e.to_string()))?
     }
 
-    /// Inserts or refreshes a registration, then drops the client's oldest
-    /// registrations beyond `max_devices`. Returns how many were dropped.
+    /// Inserts or refreshes the session's registration, then drops the
+    /// account's oldest registrations beyond `max_devices`. Returns how many
+    /// were dropped.
     pub(crate) async fn upsert(
         &self,
-        client: Uuid,
+        account_id: i64,
         reg: Registration,
         max_devices: usize,
     ) -> Result<usize> {
         self.run(move |conn| {
             let tx = conn.transaction()?;
-            let client = client.to_string();
             tx.execute(
-                "INSERT INTO registrations (client_id, device, transport, endpoint, updated_at, seq)
+                "INSERT INTO registrations (account_id, session_id, transport, endpoint, updated_at, seq)
                  VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations))
-                 ON CONFLICT (client_id, device) DO UPDATE SET
+                 ON CONFLICT (account_id, session_id) DO UPDATE SET
                      transport = excluded.transport,
                      endpoint = excluded.endpoint,
                      updated_at = excluded.updated_at,
                      seq = excluded.seq",
                 params![
-                    client,
-                    reg.device.to_string(),
+                    account_id,
+                    reg.session_id,
                     reg.transport,
                     reg.endpoint,
                     reg.updated_at
                 ],
             )?;
             let dropped = tx.execute(
-                "DELETE FROM registrations WHERE client_id = ?1 AND seq NOT IN (
-                     SELECT seq FROM registrations WHERE client_id = ?1
+                "DELETE FROM registrations WHERE account_id = ?1 AND seq NOT IN (
+                     SELECT seq FROM registrations WHERE account_id = ?1
                      ORDER BY seq DESC LIMIT ?2)",
-                params![client, max_devices as i64],
+                params![account_id, max_devices as i64],
             )?;
             tx.commit()?;
             Ok(dropped)
@@ -112,82 +106,60 @@ impl Store {
         .await
     }
 
-    /// Removes a registration. Returns whether one existed.
-    pub(crate) async fn remove(&self, client: Uuid, device: Uuid) -> Result<bool> {
+    /// Removes the session's registration. Returns whether one existed.
+    pub(crate) async fn remove(&self, session_id: i64) -> Result<bool> {
         self.run(move |conn| {
             let n = conn.execute(
-                "DELETE FROM registrations WHERE client_id = ?1 AND device = ?2",
-                params![client.to_string(), device.to_string()],
+                "DELETE FROM registrations WHERE session_id = ?1",
+                [session_id],
             )?;
             Ok(n > 0)
         })
         .await
     }
 
-    /// Removes a registration only if it still has `endpoint`, so a dead
-    /// endpoint can't take a fresh re-registration with it.
-    pub(crate) async fn remove_endpoint(
-        &self,
-        client: Uuid,
-        device: Uuid,
-        endpoint: String,
-    ) -> Result<bool> {
+    /// Removes the session's registration only if it still has `endpoint`,
+    /// so a dead endpoint can't take a fresh re-registration with it.
+    pub(crate) async fn remove_endpoint(&self, session_id: i64, endpoint: String) -> Result<bool> {
         self.run(move |conn| {
             let n = conn.execute(
-                "DELETE FROM registrations WHERE client_id = ?1 AND device = ?2 AND endpoint = ?3",
-                params![client.to_string(), device.to_string(), endpoint],
+                "DELETE FROM registrations WHERE session_id = ?1 AND endpoint = ?2",
+                params![session_id, endpoint],
             )?;
             Ok(n > 0)
         })
         .await
     }
 
-    /// The client's registrations updated at or after `since`, oldest first.
-    pub(crate) async fn list(&self, client: Uuid, since: i64) -> Result<Vec<Registration>> {
+    /// The account's registrations updated at or after `since`, oldest first.
+    pub(crate) async fn list(&self, account_id: i64, since: i64) -> Result<Vec<Registration>> {
         self.run(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT device, transport, endpoint, updated_at FROM registrations
-                 WHERE client_id = ?1 AND updated_at >= ?2 ORDER BY seq",
+                "SELECT session_id, transport, endpoint, updated_at FROM registrations
+                 WHERE account_id = ?1 AND updated_at >= ?2 ORDER BY seq",
             )?;
-            let rows = stmt.query_map(params![client.to_string(), since], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
+            let rows = stmt.query_map(params![account_id, since], |r| {
+                Ok(Registration {
+                    session_id: r.get(0)?,
+                    transport: r.get(1)?,
+                    endpoint: r.get(2)?,
+                    updated_at: r.get(3)?,
+                })
             })?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (device, transport, endpoint, updated_at) = row?;
-                // Rows are only written with valid UUIDs; skip anything else.
-                if let Ok(device) = Uuid::parse_str(&device) {
-                    out.push(Registration {
-                        device,
-                        transport,
-                        endpoint,
-                        updated_at,
-                    });
-                }
-            }
-            Ok(out)
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .await
     }
 
-    /// The device's endpoint, if it's registered and updated at or after `since`.
-    pub(crate) async fn endpoint(
-        &self,
-        client: Uuid,
-        device: Uuid,
-        since: i64,
-    ) -> Result<Option<String>> {
+    /// The session's endpoint, if it's registered and updated at or after
+    /// `since`.
+    pub(crate) async fn endpoint(&self, session_id: i64, since: i64) -> Result<Option<String>> {
         self.run(move |conn| {
             Ok(conn
                 .query_row(
                     "SELECT endpoint FROM registrations
-                     WHERE client_id = ?1 AND device = ?2 AND updated_at >= ?3",
-                    params![client.to_string(), device.to_string(), since],
+                     WHERE session_id = ?1 AND updated_at >= ?2",
+                    params![session_id, since],
                     |r| r.get(0),
                 )
                 .optional()?)
@@ -210,10 +182,43 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::db::{Account, SessionKind};
+    use crate::accounts::scopes::Scopes;
+    use uuid::Uuid;
 
-    fn reg(device: u128, endpoint: &str, at: i64) -> Registration {
+    /// A store with two accounts (ids 1 and 2), sessions made on demand.
+    struct Fixture {
+        db: Db,
+        store: Store,
+    }
+
+    async fn fixture() -> Fixture {
+        let db = Db::in_memory().unwrap();
+        for n in 1..=2u128 {
+            let email = format!("user{n}@example.com");
+            let _: Account = db
+                .create_account(&email, "x", Uuid::from_u128(n), 2, 0)
+                .await
+                .unwrap();
+        }
+        let store = Store::new(&db);
+        Fixture { db, store }
+    }
+
+    impl Fixture {
+        async fn session(&self, account_id: i64) -> i64 {
+            let (s, _) = self
+                .db
+                .create_session(account_id, SessionKind::Device, "d", Scopes::ALL, None, 0)
+                .await
+                .unwrap();
+            s.id
+        }
+    }
+
+    fn reg(session_id: i64, endpoint: &str, at: i64) -> Registration {
         Registration {
-            device: Uuid::from_u128(device),
+            session_id,
             transport: "unifiedpush".into(),
             endpoint: endpoint.into(),
             updated_at: at,
@@ -222,93 +227,122 @@ mod tests {
 
     #[tokio::test]
     async fn upsert_replaces_the_row() {
-        let s = Store::in_memory().unwrap();
-        let c = Uuid::from_u128(1);
-        s.upsert(c, reg(1, "https://a.example/1", 10), 20)
+        let f = fixture().await;
+        let s = &f.store;
+        let d = f.session(1).await;
+        s.upsert(1, reg(d, "https://a.example/1", 10), 20)
             .await
             .unwrap();
-        s.upsert(c, reg(1, "https://a.example/2", 20), 20)
+        s.upsert(1, reg(d, "https://a.example/2", 20), 20)
             .await
             .unwrap();
-        let rows = s.list(c, 0).await.unwrap();
-        assert_eq!(rows, vec![reg(1, "https://a.example/2", 20)]);
-        // Other clients don't see it.
-        assert!(s.list(Uuid::from_u128(2), 0).await.unwrap().is_empty());
+        let rows = s.list(1, 0).await.unwrap();
+        assert_eq!(rows, vec![reg(d, "https://a.example/2", 20)]);
+        // Other accounts don't see it.
+        assert!(s.list(2, 0).await.unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn cap_drops_the_least_recently_registered() {
-        let s = Store::in_memory().unwrap();
-        let c = Uuid::from_u128(1);
-        for d in 1..=3 {
-            s.upsert(c, reg(d, "https://a.example/x", 5), 3)
+        let f = fixture().await;
+        let s = &f.store;
+        let mut ids = vec![];
+        for _ in 0..4 {
+            ids.push(f.session(1).await);
+        }
+        for &d in &ids[..3] {
+            s.upsert(1, reg(d, "https://a.example/x", 5), 3)
                 .await
                 .unwrap();
         }
-        // Refreshing device 1 makes device 2 the oldest.
-        s.upsert(c, reg(1, "https://a.example/x", 5), 3)
+        // Refreshing the first makes the second the oldest.
+        s.upsert(1, reg(ids[0], "https://a.example/x", 5), 3)
             .await
             .unwrap();
         let dropped = s
-            .upsert(c, reg(4, "https://a.example/x", 5), 3)
+            .upsert(1, reg(ids[3], "https://a.example/x", 5), 3)
             .await
             .unwrap();
         assert_eq!(dropped, 1);
-        let devices: Vec<u128> = s
-            .list(c, 0)
+        let sessions: Vec<i64> = s
+            .list(1, 0)
             .await
             .unwrap()
             .iter()
-            .map(|r| r.device.as_u128())
+            .map(|r| r.session_id)
             .collect();
-        assert_eq!(devices, vec![3, 1, 4]);
-        // The cap is per client.
-        s.upsert(Uuid::from_u128(2), reg(9, "https://a.example/x", 5), 3)
+        assert_eq!(sessions, vec![ids[2], ids[0], ids[3]]);
+        // The cap is per account.
+        let other = f.session(2).await;
+        s.upsert(2, reg(other, "https://a.example/x", 5), 3)
             .await
             .unwrap();
-        assert_eq!(s.list(c, 0).await.unwrap().len(), 3);
+        assert_eq!(s.list(1, 0).await.unwrap().len(), 3);
     }
 
     #[tokio::test]
     async fn expiry_and_since() {
-        let s = Store::in_memory().unwrap();
-        let c = Uuid::from_u128(1);
-        s.upsert(c, reg(1, "https://a.example/old", 100), 20)
+        let f = fixture().await;
+        let s = &f.store;
+        let (old, new) = (f.session(1).await, f.session(1).await);
+        s.upsert(1, reg(old, "https://a.example/old", 100), 20)
             .await
             .unwrap();
-        s.upsert(c, reg(2, "https://a.example/new", 200), 20)
+        s.upsert(1, reg(new, "https://a.example/new", 200), 20)
             .await
             .unwrap();
-        assert_eq!(s.list(c, 150).await.unwrap().len(), 1);
-        assert_eq!(s.endpoint(c, Uuid::from_u128(1), 150).await.unwrap(), None);
+        assert_eq!(s.list(1, 150).await.unwrap().len(), 1);
+        assert_eq!(s.endpoint(old, 150).await.unwrap(), None);
         assert_eq!(s.expire(150).await.unwrap(), 1);
         assert_eq!(
-            s.endpoint(c, Uuid::from_u128(2), 0)
-                .await
-                .unwrap()
-                .as_deref(),
+            s.endpoint(new, 0).await.unwrap().as_deref(),
             Some("https://a.example/new")
         );
     }
 
     #[tokio::test]
     async fn remove_endpoint_checks_the_endpoint() {
-        let s = Store::in_memory().unwrap();
-        let c = Uuid::from_u128(1);
-        let d = Uuid::from_u128(1);
-        s.upsert(c, reg(1, "https://a.example/new", 1), 20)
+        let f = fixture().await;
+        let s = &f.store;
+        let d = f.session(1).await;
+        s.upsert(1, reg(d, "https://a.example/new", 1), 20)
             .await
             .unwrap();
         assert!(
-            !s.remove_endpoint(c, d, "https://a.example/old".into())
+            !s.remove_endpoint(d, "https://a.example/old".into())
                 .await
                 .unwrap()
         );
         assert!(
-            s.remove_endpoint(c, d, "https://a.example/new".into())
+            s.remove_endpoint(d, "https://a.example/new".into())
                 .await
                 .unwrap()
         );
-        assert!(!s.remove(c, d).await.unwrap());
+        assert!(!s.remove(d).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn revoking_the_session_or_deleting_the_account_drops_it() {
+        let f = fixture().await;
+        let s = &f.store;
+        let (a, b) = (f.session(1).await, f.session(1).await);
+        for d in [a, b] {
+            s.upsert(1, reg(d, "https://a.example/x", 1), 20)
+                .await
+                .unwrap();
+        }
+        assert!(f.db.revoke_session(a).await.unwrap());
+        assert_eq!(
+            s.list(1, 0).await.unwrap(),
+            vec![reg(b, "https://a.example/x", 1)]
+        );
+        assert!(f.db.delete_account(1).await.unwrap());
+        assert!(s.list(1, 0).await.unwrap().is_empty());
+        // A revoked session can't register.
+        assert!(
+            s.upsert(2, reg(a, "https://a.example/x", 1), 20)
+                .await
+                .is_err()
+        );
     }
 }

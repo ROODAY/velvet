@@ -70,6 +70,20 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
         .is_ok()
 }
 
+/// A PHC string with the cost in `limits` that no password matches, for
+/// verifying against when there is no account: the verification costs what
+/// a real one does, so timing doesn't tell whether the account exists.
+/// (Fixed salt, all-zero hash; nothing to hash at start-up.)
+pub fn dummy_hash(limits: &Limits) -> String {
+    format!(
+        "$argon2id$v=19$m={},t={},p={}$c29tZXNhbHRzb21lc2FsdA${}",
+        limits.argon2_m_kib,
+        limits.argon2_t,
+        limits.argon2_p,
+        "A".repeat(43)
+    )
+}
+
 /// At least `min` characters, at most [`MAX_PASSWORD_BYTES`] bytes; no
 /// composition rules.
 pub fn check_password_rules(password: &str, min: usize) -> Result<(), &'static str> {
@@ -154,6 +168,26 @@ mod tests {
         assert!(new.starts_with("$argon2id$v=19$m=38912,t=3,p=1$"), "{new}");
         assert!(verify_password("pw", &old));
         assert!(verify_password("pw", &new));
+    }
+
+    #[test]
+    fn the_dummy_hash_runs_a_full_verification_and_never_matches() {
+        let limits = Limits {
+            argon2_t: 3,
+            ..Limits::default()
+        };
+        let dummy = dummy_hash(&limits);
+        assert!(
+            dummy.starts_with("$argon2id$v=19$m=19456,t=3,p=1$"),
+            "{dummy}"
+        );
+        // A mismatch, not a parse error: the hash was computed.
+        let res = Argon2::default().verify_password(b"correct horse", dummy.as_str());
+        assert!(
+            matches!(res, Err(argon2::password_hash::Error::PasswordInvalid)),
+            "{res:?}"
+        );
+        assert!(!verify_password("", &dummy));
     }
 
     #[test]

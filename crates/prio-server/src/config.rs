@@ -32,8 +32,43 @@ pub struct Config {
     pub registration_ttl: Duration,
     /// Most devices kept per client id; registering one more drops the oldest.
     pub max_devices: usize,
+    /// Who may create accounts through the API (`SIGNUP`, default `closed`).
+    pub signup: SignupMode,
+    /// Take the client IP for rate limits from the rightmost
+    /// `X-Forwarded-For` entry instead of the socket peer
+    /// (`TRUST_FORWARDED`, default false; only behind a proxy that sets it).
+    pub trust_forwarded: bool,
     /// Accounts: link lifetimes, rate limits, password rules and Argon2 cost.
     pub limits: Limits,
+}
+
+/// `SIGNUP`. Each mode allows what the one before it does: the operator
+/// can always create accounts; `invite` adds signup with an invite code;
+/// `open` adds signup without one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignupMode {
+    Closed,
+    Invite,
+    Open,
+}
+
+impl SignupMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignupMode::Closed => "closed",
+            SignupMode::Invite => "invite",
+            SignupMode::Open => "open",
+        }
+    }
+
+    fn parse(s: &str) -> Option<SignupMode> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "closed" => Some(SignupMode::Closed),
+            "invite" => Some(SignupMode::Invite),
+            "open" => Some(SignupMode::Open),
+            _ => None,
+        }
+    }
 }
 
 /// The accounts' operator settings, each read from the environment variable
@@ -178,12 +213,15 @@ impl Config {
             push_timeout: Duration::from_secs(10),
             registration_ttl: Duration::from_secs(30 * 24 * 60 * 60),
             max_devices: 20,
+            signup: SignupMode::Closed,
+            trust_forwarded: false,
             limits: Limits::default(),
         }
     }
 
     /// Reads `LISTEN`, `PREFIX`, `DATA_DIR`, `ALLOW_ANY_CLIENT`,
-    /// `ALLOW_HTTP_ENDPOINTS`, `ENDPOINT_HOSTS` and the [`Limits`] variables.
+    /// `ALLOW_HTTP_ENDPOINTS`, `ENDPOINT_HOSTS`, `SIGNUP`, `TRUST_FORWARDED`
+    /// and the [`Limits`] variables.
     pub fn from_env() -> Result<Config, String> {
         Config::from_lookup(|k| std::env::var(k).ok())
     }
@@ -205,6 +243,13 @@ impl Config {
             Some(v) => parse_bool(&v).ok_or("ALLOW_HTTP_ENDPOINTS must be true or false")?,
         };
         cfg.endpoint_hosts = get("ENDPOINT_HOSTS").and_then(|v| parse_hosts(&v));
+        if let Some(v) = set("SIGNUP") {
+            cfg.signup = SignupMode::parse(&v).ok_or("SIGNUP must be closed, invite or open")?;
+        }
+        cfg.trust_forwarded = match get("TRUST_FORWARDED") {
+            None => false,
+            Some(v) => parse_bool(&v).ok_or("TRUST_FORWARDED must be true or false")?,
+        };
         cfg.limits = Limits::from_lookup(set)?;
         Ok(cfg)
     }
@@ -268,6 +313,8 @@ mod tests {
         assert_eq!(cfg.endpoint_hosts, None);
         assert_eq!(cfg.coalesce, Duration::from_secs(5));
         assert_eq!(cfg.max_devices, 20);
+        assert_eq!(cfg.signup, SignupMode::Closed);
+        assert!(!cfg.trust_forwarded);
     }
 
     #[test]
@@ -279,8 +326,16 @@ mod tests {
             ("ALLOW_ANY_CLIENT", "yes"),
             ("ALLOW_HTTP_ENDPOINTS", "true"),
             ("ENDPOINT_HOSTS", " ntfy.example.com, .Example.org ,"),
+            ("SIGNUP", "Invite"),
+            ("TRUST_FORWARDED", "1"),
         ])
         .unwrap();
+        assert_eq!(cfg.signup, SignupMode::Invite);
+        assert!(cfg.trust_forwarded);
+        assert_eq!(
+            from(&[("SIGNUP", "open")]).unwrap().signup,
+            SignupMode::Open
+        );
         assert_eq!(cfg.listen, "127.0.0.1:9000");
         assert_eq!(cfg.prefix, "/sync");
         assert_eq!(cfg.data_dir, PathBuf::from("/data"));
@@ -299,6 +354,16 @@ mod tests {
     fn rejects_bad_values() {
         assert!(from(&[("ALLOW_ANY_CLIENT", "maybe")]).is_err());
         assert!(from(&[("ALLOW_HTTP_ENDPOINTS", "maybe")]).is_err());
+        assert!(
+            from(&[("SIGNUP", "public")])
+                .unwrap_err()
+                .contains("SIGNUP")
+        );
+        assert!(
+            from(&[("TRUST_FORWARDED", "maybe")])
+                .unwrap_err()
+                .contains("TRUST_FORWARDED")
+        );
         assert!(from(&[("PREFIX", "/a//b")]).is_err());
         assert!(from(&[("PREFIX", "/a?b")]).is_err());
         assert!(from(&[("PREFIX", "C:/Program Files/Git/sync")]).is_err());

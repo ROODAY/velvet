@@ -48,7 +48,11 @@ async fn main() -> ExitCode {
     };
     service.spawn_sweeper();
     info!(%listen, prefix = %if prefix.is_empty() { "/" } else { &prefix }, "prio-server listening");
-    match axum::serve(listener, service.router())
+    // The peer address is the client IP for rate limits (`TRUST_FORWARDED` off).
+    let app = service
+        .router()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    match axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await
     {

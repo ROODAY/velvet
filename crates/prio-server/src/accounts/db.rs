@@ -22,7 +22,7 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Version 1. `registrations` is prio-push's table, kept as it was (and kept
 /// with its rows when an older database is opened); version 2 rekeys it to
@@ -102,6 +102,23 @@ const SCHEMA_V1: &str = "
         seq        INTEGER NOT NULL,
         PRIMARY KEY (client_id, device)
     );
+";
+
+/// Version 2: push registrations belong to sessions. Device-keyed rows from
+/// prio-push can't be matched to a session and are dropped; devices register
+/// again when they sign in. Revoking a session deletes its registrations.
+const SCHEMA_V2: &str = "
+    DROP TABLE registrations;
+    CREATE TABLE registrations (
+        account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        transport  TEXT NOT NULL,
+        endpoint   TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        seq        INTEGER NOT NULL,
+        PRIMARY KEY (account_id, session_id)
+    );
+    CREATE INDEX registrations_session ON registrations (session_id);
 ";
 
 /// A session's `last_used_ms` is written at most once per this many
@@ -342,6 +359,9 @@ impl Db {
         if version < SCHEMA_VERSION {
             if version < 1 {
                 tx.execute_batch(SCHEMA_V1)?;
+            }
+            if version < 2 {
+                tx.execute_batch(SCHEMA_V2)?;
             }
             tx.execute("DELETE FROM schema_version", [])?;
             tx.execute(
@@ -1334,7 +1354,8 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!((version, regs), (SCHEMA_VERSION, 1));
+        // prio-push's device-keyed registrations are dropped (version 2).
+        assert_eq!((version, regs), (SCHEMA_VERSION, 0));
     }
 
     #[test]

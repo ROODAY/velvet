@@ -37,17 +37,18 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
     let push = TestServer::start(|_| {}).await;
     let ep = Endpoint::start().await;
     let client = Uuid::new_v4();
-    let sender = Uuid::new_v4();
+    let account = push.account(client).await;
+    let (_, sender) = push.session(&account).await;
     let names = ["ok-secretpath", "gone-secretpath", "fail-secretpath"];
+    let mut tokens = vec![sender.clone()];
     for name in names {
-        assert_eq!(
-            push.register(client, Uuid::new_v4(), &ep.url(name)).await,
-            204
-        );
+        let (_, token) = push.session(&account).await;
+        assert_eq!(push.register(&token, &ep.url(name)).await, 204);
+        tokens.push(token);
     }
     let body: &'static [u8] = b"segment-body-marker";
     let resp = post_raw(
-        &push.base,
+        &push.s(&sender),
         &format!("add-version/{}", Uuid::nil()),
         client,
         SEGMENT,
@@ -61,18 +62,19 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
     ep.wait_for("fail-secretpath", 3).await;
     // A conflict, a refused endpoint and an unregister log too.
     assert_eq!(
-        add_version(&push.base, client, Uuid::nil()).await.status(),
+        add_version(&push.s(&sender), client, Uuid::nil())
+            .await
+            .status(),
         409
     );
     assert_eq!(
-        push.register(client, sender, "ftp://push.example.com/secretpath")
+        push.register(&sender, "ftp://push.example.com/secretpath")
             .await,
         400
     );
     let del = reqwest::Client::new()
         .delete(format!("{}/push/register", push.base))
-        .header("X-Client-Id", client.to_string())
-        .body(format!(r#"{{"device":"{sender}"}}"#));
+        .bearer_auth(&tokens[1]);
     assert_eq!(del.send().await.unwrap().status(), 204);
     tokio::time::sleep(std::time::Duration::from_millis(600)).await;
 
@@ -88,7 +90,7 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
         assert!(logs.contains(event), "no {event:?} in:\n{logs}");
     }
     let lower = logs.to_lowercase();
-    let forbidden = [
+    let mut forbidden = vec![
         client.to_string(),
         client.simple().to_string(),
         ep.base.clone(),
@@ -98,6 +100,7 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
         String::from_utf8(body.to_vec()).unwrap(),
         prio_server::PUSH_BODY.to_string(),
     ];
+    forbidden.extend(tokens);
     for f in forbidden {
         assert!(!lower.contains(&f.to_lowercase()), "{f:?} in logs:\n{logs}");
     }

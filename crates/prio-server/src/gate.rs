@@ -27,20 +27,35 @@ use uuid::Uuid;
 
 use crate::accounts::db::{Account, DbError};
 use crate::accounts::scopes::Scopes;
-use crate::sync::api::{CLIENT_ID_HEADER, SenderSession, SyncClient, WriteBlocked};
+use crate::sync::api::{CLIENT_ID_HEADER, SenderSession, SyncAccount, SyncClient, WriteBlocked};
 use crate::{AppState, now_ms};
 
 /// The session route's path parameter.
 const TOKEN_PARAM: &str = "token";
 
-/// A refusal: `status` with `{"error": code}`.
-pub(crate) fn refuse(status: StatusCode, code: &'static str) -> Response {
+/// `status` with a JSON body.
+pub(crate) fn json_response(status: StatusCode, body: serde_json::Value) -> Response {
     (
         status,
         [(header::CONTENT_TYPE, "application/json")],
-        serde_json::json!({ "error": code }).to_string(),
+        body.to_string(),
     )
         .into_response()
+}
+
+/// A refusal: `status` with `{"error": code}`.
+pub(crate) fn refuse(status: StatusCode, code: &'static str) -> Response {
+    json_response(status, serde_json::json!({ "error": code }))
+}
+
+/// `403 {"error": "missing_scope", "scope": <name>}` for a session without
+/// `scope` (one scope).
+pub(crate) fn missing_scope(scope: Scopes) -> Response {
+    let name = scope.names().first().copied().unwrap_or("");
+    json_response(
+        StatusCode::FORBIDDEN,
+        serde_json::json!({ "error": "missing_scope", "scope": name }),
+    )
 }
 
 /// `X-Client-Id` as upstream reads it: missing or not a UUID is a `400`.
@@ -57,9 +72,19 @@ fn db_failed(e: DbError) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-/// Passes the request on as `client`'s, write-blocked if `blocked`.
-async fn pass(mut req: Request, next: Next, client: Uuid, blocked: bool) -> Response {
+/// Passes the request on as `client`'s (of `account`, if an account owns
+/// it), write-blocked if `blocked`.
+async fn pass(
+    mut req: Request,
+    next: Next,
+    client: Uuid,
+    account: Option<i64>,
+    blocked: bool,
+) -> Response {
     req.extensions_mut().insert(SyncClient(client));
+    if let Some(account) = account {
+        req.extensions_mut().insert(SyncAccount(account));
+    }
     if blocked {
         req.extensions_mut().insert(WriteBlocked);
     }
@@ -94,13 +119,7 @@ pub(crate) async fn session(
     // Every session has `sync` (`Db::create_session`); checked all the same,
     // with the account API's refusal.
     if !session.scopes.contains(Scopes::SYNC) {
-        let body = serde_json::json!({ "error": "missing_scope", "scope": "sync" });
-        return (
-            StatusCode::FORBIDDEN,
-            [(header::CONTENT_TYPE, "application/json")],
-            body.to_string(),
-        )
-            .into_response();
+        return missing_scope(Scopes::SYNC);
     }
     let rotation = match state.db.rotation(account.id).await {
         Ok(r) => r,
@@ -122,7 +141,7 @@ pub(crate) async fn session(
     }
     let mut req = req;
     req.extensions_mut().insert(SenderSession(session.id));
-    pass(req, next, client, blocked).await
+    pass(req, next, client, Some(account.id), blocked).await
 }
 
 /// The plain (Taskwarrior) route's check.
@@ -146,14 +165,14 @@ pub(crate) async fn plain(
                 Ok(r) => r.is_some(),
                 Err(e) => return db_failed(e),
             };
-            pass(req, next, client, blocked).await
+            pass(req, next, client, Some(account.id), blocked).await
         }
         // An account's id, switch off: the test flag doesn't open it.
         Some(_) => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
         None if state.cfg.allow_any_client => {
             // A pending rotation id is its account's too.
             match state.db.rotation_by_pending(client).await {
-                Ok(None) => pass(req, next, client, false).await,
+                Ok(None) => pass(req, next, client, None, false).await,
                 Ok(Some(_)) => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
                 Err(e) => db_failed(e),
             }
