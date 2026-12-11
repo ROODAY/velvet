@@ -26,6 +26,22 @@ pub enum PrioError {
     /// server's history. Holds the server URL, never a key.
     #[error("This device's upload to {0} hasn't finished. Retry it, or use the server's tasks.")]
     UploadPending(String),
+    /// The server no longer accepts this device's session (`401`).
+    #[error("Signed out. Sign in again to keep syncing.")]
+    SignedOut,
+    #[error("This key doesn't unlock this account's tasks.")]
+    WrongKey,
+    #[error("Sync paused: your encryption key is being replaced.")]
+    RotationInProgress,
+    #[error("Confirm your email to start syncing. Your tasks are safe on this device.")]
+    EmailUnconfirmed,
+    /// An account API error: HTTP status, the server's error code and its message.
+    #[error("{message}")]
+    Account {
+        status: u16,
+        code: String,
+        message: String,
+    },
     #[error("storage error: {0}")]
     Storage(String),
     #[error("corrupt data: {0}")]
@@ -52,6 +68,11 @@ impl PrioError {
             PrioError::UnknownAccount(_) => "unknown_account",
             PrioError::HistoryMismatch(_) => "history_mismatch",
             PrioError::UploadPending(_) => "upload_pending",
+            PrioError::SignedOut => "signed_out",
+            PrioError::WrongKey => "wrong_key",
+            PrioError::RotationInProgress => "rotation_in_progress",
+            PrioError::EmailUnconfirmed => "email_unconfirmed",
+            PrioError::Account { .. } => "account",
             PrioError::Storage(_) => "storage",
             PrioError::Corrupt(_) => "corrupt",
         }
