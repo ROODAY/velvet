@@ -1,13 +1,21 @@
 import { useState } from "react";
-import { Box, IconButton, Menu, MenuItem, Typography } from "@mui/material";
+import { Box, IconButton, Menu, MenuItem, Typography, useTheme } from "@mui/material";
 import { Icon } from "./Icon";
 import { SyncStatus } from "./SyncStatus";
 
 function Logo() {
+  // The Prio mark: accent row follows currentColor, the other two follow the theme's text colour.
+  const theme = useTheme();
   return (
-    <svg width="40" height="40" viewBox="0 0 28 28" aria-hidden="true">
-      <circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" strokeWidth="2.5" />
-      <path d="M8.5 14.5l3.8 3.8 7.2-7.6" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width="40" height="40" viewBox="0 0 36 36" fill="none" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
+      <circle cx="8" cy="9" r="3" fill="currentColor" />
+      <path d="M15 9h16" stroke="currentColor" />
+      <g opacity="0.4" fill={theme.palette.text.primary} stroke={theme.palette.text.primary}>
+        <circle cx="8" cy="18" r="3" stroke="none" />
+        <path d="M15 18h12" />
+        <circle cx="8" cy="27" r="3" stroke="none" />
+        <path d="M15 27h8" />
+      </g>
     </svg>
   );
 }
