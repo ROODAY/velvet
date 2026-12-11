@@ -52,7 +52,8 @@ pub type Result<T> = std::result::Result<T, PrioError>;
 
 impl From<taskchampion::Error> for PrioError {
     fn from(e: taskchampion::Error) -> Self {
-        PrioError::Storage(e.to_string())
+        // A TaskChampion error can carry a session URL: never show its token.
+        PrioError::Storage(crate::sync::redact(&e.to_string()))
     }
 }
 
@@ -76,5 +77,22 @@ impl PrioError {
             PrioError::Storage(_) => "storage",
             PrioError::Corrupt(_) => "corrupt",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taskchampion_errors_never_carry_a_session_token() {
+        let token = "AbC-_9".repeat(7) + "x";
+        assert_eq!(token.len(), 43);
+        let e = taskchampion::Error::Server(format!(
+            "http://h.example/s/{token}/v1/client/add-version/x responded with 500"
+        ));
+        let msg = PrioError::from(e).to_string();
+        assert!(!msg.contains(&token), "{msg}");
+        assert!(msg.contains("/s/<token>/"), "{msg}");
     }
 }
