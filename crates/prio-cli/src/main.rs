@@ -460,9 +460,6 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Key {
             cmd: KeyCmd::Show { yes_show_key, raw },
         } => account_cmd::key_show(&dir, json, yes_show_key, raw),
-        Cmd::Key {
-            cmd: KeyCmd::Rotate { abort: true, .. },
-        } => account_cmd::key_rotate_abort(&dir, json).await,
         Cmd::Taskwarrior { state } => {
             account_cmd::taskwarrior(&dir, json, matches!(state, OnOff::On)).await
         }
@@ -854,6 +851,9 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
         Cmd::Key {
             cmd: KeyCmd::Rotate { abort: false, yes },
         } => account_cmd::key_rotate(engine, dir, json, yes).await?,
+        Cmd::Key {
+            cmd: KeyCmd::Rotate { abort: true, .. },
+        } => account_cmd::key_rotate_abort(engine, dir, json).await?,
         Cmd::ImportGoogle { file } => {
             let text = std::fs::read_to_string(&file)
                 .with_context(|| format!("cannot read {}", file.display()))?;
@@ -912,7 +912,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
         | Cmd::Token { .. }
         | Cmd::Taskwarrior { .. }
         | Cmd::Key {
-            cmd: KeyCmd::Show { .. } | KeyCmd::Rotate { abort: true, .. },
+            cmd: KeyCmd::Show { .. },
         } => {
             unreachable!("handled in run")
         }

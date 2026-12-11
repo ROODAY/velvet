@@ -1608,3 +1608,63 @@ fn key_rotate_unknown_outcome_that_did_not_commit_is_dropped() {
     login_ok(b.path(), &srv.url, &acct.email, &[&new_words], &[]);
     assert_eq!(cli_titles(b.path()), ["after", "kept"]);
 }
+
+#[test]
+fn a_pending_key_with_the_old_id_waits_for_an_abort() {
+    use prio_core::test_support::{Fault, fault_proxy};
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let proxy = fault_proxy(&srv.url);
+    let acct = new_account(&srv);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    login_ok(a, &proxy.url, &acct.email, &[""], &[]);
+    ok(a, &["add", "kept"]);
+    ok(a, &["sync"]);
+    let key_before = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+    // The commit never lands, and neither the abort after it nor `me`
+    // answers: the server still has the rotation begun.
+    proxy.fail("rotate/commit", Fault::Refuse);
+    proxy.fail("rotate/abort", Fault::Refuse);
+    proxy.fail_after("account/api/me", Fault::Refuse, 1);
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains("Couldn't tell"), "{}", out.all());
+    remember_secret(&words_in(&out.stdout));
+    proxy.heal();
+    // The account still shows the old id, but only an abort makes that
+    // final: sync (off a terminal, so no password) keeps the key and says
+    // how to drop it. The begun rotation blocks this device's changes.
+    ok(a, &["add", "blocked"]);
+    let out = run(a, &["sync"], "");
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("Run `prio key rotate --abort`"),
+        "{}",
+        out.all()
+    );
+    assert!(
+        out.stderr
+            .contains("Sync paused: your encryption key is being replaced."),
+        "{}",
+        out.all()
+    );
+    assert!(a.join("encryption.key.pending").exists());
+    // `--abort` drops the rotation, then settles the key: the old one stays.
+    let out = run(a, &["key", "rotate", "--abort"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(!a.join("encryption.key.pending").exists());
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key")).unwrap(),
+        key_before
+    );
+    ok(a, &["sync"]);
+    let e = engine();
+    let old = Account {
+        key: parse_key(&key_before).unwrap().key,
+        ..acct.clone()
+    };
+    block_on(e.sync(old.config(false))).unwrap();
+    assert_eq!(titles(&e), ["blocked", "kept"]);
+}
