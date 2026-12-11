@@ -13,6 +13,7 @@ pub mod model;
 pub mod order;
 pub mod pairing;
 pub mod record;
+pub mod rejoin;
 pub mod reminders;
 pub mod repeat;
 pub mod store;

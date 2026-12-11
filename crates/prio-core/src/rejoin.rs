@@ -1,0 +1,397 @@
+//! Conflict-checked replay ("rejoin"): a device whose history was replaced
+//! (key rotation) takes the server's current state and replays its own
+//! unsynced edits on top, keeping a conflicting edit only when it is the
+//! later one. Spec: accounts design, "Key rotation", "Other devices
+//! afterwards".
+//!
+//! [`collect`] groups the unsynced operations per (task, property); [`plan`]
+//! decides, against the server's current records, which of them to apply.
+//! Both are pure; [`crate::store::Store::replay`] applies the result.
+
+use crate::keys::{MODIFIED, decode_ts, encode_ts};
+use chrono::{DateTime, Utc};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use taskchampion::Operation;
+use uuid::Uuid;
+
+/// A record's properties, as TaskChampion stores them.
+pub type TaskMap = HashMap<String, String>;
+
+/// The device's net edit of one property.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    /// The value the device last saw (the first edit's `old_value`).
+    pub seen: Option<String>,
+    /// The device's final value.
+    pub value: Option<String>,
+    /// When the device last edited it.
+    pub at: DateTime<Utc>,
+}
+
+/// The device's unsynced edits, grouped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Edits {
+    /// Per record, per property (`modified` is skipped).
+    pub props: BTreeMap<Uuid, BTreeMap<String, Edit>>,
+    /// Records the device created.
+    pub created: BTreeSet<Uuid>,
+    /// Records the device removed outright (in Prio only join cleanups do).
+    pub deleted: BTreeSet<Uuid>,
+}
+
+/// One change to make to the fresh replica.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Create(Uuid),
+    Update {
+        uuid: Uuid,
+        property: String,
+        value: Option<String>,
+    },
+    Delete(Uuid),
+}
+
+/// Groups unsynced operations per (record, property).
+pub fn collect(ops: &[Operation]) -> Edits {
+    let mut e = Edits::default();
+    for op in ops {
+        match op {
+            Operation::Create { uuid } => {
+                e.deleted.remove(uuid);
+                e.created.insert(*uuid);
+            }
+            Operation::Delete { uuid, .. } => {
+                // What the device did to it before doesn't matter any more.
+                e.created.remove(uuid);
+                e.props.remove(uuid);
+                e.deleted.insert(*uuid);
+            }
+            Operation::Update {
+                uuid,
+                property,
+                old_value,
+                value,
+                timestamp,
+            } => {
+                if property == MODIFIED {
+                    continue;
+                }
+                e.props
+                    .entry(*uuid)
+                    .or_default()
+                    .entry(property.clone())
+                    .and_modify(|edit| {
+                        edit.value = value.clone();
+                        edit.at = *timestamp;
+                    })
+                    .or_insert_with(|| Edit {
+                        seen: old_value.clone(),
+                        value: value.clone(),
+                        at: *timestamp,
+                    });
+            }
+            Operation::UndoPoint => {}
+        }
+    }
+    e
+}
+
+/// The changes that replay `edits` onto `server` (every record the fresh
+/// replica holds), and how many edits that applies.
+///
+/// Per edit, with the server's current value `s`: the task is missing and the
+/// device didn't create it, skip; missing and created, create it and apply
+/// every edit; `s` is the device's final value, nothing to do; `s` is what the
+/// device last saw, apply; otherwise both changed it, and the edit applies
+/// only if it is later than the server task's `modified` (unix seconds, so the
+/// same second goes to the server; a task without `modified` counts as
+/// older). A task that gets any edit also gets `modified`, never moved back.
+/// A task the device removed is removed if the server still has it.
+pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usize) {
+    let mut changes = Vec::new();
+    let mut applied = 0;
+    let uuids: BTreeSet<Uuid> = edits
+        .props
+        .keys()
+        .chain(edits.created.iter())
+        .copied()
+        .collect();
+    let none = BTreeMap::new();
+    for uuid in uuids {
+        let props = edits.props.get(&uuid).unwrap_or(&none);
+        let (task, server_modified) = match server.get(&uuid) {
+            Some(task) => {
+                let m = task.get(MODIFIED).and_then(|m| decode_ts(m));
+                (Some(task), m.map_or(0, |m| m.timestamp()))
+            }
+            None if edits.created.contains(&uuid) => {
+                changes.push(Change::Create(uuid));
+                (None, 0)
+            }
+            None => continue,
+        };
+        let mut latest: Option<i64> = None;
+        for (property, edit) in props {
+            let apply = match task {
+                None => true,
+                Some(task) => {
+                    let s = task.get(property);
+                    if s == edit.value.as_ref() {
+                        false
+                    } else if s == edit.seen.as_ref() {
+                        true
+                    } else {
+                        edit.at.timestamp() > server_modified
+                    }
+                }
+            };
+            if apply {
+                changes.push(Change::Update {
+                    uuid,
+                    property: property.clone(),
+                    value: edit.value.clone(),
+                });
+                applied += 1;
+                latest = latest.max(Some(edit.at.timestamp()));
+            }
+        }
+        if let Some(latest) = latest {
+            let stamp = DateTime::from_timestamp(latest.max(server_modified), 0)
+                .expect("a stored timestamp is in range");
+            changes.push(Change::Update {
+                uuid,
+                property: MODIFIED.to_string(),
+                value: Some(encode_ts(stamp)),
+            });
+        }
+    }
+    for uuid in &edits.deleted {
+        if server.contains_key(uuid) {
+            changes.push(Change::Delete(*uuid));
+        }
+    }
+    (changes, applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    const T: Uuid = Uuid::from_u128(1);
+    const U: Uuid = Uuid::from_u128(2);
+
+    fn at(secs: i64) -> DateTime<Utc> {
+        Utc.timestamp_opt(secs, 0).unwrap()
+    }
+
+    fn upd(uuid: Uuid, prop: &str, old: Option<&str>, new: Option<&str>, secs: i64) -> Operation {
+        Operation::Update {
+            uuid,
+            property: prop.into(),
+            old_value: old.map(String::from),
+            value: new.map(String::from),
+            timestamp: at(secs),
+        }
+    }
+
+    fn map(pairs: &[(&str, &str)]) -> TaskMap {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn set(uuid: Uuid, prop: &str, v: &str) -> Change {
+        Change::Update {
+            uuid,
+            property: prop.into(),
+            value: Some(v.into()),
+        }
+    }
+
+    fn modified(uuid: Uuid, secs: i64) -> Change {
+        set(uuid, MODIFIED, &secs.to_string())
+    }
+
+    /// A device that saw `description = "a"` and changed it to `"b"` at `secs`.
+    fn edited_title(secs: i64) -> Edits {
+        collect(&[
+            Operation::UndoPoint,
+            upd(T, "description", Some("a"), Some("b"), secs),
+            upd(T, MODIFIED, Some("100"), Some(&secs.to_string()), secs),
+        ])
+    }
+
+    #[test]
+    fn collect_keeps_first_seen_last_value_and_time() {
+        let e = collect(&[
+            Operation::UndoPoint,
+            upd(T, "description", Some("a"), Some("b"), 200),
+            upd(T, MODIFIED, Some("100"), Some("200"), 200),
+            Operation::UndoPoint,
+            upd(T, "description", Some("b"), Some("c"), 300),
+            upd(T, "status", Some("pending"), Some("completed"), 300),
+        ]);
+        assert_eq!(e.props.len(), 1);
+        let t = &e.props[&T];
+        assert_eq!(t.len(), 2, "modified is skipped: {t:?}");
+        assert_eq!(
+            t["description"],
+            Edit {
+                seen: Some("a".into()),
+                value: Some("c".into()),
+                at: at(300)
+            }
+        );
+        assert_eq!(t["status"].value.as_deref(), Some("completed"));
+        assert!(e.created.is_empty() && e.deleted.is_empty());
+    }
+
+    #[test]
+    fn collect_tracks_creates_and_deletes() {
+        let e = collect(&[
+            Operation::Create { uuid: T },
+            upd(T, "description", None, Some("new"), 200),
+            upd(U, "description", Some("x"), Some("y"), 200),
+            Operation::Delete {
+                uuid: U,
+                old_task: map(&[("description", "y")]),
+            },
+        ]);
+        assert_eq!(e.created, BTreeSet::from([T]));
+        assert_eq!(e.deleted, BTreeSet::from([U]));
+        // A removed record's earlier edits don't matter.
+        assert_eq!(e.props.keys().collect::<Vec<_>>(), vec![&T]);
+    }
+
+    #[test]
+    fn unchanged_on_the_server_applies() {
+        let server = HashMap::from([(T, map(&[("description", "a"), (MODIFIED, "100")]))]);
+        let (changes, n) = plan(&edited_title(200), &server);
+        assert_eq!(changes, vec![set(T, "description", "b"), modified(T, 200)]);
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn already_the_devices_value_does_nothing() {
+        let server = HashMap::from([(T, map(&[("description", "b"), (MODIFIED, "300")]))]);
+        assert_eq!(plan(&edited_title(200), &server), (vec![], 0));
+    }
+
+    #[test]
+    fn conflict_goes_to_the_later_edit() {
+        let server = |m: &str| HashMap::from([(T, map(&[("description", "z"), (MODIFIED, m)]))]);
+        // The device's edit is later: it wins.
+        assert_eq!(
+            plan(&edited_title(200), &server("150")),
+            (vec![set(T, "description", "b"), modified(T, 200)], 1)
+        );
+        // The server's is later: it stays.
+        assert_eq!(plan(&edited_title(200), &server("250")), (vec![], 0));
+        // The same second goes to the server.
+        assert_eq!(plan(&edited_title(200), &server("200")), (vec![], 0));
+    }
+
+    #[test]
+    fn modified_never_moves_back() {
+        // Applied without a conflict, but the server's task changed later
+        // (another property): `modified` keeps the server's time.
+        let server = HashMap::from([(
+            T,
+            map(&[
+                ("description", "a"),
+                ("status", "deleted"),
+                (MODIFIED, "400"),
+            ]),
+        )]);
+        let (changes, n) = plan(&edited_title(200), &server);
+        assert_eq!(changes, vec![set(T, "description", "b"), modified(T, 400)]);
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn missing_task_is_skipped_unless_the_device_created_it() {
+        assert_eq!(plan(&edited_title(200), &HashMap::new()), (vec![], 0));
+        let created = collect(&[
+            Operation::UndoPoint,
+            Operation::Create { uuid: U },
+            upd(U, "description", None, Some("new"), 200),
+            upd(U, "status", None, Some("pending"), 201),
+        ]);
+        assert_eq!(
+            plan(&created, &HashMap::new()),
+            (
+                vec![
+                    Change::Create(U),
+                    set(U, "description", "new"),
+                    set(U, "status", "pending"),
+                    modified(U, 201),
+                ],
+                2
+            )
+        );
+    }
+
+    #[test]
+    fn a_created_task_the_server_has_follows_the_rules() {
+        // Repeating successors have fixed ids, so another device may have
+        // created the same record.
+        let created = collect(&[
+            Operation::Create { uuid: U },
+            upd(U, "description", None, Some("mine"), 200),
+            upd(U, "status", None, Some("pending"), 200),
+        ]);
+        let server = HashMap::from([(
+            U,
+            map(&[
+                ("description", "theirs"),
+                ("status", "pending"),
+                (MODIFIED, "300"),
+            ]),
+        )]);
+        assert_eq!(plan(&created, &server), (vec![], 0));
+    }
+
+    #[test]
+    fn delete_removes_a_present_task_only() {
+        let e = collect(&[Operation::Delete {
+            uuid: T,
+            old_task: map(&[("description", "a")]),
+        }]);
+        let server = HashMap::from([(T, map(&[("description", "a")]))]);
+        assert_eq!(plan(&e, &server), (vec![Change::Delete(T)], 0));
+        assert_eq!(plan(&e, &HashMap::new()), (vec![], 0));
+    }
+
+    #[test]
+    fn a_server_task_without_modified_loses_no_edit() {
+        // Records written before Prio stamped `modified` have none: the
+        // device's edit counts as later.
+        let server = HashMap::from([(T, map(&[("description", "z")]))]);
+        assert_eq!(
+            plan(&edited_title(200), &server),
+            (vec![set(T, "description", "b"), modified(T, 200)], 1)
+        );
+    }
+
+    #[test]
+    fn removing_a_property_is_replayed() {
+        let e = collect(&[upd(T, "prio.deadline", Some("2026-01-01"), None, 200)]);
+        let server = HashMap::from([(T, map(&[("prio.deadline", "2026-01-01")]))]);
+        assert_eq!(
+            plan(&e, &server),
+            (
+                vec![
+                    Change::Update {
+                        uuid: T,
+                        property: "prio.deadline".into(),
+                        value: None
+                    },
+                    modified(T, 200)
+                ],
+                1
+            )
+        );
+    }
+}
