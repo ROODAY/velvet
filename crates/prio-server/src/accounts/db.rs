@@ -1,0 +1,1276 @@
+//! prio-server's own database, `prio-server.sqlite3`: accounts, sessions,
+//! invites, email tokens, pairing grants, pending rotations and push
+//! registrations (`push_store`, on the same connection).
+//!
+//! Tokens are stored only as [`hash_token`] hashes. Revoking a session deletes
+//! its row. Every row that belongs to an account goes with it
+//! (`ON DELETE CASCADE`). The database has no clock: methods that depend on
+//! the time take `now_ms` (unix milliseconds), and records that expire take
+//! an absolute `expires_ms`.
+//!
+//! Like the push store, every call runs on a blocking thread
+//! (`spawn_blocking`) and holds the one connection for its duration.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use rusqlite::types::Type;
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
+use uuid::Uuid;
+
+use super::scopes::Scopes;
+use super::secret::{hash_token, new_token, normalize_email};
+
+/// The schema this build creates and understands.
+pub const SCHEMA_VERSION: i64 = 1;
+
+/// Version 1. `registrations` is prio-push's table, kept as it was (and kept
+/// with its rows when an older database is opened); version 2 rekeys it to
+/// sessions.
+const SCHEMA_V1: &str = "
+    CREATE TABLE accounts (
+        id                INTEGER PRIMARY KEY,
+        email             TEXT NOT NULL UNIQUE,
+        email_verified    INTEGER NOT NULL DEFAULT 0,
+        password_hash     TEXT NOT NULL,
+        client_id         TEXT NOT NULL UNIQUE,
+        key_format        INTEGER NOT NULL,
+        allow_taskwarrior INTEGER NOT NULL DEFAULT 0,
+        disabled          INTEGER NOT NULL DEFAULT 0,
+        created_ms        INTEGER NOT NULL
+    );
+    -- `account_id` is NULL for a decoy session, which has `decoy_client_id`.
+    CREATE TABLE sessions (
+        id              INTEGER PRIMARY KEY,
+        account_id      INTEGER REFERENCES accounts (id) ON DELETE CASCADE,
+        decoy_client_id TEXT,
+        token_hash      TEXT NOT NULL UNIQUE,
+        kind            TEXT NOT NULL CHECK (kind IN ('device', 'token')),
+        name            TEXT NOT NULL,
+        scopes          TEXT NOT NULL,
+        expires_ms      INTEGER,
+        created_ms      INTEGER NOT NULL,
+        last_used_ms    INTEGER NOT NULL
+    );
+    CREATE INDEX sessions_account ON sessions (account_id);
+    -- `created_by` is NULL for an operator's invite.
+    CREATE TABLE invites (
+        id         INTEGER PRIMARY KEY,
+        code_hash  TEXT NOT NULL UNIQUE,
+        created_by INTEGER REFERENCES accounts (id) ON DELETE CASCADE,
+        expires_ms INTEGER NOT NULL,
+        used_ms    INTEGER,
+        created_ms INTEGER NOT NULL
+    );
+    CREATE TABLE email_tokens (
+        id         INTEGER PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        purpose    TEXT NOT NULL CHECK (purpose IN ('verify', 'reset')),
+        expires_ms INTEGER NOT NULL,
+        used_ms    INTEGER,
+        created_ms INTEGER NOT NULL
+    );
+    CREATE TABLE pairing_grants (
+        id         INTEGER PRIMARY KEY,
+        grant_hash TEXT NOT NULL UNIQUE,
+        account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        expires_ms INTEGER NOT NULL,
+        used_ms    INTEGER,
+        created_ms INTEGER NOT NULL
+    );
+    -- `session_id` has no foreign key: revoking the rotating session must not
+    -- silently drop the pending client id, whose rows still need purging.
+    CREATE TABLE rotations (
+        account_id        INTEGER PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+        pending_client_id TEXT NOT NULL UNIQUE,
+        session_id        INTEGER NOT NULL,
+        started_ms        INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS registrations (
+        client_id  TEXT NOT NULL,
+        device     TEXT NOT NULL,
+        transport  TEXT NOT NULL,
+        endpoint   TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        seq        INTEGER NOT NULL,
+        PRIMARY KEY (client_id, device)
+    );
+";
+
+/// A session's `last_used_ms` is written at most once per this many
+/// milliseconds.
+const TOUCH_EVERY_MS: i64 = 60_000;
+
+/// An account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub id: i64,
+    /// Normalized ([`normalize_email`]).
+    pub email: String,
+    pub email_verified: bool,
+    /// Argon2id PHC string.
+    pub password_hash: String,
+    pub client_id: Uuid,
+    /// How TaskChampion gets the key: 1 (legacy) or 2.
+    pub key_format: u8,
+    pub allow_taskwarrior: bool,
+    pub disabled: bool,
+    pub created_ms: i64,
+}
+
+/// A signed-in device, or an agent's token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionKind {
+    Device,
+    Token,
+}
+
+impl SessionKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            SessionKind::Device => "device",
+            SessionKind::Token => "token",
+        }
+    }
+}
+
+/// A session. Its token is only returned by [`Db::create_session`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub id: i64,
+    pub account_id: i64,
+    pub kind: SessionKind,
+    pub name: String,
+    /// [`Scopes::ALL`] for a device.
+    pub scopes: Scopes,
+    /// `None`: never (always for devices).
+    pub expires_ms: Option<i64>,
+    pub created_ms: i64,
+    pub last_used_ms: i64,
+}
+
+/// An unused invite.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invite {
+    pub id: i64,
+    /// `None` for an operator's invite.
+    pub created_by: Option<i64>,
+    pub expires_ms: i64,
+    pub created_ms: i64,
+}
+
+/// What an email link is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmailPurpose {
+    /// Confirms the address.
+    Verify,
+    /// Sets a new password (also the operator's set-password link).
+    Reset,
+}
+
+impl EmailPurpose {
+    fn as_str(self) -> &'static str {
+        match self {
+            EmailPurpose::Verify => "verify",
+            EmailPurpose::Reset => "reset",
+        }
+    }
+}
+
+/// An unused email link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmailToken {
+    pub id: i64,
+    pub account_id: i64,
+    pub purpose: EmailPurpose,
+    pub expires_ms: i64,
+    pub created_ms: i64,
+}
+
+/// An unused pairing grant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairingGrant {
+    pub id: i64,
+    pub account_id: i64,
+    /// The session that created it; revoking that session deletes the grant.
+    pub session_id: i64,
+    pub expires_ms: i64,
+    pub created_ms: i64,
+}
+
+/// An account's pending key rotation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rotation {
+    pub account_id: i64,
+    pub pending_client_id: Uuid,
+    /// The session that began it.
+    pub session_id: i64,
+    pub started_ms: i64,
+}
+
+#[derive(Debug)]
+pub enum DbError {
+    /// An account already has this email address.
+    EmailTaken,
+    /// Not an email address ([`normalize_email`]).
+    EmailInvalid,
+    /// SQLite or the blocking task failed.
+    Other(String),
+}
+
+impl std::fmt::Display for DbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DbError::EmailTaken => f.write_str("email address taken"),
+            DbError::EmailInvalid => f.write_str("invalid email address"),
+            DbError::Other(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for DbError {}
+
+impl From<rusqlite::Error> for DbError {
+    fn from(e: rusqlite::Error) -> Self {
+        DbError::Other(e.to_string())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, DbError>;
+
+/// The database. Cheap to clone; clones share one connection.
+#[derive(Clone)]
+pub struct Db {
+    pub(crate) conn: Arc<Mutex<Connection>>,
+}
+
+const ACCOUNT: &str = "a.id, a.email, a.email_verified, a.password_hash, a.client_id, \
+                       a.key_format, a.allow_taskwarrior, a.disabled, a.created_ms";
+const SESSION: &str = "s.id, s.account_id, s.kind, s.name, s.scopes, s.expires_ms, \
+                       s.created_ms, s.last_used_ms";
+/// Columns read by [`session_row`].
+const SESSION_COLS: usize = 8;
+
+fn conversion(i: usize, msg: String) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(i, Type::Text, msg.into())
+}
+
+fn uuid_at(r: &Row<'_>, i: usize) -> rusqlite::Result<Uuid> {
+    let s: String = r.get(i)?;
+    Uuid::parse_str(&s).map_err(|e| conversion(i, e.to_string()))
+}
+
+/// An account from [`ACCOUNT`]'s columns, starting at column `at`.
+fn account_row(r: &Row<'_>, at: usize) -> rusqlite::Result<Account> {
+    Ok(Account {
+        id: r.get(at)?,
+        email: r.get(at + 1)?,
+        email_verified: r.get(at + 2)?,
+        password_hash: r.get(at + 3)?,
+        client_id: uuid_at(r, at + 4)?,
+        key_format: r.get(at + 5)?,
+        allow_taskwarrior: r.get(at + 6)?,
+        disabled: r.get(at + 7)?,
+        created_ms: r.get(at + 8)?,
+    })
+}
+
+/// A session from [`SESSION`]'s columns.
+fn session_row(r: &Row<'_>) -> rusqlite::Result<Session> {
+    let kind = match r.get::<_, String>(2)?.as_str() {
+        "device" => SessionKind::Device,
+        "token" => SessionKind::Token,
+        other => return Err(conversion(2, format!("unknown session kind {other}"))),
+    };
+    let scopes: String = r.get(4)?;
+    let names: Vec<String> = scopes.split_whitespace().map(String::from).collect();
+    Ok(Session {
+        id: r.get(0)?,
+        account_id: r.get(1)?,
+        kind,
+        name: r.get(3)?,
+        scopes: Scopes::parse(&names).map_err(|e| conversion(4, e))?,
+        expires_ms: r.get(5)?,
+        created_ms: r.get(6)?,
+        last_used_ms: r.get(7)?,
+    })
+}
+
+fn is_unique_violation(e: &rusqlite::Error, column: &str) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(f, Some(msg))
+        if f.code == ErrorCode::ConstraintViolation && msg.contains(column))
+}
+
+impl Db {
+    /// Opens (or creates) the database at `path` and brings its schema up to
+    /// [`SCHEMA_VERSION`]. A database from a newer build is refused.
+    pub fn open(path: &Path) -> Result<Db> {
+        Db::init(Connection::open(path)?)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_memory() -> Result<Db> {
+        Db::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Db> {
+        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);",
+        )?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+            [],
+            |r| r.get(0),
+        )?;
+        if version > SCHEMA_VERSION {
+            return Err(DbError::Other(format!(
+                "the database has schema version {version}; this build knows up to \
+                 {SCHEMA_VERSION}"
+            )));
+        }
+        if version < SCHEMA_VERSION {
+            if version < 1 {
+                tx.execute_batch(SCHEMA_V1)?;
+            }
+            tx.execute("DELETE FROM schema_version", [])?;
+            tx.execute(
+                "INSERT INTO schema_version (version) VALUES (?1)",
+                [SCHEMA_VERSION],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Db {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    /// Runs `f` on the connection off the async runtime.
+    async fn run<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut conn = conn.lock().unwrap_or_else(|p| p.into_inner());
+            f(&mut conn)
+        })
+        .await
+        .map_err(|e| DbError::Other(e.to_string()))?
+    }
+
+    // Accounts.
+
+    /// Creates an account for `email` (normalized here).
+    pub async fn create_account(
+        &self,
+        email: &str,
+        password_hash: &str,
+        client_id: Uuid,
+        key_format: u8,
+        now_ms: i64,
+    ) -> Result<Account> {
+        let email = normalize_email(email).map_err(|_| DbError::EmailInvalid)?;
+        let password_hash = password_hash.to_string();
+        self.run(move |conn| {
+            let inserted = conn.execute(
+                "INSERT INTO accounts (email, password_hash, client_id, key_format, created_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    email,
+                    password_hash,
+                    client_id.to_string(),
+                    key_format,
+                    now_ms
+                ],
+            );
+            match inserted {
+                Err(e) if is_unique_violation(&e, "accounts.email") => Err(DbError::EmailTaken),
+                Err(e) => Err(e.into()),
+                Ok(_) => Ok(Account {
+                    id: conn.last_insert_rowid(),
+                    email,
+                    email_verified: false,
+                    password_hash,
+                    client_id,
+                    key_format,
+                    allow_taskwarrior: false,
+                    disabled: false,
+                    created_ms: now_ms,
+                }),
+            }
+        })
+        .await
+    }
+
+    /// The account with `email` (normalized here); `None` for no account or
+    /// an invalid address.
+    pub async fn account_by_email(&self, email: &str) -> Result<Option<Account>> {
+        let Ok(email) = normalize_email(email) else {
+            return Ok(None);
+        };
+        self.account_where("a.email = ?1", email).await
+    }
+
+    pub async fn account_by_id(&self, id: i64) -> Result<Option<Account>> {
+        self.account_where("a.id = ?1", id).await
+    }
+
+    pub async fn account_by_client_id(&self, client_id: Uuid) -> Result<Option<Account>> {
+        self.account_where("a.client_id = ?1", client_id.to_string())
+            .await
+    }
+
+    async fn account_where(
+        &self,
+        cond: &'static str,
+        arg: impl rusqlite::ToSql + Send + 'static,
+    ) -> Result<Option<Account>> {
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    &format!("SELECT {ACCOUNT} FROM accounts a WHERE {cond}"),
+                    [arg],
+                    |r| account_row(r, 0),
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    /// Sets one column of an account. Returns whether the account exists.
+    async fn set_account(
+        &self,
+        id: i64,
+        column: &'static str,
+        value: impl rusqlite::ToSql + Send + 'static,
+    ) -> Result<bool> {
+        self.run(move |conn| {
+            let n = conn.execute(
+                &format!("UPDATE accounts SET {column} = ?2 WHERE id = ?1"),
+                params![id, value],
+            )?;
+            Ok(n > 0)
+        })
+        .await
+    }
+
+    pub async fn set_password(&self, id: i64, password_hash: &str) -> Result<bool> {
+        self.set_account(id, "password_hash", password_hash.to_string())
+            .await
+    }
+
+    pub async fn set_verified(&self, id: i64, verified: bool) -> Result<bool> {
+        self.set_account(id, "email_verified", verified).await
+    }
+
+    pub async fn set_allow_taskwarrior(&self, id: i64, allow: bool) -> Result<bool> {
+        self.set_account(id, "allow_taskwarrior", allow).await
+    }
+
+    pub async fn set_disabled(&self, id: i64, disabled: bool) -> Result<bool> {
+        self.set_account(id, "disabled", disabled).await
+    }
+
+    /// Deletes the account and everything of it in this database. Purging
+    /// its sync data (and a pending rotation's) is the caller's.
+    pub async fn delete_account(&self, id: i64) -> Result<bool> {
+        self.run(move |conn| Ok(conn.execute("DELETE FROM accounts WHERE id = ?1", [id])? > 0))
+            .await
+    }
+
+    // Sessions.
+
+    /// Creates a session and returns it with its token, the only time the
+    /// token is available. A device session gets [`Scopes::ALL`]; every
+    /// session has `sync`.
+    pub async fn create_session(
+        &self,
+        account_id: i64,
+        kind: SessionKind,
+        name: &str,
+        scopes: Scopes,
+        expires_ms: Option<i64>,
+        now_ms: i64,
+    ) -> Result<(Session, String)> {
+        let token = new_token();
+        let hash = hash_token(&token);
+        let scopes = match kind {
+            SessionKind::Device => Scopes::ALL,
+            SessionKind::Token => scopes.union(Scopes::SYNC),
+        };
+        let name = name.to_string();
+        let session = self
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO sessions
+                         (account_id, token_hash, kind, name, scopes, expires_ms,
+                          created_ms, last_used_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                    params![
+                        account_id,
+                        hash,
+                        kind.as_str(),
+                        name,
+                        scopes.names().join(" "),
+                        expires_ms,
+                        now_ms
+                    ],
+                )?;
+                Ok(Session {
+                    id: conn.last_insert_rowid(),
+                    account_id,
+                    kind,
+                    name,
+                    scopes,
+                    expires_ms,
+                    created_ms: now_ms,
+                    last_used_ms: now_ms,
+                })
+            })
+            .await?;
+        Ok((session, token))
+    }
+
+    /// The unexpired session with `token`, and its account.
+    pub async fn session_by_token(
+        &self,
+        token: &str,
+        now_ms: i64,
+    ) -> Result<Option<(Session, Account)>> {
+        let hash = hash_token(token);
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    &format!(
+                        "SELECT {SESSION}, {ACCOUNT} FROM sessions s
+                         JOIN accounts a ON a.id = s.account_id
+                         WHERE s.token_hash = ?1 AND (s.expires_ms IS NULL OR s.expires_ms > ?2)"
+                    ),
+                    params![hash, now_ms],
+                    |r| Ok((session_row(r)?, account_row(r, SESSION_COLS)?)),
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    /// Records a use of the session, unless one was recorded in the last
+    /// minute. Returns whether it wrote.
+    pub async fn touch_session(&self, id: i64, now_ms: i64) -> Result<bool> {
+        self.run(move |conn| {
+            let n = conn.execute(
+                "UPDATE sessions SET last_used_ms = ?2 WHERE id = ?1 AND last_used_ms <= ?3",
+                params![id, now_ms, now_ms - TOUCH_EVERY_MS],
+            )?;
+            Ok(n > 0)
+        })
+        .await
+    }
+
+    /// The account's sessions, oldest first.
+    pub async fn sessions(&self, account_id: i64) -> Result<Vec<Session>> {
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {SESSION} FROM sessions s WHERE s.account_id = ?1 ORDER BY s.id"
+            ))?;
+            let rows = stmt.query_map([account_id], session_row)?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+
+    /// Revokes (deletes) one session. Returns whether it existed.
+    pub async fn revoke_session(&self, id: i64) -> Result<bool> {
+        self.run(move |conn| Ok(conn.execute("DELETE FROM sessions WHERE id = ?1", [id])? > 0))
+            .await
+    }
+
+    /// Revokes all the account's sessions but `except`. Returns how many.
+    pub async fn revoke_sessions(&self, account_id: i64, except: Option<i64>) -> Result<usize> {
+        self.run(move |conn| {
+            Ok(conn.execute(
+                "DELETE FROM sessions WHERE account_id = ?1 AND id IS NOT ?2",
+                params![account_id, except],
+            )?)
+        })
+        .await
+    }
+
+    /// Revokes those of `ids` that are the account's, never `except`.
+    /// Returns how many.
+    pub async fn revoke_listed(&self, account_id: i64, ids: &[i64], except: i64) -> Result<usize> {
+        let ids = ids.to_vec();
+        self.run(move |conn| {
+            let tx = conn.transaction()?;
+            let mut n = 0;
+            for id in ids.into_iter().filter(|&id| id != except) {
+                n += tx.execute(
+                    "DELETE FROM sessions WHERE id = ?1 AND account_id = ?2",
+                    params![id, account_id],
+                )?;
+            }
+            tx.commit()?;
+            Ok(n)
+        })
+        .await
+    }
+
+    // Single-use records. `take_*` marks the record used and returns it, in
+    // one statement, if it exists, is unused and hasn't expired.
+
+    pub async fn create_invite(
+        &self,
+        created_by: Option<i64>,
+        expires_ms: i64,
+        now_ms: i64,
+    ) -> Result<(Invite, String)> {
+        let token = new_token();
+        let hash = hash_token(&token);
+        let invite = self
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO invites (code_hash, created_by, expires_ms, created_ms)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![hash, created_by, expires_ms, now_ms],
+                )?;
+                Ok(Invite {
+                    id: conn.last_insert_rowid(),
+                    created_by,
+                    expires_ms,
+                    created_ms: now_ms,
+                })
+            })
+            .await?;
+        Ok((invite, token))
+    }
+
+    pub async fn take_invite(&self, code: &str, now_ms: i64) -> Result<Option<Invite>> {
+        let hash = hash_token(code);
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "UPDATE invites SET used_ms = ?2
+                     WHERE code_hash = ?1 AND used_ms IS NULL AND expires_ms > ?2
+                     RETURNING id, created_by, expires_ms, created_ms",
+                    params![hash, now_ms],
+                    |r| {
+                        Ok(Invite {
+                            id: r.get(0)?,
+                            created_by: r.get(1)?,
+                            expires_ms: r.get(2)?,
+                            created_ms: r.get(3)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    pub async fn create_email_token(
+        &self,
+        account_id: i64,
+        purpose: EmailPurpose,
+        expires_ms: i64,
+        now_ms: i64,
+    ) -> Result<(EmailToken, String)> {
+        let token = new_token();
+        let hash = hash_token(&token);
+        let record = self
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO email_tokens
+                         (token_hash, account_id, purpose, expires_ms, created_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![hash, account_id, purpose.as_str(), expires_ms, now_ms],
+                )?;
+                Ok(EmailToken {
+                    id: conn.last_insert_rowid(),
+                    account_id,
+                    purpose,
+                    expires_ms,
+                    created_ms: now_ms,
+                })
+            })
+            .await?;
+        Ok((record, token))
+    }
+
+    /// Takes the email token only if it is for `purpose`.
+    pub async fn take_email_token(
+        &self,
+        token: &str,
+        purpose: EmailPurpose,
+        now_ms: i64,
+    ) -> Result<Option<EmailToken>> {
+        let hash = hash_token(token);
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "UPDATE email_tokens SET used_ms = ?2
+                     WHERE token_hash = ?1 AND purpose = ?3 AND used_ms IS NULL
+                         AND expires_ms > ?2
+                     RETURNING id, account_id, expires_ms, created_ms",
+                    params![hash, now_ms, purpose.as_str()],
+                    |r| {
+                        Ok(EmailToken {
+                            id: r.get(0)?,
+                            account_id: r.get(1)?,
+                            purpose,
+                            expires_ms: r.get(2)?,
+                            created_ms: r.get(3)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    pub async fn create_pairing_grant(
+        &self,
+        account_id: i64,
+        session_id: i64,
+        expires_ms: i64,
+        now_ms: i64,
+    ) -> Result<(PairingGrant, String)> {
+        let token = new_token();
+        let hash = hash_token(&token);
+        let grant = self
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT INTO pairing_grants
+                         (grant_hash, account_id, session_id, expires_ms, created_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![hash, account_id, session_id, expires_ms, now_ms],
+                )?;
+                Ok(PairingGrant {
+                    id: conn.last_insert_rowid(),
+                    account_id,
+                    session_id,
+                    expires_ms,
+                    created_ms: now_ms,
+                })
+            })
+            .await?;
+        Ok((grant, token))
+    }
+
+    pub async fn take_pairing_grant(
+        &self,
+        grant: &str,
+        now_ms: i64,
+    ) -> Result<Option<PairingGrant>> {
+        let hash = hash_token(grant);
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "UPDATE pairing_grants SET used_ms = ?2
+                     WHERE grant_hash = ?1 AND used_ms IS NULL AND expires_ms > ?2
+                     RETURNING id, account_id, session_id, expires_ms, created_ms",
+                    params![hash, now_ms],
+                    |r| {
+                        Ok(PairingGrant {
+                            id: r.get(0)?,
+                            account_id: r.get(1)?,
+                            session_id: r.get(2)?,
+                            expires_ms: r.get(3)?,
+                            created_ms: r.get(4)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    // Rotations.
+
+    /// The account's pending rotation.
+    pub async fn rotation(&self, account_id: i64) -> Result<Option<Rotation>> {
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT pending_client_id, session_id, started_ms FROM rotations
+                     WHERE account_id = ?1",
+                    [account_id],
+                    |r| {
+                        Ok(Rotation {
+                            account_id,
+                            pending_client_id: uuid_at(r, 0)?,
+                            session_id: r.get(1)?,
+                            started_ms: r.get(2)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    /// Records a pending rotation to `pending`, replacing any other. Returns
+    /// the replaced pending client id, whose rows the caller purges.
+    pub async fn begin_rotation(
+        &self,
+        account_id: i64,
+        pending: Uuid,
+        session_id: i64,
+        now_ms: i64,
+    ) -> Result<Option<Uuid>> {
+        self.run(move |conn| {
+            let tx = conn.transaction()?;
+            let replaced = tx
+                .query_row(
+                    "SELECT pending_client_id FROM rotations WHERE account_id = ?1",
+                    [account_id],
+                    |r| uuid_at(r, 0),
+                )
+                .optional()?;
+            tx.execute(
+                "INSERT INTO rotations (account_id, pending_client_id, session_id, started_ms)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (account_id) DO UPDATE SET
+                     pending_client_id = excluded.pending_client_id,
+                     session_id = excluded.session_id,
+                     started_ms = excluded.started_ms",
+                params![account_id, pending.to_string(), session_id, now_ms],
+            )?;
+            tx.commit()?;
+            Ok(replaced)
+        })
+        .await
+    }
+
+    /// Forgets the account's pending rotation. Returns whether there was one.
+    pub async fn delete_rotation(&self, account_id: i64) -> Result<bool> {
+        self.run(move |conn| {
+            Ok(conn.execute("DELETE FROM rotations WHERE account_id = ?1", [account_id])? > 0)
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::secret::{hash_token, new_token};
+
+    const NOW: i64 = 1_000_000_000;
+    const MIN: i64 = 60_000;
+
+    fn client(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    async fn account(db: &Db, email: &str, n: u128) -> Account {
+        db.create_account(email, "$argon2id$fake", client(n), 2, NOW)
+            .await
+            .unwrap()
+    }
+
+    async fn device(db: &Db, account: i64) -> (Session, String) {
+        db.create_session(
+            account,
+            SessionKind::Device,
+            "Pixel",
+            Scopes::SYNC,
+            None,
+            NOW,
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn accounts_roundtrip_and_setters() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        assert_eq!(a.email, "ana@example.com");
+        assert!(!a.email_verified && !a.allow_taskwarrior && !a.disabled);
+        assert_eq!(
+            (a.client_id, a.key_format, a.created_ms),
+            (client(1), 2, NOW)
+        );
+        assert_eq!(db.account_by_id(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(
+            db.account_by_client_id(client(1)).await.unwrap(),
+            Some(a.clone())
+        );
+        assert_eq!(db.account_by_client_id(client(2)).await.unwrap(), None);
+
+        assert!(db.set_password(a.id, "$argon2id$new").await.unwrap());
+        assert!(db.set_verified(a.id, true).await.unwrap());
+        assert!(db.set_allow_taskwarrior(a.id, true).await.unwrap());
+        assert!(db.set_disabled(a.id, true).await.unwrap());
+        let b = db.account_by_id(a.id).await.unwrap().unwrap();
+        assert_eq!(b.password_hash, "$argon2id$new");
+        assert!(b.email_verified && b.allow_taskwarrior && b.disabled);
+        assert!(!db.set_disabled(a.id + 100, true).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn emails_are_case_folded_and_trimmed() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, " Ana@Example.COM ", 1).await;
+        assert_eq!(a.email, "ana@example.com");
+        let again = db
+            .create_account("ana@example.com", "$argon2id$fake", client(2), 2, NOW)
+            .await;
+        assert!(matches!(again, Err(DbError::EmailTaken)), "{again:?}");
+        assert_eq!(
+            db.account_by_email("ANA@example.com ").await.unwrap(),
+            Some(a.clone())
+        );
+        assert_eq!(db.account_by_email("not an email").await.unwrap(), None);
+        let bad = db
+            .create_account("nope", "$argon2id$fake", client(3), 2, NOW)
+            .await;
+        assert!(matches!(bad, Err(DbError::EmailInvalid)), "{bad:?}");
+    }
+
+    #[tokio::test]
+    async fn session_lookup_by_token_only() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let (s, token) = device(&db, a.id).await;
+        assert_eq!(token.len(), 43);
+        // Device sessions have every scope and never expire.
+        assert_eq!(
+            (s.kind, s.scopes, s.expires_ms),
+            (SessionKind::Device, Scopes::ALL, None)
+        );
+        let (found, owner) = db.session_by_token(&token, NOW).await.unwrap().unwrap();
+        assert_eq!((found, owner), (s.clone(), a));
+        assert_eq!(db.session_by_token(&new_token(), NOW).await.unwrap(), None);
+        // Not by its hash either.
+        assert_eq!(
+            db.session_by_token(&hash_token(&token), NOW).await.unwrap(),
+            None
+        );
+
+        // No column of any row holds the token itself.
+        let conn = db.conn.clone();
+        let values: Vec<String> = tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            let mut stmt = conn.prepare("SELECT * FROM sessions").unwrap();
+            let columns = stmt.column_count();
+            let mut rows = stmt.query([]).unwrap();
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().unwrap() {
+                for i in 0..columns {
+                    let v: rusqlite::types::Value = row.get(i).unwrap();
+                    out.push(format!("{v:?}"));
+                }
+            }
+            out
+        })
+        .await
+        .unwrap();
+        assert_eq!(values.len(), 10);
+        assert!(values.iter().any(|v| v.contains(&hash_token(&token))));
+        let leaked = values.iter().filter(|v| v.contains(&token)).count();
+        assert_eq!(leaked, 0);
+    }
+
+    #[tokio::test]
+    async fn expired_token_sessions_are_ignored() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let scopes = Scopes::parse(&["account:read".to_string()]).unwrap();
+        let (s, token) = db
+            .create_session(
+                a.id,
+                SessionKind::Token,
+                "agent",
+                scopes,
+                Some(NOW + MIN),
+                NOW,
+            )
+            .await
+            .unwrap();
+        assert_eq!((s.kind, s.scopes), (SessionKind::Token, scopes));
+        assert!(
+            db.session_by_token(&token, NOW + MIN - 1)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(db.session_by_token(&token, NOW + MIN).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn touch_writes_at_most_once_a_minute() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let (s, token) = device(&db, a.id).await;
+        assert!(!db.touch_session(s.id, NOW + MIN - 1).await.unwrap());
+        assert!(db.touch_session(s.id, NOW + MIN).await.unwrap());
+        assert!(!db.touch_session(s.id, NOW + MIN + 1).await.unwrap());
+        let (s, _) = db.session_by_token(&token, NOW).await.unwrap().unwrap();
+        assert_eq!(s.last_used_ms, NOW + MIN);
+    }
+
+    #[tokio::test]
+    async fn revoking_deletes_sessions() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let b = account(&db, "bo@example.com", 2).await;
+        let mut ids = Vec::new();
+        let mut tokens = Vec::new();
+        for _ in 0..4 {
+            let (s, t) = device(&db, a.id).await;
+            ids.push(s.id);
+            tokens.push(t);
+        }
+        let (other, other_token) = device(&db, b.id).await;
+
+        assert!(db.revoke_session(ids[0]).await.unwrap());
+        assert!(!db.revoke_session(ids[0]).await.unwrap());
+        assert_eq!(db.session_by_token(&tokens[0], NOW).await.unwrap(), None);
+
+        // Only the account's own listed sessions, never `except`.
+        let n = db
+            .revoke_listed(a.id, &[ids[1], ids[2], other.id], ids[2])
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        let left: Vec<i64> = db
+            .sessions(a.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(left, vec![ids[2], ids[3]]);
+
+        assert_eq!(db.revoke_sessions(a.id, Some(ids[3])).await.unwrap(), 1);
+        let left: Vec<i64> = db
+            .sessions(a.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(left, vec![ids[3]]);
+        assert_eq!(db.revoke_sessions(a.id, None).await.unwrap(), 1);
+        assert!(db.sessions(a.id).await.unwrap().is_empty());
+        assert!(
+            db.session_by_token(&other_token, NOW)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn single_use_records_are_taken_once() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let (s, _) = device(&db, a.id).await;
+
+        let (inv, code) = db.create_invite(None, NOW + MIN, NOW).await.unwrap();
+        assert_eq!(inv.created_by, None);
+        assert_eq!(db.take_invite(&code, NOW).await.unwrap(), Some(inv));
+        assert_eq!(db.take_invite(&code, NOW).await.unwrap(), None);
+        let (_, code) = db.create_invite(Some(a.id), NOW + MIN, NOW).await.unwrap();
+        assert_eq!(db.take_invite(&code, NOW + MIN).await.unwrap(), None);
+        assert_eq!(db.take_invite(&new_token(), NOW).await.unwrap(), None);
+
+        let (et, token) = db
+            .create_email_token(a.id, EmailPurpose::Reset, NOW + MIN, NOW)
+            .await
+            .unwrap();
+        // The purpose must match.
+        assert_eq!(
+            db.take_email_token(&token, EmailPurpose::Verify, NOW)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            db.take_email_token(&token, EmailPurpose::Reset, NOW)
+                .await
+                .unwrap(),
+            Some(et)
+        );
+        assert_eq!(
+            db.take_email_token(&token, EmailPurpose::Reset, NOW)
+                .await
+                .unwrap(),
+            None
+        );
+        let (_, token) = db
+            .create_email_token(a.id, EmailPurpose::Verify, NOW + MIN, NOW)
+            .await
+            .unwrap();
+        assert_eq!(
+            db.take_email_token(&token, EmailPurpose::Verify, NOW + MIN)
+                .await
+                .unwrap(),
+            None
+        );
+
+        let (g, grant) = db
+            .create_pairing_grant(a.id, s.id, NOW + MIN, NOW)
+            .await
+            .unwrap();
+        assert_eq!((g.account_id, g.session_id), (a.id, s.id));
+        assert_eq!(db.take_pairing_grant(&grant, NOW).await.unwrap(), Some(g));
+        assert_eq!(db.take_pairing_grant(&grant, NOW).await.unwrap(), None);
+        let (_, grant) = db
+            .create_pairing_grant(a.id, s.id, NOW + MIN, NOW)
+            .await
+            .unwrap();
+        assert_eq!(
+            db.take_pairing_grant(&grant, NOW + MIN).await.unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_rotation_replaces_the_first() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let (s, _) = device(&db, a.id).await;
+        assert_eq!(db.rotation(a.id).await.unwrap(), None);
+        assert_eq!(
+            db.begin_rotation(a.id, client(10), s.id, NOW)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            db.rotation(a.id).await.unwrap(),
+            Some(Rotation {
+                account_id: a.id,
+                pending_client_id: client(10),
+                session_id: s.id,
+                started_ms: NOW,
+            })
+        );
+        assert_eq!(
+            db.begin_rotation(a.id, client(11), s.id, NOW + 1)
+                .await
+                .unwrap(),
+            Some(client(10))
+        );
+        assert_eq!(
+            db.rotation(a.id)
+                .await
+                .unwrap()
+                .map(|r| r.pending_client_id),
+            Some(client(11))
+        );
+        assert!(db.delete_rotation(a.id).await.unwrap());
+        assert!(!db.delete_rotation(a.id).await.unwrap());
+        assert_eq!(db.rotation(a.id).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_account_cascades() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let b = account(&db, "bo@example.com", 2).await;
+        let (s, token) = device(&db, a.id).await;
+        let (_, kept) = device(&db, b.id).await;
+        db.create_invite(Some(a.id), NOW + MIN, NOW).await.unwrap();
+        db.create_email_token(a.id, EmailPurpose::Verify, NOW + MIN, NOW)
+            .await
+            .unwrap();
+        db.create_pairing_grant(a.id, s.id, NOW + MIN, NOW)
+            .await
+            .unwrap();
+        db.begin_rotation(a.id, client(10), s.id, NOW)
+            .await
+            .unwrap();
+
+        assert!(db.delete_account(a.id).await.unwrap());
+        assert!(!db.delete_account(a.id).await.unwrap());
+        assert_eq!(db.account_by_id(a.id).await.unwrap(), None);
+        assert_eq!(db.session_by_token(&token, NOW).await.unwrap(), None);
+        assert_eq!(db.rotation(a.id).await.unwrap(), None);
+        let conn = db.conn.clone();
+        let counts: Vec<i64> = tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            [
+                "sessions",
+                "invites",
+                "email_tokens",
+                "pairing_grants",
+                "rotations",
+            ]
+            .iter()
+            .map(|t| {
+                conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                    .unwrap()
+            })
+            .collect()
+        })
+        .await
+        .unwrap();
+        // Bo's device session is all that's left.
+        assert_eq!(counts, vec![1, 0, 0, 0, 0]);
+        assert!(db.session_by_token(&kept, NOW).await.unwrap().is_some());
+        // The address is free again.
+        account(&db, "ana@example.com", 3).await;
+    }
+
+    #[tokio::test]
+    async fn reopening_keeps_the_data_and_the_schema_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        // A prio-push database: only `registrations`, no schema version.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE registrations (
+                     client_id TEXT NOT NULL, device TEXT NOT NULL, transport TEXT NOT NULL,
+                     endpoint TEXT NOT NULL, updated_at INTEGER NOT NULL, seq INTEGER NOT NULL,
+                     PRIMARY KEY (client_id, device));
+                 INSERT INTO registrations VALUES ('c', 'd', 'unifiedpush', 'https://e', 1, 1);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        account(&db, "ana@example.com", 1).await;
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert!(
+            db.account_by_email("ana@example.com")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let conn = db.conn.clone();
+        let (version, regs): (i64, i64) = tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            (
+                conn.query_row("SELECT version FROM schema_version", [], |r| r.get(0))
+                    .unwrap(),
+                conn.query_row("SELECT COUNT(*) FROM registrations", [], |r| r.get(0))
+                    .unwrap(),
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!((version, regs), (SCHEMA_VERSION, 1));
+    }
+
+    #[test]
+    fn a_newer_schema_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        Db::open(&path).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE schema_version SET version = 99", [])
+            .unwrap();
+        let err = Db::open(&path).err().expect("refused");
+        assert!(err.to_string().contains("99"), "{err}");
+    }
+}

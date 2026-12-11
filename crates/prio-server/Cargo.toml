@@ -25,6 +25,8 @@ chrono = "0.4"
 taskchampion-sync-server-core = "=0.7.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+argon2 = "0.6"
+ring = "0.17.14"
 
 [dev-dependencies]
 prio-core = { path = "../prio-core", features = ["native", "test-support"] }

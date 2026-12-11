@@ -1,13 +1,15 @@
-//! Push registrations, in prio-server's own SQLite database.
+//! Push registrations, in prio-server's own SQLite database (the `registrations`
+//! table of [`Db`]'s schema, on its connection).
 //!
 //! One row per `(client id, device)`. `updated_at` (unix milliseconds) drives
 //! the 30-day expiry; `seq` orders rows by last registration for the device cap.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
+
+use crate::accounts::db::Db;
 
 /// One registered device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,31 +46,17 @@ impl From<rusqlite::Error> for StoreError {
 }
 
 impl Store {
-    pub(crate) fn open(path: &Path) -> Result<Store> {
-        Store::init(Connection::open(path)?)
+    /// The push store on `db`'s connection.
+    pub(crate) fn new(db: &Db) -> Store {
+        Store {
+            conn: db.conn.clone(),
+        }
     }
 
     #[cfg(test)]
     fn in_memory() -> Result<Store> {
-        Store::init(Connection::open_in_memory()?)
-    }
-
-    fn init(conn: Connection) -> Result<Store> {
-        conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             CREATE TABLE IF NOT EXISTS registrations (
-                 client_id  TEXT NOT NULL,
-                 device     TEXT NOT NULL,
-                 transport  TEXT NOT NULL,
-                 endpoint   TEXT NOT NULL,
-                 updated_at INTEGER NOT NULL,
-                 seq        INTEGER NOT NULL,
-                 PRIMARY KEY (client_id, device)
-             );",
-        )?;
-        Ok(Store {
-            conn: Arc::new(Mutex::new(conn)),
-        })
+        let db = Db::in_memory().map_err(|e| StoreError(e.to_string()))?;
+        Ok(Store::new(&db))
     }
 
     /// Runs `f` on the connection off the async runtime.

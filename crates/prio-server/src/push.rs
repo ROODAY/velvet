@@ -9,7 +9,7 @@ use reqwest::StatusCode;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use crate::store::Store;
+use crate::push_store::Store;
 use crate::{Config, now_ms, short};
 
 /// The whole push: it says only "sync now".

@@ -12,12 +12,13 @@
 //!
 //! `/healthz` is served at the root, outside the prefix.
 
+pub mod accounts;
 pub mod sync;
 
 mod config;
 mod push;
+mod push_store;
 mod register;
-mod store;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -34,9 +35,9 @@ use uuid::Uuid;
 
 use sync::storage::SyncStorage;
 
-pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN};
+pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN, Limits};
 pub use push::PUSH_BODY;
-pub use store::Registration;
+pub use push_store::Registration;
 
 /// File name of the database inside `DATA_DIR`.
 pub const DB_FILE: &str = "prio-server.sqlite3";
@@ -49,7 +50,10 @@ pub struct PrioServer {
 
 pub(crate) struct AppState {
     pub(crate) cfg: Config,
-    pub(crate) store: store::Store,
+    /// Accounts, sessions and the rest of `prio-server.sqlite3`.
+    #[allow(dead_code)] // the gate and the account API come next
+    pub(crate) db: accounts::db::Db,
+    pub(crate) store: push_store::Store,
     pub(crate) pusher: push::Pusher,
     /// The sync protocol, on `sync_storage`.
     pub(crate) sync: Server,
@@ -63,8 +67,9 @@ impl PrioServer {
     pub fn new(cfg: Config) -> Result<PrioServer, String> {
         std::fs::create_dir_all(&cfg.data_dir)
             .map_err(|e| format!("creating DATA_DIR failed: {e}"))?;
-        let store = store::Store::open(&cfg.data_dir.join(DB_FILE))
+        let db = accounts::db::Db::open(&cfg.data_dir.join(DB_FILE))
             .map_err(|e| format!("opening the database failed: {e}"))?;
+        let store = push_store::Store::new(&db);
         let sync_storage = SyncStorage::open(&cfg.data_dir)
             .map_err(|e| format!("opening the sync database failed: {e:#}"))?;
         let pusher = push::Pusher::new(store.clone(), &cfg)
@@ -72,6 +77,7 @@ impl PrioServer {
         Ok(PrioServer {
             state: Arc::new(AppState {
                 cfg,
+                db,
                 store,
                 pusher,
                 sync: Server::new(ServerConfig::default(), sync_storage.clone()),

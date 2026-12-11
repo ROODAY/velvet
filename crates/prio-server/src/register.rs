@@ -9,7 +9,7 @@ use serde::Deserialize;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::store::Registration;
+use crate::push_store::Registration;
 use crate::{AppState, now_ms, short};
 
 /// Request bodies are capped at 4 KiB.

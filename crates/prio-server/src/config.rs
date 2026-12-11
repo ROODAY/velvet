@@ -32,6 +32,130 @@ pub struct Config {
     pub registration_ttl: Duration,
     /// Most devices kept per client id; registering one more drops the oldest.
     pub max_devices: usize,
+    /// Accounts: link lifetimes, rate limits, password rules and Argon2 cost.
+    pub limits: Limits,
+}
+
+/// The accounts' operator settings, each read from the environment variable
+/// named on its field. Zero or unparsable values are start-up errors; the
+/// password length and Argon2 costs can't go below their defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// `VERIFY_LINK_DAYS` [7]: lifetime of an email verification link.
+    pub verify_link: Duration,
+    /// `RESET_LINK_HOURS` [1]: lifetime of a password reset link.
+    pub reset_link: Duration,
+    /// `ADMIN_RESET_LINK_HOURS` [24]: lifetime of an operator's reset link.
+    pub admin_reset_link: Duration,
+    /// `SET_PASSWORD_LINK_DAYS` [7]: lifetime of an operator's set-password link.
+    pub set_password_link: Duration,
+    /// `INVITE_DAYS` [7]: lifetime of an invite.
+    pub invite: Duration,
+    /// `PAIRING_MINUTES` [10]: lifetime of a pairing grant.
+    pub pairing: Duration,
+    /// `UNCONFIRMED_DAYS` [7]: unconfirmed accounts and decoys are deleted after this.
+    pub unconfirmed: Duration,
+    /// `RATE_LOGIN_PER_MIN` [10]: logins per (IP, email) per minute.
+    pub rate_login_per_min: u32,
+    /// `RATE_LOGIN_IP_PER_MIN` [30]: logins per IP per minute.
+    pub rate_login_ip_per_min: u32,
+    /// `RATE_SIGNUP_PER_HOUR` [5]: signups per IP per hour.
+    pub rate_signup_per_hour: u32,
+    /// `RATE_RESET_PER_HOUR` [3]: reset requests per email per hour.
+    pub rate_reset_per_hour: u32,
+    /// `RATE_RESEND_PER_HOUR` [3]: verification resends per session per hour.
+    pub rate_resend_per_hour: u32,
+    /// `RATE_PAIR_PER_MIN` [10]: pairing redemptions per IP per minute.
+    pub rate_pair_per_min: u32,
+    /// `PASSWORD_MIN_LENGTH` [8, at least 8]: in characters.
+    pub password_min_length: u32,
+    /// `ARGON2_M_KIB` [19456, at least that]: Argon2id memory cost.
+    pub argon2_m_kib: u32,
+    /// `ARGON2_T` [2, at least that]: Argon2id iterations.
+    pub argon2_t: u32,
+    /// `ARGON2_P` [1, at least that]: Argon2id parallelism.
+    pub argon2_p: u32,
+    /// `REQUIRE_EMAIL_CONFIRMATION` [true]: only meaningful with SMTP.
+    pub require_email_confirmation: bool,
+}
+
+const MINUTE: u64 = 60;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            verify_link: Duration::from_secs(7 * DAY),
+            reset_link: Duration::from_secs(HOUR),
+            admin_reset_link: Duration::from_secs(24 * HOUR),
+            set_password_link: Duration::from_secs(7 * DAY),
+            invite: Duration::from_secs(7 * DAY),
+            pairing: Duration::from_secs(10 * MINUTE),
+            unconfirmed: Duration::from_secs(7 * DAY),
+            rate_login_per_min: 10,
+            rate_login_ip_per_min: 30,
+            rate_signup_per_hour: 5,
+            rate_reset_per_hour: 3,
+            rate_resend_per_hour: 3,
+            rate_pair_per_min: 10,
+            password_min_length: 8,
+            argon2_m_kib: 19456,
+            argon2_t: 2,
+            argon2_p: 1,
+            require_email_confirmation: true,
+        }
+    }
+}
+
+impl Limits {
+    fn from_lookup(set: impl Fn(&str) -> Option<String>) -> Result<Limits, String> {
+        let d = Limits::default();
+        // A positive whole number, at least `floor`; unset gives `default`.
+        let num = |k: &str, default: u32, floor: u32| -> Result<u32, String> {
+            let Some(v) = set(k) else {
+                return Ok(default);
+            };
+            match v.trim().parse::<u32>() {
+                Ok(n) if n >= floor.max(1) => Ok(n),
+                Ok(_) if floor > 1 => Err(format!("{k} must be at least {floor}")),
+                _ => Err(format!("{k} must be a positive whole number")),
+            }
+        };
+        let dur = |k: &str, default: Duration, unit: u64| -> Result<Duration, String> {
+            let default = u32::try_from(default.as_secs() / unit).unwrap_or(u32::MAX);
+            Ok(Duration::from_secs(u64::from(num(k, default, 1)?) * unit))
+        };
+        Ok(Limits {
+            verify_link: dur("VERIFY_LINK_DAYS", d.verify_link, DAY)?,
+            reset_link: dur("RESET_LINK_HOURS", d.reset_link, HOUR)?,
+            admin_reset_link: dur("ADMIN_RESET_LINK_HOURS", d.admin_reset_link, HOUR)?,
+            set_password_link: dur("SET_PASSWORD_LINK_DAYS", d.set_password_link, DAY)?,
+            invite: dur("INVITE_DAYS", d.invite, DAY)?,
+            pairing: dur("PAIRING_MINUTES", d.pairing, MINUTE)?,
+            unconfirmed: dur("UNCONFIRMED_DAYS", d.unconfirmed, DAY)?,
+            rate_login_per_min: num("RATE_LOGIN_PER_MIN", d.rate_login_per_min, 1)?,
+            rate_login_ip_per_min: num("RATE_LOGIN_IP_PER_MIN", d.rate_login_ip_per_min, 1)?,
+            rate_signup_per_hour: num("RATE_SIGNUP_PER_HOUR", d.rate_signup_per_hour, 1)?,
+            rate_reset_per_hour: num("RATE_RESET_PER_HOUR", d.rate_reset_per_hour, 1)?,
+            rate_resend_per_hour: num("RATE_RESEND_PER_HOUR", d.rate_resend_per_hour, 1)?,
+            rate_pair_per_min: num("RATE_PAIR_PER_MIN", d.rate_pair_per_min, 1)?,
+            password_min_length: num(
+                "PASSWORD_MIN_LENGTH",
+                d.password_min_length,
+                d.password_min_length,
+            )?,
+            argon2_m_kib: num("ARGON2_M_KIB", d.argon2_m_kib, d.argon2_m_kib)?,
+            argon2_t: num("ARGON2_T", d.argon2_t, d.argon2_t)?,
+            argon2_p: num("ARGON2_P", d.argon2_p, d.argon2_p)?,
+            require_email_confirmation: match set("REQUIRE_EMAIL_CONFIRMATION") {
+                None => d.require_email_confirmation,
+                Some(v) => {
+                    parse_bool(&v).ok_or("REQUIRE_EMAIL_CONFIRMATION must be true or false")?
+                }
+            },
+        })
+    }
 }
 
 /// Default `LISTEN`.
@@ -54,11 +178,12 @@ impl Config {
             push_timeout: Duration::from_secs(10),
             registration_ttl: Duration::from_secs(30 * 24 * 60 * 60),
             max_devices: 20,
+            limits: Limits::default(),
         }
     }
 
     /// Reads `LISTEN`, `PREFIX`, `DATA_DIR`, `ALLOW_ANY_CLIENT`,
-    /// `ALLOW_HTTP_ENDPOINTS` and `ENDPOINT_HOSTS`.
+    /// `ALLOW_HTTP_ENDPOINTS`, `ENDPOINT_HOSTS` and the [`Limits`] variables.
     pub fn from_env() -> Result<Config, String> {
         Config::from_lookup(|k| std::env::var(k).ok())
     }
@@ -80,6 +205,7 @@ impl Config {
             Some(v) => parse_bool(&v).ok_or("ALLOW_HTTP_ENDPOINTS must be true or false")?,
         };
         cfg.endpoint_hosts = get("ENDPOINT_HOSTS").and_then(|v| parse_hosts(&v));
+        cfg.limits = Limits::from_lookup(set)?;
         Ok(cfg)
     }
 }
@@ -176,6 +302,64 @@ mod tests {
         assert!(from(&[("PREFIX", "/a//b")]).is_err());
         assert!(from(&[("PREFIX", "/a?b")]).is_err());
         assert!(from(&[("PREFIX", "C:/Program Files/Git/sync")]).is_err());
+    }
+
+    #[test]
+    fn limits_have_defaults_and_floors() {
+        let l = from(&[]).unwrap().limits;
+        assert_eq!(l, Limits::default());
+        assert_eq!(l.verify_link, Duration::from_secs(7 * 24 * 60 * 60));
+        assert_eq!(l.reset_link, Duration::from_secs(60 * 60));
+        assert_eq!(l.admin_reset_link, Duration::from_secs(24 * 60 * 60));
+        assert_eq!(l.set_password_link, Duration::from_secs(7 * 24 * 60 * 60));
+        assert_eq!(l.invite, Duration::from_secs(7 * 24 * 60 * 60));
+        assert_eq!(l.pairing, Duration::from_secs(10 * 60));
+        assert_eq!(l.unconfirmed, Duration::from_secs(7 * 24 * 60 * 60));
+        assert_eq!(
+            (
+                l.rate_login_per_min,
+                l.rate_login_ip_per_min,
+                l.rate_signup_per_hour,
+                l.rate_reset_per_hour,
+                l.rate_resend_per_hour,
+                l.rate_pair_per_min,
+            ),
+            (10, 30, 5, 3, 3, 10)
+        );
+        assert_eq!(l.password_min_length, 8);
+        assert_eq!((l.argon2_m_kib, l.argon2_t, l.argon2_p), (19456, 2, 1));
+        assert!(l.require_email_confirmation);
+
+        let l = from(&[
+            ("PAIRING_MINUTES", "5"),
+            ("RESET_LINK_HOURS", "2"),
+            ("RATE_LOGIN_PER_MIN", "20"),
+            ("PASSWORD_MIN_LENGTH", "12"),
+            ("ARGON2_T", "3"),
+            ("REQUIRE_EMAIL_CONFIRMATION", "false"),
+        ])
+        .unwrap()
+        .limits;
+        assert_eq!(l.pairing, Duration::from_secs(5 * 60));
+        assert_eq!(l.reset_link, Duration::from_secs(2 * 60 * 60));
+        assert_eq!(l.rate_login_per_min, 20);
+        assert_eq!(l.password_min_length, 12);
+        assert_eq!(l.argon2_t, 3);
+        assert!(!l.require_email_confirmation);
+
+        for (k, v) in [
+            ("PASSWORD_MIN_LENGTH", "6"),
+            ("ARGON2_T", "1"),
+            ("ARGON2_M_KIB", "1024"),
+            ("RATE_LOGIN_PER_MIN", "0"),
+            ("INVITE_DAYS", "0"),
+            ("VERIFY_LINK_DAYS", "seven"),
+            ("RATE_PAIR_PER_MIN", "-1"),
+            ("REQUIRE_EMAIL_CONFIRMATION", "maybe"),
+        ] {
+            let err = from(&[(k, v)]).expect_err(k);
+            assert!(err.contains(k), "{k}={v}: {err}");
+        }
     }
 
     #[test]
