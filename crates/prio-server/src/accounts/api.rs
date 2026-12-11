@@ -799,7 +799,8 @@ struct ResetBody {
 }
 
 /// `POST reset/confirm {token, new_password}`: sets the password, confirms
-/// the address and revokes every session of the account.
+/// the address, revokes every session of the account and uses up its other
+/// email links (a second reset link, an operator's set-password link).
 async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
     let body: ResetBody = read_json(body).await?;
     // Checked first, so a refused password doesn't use the link up.
@@ -813,6 +814,10 @@ async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiRes
     state.db.set_password(taken.account_id, &phc).await?;
     state.db.set_verified(taken.account_id, true).await?;
     state.db.revoke_sessions(taken.account_id, None).await?;
+    state
+        .db
+        .use_email_tokens(taken.account_id, state.now_ms())
+        .await?;
     no_content()
 }
 

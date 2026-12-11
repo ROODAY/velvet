@@ -34,7 +34,7 @@ const SCHEMA_V1: &str = "
         email_verified    INTEGER NOT NULL DEFAULT 0,
         password_hash     TEXT NOT NULL,
         client_id         TEXT NOT NULL UNIQUE,
-        key_format        INTEGER NOT NULL,
+        key_format        INTEGER NOT NULL CHECK (key_format IN (1, 2)),
         allow_taskwarrior INTEGER NOT NULL DEFAULT 0,
         disabled          INTEGER NOT NULL DEFAULT 0,
         created_ms        INTEGER NOT NULL
@@ -58,6 +58,8 @@ const SCHEMA_V1: &str = "
         CHECK ((kind = 'decoy') = (account_id IS NULL))
     );
     CREATE INDEX sessions_account ON sessions (account_id);
+    -- The plain route looks up the client ids no account owns here.
+    CREATE INDEX sessions_decoy ON sessions (decoy_client_id) WHERE kind = 'decoy';
     -- `created_by` is NULL for an operator's invite.
     CREATE TABLE invites (
         id         INTEGER PRIMARY KEY,
@@ -125,8 +127,8 @@ const SCHEMA_V2: &str = "
 /// milliseconds.
 const TOUCH_EVERY_MS: i64 = 60_000;
 
-/// An account.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An account. Its `Debug` leaves the password hash out.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Account {
     pub id: i64,
     /// Normalized ([`normalize_email`]).
@@ -140,6 +142,22 @@ pub struct Account {
     pub allow_taskwarrior: bool,
     pub disabled: bool,
     pub created_ms: i64,
+}
+
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Account")
+            .field("id", &self.id)
+            .field("email", &self.email)
+            .field("email_verified", &self.email_verified)
+            .field("password_hash", &"<redacted>")
+            .field("client_id", &self.client_id)
+            .field("key_format", &self.key_format)
+            .field("allow_taskwarrior", &self.allow_taskwarrior)
+            .field("disabled", &self.disabled)
+            .field("created_ms", &self.created_ms)
+            .finish()
+    }
 }
 
 /// An account with its sessions' count and latest use (the operator's
@@ -924,6 +942,17 @@ impl Db {
                     },
                 )
                 .optional()?)
+        })
+        .await
+    }
+
+    /// Marks every unused email token of the account used. Returns how many.
+    pub async fn use_email_tokens(&self, account_id: i64, now_ms: i64) -> Result<usize> {
+        self.run(move |conn| {
+            Ok(conn.execute(
+                "UPDATE email_tokens SET used_ms = ?2 WHERE account_id = ?1 AND used_ms IS NULL",
+                params![account_id, now_ms],
+            )?)
         })
         .await
     }
@@ -1723,6 +1752,60 @@ mod tests {
         .unwrap();
         // prio-push's device-keyed registrations are dropped (version 2).
         assert_eq!((version, regs), (SCHEMA_VERSION, 0));
+    }
+
+    #[tokio::test]
+    async fn key_formats_are_1_or_2() {
+        let db = Db::in_memory().unwrap();
+        for (n, format) in [(1u128, 1u8), (2, 2)] {
+            let email = format!("ok{n}@example.com");
+            db.create_account(&email, "x", client(n), format, NOW)
+                .await
+                .unwrap();
+        }
+        for (n, format) in [(3u128, 0u8), (4, 3)] {
+            let email = format!("bad{n}@example.com");
+            let err = db
+                .create_account(&email, "x", client(n), format, NOW)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("CHECK"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn decoy_lookups_use_an_index() {
+        let db = Db::in_memory().unwrap();
+        let conn = db.conn.clone();
+        let plan: Vec<String> = tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare(
+                    "EXPLAIN QUERY PLAN SELECT 1 FROM sessions
+                     WHERE kind = 'decoy' AND decoy_client_id = 'x' LIMIT 1",
+                )
+                .unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(
+            plan.iter().any(|p| p.contains("INDEX sessions_decoy")),
+            "{plan:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn account_debug_hides_the_password_hash() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let shown = format!("{a:?}");
+        assert!(!shown.contains("$argon2id$fake"), "{shown}");
+        assert!(shown.contains("password_hash: \"<redacted>\""), "{shown}");
+        assert!(shown.contains("ana@example.com"), "{shown}");
     }
 
     #[test]

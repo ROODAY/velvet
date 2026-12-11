@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Settings for one prio-server instance.
-#[derive(Clone, Debug)]
+/// Settings for one prio-server instance. Its `Debug` leaves `smtp_url` out
+/// (it may hold a password).
+#[derive(Clone)]
 pub struct Config {
     /// Address to listen on (`LISTEN`, default `0.0.0.0:8080`).
     pub listen: String,
@@ -49,6 +50,30 @@ pub struct Config {
     pub smtp_url: Option<String>,
     /// The sender address, such as `Prio <prio@example.com>` (`SMTP_FROM`).
     pub smtp_from: Option<String>,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("listen", &self.listen)
+            .field("prefix", &self.prefix)
+            .field("data_dir", &self.data_dir)
+            .field("allow_any_client", &self.allow_any_client)
+            .field("allow_http_endpoints", &self.allow_http_endpoints)
+            .field("endpoint_hosts", &self.endpoint_hosts)
+            .field("coalesce", &self.coalesce)
+            .field("retry_backoff", &self.retry_backoff)
+            .field("push_timeout", &self.push_timeout)
+            .field("registration_ttl", &self.registration_ttl)
+            .field("max_devices", &self.max_devices)
+            .field("signup", &self.signup)
+            .field("trust_forwarded", &self.trust_forwarded)
+            .field("limits", &self.limits)
+            .field("web_url", &self.web_url)
+            .field("smtp_url", &self.smtp_url.as_ref().map(|_| "<redacted>"))
+            .field("smtp_from", &self.smtp_from)
+            .finish()
+    }
 }
 
 /// `SIGNUP`. Each mode allows what the one before it does: the operator
@@ -170,7 +195,7 @@ impl Limits {
             let default = u32::try_from(default.as_secs() / unit).unwrap_or(u32::MAX);
             Ok(Duration::from_secs(u64::from(num(k, default, 1)?) * unit))
         };
-        Ok(Limits {
+        let limits = Limits {
             verify_link: dur("VERIFY_LINK_DAYS", d.verify_link, DAY)?,
             reset_link: dur("RESET_LINK_HOURS", d.reset_link, HOUR)?,
             admin_reset_link: dur("ADMIN_RESET_LINK_HOURS", d.admin_reset_link, HOUR)?,
@@ -198,7 +223,11 @@ impl Limits {
                     parse_bool(&v).ok_or("REQUIRE_EMAIL_CONFIRMATION must be true or false")?
                 }
             },
-        })
+        };
+        // Each is above its floor; Argon2 also limits them together.
+        argon2::Params::new(limits.argon2_m_kib, limits.argon2_t, limits.argon2_p, None)
+            .map_err(|e| format!("ARGON2_M_KIB, ARGON2_T and ARGON2_P don't go together: {e}"))?;
+        Ok(limits)
     }
 }
 
@@ -514,6 +543,33 @@ mod tests {
             let err = from(&[(k, v)]).expect_err(k);
             assert!(err.contains(k), "{k}={v}: {err}");
         }
+    }
+
+    #[test]
+    fn argon2_parameters_are_checked_together() {
+        // Each above its floor, but Argon2 needs 8 KiB of memory per lane.
+        let err = from(&[("ARGON2_P", "4096")]).unwrap_err();
+        assert!(
+            err.contains("ARGON2_M_KIB") && err.contains("ARGON2_P"),
+            "{err}"
+        );
+        assert!(from(&[("ARGON2_P", "16777216"), ("ARGON2_M_KIB", "4294967295")]).is_err());
+        assert!(from(&[("ARGON2_P", "4"), ("ARGON2_M_KIB", "65536")]).is_ok());
+    }
+
+    #[test]
+    fn debug_hides_the_smtp_url() {
+        let cfg = from(&[
+            ("SMTP_URL", "smtps://u:hunter2@mail.example.com:465"),
+            ("SMTP_FROM", "Prio <prio@example.com>"),
+        ])
+        .unwrap();
+        let shown = format!("{cfg:?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(shown.contains("smtp_url: Some(\"<redacted>\")"), "{shown}");
+        assert!(shown.contains("prio@example.com"), "{shown}");
+        let none = format!("{:?}", from(&[]).unwrap());
+        assert!(none.contains("smtp_url: None"), "{none}");
     }
 
     #[test]

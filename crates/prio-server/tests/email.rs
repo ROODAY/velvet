@@ -559,6 +559,28 @@ async fn reset_link_works_once_and_revokes_sessions() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_reset_uses_up_the_accounts_other_links() {
+    let m = mailing(true, true).await;
+    let s = &m.server;
+    let account = account(s, "ana@example.com", false).await;
+    let link = |purpose| async move {
+        s.db.create_email_token(account, purpose, now_ms() + 60_000, now_ms())
+            .await
+            .unwrap()
+            .1
+    };
+    let used = link(EmailPurpose::Reset).await;
+    let second_reset = link(EmailPurpose::Reset).await;
+    let verify_link = link(EmailPurpose::Verify).await;
+    assert_eq!(reset_confirm(s, &used, NEW_PASSWORD).await.status, 204);
+
+    let again = reset_confirm(s, &second_reset, "another password").await;
+    assert_eq!((again.status, again.error()), (400, "token_invalid"));
+    assert_eq!(verify(s, &verify_link).await.error(), "token_invalid");
+    assert_eq!(login(s, "ana@example.com", NEW_PASSWORD).await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn reset_link_expires_after_an_hour() {
     let m = mailing(true, true).await;
     let s = &m.server;
