@@ -128,3 +128,26 @@ pub(super) async fn abort(State(state): State<Arc<AppState>>, req: Request) -> A
     }
     no_content()
 }
+
+/// `POST delete {password}` -> `204`, from a device. Purges the account's
+/// client id and any pending rotation id (both attempted), then deletes the
+/// account and with it its sessions, registrations and tokens. If a purge
+/// fails the account stays and the call can be retried.
+pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let caller = authorize(&state, req).await?;
+    let account = caller.account.id;
+    let _writes = state.sync_writes.write().await;
+    let pending = state
+        .db
+        .rotation(account)
+        .await?
+        .map(|r| r.pending_client_id);
+    let current = purge(&state, caller.account.client_id).await;
+    let pending = match pending {
+        Some(id) => purge(&state, id).await,
+        None => Ok(()),
+    };
+    current.and(pending)?;
+    state.db.delete_account(account).await?;
+    no_content()
+}

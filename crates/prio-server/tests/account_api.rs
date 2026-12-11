@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::path::Path;
 use std::time::Duration;
 
 use common::{Endpoint, TestServer, add_version, now_ms};
@@ -10,8 +11,10 @@ use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::test_support::{Account as Key, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
+use prio_server::sync::storage::SyncStorage;
 use prio_server::{Config, SignupMode};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use uuid::Uuid;
 
 /// Longer than the tests' 300 ms coalescing window.
@@ -651,4 +654,105 @@ async fn upload_pushes_other_sessions_not_the_sender() {
         .unwrap();
     assert_eq!(anonymous.status(), 401);
     assert_eq!(s.register("no-such-token", &ep.url("ok-x")).await, 401);
+}
+
+/// Whether the sync database has versions for `client` (a second handle on
+/// the server's file).
+async fn has_versions(dir: &Path, client: Uuid) -> bool {
+    let storage = SyncStorage::open(dir).unwrap();
+    tokio::task::spawn_blocking(move || storage.has_versions(client))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn open_in(dir: &Path) -> TestServer {
+    TestServer::start_in(dir, |c| {
+        c.allow_any_client = false;
+        c.signup = SignupMode::Open;
+    })
+    .await
+}
+
+fn uuid_of(a: &Answer, key: &str) -> Uuid {
+    Uuid::parse_str(a.body[key].as_str().unwrap()).unwrap()
+}
+
+async fn synced_engine(client: Uuid, url: &str) -> Engine {
+    let e = Engine::open_in_memory(EngineConfig { tz: chrono_tz::UTC })
+        .await
+        .unwrap();
+    e.exec(Command::AddTask(new_task("one"))).await.unwrap();
+    let key = Key {
+        client_id: client,
+        ..Key::new(url)
+    };
+    e.sync(key.config(false)).await.unwrap();
+    e
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_removes_data_and_sessions() {
+    let dir = TempDir::new().unwrap();
+    let s = open_in(dir.path()).await;
+    let made = signup(&s, "ana@example.com").await;
+    let device = token_of(&made);
+    let client = uuid_of(&made, "client_id");
+    let agent = token(&s, &device, &["account:read", "tokens:write"]).await;
+    let other = token_of(&login(&s, "ana@example.com", PASSWORD).await);
+    synced_engine(client, &s.s(&device)).await;
+    assert!(has_versions(dir.path(), client).await);
+
+    let by_token = post(&s, "delete", Some(&agent), json!({ "password": PASSWORD })).await;
+    assert_eq!(
+        (by_token.status, by_token.error()),
+        (403, "device_required")
+    );
+    let wrong = post(&s, "delete", Some(&device), json!({ "password": "nope" })).await;
+    assert_eq!((wrong.status, wrong.error()), (401, "wrong_password"));
+    assert_eq!(get(&s, "me", Some(&device)).await.status, 200);
+    assert!(has_versions(dir.path(), client).await);
+
+    let gone = post(&s, "delete", Some(&device), json!({ "password": PASSWORD })).await;
+    assert_eq!(gone.status, 204, "{}", gone.body);
+    for t in [&device, &agent, &other] {
+        assert_eq!(get(&s, "me", Some(t)).await.status, 401);
+    }
+    let again = login(&s, "ana@example.com", PASSWORD).await;
+    assert_eq!((again.status, again.error()), (401, "wrong_credentials"));
+    assert!(!has_versions(dir.path(), client).await);
+    assert_eq!(signup(&s, "ana@example.com").await.status, 201);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_during_rotation_purges_both() {
+    let dir = TempDir::new().unwrap();
+    let s = open_in(dir.path()).await;
+    let made = signup(&s, "ana@example.com").await;
+    let device = token_of(&made);
+    let client = uuid_of(&made, "client_id");
+    let url = s.s(&device);
+    let e = synced_engine(client, &url).await;
+    let begun = post(
+        &s,
+        "rotate/begin",
+        Some(&device),
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(begun.status, 200, "{}", begun.body);
+    let pending = uuid_of(&begun, "pending_client_id");
+    let key = Key {
+        client_id: pending,
+        ..Key::new(&url)
+    };
+    e.upload_to_server(key.config(false)).await.unwrap();
+    assert!(has_versions(dir.path(), client).await);
+    assert!(has_versions(dir.path(), pending).await);
+
+    let gone = post(&s, "delete", Some(&device), json!({ "password": PASSWORD })).await;
+    assert_eq!(gone.status, 204, "{}", gone.body);
+    assert!(!has_versions(dir.path(), client).await);
+    assert!(!has_versions(dir.path(), pending).await);
+    assert!(s.db.account_by_client_id(client).await.unwrap().is_none());
 }

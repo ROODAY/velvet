@@ -77,6 +77,7 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         .route("/rotate/begin", post(rotation::begin))
         .route("/rotate/commit", post(rotation::commit))
         .route("/rotate/abort", post(rotation::abort))
+        .route("/delete", post(rotation::delete))
         // Answers hold tokens and account details.
         .layer(middleware::map_response(crate::sync::api::no_store))
 }
