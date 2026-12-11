@@ -1,6 +1,6 @@
 # Handoff: next session
 
-Written 2026-12-07, updated 2026-12-10 after A (#19) merged, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** Start D with a brainstorm (superpowers:brainstorming); the open questions are under D. Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
+Written 2026-12-07, updated 2026-12-10 after A (#19) merged and again when accounts plan 1 (the server) was done, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **plan 1 (the server) is done; plan 2 (core and CLI) is next** (see D). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
 ## State of the world
 
@@ -33,6 +33,7 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged, for the next agent,
   - #14 and #16: the instant-sync and server-URL designs.
   - #15: prio-push.
 - **Merged 2026-12-10:** #19, A (server URL as a per-device setting, server moves, safe uploads). Not released yet; it ships with D.
+- **Done 2026-12-10, branch `feat/accounts-server`:** D's plan 1, the server (`crates/prio-server`, which replaces `crates/prio-push`). Details under D.
 - **iOS is deferred** until the owner says otherwise.
 
 ### Tools on this machine
@@ -62,7 +63,7 @@ Done:
 ### B. Instant sync, phone side and deployment
 **Spec:** [`specs/2026-12-07-instant-sync-design.md`](specs/2026-12-07-instant-sync-design.md).
 
-**State:** the server half, `crates/prio-push`, is merged (#15), and its image is published. The owner approved:
+**State:** the server half, `crates/prio-push`, is merged (#15), and its image is published. D's plan 1 renamed it to `crates/prio-server` (image `ghcr.io/rooday/prio-server`), which now serves the sync protocol itself and keys push registrations to sessions; the phone side should build on that. The owner approved:
 - the `unifiedpush` Flutter plugin;
 - `axum`, `tracing` and `tracing-subscriber`;
 - self-hosted ntfy (ntfy.sh must also work for other users).
@@ -106,24 +107,39 @@ To re-measure, run this from `apps/mobile`:
 flutter drive --profile --driver=test_driver/integration_test.dart --target=integration_test/perf_test.dart -d <serial> --dart-define=PRIO_KEY=unused --dart-define=SYNC_URL=http://127.0.0.1:1 --dart-define=PRIO_PERF=true --dart-define=PRIO_EMULATOR=false --dart-define=PRIO_PERF_ONLY=scroll
 ```
 
-### D. Accounts: username and password (next, then billing)
-**D is next, then billing.** The owner finds a sync key unfriendly and wants username/password eventually, and the same flow for the self-hosted and hosted service. A's keys stay `prio1:` until D replaces them with a 1Password-style Secret Key. Agreed direction, not designed yet:
-- a random data key, wrapped by an Argon2id key derived from the password (Bitwarden-style);
-- never derive the encryption key from the password directly, because the server operator could brute-force weak passwords;
-- sign-in enforced in prio-push.
+### D. Accounts: username and password (in progress, then billing)
+**Spec:** [`specs/2026-12-10-accounts-design.md`](specs/2026-12-10-accounts-design.md) (the brainstorm's answers are in it). **Plan 1:** [`plans/2026-12-10-accounts-1-server.md`](plans/2026-12-10-accounts-1-server.md); its "The five plans" list is the order:
 
-It needs its own brainstorm. A is done, so the server setting is ready for it. Questions for the owner in that brainstorm:
-1. **Sign-in model:** username + password + a 1Password-style Secret Key (a weak password can't be brute-forced by the server operator; one more thing to keep for a new device), or password only (Bitwarden-style)?
-2. **Where sign-in lives:** prio-push (already in front of the sync server after B) or a separate small service? D may need B's prio-push routing first, or a slice of it.
-3. **Self-hosters:** accounts too, or can they keep a plain key?
-4. **Custom clients:** see the note below; this decides whether sign-in replaces the client id or sits beside it.
-5. **Migration:** the owner's devices (CLI, web, Pixel) must move to an account with no task loss. A one-time step is fine; the owner is the only user.
+1. **The server: done** (branch `feat/accounts-server`).
+2. **Core and CLI: next.** Account API client, key forms (24 words, raw string, legacy `prio1:`), key formats 1/2, key check, the session sync URL `<server>/s/<token>`, `PrioError::SignedOut`, conflict-checked rejoin (also in A's server-move flow, replacing Merge there), zxcvbn, every CLI command in the spec, the rare-case test that pins option 3's known miss, and moving prio-core's test setups to prio-server with seeded accounts. Write its plan from the spec first.
+3. Web: onboarding, pairing, Settings → Account/Devices, strength meter, signed-out and moved states, the `#/signup`, `#/reset` and `#/verify` routes the server's links point to.
+4. Android: as web, plus QR scanning and `tool/e2e.sh` scenarios.
+5. Deployment and migration: compose, Caddyfile, `docs/self-hosting.md`, a migration rehearsal on throwaway data, the owner's compose PR, release.
 
-**For D/billing, custom clients.** End-to-end encryption makes any client that speaks the TaskChampion protocol a full client, Taskwarrior included. Billing attaches to the hosted server.
-- Today the client_id is the only credential.
-- D's sign-in token would shut out stock Taskwarrior.
-- A middle path: prio-push also accepts client IDs tied to paid accounts. The sync server already has `--allow-client-id` (`-C`, repeatable; checked with `taskchampion-sync-server --help`).
-- Decide in the D/billing brainstorm.
+**What plan 1 built** (`crates/prio-server`, image `ghcr.io/rooday/prio-server`, operator docs in [`deploy/server/README.md`](../../deploy/server/README.md)):
+- The TaskChampion sync protocol in-process (upstream `taskchampion-sync-server-core` 0.7.1) on its own SQLite storage in upstream's schema and file name, so a stock server's data directory opens as is. No separate sync server.
+- Two sync routes behind a gate: the session route `<prefix>/s/<token>/v1/client/*` (the apps), and the plain route `<prefix>/v1/client/*` for Taskwarrior, open per account by the Allow Taskwarrior switch.
+- `prio-server.sqlite3`: accounts (Argon2id passwords), device sessions and scoped agent tokens, invites, email links, pairing grants, pending rotations, push registrations keyed to sessions.
+- The account API `<prefix>/account/api/*`: signup (`SIGNUP` closed/invite/open, with decoys for taken addresses while confirmation is on), login, sessions, tokens, password change, email verification and reset over SMTP, pairing, key rotation (`rotate/begin|commit|abort`, old id write-blocked meanwhile), account deletion with purge. Rate limits and link lifetimes are operator settings.
+- The operator CLI `prio-server admin` (`create-user [--client-id] [--allow-taskwarrior]`, `invite`, `reset-link`, `disable`/`enable`, `delete --yes`, `list`, `orphans`) and an hourly sweeper (decoys, unconfirmed accounts without data, expired registrations).
+
+**`ALLOW_ANY_CLIENT=true` is a test flag:** the plain route then serves any client id that no account owns (as the stock server did). CI's "prio-core's tests through prio-server" step and the image smoke test use it, and prio-core's tests rely on it until plan 2 moves them to seeded accounts. Never set it in a deployment.
+
+**The deployment is unchanged until plan 5.** The owner's server still runs 0.3.1 with the stock sync server; nothing from D is deployed or released before plan 5's migration and the owner's compose PR.
+
+**Deferred to later plans** (from plan 1's reviews; details in `.superpowers/sdd/2026-12-10-accounts-1-server/progress.md`, which is excluded from git and exists only on this machine):
+- **Plan 2/3 (clients):** an invite is used up even when signup then fails with `409 email_taken`; `device_name` and token names are unbounded and may be empty; show what the `pair` scope means (a grant becomes a non-expiring device session, even from an expiring token); offer `rotate/abort` on `423 rotation_in_progress`.
+- **Plan 5 (deployment):**
+  - the image rename from prio-push loses old push registrations (release note);
+  - a client that disconnects after commit can miss a push;
+  - `info`'s version and the index page say `0.0.0`;
+  - before public open signup: a semaphore on sync writes and Argon2 (memory DoS, up to 512 × 19 MiB), and IPv6 rate-limit keys per /64 rather than per address;
+  - the sweeper doesn't remove expired or used rows (tokens, invites, grants) or the push registrations of expired tokens;
+  - a failed SMTP send's log line may include the address;
+  - a failed purge at commit or delete leaves orphaned data (`admin orphans` lists it);
+  - the global `sync_writes` lock pauses every account's writes during a purge;
+  - `WEB_URL` is required, which the auto-deploy defaults must cover.
+- **Any plan (test hardening):** purge with a snapshot and of an unknown id; `urgency=low`; snapshots over 100 MiB; `ServerError::Other` → 500; signup rate limit, `413`, `TRUST_FORWARDED` end to end, password-check rate limit; rotation with an agent token or a wrong password on commit/abort, abort from a second device; a restart test with a real shutdown; the purge-failure path (500, account kept); the revoke-versus-register race (500); `admin list`'s session count includes expired tokens.
 
 ### Known follow-ups (from A)
 - **P1 (predates A):** fresh Prio devices can't join snapshot-only histories. Prio never creates one now that the guard exists.
