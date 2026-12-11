@@ -47,6 +47,16 @@ pub fn read_server(dir: &Path) -> Option<ServerSetting> {
     Some(ServerSetting { url, checked })
 }
 
+/// Whether `server.url` exists with something in it that isn't a server URL.
+/// (A missing or empty file is just unset.)
+pub fn server_setting_damaged(dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join(SERVER_FILE)) else {
+        return false;
+    };
+    let first = text.lines().next().unwrap_or("").trim();
+    !first.is_empty() && ServerUrl::parse(first).is_err()
+}
+
 pub fn write_server(dir: &Path, url: &ServerUrl, checked: Option<DateTime<Utc>>) -> Result<()> {
     create_data_dir(dir)?;
     let when = checked.map(|t| t.to_rfc3339()).unwrap_or_default();

@@ -408,6 +408,14 @@ async fn run(cli: Cli) -> Result<()> {
     let dir = data_dir(&cli)?;
     let json = cli.json;
     backfill_last_client(&dir);
+    // Commands that set the server again are the way out of a damaged setting.
+    let sets_server = matches!(
+        cli.cmd,
+        Cmd::Server { url: Some(_), .. } | Cmd::Login { .. } | Cmd::Logout { .. }
+    );
+    if !sets_server && files::server_setting_damaged(&dir) {
+        bail!("the server setting is unreadable: run prio server <url>");
+    }
     fill_server(&dir);
     match cli.cmd {
         // Key commands never need the engine.
@@ -944,7 +952,7 @@ fn no_server() -> anyhow::Error {
 
 /// An empty server setting takes the saved key's URL. Offline, best effort.
 fn fill_server(dir: &Path) {
-    if read_server(dir).is_some() {
+    if read_server(dir).is_some() || files::server_setting_damaged(dir) {
         return;
     }
     let url = read_key_file(dir)

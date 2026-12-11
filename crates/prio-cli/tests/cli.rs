@@ -402,6 +402,30 @@ fn server_json_is_one_document() {
     assert_eq!(json(b, &["server"])["server"], s.url);
 }
 
+/// A server setting that can't be read is reported, not refilled from the key;
+/// `prio server <url>` repairs it.
+#[test]
+fn corrupt_server_setting_is_reported() {
+    let Some(s) = spawn_prio_server(false) else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    prio(a, &["key-set", &legacy_key(&s)]);
+    std::fs::write(a.join("server.url"), "not a url\n\n").unwrap();
+    let err = fail(a, &["sync"]);
+    assert!(
+        err.contains("the server setting is unreadable: run prio server <url>"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(a.join("server.url")).unwrap(),
+        "not a url\n\n"
+    );
+    prio(a, &["server", &s.url, "--upload"]);
+    assert_eq!(saved_server(a), s.url);
+}
+
 #[test]
 fn fresh_device_login_sets_the_server() {
     let Some(s) = spawn_prio_server(false) else {
