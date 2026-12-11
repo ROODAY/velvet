@@ -7,6 +7,7 @@ import { webDeviceName } from "../lib/deviceName";
 import { ownSyncUrl } from "../lib/joinLink";
 import {
   type AccountState,
+  type AbortOutcome,
   type DeviceMode,
   type Event,
   type FromWorker,
@@ -32,6 +33,7 @@ import {
   finishAdopted,
   isMoved,
   pendingOutcome,
+  settleAborted,
   signedSession,
   syncAttempt,
 } from "./session";
@@ -201,6 +203,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       lastSyncedMs: attempt.synced ? Date.now() : syncState.lastSyncedMs,
       ...(attempt.applied !== undefined && { applied: attempt.applied }),
       ...(attempt.pendingUpload !== undefined && { pendingUpload: attempt.pendingUpload }),
+      ...(attempt.keySettled !== undefined && { keySettled: attempt.keySettled }),
     });
   }
 
@@ -668,20 +671,23 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return rotateKey(req.password);
       case "rotateAbort": {
         const password = req.password;
-        await exclusive(() =>
+        // (The server answers 204 when nothing is pending, so an abort after another device's is no error.)
+        const settled = await exclusive(() =>
           withSession(async (x) => {
             await PrioWasm.rotateAbort(x.server, x.token, password);
-            // The abort runs after any commit still in flight, so `me` is final now. A pending key that went through
-            // stays for the scheduler, which adopts it and rejoins.
-            const p = await get("pendingKey");
-            if (p === null) return;
-            const now = await me(x.server, x.token);
-            if (pendingOutcome(p.client_id, p.old_client_id, true, now.client_id) === "drop") await del("pendingKey");
+            return settleAborted(settings, x, me, adopt);
           }),
         );
-        setSyncState({ status: "idle", lastSyncedMs: syncState.lastSyncedMs });
+        const keySettled = settled.outcome === "adopted" ? "adopted" : settled.dropped ? "dropped" : undefined;
+        setSyncState({
+          status: "idle",
+          lastSyncedMs: syncState.lastSyncedMs,
+          ...(keySettled !== undefined && { keySettled }),
+          ...(settled.outcome === "adopted" && settled.applied > 0 && { applied: settled.applied }),
+        });
         syncNow();
-        return null;
+        const result: AbortOutcome = settled.outcome === "adopted" ? { outcome: "adopted", applied: settled.applied } : { outcome: "cancelled" };
+        return result;
       }
       case "deleteAccount": {
         const password = req.password;

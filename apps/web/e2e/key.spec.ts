@@ -267,6 +267,45 @@ test("an unknown replacement's warning goes when it is cancelled in the panel", 
   expect((await account(page))!.clientId).toBe(old.clientId);
 });
 
+const WENT_THROUGH = "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them.";
+
+test("cancelling an unknown replacement that had gone through adopts it and says so", async ({ freshPage: page }) => {
+  await signedUpWithTask(page, "Mine");
+  const old = (await account(page))!;
+  secrets.push((await showKey(page)).raw);
+  const dialog = await openAccount(page);
+  const section = dialog.getByRole("region", { name: "Encryption key" });
+
+  const cut = await cutCommit(page, true);
+  await replaceInPanel(page, section);
+  await expect(section.getByText(UNKNOWN)).toBeVisible();
+  await cut.restore();
+
+  // The cancel must settle the key itself: after the abort's own `me`, no other `me` gets through (a sync can't
+  // settle it in the background) until the notice is up.
+  let mes = 0;
+  let aborted = false;
+  const onlyAbortsMe = (route: Route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/account/api/rotate/abort")) aborted = true;
+    if (path.endsWith("/account/api/me") && aborted && ++mes > 1) return route.abort("connectionrefused");
+    return route.fallback();
+  };
+  await page.context().route("**/account/api/**", onlyAbortsMe);
+  await section.getByRole("button", { name: "Cancel the key replacement" }).click();
+  const prompt = page.getByRole("dialog", { name: "Cancel the key replacement?" });
+  await prompt.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await prompt.getByRole("button", { name: "Cancel the replacement" }).click();
+  await expect(prompt).toBeHidden();
+  await expect(section.getByText(WENT_THROUGH)).toBeVisible();
+  await expect(section.getByText(UNKNOWN)).toHaveCount(0);
+  await page.context().unroute("**/account/api/**", onlyAbortsMe);
+  const next = await showKey(page);
+  secrets.push(next.raw, next.words);
+  expect((await account(page))!.clientId).not.toBe(old.clientId);
+  expect((await sync(page)).status).toBe("idle");
+});
+
 test("an unknown replacement that went through settles on the next sync and says so", async ({ freshPage: page }) => {
   await signedUpWithTask(page, "Mine");
   const old = (await account(page))!;
@@ -284,7 +323,7 @@ test("an unknown replacement that went through settles on the next sync and says
   await expect(section.getByText(UNKNOWN)).toHaveCount(0);
   await expect(
     section.getByText(
-      "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them. " + TASKWARRIOR_OFF,
+      `${WENT_THROUGH} ${TASKWARRIOR_OFF}`,
     ),
   ).toBeVisible();
   const next = await showKey(page);

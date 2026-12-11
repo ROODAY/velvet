@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, Checkbox, FormControlLabel, TextField, Typography } from "@mui/material";
-import type { AccountState, RotateOutcome, SyncState } from "../engine/rpc";
+import type { RotateOutcome, SyncState } from "../engine/rpc";
 import { changesAdded } from "../engine/signin";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { CopyButton } from "./CopyButton";
@@ -12,14 +12,13 @@ export const ROTATION_WARNING =
 const REPLACING = "Replacing the key… This can take a minute for a large account.";
 const UNKNOWN = "Couldn't tell whether the key was replaced. Prio keeps the new key on this device and finishes when the server answers.";
 const TASKWARRIOR_OFF = "Allow Taskwarrior was turned off. Turn it on again for the new settings.";
+/** An adopted pending key, short (the app's notice): the panel adds where to find the words. */
+export const KEY_ADOPTED = "Your key replacement went through: this device now uses the new key.";
 const FINISHED = "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them.";
 const EARLIER = "An earlier key replacement from this device had gone through, so no new one was started. This is its key.";
 
 /** A key replacement is pending (this device's or another's): sync waits until it is cancelled (or finishes). */
 export const rotationPending = (s: SyncState) => s.status === "rotation_in_progress" || s.status === "rotation_unfinished";
-
-/** Whether an unknown replacement may still be pending in `s` (a sync attempt, or offline, says nothing either way). */
-const maybePending = (s: SyncState) => rotationPending(s) || s.status === "syncing" || s.status === "offline";
 
 /** "Cancel the key replacement": the password, then `rotateAbort` (this device's or another's pending replacement). */
 export function CancelRotation() {
@@ -59,8 +58,9 @@ type Shown = { kind: "key"; words: string; raw: string } | { kind: "replaced"; w
  * and `me` are known (so `taskwarrior` is right); `confirmed`: the address is confirmed (the server refuses the
  * password check until it is).
  *
- * After an unknown outcome the warning stays while the replacement may still be pending. Once the sync state says it
- * settled (cancelled, or adopted by a sync), the warning goes and `onReplaced` runs; an adopted key says so.
+ * After an unknown outcome the warning stays until the worker says this device's pending key settled (the sync state's
+ * one-shot `keySettled`: adopted by a sync or by Cancel, or dropped); then `onReplaced` runs, and an adopted key
+ * says so (also when it settles while the panel is open without having seen the unknown outcome).
  */
 export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwarrior: boolean; ready: boolean; confirmed: boolean; onReplaced(): void }) {
   const engine = useEngine();
@@ -68,27 +68,23 @@ export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwa
   const [asking, setAsking] = useState<"show" | "replace" | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const [saved, setSaved] = useState(false);
-  // An unknown outcome: the account's client id before it, and whether Taskwarrior was on.
-  const [unknown, setUnknown] = useState<{ clientId: string; taskwarrior: boolean } | null>(null);
-  const [finished, setFinished] = useState<{ taskwarrior: boolean } | null>(null);
-
-  // Settled (cancelled, or adopted by a sync): the warning goes, and the account is read again to tell which.
-  const [settled, setSettled] = useState<{ clientId: string; taskwarrior: boolean } | null>(null);
-  if (unknown !== null && !maybePending(syncState)) {
-    setUnknown(null);
-    setSettled(unknown);
+  // An unknown outcome: whether Taskwarrior was on before it.
+  const [unknown, setUnknown] = useState<{ taskwarrior: boolean } | null>(null);
+  const [finished, setFinished] = useState<{ taskwarrior: boolean; applied: number } | null>(null);
+  // Bumped when the pending key settled: the account is read again.
+  const [settles, setSettles] = useState(0);
+  const [seen, setSeen] = useState(syncState);
+  if (syncState !== seen) {
+    setSeen(syncState);
+    if (syncState.keySettled !== undefined) {
+      if (syncState.keySettled === "adopted") setFinished({ taskwarrior: unknown?.taskwarrior ?? taskwarrior, applied: syncState.applied ?? 0 });
+      setUnknown(null);
+      setSettles((n) => n + 1);
+    }
   }
   useEffect(() => {
-    if (settled === null || !engine) return;
-    onReplaced();
-    engine.call<AccountState>({ op: "account" }).then(
-      (a) => {
-        if (a !== null && a.clientId !== settled.clientId) setFinished({ taskwarrior: settled.taskwarrior });
-        setSettled(null);
-      },
-      () => setSettled(null),
-    );
-  }, [settled, engine, onReplaced]);
+    if (settles > 0) onReplaced();
+  }, [settles, onReplaced]);
 
   const show = async (password: string) => {
     if (!engine) return;
@@ -101,11 +97,10 @@ export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwa
     if (!engine) return;
     setUnknown(null);
     setFinished(null);
-    const before = await engine.call<AccountState>({ op: "account" });
     const r = await engine.call<RotateOutcome>({ op: "rotateKey", password });
     setAsking(null);
     if (r.outcome === "unknown") {
-      if (before !== null) setUnknown({ clientId: before.clientId, taskwarrior });
+      setUnknown({ taskwarrior });
       return;
     }
     setSaved(false);
@@ -134,6 +129,7 @@ export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwa
       {finished !== null && shown === null && (
         <Alert severity="info" onClose={() => setFinished(null)}>
           {FINISHED}
+          {finished.applied > 0 && ` ${changesAdded(finished.applied)}`}
           {finished.taskwarrior && ` ${TASKWARRIOR_OFF}`}
         </Alert>
       )}

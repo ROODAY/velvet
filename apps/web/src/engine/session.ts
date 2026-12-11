@@ -24,6 +24,8 @@ export type Attempt = {
   synced?: boolean;
   applied?: number;
   pendingUpload?: string | null;
+  /** This device's pending key settled in this attempt (see `SyncState.keySettled`). */
+  keySettled?: "adopted" | "dropped";
   /** A failure that isn't about the server (status `idle`): the worker logs it. */
   error?: ErrorBody;
 };
@@ -100,18 +102,21 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
   let x = await signedSession(s);
   if (x === null) return { status: "signed_out" };
   deps.started();
+  let dropped = false;
   try {
     const pending = await s.get("pendingKey");
     if (pending !== null) {
       const me = await deps.me(x.server, x.token);
       const outcome = pendingOutcome(pending.client_id, pending.old_client_id, false, me.client_id);
       if (outcome === "keep") return { status: "rotation_unfinished" };
-      if (outcome === "drop") await s.del("pendingKey");
-      else {
+      if (outcome === "drop") {
+        await s.del("pendingKey");
+        dropped = true;
+      } else {
         x = await adoptPending(s, x, pending, me);
         const { applied } = await deps.rejoin(configOf(x));
         await finishAdopted(s, x);
-        return { status: "idle", synced: true, ...(applied > 0 && { applied }) };
+        return { status: "idle", synced: true, keySettled: "adopted", ...(applied > 0 && { applied }) };
       }
     }
     const last = await s.get("lastClientId");
@@ -120,10 +125,29 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
       await deps.joinSession(configOf(x), last, null);
       await s.put("lastClientId", x.account.clientId);
     } else await deps.syncSession(configOf(x));
-    return { status: "idle", synced: true };
+    return { status: "idle", synced: true, ...(dropped && { keySettled: "dropped" as const }) };
   } catch (e) {
-    return failed(deps, x, e);
+    return { ...(await failed(deps, x, e)), ...(dropped && { keySettled: "dropped" as const }) };
   }
+}
+
+/**
+ * After a successful `rotate/abort` (the server runs it after any commit still in flight, so `me` is final): settles
+ * this device's pending key. One whose replacement went through is adopted (`adopt`, as a sync's settle: the key,
+ * then the rejoin); any other is dropped. No pending key: `cancelled`.
+ */
+export async function settleAborted(
+  s: Settings,
+  x: Signed,
+  me: (server: string, token: string) => Promise<Me>,
+  adopt: (x: Signed, p: PendingKey, account: Me) => Promise<number>,
+): Promise<{ outcome: "cancelled"; dropped: boolean } | { outcome: "adopted"; applied: number }> {
+  const p = await s.get("pendingKey");
+  if (p === null) return { outcome: "cancelled", dropped: false };
+  const now = await me(x.server, x.token);
+  if (pendingOutcome(p.client_id, p.old_client_id, true, now.client_id) === "adopt") return { outcome: "adopted", applied: await adopt(x, p, now) };
+  await s.del("pendingKey");
+  return { outcome: "cancelled", dropped: true };
 }
 
 /** The status of a failed attempt (the CLI's `sync_error`). */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "../core/generated/Me";
-import { type SessionDeps, pendingOutcome, syncAttempt } from "./session";
+import { type SessionDeps, pendingOutcome, settleAborted, signedSession, syncAttempt } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
 const SERVER = "https://tasks.example.com/sync";
@@ -150,7 +150,7 @@ describe("syncAttempt", () => {
       { ...signedIn, pendingKey: { client_id: NEW_ID, old_client_id: ID, key: NEW_KEY } },
       { me: () => Promise.resolve({ ...me(NEW_ID), key_format: 2 }) },
     );
-    expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, applied: 2 });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, keySettled: "adopted", applied: 2 });
     expect(f.log).toEqual(["started", `rejoin ${NEW_ID} key=new`]);
     expect(f.kv.get("encryptionKey")).toBe(NEW_KEY);
     expect(f.kv.get("account")).toEqual({ email: "a@example.test", clientId: NEW_ID, keyFormat: 2 });
@@ -187,9 +187,14 @@ describe("syncAttempt", () => {
 
   it("a pending key of a rotation that didn't go through is dropped, then it syncs", async () => {
     const f = fakes({ ...signedIn, pendingKey: { client_id: NEW_ID, old_client_id: OTHER, key: NEW_KEY } });
-    expect((await syncAttempt(f.deps)).status).toBe("idle");
+    expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, keySettled: "dropped" });
     expect(f.kv.has("pendingKey")).toBe(false);
     expect(f.log).toEqual(["started", "me", `sync ${ID}`]);
+  });
+
+  it("a dropped pending key is reported even when the sync after it fails", async () => {
+    const f = fakes({ ...signedIn, pendingKey: { client_id: NEW_ID, old_client_id: OTHER, key: NEW_KEY } }, { syncSession: () => Promise.reject(err("sync_unreachable")) });
+    expect(await syncAttempt(f.deps)).toMatchObject({ status: "offline", keySettled: "dropped" });
   });
 
   it("a pending key with the server unreachable is offline", async () => {
@@ -226,5 +231,42 @@ describe("pendingOutcome", () => {
     expect(pendingOutcome(NEW_ID, ID, true, ID)).toBe("drop");
     expect(pendingOutcome(NEW_ID, ID, false, OTHER)).toBe("drop");
     expect(pendingOutcome(NEW_ID, ID, true, null)).toBe("keep");
+  });
+});
+
+describe("settleAborted", () => {
+  const pendingKey = { client_id: NEW_ID, old_client_id: ID, key: NEW_KEY };
+  async function run(initial: Partial<SettingsMap>, now: string) {
+    const f = fakes(initial);
+    const adopted: string[] = [];
+    const x = (await signedSession(f.deps.settings))!;
+    const out = await settleAborted(
+      f.deps.settings,
+      x,
+      () => Promise.resolve(me(now)),
+      (_x, p) => {
+        adopted.push(p.client_id);
+        return Promise.resolve(3);
+      },
+    );
+    return { out, adopted, kv: f.kv };
+  }
+
+  it("adopts a pending key whose replacement had gone through", async () => {
+    const r = await run({ ...signedIn, pendingKey }, NEW_ID);
+    expect(r.out).toEqual({ outcome: "adopted", applied: 3 });
+    expect(r.adopted).toEqual([NEW_ID]);
+  });
+
+  it("drops a pending key whose replacement never went through", async () => {
+    const r = await run({ ...signedIn, pendingKey }, ID);
+    expect(r.out).toEqual({ outcome: "cancelled", dropped: true });
+    expect(r.adopted).toEqual([]);
+    expect(r.kv.has("pendingKey")).toBe(false);
+  });
+
+  it("without a pending key is a plain cancel", async () => {
+    const r = await run(signedIn, ID);
+    expect(r.out).toEqual({ outcome: "cancelled", dropped: false });
   });
 });

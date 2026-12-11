@@ -45,6 +45,11 @@ export type SyncState = {
   pendingUpload?: string | null;
   /** Set once, on the state after a sync that rejoined the account's new history: this device's changes it added. */
   applied?: number;
+  /**
+   * Set once, on the state after this device's pending key (a key replacement whose outcome it didn't learn) settled:
+   * `adopted` (the replacement had gone through: this device uses the new key now) or `dropped` (it never will).
+   */
+  keySettled?: "adopted" | "dropped";
 };
 
 /**
@@ -84,6 +89,9 @@ export type TokenExpiry = "never" | { days: 30 | 90 } | { at_ms: number } | { da
  * one was started). `unknown`: the server didn't answer the commit; the new key is kept and settled later.
  */
 export type RotateOutcome = { outcome: "done"; words: string; applied: number; earlier: boolean } | { outcome: "unknown" };
+
+/** What `rotateAbort` did; `applied` as `RotateOutcome`'s. */
+export type AbortOutcome = { outcome: "cancelled" } | { outcome: "adopted"; applied: number };
 
 export type { JoinCheck, JoinMode, Me, ServerInfo, ServerProbe, SessionInfo, Strength };
 
@@ -146,7 +154,10 @@ export type Request = { id: number } & (
   | { op: "pairCode" }
   /** Replaces the account's encryption key (resolves to a `RotateOutcome`). */
   | { op: "rotateKey"; password: string }
-  /** Drops a pending key replacement (this device's or another's). */
+  /**
+   * Drops a pending key replacement (this device's or another's). Resolves to an `AbortOutcome`: `adopted` when this
+   * device's own replacement had in fact gone through (its key is adopted, as a sync would).
+   */
   | { op: "rotateAbort"; password: string }
   /** Deletes the account; this device keeps its tasks, local only. */
   | { op: "deleteAccount"; password: string }
