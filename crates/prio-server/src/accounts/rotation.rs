@@ -31,6 +31,7 @@ use super::api::{
     ApiError, ApiResult, Caller, KEY_FORMAT, blocking, check_password, device_caller, json,
     new_client_id, no_content, read_json,
 };
+use super::db::Account;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -64,6 +65,25 @@ async fn has_versions(state: &AppState, client: Uuid) -> Result<bool, ApiError> 
             error!(error = %format!("{e:#}"), "rotation: reading the sync database failed");
             ApiError::internal()
         })
+}
+
+/// Under the write lock: the account as it is now, if it still exists and
+/// the caller's session is still one of its sessions. A rotation commit that
+/// finished after `authorize` may have changed the client id and revoked the
+/// session; the caller then gets `401 signed_out`.
+async fn current(state: &AppState, caller: &Caller) -> Result<Account, ApiError> {
+    let signed_out = || ApiError::new(StatusCode::UNAUTHORIZED, "signed_out");
+    let account = state
+        .db
+        .account_by_id(caller.account.id)
+        .await?
+        .ok_or_else(signed_out)?;
+    let sessions = state.db.sessions(account.id).await?;
+    if sessions.iter().any(|s| s.id == caller.session.id) {
+        Ok(account)
+    } else {
+        Err(signed_out())
+    }
 }
 
 fn conflict(code: &'static str) -> ApiError {
@@ -121,6 +141,7 @@ pub(super) async fn abort(State(state): State<Arc<AppState>>, req: Request) -> A
     let caller = authorize(&state, req).await?;
     let account = caller.account.id;
     let _writes = state.sync_writes.write().await;
+    current(&state, &caller).await?;
     if let Some(r) = state.db.rotation(account).await? {
         // Purged before the row goes, so a failure can be retried.
         purge(&state, r.pending_client_id).await?;
@@ -137,12 +158,13 @@ pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> 
     let caller = authorize(&state, req).await?;
     let account = caller.account.id;
     let _writes = state.sync_writes.write().await;
+    let fresh = current(&state, &caller).await?;
     let pending = state
         .db
         .rotation(account)
         .await?
         .map(|r| r.pending_client_id);
-    let current = purge(&state, caller.account.client_id).await;
+    let current = purge(&state, fresh.client_id).await;
     let pending = match pending {
         Some(id) => purge(&state, id).await,
         None => Ok(()),
