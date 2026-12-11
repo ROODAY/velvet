@@ -24,9 +24,10 @@ The model is Beeper's (Matrix's): **the password signs you in to a server; a sep
 10. **CLI sign-in** in D is `prio login` (typed email, password, key) and `prio join <code>` (a code pasted from another device's Settings). A terminal QR flow is a follow-up.
 11. **Strict CSP stays** (`connect-src 'self'`). The web app syncs with the server at its own origin; phones and the CLI can point anywhere.
 12. **Hosted web users trust the operator's served code.** That is the hosted trade-off; the code is open source and self-hosting is the alternative.
-13. **Architecture: one Prio server** that embeds upstream's sync server as a library (`taskchampion-sync-server` 0.7.1, actix-web), replacing the separate sync server container and prio-push's proxy. actix-web approved as a dependency.
+13. **Architecture: one Prio server** that embeds upstream's sync protocol core as a library (`taskchampion-sync-server-core` 0.7.1), replacing the separate sync server container and prio-push's proxy. *Amended 2026-12-10:* the HTTP layer and the SQLite storage are Prio's own, in axum (prio-push's framework), because upstream's server crate says it is not a public interface ("not meant to be used outside of the binaries, and its interface may change without warning") and upstream's `taskchampion-sync-server-storage-sqlite` 0.7.1 uses rusqlite 0.32, which can't be linked alongside TaskChampion 3.2's rusqlite 0.41 (Cargo's `links = "sqlite3"` conflict, checked). actix-web is not used.
 14. **The session token travels in the sync URL path** (`<server>/s/<token>/v1/client/...`) because TaskChampion 3.2's sync client can't send extra headers. A custom-headers option upstream is a follow-up; the server will accept both once it ships.
-15. **Purging an account's data** is done by the Prio server deleting its rows from the sync server's SQLite database directly. The sync crates are pinned exactly and a test fails if their schema changes. A delete endpoint upstream is a follow-up.
+15. **Purging an account's data** is a delete in Prio's own sync storage (below). A delete endpoint upstream is a follow-up.
+18. **Dependencies approved:** `taskchampion-sync-server-core` (=0.7.1), `argon2`, `lettre`, `zxcvbn`. Token hashing uses `ring` (already in the tree through TaskChampion); rate limiting is hand-written.
 
 ## Goals
 
@@ -57,14 +58,11 @@ The model is Beeper's (Matrix's): **the password signs you in to a server; a sep
 
 ### The Prio server (`crates/prio-server`)
 
-`crates/prio-push` becomes `crates/prio-server` (binary `prio-server`, image `ghcr.io/rooday/prio-server`), ported from axum to actix-web. *(Builder's call recorded here: the rename, since it is no longer only a push relay. prio-push's image was never deployed by the owner, so it is retired.)* The streaming proxy (`proxy.rs`) is deleted: sync runs in-process.
+`crates/prio-push` becomes `crates/prio-server` (binary `prio-server`, image `ghcr.io/rooday/prio-server`), staying on axum. *(Designer's call: the rename, since it is no longer only a push relay. prio-push's image was never deployed by the owner, so it is retired.)* The streaming proxy (`proxy.rs`) is deleted: sync runs in-process.
 
-- **Sync:** `taskchampion_sync_server::WebServer::new(ServerConfig, WebConfig, SqliteStorage)`, mounted twice with `.config(cfg)`:
-  - under `/s/{token}` for signed-in Prio clients;
-  - at the root for Taskwarrior (plain client id).
-  - `WebConfig.create_clients = true` and no allow list. The gate (below) is the only thing that decides which client ids reach the handlers, so upstream's own checks are not used.
-- **Storage:** upstream's `SqliteStorage` on `DATA_DIR`, i.e. the existing `taskchampion-sync-server.sqlite3` file, so the owner's data volume is reused unchanged. Accounts, sessions and push registrations live in a separate `prio-server.sqlite3` in the same directory.
-- **Pinned:** `taskchampion-sync-server = "=0.7.1"` and its storage crate, exactly. A test opens a fresh upstream database and asserts the `clients` and `versions` table definitions the purge relies on.
+- **Sync protocol:** `taskchampion_sync_server_core::Server::new(ServerConfig::default(), storage)` does the protocol logic (versions, conflicts, snapshot urgency). Prio's axum handlers are the HTTP layer, matching upstream 0.7.1's four endpoints exactly: `POST v1/client/add-version/{parent}`, `GET v1/client/get-child-version/{parent}`, `POST v1/client/add-snapshot/{version}`, `GET v1/client/snapshot`, with their content types (`application/vnd.taskchampion.history-segment`, `application/vnd.taskchampion.snapshot`), headers (`X-Client-Id`, `X-Version-Id`, `X-Parent-Version-Id`, `X-Snapshot-Request: urgency=low|high`), the 100 MiB body limit, and status codes (`409` with the expected parent on conflict, `404`/`410` for get-child-version, `404` for no snapshot, `400` for a bad or empty body). Unknown clients are created on first add-version (upstream's `create_clients = true`); the gate (below) decides which client ids get that far. Upstream's handler tests are ported (MIT, credited).
+- **Storage:** Prio's own `Storage` implementation on rusqlite 0.41, with upstream 0.7.1's schema exactly (`clients`, `versions`, index `versions_by_parent`; file `taskchampion-sync-server.sqlite3` in `DATA_DIR`), so the owner's data volume is reused unchanged. Upstream's storage tests are ported (MIT, credited). A compatibility test syncs through a stock `taskchampion-sync-server` 0.7.1 binary, then opens its data directory with Prio's storage and syncs on. Accounts, sessions and push registrations live in a separate `prio-server.sqlite3` in the same directory. The purge (`DELETE` from `versions` and `clients` for a client id) is a method of this storage.
+- **Pinned:** `taskchampion-sync-server-core = "=0.7.1"`.
 
 ### Routes
 
@@ -102,7 +100,7 @@ Session tokens are 32 random bytes, base64url, stored server-side only as SHA-25
 
 ### Account API
 
-JSON over `<prefix>/account/api/`. All write calls are rate-limited per IP and per email. Answers that would reveal whether an email has an account (signup in `open` mode, reset request) are uniform.
+JSON over `<prefix>/account/api/`. All write calls are rate-limited per IP and per email. The reset request answers the same whether or not the email has an account. Signup answers `409 email_taken` for an existing address: a uniform signup answer can't hide it while new accounts may sign in before verifying (the attacker's own login would reveal it), so signup is rate-limited instead. *(Designer's call, 2026-12-10, while planning.)*
 
 - `signup {email, password, invite?}` → per mode. Creates the account with a fresh client id and `key_format = 2`, plus a session. If SMTP is configured, sends a verification link.
 - `login {email, password, device_name}` → `{token, client_id, key_format}`.
@@ -266,9 +264,9 @@ No data moves. Never run any of it against the owner's real server until it has 
 
 ## Approaches considered
 
-1. **Accounts inside prio-push, in front of the stock sync server.** Smallest step from what's merged. Rejected: two containers, a sync port that a misconfigured deployment exposes around the gate, a streaming proxy that must stay protocol-transparent, and a purge across processes.
+1. **Accounts inside prio-push, in front of the stock sync server.** Smallest step from what's merged. Rejected: two containers, a sync port that a misconfigured deployment exposes around the gate, a streaming proxy that must stay protocol-transparent, and a purge across processes. (Reconsidered once more when the storage conflict below turned up; still rejected for the same reasons.)
 2. **A separate accounts service** consulted by prio-push or the reverse proxy. Rejected: two services and databases and a check per request, for a separation nothing needs.
-3. **One Prio server embedding upstream's sync server crate (chosen).** One container, no way around the gate, the purge in-process, and the protocol remains upstream's code. Costs: the axum-to-actix port and following two pinned 0.x crates.
+3. **One Prio server embedding upstream's sync protocol core (chosen).** One container, no way around the gate, the purge in-process. First planned on upstream's server crate (actix-web) and its SQLite storage; amended because the server crate disclaims its interface and the storage crate's rusqlite can't coexist with TaskChampion's. Prio owns the HTTP handlers and the storage (both small, both with upstream's tests ported and checked by real TaskChampion syncs); the protocol logic stays upstream's.
 
 For the token: copying TaskChampion's sync client into prio-core to send a header was rejected (we'd own a copy of the crypto and wire format); contributing a headers option upstream is a follow-up.
 
@@ -277,7 +275,7 @@ For the token: copying TaskChampion's sync client into prio-core to send a heade
 All against local servers with temp data dirs and throwaway keys; never the owner's server, data dir or Pixel app.
 
 - **Test setups move to prio-server** (decision 17): prio-core's sync tests, CI, `apps/mobile/tool/e2e.sh` and `apps/web/e2e/fixtures.ts` run a local prio-server with seeded throwaway accounts instead of a stock sync server.
-- **Server:** actix integration tests for every API call, token scopes (each endpoint refuses a token without its scope; password/delete/rotate refuse every token), signup modes, rate limits, the gate (session route, Taskwarrior route on/off, wrong client id, revoked session, pending rotation id), push after add-version, the purge, the schema-pin test, operator CLI commands. A run of real `taskchampion` sync (prio-core) and, if available in CI, a stock Taskwarrior 3 against the Taskwarrior route.
+- **Server:** integration tests (axum, through `tower::ServiceExt` or a bound port) for every API call, token scopes (each endpoint refuses a token without its scope; password/delete/rotate refuse every token), signup modes, rate limits, the gate (session route, Taskwarrior route on/off, wrong client id, revoked session, pending rotation id), push after add-version, the purge, the storage compatibility test against a stock 0.7.1 data directory, operator CLI commands. A run of real `taskchampion` sync (prio-core) and, if available in CI, a stock Taskwarrior 3 against the Taskwarrior route.
 - **Core:** key forms (words, raw, legacy), key formats 1 and 2, the key check, `SignedOut` mapping, sync through the session route.
 - **CLI:** login, join with a pairing code, logout (both kinds), tokens, password change revoking selected sessions, rotate, delete.
 - **Web:** Playwright e2e for onboarding, pairing, Settings → Account, the signed-out state, the moved notice.
