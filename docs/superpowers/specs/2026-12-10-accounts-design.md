@@ -133,7 +133,7 @@ Like GitHub's tokens: each token has a name, a set of scopes chosen at creation,
 
 Never available to a token, whatever its scopes: password change, account deletion, key rotation. These need a device session **and** the current password in the request, like GitHub's sudo mode. Any token can sign itself out. The server checks scopes on every account API call and answers `403 {"missing_scope": ...}`; the CLI with `PRIO_TOKEN` reports the missing scope. Settings → Devices lists tokens with their scopes, last use and expiry.
 
-Password rules: at least 10 characters, no other composition rules; Argon2id with at least OWASP's minimum parameters. *(Builder's call on exact numbers.)*
+Password rules (NIST SP 800-63B, revision 4, as the reference): at least 8 characters, at least 64 accepted, no composition rules. Every client shows a **zxcvbn strength meter** (the Rust `zxcvbn` crate in prio-core, approved by the owner; check what it adds to the wasm download) that warns about weak or common passwords and lets the user decide; the server enforces only the 8-character floor. Argon2id with at least OWASP's minimum parameters. *(Builder's call on exact numbers.)*
 
 ### Email
 
@@ -196,7 +196,15 @@ Settings → Account → Replace encryption key, on a device that has synced:
 
 While the rotation is pending, the gate refuses `add-version` and `add-snapshot` for the old client id (`423`, which the core maps to "Sync paused: your encryption key is being replaced."); reads still work. A crash or failure before commit leaves the old key working; `rotate/abort` (or a new `begin`) discards the pending client's rows. Rotation protects future data only: anyone who synced with the old key keeps what they have. The UI says so.
 
-**Other devices afterwards.** They are signed out. A device that had unsynced changes, once signed in with the new key, meets a history that doesn't match its own. It is offered A's **Merge** if Merge carries those changes over without duplicating tasks (the builder verifies this against `JoinMode::Merge` first). Otherwise it shows "This device has N changes that weren't synced. Export them before continuing." and then takes the server's tasks.
+**Other devices afterwards.** They are signed out. One that had unsynced changes meets, once signed in with the new key, a history that isn't its own. Neither of A's join modes is right here, as measured on 2026-12-10 with a throwaway test against a local sync server (device A edits t1 and deletes t2 and syncs; device B, offline, edits t3; A rotates; B joins the new history):
+
+- **Merge** kept B's t3 edit but **reverted A's t1 edit and brought t2 back**, on both devices. Merge rebuilds the whole replica as new operations, so a stale device's old values overwrite newer ones.
+- **KeepRemote** kept A's changes and **lost B's edit**.
+- **Replaying only B's unsynced operations** gave the right result everywhere: t1 = A's edit, t2 deleted, t3 = B's edit. The test read B's pending operations through TaskChampion's public `StorageTxn::unsynced_operations` (a second storage handle), took the new history into a fresh replica, committed those operations (without undo points) and synced.
+
+So the core gets a **rejoin-with-replay**: read the device's unsynced operations, take the server's tasks (KeepRemote), commit the saved operations, sync. If the device has none, it is a plain KeepRemote. *(Builder: decide how the core reaches the storage the `Replica` owns, on SQLite and IndexedDB; what to do with an update to a task the server no longer has (skip it unless the same batch creates it); and test a true conflict, where the replayed edit wins as a normal later sync would.)*
+
+**The same flaw exists in A's flows today.** After "moving to an empty server", A offers other devices Merge; a device that was behind would revert newer edits and revive deleted tasks the same way. D's rejoin-with-replay replaces Merge there too, for the case where both sides share task ids (same tasks, new history). Merge stays for joining a genuinely different account.
 
 ### Account deletion
 Settings → Account → Delete account, with the password. Purges the sync data and all account rows. Local data stays on the device until the user removes it.
@@ -265,6 +273,7 @@ All against local servers with temp data dirs and throwaway keys; never the owne
 - Releases publish `SHA256SUMS` for APKs, CLI binaries and the web bundle (independent of D).
 - Optionally, a way to check served web code against a release's hashes.
 - Billing (next item).
+- Until D ships, A's Merge offer after a server move has the revert/revive flaw described under Key rotation; worth a note in the handoff.
 
 ## Left to the builder
 
