@@ -1,22 +1,5 @@
 //! Helpers shared by tests.
 
-/// URL of the sync server used by sync tests, read from `PRIO_SYNC_URL`.
-///
-/// Returns `None` (after an `eprintln!`) when the variable is unset locally,
-/// so the test can skip. Panics if `CI` is set and the variable is missing.
-pub fn sync_url() -> Option<String> {
-    match std::env::var("PRIO_SYNC_URL") {
-        Ok(url) if !url.is_empty() => Some(url),
-        _ => {
-            if std::env::var_os("CI").is_some() {
-                panic!("PRIO_SYNC_URL must be set when CI is set");
-            }
-            eprintln!("PRIO_SYNC_URL not set; skipping sync-server test");
-            None
-        }
-    }
-}
-
 /// A store over fresh in-memory storage, for tests.
 pub async fn mem_store(
     tz: chrono_tz::Tz,
@@ -31,8 +14,9 @@ pub fn today() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(2100, 1, 1).expect("valid date")
 }
 
-/// A sync key plus the server it is used with, as tests pair them (the
-/// plain route, without an account).
+/// A sync key plus the URL it is used with, without an account: for
+/// prio-server's own tests of its routes (any URL, e.g. a session's). Tests
+/// of Prio's sync use `Account` on a [`PrioServer`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegacyAccount {
     pub url: String,
@@ -63,80 +47,6 @@ impl LegacyAccount {
         let server = crate::sync::ServerUrl::parse(&self.url).expect("test server URL is valid");
         self.key().config(&server, avoid_snapshots)
     }
-}
-
-/// A taskchampion-sync-server of its own, on a free local port with an empty
-/// temporary data directory. Dropping it stops the server and removes the
-/// directory.
-pub struct SyncServer {
-    pub url: String,
-    child: std::process::Child,
-    dir: std::path::PathBuf,
-}
-
-impl Drop for SyncServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// Starts a fresh `taskchampion-sync-server` (from `PATH`, else
-/// `~/.cargo/bin`). Returns `None` (after an `eprintln!`) when the binary is
-/// missing locally, so the test can skip. Panics if `CI` is set and it is
-/// missing.
-pub fn spawn_sync_server() -> Option<SyncServer> {
-    use std::process::{Command, Stdio};
-    const BIN: &str = "taskchampion-sync-server";
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("a free local port")
-        .port();
-    let dir = std::env::temp_dir().join(format!("prio-tcss-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).expect("create the server's data dir");
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    let mut candidates = std::iter::once(std::path::PathBuf::from(BIN)).chain(home.map(|h| {
-        std::path::Path::new(&h)
-            .join(".cargo")
-            .join("bin")
-            .join(BIN)
-    }));
-    let child = candidates.find_map(|bin| {
-        Command::new(bin)
-            .arg("--listen")
-            .arg(format!("127.0.0.1:{port}"))
-            .arg("--data-dir")
-            .arg(&dir)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()
-    });
-    let Some(child) = child else {
-        let _ = std::fs::remove_dir_all(&dir);
-        if std::env::var_os("CI").is_some() {
-            panic!("{BIN} must be installed when CI is set");
-        }
-        eprintln!("{BIN} not found; skipping second-server test");
-        return None;
-    };
-    let server = SyncServer {
-        url: format!("http://127.0.0.1:{port}"),
-        child,
-        dir,
-    };
-    // Wait until it accepts connections.
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while std::net::TcpStream::connect(addr).is_err() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{BIN} did not start listening"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    Some(server)
 }
 
 /// A prio-server process of its own ([`spawn_prio_server`]), on a free local

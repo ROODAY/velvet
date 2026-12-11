@@ -32,15 +32,10 @@ docs/                Self-hosting guide, screenshots, design and plans.
 CI runs on every push and pull request (`.github/workflows/ci.yml`). Run the checks below locally before opening a PR: the Rust commands here, the web checks (see [Web app](#web-app)), and for the Android app `flutter analyze`, `flutter test`, and the emulator suite (see [Mobile app](#mobile-app-android)).
 
 ```sh
-cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo build -p prio-server && cargo test --workspace
 ```
 
-Sync-server tests read `PRIO_SYNC_URL`; they skip locally if it is unset. Run a server with:
-
-```sh
-taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir <tmp>
-PRIO_SYNC_URL=http://127.0.0.1:8080 cargo test --workspace
-```
+The sync tests (prio-core, the CLI and the mobile bridge) each start their own prio-server from `target/debug/prio-server` (or `PRIO_SERVER_BIN`), with throwaway accounts in a temporary data directory, so build it first: `cargo build -p prio-server`. Without the binary they print a "skipping" line and pass; with `CI` set they fail instead. prio-server's compatibility test also needs the stock server: `cargo install taskchampion-sync-server --version 0.7.1 --locked`.
 
 Building for wasm32 needs clang. On Windows, put the Android NDK's `llvm/prebuilt/windows-x86_64/bin` on `PATH` and set `CC_wasm32_unknown_unknown=clang` and `AR_wasm32_unknown_unknown=llvm-ar`. On Ubuntu, `apt-get install clang llvm`.
 

@@ -1,12 +1,12 @@
-//! Multi-replica tests against a real taskchampion-sync-server.
-//! Skipped locally when `PRIO_SYNC_URL` is unset.
+//! Multi-replica tests on the session route of a real prio-server, one per
+//! test, with seeded accounts. Skipped locally when the binary is missing
+//! (`cargo build -p prio-server`).
 #![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 
 use chrono::NaiveDate;
 use prio_core::store::Store;
 use prio_core::sync::SyncConfig;
-use prio_core::test_support::LegacyAccount;
-use prio_core::test_support::sync_url;
+use prio_core::test_support::{Account, spawn_prio_server};
 use prio_core::views::{list_view, lists};
 use prio_core::{Freq, ListKey, MoveTo, NewTask, PrioError, RepeatEnd, RepeatRule, SortMode, When};
 use prio_core::{TaskId, TaskPatch};
@@ -23,7 +23,7 @@ struct Device {
 }
 
 impl Device {
-    async fn new(key: &LegacyAccount) -> Device {
+    async fn new(key: &Account) -> Device {
         let dir = TempDir::new().unwrap();
         let storage = SqliteStorage::new(dir.path(), AccessMode::ReadWrite, true)
             .await
@@ -37,10 +37,6 @@ impl Device {
     async fn sync(&mut self) {
         self.store.sync(&self.cfg).await.unwrap();
     }
-}
-
-fn key(url: &str) -> LegacyAccount {
-    LegacyAccount::new(url)
 }
 
 fn new_task(list: ListKey, title: &str) -> NewTask {
@@ -67,8 +63,10 @@ fn titles(d: &Device, list: &ListKey) -> Vec<String> {
 
 #[tokio::test]
 async fn edits_to_different_fields_both_survive() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
     let id = a
         .store
@@ -109,8 +107,10 @@ async fn edits_to_different_fields_both_survive() {
 
 #[tokio::test]
 async fn offline_complete_same_repeating_instance_yields_one_successor() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
     let id = a
         .store
@@ -149,8 +149,10 @@ async fn offline_complete_same_repeating_instance_yields_one_successor() {
 
 #[tokio::test]
 async fn concurrent_reorder_keeps_all_tasks() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
     let mut ids: Vec<TaskId> = vec![];
     for t in ["t1", "t2", "t3", "t4"] {
@@ -194,8 +196,10 @@ async fn concurrent_reorder_keeps_all_tasks() {
 
 #[tokio::test]
 async fn rename_with_offline_add_surfaces_old_name() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
     let work = a.store.create_list("Work").await.unwrap();
     a.sync().await;
@@ -224,8 +228,10 @@ async fn rename_with_offline_add_surfaces_old_name() {
 
 #[tokio::test]
 async fn concurrent_same_list_name_collapses() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
     // A has one list before "Shopping", B has three, so the two "Shopping"
     // records get different orders; the sorts differ too.
@@ -286,8 +292,10 @@ async fn concurrent_same_list_name_collapses() {
 
 #[tokio::test]
 async fn sync_errors_are_typed_and_harmless() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let mut a = Device::new(&k).await;
     a.store.create_list("Work").await.unwrap();
     a.sync().await;
@@ -297,14 +305,14 @@ async fn sync_errors_are_typed_and_harmless() {
 
     // Unreachable server.
     let mut dead = k.clone();
-    dead.url = "http://127.0.0.1:9".into();
+    dead.server = prio_core::sync::ServerUrl::parse("http://127.0.0.1:9").unwrap();
     let err = b.store.sync(&dead.config(false)).await.unwrap_err();
     assert!(matches!(err, PrioError::SyncUnreachable(_)), "{err:?}");
     assert_eq!(*b.store.index(), before);
 
     // Wrong secret on a client id that has data.
     let mut wrong = k.clone();
-    wrong.secret = [7u8; 32];
+    wrong.key = prio_core::key::EncryptionKey::generate();
     let err = b.store.sync(&wrong.config(false)).await.unwrap_err();
     assert!(matches!(err, PrioError::SyncRejected(_)), "{err:?}");
     assert_eq!(*b.store.index(), before);
@@ -322,8 +330,10 @@ async fn sync_errors_are_typed_and_harmless() {
 
 #[tokio::test]
 async fn sync_complete_uncomplete_repeating_converges() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
     let id = a
         .store
@@ -374,8 +384,10 @@ async fn sync_complete_uncomplete_repeating_converges() {
 
 #[tokio::test]
 async fn probe_new_key_is_empty_and_uploads_nothing() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     for _ in 0..2 {
         let p = prio_core::join::probe_remote(&k.config(false))
             .await
@@ -400,8 +412,10 @@ async fn probe_new_key_is_empty_and_uploads_nothing() {
 
 #[tokio::test]
 async fn probe_sees_tasks_and_deletes() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let mut a = Device::new(&k).await;
     let id = a
         .store
@@ -427,8 +441,10 @@ async fn probe_sees_tasks_and_deletes() {
 
 #[tokio::test]
 async fn probe_reports_meta_and_lists() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let mut a = Device::new(&k).await;
     a.store
         .rename_list(&ListKey::MyTasks, "Inbox")
@@ -461,12 +477,12 @@ use uuid::Uuid;
 struct J {
     engine: Engine,
     cfg: SyncConfig,
-    key: LegacyAccount,
+    key: Account,
     _dir: TempDir,
 }
 
 impl J {
-    async fn new(key: &LegacyAccount) -> J {
+    async fn new(key: &Account) -> J {
         let dir = TempDir::new().unwrap();
         let engine = Engine::open_sqlite(dir.path().to_path_buf(), EngineConfig { tz: TZ })
             .await
@@ -550,14 +566,16 @@ fn ids_of(v: &[TaskId]) -> BTreeSet<Uuid> {
     v.iter().map(|t| t.0).collect()
 }
 
-async fn remote_uuids(k: &LegacyAccount) -> std::collections::HashSet<Uuid> {
+async fn remote_uuids(k: &Account) -> std::collections::HashSet<Uuid> {
     probe_remote(&k.config(false)).await.unwrap().record_uuids
 }
 
 #[tokio::test]
 async fn new_key_with_local_tasks_uploads() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let a = J::new(&k).await;
     a.run(Command::RenameList {
         list: ListKey::MyTasks,
@@ -586,10 +604,12 @@ async fn new_key_with_local_tasks_uploads() {
 
 #[tokio::test]
 async fn join_asks_only_when_both_sides_have_data() {
-    let Some(url) = sync_url() else { return };
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
     // (local data, server data) -> ask
     for (local, server) in [(false, false), (true, false), (false, true), (true, true)] {
-        let k = key(&url);
+        let k = Account::new(&srv).await;
         if server {
             let s = J::new(&k).await;
             s.add(ListKey::MyTasks, "on server").await;
@@ -609,7 +629,7 @@ async fn join_asks_only_when_both_sides_have_data() {
 
 /// The account in the merge tests: My Tasks renamed "Inbox" with sort Date,
 /// lists Errands then Work, a task in each.
-async fn account_with_layout(k: &LegacyAccount) -> (J, Vec<TaskId>) {
+async fn account_with_layout(k: &Account) -> (J, Vec<TaskId>) {
     let a = J::new(k).await;
     a.run(Command::RenameList {
         list: ListKey::MyTasks,
@@ -638,7 +658,7 @@ async fn account_with_layout(k: &LegacyAccount) -> (J, Vec<TaskId>) {
 }
 
 /// B's offline data: "work" (lowercase), "Home", a task in each and one in My Tasks.
-async fn offline_device(k: &LegacyAccount) -> (J, Vec<TaskId>) {
+async fn offline_device(k: &Account) -> (J, Vec<TaskId>) {
     let b = J::new(k).await;
     b.create_list("work").await;
     b.create_list("Home").await;
@@ -673,8 +693,10 @@ async fn assert_merged(a: &J, b: &J, expect: &BTreeSet<Uuid>) {
 
 #[tokio::test]
 async fn merge_combines_lists_and_keeps_account_layout() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (a, a_ids) = account_with_layout(&k).await;
     let a_work = a
         .engine
@@ -698,8 +720,10 @@ async fn merge_combines_lists_and_keeps_account_layout() {
 
 #[tokio::test]
 async fn merge_retry_after_failure_converges() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (a, a_ids) = account_with_layout(&k).await;
     let a_work = a
         .engine
@@ -713,7 +737,7 @@ async fn merge_retry_after_failure_converges() {
     let before = b.ids();
     // The first attempt cannot reach the server.
     let mut dead = k.clone();
-    dead.url = "http://127.0.0.1:9".into();
+    dead.server = prio_core::sync::ServerUrl::parse("http://127.0.0.1:9").unwrap();
     let err = b
         .engine
         .join(dead.config(false), None, Some(JoinMode::Merge))
@@ -736,8 +760,10 @@ async fn merge_retry_after_failure_converges() {
 
 #[tokio::test]
 async fn keep_remote_discards_without_traces() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (a, a_ids) = account_with_layout(&k).await;
     let (b, _) = offline_device(&k).await;
     let b_old: BTreeSet<Uuid> = b.ids();
@@ -756,8 +782,10 @@ async fn keep_remote_discards_without_traces() {
 
 #[tokio::test]
 async fn keep_local_replaces_account() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (a, a_ids) = account_with_layout(&k).await;
     let c = J::new(&k).await;
     c.sync().await;
@@ -791,8 +819,10 @@ async fn keep_local_replaces_account() {
 
 #[tokio::test]
 async fn rejoin_same_account_is_plain_sync() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let a = J::new(&k).await;
     a.create_list("Work").await;
     let t1 = a.add(ListKey::Named("Work".into()), "one").await;
@@ -811,9 +841,11 @@ async fn rejoin_same_account_is_plain_sync() {
 
 #[tokio::test]
 async fn switch_account_merge_uploads_everything() {
-    let Some(url) = sync_url() else { return };
-    let x = key(&url);
-    let y = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let x = Account::new(&srv).await;
+    let y = Account::new(&srv).await;
     let a = J::new(&x).await;
     let mine = [
         a.add(ListKey::MyTasks, "1").await,
@@ -847,9 +879,11 @@ async fn switch_account_merge_uploads_everything() {
 
 #[tokio::test]
 async fn switch_account_does_not_upload_trashed_tasks() {
-    let Some(url) = sync_url() else { return };
-    let x = key(&url);
-    let y = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let x = Account::new(&srv).await;
+    let y = Account::new(&srv).await;
     let a = J::new(&x).await;
     let kept = a.add(ListKey::MyTasks, "kept").await;
     let trashed = a.add(ListKey::MyTasks, "trashed").await;
@@ -872,8 +906,10 @@ async fn switch_account_does_not_upload_trashed_tasks() {
 
 #[tokio::test]
 async fn fresh_join_keeps_account_meta() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let a = J::new(&k).await;
     a.run(Command::RenameList {
         list: ListKey::MyTasks,
@@ -895,8 +931,10 @@ async fn fresh_join_keeps_account_meta() {
 
 #[tokio::test]
 async fn join_without_mode_when_asking_is_invalid_input() {
-    let Some(url) = sync_url() else { return };
-    let k = key(&url);
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let k = Account::new(&srv).await;
     let (_a, _) = account_with_layout(&k).await;
     let (b, _) = offline_device(&k).await;
     let before = b.ids();
@@ -909,7 +947,7 @@ async fn join_without_mode_when_asking_is_invalid_input() {
 }
 
 /// A device synced to account X with three tasks, now pointed at Y.
-async fn device_on_x_pointed_at_y(x: &LegacyAccount, y: &LegacyAccount) -> (J, Vec<TaskId>) {
+async fn device_on_x_pointed_at_y(x: &Account, y: &Account) -> (J, Vec<TaskId>) {
     let a = J::new(x).await;
     let mine = vec![
         a.add(ListKey::MyTasks, "1").await,
@@ -929,8 +967,10 @@ async fn device_on_x_pointed_at_y(x: &LegacyAccount, y: &LegacyAccount) -> (J, V
 
 #[tokio::test]
 async fn keep_local_after_switching_account_replaces_the_new_account() {
-    let Some(url) = sync_url() else { return };
-    let (x, y) = (key(&url), key(&url));
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (x, y) = (Account::new(&srv).await, Account::new(&srv).await);
     let (yd, y_ids) = account_with_layout(&y).await;
     let c = J::new(&y).await;
     c.sync().await;
@@ -958,8 +998,10 @@ async fn keep_local_after_switching_account_replaces_the_new_account() {
 
 #[tokio::test]
 async fn keep_remote_after_switching_account_takes_the_new_account() {
-    let Some(url) = sync_url() else { return };
-    let (x, y) = (key(&url), key(&url));
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (x, y) = (Account::new(&srv).await, Account::new(&srv).await);
     let (_yd, y_ids) = account_with_layout(&y).await;
     let (a, mine) = device_on_x_pointed_at_y(&x, &y).await;
     a.join(Some(JoinMode::KeepRemote), Some(x.client_id))
@@ -976,9 +1018,11 @@ async fn keep_remote_after_switching_account_takes_the_new_account() {
 
 #[tokio::test]
 async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
-    let Some(url) = sync_url() else { return };
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
     for pending in [true, false] {
-        let (x, y) = (key(&url), key(&url));
+        let (x, y) = (Account::new(&srv).await, Account::new(&srv).await);
         let a = J::new(&x).await;
         let t = a.add(ListKey::MyTasks, "gone").await;
         if !pending {

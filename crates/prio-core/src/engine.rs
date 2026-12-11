@@ -107,7 +107,7 @@ enum Msg {
         fail: Option<&'static str>,
         reply: oneshot::Sender<Result<SyncOutcome>>,
     },
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native"))]
     LocalOps(oneshot::Sender<Result<usize>>),
 }
 
@@ -438,7 +438,7 @@ impl Engine {
     }
 
     /// Unsynced local operations in the store.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native"))]
     async fn local_operations_for_test(&self) -> usize {
         let (tx, rx) = oneshot::channel();
         self.tx.unbounded_send(Msg::LocalOps(tx)).unwrap();
@@ -580,7 +580,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 publish(&store, false);
                 let _ = reply.send(out);
             }
-            #[cfg(test)]
+            #[cfg(all(test, feature = "native"))]
             Msg::LocalOps(reply) => {
                 let _ = reply.send(store.num_local_operations().await);
             }
@@ -1803,18 +1803,19 @@ mod tests {
         drop(rx);
         let e = Engine::from_parts_for_test(tx);
         let stopped: Result<()> = Err(PrioError::Storage("engine stopped".into()));
-        let k = crate::test_support::LegacyAccount::new("http://127.0.0.1:9");
-        assert_eq!(e.sync(k.config(false)).await.map(|_| ()), stopped);
+        let server = crate::sync::ServerUrl::parse("http://127.0.0.1:9").unwrap();
+        let k = crate::sync::SyncKey::generate(server.as_str());
+        assert_eq!(e.sync(k.config(&server, false)).await.map(|_| ()), stopped);
         assert_eq!(e.set_tz(chrono_tz::Asia::Tokyo).await, stopped);
     }
 
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn sync_publishes_only_when_it_changed_something() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
-        let k = crate::test_support::LegacyAccount::new(&url);
+        let k = crate::test_support::Account::new(&srv).await;
         let a = Engine::open_in_memory(cfg()).await.unwrap();
         let b = Engine::open_in_memory(cfg()).await.unwrap();
         a.exec(Command::AddTask(new_task("from a"))).await.unwrap();
@@ -2006,7 +2007,8 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let e = Engine::open_in_memory(cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("before"))).await.unwrap();
-        let sync_cfg = crate::test_support::LegacyAccount::new(&url).config(false);
+        let sync_cfg = crate::sync::SyncKey::generate(&url)
+            .config(&crate::sync::ServerUrl::parse(&url).unwrap(), false);
         let mut fut = Box::pin(e.sync(sync_cfg));
         assert!(futures::poll!(fut.as_mut()).is_pending());
         // Wait until the owner is really talking to the listener. Generous: on
@@ -2082,10 +2084,11 @@ mod tests {
         assert_eq!(e.snapshot().tasks.len(), 1);
     }
 
+    #[cfg(feature = "native")]
     #[tokio::test]
     async fn wipe_keep_data_rebuilds_unsynced() {
-        use crate::test_support::LegacyAccount;
-        let Some(url) = crate::test_support::sync_url() else {
+        use crate::test_support::Account;
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
         let e = Engine::open_in_memory(cfg()).await.unwrap();
@@ -2100,7 +2103,7 @@ mod tests {
         })
         .await
         .unwrap();
-        e.sync(LegacyAccount::new(&url).config(false))
+        e.sync(Account::new(&srv).await.config(false))
             .await
             .unwrap();
         let before = e.snapshot();
@@ -2116,7 +2119,7 @@ mod tests {
         // account only succeeds from a NIL parent).
         assert!(e.local_operations_for_test().await > 0);
         // So a different account gets it all.
-        let other = LegacyAccount::new(&url).config(false);
+        let other = Account::new(&srv).await.config(false);
         let probe = crate::join::probe_remote(&other).await.unwrap();
         assert!(!probe.has_data);
         e.sync(other.clone()).await.unwrap();
@@ -2453,7 +2456,7 @@ mod tests {
     #[cfg(feature = "native")]
     use crate::join::{JoinMode, probe_remote};
     #[cfg(feature = "native")]
-    use crate::test_support::LegacyAccount;
+    use crate::test_support::{Account, PrioServer};
     #[cfg(feature = "native")]
     use std::collections::BTreeSet;
 
@@ -2478,8 +2481,8 @@ mod tests {
 
     /// An account with two tasks and a renamed My Tasks, plus a device on it.
     #[cfg(feature = "native")]
-    async fn account(url: &str) -> (LegacyAccount, Engine, Vec<TaskId>) {
-        let k = LegacyAccount::new(url);
+    async fn account(srv: &PrioServer) -> (Account, Engine, Vec<TaskId>) {
+        let k = Account::new(srv).await;
         let s = Engine::open_in_memory(cfg()).await.unwrap();
         s.exec(Command::RenameList {
             list: ListKey::MyTasks,
@@ -2524,12 +2527,12 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn keep_local_retry_after_failure_between_steps_converges() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
         for sqlite in [false, true] {
             for stage in ["after_pull", "after_commit", "after_push"] {
-                let (k, s, _) = account(&url).await;
+                let (k, s, _) = account(&srv).await;
                 let (b, dir) = device(sqlite).await;
                 let mine = add(&b, "mine").await;
                 b.exec(Command::RenameList {
@@ -2577,11 +2580,11 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn keep_remote_retry_converges() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
         for sqlite in [false, true] {
-            let (k, s, s_ids) = account(&url).await;
+            let (k, s, s_ids) = account(&srv).await;
             let (b, _dir) = device(sqlite).await;
             add(&b, "mine").await;
             // The wipe is done (this device's data is discarded, as chosen)
@@ -2604,7 +2607,7 @@ mod tests {
             assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Server"));
             // Retrying a join that already succeeded, with `last` not stored:
             // an edit made since is kept.
-            let other = LegacyAccount::new(&url).client_id;
+            let other = Account::new(&srv).await.client_id;
             let id = s_ids[0];
             b.exec(Command::UpdateTask {
                 id,
@@ -2624,10 +2627,10 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn merge_retry_after_failed_sync_step_converges() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
-        let (k, s, s_ids) = account(&url).await;
+        let (k, s, s_ids) = account(&srv).await;
         let (b, _dir) = device(true).await;
         let mine = add(&b, "mine").await;
         b.exec(Command::CreateList {

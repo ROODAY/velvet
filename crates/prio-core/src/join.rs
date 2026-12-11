@@ -351,12 +351,13 @@ mod tests {
         assert!(!t.undo().await.unwrap());
     }
 
+    #[cfg(feature = "native")]
     #[tokio::test]
     async fn merge_fixup_is_repeatable_after_a_failed_sync() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
-        let k = crate::test_support::LegacyAccount::new(&url);
+        let k = crate::test_support::Account::new(&srv).await;
         let mut a = mem_store(TZ).await;
         a.create_list("Work").await.unwrap();
         a.create_list("Errands").await.unwrap();
@@ -369,7 +370,7 @@ mod tests {
         b.merge_fixup(&remote).await.unwrap();
         // The sync step fails.
         let mut dead = k.clone();
-        dead.url = "http://127.0.0.1:9".into();
+        dead.server = crate::sync::ServerUrl::parse("http://127.0.0.1:9").unwrap();
         assert!(b.sync(&dead.config(false)).await.is_err());
         let after_first = b.index().clone();
         // Retrying the fix-up changes no data (the meta is rewritten with the same values); then the sync succeeds.

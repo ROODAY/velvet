@@ -134,11 +134,13 @@ mod tests {
 
     #[tokio::test]
     async fn check_moved_follows_a_move_to_a_server_with_data() {
-        let Some(new) = prio_core::test_support::spawn_sync_server() else {
+        let Some(new) = prio_core::test_support::spawn_prio_server(false) else {
             return;
         };
-        // An account with data on the new server.
-        let k = SyncKey::generate(&new.url);
+        // An account with data on the new server (key format 1, plain route).
+        let k = prio_core::test_support::Account::legacy(&new)
+            .await
+            .legacy_key();
         let dir = tempfile::tempdir().unwrap();
         let e = prio_core::engine::Engine::open_sqlite(
             dir.path().to_path_buf(),

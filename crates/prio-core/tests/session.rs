@@ -252,3 +252,27 @@ async fn plain_route_still_works_with_the_taskwarrior_switch() {
     let err = e1.sync(key.config(&server, false)).await.unwrap_err();
     assert!(matches!(err, PrioError::SyncRejected(_)), "{err:?}");
 }
+
+/// Under accounts, the empty target of an upload is an account without
+/// data: here a fresh one on a second server.
+#[tokio::test]
+async fn upload_to_a_fresh_account_on_a_second_server() {
+    let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
+        return;
+    };
+    let (a, b) = (Account::new(&s1).await, Account::new(&s2).await);
+    let e = device().await;
+    add(&e, "one").await;
+    add(&e, "two").await;
+    e.sync(a.config(false)).await.unwrap();
+    assert_eq!(check_key(&b.config(false)).await.unwrap(), KeyCheck::NoData);
+    e.upload_to_server(b.config(false)).await.unwrap();
+    assert_eq!(
+        check_key(&b.config(false)).await.unwrap(),
+        KeyCheck::Unlocks
+    );
+    let f = device().await;
+    f.sync(b.device().await.config(false)).await.unwrap();
+    assert_eq!(titles(&f), titles(&e));
+    assert_eq!(titles(&f).len(), 2);
+}
