@@ -10,6 +10,10 @@ describe("toErrorBody", () => {
       expect(toErrorBody(new Error(JSON.stringify({ kind, message: "m" })))).toEqual({ kind, message: "m" });
     }
   });
+  it("keeps an account error's code", () => {
+    const e = new Error(JSON.stringify({ kind: "account", message: "disabled", code: "account_disabled" }));
+    expect(toErrorBody(e)).toEqual({ kind: "account", message: "disabled", code: "account_disabled" });
+  });
   it("rejects unknown kind", () => {
     const body = toErrorBody(new Error(JSON.stringify({ kind: "made_up", message: "boom" })));
     expect(body.kind).toBe("storage");
@@ -27,6 +31,9 @@ describe("syncStatusFor", () => {
     expect(syncStatusFor("history_mismatch")).toBe("history_mismatch");
     expect(syncStatusFor("sync_unreachable")).toBe("offline");
     expect(syncStatusFor("upload_pending")).toBe("upload_pending");
+    expect(syncStatusFor("signed_out")).toBe("signed_out");
+    expect(syncStatusFor("rotation_in_progress")).toBe("rotation_in_progress");
+    expect(syncStatusFor("email_unconfirmed")).toBe("email_unconfirmed");
   });
   it("leaves other failures idle", () => {
     for (const kind of ["invalid_input", "storage", "corrupt"] as const) expect(syncStatusFor(kind)).toBe("idle");

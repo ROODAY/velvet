@@ -26,7 +26,18 @@ fn key_config(server: &str, key: &str) -> Result<SyncConfig, PrioError> {
 }
 
 fn js_err(e: PrioError) -> JsError {
-    JsError::new(&serde_json::json!({"kind": e.kind(), "message": e.to_string()}).to_string())
+    JsError::new(&error_body(&e).to_string())
+}
+
+/// The `{"kind", "message"}` body of an error, plus the server's `code` on
+/// an `account` error (the worker tells wrong credentials, a disabled
+/// account and a non-Prio answer apart by it).
+fn error_body(e: &PrioError) -> serde_json::Value {
+    let mut body = serde_json::json!({"kind": e.kind(), "message": e.to_string()});
+    if let PrioError::Account { code, .. } = e {
+        body["code"] = serde_json::Value::String(code.clone());
+    }
+    body
 }
 
 fn invalid(msg: impl std::fmt::Display) -> JsError {

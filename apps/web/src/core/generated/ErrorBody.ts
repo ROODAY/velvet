@@ -4,4 +4,9 @@ import type { ErrorKind } from "./ErrorKind";
 /**
  * The JSON body of every error the wasm wrapper throws.
  */
-export type ErrorBody = { kind: ErrorKind, message: string, };
+export type ErrorBody = { kind: ErrorKind, message: string, 
+/**
+ * The server's error code (`wrong_credentials`, `account_disabled`,
+ * `http_502`, ...), on `account` errors only.
+ */
+code?: string, };

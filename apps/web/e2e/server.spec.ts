@@ -264,7 +264,7 @@ secondServer("a sync to a server without the account says so", async ({ freshPag
   // With nothing to upload a sync sends nothing; a change makes the guard stop it before the upload.
   await add(a, "After the move");
   await syncNow(a);
-  await expect(a.getByRole("button", { name: "This server doesn't have your account" })).toBeVisible({ timeout: 15_000 });
+  await expect(a.getByRole("button", { name: "This server has no tasks for your account." })).toBeVisible({ timeout: 15_000 });
   await expect(title(a, "Here")).toBeVisible();
 });
 

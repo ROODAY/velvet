@@ -1,10 +1,12 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { SignInStep } from "../src/engine/rpc";
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
@@ -35,10 +37,11 @@ function cliBin(): string {
 }
 
 /**
- * A prio-server on `127.0.0.1:<port>` with a temp data dir; `stop` kills it and removes the dir. It accepts any client
- * id on the plain `/v1/client/*` route (`ALLOW_ANY_CLIENT`), because the web app is still on bare keys.
+ * A prio-server on `127.0.0.1:<port>` with a temp data dir (`dataDir`, for `prio-server admin`); `stop` kills it and
+ * removes the dir. Anyone can sign up, and the rate limits are out of the way (every test makes an account). It also
+ * accepts any client id on the plain `/v1/client/*` route (`ALLOW_ANY_CLIENT`), for the web's bare keys until Task 10.
  */
-export async function spawnPrioServer(port: string): Promise<{ url: string; stop(): Promise<void> }> {
+export async function spawnPrioServer(port: string): Promise<{ url: string; dataDir: string; stop(): Promise<void> }> {
   const url = `http://127.0.0.1:${port}`;
   const bin = prioServerBin();
   if (!existsSync(bin)) throw new Error(`prio-server not found at ${bin}: build it: cargo build -p prio-server`);
@@ -51,6 +54,11 @@ export async function spawnPrioServer(port: string): Promise<{ url: string; stop
       DATA_DIR: dir,
       WEB_URL: "http://web.test",
       ALLOW_ANY_CLIENT: "true",
+      SIGNUP: "open",
+      RATE_SIGNUP_PER_HOUR: "100000",
+      RATE_LOGIN_PER_MIN: "100000",
+      RATE_LOGIN_IP_PER_MIN: "100000",
+      RATE_PAIR_PER_MIN: "100000",
       LOG_LEVEL: "info",
     },
   });
@@ -92,7 +100,7 @@ export async function spawnPrioServer(port: string): Promise<{ url: string; stop
     await stop();
     throw new Error(`prio-server did not start on ${url} (${dead ?? "timeout"}): ${output}`);
   }
-  return { url, stop };
+  return { url, dataDir: dir, stop };
 }
 
 /** A port that was free a moment ago. */
@@ -188,4 +196,28 @@ export async function openApp(page: Page, opts: { paired?: boolean } = {}): Prom
   // that is replaced by the real one: wait for both.
   await page.getByRole("navigation", { name: "Sidebar" }).getByRole("listitem").first().waitFor();
   await page.getByTestId("list-card").first().waitFor();
+}
+
+/** The password of every test account. */
+export const TEST_PASSWORD = "a long test password, not a real one";
+
+/**
+ * Creates an account on the app's own server through the worker (a random `t-<uuid>@example.test`) and signs this
+ * browser in: `signup`, then past the words step until `done`.
+ */
+export async function signUp(page: Page): Promise<{ email: string; password: string }> {
+  const email = `t-${randomUUID()}@example.test`;
+  const password = TEST_PASSWORD;
+  await page.evaluate(
+    async ({ email, password }) => {
+      const prio = window.__prio!;
+      let step = await prio.call<SignInStep>({ op: "signup", server: `${location.origin}/sync`, email, password, invite: null });
+      while (step.step !== "done") {
+        if (step.step !== "words") throw new Error(`signup stopped at the ${step.step} step`);
+        step = await prio.call<SignInStep>({ op: "signInContinue", choice: "words_saved" });
+      }
+    },
+    { email, password },
+  );
+  return { email, password };
 }

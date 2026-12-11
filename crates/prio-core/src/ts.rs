@@ -10,6 +10,10 @@ use ts_rs::TS;
 pub struct ErrorBody {
     pub kind: ErrorKind,
     pub message: String,
+    /// The server's error code (`wrong_credentials`, `account_disabled`,
+    /// `http_502`, ...), on `account` errors only.
+    #[ts(optional)]
+    pub code: Option<String>,
 }
 
 /// Mirrors [`crate::PrioError::kind`].

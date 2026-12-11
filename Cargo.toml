@@ -5,3 +5,11 @@ members = ["crates/prio-core", "crates/prio-cli", "crates/prio-wasm", "crates/pr
 # Cargo cannot set lto/strip per package; those would apply workspace-wide.
 [profile.release.package.prio-mobile]
 opt-level = "s"
+
+# A debug prio-server hashes passwords with Argon2 on every signup and login: unoptimized, that takes seconds (e2e
+# tests create an account each). Optimizing just these crates keeps debug builds fast to compile.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

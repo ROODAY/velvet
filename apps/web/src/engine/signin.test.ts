@@ -1,0 +1,327 @@
+import { describe, expect, it } from "vitest";
+import type { ServerInfo } from "../core/generated/ServerInfo";
+import { type SignInDeps, changesAdded, createSignIn } from "./signin";
+import { type SettingsMap, createSettings, memoryKv } from "./settings";
+
+const SERVER = "https://tasks.example.com/sync";
+const ID = "11111111-1111-4111-8111-111111111111";
+const OTHER = "33333333-3333-4333-8333-333333333333";
+const EMAIL = "a@example.test";
+const KEY = "k".repeat(43);
+const NEW_KEY = "n".repeat(43);
+const WRONG = "w".repeat(43);
+const TOKEN = "t".repeat(43);
+
+const err = (kind: string, message = kind, code?: string) => new Error(JSON.stringify({ kind, message, ...(code && { code }) }));
+
+const OTHER_TASKS =
+  "this server's history doesn't match this device's: this account holds other tasks than the ones this device synced, so rejoining would drop this device's tasks";
+
+type Opts = {
+  info?: Partial<ServerInfo>;
+  /** What the account holds for the right key: `unlocks` or `no_data`. */
+  data?: "unlocks" | "no_data";
+  /** The key that unlocks the account's data. */
+  rightKey?: string;
+  ask?: boolean;
+  pendingUpload?: string | null;
+};
+
+/** Fake settings and core: every request and every stored setting is logged, in order. */
+function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<SignInDeps> = {}) {
+  const kv = memoryKv(initial);
+  const log: string[] = [];
+  const put = kv.put;
+  kv.put = (name, value) => {
+    log.push(`put ${name}`);
+    return put(name, value);
+  };
+  const del = kv.delete;
+  kv.delete = (name) => {
+    log.push(`del ${name}`);
+    return del(name);
+  };
+  const right = opts.rightKey ?? KEY;
+  const signed = { token: TOKEN, client_id: ID, key_format: 2 };
+  const deps: SignInDeps = {
+    settings: createSettings(kv),
+    deviceName: "Prio web on Chrome, Windows",
+    normalizeServer: (s) => s.replace(/\/+$/, ""),
+    info: () => Promise.resolve({ signup: "open", smtp: false, email_confirmation: false, version: "t", ...opts.info }),
+    signup: () => {
+      log.push("signup");
+      return Promise.resolve(signed);
+    },
+    login: () => {
+      log.push("login");
+      return Promise.resolve(signed);
+    },
+    redeem: () => {
+      log.push("redeem");
+      return Promise.resolve(signed);
+    },
+    logout: () => {
+      log.push("logout");
+      return Promise.resolve();
+    },
+    me: () => Promise.resolve({ email: EMAIL, email_verified: true, client_id: ID, key_format: 2, allow_taskwarrior: false }),
+    parseKey: (text) => {
+      const t = text.trim();
+      if (t.startsWith("prio1:")) {
+        const [, id, key] = t.split(":");
+        return { key: key, legacy_client_id: id };
+      }
+      if (t.startsWith("words ")) return { key: t.slice(6), legacy_client_id: null };
+      if (t.length !== 43) throw err("invalid_input", "invalid input: not a key");
+      return { key: t, legacy_client_id: null };
+    },
+    parsePairCode: (text) => {
+      if (text.startsWith("prio://join")) return { kind: "join", server: SERVER, key: KEY, client_id: ID };
+      return { kind: "pair", server: SERVER, grant: "g", key: KEY };
+    },
+    legacyKeyServer: () => SERVER,
+    newKey: () => NEW_KEY,
+    keyWords: (raw) => `words of ${raw === NEW_KEY ? "the new key" : "a key"}`,
+    probeSession: () => Promise.resolve(opts.data === "no_data" ? "no_data" : "has_data"),
+    checkSessionKey: (cfg) => {
+      log.push(`check ${cfg.key === NEW_KEY ? "new" : cfg.key === right ? "right" : "wrong"}`);
+      if (opts.data === "no_data") return Promise.resolve("no_data");
+      return cfg.key === right ? Promise.resolve("unlocks") : Promise.reject(err("wrong_key", "This key doesn't unlock this account's tasks."));
+    },
+    checkJoinSession: () => Promise.resolve({ ask: opts.ask ?? false, same_account: false, remote_tasks: 1, local_tasks: 1 }),
+    joinSession: (_cfg, last, mode) => {
+      log.push(`join last=${last} mode=${mode}`);
+      return Promise.resolve();
+    },
+    rejoin: () => {
+      log.push("rejoin");
+      return Promise.resolve({ applied: 3 });
+    },
+    uploadSession: () => {
+      log.push("upload");
+      return Promise.resolve();
+    },
+    pendingUpload: () => Promise.resolve(opts.pendingUpload ?? null),
+    ...over,
+  };
+  return { kv: kv.data, log, signIn: createSignIn(deps) };
+}
+
+const stored = (f: { kv: Map<string, unknown> }) => [...f.kv.keys()].sort();
+
+describe("sign-in", () => {
+  // Rule 1: the session.
+  it("wrong credentials say to confirm the address when the server requires it", async () => {
+    const wrong = () => Promise.reject(err("account", "The email address or password is wrong.", "wrong_credentials"));
+    const f = fakes({}, { info: { email_confirmation: true } }, { login: wrong });
+    await expect(f.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("Couldn't sign in. Check your password, or confirm your email first.");
+    const g = fakes({}, {}, { login: wrong });
+    await expect(g.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("The email address or password is wrong.");
+  });
+
+  it("an unreachable or foreign server says so", async () => {
+    const f = fakes({}, {}, { login: () => Promise.reject(err("sync_unreachable", "sync server unreachable: x")) });
+    await expect(f.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("Couldn't reach that address.");
+    const g = fakes({}, {}, { login: () => Promise.reject(err("account", "the server answered HTTP 404", "http_404")) });
+    await expect(g.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("That address isn't a Prio server.");
+  });
+
+  it("a legacy join link asks for the password and the next login uses its key", async () => {
+    const f = fakes({});
+    expect(await f.signIn.redeemCode("prio://join?key=x")).toEqual({ step: "password", server: SERVER });
+    expect(f.log).toEqual([]);
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+    expect(f.log).toContain("check right");
+    expect(f.kv.get("encryptionKey")).toBe(KEY);
+  });
+
+  it("a pairing code signs in with its key", async () => {
+    const f = fakes({});
+    expect(await f.signIn.redeemCode("prio://pair?x")).toEqual({ step: "done", applied: 0 });
+    expect(f.log.slice(0, 2)).toEqual(["redeem", "check right"]);
+  });
+
+  // Rule 2: the key.
+  it("a legacy prio1 key of the same client id is used without asking", async () => {
+    const f = fakes({ syncKey: `prio1:${ID}:${KEY}`, lastClientId: ID, server: SERVER });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+    expect(f.log).toContain(`join last=${ID} mode=null`);
+    expect(f.kv.has("syncKey")).toBe(false);
+    expect(f.kv.get("encryptionKey")).toBe(KEY);
+  });
+
+  it("a prio1 key of another client id is refused", async () => {
+    const f = fakes({});
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "key", rotated: false });
+    await expect(f.signIn.key(`prio1:${OTHER}:${KEY}`)).rejects.toThrow("This prio1 key belongs to another account.");
+  });
+
+  it("a pending key of this account is used", async () => {
+    const f = fakes({ pendingKey: { client_id: ID, old_client_id: OTHER, key: KEY } });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+    expect(f.kv.has("pendingKey")).toBe(false);
+  });
+
+  it("a stored key of the same client id is used", async () => {
+    const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+  });
+
+  it("a stored key of another client id with the same email and server asks with rotated", async () => {
+    const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: WRONG, server: SERVER, lastClientId: OTHER });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "key", rotated: true });
+  });
+
+  // Rule 3: a new key.
+  it("an empty account gets a new key and the words step", async () => {
+    const f = fakes({}, { data: "no_data" });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "words", words: "words of the new key" });
+    expect(f.kv.size).toBe(0);
+    expect(await f.signIn.continue("words_saved")).toEqual({ step: "done", applied: 0 });
+    expect(f.kv.get("encryptionKey")).toBe(NEW_KEY);
+  });
+
+  it("signup with confirmation stores everything but lastClientId", async () => {
+    const f = fakes({}, { info: { email_confirmation: true } });
+    expect(await f.signIn.signup(SERVER, EMAIL, "pw", null)).toEqual({ step: "words", words: "words of the new key" });
+    expect(await f.signIn.continue("words_saved")).toEqual({ step: "unconfirmed" });
+    expect(stored(f)).toEqual(["account", "encryptionKey", "server", "session"]);
+    expect(f.log.at(-1)).toBe("put session");
+    expect(f.log).not.toContain("logout");
+  });
+
+  // Rule 4: the key check.
+  it("a new key meeting data fails and revokes the session", async () => {
+    const f = fakes({}, { rightKey: KEY });
+    await f.signIn.signup(SERVER, EMAIL, "pw", null);
+    await expect(f.signIn.continue("words_saved")).rejects.toThrow("This account already has tasks: enter its 24 words or its key.");
+    expect(f.log).toContain("logout");
+    expect(f.kv.size).toBe(0);
+  });
+
+  it("wrong key keeps the session for another try", async () => {
+    const f = fakes({});
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "key", rotated: false });
+    await expect(f.signIn.key(WRONG)).rejects.toThrow("This key doesn't unlock this account's tasks.");
+    expect(f.log).not.toContain("logout");
+    expect(f.kv.size).toBe(0);
+    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
+  });
+
+  // Rule 5: an unfinished upload elsewhere.
+  it("an unfinished upload to another server asks to keep the server's tasks", async () => {
+    const f = fakes({}, { pendingUpload: "https://old.example.com/sync" });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "upload_pending", server: "https://old.example.com/sync" });
+    await expect(f.signIn.continue("Merge")).rejects.toThrow();
+    expect(await f.signIn.continue("KeepRemote")).toEqual({ step: "done", applied: 0 });
+    expect(f.log).toContain("join last=null mode=KeepRemote");
+  });
+
+  // Rule 6: the mode.
+  it("the same account with no data asks to upload", async () => {
+    const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID }, { data: "no_data" });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "upload" });
+    expect(await f.signIn.continue("upload")).toEqual({ step: "done", applied: 0 });
+    expect(f.log).toContain("upload");
+  });
+
+  it("a rotated account rejoins", async () => {
+    const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: WRONG, server: SERVER, lastClientId: OTHER });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(`words ${KEY}`)).toEqual({ step: "done", applied: 3 });
+    expect(f.log).toContain("rejoin");
+    expect(f.kv.get("account")).toEqual({ email: EMAIL, clientId: ID, keyFormat: 2 });
+    expect(f.kv.get("lastClientId")).toBe(ID);
+  });
+
+  it("a device that synced here before is asked with rejoin recommended", async () => {
+    const f = fakes({ server: SERVER, lastClientId: OTHER, mode: "local" });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: true, rejoin: true });
+    expect(await f.signIn.continue("Merge")).toEqual({ step: "done", applied: 0 });
+    expect(f.log).toContain(`join last=${OTHER} mode=Merge`);
+  });
+
+  it("a device with tasks of no account here is asked when the core says so", async () => {
+    const f = fakes({}, { ask: true });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
+  });
+
+  // Rule 7: join errors.
+  it("a refused rejoin asks again without rejoin", async () => {
+    const f = fakes({ server: SERVER, lastClientId: OTHER }, {}, { rejoin: () => Promise.reject(err("history_mismatch", OTHER_TASKS)) });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    await f.signIn.key(KEY);
+    expect(await f.signIn.continue("Rejoin")).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
+    await expect(f.signIn.continue("Rejoin")).rejects.toThrow();
+    expect(await f.signIn.continue("KeepLocal")).toEqual({ step: "done", applied: 0 });
+  });
+
+  it("a join to an account without tasks asks to upload", async () => {
+    const f = fakes({}, {}, { joinSession: () => Promise.reject(err("unknown_account")) });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "upload" });
+  });
+
+  it("a history mismatch asks with rejoin recommended", async () => {
+    const f = fakes({}, {}, { joinSession: () => Promise.reject(err("history_mismatch", "this server's history doesn't match this device's: gone")) });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: true, rejoin: true });
+  });
+
+  // Rule 8: success and failure.
+  it("success stores the session last", async () => {
+    const f = fakes({ syncKey: `prio1:${ID}:${KEY}`, pendingKey: { client_id: OTHER, old_client_id: ID, key: NEW_KEY }, server: SERVER, lastClientId: ID });
+    // A pending key of another client id that isn't this account's (none was stored) stays.
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    const puts = f.log.filter((l) => l.startsWith("put "));
+    expect(puts).toEqual(["put encryptionKey", "put account", "put lastClientId", "put server", "put session"]);
+    expect(f.kv.has("pendingKey")).toBe(true);
+  });
+
+  it("a dropped pending key of this account is deleted on success", async () => {
+    const f = fakes({
+      account: { email: EMAIL, clientId: ID, keyFormat: 2 },
+      encryptionKey: KEY,
+      server: SERVER,
+      lastClientId: ID,
+      pendingKey: { client_id: OTHER, old_client_id: "44444444-4444-4444-8444-444444444444", key: NEW_KEY },
+    });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(f.kv.has("pendingKey")).toBe(false);
+  });
+
+  it("a failure stores nothing and revokes the session", async () => {
+    const f = fakes({ mode: "local" }, {}, { joinSession: () => Promise.reject(err("storage", "storage error: disk full")) });
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    await expect(f.signIn.key(KEY)).rejects.toThrow("storage error: disk full");
+    expect(f.log).toContain("logout");
+    expect(stored(f)).toEqual(["mode"]);
+    // The sign-in is over: there is nothing to continue.
+    await expect(f.signIn.key(KEY)).rejects.toThrow();
+  });
+
+  it("cancel revokes the session", async () => {
+    const f = fakes({});
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    await f.signIn.cancel();
+    expect(f.log).toEqual(["login", "logout"]);
+    expect(f.kv.size).toBe(0);
+  });
+
+  it("a new sign-in revokes the one before", async () => {
+    const f = fakes({});
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(f.log).toEqual(["login", "logout", "login"]);
+  });
+});
+
+describe("changesAdded", () => {
+  it("counts", () => {
+    expect(changesAdded(1)).toBe("1 change from this device was added after the key change.");
+    expect(changesAdded(3)).toBe("3 changes from this device were added after the key change.");
+  });
+});

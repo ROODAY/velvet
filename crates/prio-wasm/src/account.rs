@@ -4,7 +4,7 @@
 //! message carries a token, a key, a password or a pairing code.
 
 use crate::http::FetchHttp;
-use crate::{PrioWasm, Res, invalid, js_err, parse, to_json};
+use crate::{PrioWasm, Res, error_body, invalid, js_err, parse, to_json};
 use prio_core::PrioError;
 use prio_core::account::{AccountApi, SignedIn, TokenExpiry};
 use prio_core::key::{EncryptionKey, KeyFormat, parse_key, parse_raw};
@@ -61,11 +61,6 @@ fn server_api(server: &str) -> Res<AccountApi<FetchHttp>> {
 
 fn session(token: String) -> Res<Session> {
     Session::new(token).map_err(js_err)
-}
-
-/// The `{"kind", "message"}` body of an error, as a value.
-fn error_body(e: &PrioError) -> serde_json::Value {
-    json!({"kind": e.kind(), "message": e.to_string()})
 }
 
 fn format_number(f: KeyFormat) -> u8 {

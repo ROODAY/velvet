@@ -39,9 +39,9 @@ test("rejected key shows error", async ({ freshPage: page }) => {
   await openApp(page);
   await page.route("**/sync/**", (r) => r.fulfill({ status: 403, body: "" }));
   await syncNow(page);
-  await expect(syncButton(page, "This sync key was rejected")).toBeVisible();
+  await expect(syncButton(page, "The server refused this device's sync.")).toBeVisible();
   const dialog = await openSettings(page);
-  await expect(dialog.getByText("This sync key was rejected")).toBeVisible();
+  await expect(dialog.getByText("The server refused this device's sync.")).toBeVisible();
 });
 
 test("settings shows sync status and syncs now", async ({ freshPage: page }) => {
