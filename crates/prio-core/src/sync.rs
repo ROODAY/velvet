@@ -577,7 +577,8 @@ impl Server for GuardedServer {
 }
 
 /// Maps a TaskChampion error from a sync call onto a typed error. The
-/// message (including the anyhow cause chain) is kept in the result.
+/// message (including the anyhow cause chain) is kept in the result, with
+/// any session token in it redacted ([`redact`]).
 ///
 /// TaskChampion flattens HTTP failures into `Error::Server(String)` before we
 /// see them, so the type is gone. We therefore match only on the fixed prefix
@@ -1065,6 +1066,24 @@ mod tests {
         );
         let other = "ZbcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
         assert_eq!(moved_base(&old, 308, Some(&loc(new, other)), &suffix), None);
+        // A downgrade, the same base and a query are each refused.
+        assert_eq!(
+            moved_base(
+                &server("https://tasks.example.com/sync"),
+                308,
+                Some(&loc("http://new.example.com/sync", TOKEN)),
+                &suffix
+            ),
+            None
+        );
+        assert_eq!(
+            moved_base(&old, 308, Some(&loc(old.as_str(), TOKEN)), &suffix),
+            None
+        );
+        assert_eq!(
+            moved_base(&old, 308, Some(&format!("{}?x", loc(new, TOKEN))), &suffix),
+            None
+        );
         // A plain-route Location doesn't satisfy a session suffix.
         assert_eq!(
             moved_base(&old, 308, Some(&format!("{new}{MOVE_ROUTE}")), &suffix),

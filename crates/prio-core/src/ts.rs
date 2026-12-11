@@ -25,6 +25,11 @@ pub enum ErrorKind {
     UnknownAccount,
     HistoryMismatch,
     UploadPending,
+    SignedOut,
+    WrongKey,
+    RotationInProgress,
+    EmailUnconfirmed,
+    Account,
     Storage,
     Corrupt,
 }
@@ -77,6 +82,15 @@ mod tests {
             PrioError::UnknownAccount(String::new()),
             PrioError::HistoryMismatch(String::new()),
             PrioError::UploadPending(String::new()),
+            PrioError::SignedOut,
+            PrioError::WrongKey,
+            PrioError::RotationInProgress,
+            PrioError::EmailUnconfirmed,
+            PrioError::Account {
+                status: 0,
+                code: String::new(),
+                message: String::new(),
+            },
             PrioError::Storage(String::new()),
             PrioError::Corrupt(String::new()),
         ];
