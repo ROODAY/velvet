@@ -112,15 +112,21 @@ function AccountContent({ onClose }: { onClose(): void }) {
   const email = me !== null && me !== "unconfirmed" ? me.email : (account?.email ?? "");
   const unconfirmed = me === "unconfirmed" || (me !== null && !me.email_verified && info?.email_confirmation === true);
 
+  // The confirmation stays up, its buttons off, until the sign-out is done: a second confirm can't run it twice.
+  const [signingOut, setSigningOut] = useState(false);
   const signOut = async (removeData: boolean) => {
-    if (!engine) return;
-    setConfirm(null);
+    if (!engine || signingOut) return;
+    setSigningOut(true);
     setError(null);
     try {
       await engine.call({ op: "signOut", removeData });
+      setConfirm(null);
       onClose();
     } catch (e) {
+      setConfirm(null);
       setError(passwordErrorText(e));
+    } finally {
+      setSigningOut(false);
     }
   };
 
@@ -185,6 +191,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
         title="Sign out of this device?"
         message="Your tasks and key stay here, so signing back in needs only your password."
         confirmLabel="Sign out"
+        busy={signingOut}
         onConfirm={() => void signOut(false)}
         onClose={() => setConfirm(null)}
       />
@@ -194,6 +201,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
         message="Tasks that haven't synced are lost. Export them first if you need them."
         confirmLabel="Sign out and remove data"
         destructive
+        busy={signingOut}
         onConfirm={() => void signOut(true)}
         onClose={() => setConfirm(null)}
       >

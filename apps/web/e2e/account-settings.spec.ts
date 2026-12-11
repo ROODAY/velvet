@@ -6,9 +6,21 @@ import type { AccountState, DeviceMode, SessionInfo, SignInStep, SyncState } fro
 import { TEST_PASSWORD, expect, freePort, openApp, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
-// Every console line of every page in this file, for the last test: none may carry a token or a key.
-const consoleLines: string[] = [];
+const NEW_PASSWORD = "another long password for this test";
+const WRONG_PASSWORD = "not the password at all";
+
+// Every console line of every page of the current test (page and engine worker), checked after each test: none may
+// carry a token, a key, a password or a pairing code. The pages run the engine as a dedicated worker (the app's
+// fallback without SharedWorker), whose console Playwright sees; a SharedWorker's it doesn't.
+let consoleLines: string[] = [];
+// The secrets the current test handled: passwords, pairing codes, keys.
+let secrets: string[] = [];
+const KEY_LIKE = /[A-Za-z0-9_-]{43}/;
+
 function watchConsole(page: Page) {
+  void page.addInitScript(() => {
+    delete (window as unknown as { SharedWorker?: unknown }).SharedWorker;
+  });
   page.on("console", (m) => consoleLines.push(m.text()));
   page.on("worker", (w) => w.on("console", (m) => consoleLines.push(m.text())));
   page.on("pageerror", (e) => {
@@ -17,7 +29,18 @@ function watchConsole(page: Page) {
   });
 }
 
-test.beforeEach(({ freshPage }) => watchConsole(freshPage));
+/** The console lines that carry a secret. */
+const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /prio:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
+
+test.beforeEach(async ({ freshPage }) => {
+  consoleLines = [];
+  secrets = [TEST_PASSWORD, NEW_PASSWORD, WRONG_PASSWORD];
+  watchConsole(freshPage);
+});
+
+test.afterEach(() => {
+  expect(leaks()).toEqual([]);
+});
 
 async function newPage(browser: Browser): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
@@ -54,6 +77,7 @@ async function openAccount(page: Page): Promise<Locator> {
 /** A second device on `a`'s account, set up with a pairing code. */
 async function pairedDevice(a: Page): Promise<Page> {
   const code = await a.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  secrets.push(code);
   const b = await newPage(a.context().browser()!);
   await openApp(b, { paired: false });
   const step = await b.evaluate((c) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: c }), code);
@@ -99,7 +123,7 @@ test("change password signs out the ticked sessions only", async ({ freshPage: a
     await dialog.getByRole("button", { name: "Change password" }).click();
     const change = a.getByRole("dialog", { name: "Change password" });
     await change.getByLabel("Current password", { exact: true }).fill(TEST_PASSWORD);
-    const next = "another long password for this test";
+    const next = NEW_PASSWORD;
     await change.getByLabel("New password", { exact: true }).fill(next);
     await expect(change.getByRole("meter", { name: "Password strength" })).toBeVisible();
     // Every other session, ticked.
@@ -214,7 +238,7 @@ test("delete account leaves the device local with its tasks", async ({ freshPage
   await expect(taskTitle(page, "Mine still")).toBeVisible();
   // The account is gone from the server.
   await expect(
-    page.evaluate((e) => window.__prio!.call({ op: "login", server: `${location.origin}/sync`, email: e, password: "a long test password, not a real one" }), email),
+    page.evaluate(({ e, p }) => window.__prio!.call({ op: "login", server: `${location.origin}/sync`, email: e, password: p }), { e: email, p: TEST_PASSWORD }),
   ).rejects.toThrow();
 });
 
@@ -267,7 +291,7 @@ test("wrong password in the prompt says so", async ({ freshPage: page }) => {
   const dialog = await openAccount(page);
   await dialog.getByRole("button", { name: "Delete account" }).click();
   const prompt = page.getByRole("dialog", { name: "Delete account?" });
-  await prompt.getByLabel("Password", { exact: true }).fill("not the password at all");
+  await prompt.getByLabel("Password", { exact: true }).fill(WRONG_PASSWORD);
   await prompt.getByRole("button", { name: "Delete account" }).click();
   await expect(prompt.getByText("That password isn't right.")).toBeVisible();
   await prompt.getByRole("button", { name: "Cancel" }).click();
@@ -277,14 +301,45 @@ test("wrong password in the prompt says so", async ({ freshPage: page }) => {
   // The same in the password change.
   await dialog.getByRole("button", { name: "Change password" }).click();
   const change = page.getByRole("dialog", { name: "Change password" });
-  await change.getByLabel("Current password", { exact: true }).fill("not the password at all");
-  await change.getByLabel("New password", { exact: true }).fill("another long password for this test");
+  await change.getByLabel("Current password", { exact: true }).fill(WRONG_PASSWORD);
+  await change.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
   await change.getByRole("button", { name: "Change", exact: true }).click();
   await expect(change.getByText("That password isn't right.")).toBeVisible();
 });
 
-test("no secret reaches the console", () => {
-  // A token or a raw key is 43 base64url characters (32 bytes).
-  const leaks = consoleLines.filter((l) => /[A-Za-z0-9_-]{43}/.test(l));
-  expect(leaks).toEqual([]);
+test("no secret reaches the console", async ({ freshPage: a }) => {
+  // Self-contained: the secrets of a sign-up, a pairing, the key view, a refused and a real password change and a
+  // sign-out pass through the page and the worker; the afterEach check then reads every console line they made.
+  await signedUpWithTask(a, "Secret test");
+  const key = await a.evaluate((p) => window.__prio!.call<{ words: string; raw: string }>({ op: "showKey", password: p }), TEST_PASSWORD);
+  secrets.push(key.raw, key.words);
+  const b = await pairedDevice(a);
+  try {
+    await expect(a.evaluate((p) => window.__prio!.call({ op: "changePassword", current: p, next: p, revoke: [] }), WRONG_PASSWORD)).rejects.toThrow();
+    await a.evaluate(({ current, next }) => window.__prio!.call({ op: "changePassword", current, next, revoke: [] }), { current: TEST_PASSWORD, next: NEW_PASSWORD });
+    expect((await sync(b)).status).toBe("idle");
+    await b.evaluate(() => window.__prio!.call({ op: "signOut", removeData: false }));
+    expect((await sync(b)).status).toBe("signed_out");
+  } finally {
+    await b.context().close();
+  }
+  expect(leaks()).toEqual([]);
+});
+
+test("settings' local panel hides create account when signup is closed", async ({ freshPage: page }) => {
+  const server = await spawnPrioServer(await freePort(), { SIGNUP: "closed" });
+  try {
+    await routeSync(page, server.url);
+    await openApp(page, { paired: false });
+    await page.getByRole("button", { name: "Use on this device only" }).click();
+    await page.getByTestId("list-card").first().waitFor();
+    const settings = await openSettings(page);
+    await settings.getByRole("button", { name: "Turn on sync" }).click();
+    await expect(settings.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Set up with a code" })).toBeVisible();
+    // The choices show once the server has answered, so its answer decided this.
+    await expect(settings.getByRole("button", { name: "Create account" })).toHaveCount(0);
+  } finally {
+    await server.stop();
+  }
 });

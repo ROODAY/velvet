@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Box, Button, Typography } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, Typography } from "@mui/material";
 import type { AccountState, RequestBody, ServerInfo, SyncState } from "../engine/rpc";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { CHOICES, REJOIN, SignInFlow, type SignInStart } from "../account/SignInFlow";
@@ -134,9 +134,10 @@ function MovedOffer() {
 function Offer({ state, account }: { state: SyncState; account: AccountState }) {
   switch (state.status) {
     case "history_mismatch":
-      return <MismatchOffer rejoin={account?.syncedBefore ?? false} />;
+      // Keyed by status: an open confirmation doesn't carry from one offer to the other.
+      return <MismatchOffer key="history_mismatch" rejoin={account?.syncedBefore ?? false} />;
     case "upload_pending":
-      return <MismatchOffer pendingUpload={state.pendingUpload ?? null} />;
+      return <MismatchOffer key="upload_pending" pendingUpload={state.pendingUpload ?? null} />;
     case "unknown_account":
       return <UploadOffer />;
     case "email_unconfirmed":
@@ -227,7 +228,9 @@ type Step = "off" | "choose" | SignInStart;
 export function SyncPanel({ onSigningIn }: { onSigningIn?(open: boolean): void }) {
   const engine = useEngine();
   const [step, setStep] = useState<Step>("off");
-  const [info, setInfo] = useState<ServerInfo | null>(null);
+  // What this site's server offers (whether it takes signups); "failed": it couldn't be reached. The choices show once
+  // it has answered, so Create account doesn't appear late or wrongly.
+  const [info, setInfo] = useState<ServerInfo | "failed" | null>(null);
   const back = () => setStep("choose");
   const done = () => setStep("off");
 
@@ -239,7 +242,7 @@ export function SyncPanel({ onSigningIn }: { onSigningIn?(open: boolean): void }
         if (!stale) setInfo(i);
       },
       () => {
-        if (!stale) setInfo(null);
+        if (!stale) setInfo("failed");
       },
     );
     return () => {
@@ -263,9 +266,10 @@ export function SyncPanel({ onSigningIn }: { onSigningIn?(open: boolean): void }
           </Button>
         </Box>
       )}
-      {step === "choose" && (
+      {step === "choose" && info === null && <CircularProgress size={24} aria-label="Asking the server" />}
+      {step === "choose" && info !== null && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          {info !== null && info.signup !== "closed" && (
+          {info !== "failed" && info.signup !== "closed" && (
             <Button variant="contained" onClick={() => setStep("create")}>
               Create account
             </Button>
