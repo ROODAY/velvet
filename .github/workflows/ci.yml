@@ -607,32 +607,14 @@ jobs:
           flutter-version: 3.38.6
           channel: stable
           cache: true
-      # Caches are saved on main only and read by pull requests (a cache
-      # saved by a pull request is visible to that pull request alone).
-      - name: Restore taskchampion-sync-server
-        id: tcss-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-0.7.1
-      - name: Install taskchampion-sync-server
-        if: steps.tcss-cache.outputs.cache-hit != 'true'
-        # rust-cache also restores ~/.cargo/bin, so the binary may be there
-        # already; plain `cargo install` refuses to overwrite it.
+      - name: Build and start prio-server (the emulator reaches it as 10.0.2.2:8080)
         run: |
-          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
-            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
-      - name: Save taskchampion-sync-server (main only)
-        if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-0.7.1
-      - name: Start sync server (the emulator reaches it as 10.0.2.2:8080)
-        run: |
-          mkdir -p "$RUNNER_TEMP/tcss"
-          RUST_LOG=info nohup ~/.cargo/bin/taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir "$RUNNER_TEMP/tcss" > "$RUNNER_TEMP/tcss.log" 2>&1 &
-          for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
+          cargo build -p prio-server
+          mkdir -p "$RUNNER_TEMP/prio-server"
+          LISTEN=127.0.0.1:8080 DATA_DIR="$RUNNER_TEMP/prio-server" WEB_URL=http://web.test ALLOW_ANY_CLIENT=true LOG_LEVEL=info \
+            nohup target/debug/prio-server > "$RUNNER_TEMP/prio-server.log" 2>&1 &
+          for _ in $(seq 30); do curl -s http://127.0.0.1:8080/ | grep -q '^Prio server v' && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/prio-server.log"; exit 1
       - name: Build the CLI (the second device in the sync scenarios)
         run: cargo build -p prio-cli
       - run: flutter pub get
@@ -763,7 +745,7 @@ jobs:
           exit 1
       - name: Server log
         if: always()
-        run: cat "$RUNNER_TEMP/tcss.log" || true
+        run: cat "$RUNNER_TEMP/prio-server.log" || true
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -771,7 +753,7 @@ jobs:
           path: |
             ${{ runner.temp }}/logcat.txt
             ${{ runner.temp }}/test.log
-            ${{ runner.temp }}/tcss.log
+            ${{ runner.temp }}/prio-server.log
           if-no-files-found: ignore
 
   ios:
@@ -795,32 +777,14 @@ jobs:
           flutter-version: 3.38.6
           channel: stable
           cache: true
-      # Caches are saved on main only and read by pull requests (a cache
-      # saved by a pull request is visible to that pull request alone).
-      - name: Restore taskchampion-sync-server
-        id: tcss-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-macos-0.7.1
-      - name: Install taskchampion-sync-server
-        if: steps.tcss-cache.outputs.cache-hit != 'true'
-        # rust-cache also restores ~/.cargo/bin, so the binary may be there
-        # already; plain `cargo install` refuses to overwrite it.
+      - name: Build and start prio-server
         run: |
-          "$HOME/.cargo/bin/taskchampion-sync-server" --version 2>/dev/null | grep -qx 'taskchampion-sync-server 0.7.1' ||
-            cargo install taskchampion-sync-server --version 0.7.1 --locked --force
-      - name: Save taskchampion-sync-server (main only)
-        if: github.ref == 'refs/heads/main' && steps.tcss-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cargo/bin/taskchampion-sync-server
-          key: taskchampion-sync-server-macos-0.7.1
-      - name: Start sync server
-        run: |
-          mkdir -p "$RUNNER_TEMP/tcss"
-          RUST_LOG=info nohup ~/.cargo/bin/taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir "$RUNNER_TEMP/tcss" > "$RUNNER_TEMP/tcss.log" 2>&1 &
-          for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
+          cargo build -p prio-server
+          mkdir -p "$RUNNER_TEMP/prio-server"
+          LISTEN=127.0.0.1:8080 DATA_DIR="$RUNNER_TEMP/prio-server" WEB_URL=http://web.test ALLOW_ANY_CLIENT=true LOG_LEVEL=info \
+            nohup target/debug/prio-server > "$RUNNER_TEMP/prio-server.log" 2>&1 &
+          for _ in $(seq 30); do curl -s http://127.0.0.1:8080/ | grep -q '^Prio server v' && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/prio-server.log"; exit 1
       - run: flutter pub get
         working-directory: apps/mobile
       - name: Boot an iOS simulator
@@ -846,4 +810,4 @@ jobs:
         working-directory: apps/mobile
       - name: Server log
         if: always()
-        run: cat "$RUNNER_TEMP/tcss.log" || true
+        run: cat "$RUNNER_TEMP/prio-server.log" || true
