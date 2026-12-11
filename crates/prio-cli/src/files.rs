@@ -226,15 +226,57 @@ pub fn write_pending_key(dir: &Path, p: &PendingKey) -> Result<()> {
     write_private(dir, PENDING_KEY_FILE, "pending key file", &text, false)
 }
 
-/// The pending rotation key, if any. A damaged file is an error that never
-/// shows its contents.
+/// The pending key file exists but isn't a pending key. Never holds its
+/// contents.
+#[derive(Debug)]
+pub struct DamagedPendingKey;
+
+impl std::fmt::Display for DamagedPendingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the pending key file is damaged: {PENDING_KEY_FILE} can't be read as a new key"
+        )
+    }
+}
+
+impl std::error::Error for DamagedPendingKey {}
+
+/// Whether `e` (from [`read_pending_key`]) is a [`DamagedPendingKey`].
+pub fn is_damaged_pending_key(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<DamagedPendingKey>().is_some()
+}
+
+/// Moves the pending key file to `encryption.key.pending.damaged` (or
+/// `.damaged.2`, ... if that exists): it may hold the only copy of a key, so
+/// it is never deleted. Returns the new name.
+pub fn set_pending_key_aside(dir: &Path) -> Result<String> {
+    let from = dir.join(PENDING_KEY_FILE);
+    for n in 1.. {
+        let name = match n {
+            1 => format!("{PENDING_KEY_FILE}.damaged"),
+            n => format!("{PENDING_KEY_FILE}.damaged.{n}"),
+        };
+        let to = dir.join(&name);
+        if to.exists() {
+            continue;
+        }
+        std::fs::rename(&from, &to)
+            .map_err(|e| anyhow!("cannot move {PENDING_KEY_FILE} aside: {:?}", e.kind()))?;
+        return Ok(name);
+    }
+    unreachable!("the loop only ends by returning")
+}
+
+/// The pending rotation key, if any. A damaged file is an error
+/// ([`DamagedPendingKey`]) that never shows its contents.
 pub fn read_pending_key(dir: &Path) -> Result<Option<PendingKey>> {
     let text = match std::fs::read_to_string(dir.join(PENDING_KEY_FILE)) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => bail!("could not read {PENDING_KEY_FILE}: {:?}", e.kind()),
     };
-    let damaged = || anyhow!("{PENDING_KEY_FILE} is damaged");
+    let damaged = || anyhow::Error::new(DamagedPendingKey);
     let f: PendingKeyFile = serde_json::from_str(&text).map_err(|_| damaged())?;
     let key = parse_key(&f.key).map_err(|_| damaged())?.key;
     Ok(Some(PendingKey {

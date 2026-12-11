@@ -1519,6 +1519,19 @@ pub async fn key_rotate_abort(engine: &Engine, dir: &Path, json: bool) -> Result
         }
         Settled::Unknown(e) => bail!("{ROTATION_UNKNOWN} Try again when the server answers ({e})."),
         Settled::NeedsAbort => bail!("{ROTATION_UNKNOWN} Run `prio key rotate --abort` again."),
+        Settled::Damaged(why) => {
+            // The abort above went through. The file may hold the only copy
+            // of a key: move it aside, never delete it.
+            let name = files::set_pending_key_aside(dir)?;
+            if json {
+                return print_json(&serde_json::json!({ "aborted": true, "set_aside": name }));
+            }
+            println!(
+                "{why}. It is set aside as {name}; delete it once you're sure it isn't needed."
+            );
+            println!("No key rotation is pending now: the old key stays in use.");
+            return Ok(());
+        }
         Settled::Nothing | Settled::Dropped => {}
     }
     if json {
@@ -1617,6 +1630,8 @@ pub enum Settled {
     NeedsAbort,
     /// Still unknown (the server didn't answer); the pending key stays.
     Unknown(PrioError),
+    /// The pending key file is damaged: it stays where it is, untouched.
+    Damaged(String),
 }
 
 /// Settles a pending key left by `prio key rotate` (`encryption.key.pending`).
@@ -1627,8 +1642,11 @@ pub async fn settle_pending_key(
     session: &Session,
     password: Option<&str>,
 ) -> Result<Settled> {
-    let Some(p) = files::read_pending_key(dir)? else {
-        return Ok(Settled::Nothing);
+    let p = match files::read_pending_key(dir) {
+        Ok(Some(p)) => p,
+        Ok(None) => return Ok(Settled::Nothing),
+        Err(e) if files::is_damaged_pending_key(&e) => return Ok(Settled::Damaged(e.to_string())),
+        Err(e) => return Err(e),
     };
     let api = api(server)?;
     let aborted = match password {
@@ -1701,9 +1719,15 @@ pub async fn settle_for_sync(dir: &Path, server: &ServerUrl, session: &Session) 
             eprintln!("warning: {ROTATION_UNKNOWN} ({e})");
             false
         }
+        Settled::Damaged(why) => {
+            eprintln!("warning: {why}. Syncing with the saved key. {DAMAGED_PENDING_HELP}");
+            false
+        }
         Settled::Nothing => false,
     })
 }
+
+const DAMAGED_PENDING_HELP: &str = "Run `prio key rotate --abort` to drop the rotation and set the file aside as encryption.key.pending.damaged.";
 
 const ROTATION_FINISHED: &str =
     "Your last `prio key rotate` went through: this device now uses the new key.";
@@ -1790,6 +1814,7 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
         }
         Settled::NeedsAbort => bail!("{ROTATION_UNKNOWN} Run `prio key rotate --abort`."),
         Settled::Unknown(e) => bail!("{ROTATION_UNKNOWN} Try again when the server answers ({e})."),
+        Settled::Damaged(why) => bail!("{why}. {DAMAGED_PENDING_HELP}"),
     }
     let me = s.me(dir).await?;
     if files::read_account(dir).is_some_and(|a| a.client_id != me.client_id) {

@@ -52,8 +52,12 @@ fn dir_secrets(data: &Path, words: bool) -> Vec<String> {
     };
     let mut keys: Vec<String> = read("encryption.key").into_iter().collect();
     if let Some(p) = read("encryption.key.pending") {
-        let v: serde_json::Value = serde_json::from_str(&p).expect("pending key JSON");
-        keys.push(v["key"].as_str().expect("pending key").to_string());
+        // A test may damage the file on purpose: then there's no key to find.
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&p)
+            && let Some(k) = v["key"].as_str()
+        {
+            keys.push(k.to_string());
+        }
     }
     let mut out: Vec<String> = read("session.token").into_iter().collect();
     for k in keys {

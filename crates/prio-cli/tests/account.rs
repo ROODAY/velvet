@@ -1306,6 +1306,63 @@ fn key_rotate_abort() {
     );
 }
 
+/// A damaged `encryption.key.pending` is reported on sync (which carries on
+/// with the saved key), blocks `key rotate`, and `--abort` sets it aside
+/// without deleting it.
+#[test]
+fn a_damaged_pending_key_file_is_reported_and_set_aside() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, _acct, _) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "x"]);
+    let junk = "{ not a key";
+    std::fs::write(a.join("encryption.key.pending"), junk).unwrap();
+    let out = run(a, &["sync"], "");
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stderr.contains("the pending key file is damaged"),
+        "{}",
+        out.all()
+    );
+    assert!(!out.stderr.contains(junk), "{}", out.all());
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("the pending key file is damaged"),
+        "{}",
+        out.all()
+    );
+    let out = run(a, &["key", "rotate", "--abort"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stdout.contains("encryption.key.pending.damaged"),
+        "{}",
+        out.all()
+    );
+    assert!(!a.join("encryption.key.pending").exists());
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key.pending.damaged")).unwrap(),
+        junk
+    );
+    // Quiet again, and a second damaged file doesn't overwrite the first.
+    let out = run(a, &["sync"], "");
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(!out.stderr.contains("damaged"), "{}", out.all());
+    std::fs::write(a.join("encryption.key.pending"), "second").unwrap();
+    let out = run(a, &["key", "rotate", "--abort"], &password_line());
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key.pending.damaged")).unwrap(),
+        junk
+    );
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key.pending.damaged.2")).unwrap(),
+        "second"
+    );
+}
+
 #[test]
 fn key_rotate_failure_before_commit_keeps_the_old_key() {
     use prio_core::test_support::{Fault, fault_proxy};
