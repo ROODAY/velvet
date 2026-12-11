@@ -1,0 +1,529 @@
+//! Key rotation's server sequence (the spec's "Key rotation"), shared by the
+//! CLI, the web and Android. Each keeps its own prompts and storage:
+//!
+//! 1. [`prepare`]: syncs this device under the old key, reads the account's
+//!    tasks into a bare copy in memory (a pull: it never writes to the old
+//!    history), `rotate/begin` (which write-blocks the old history), pulls
+//!    again into the copy (what other devices wrote before the block), then
+//!    uploads the copy under a new key to the pending client id. This
+//!    device's replica isn't touched, so any failure leaves the old key and
+//!    the session working; a failure after the begin drops the rotation
+//!    (`rotate/abort`, best effort).
+//! 2. The caller keeps the [`PendingKey`] somewhere that survives a crash
+//!    and shows the new key's words.
+//! 3. [`commit`]: `rotate/commit`. A failed commit may still have gone
+//!    through (a lost reply) or be running on the server (a timeout): it is
+//!    aborted first, which the server runs after any commit in flight, then
+//!    `me` decides ([`pending_outcome`]).
+//! 4. The caller makes the new key this device's and rejoins its replica
+//!    onto the new history ([`crate::engine::Engine::rejoin`]).
+
+use crate::account::{AccountApi, Http};
+use crate::engine::{Engine, EngineConfig};
+use crate::error::{PrioError, Result};
+use crate::key::{EncryptionKey, KeyFormat, parse_key};
+use crate::sync::{Session, SyncConfig};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// A key rotation's new key, kept from before the commit until its outcome
+/// is known. Serialized as `{client_id, old_client_id, key}` with the key's
+/// 43-character raw string (the CLI's `encryption.key.pending`); any form
+/// [`parse_key`] reads is accepted back. `Debug` hides the key.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "PendingKeyFile", try_from = "PendingKeyFile")]
+pub struct PendingKey {
+    /// The client id the account moves to if the commit went through.
+    pub client_id: Uuid,
+    /// The client id before the rotation.
+    pub old_client_id: Uuid,
+    pub key: EncryptionKey,
+}
+
+impl std::fmt::Debug for PendingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingKey")
+            .field("client_id", &self.client_id)
+            .field("old_client_id", &self.old_client_id)
+            .field("key", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct PendingKeyFile {
+    client_id: Uuid,
+    old_client_id: Uuid,
+    key: String,
+}
+
+impl From<PendingKey> for PendingKeyFile {
+    fn from(p: PendingKey) -> PendingKeyFile {
+        PendingKeyFile {
+            client_id: p.client_id,
+            old_client_id: p.old_client_id,
+            key: p.key.to_raw(),
+        }
+    }
+}
+
+impl TryFrom<PendingKeyFile> for PendingKey {
+    type Error = PrioError;
+
+    /// The error names no part of the key ([`parse_key`]).
+    fn try_from(f: PendingKeyFile) -> Result<PendingKey> {
+        Ok(PendingKey {
+            client_id: f.client_id,
+            old_client_id: f.old_client_id,
+            key: parse_key(&f.key)?.key,
+        })
+    }
+}
+
+/// Starts a rotation and uploads the account's tasks under a new key to the
+/// pending client id (step 1 of the module's sequence). `old` is this
+/// device's session sync configuration under the old key; `api` is the
+/// account API of the same server, which the upload goes to.
+///
+/// A rotation left pending (begun here or elsewhere and never finished)
+/// blocks the first sync's writes (`RotationInProgress`): it is aborted with
+/// `password` and the sync runs again. A wrong password fails at
+/// `rotate/begin`, before anything is pending
+/// (`Account { code: "wrong_password" }`).
+pub async fn prepare<H: Http>(
+    engine: &Engine,
+    api: &AccountApi<H>,
+    session: &Session,
+    password: &str,
+    old: &SyncConfig,
+) -> Result<PendingKey> {
+    prepare_inner(engine, api, session, password, old, None).await
+}
+
+/// [`prepare`] that fails at the named step (tests): `"upload"`, after the
+/// begin and the second pull.
+#[cfg(all(test, feature = "native"))]
+pub(crate) async fn prepare_failing_at<H: Http>(
+    engine: &Engine,
+    api: &AccountApi<H>,
+    session: &Session,
+    password: &str,
+    old: &SyncConfig,
+    at: &'static str,
+) -> Result<PendingKey> {
+    prepare_inner(engine, api, session, password, old, Some(at)).await
+}
+
+async fn prepare_inner<H: Http>(
+    engine: &Engine,
+    api: &AccountApi<H>,
+    session: &Session,
+    password: &str,
+    old: &SyncConfig,
+    fail: Option<&'static str>,
+) -> Result<PendingKey> {
+    match engine.sync(old.clone()).await {
+        Ok(_) => {}
+        // A new rotation would replace a pending one anyway.
+        Err(PrioError::RotationInProgress) => {
+            api.rotate_abort(session, password).await?;
+            engine.sync(old.clone()).await?;
+        }
+        Err(e) => return Err(e),
+    }
+    // A bare copy only pulls. Once before the begin, so that a snapshot the
+    // server asks for (a write) can still go in; once after it, to catch
+    // what other devices wrote until the block, with snapshots avoided.
+    let copy = Engine::open_in_memory_bare(EngineConfig { tz: chrono_tz::UTC }).await?;
+    copy.sync(old.clone()).await?;
+    let pending = api.rotate_begin(session, password).await?;
+    let uploaded = async {
+        let avoided = SyncConfig {
+            avoid_snapshots: true,
+            ..old.clone()
+        };
+        copy.sync(avoided).await?;
+        if fail == Some("upload") {
+            return Err(PrioError::Storage("injected failure at upload".into()));
+        }
+        let key = EncryptionKey::generate();
+        let up = SyncConfig::session(&api.server, session, pending, &key, KeyFormat::Raw, false);
+        copy.upload_to_server(up).await?;
+        Ok(key)
+    }
+    .await;
+    match uploaded {
+        Ok(key) => Ok(PendingKey {
+            client_id: pending,
+            old_client_id: old.client_id,
+            key,
+        }),
+        Err(e) => {
+            // Best effort: the old key keeps working everywhere once it's
+            // dropped; if not, the next rotation or abort drops it.
+            let _ = api.rotate_abort(session, password).await;
+            Err(e)
+        }
+    }
+}
+
+/// The [`PrioError::InvalidInput`] message of a commit the server answered
+/// with a client id this device didn't upload to ([`Committed::Unknown`]).
+pub const OTHER_CLIENT_ID: &str =
+    "the server moved the account to a client id this device didn't upload to";
+
+/// Whether `e` is the [`OTHER_CLIENT_ID`] answer.
+pub fn is_other_client_id(e: &PrioError) -> bool {
+    matches!(e, PrioError::InvalidInput(m) if m == OTHER_CLIENT_ID)
+}
+
+/// What [`commit`] learned.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Committed {
+    /// The account is under the pending key now, in this format.
+    Done(KeyFormat),
+    /// It isn't and never will be: the old key stays. Holds the commit's error.
+    Dropped(PrioError),
+    /// Not known yet: keep the pending key until [`pending_outcome`] can
+    /// tell. Holds the commit's error, or [`OTHER_CLIENT_ID`].
+    Unknown(PrioError),
+}
+
+/// `rotate/commit` for `pending` (from [`prepare`]); after an error, aborts
+/// (best effort) and asks `me` (see the module's sequence).
+pub async fn commit<H: Http>(
+    api: &AccountApi<H>,
+    session: &Session,
+    password: &str,
+    pending: &PendingKey,
+) -> Committed {
+    let e = match api.rotate_commit(session, password).await {
+        Ok((id, format)) if id == pending.client_id => return Committed::Done(format),
+        Ok(_) => return Committed::Unknown(PrioError::InvalidInput(OTHER_CLIENT_ID.into())),
+        Err(e) => e,
+    };
+    let aborted = api.rotate_abort(session, password).await.is_ok();
+    let me = api.me(session).await;
+    let now = me.as_ref().ok().map(|m| m.client_id);
+    match (
+        pending_outcome(pending.client_id, pending.old_client_id, aborted, now),
+        me,
+    ) {
+        (PendingOutcome::Adopt, Ok(m)) => match KeyFormat::from_u8(m.key_format) {
+            Ok(format) => Committed::Done(format),
+            Err(bad) => Committed::Unknown(bad),
+        },
+        (PendingOutcome::Drop, _) => Committed::Dropped(e),
+        _ => Committed::Unknown(e),
+    }
+}
+
+/// What to do with a pending key, given the account's client id now (`me`,
+/// `None` when it didn't answer) and whether `rotate/abort` succeeded just
+/// before asking.
+///
+/// The server runs an abort after any commit still in flight (both take the
+/// same lock), so after a successful abort `me` is final. Without one, the
+/// old id may only mean that the commit hasn't landed yet: the key is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingOutcome {
+    /// The commit went through: the account is under the pending key.
+    Adopt,
+    /// It never will: the old id after an abort, or a third id (another
+    /// rotation replaced this one, so its commit can't land any more).
+    Drop,
+    /// Not known yet.
+    Keep,
+}
+
+pub fn pending_outcome(
+    pending: Uuid,
+    old: Uuid,
+    aborted: bool,
+    now: Option<Uuid>,
+) -> PendingOutcome {
+    match now {
+        Some(id) if id == pending => PendingOutcome::Adopt,
+        Some(id) if aborted || id != old => PendingOutcome::Drop,
+        _ => PendingOutcome::Keep,
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod tests {
+    use super::*;
+    use crate::account::{HttpRequest, HttpResponse, ReqwestHttp};
+    use crate::engine::Command;
+    use crate::test_support::{Account, PrioServer, TEST_PASSWORD, spawn_prio_server};
+    use crate::{ListKey, NewTask, TaskStatus};
+    use std::cell::Cell;
+    use std::collections::BTreeSet;
+
+    fn api(a: &Account) -> AccountApi<ReqwestHttp> {
+        AccountApi::new(a.server.clone(), ReqwestHttp::new().unwrap())
+    }
+
+    async fn add(e: &Engine, title: &str) {
+        e.exec(Command::AddTask(NewTask {
+            list: ListKey::MyTasks,
+            parent: None,
+            title: title.into(),
+            details: String::new(),
+            when: None,
+            deadline: None,
+            starred: false,
+            repeat: None,
+        }))
+        .await
+        .unwrap();
+    }
+
+    fn titles(e: &Engine) -> BTreeSet<String> {
+        e.snapshot()
+            .tasks
+            .values()
+            .filter(|t| t.status != TaskStatus::Deleted)
+            .map(|t| t.title.clone())
+            .collect()
+    }
+
+    fn set(t: &[&str]) -> BTreeSet<String> {
+        t.iter().map(|s| s.to_string()).collect()
+    }
+
+    async fn engine() -> Engine {
+        Engine::open_in_memory(EngineConfig::local()).await.unwrap()
+    }
+
+    /// An account with tasks from two devices: the first device's engine
+    /// (synced last, so it holds everything), and the second device.
+    async fn two_devices(srv: &PrioServer) -> (Account, Engine, Account, Engine) {
+        let a = Account::new(srv).await;
+        let ea = engine().await;
+        add(&ea, "a").await;
+        add(&ea, "b").await;
+        ea.sync(a.config(false)).await.unwrap();
+        let b = a.device().await;
+        let eb = engine().await;
+        eb.sync(b.config(false)).await.unwrap();
+        add(&eb, "c").await;
+        eb.sync(b.config(false)).await.unwrap();
+        ea.sync(a.config(false)).await.unwrap();
+        assert_eq!(titles(&ea), set(&["a", "b", "c"]));
+        (a, ea, b, eb)
+    }
+
+    /// A fresh engine that pulls the account under `client_id` and `key`.
+    async fn pulled(a: &Account, client_id: Uuid, key: &EncryptionKey) -> Engine {
+        let f = engine().await;
+        let cfg = SyncConfig::session(&a.server, &a.session, client_id, key, KeyFormat::Raw, false);
+        f.sync(cfg).await.unwrap();
+        f
+    }
+
+    #[tokio::test]
+    async fn prepare_then_commit_replaces_the_key() {
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        let (a, ea, b, _eb) = two_devices(&srv).await;
+        let api = api(&a);
+        let pending = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
+            .await
+            .unwrap();
+        assert_ne!(pending.client_id, a.client_id);
+        assert_eq!(pending.old_client_id, a.client_id);
+        assert_ne!(pending.key, a.key);
+        match commit(&api, &a.session, TEST_PASSWORD, &pending).await {
+            Committed::Done(KeyFormat::Raw) => {}
+            other => panic!("{other:?}"),
+        }
+        let me = api.me(&a.session).await.unwrap();
+        assert_eq!(me.client_id, pending.client_id);
+        let f = pulled(&a, pending.client_id, &pending.key).await;
+        assert_eq!(titles(&f), set(&["a", "b", "c"]));
+        assert_eq!(api.me(&b.session).await.unwrap_err(), PrioError::SignedOut);
+    }
+
+    #[tokio::test]
+    async fn prepare_aborts_when_the_upload_fails() {
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        let (a, ea, _b, _eb) = two_devices(&srv).await;
+        let api = api(&a);
+        let e = prepare_failing_at(
+            &ea,
+            &api,
+            &a.session,
+            TEST_PASSWORD,
+            &a.config(false),
+            "upload",
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("injected"), "{e}");
+        assert_eq!(api.me(&a.session).await.unwrap().client_id, a.client_id);
+        // The old key still syncs, writes included: nothing is pending.
+        add(&ea, "d").await;
+        ea.sync(a.config(false)).await.unwrap();
+        let f = pulled(&a, a.client_id, &a.key).await;
+        assert_eq!(titles(&f), set(&["a", "b", "c", "d"]));
+        // A new rotation can begin.
+        api.rotate_begin(&a.session, TEST_PASSWORD).await.unwrap();
+        api.rotate_abort(&a.session, TEST_PASSWORD).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn prepare_with_a_wrong_password_begins_nothing() {
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        let (a, ea, _b, _eb) = two_devices(&srv).await;
+        let api = api(&a);
+        let e = prepare(&ea, &api, &a.session, "not the password", &a.config(false))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&e, PrioError::Account { code, .. } if code == "wrong_password"),
+            "{e:?}"
+        );
+        add(&ea, "d").await;
+        ea.sync(a.config(false)).await.unwrap();
+        assert_eq!(api.me(&a.session).await.unwrap().client_id, a.client_id);
+    }
+
+    #[tokio::test]
+    async fn prepare_after_an_unfinished_rotation_drops_it() {
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        let (a, ea, _b, _eb) = two_devices(&srv).await;
+        let api = api(&a);
+        // A rotation begun and never finished blocks the first sync's writes.
+        api.rotate_begin(&a.session, TEST_PASSWORD).await.unwrap();
+        add(&ea, "d").await;
+        let pending = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
+            .await
+            .unwrap();
+        assert!(matches!(
+            commit(&api, &a.session, TEST_PASSWORD, &pending).await,
+            Committed::Done(KeyFormat::Raw)
+        ));
+        let f = pulled(&a, pending.client_id, &pending.key).await;
+        assert_eq!(titles(&f), set(&["a", "b", "c", "d"]));
+    }
+
+    /// Fails one `rotate/commit` call: after passing it on (a lost reply),
+    /// or instead of passing it on.
+    struct LoseCommit {
+        inner: ReqwestHttp,
+        send_it: bool,
+        done: Cell<bool>,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl Http for LoseCommit {
+        async fn call(&self, req: HttpRequest) -> Result<HttpResponse> {
+            if !req.url.ends_with("rotate/commit") || self.done.replace(true) {
+                return self.inner.call(req).await;
+            }
+            if self.send_it {
+                self.inner.call(req).await?;
+            }
+            Err(PrioError::SyncUnreachable("connection reset".into()))
+        }
+    }
+
+    fn losing(a: &Account, send_it: bool) -> AccountApi<LoseCommit> {
+        let http = LoseCommit {
+            inner: ReqwestHttp::new().unwrap(),
+            send_it,
+            done: Cell::new(false),
+        };
+        AccountApi::new(a.server.clone(), http)
+    }
+
+    #[tokio::test]
+    async fn commit_after_a_lost_reply_is_done() {
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        let (a, ea, _b, _eb) = two_devices(&srv).await;
+        let api = losing(&a, true);
+        let pending = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
+            .await
+            .unwrap();
+        match commit(&api, &a.session, TEST_PASSWORD, &pending).await {
+            Committed::Done(KeyFormat::Raw) => {}
+            other => panic!("{other:?}"),
+        }
+        let f = pulled(&a, pending.client_id, &pending.key).await;
+        assert_eq!(titles(&f), set(&["a", "b", "c"]));
+    }
+
+    #[tokio::test]
+    async fn commit_that_never_reached_the_server_is_dropped() {
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        let (a, ea, _b, _eb) = two_devices(&srv).await;
+        let api = losing(&a, false);
+        let pending = prepare(&ea, &api, &a.session, TEST_PASSWORD, &a.config(false))
+            .await
+            .unwrap();
+        match commit(&api, &a.session, TEST_PASSWORD, &pending).await {
+            Committed::Dropped(PrioError::SyncUnreachable(_)) => {}
+            other => panic!("{other:?}"),
+        }
+        // Aborted: the old key keeps working, writes included.
+        assert_eq!(api.me(&a.session).await.unwrap().client_id, a.client_id);
+        add(&ea, "d").await;
+        ea.sync(a.config(false)).await.unwrap();
+    }
+
+    #[test]
+    fn pending_key_serializes_with_the_raw_key() {
+        let key = EncryptionKey::generate();
+        let p = PendingKey {
+            client_id: Uuid::new_v4(),
+            old_client_id: Uuid::new_v4(),
+            key: key.clone(),
+        };
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "client_id": p.client_id,
+                "old_client_id": p.old_client_id,
+                "key": key.to_raw(),
+            })
+        );
+        let back: PendingKey = serde_json::from_value(v).unwrap();
+        assert_eq!(back, p);
+        assert!(!format!("{p:?}").contains(&key.to_raw()));
+        let bad = serde_json::json!({
+            "client_id": p.client_id,
+            "old_client_id": p.old_client_id,
+            "key": "not a key",
+        });
+        assert!(serde_json::from_value::<PendingKey>(bad).is_err());
+    }
+
+    #[test]
+    fn a_pending_key_is_dropped_only_when_the_old_id_is_final() {
+        let (pending, old, third) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        use PendingOutcome::*;
+        for aborted in [false, true] {
+            assert_eq!(pending_outcome(pending, old, aborted, Some(pending)), Adopt);
+            assert_eq!(pending_outcome(pending, old, aborted, Some(third)), Drop);
+            assert_eq!(pending_outcome(pending, old, aborted, None), Keep);
+        }
+        // The old id before an abort: a commit may still be running (it
+        // waits for the server's lock), so the key stays.
+        assert_eq!(pending_outcome(pending, old, false, Some(old)), Keep);
+        // After an abort, which the server runs after any such commit, the
+        // old id is final.
+        assert_eq!(pending_outcome(pending, old, true, Some(old)), Drop);
+    }
+}

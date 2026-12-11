@@ -9,8 +9,8 @@
 use crate::error::{PrioError, Result};
 use crate::key::KeyFormat;
 use crate::sync::{ServerUrl, Session, redact};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -111,7 +111,8 @@ impl Http for ReqwestHttp {
 }
 
 /// `GET info`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ServerInfo {
     /// `closed`, `invite` or `open`.
     pub signup: String,
@@ -129,7 +130,8 @@ pub struct SignedIn {
 }
 
 /// `GET me`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Me {
     pub email: String,
     pub email_verified: bool,
@@ -139,15 +141,20 @@ pub struct Me {
 }
 
 /// One entry of `GET sessions`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SessionInfo {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub id: i64,
     /// `device` or `token`.
     pub kind: String,
     pub name: String,
     pub scopes: Vec<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_ms: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub last_used_ms: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub expires_ms: Option<i64>,
     /// Whether this is the calling session.
     pub current: bool,
@@ -171,9 +178,11 @@ pub struct NewToken {
 }
 
 /// `POST pair`: a single-use pairing code.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Grant {
     pub grant: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub expires_ms: i64,
 }
 
@@ -390,6 +399,15 @@ impl<H: Http> AccountApi<H> {
     ) -> Result<()> {
         let body = json!({ "password": current, "new_password": new, "revoke": revoke });
         self.send("POST", "password", Some(session), Some(body))
+            .await?;
+        Ok(())
+    }
+
+    /// Checks the password, nothing else. Needs a device session; a wrong
+    /// password is `Account { code: "wrong_password" }`.
+    pub async fn check_password(&self, session: &Session, password: &str) -> Result<()> {
+        let body = json!({ "password": password });
+        self.send("POST", "password/check", Some(session), Some(body))
             .await?;
         Ok(())
     }
@@ -686,6 +704,94 @@ mod tests {
         assert_eq!(body(0), json!({ "name": "n", "scopes": ["sync"] }));
         assert_eq!(body(1)["expires_days"], json!(30));
         assert_eq!(body(2)["expires_ms"], json!(99));
+    }
+
+    #[test]
+    fn account_types_serialize_for_the_web() {
+        let me = Me {
+            email: "a@example.test".into(),
+            email_verified: true,
+            client_id: Uuid::nil(),
+            key_format: 2,
+            allow_taskwarrior: false,
+        };
+        let v = serde_json::to_value(&me).unwrap();
+        let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "allow_taskwarrior",
+                "client_id",
+                "email",
+                "email_verified",
+                "key_format"
+            ]
+        );
+        assert_eq!(v["key_format"], json!(2));
+        assert_eq!(v["client_id"], json!(Uuid::nil().to_string()));
+
+        let s = SessionInfo {
+            id: 3,
+            kind: "device".into(),
+            name: "laptop".into(),
+            scopes: vec!["sync".into()],
+            created_ms: 10,
+            last_used_ms: 20,
+            expires_ms: None,
+            current: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&s).unwrap(),
+            json!({
+                "id": 3, "kind": "device", "name": "laptop", "scopes": ["sync"],
+                "created_ms": 10, "last_used_ms": 20, "expires_ms": null, "current": true,
+            })
+        );
+
+        let info = ServerInfo {
+            signup: "open".into(),
+            smtp: false,
+            email_confirmation: true,
+            version: "1".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&info).unwrap(),
+            json!({ "signup": "open", "smtp": false, "email_confirmation": true, "version": "1" })
+        );
+
+        let grant = Grant {
+            grant: "secret-code".into(),
+            expires_ms: 5,
+        };
+        assert_eq!(
+            serde_json::to_value(&grant).unwrap(),
+            json!({ "grant": "secret-code", "expires_ms": 5 })
+        );
+        assert!(!format!("{grant:?}").contains("secret-code"));
+
+        let strength = crate::strength::Strength {
+            score: 1,
+            warning: Some("w".into()),
+            suggestions: vec!["s".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(&strength).unwrap(),
+            json!({ "score": 1, "warning": "w", "suggestions": ["s"] })
+        );
+    }
+
+    #[tokio::test]
+    async fn check_password_posts_the_password() {
+        let api = api(204, "", None);
+        api.check_password(&token(), "pw").await.unwrap();
+        let seen = api.http.seen.borrow();
+        assert_eq!(seen[0].method, "POST");
+        assert_eq!(seen[0].url, "http://h.test/sync/account/api/password/check");
+        assert_eq!(seen[0].bearer.as_deref(), Some(token().as_str()));
+        let body: serde_json::Value =
+            serde_json::from_slice(seen[0].body.as_ref().unwrap()).unwrap();
+        assert_eq!(body, json!({ "password": "pw" }));
     }
 
     #[test]

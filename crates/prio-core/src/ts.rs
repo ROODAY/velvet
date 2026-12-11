@@ -121,5 +121,10 @@ mod tests {
         crate::join::JoinMode::export_all().unwrap();
         crate::join::JoinCheck::export_all().unwrap();
         crate::sync::ServerProbe::export_all().unwrap();
+        crate::account::ServerInfo::export_all().unwrap();
+        crate::account::Me::export_all().unwrap();
+        crate::account::SessionInfo::export_all().unwrap();
+        crate::account::Grant::export_all().unwrap();
+        crate::strength::Strength::export_all().unwrap();
     }
 }

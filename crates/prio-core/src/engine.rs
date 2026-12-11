@@ -100,8 +100,8 @@ enum Msg {
     Sync(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
     SetTz(Tz, oneshot::Sender<Result<()>>),
     /// Destroys the storage and starts over. With `keep_data` the records are
-    /// re-imported as new, unsynced operations.
-    #[cfg(test)]
+    /// re-imported as new, unsynced operations; without, the pending upload
+    /// marker is dropped too ([`Engine::clear`]).
     Wipe {
         keep_data: bool,
         reply: oneshot::Sender<Result<()>>,
@@ -268,12 +268,21 @@ impl Engine {
         rx.await.map_err(|_| stopped())?
     }
 
+    /// Destroys the storage and reopens it empty, keeping the time zone, and
+    /// drops the pending upload marker ([`Engine::pending_upload`]): this
+    /// device holds nothing afterwards, unsynced changes included. If the
+    /// wipe fails, the old store stays open (marker included) and the error
+    /// is returned. Always publishes on success.
+    pub async fn clear(&self) -> Result<()> {
+        self.wipe(false).await
+    }
+
     /// Destroys the storage and reopens it empty, keeping the time zone.
     /// With `keep_data` every record is re-imported as new unsynced
-    /// operations (undo history is lost). If the wipe fails, the old store
-    /// stays open and the error is returned. Always publishes on success.
-    #[cfg(test)]
-    pub(crate) async fn wipe(&self, keep_data: bool) -> Result<()> {
+    /// operations (undo history is lost); without, it is [`Engine::clear`].
+    /// If the wipe fails, the old store stays open and the error is
+    /// returned. Always publishes on success.
+    async fn wipe(&self, keep_data: bool) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .unbounded_send(Msg::Wipe {
@@ -756,9 +765,14 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 publish(&store, false);
                 let _ = reply.send(out);
             }
-            #[cfg(test)]
             Msg::Wipe { keep_data, reply } => {
                 let (reopened, out) = wipe_store(store, keep_data, make, wipe, Body::None).await;
+                // An empty replica has nothing to upload: a marker left
+                // behind would refuse syncs elsewhere and re-run the upload.
+                let out = match out {
+                    Ok(()) if !keep_data => pending.write(None).await,
+                    out => out,
+                };
                 match reopened {
                     Some(s) => store = s,
                     None => {
@@ -3297,6 +3311,54 @@ mod tests {
         f.sync(again.config(false)).await.unwrap();
         assert_eq!(live_ids(&f), live_ids(&e));
         assert_eq!(live_ids(&f).len(), 2);
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn clear_empties_the_replica_and_the_pending_upload() {
+        use crate::test_support::{Fault, fault_proxy, spawn_prio_server};
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        for sqlite in [false, true] {
+            let (dir, e) = device(sqlite).await;
+            add(&e, "one").await;
+            add(&e, "two").await;
+            // An upload to an empty account that fails after the rebuild:
+            // the marker is set.
+            let target = Account::new(&srv).await;
+            let proxy = fault_proxy(&srv.url);
+            let via = crate::sync::ServerUrl::parse(&proxy.url).unwrap();
+            proxy.fail("add-version", Fault::Refuse);
+            let up = SyncConfig::session(
+                &via,
+                &target.session,
+                target.client_id,
+                &target.key,
+                target.format,
+                false,
+            );
+            e.upload_to_server(up).await.unwrap_err();
+            assert!(e.pending_upload().await.unwrap().is_some());
+            let before = e.revision();
+            e.clear().await.unwrap();
+            assert!(e.snapshot().tasks.is_empty(), "sqlite: {sqlite}");
+            assert_eq!(e.pending_upload().await.unwrap(), None, "sqlite: {sqlite}");
+            assert!(e.revision() > before, "sqlite: {sqlite}");
+            assert_clean(&dir);
+            // Still usable, and the marker stays gone after a reopen.
+            add(&e, "again").await;
+            assert_eq!(e.snapshot().tasks.len(), 1);
+            if let Some(dir) = &dir {
+                close_engine(e).await;
+                let e = Engine::open_sqlite(dir.path().to_path_buf(), cfg())
+                    .await
+                    .unwrap();
+                assert_eq!(e.pending_upload().await.unwrap(), None);
+                assert_eq!(e.snapshot().tasks.len(), 1);
+                close_engine(e).await;
+            }
+        }
     }
 
     #[cfg(feature = "native")]
