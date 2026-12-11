@@ -32,7 +32,7 @@ use super::api::{
     new_client_id, no_content, read_json,
 };
 use super::db::Account;
-use crate::AppState;
+use crate::{AppState, short};
 
 #[derive(Deserialize)]
 struct PasswordOnly {
@@ -48,11 +48,12 @@ async fn authorize(state: &AppState, req: Request) -> Result<Caller, ApiError> {
     Ok(caller)
 }
 
-/// Deletes `client`'s sync rows.
+/// Deletes `client`'s sync rows. A failure is logged with the id's
+/// [`short`] tag (`admin orphans` lists the id itself).
 async fn purge(state: &AppState, client: Uuid) -> Result<(), ApiError> {
     let storage = state.sync_storage.clone();
     blocking(move || storage.purge(client)).await?.map_err(|e| {
-        error!(error = %format!("{e:#}"), "purging sync data failed");
+        error!(client = %short(&client), error = %format!("{e:#}"), "purging sync data failed");
         ApiError::internal()
     })
 }
@@ -170,6 +171,18 @@ pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> 
 /// exclusively, with `account` read under it (the API's `delete`, the
 /// operator's `admin delete`).
 pub(crate) async fn purge_and_delete(state: &AppState, account: &Account) -> Result<(), ApiError> {
+    purge_account_data(state, account).await?;
+    state.db.delete_account(account.id).await?;
+    Ok(())
+}
+
+/// Purges `account`'s client id and any pending rotation id, attempting
+/// both; an error if either failed. Under [`AppState::sync_writes`]
+/// exclusively, as [`purge_and_delete`].
+pub(crate) async fn purge_account_data(
+    state: &AppState,
+    account: &Account,
+) -> Result<(), ApiError> {
     let pending = state
         .db
         .rotation(account.id)
@@ -180,7 +193,5 @@ pub(crate) async fn purge_and_delete(state: &AppState, account: &Account) -> Res
         Some(id) => purge(state, id).await,
         None => Ok(()),
     };
-    current.and(pending)?;
-    state.db.delete_account(account.id).await?;
-    Ok(())
+    current.and(pending)
 }

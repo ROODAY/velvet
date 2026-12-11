@@ -6,7 +6,9 @@
 //! - `create-user <email> [--client-id <uuid>] [--allow-taskwarrior]`: an
 //!   account with no password, and a set-password link for its owner (a
 //!   reset link, which also confirms the address). `--client-id` attaches
-//!   existing sync data (the account is `key_format = 1`).
+//!   existing sync data (the account is `key_format = 1`) and marks the
+//!   address confirmed, so the builds already syncing that id keep syncing
+//!   while email confirmation is on.
 //! - `invite [--expires <days>]`: an invite link (`SIGNUP=invite`), or the
 //!   signup link (`SIGNUP=open`).
 //! - `reset-link <email>`: a password reset link to pass on.
@@ -117,6 +119,7 @@ async fn create_user(
     allow_taskwarrior: bool,
 ) -> Result<(), String> {
     let email = normalize_email(email).map_err(|_| format!("{email} isn't an email address."))?;
+    let existing = client_id.is_some();
     let (client_id, key_format) = match client_id {
         None => (new_client_id(), KEY_FORMAT),
         Some(id) => (free_client_id(state, id).await?, LEGACY_KEY_FORMAT),
@@ -142,6 +145,14 @@ async fn create_user(
         state
             .db
             .set_allow_taskwarrior(account.id, true)
+            .await
+            .map_err(failed)?;
+    }
+    // The operator vouches for the address of an account on existing data.
+    if existing {
+        state
+            .db
+            .set_verified(account.id, true)
             .await
             .map_err(failed)?;
     }

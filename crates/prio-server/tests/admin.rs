@@ -123,7 +123,9 @@ async fn create_user_with_existing_client_id_keeps_its_data() {
     let ana = account(&server, "ana@example.com").await;
     assert_eq!((ana.client_id, ana.key_format), (client, 1));
     assert!(ana.allow_taskwarrior);
-    assert!(!ana.email_verified);
+    // The operator vouches for the address: existing builds keep syncing
+    // while confirmation is on.
+    assert!(ana.email_verified);
     assert!(
         server
             .db
@@ -190,6 +192,7 @@ async fn create_user_without_client_id_gets_a_new_one() {
     let ana = account(&server, "ana@example.com").await;
     assert_eq!(ana.key_format, 2);
     assert!(!ana.allow_taskwarrior);
+    assert!(!ana.email_verified);
     assert!(!ana.client_id.is_nil());
 }
 
@@ -350,7 +353,7 @@ async fn list_shows_each_account() {
         rows[1],
         [
             "ana@example.com",
-            "no",
+            "yes",
             id.as_str(),
             "1",
             "yes",

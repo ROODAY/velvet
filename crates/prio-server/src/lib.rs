@@ -286,21 +286,34 @@ impl PrioServer {
         }
     }
 
+    /// Like the account API's `delete`: under the write lock, with the
+    /// account read again under it, its client id and pending rotation id
+    /// are purged (both attempted, each failure logged), and only then is
+    /// the account deleted, so a failed purge is retried at the next sweep.
     async fn sweep_unconfirmed(&self, account: &accounts::db::Account) -> anyhow::Result<()> {
-        let storage = self.state.sync_storage.clone();
+        let state = &self.state;
+        let _writes = state.sync_writes.write().await;
+        let Some(account) = state
+            .db
+            .account_by_id(account.id)
+            .await?
+            .filter(|a| !a.email_verified)
+        else {
+            return Ok(());
+        };
+        let storage = state.sync_storage.clone();
         let client = account.client_id;
         let has_data = tokio::task::spawn_blocking(move || storage.has_versions(client)).await??;
         if has_data {
             return Ok(());
         }
-        // Read first: deleting the account deletes the rotation row.
-        let pending = self.state.db.rotation(account.id).await?;
-        if self.state.db.delete_unverified_account(account.id).await? {
-            let ids = std::iter::once(client).chain(pending.map(|r| r.pending_client_id));
-            for id in ids {
-                let storage = self.state.sync_storage.clone();
-                tokio::task::spawn_blocking(move || storage.purge(id)).await??;
-            }
+        if accounts::rotation::purge_account_data(state, &account)
+            .await
+            .is_err()
+        {
+            anyhow::bail!("purging its sync data failed");
+        }
+        if state.db.delete_unverified_account(account.id).await? {
             info!(account = account.id, "unconfirmed account removed");
         }
         Ok(())
