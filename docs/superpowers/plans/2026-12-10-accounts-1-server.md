@@ -141,7 +141,7 @@ async fn opens_a_stock_0_7_1_data_directory()
 
 **Files:**
 - Create: `crates/prio-server/src/accounts/mod.rs`, `accounts/db.rs`, `accounts/secret.rs`
-- Modify: `crates/prio-server/src/store.rs` (becomes `push_store.rs`; it now opens the shared `prio-server.sqlite3` connection), `Cargo.toml` (`argon2`, `ring`)
+- Modify: `crates/prio-server/src/config.rs` (`Limits`), `crates/prio-server/src/store.rs` (becomes `push_store.rs`; it now opens the shared `prio-server.sqlite3` connection), `Cargo.toml` (`argon2`, `ring`)
 
 **Interfaces:**
 - `accounts::secret`: `new_token() -> String` (32 random bytes, base64url, no padding); `hash_token(&str) -> String` (SHA-256 hex); `hash_password(&str) -> anyhow::Result<String>` (Argon2id, parameters from Global Constraints); `verify_password(&str, phc: &str) -> bool`; `check_password_rules(&str, min: usize) -> Result<(), &'static str>` (`"password_too_short"` under `min` chars, `"password_too_long"` over 1024 bytes); `normalize_email(&str) -> Result<String, &'static str>` (trim, lowercase; `"email_invalid"` unless exactly one `@` with non-empty sides and no whitespace).
@@ -150,7 +150,7 @@ async fn opens_a_stock_0_7_1_data_directory()
   `create_account(email, password_hash, client_id, key_format) -> Result<Account, DbError>` (`DbError::EmailTaken` on a duplicate), `account_by_email`, `account_by_id`, `account_by_client_id(Uuid) -> Option<Account>`, `set_password(account_id, hash)`, `set_verified`, `set_allow_taskwarrior`, `set_disabled`, `delete_account`;
   `create_session(account_id, kind, name, scopes, expires_ms) -> (Session, String /* token */)`, `session_by_token(&str) -> Option<(Session, Account)>` (ignores expired), `touch_session(id)` (writes `last_used_ms` at most once a minute), `sessions(account_id)`, `revoke_session(id)`, `revoke_sessions(account_id, except: Option<i64>)`, `revoke_listed(account_id, ids: &[i64], except: i64)`;
   invites, email tokens, pairing grants and rotations: `create_*`/`take_*` pairs where `take_*` checks expiry, marks used and returns the record in one transaction (single use).
-- Tables (all in `prio-server.sqlite3`, `PRAGMA foreign_keys=ON`, `ON DELETE CASCADE` from accounts): `accounts` (email `UNIQUE`), `sessions`, `invites`, `email_tokens` (purpose `verify` | `reset`), `pairing_grants`, `rotations` (`account_id PRIMARY KEY`, `pending_client_id`, `session_id`, `started_ms`), `registrations` (Task 6 rekeys it). A `schema_version` table drives migrations; this task creates version 1.
+- Tables (all in `prio-server.sqlite3`, `PRAGMA foreign_keys=ON`, `ON DELETE CASCADE` from accounts): `accounts` (email `UNIQUE`), `sessions` (`account_id` nullable and a nullable `decoy_client_id`, for Task 7's decoys), `invites`, `email_tokens` (purpose `verify` | `reset`), `pairing_grants`, `rotations` (`account_id PRIMARY KEY`, `pending_client_id`, `session_id`, `started_ms`), `registrations` (Task 6 rekeys it). A `schema_version` table drives migrations; this task creates version 1.
 
 - [ ] **Step 1: Tests** in `accounts/secret.rs` and `accounts/db.rs`:
 
