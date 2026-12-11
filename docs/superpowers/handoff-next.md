@@ -202,6 +202,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
   - Android: a stale per-isolate prefs cache can let a late move overwrite a newer server; the join form's server field is filled only when empty; background and foreground upload retries may overlap; `tool/e2e.sh` doesn't fail when its second server never starts;
 
 ### Smaller loose ends
+- **Web download size pass (owner, 2026-12-11):** plan 3 moves the strength meter into its own lazily loaded wasm. After that, measure what's left: the main wasm (about 1.5 MB gzipped; what in prio-core and TaskChampion makes it up, and whether `wasm-opt -Oz`, LTO or `opt-level = "z"` for the wasm build shrink it), the React/MUI bundle, and whether more screens (Settings, the account dialog, import) can load on demand.
 - **Recoverable trash (deferred, owner's idea, 2026-12-11):** deleted tasks recoverable for a while before they expire. That needs Prio's own expiry, with its own window, in place of TaskChampion's fixed 180 days.
 - **Licenses (audit 2026-12-11):** nothing blocks a paid hosting-only service. Before distributing:
   - ship third-party notices with the web bundle and the APK (there are none yet; tools like cargo-about need the owner's OK), and add a licenses page in the app;

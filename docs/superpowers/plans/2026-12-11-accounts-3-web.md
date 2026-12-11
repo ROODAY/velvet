@@ -327,7 +327,27 @@ The heart of the plan. The UI still uses the old ops after this task; Task 6 onw
 - [ ] **Step 4: Run** `grep -rn "legacy\|prio1\|syncKey\|setKey\|generateKey" apps/web/src crates/prio-wasm/src` → only the migration read of `syncKey` in `settings.ts`/`signin.ts`/`session.ts` and `prio1` in user-facing copy remain. Then everything: `cargo test --workspace`, clippy (native and `--target wasm32-unknown-unknown`), fmt, `npm test`, typecheck, lint, Playwright on all three browsers, the visual project → pass.
 - [ ] **Step 5: Commit** `refactor(web): sessions only; the 0.3.x migration test`.
 
-### Task 11: Docs, the manual pass, the PR
+### Task 11: Load the strength meter only when a password screen needs it
+
+Added 2026-12-11 at the owner's request: zxcvbn is about 667 KB of the 2.15 MB gzipped wasm, and every page load paid for it.
+
+**Files:**
+- Create: `crates/prio-strength/` (`Cargo.toml`, `src/lib.rs`): a `cdylib` wasm crate depending on `prio-core` with `default-features = false, features = ["strength"]` (plus whatever `prio-core` needs to build for wasm32; check `prio-wasm`'s dependency line), `wasm-bindgen` and `serde_json` as `prio-wasm` already uses them (same versions, workspace deps if the workspace has them). No new crates in `Cargo.lock`.
+- Modify: root `Cargo.toml` (workspace member), `crates/prio-wasm/Cargo.toml` (prio-core features back to `["web"]`), `crates/prio-wasm/src/account.rs` (remove `strength`), `crates/prio-wasm/tests/web.rs` (move `strength_scores` to the new crate's tests), `apps/web/package.json` (`wasm` builds both crates; the strength one to `apps/web/pkg-strength`), `apps/web/.gitignore` if `pkg` is listed there, `apps/web/src/engine/core.ts` (the `strength` op), `.github/workflows/ci.yml` (run `wasm-pack test --headless --chrome crates/prio-strength` next to `prio-wasm`'s).
+- Test: `crates/prio-strength/tests/web.rs`; `apps/web/e2e/onboarding.spec.ts`.
+
+**Interfaces:**
+- Produces: the wasm export `strength(password: string, inputsJson: string) -> Strength` (same JSON as Task 4's binding). The worker's `strength {password, email}` op keeps its shape; the UI doesn't change.
+- The worker loads the strength module on the first `strength` call with a dynamic `import()` of `pkg-strength` and caches the promise (one load per worker; a failed load is retried on the next call). Vite emits it as its own chunk and `.wasm` asset.
+
+- [ ] **Step 1: Write the failing tests.** Move `strength_scores` to `crates/prio-strength/tests/web.rs`. In `onboarding.spec.ts`: `the strength meter loads only on a password screen` — record request URLs on the context (`context.on("request")`, which sees worker requests); open the app to the welcome screen and to the board in local mode → no request for the strength wasm; open Create account and type a password → one request for it, and the meter shows a label. If Playwright can't see the worker's requests in some browser, say so and check it in the browsers where it can.
+- [ ] **Step 2: Run** → fail.
+- [ ] **Step 3: Implement.** Keep the CSP as is (the chunk and wasm come from `'self'`; check that `script-src` already allows wasm compilation in every browser, as it does for `prio-wasm`).
+- [ ] **Step 4: Measure** `apps/web/pkg/prio_wasm_bg.wasm` and the strength wasm (bytes and `gzip -9` bytes) and compare with Task 4's numbers (with strength 7,916,133 / 2,145,082; without 6,181,343 / 1,478,048). The main wasm should be back near the "without" size. Put the numbers in the commit body.
+- [ ] **Step 5: Run** the moved wasm test, `npm test`, typecheck, lint, and `onboarding.spec.ts` on chromium, firefox and webkit (the dynamic import inside a SharedWorker differs between them) → pass.
+- [ ] **Step 6: Commit** `perf(web): load the strength meter only when a password screen asks for it`.
+
+### Task 12: Docs, the manual pass, the PR
 
 **Files:** `docs/testing/manual-regression.md`, `docs/superpowers/handoff-next.md`, `apps/web/README.md` (if it describes keys or onboarding), `CONTRIBUTING.md` (if it mentions `ALLOW_ANY_CLIENT` for the web)
 
@@ -336,5 +356,5 @@ The heart of the plan. The UI still uses the old ops after this task; Task 6 onw
 - [ ] **Step 3: Codegen.** In `apps/mobile`: `bash tool/codegen.sh`; `git diff` → commit what it regenerated (`chore(mobile): regenerate bindings`), or nothing.
 - [ ] **Step 4: Full checks:** `cargo test --workspace`, clippy (native and wasm), fmt, `npm test`, typecheck, lint, Playwright on all browsers plus the visual project, `flutter test` in `apps/mobile` (core changed). Record the numbers.
 - [ ] **Step 5: Manual pass** (`docs/testing/manual-regression.md`): prio-server image in WSL Docker (with the keepalive), the web in Chrome (a new tab; check it every 5 minutes for hangs), the CLI with temp data dirs. A and B in full; C as far as plan 3 touched it (Android is unchanged: C2–C9 on the emulator as a smoke run, or skipped with the reason). Stop the dev server, its `node` children, and the container afterwards.
-- [ ] **Step 6: PR** to `public` (`feat/accounts-web` → `main`) with: summary, the wasm size before and after the strength meter, the moved-notice deviation, the plan 1 deferred items closed, test numbers, the manual pass record. Let CI go green before merging (the owner's standing OK covers a green, locally tested PR; this one changes no workflow).
+- [ ] **Step 6: PR** to `public` (`feat/accounts-web` → `main`) with: summary, the wasm sizes (before the strength meter, with it in the main wasm, and after Task 11 split it out), the moved-notice deviation, the plan 1 deferred items closed, test numbers, the manual pass record. Let CI go green before merging (the owner's standing OK covers a green, locally tested PR; Task 11 adds one `wasm-pack test` line to ci.yml — say so in the PR).
 
