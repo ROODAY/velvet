@@ -12,6 +12,8 @@
 //!
 //! `/healthz` is served at the root, outside the prefix.
 
+pub mod sync;
+
 mod config;
 mod proxy;
 mod push;
