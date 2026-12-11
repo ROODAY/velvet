@@ -6,8 +6,10 @@ import { ExportButton } from "../settings/ImportExport";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { ChangePassword, passwordChangedText } from "./ChangePassword";
 import { DevicesPanel } from "./DevicesPanel";
+import { KeyPanel } from "./KeyPanel";
 import { PairPanel } from "./PairPanel";
 import { PasswordPrompt, passwordErrorText } from "./PasswordPrompt";
+import { TaskwarriorPanel } from "./TaskwarriorPanel";
 import { TokenDialog } from "./TokenDialog";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -57,7 +59,8 @@ type Confirm = "signOut" | "remove" | "delete" | "password" | "token" | null;
 /**
  * Settings → Account and devices. Account: the email (and whether it is confirmed), Change password, Sign out, Sign
  * out and remove this device's data, Delete account. Devices: the account's devices and tokens, Create token, and a
- * setup code for another device. Task 9 adds the Encryption key and Taskwarrior sections after them.
+ * setup code for another device. Encryption key: show, replace, cancel a pending replacement. Taskwarrior: its switch
+ * and settings.
  */
 export function AccountDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   // The content is mounted while the dialog is open: each opening reads the account afresh.
@@ -81,6 +84,13 @@ function AccountContent({ onClose }: { onClose(): void }) {
   // Bumped after an action that changes the device list elsewhere (a token made, a setup code gone).
   const [devicesVersion, setDevicesVersion] = useState(0);
   const refreshDevices = useCallback(() => setDevicesVersion((n) => n + 1), []);
+
+  // Bumped after a key replacement: the account's client id, key format and Taskwarrior setting changed.
+  const [accountVersion, setAccountVersion] = useState(0);
+  const keyReplaced = useCallback(() => {
+    setAccountVersion((n) => n + 1);
+    setDevicesVersion((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!engine) return;
@@ -107,7 +117,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
     return () => {
       stale = true;
     };
-  }, [engine]);
+  }, [engine, accountVersion]);
 
   // Signed out while open (here or by the server): nothing here works any more.
   const signedOut = syncState.status === "signed_out" || syncState.status === "local";
@@ -190,6 +200,16 @@ function AccountContent({ onClose }: { onClose(): void }) {
         </Section>
         <Section title="Set up another device">
           <PairPanel onHidden={refreshDevices} disabled={unconfirmed} />
+        </Section>
+        <Section title="Encryption key">
+          <KeyPanel taskwarrior={me !== null && me !== "unconfirmed" && me.allow_taskwarrior} ready={account !== null} canReplace={!unconfirmed} onReplaced={keyReplaced} />
+        </Section>
+        <Section title="Taskwarrior">
+          <TaskwarriorPanel
+            server={account?.server ?? null}
+            me={me !== null && me !== "unconfirmed" ? me : null}
+            onChange={(on) => setMe((m) => (m !== null && m !== "unconfirmed" ? { ...m, allow_taskwarrior: on } : m))}
+          />
         </Section>
       </DialogContent>
       <DialogActions>

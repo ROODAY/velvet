@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from "@mui/material";
 import { EngineError } from "../engine/rpc";
 
 export const WRONG_PASSWORD = "That password isn't right.";
@@ -20,13 +20,15 @@ type Props = {
   destructive?: boolean;
   /** Shown under the message (such as an Export button to use first). */
   children?: ReactNode;
+  /** Shown, with a spinner, while the action runs (for an action that can take a while). */
+  busyText?: string;
   /** Runs the action with the password; a rejection is shown in the prompt, which stays open. */
   onSubmit(password: string): Promise<void>;
   onClose(): void;
 };
 
 /** Asks for the account's password before an action that needs it (delete the account, show or replace the key). */
-export function PasswordPrompt({ open, title, message, confirmLabel, destructive = false, children, onSubmit, onClose }: Props) {
+export function PasswordPrompt({ open, title, message, confirmLabel, destructive = false, children, busyText, onSubmit, onClose }: Props) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +68,12 @@ export function PasswordPrompt({ open, title, message, confirmLabel, destructive
           {message && <DialogContentText>{message}</DialogContentText>}
           {children}
           <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} fullWidth size="small" autoFocus disabled={busy} />
+          {busy && busyText && (
+            <Box role="status" sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+              <CircularProgress size={20} />
+              <DialogContentText>{busyText}</DialogContentText>
+            </Box>
+          )}
           {error && <Alert severity="error">{error}</Alert>}
         </DialogContent>
         <DialogActions>

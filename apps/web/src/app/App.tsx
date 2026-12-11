@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Box, CssBaseline, ThemeProvider, useMediaQuery } from "@mui/material";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
@@ -14,7 +14,8 @@ import { useDeviceMode } from "../state/useDeviceMode";
 import { GlobalShortcuts } from "../keyboard/GlobalShortcuts";
 import { ShortcutsDialog } from "../keyboard/ShortcutsDialog";
 import { localTz } from "../lib/dateLabels";
-import { useEngine, useEngineError, useView } from "../state/EngineProvider";
+import { useEngine, useEngineError, useSyncState, useView } from "../state/EngineProvider";
+import { changesAdded } from "../engine/signin";
 import { usePrefs } from "../state/prefs";
 import { makeTheme } from "../theme";
 import { SnackProvider, useSnack } from "../tasks/Snackbar";
@@ -89,6 +90,19 @@ function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => voi
   return <Shell sidebarOpen={sidebarOpen} onMenu={onMenu} />;
 }
 
+/**
+ * Says how many of this device's changes a sync added onto a replaced key's history (a Rejoin chosen in Settings, or
+ * a key replacement settled in the background). The state this page found on opening is old news: it isn't said.
+ */
+function useChangesAddedNotice() {
+  const state = useSyncState();
+  const snack = useSnack();
+  const first = useRef(state);
+  useEffect(() => {
+    if (state !== first.current && state.applied !== undefined && state.applied > 0) snack(changesAdded(state.applied));
+  }, [state, snack]);
+}
+
 function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
   const { data: lists, error } = useView(fetchLists);
   const engineError = useEngineError();
@@ -96,6 +110,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   const failure = engineError ?? error;
   const engine = useEngine();
   const snack = useSnack();
+  useChangesAddedNotice();
   // The moment the create-task dialog was opened (its date and time defaults come from it); null when closed.
   const [createOpenedAt, setCreateOpenedAt] = useState<Date | null>(null);
   const [creatingList, setCreatingList] = useState(false);

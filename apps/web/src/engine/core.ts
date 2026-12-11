@@ -14,6 +14,7 @@ import {
   type JoinMode,
   type Me,
   type Request,
+  type RotateOutcome,
   type ServerInfo,
   type ServerProbe,
   type SignInStep,
@@ -304,7 +305,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     }
   }
 
-  async function rotateKey(password: string): Promise<{ outcome: "done"; words: string; applied: number } | { outcome: "unknown" }> {
+  async function rotateKey(password: string): Promise<RotateOutcome> {
     return exclusive(() =>
       withSession(async (x) => {
         await PrioWasm.checkPassword(x.server, x.token, password);
@@ -320,7 +321,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           }
           if (outcome === "adopt") {
             const applied = await adopt(x, earlier, now);
-            return { outcome: "done", words: PrioWasm.keyWords(earlier.key), applied };
+            return { outcome: "done", words: PrioWasm.keyWords(earlier.key), applied, earlier: true };
           }
           await del("pendingKey");
         }
@@ -349,7 +350,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           return { outcome: "unknown" };
         }
         const applied = await adopt(x, p, { ...account, client_id: p.client_id, key_format: commit.key_format });
-        return { outcome: "done", words: PrioWasm.keyWords(p.key), applied };
+        return { outcome: "done", words: PrioWasm.keyWords(p.key), applied, earlier: false };
       }),
     );
   }

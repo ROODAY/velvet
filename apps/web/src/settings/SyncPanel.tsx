@@ -4,6 +4,7 @@ import type { AccountState, RequestBody, ServerInfo, SyncState } from "../engine
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { CHOICES, REJOIN, SignInFlow, type SignInStart } from "../account/SignInFlow";
 import { AccountDialog, ResendEmail } from "../account/AccountDialog";
+import { CancelRotation } from "../account/KeyPanel";
 import { syncNeedsAction, syncText, useNow } from "../app/SyncStatus";
 import { ownSyncUrl } from "../lib/joinLink";
 import { useEngine, useSyncState } from "../state/EngineProvider";
@@ -144,6 +145,9 @@ function Offer({ state, account }: { state: SyncState; account: AccountState }) 
       return account === null ? null : <ResendEmail email={account.email} />;
     case "moved":
       return <MovedOffer />;
+    case "rotation_in_progress":
+    case "rotation_unfinished":
+      return <CancelRotation />;
     default:
       return null;
   }

@@ -78,6 +78,13 @@ export type SignInStep =
  */
 export type TokenExpiry = "never" | { days: 30 | 90 } | { at_ms: number } | { date: string; tz: string };
 
+/**
+ * What `rotateKey` did. `done`: the account is under the key `words` spells; `applied`: this device's changes added
+ * onto its history; `earlier`: it is the key of an earlier replacement from this device that had gone through (no new
+ * one was started). `unknown`: the server didn't answer the commit; the new key is kept and settled later.
+ */
+export type RotateOutcome = { outcome: "done"; words: string; applied: number; earlier: boolean } | { outcome: "unknown" };
+
 export type { JoinCheck, JoinMode, Me, ServerInfo, ServerProbe, SessionInfo, Strength };
 
 export type Request = { id: number } & (
@@ -137,7 +144,7 @@ export type Request = { id: number } & (
   | { op: "resetConfirm"; token: string; password: string }
   /** A pairing code for another device (resolves to `{code, expiresMs}`). */
   | { op: "pairCode" }
-  /** Replaces the account's encryption key (resolves to `{outcome: "done", words, applied}` or `{outcome: "unknown"}`). */
+  /** Replaces the account's encryption key (resolves to a `RotateOutcome`). */
   | { op: "rotateKey"; password: string }
   /** Drops a pending key replacement (this device's or another's). */
   | { op: "rotateAbort"; password: string }

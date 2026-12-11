@@ -490,10 +490,30 @@ function KeyStep({ rotated, busy, status, error, buttons, onSubmit }: StepProps 
   );
 }
 
+/** A key's 24 words, numbered, in a grid (the list is named "Your 24 words"). */
+export function WordsGrid({ words }: { words: string }) {
+  return (
+    <Box
+      component="ol"
+      role="list"
+      aria-label="Your 24 words"
+      sx={{ listStyle: "none", m: 0, p: 1.5, display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 1, border: 1, borderColor: "divider", borderRadius: 1 }}
+    >
+      {words.split(" ").map((w, i) => (
+        <Box component="li" key={i} sx={{ fontFamily: "monospace", fontSize: 14, whiteSpace: "nowrap" }}>
+          <Box component="span" sx={{ color: "text.secondary", display: "inline-block", minWidth: "2.5ch", textAlign: "right" }}>
+            {`${i + 1}.`}
+          </Box>{" "}
+          {w}
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 function WordsStep({ words, busy, status, error, buttons, onSubmit }: StepProps & { words: string; onSubmit(): void }) {
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
-  const list = words.split(" ");
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(words);
@@ -506,21 +526,7 @@ function WordsStep({ words, busy, status, error, buttons, onSubmit }: StepProps 
   return (
     <>
       <Typography>Your encryption key, as 24 words:</Typography>
-      <Box
-        component="ol"
-        role="list"
-        aria-label="Your 24 words"
-        sx={{ listStyle: "none", m: 0, p: 1.5, display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 1, border: 1, borderColor: "divider", borderRadius: 1 }}
-      >
-        {list.map((w, i) => (
-          <Box component="li" key={i} sx={{ fontFamily: "monospace", fontSize: 14, whiteSpace: "nowrap" }}>
-            <Box component="span" sx={{ color: "text.secondary", display: "inline-block", minWidth: "2.5ch", textAlign: "right" }}>
-              {`${i + 1}.`}
-            </Box>{" "}
-            {w}
-          </Box>
-        ))}
-      </Box>
+      <WordsGrid words={words} />
       <Box>
         <Button onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>
       </Box>
