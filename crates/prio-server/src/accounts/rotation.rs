@@ -52,7 +52,7 @@ async fn authorize(state: &AppState, req: Request) -> Result<Caller, ApiError> {
 async fn purge(state: &AppState, client: Uuid) -> Result<(), ApiError> {
     let storage = state.sync_storage.clone();
     blocking(move || storage.purge(client)).await?.map_err(|e| {
-        error!(error = %format!("{e:#}"), "rotation: purging failed");
+        error!(error = %format!("{e:#}"), "purging sync data failed");
         ApiError::internal()
     })
 }
@@ -156,20 +156,29 @@ pub(super) async fn abort(State(state): State<Arc<AppState>>, req: Request) -> A
 /// fails the account stays and the call can be retried.
 pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let caller = authorize(&state, req).await?;
-    let account = caller.account.id;
     let _writes = state.sync_writes.write().await;
     let fresh = current(&state, &caller).await?;
+    purge_and_delete(&state, &fresh).await?;
+    no_content()
+}
+
+/// Purges `account`'s client id and any pending rotation id (both
+/// attempted), then deletes the account. If a purge fails the account stays,
+/// so it can be retried. Call it holding [`AppState::sync_writes`]
+/// exclusively, with `account` read under it (the API's `delete`, the
+/// operator's `admin delete`).
+pub(crate) async fn purge_and_delete(state: &AppState, account: &Account) -> Result<(), ApiError> {
     let pending = state
         .db
-        .rotation(account)
+        .rotation(account.id)
         .await?
         .map(|r| r.pending_client_id);
-    let current = purge(&state, fresh.client_id).await;
+    let current = purge(state, account.client_id).await;
     let pending = match pending {
-        Some(id) => purge(&state, id).await,
+        Some(id) => purge(state, id).await,
         None => Ok(()),
     };
     current.and(pending)?;
-    state.db.delete_account(account).await?;
-    no_content()
+    state.db.delete_account(account.id).await?;
+    Ok(())
 }

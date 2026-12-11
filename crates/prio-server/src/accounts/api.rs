@@ -48,7 +48,7 @@ use crate::{AppState, mail, ms};
 pub const MAX_BODY: usize = 16 * 1024;
 
 /// The key format of new accounts.
-pub(super) const KEY_FORMAT: u8 = 2;
+pub(crate) const KEY_FORMAT: u8 = 2;
 
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -315,7 +315,7 @@ fn password_rules(state: &AppState, password: &str) -> Result<(), ApiError> {
 }
 
 /// A random (version 4) client id, from `ring`.
-pub(super) fn new_client_id() -> Uuid {
+pub(crate) fn new_client_id() -> Uuid {
     let mut bytes = [0u8; 16];
     SystemRandom::new()
         .fill(&mut bytes)

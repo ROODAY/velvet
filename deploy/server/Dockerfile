@@ -27,6 +27,8 @@ LABEL org.opencontainers.image.source="https://github.com/ROODAY/prio" \
 COPY --from=build /out/prio-server /usr/local/bin/prio-server
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 
+# /data holds both databases: the sync data (taskchampion-sync-server.sqlite3)
+# and accounts (prio-server.sqlite3).
 ENV LISTEN=0.0.0.0:8080 \
     DATA_DIR=/data
 

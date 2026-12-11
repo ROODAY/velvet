@@ -3,8 +3,8 @@
 //! Ported from `taskchampion-sync-server-storage-sqlite` 0.7.1
 //! (https://github.com/GothenburgBitFactory/taskchampion-sync-server, MIT
 //! license, (c) Dustin J. Mitchell and contributors): same file name, same
-//! schema, same SQL. Added: `Clone` (shared via `Arc`), `purge` and
-//! `has_versions`.
+//! schema, same SQL. Added: `Clone` (shared via `Arc`), `purge`,
+//! `has_versions` and `client_ids`.
 //!
 //! A new connection is opened for each transaction, which begins with
 //! `BEGIN IMMEDIATE`, so only one transaction is active at a time; a second
@@ -121,6 +121,17 @@ impl SyncStorage {
             .optional()
             .context("Error getting client")?;
         Ok(latest.is_some_and(|l| !l.0.is_nil()))
+    }
+
+    /// Every client id with a client row, sorted. Blocking, like `purge`.
+    pub fn client_ids(&self) -> anyhow::Result<Vec<Uuid>> {
+        let con = Self::new_connection(&self.db_file)?;
+        let mut stmt = con.prepare("SELECT client_id FROM clients ORDER BY client_id")?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, StoredUuid>(0).map(|u| u.0))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("Error listing clients")?;
+        Ok(ids)
     }
 }
 

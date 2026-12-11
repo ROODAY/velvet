@@ -16,8 +16,11 @@
 //!   session's push registration.
 //!
 //! `/healthz` is served at the root, outside the prefix.
+//!
+//! The operator CLI (`prio-server admin <command>`) is [`admin`].
 
 pub mod accounts;
+pub mod admin;
 pub mod mail;
 pub mod sync;
 

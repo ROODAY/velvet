@@ -142,6 +142,17 @@ pub struct Account {
     pub created_ms: i64,
 }
 
+/// An account with its sessions' count and latest use (the operator's
+/// `list`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountSummary {
+    pub account: Account,
+    /// Device and token sessions.
+    pub sessions: u32,
+    /// The latest `last_used_ms` of its sessions; `None` without sessions.
+    pub last_used_ms: Option<i64>,
+}
+
 /// A signed-in device, or an agent's token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionKind {
@@ -1084,6 +1095,43 @@ impl Db {
     pub async fn delete_rotation(&self, account_id: i64) -> Result<bool> {
         self.run(move |conn| {
             Ok(conn.execute("DELETE FROM rotations WHERE account_id = ?1", [account_id])? > 0)
+        })
+        .await
+    }
+
+    // The operator CLI.
+
+    /// Every account with its sessions, by email address.
+    pub async fn account_summaries(&self) -> Result<Vec<AccountSummary>> {
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {ACCOUNT}, COUNT(s.id), MAX(s.last_used_ms) FROM accounts a
+                 LEFT JOIN sessions s ON s.account_id = a.id
+                 GROUP BY a.id ORDER BY a.email"
+            ))?;
+            let rows = stmt.query_map([], |r| {
+                Ok(AccountSummary {
+                    account: account_row(r, 0)?,
+                    sessions: r.get(9)?,
+                    last_used_ms: r.get(10)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+
+    /// Every client id this database gives a use: the accounts', the
+    /// pending rotations' and the decoys'.
+    pub async fn known_client_ids(&self) -> Result<std::collections::HashSet<Uuid>> {
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT client_id FROM accounts
+                 UNION SELECT pending_client_id FROM rotations
+                 UNION SELECT decoy_client_id FROM sessions WHERE decoy_client_id IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |r| uuid_at(r, 0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
         .await
     }
