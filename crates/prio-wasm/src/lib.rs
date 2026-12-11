@@ -15,6 +15,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
+mod account;
+mod http;
+
 type Res<T> = std::result::Result<T, JsError>;
 
 /// The sync configuration for `key`'s account on `server`.
@@ -180,6 +183,7 @@ impl PrioWasm {
     }
 
     /// Syncs with `server`; returns `{"changed": bool}`.
+    #[wasm_bindgen(js_name = legacySync)]
     pub async fn sync(&self, server: String, key: String) -> Res<String> {
         let cfg = key_config(&server, &key).map_err(js_err)?;
         let out = self.engine.sync(cfg).await.map_err(js_err)?;
@@ -188,7 +192,7 @@ impl PrioWasm {
 
     /// Whether joining `key` needs a question: a `JoinCheck`. `last_client_id`
     /// is the uuid of the account this replica last synced with, or null.
-    #[wasm_bindgen(js_name = checkJoin)]
+    #[wasm_bindgen(js_name = legacyCheckJoin)]
     pub async fn check_join(
         &self,
         server: String,
@@ -204,6 +208,7 @@ impl PrioWasm {
     /// Joins `key` and syncs; returns `{"changed": bool}`. `mode` is
     /// "Merge", "KeepLocal", "KeepRemote" or null. Retry with the same
     /// arguments after a failure.
+    #[wasm_bindgen(js_name = legacyJoin)]
     pub async fn join(
         &self,
         server: String,
@@ -220,11 +225,88 @@ impl PrioWasm {
 
     /// Uploads this replica to an empty `server` for `key`'s account; returns
     /// `{"changed": bool}`. The core refuses unless the server has no data.
-    #[wasm_bindgen(js_name = uploadToServer)]
+    #[wasm_bindgen(js_name = legacyUploadToServer)]
     pub async fn upload_to_server(&self, server: String, key: String) -> Res<String> {
         let cfg = key_config(&server, &key).map_err(js_err)?;
         let out = self.engine.upload_to_server(cfg).await.map_err(js_err)?;
         Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// Syncs through the session in `cfg_json` (`{server, token, client_id,
+    /// key, key_format}`); returns `{"changed": bool}`.
+    #[wasm_bindgen(js_name = syncSession)]
+    pub async fn sync_session(&self, cfg_json: String) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let out = self.engine.sync(c.sync).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// `checkJoin` through a session: a `JoinCheck`.
+    #[wasm_bindgen(js_name = checkJoinSession)]
+    pub async fn check_join_session(
+        &self,
+        cfg_json: String,
+        last_client_id: Option<String>,
+    ) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let last = last_client(last_client_id)?;
+        to_json(&self.engine.check_join(c.sync, last).await.map_err(js_err)?)
+    }
+
+    /// `join` through a session; `mode` also takes "Rejoin". Returns
+    /// `{"changed": bool}`.
+    #[wasm_bindgen(js_name = joinSession)]
+    pub async fn join_session(
+        &self,
+        cfg_json: String,
+        last_client_id: Option<String>,
+        mode: Option<String>,
+    ) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let last = last_client(last_client_id)?;
+        let mode = join_mode(mode)?;
+        let out = self.engine.join(c.sync, last, mode).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// Replays this device's unsynced edits onto the account's new history
+    /// (after a key rotation): `{"changed": bool, "applied": n}`.
+    pub async fn rejoin(&self, cfg_json: String) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let out = self.engine.rejoin(c.sync).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed, "applied": out.applied}).to_string())
+    }
+
+    /// `uploadToServer` through a session: `{"changed": bool}`.
+    #[wasm_bindgen(js_name = uploadSession)]
+    pub async fn upload_session(&self, cfg_json: String) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let out = self.engine.upload_to_server(c.sync).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// Starts a key rotation and uploads the account's tasks under a new key
+    /// (prio-core's `rotation::prepare`): `{"pending": PendingKey,
+    /// "dropped_earlier": bool}`. Keep `pending` until `rotateCommit` says
+    /// what happened.
+    #[wasm_bindgen(js_name = rotatePrepare)]
+    pub async fn rotate_prepare(&self, cfg_json: String, password: String) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let api = account::api(&c.server);
+        let p = prio_core::rotation::prepare(&self.engine, &api, &c.session, &password, &c.sync)
+            .await
+            .map_err(|e| js_err(e.error))?;
+        let pending = serde_json::to_value(&p.pending)
+            .map_err(|e| js_err(PrioError::Corrupt(e.to_string())))?;
+        Ok(
+            serde_json::json!({"pending": pending, "dropped_earlier": p.dropped_earlier})
+                .to_string(),
+        )
+    }
+
+    /// Empties this device's storage (unsynced changes included).
+    pub async fn clear(&self) -> Res<()> {
+        self.engine.clear().await.map_err(js_err)
     }
 
     /// The server an unfinished `uploadToServer` is for, or null. While set,
@@ -244,7 +326,7 @@ impl PrioWasm {
 
     /// What `server` says about the account `client_id`: one of "has_data",
     /// "no_data", "refused", "not_a_sync_server", "unreachable".
-    #[wasm_bindgen(js_name = probeServer)]
+    #[wasm_bindgen(js_name = legacyProbeServer)]
     pub async fn probe_server(server: String, client_id: String) -> Res<String> {
         let server = ServerUrl::parse(&server).map_err(js_err)?;
         let id = uuid::Uuid::parse_str(&client_id)
@@ -258,18 +340,18 @@ impl PrioWasm {
 
     /// The client id (uuid string) a valid key identifies its account by;
     /// store it as `lastClientId` after a successful join or sync.
-    #[wasm_bindgen(js_name = keyClientId)]
+    #[wasm_bindgen(js_name = legacyKeyClientId)]
     pub fn key_client_id(key: String) -> Res<String> {
         Ok(SyncKey::decode(&key).map_err(js_err)?.client_id.to_string())
     }
 
-    #[wasm_bindgen(js_name = generateKey)]
+    #[wasm_bindgen(js_name = legacyGenerateKey)]
     pub fn generate_key(url: String) -> String {
         SyncKey::generate(&url).encode()
     }
 
     /// Validates a key and returns `{"url": ...}` only; the secret never leaves.
-    #[wasm_bindgen(js_name = checkKey)]
+    #[wasm_bindgen(js_name = legacyCheckKey)]
     pub fn check_key(key: String) -> Res<String> {
         let k = SyncKey::decode(&key).map_err(js_err)?;
         Ok(serde_json::json!({"url": k.url}).to_string())

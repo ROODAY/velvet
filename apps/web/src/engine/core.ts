@@ -76,7 +76,7 @@ async function getString(name: string): Promise<string | null> {
 const putString = (name: string, value: string) => kv("readwrite", (s) => s.put(value, name));
 
 /** The URL `key` was created on, normalized: only ever the fill-in for a missing server setting. */
-const keyUrl = (key: string): string => PrioWasm.normalizeServer((JSON.parse(PrioWasm.checkKey(key)) as KeyInfo).url);
+const keyUrl = (key: string): string => PrioWasm.normalizeServer((JSON.parse(PrioWasm.legacyCheckKey(key)) as KeyInfo).url);
 
 /** The server setting for a stored `key`. A device from before the setting existed has none: it is filled from the key's URL, offline. */
 async function getServer(key: string): Promise<string> {
@@ -148,7 +148,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     if (joining) return; // the join syncs by itself
     setSyncState({ status: "syncing", lastSyncedMs: syncState.lastSyncedMs });
     try {
-      await prio.sync(server, key);
+      await prio.legacySync(server, key);
       if (epoch !== keyEpoch) return;
       setSyncState({ status: "idle", lastSyncedMs: Date.now() });
     } catch (e) {
@@ -199,9 +199,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
    * its server is stored before the upload (see `uploadToNewServer`), so a failed upload is retried there.
    */
   async function join(key: string, server: string, mode: JoinMode | null, upload = false) {
-    PrioWasm.checkKey(key);
+    PrioWasm.legacyCheckKey(key);
     server = PrioWasm.normalizeServer(server);
-    const clientId = PrioWasm.keyClientId(key);
+    const clientId = PrioWasm.legacyKeyClientId(key);
     if (joining) throw new Error("A join is in progress");
     // Before any await, so a sync cannot start in the gap; the bumped epoch also voids one already running.
     joining = true;
@@ -221,12 +221,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           {
             getServer: () => getString(SERVER_NAME),
             setServer: (s) => (s === null ? kv("readwrite", (st) => st.delete(SERVER_NAME)).then(() => undefined) : putString(SERVER_NAME, s).then(() => undefined)),
-            upload: () => prio.uploadToServer(target, key),
+            upload: () => prio.legacyUploadToServer(target, key),
             pendingUpload: async () => (await prio.pendingUpload()) ?? null,
           },
           target,
         );
-      } else await prio.join(server, key, last, mode);
+      } else await prio.legacyJoin(server, key, last, mode);
       await putString(SERVER_NAME, server);
       await putString(KEY_NAME, key);
       await putString(LAST_CLIENT_NAME, clientId);
@@ -303,8 +303,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "setKey": {
         if (joining) throw new Error("A join is in progress");
         const key = req.key.trim(); // pasted keys often carry a newline or spaces
-        PrioWasm.checkKey(key); // throws on a malformed key
-        const clientId = PrioWasm.keyClientId(key);
+        PrioWasm.legacyCheckKey(key); // throws on a malformed key
+        const clientId = PrioWasm.legacyKeyClientId(key);
         // The key's URL only fills a missing setting.
         const server = req.server !== undefined ? PrioWasm.normalizeServer(req.server) : ((await getString(SERVER_NAME)) ?? keyUrl(key));
         await putString(SERVER_NAME, server);
@@ -336,9 +336,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       }
       case "checkJoin": {
         const key = req.key.trim();
-        PrioWasm.checkKey(key);
+        PrioWasm.legacyCheckKey(key);
         const server = PrioWasm.normalizeServer(req.server);
-        return JSON.parse(await prio.checkJoin(server, key, await getString(LAST_CLIENT_NAME))) as JoinCheck;
+        return JSON.parse(await prio.legacyCheckJoin(server, key, await getString(LAST_CLIENT_NAME))) as JoinCheck;
       }
       case "join":
         await join(req.key.trim(), req.server, req.mode);
@@ -350,8 +350,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "probeServer": {
         const key = await getKey();
         // Without a key there is no account to ask about: a random one answers whether this is a sync server at all.
-        const clientId = key === null ? crypto.randomUUID() : PrioWasm.keyClientId(key);
-        return (await PrioWasm.probeServer(req.server, clientId)) as ServerProbe;
+        const clientId = key === null ? crypto.randomUUID() : PrioWasm.legacyKeyClientId(key);
+        return (await PrioWasm.legacyProbeServer(req.server, clientId)) as ServerProbe;
       }
       case "setServer": {
         if (joining) throw new Error("A join is in progress");
@@ -379,12 +379,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return null;
       case "keyInfo": {
         const key = await getKey();
-        return key === null ? null : (JSON.parse(PrioWasm.checkKey(key)) as KeyInfo);
+        return key === null ? null : (JSON.parse(PrioWasm.legacyCheckKey(key)) as KeyInfo);
       }
       case "showKey":
         return getKey();
       case "generateKey":
-        return PrioWasm.generateKey(ownSyncUrl(self.location.origin));
+        return PrioWasm.legacyGenerateKey(ownSyncUrl(self.location.origin));
       case "testFailNextJoin":
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testFailNextJoin is only available in e2e builds");
         failNextJoin = true;
@@ -430,7 +430,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     // Installs from before the server setting have a key and no server: take it from the key's URL.
     try {
       const key = await getKey();
-      if (key !== null && (await getString(LAST_CLIENT_NAME)) === null) await putString(LAST_CLIENT_NAME, PrioWasm.keyClientId(key));
+      if (key !== null && (await getString(LAST_CLIENT_NAME)) === null) await putString(LAST_CLIENT_NAME, PrioWasm.legacyKeyClientId(key));
       if (key !== null) await getServer(key);
     } catch (e) {
       console.error("prio worker: cannot record the last account or server", e);

@@ -276,3 +276,184 @@ async fn probe_server_reports_unreachable() {
         .expect("bad id");
     assert_eq!(err_kind(e), "invalid_input");
 }
+
+fn json(s: &str) -> serde_json::Value {
+    serde_json::from_str(s).expect("JSON")
+}
+
+fn err_message(e: JsError) -> String {
+    let v: JsValue = e.into();
+    let msg = js_sys::Reflect::get(&v, &"message".into())
+        .unwrap()
+        .as_string()
+        .unwrap();
+    json(&msg)["message"].as_str().unwrap().to_string()
+}
+
+#[wasm_bindgen_test]
+fn parse_key_forms() {
+    let raw = PrioWasm::new_key();
+    assert_eq!(raw.len(), 43, "{raw}");
+    let words = PrioWasm::key_words(raw.clone()).ok().expect("words");
+    assert_eq!(words.split(' ').count(), 24, "{words}");
+
+    // 24 words with capitals, commas and a newline.
+    let list: Vec<&str> = words.split(' ').collect();
+    let messy = format!(
+        "{},\n{}",
+        list[..12].join(", ").to_uppercase(),
+        list[12..].join(" ")
+    );
+    let v = json(&PrioWasm::parse_key(messy).ok().expect("words parse"));
+    assert_eq!(v["key"], raw.as_str());
+    assert!(v["legacy_client_id"].is_null(), "{v}");
+
+    // The raw key with a trailing `=`.
+    let v = json(
+        &PrioWasm::parse_key(format!("{raw}="))
+            .ok()
+            .expect("raw parses"),
+    );
+    assert_eq!(v["key"], raw.as_str());
+
+    // A `prio1:` key gives its client id.
+    let legacy = PrioWasm::generate_key("https://sync.example.com".into());
+    let id = PrioWasm::key_client_id(legacy.clone()).ok().expect("id");
+    let v = json(&PrioWasm::parse_key(legacy).ok().expect("prio1 parses"));
+    assert_eq!(v["legacy_client_id"], id.as_str());
+    assert_eq!(v["key"].as_str().unwrap().len(), 43);
+
+    // A pairing code is refused, and the message says why.
+    let e = PrioWasm::parse_key(format!("prio://pair?server=x&grant=g&key={raw}"))
+        .err()
+        .expect("pair code refused");
+    let msg = err_message(e);
+    assert!(msg.contains("pairing code"), "{msg}");
+    assert!(!msg.contains(&raw), "{msg}");
+
+    let e = PrioWasm::key_words("garbage".into())
+        .err()
+        .expect("bad raw");
+    assert_eq!(err_kind(e), "invalid_input");
+}
+
+#[wasm_bindgen_test]
+fn pair_code_round_trip() {
+    let raw = PrioWasm::new_key();
+    let server = "https://tasks.example.com/sync";
+    let link = PrioWasm::pair_link(server.into(), "grant_1".into(), raw.clone())
+        .ok()
+        .expect("link");
+    assert!(link.starts_with("prio://pair?"), "{link}");
+    let v = json(&PrioWasm::parse_pair_code(link.clone()).ok().expect("parse"));
+    assert_eq!(
+        v,
+        serde_json::json!({"kind": "pair", "server": server, "grant": "grant_1", "key": raw})
+    );
+    // Upper case scheme and kind are accepted.
+    let upper = link.replacen("prio://pair", "PRIO://PAIR", 1);
+    let v = json(&PrioWasm::parse_pair_code(upper).ok().expect("upper"));
+    assert_eq!(v["kind"], "pair");
+
+    // A legacy join link gives the account's client id and the raw key.
+    let legacy = PrioWasm::generate_key("https://old.example.com".into());
+    let id = PrioWasm::key_client_id(legacy.clone()).ok().expect("id");
+    let raw_legacy = json(&PrioWasm::parse_key(legacy.clone()).ok().unwrap())["key"].clone();
+    let v = json(
+        &PrioWasm::parse_pair_code(format!("prio://join?key={legacy}"))
+            .ok()
+            .expect("join"),
+    );
+    assert_eq!(
+        v,
+        serde_json::json!({"kind": "join", "server": null, "key": raw_legacy, "client_id": id})
+    );
+
+    let e = PrioWasm::parse_pair_code("nope".into()).err().expect("bad");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = PrioWasm::pair_link("nope".into(), "g".into(), raw)
+        .err()
+        .expect("bad server");
+    assert_eq!(err_kind(e), "invalid_input");
+}
+
+#[wasm_bindgen_test]
+fn strength_scores() {
+    let v = json(
+        &PrioWasm::strength("password1".into(), "[]".into())
+            .ok()
+            .expect("weak"),
+    );
+    assert!(v["score"].as_u64().unwrap() < 3, "{v}");
+    assert!(v["warning"].is_string(), "{v}");
+    let v = json(
+        &PrioWasm::strength("vX9#qL2!mZ7$wR4@tK8%".into(), "[]".into())
+            .ok()
+            .expect("strong"),
+    );
+    assert!(v["score"].as_u64().unwrap() >= 3, "{v}");
+    // The inputs count against the password.
+    let inputs = r#"["rosalind.franklin@example.test","rosalind.franklin"]"#;
+    let v = json(
+        &PrioWasm::strength("rosalindfranklin".into(), inputs.into())
+            .ok()
+            .unwrap(),
+    );
+    assert!(v["score"].as_u64().unwrap() < 3, "{v}");
+    let e = PrioWasm::strength("x".into(), "nope".into())
+        .err()
+        .expect("bad inputs");
+    assert_eq!(err_kind(e), "invalid_input");
+}
+
+fn session_cfg(token: &str) -> String {
+    serde_json::json!({
+        "server": SERVER,
+        "token": token,
+        "client_id": "6f1c2d3e-4b5a-4c6d-8e7f-0123456789ab",
+        "key": PrioWasm::new_key(),
+        "key_format": 2,
+    })
+    .to_string()
+}
+
+#[wasm_bindgen_test]
+async fn session_config_rejects_a_bad_token() {
+    let p = open(&db()).await;
+    let bad = "not-a-token-secret";
+    let e = p
+        .sync_session(session_cfg(bad))
+        .await
+        .err()
+        .expect("bad token");
+    let v: JsValue = e.into();
+    let msg = js_sys::Reflect::get(&v, &"message".into())
+        .unwrap()
+        .as_string()
+        .unwrap();
+    assert_eq!(json(&msg)["kind"], "invalid_input");
+    assert!(!msg.contains(bad), "{msg}");
+    let e = PrioWasm::probe_session(session_cfg(bad))
+        .await
+        .err()
+        .expect("bad token");
+    assert_eq!(err_kind(e), "invalid_input");
+    // Malformed JSON, or a field of the wrong type, names no value.
+    let secret_key = "k".repeat(43);
+    let cfg = serde_json::json!({
+        "server": SERVER, "token": "t".repeat(43), "client_id": "x",
+        "key": secret_key, "key_format": "two",
+    })
+    .to_string();
+    let e = p
+        .check_join_session(cfg, None)
+        .await
+        .err()
+        .expect("bad cfg");
+    let msg = err_message(e);
+    assert!(!msg.contains(&secret_key) && !msg.contains("two"), "{msg}");
+    // A good config gets as far as the network (nothing listens there).
+    let good = session_cfg(&"t".repeat(43));
+    let out = PrioWasm::probe_session(good).await.ok().expect("probe");
+    assert_eq!(out, "unreachable");
+}
