@@ -125,6 +125,29 @@ fn get(port: u16, path: &str) -> Option<String> {
     Some(answer)
 }
 
+/// Whether an environment variable counts as set: an empty one doesn't.
+fn is_set(v: Option<std::ffi::OsString>) -> bool {
+    v.is_some_and(|v| !v.is_empty())
+}
+
+/// Removes a directory when dropped, unless it was handed on with
+/// [`DirGuard::keep`]: so a panic while starting a server leaves nothing.
+struct DirGuard(Option<std::path::PathBuf>);
+
+impl DirGuard {
+    fn keep(mut self) -> std::path::PathBuf {
+        self.0.take().expect("the guard still holds its dir")
+    }
+}
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.0 {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 /// Starts a fresh prio-server ([`prio_server_bin`]) with `PREFIX=/sync`,
 /// open signup, no email, rate limits out of the way, and
 /// `ALLOW_ANY_CLIENT` set to `allow_any_client`; returns once `/healthz`
@@ -138,7 +161,7 @@ fn get(port: u16, path: &str) -> Option<String> {
 pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
     let bin = prio_server_bin();
     if !bin.is_file() {
-        if std::env::var_os("CI").is_some() {
+        if is_set(std::env::var_os("CI")) {
             panic!(
                 "{} must exist when CI is set (cargo build -p prio-server)",
                 bin.display()
@@ -173,6 +196,7 @@ fn try_spawn_prio_server(
         .port();
     let dir = std::env::temp_dir().join(format!("prio-server-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("create the server's data dir");
+    let guard = DirGuard(Some(dir.clone()));
     let unlimited = || "100000".to_string();
     let env: Vec<(&'static str, String)> = vec![
         ("LISTEN", format!("127.0.0.1:{port}")),
@@ -189,34 +213,24 @@ fn try_spawn_prio_server(
         ("LOG_LEVEL", "info".into()),
     ];
     let log_path = dir.join("server.log");
-    let opened = std::fs::File::create(&log_path).and_then(|out| Ok((out.try_clone()?, out)));
-    let (out, err) = match opened {
-        Ok(files) => files,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            panic!("create the server's log: {e}");
-        }
-    };
-    let child = match Command::new(bin)
+    let (out, err) = std::fs::File::create(&log_path)
+        .and_then(|out| Ok((out.try_clone()?, out)))
+        .unwrap_or_else(|e| panic!("create the server's log: {e}"));
+    let child = Command::new(bin)
         .envs(env.iter().map(|(k, v)| (*k, v)))
         .env_remove("SMTP_URL")
         .env_remove("SMTP_FROM")
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
         .spawn()
-    {
-        Ok(child) => child,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            panic!("start {}: {e}", bin.display());
-        }
-    };
+        .unwrap_or_else(|e| panic!("start {}: {e}", bin.display()));
     let mut server = PrioServer {
         url: format!("http://127.0.0.1:{port}/sync"),
         bin: bin.to_path_buf(),
         env,
         child,
-        dir,
+        // From here on the server's Drop removes it.
+        dir: guard.keep(),
     };
     let log = || std::fs::read_to_string(&log_path).unwrap_or_default();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -579,4 +593,30 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
         }
     });
     FaultProxy { url, faults }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_variable_counts_as_unset() {
+        assert!(!is_set(None));
+        assert!(!is_set(Some("".into())));
+        assert!(is_set(Some("1".into())));
+    }
+
+    #[test]
+    fn the_guard_removes_its_dir_unless_kept() {
+        let base = std::env::temp_dir();
+        let gone = base.join(format!("prio-guard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&gone).unwrap();
+        drop(DirGuard(Some(gone.clone())));
+        assert!(!gone.exists());
+        let kept = base.join(format!("prio-guard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&kept).unwrap();
+        let path = DirGuard(Some(kept.clone())).keep();
+        assert!(path.exists());
+        std::fs::remove_dir_all(&path).unwrap();
+    }
 }

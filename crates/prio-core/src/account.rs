@@ -198,6 +198,7 @@ pub struct AccountApi<H: Http> {
 #[derive(Deserialize)]
 struct ErrorBody {
     error: String,
+    #[serde(default)]
     message: String,
     #[serde(default)]
     scope: Option<String>,
@@ -236,8 +237,8 @@ pub fn error_of(resp: &HttpResponse) -> PrioError {
         }
     } else {
         match parsed {
-            Some(b) => redact(&b.message),
-            None => format!("the server answered HTTP {status}"),
+            Some(b) if !b.message.is_empty() => redact(&b.message),
+            _ => format!("the server answered HTTP {status}"),
         }
     };
     PrioError::Account {
@@ -685,5 +686,25 @@ mod tests {
         assert_eq!(body(0), json!({ "name": "n", "scopes": ["sync"] }));
         assert_eq!(body(1)["expires_days"], json!(30));
         assert_eq!(body(2)["expires_ms"], json!(99));
+    }
+
+    #[test]
+    fn an_error_body_without_a_message_still_parses() {
+        let resp = HttpResponse {
+            status: 400,
+            body: br#"{"error":"email_invalid"}"#.to_vec(),
+            retry_after: None,
+        };
+        match error_of(&resp) {
+            PrioError::Account {
+                status,
+                code,
+                message,
+            } => {
+                assert_eq!((status, code.as_str()), (400, "email_invalid"));
+                assert_eq!(message, "the server answered HTTP 400");
+            }
+            e => panic!("{e:?}"),
+        }
     }
 }
