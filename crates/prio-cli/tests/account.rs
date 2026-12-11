@@ -159,6 +159,11 @@ fn login_with_a_wrong_key_saves_nothing() {
     for f in ["session.token", "encryption.key", "account.json"] {
         assert!(!a.join(f).exists(), "{f}");
     }
+    // The end of input at the key prompt is an error, not an empty answer.
+    let out = login(a, &srv.url, &acct.email, &[], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains("stdin ended"), "{}", out.all());
+    assert!(!out.stdout.contains(SAVE_THESE));
     // An empty answer on an account with data is an error, not a new key.
     let out = login(a, &srv.url, &acct.email, &[""], &[]);
     assert_eq!(out.code, 1, "{}", out.all());
@@ -187,6 +192,11 @@ fn login_with_a_matching_legacy_key_keeps_the_replica() {
         legacy.all()
     );
     assert!(a.join("last_client_id").exists());
+    // Another device of the account, synced before the migration: a rebuild
+    // or upload would give it a history that isn't its own.
+    let e = engine();
+    block_on(e.sync(acct.config(false))).unwrap();
+    assert_eq!(titles(&e), ["synced before"]);
     ok(a, &["add", "offline edit"]);
 
     // Only the password is asked: the stored key's client id matches.
@@ -199,8 +209,9 @@ fn login_with_a_matching_legacy_key_keeps_the_replica() {
             .trim(),
         acct.key.to_raw()
     );
-    // The same replica kept syncing: the unsynced edit reached the server.
-    let e = engine();
+    // The same replica kept syncing: no upload, and the other device's
+    // plain sync (no HistoryMismatch) gets the unsynced edit.
+    assert!(!a.join("upload-pending.json").exists());
     block_on(e.sync(acct.config(false))).unwrap();
     assert_eq!(titles(&e), ["offline edit", "synced before"]);
     let again = ok(a, &["sync"]);
@@ -398,6 +409,37 @@ fn server_change_while_signed_in_points_to_login() {
         "{err}"
     );
     assert_eq!(saved_server(a), srv.url);
+    // A bare key doesn't override the session.
+    let key = block_on(Account::legacy(&srv)).legacy_key().encode();
+    let out = run_env(a, &["sync"], "", &[("PRIO_SYNC_KEY", &key)]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("This device is signed in"),
+        "{}",
+        out.all()
+    );
+}
+
+#[test]
+fn sync_of_a_disabled_account_says_so() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    // Unverified too (no email on the test server): that isn't the reason.
+    let acct = new_account(&srv);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    login_ok(a, &srv.url, &acct.email, &[""], &[]);
+    srv.admin(&["disable", &acct.email]);
+    let out = run(a, &["sync"], "");
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr
+            .contains("This account is disabled. Ask the server's operator."),
+        "{}",
+        out.all()
+    );
+    assert!(!out.stderr.contains("Confirm your email"), "{}", out.all());
 }
 
 #[test]
@@ -562,4 +604,133 @@ fn no_secret_in_any_output() {
         "{}",
         info.all()
     );
+}
+
+#[test]
+fn key_stdin_without_a_terminal_reads_the_password_first() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let acct = new_account(&srv);
+    let e = engine();
+    add(&e, "piped");
+    block_on(e.sync(acct.config(false))).unwrap();
+    let words = acct.key.to_words();
+    let password = prio_core::test_support::TEST_PASSWORD;
+    let args = |extra: &'static str| {
+        let mut v = vec![
+            "login".to_string(),
+            "--server".into(),
+            srv.url.clone(),
+            "--email".into(),
+            acct.email.clone(),
+            "--key-stdin".into(),
+        ];
+        if !extra.is_empty() {
+            v.push(extra.into());
+        }
+        v
+    };
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let argv = args("");
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    // The key first is the wrong order: it is never sent as the password
+    // (the key line is taken as the password and is wrong).
+    let Some(out) = run_without_tty(a, &argv, &format!("{words}\n{password}\n")) else {
+        return;
+    };
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(!a.join("session.token").exists());
+    // The documented order: the password line, then the key.
+    let out = run_without_tty(a, &argv, &format!("{password}\n{words}\n")).unwrap();
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    for s in [words.as_str(), password] {
+        assert!(!out.stdout.contains(s) && !out.stderr.contains(s));
+    }
+    assert_eq!(cli_titles(a), ["piped"]);
+    // --key-stdin needs --email.
+    let out = run(
+        a,
+        &["login", "--server", &srv.url, "--key-stdin"],
+        &format!("{password}\n{words}\n"),
+    );
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("--key-stdin needs --email"),
+        "{}",
+        out.all()
+    );
+}
+
+#[test]
+fn legacy_device_after_a_rotation_is_offered_rejoin() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    // A legacy device (bare prio1 key, plain route) that hasn't signed in.
+    let acct = block_on(Account::legacy(&srv));
+    let l = tempfile::tempdir().unwrap();
+    let l = l.path();
+    ok(l, &["add", "shared"]);
+    ok(l, &["add", "other"]);
+    ok(l, &["key-set", &acct.legacy_key().encode()]);
+    ok(l, &["sync"]);
+    let ea = engine();
+    block_on(ea.sync(acct.config(false))).unwrap();
+    // L, offline: an edit that never synced.
+    let v = json(l, &["show"]);
+    let id = v["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["task"]["title"] == "shared")
+        .unwrap()["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(l, &["edit", &id, "--title", "from L"]);
+
+    // Another device replaces the key.
+    let pending = block_on(api(&acct).rotate_begin(&acct.session, &acct.password)).unwrap();
+    let new_key = EncryptionKey::generate();
+    let up = SyncConfig::session(
+        &acct.server,
+        &acct.session,
+        pending,
+        &new_key,
+        KeyFormat::Raw,
+        false,
+    );
+    block_on(ea.upload_to_server(up)).unwrap();
+    let (client_id, format) =
+        block_on(api(&acct).rotate_commit(&acct.session, &acct.password)).unwrap();
+    let rotated = Account {
+        client_id,
+        key: new_key.clone(),
+        format,
+        ..acct.clone()
+    };
+
+    // L signs in with the new words: asked, with --rejoin recommended.
+    let new_words = new_key.to_words();
+    let out = login(l, &srv.url, &acct.email, &[&new_words], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains(
+            "--rejoin (same tasks under a new key: keeps this device's changes) (recommended)"
+        ),
+        "{}",
+        out.all()
+    );
+    let out = login_ok(l, &srv.url, &acct.email, &[&new_words], &["--rejoin"]);
+    assert!(
+        out.stdout
+            .contains("1 change from this device was added after the key change."),
+        "{}",
+        out.all()
+    );
+    assert_eq!(cli_titles(l), ["from L", "other"]);
+    block_on(ea.sync(rotated.config(false))).unwrap();
+    assert_eq!(titles(&ea), ["from L", "other"]);
 }

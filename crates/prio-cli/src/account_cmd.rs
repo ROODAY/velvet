@@ -120,11 +120,30 @@ pub async fn login(engine: &Engine, dir: &Path, json: bool, args: LoginArgs) -> 
         None => saved_server(dir)
             .ok_or_else(|| anyhow!("no server set: run `prio login --server <url>`"))?,
     };
+    if args.key_stdin {
+        // The key comes on stdin, so nothing else may: the password is read
+        // from the terminal (stdin only when there is none, its first line).
+        if prompt::stdin_is_terminal() {
+            bail!(
+                "--key-stdin reads the key from piped stdin. Without a pipe, leave it out and type the key at the hidden prompt."
+            );
+        }
+        if args.email.is_none() {
+            bail!("--key-stdin needs --email.");
+        }
+    }
     let email = match &args.email {
         Some(e) => e.trim().to_string(),
         None => prompt::line("Email: ")?,
     };
-    let password = prompt::secret("Password: ")?;
+    let password = if args.key_stdin {
+        match prompt::tty_secret("Password: ")? {
+            Some(p) => p,
+            None => prompt::stdin_secret("Password: ")?,
+        }
+    } else {
+        prompt::secret("Password: ")?
+    };
     let device = args.device_name.clone().unwrap_or_else(default_device_name);
     let api = api(&server)?;
     let signed = match api.login(&email, &password, &device).await {
@@ -306,17 +325,22 @@ async fn signed_in(
             }
         }
         None => {
-            if engine.check_join(cfg.clone(), last).await?.ask {
-                bail!(
-                    "This account already has tasks and so does this device: rerun `prio login` with --merge, --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)."
-                );
+            // A device that synced this server under another client id may
+            // hold the same tasks under a replaced key: always ask then,
+            // even when every task id is already on the server (the join
+            // would otherwise go ahead without the conflict check).
+            let here_before = synced_here(dir, server, last);
+            let replaced =
+                here_before && last.is_some_and(|l| l != client_id) && found == KeyCheck::Unlocks;
+            if replaced || engine.check_join(cfg.clone(), last).await?.ask {
+                return Err(anyhow!(join_question(here_before)));
             }
             engine.join(cfg, last, None).await.map_err(explain)?
         }
     };
 
-    // Saved only now, after the join succeeded.
-    files::write_session(dir, &signed.session)?;
+    // Saved only now, after the join succeeded; the session last, so a
+    // failure before it revokes a session nothing refers to.
     files::write_encryption_key(dir, &key)?;
     files::write_account(
         dir,
@@ -327,11 +351,17 @@ async fn signed_in(
             key_format: signed.key_format as u8,
         },
     )?;
-    files::write_server(dir, server, Some(Utc::now()))?;
     write_last_client(dir, client_id);
+    files::write_session(dir, &signed.session)?;
+    // Signed in from here on: what's left only warns.
+    if let Err(e) = files::write_server(dir, server, Some(Utc::now())) {
+        eprintln!("warning: {e}");
+    }
     if matches!(source, KeySource::Legacy) {
         // encryption.key holds the same secret now.
-        files::remove(dir, files::KEY_FILE)?;
+        if let Err(e) = files::remove(dir, files::KEY_FILE) {
+            eprintln!("warning: {e}");
+        }
     }
     if json {
         let mut v = serde_json::json!({
@@ -443,7 +473,12 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
             Err(PrioError::Account { code, .. }) if code == "missing_scope" => {
                 bail!(NO_ACCOUNT_READ)
             }
-            Err(PrioError::SignedOut) => bail!(SIGNED_OUT),
+            Err(PrioError::SignedOut) => {
+                if !from_env {
+                    files::remove(dir, files::SESSION_FILE)?;
+                }
+                bail!(SIGNED_OUT)
+            }
             Err(e) => return Err(e.into()),
         },
     };
@@ -593,20 +628,67 @@ async fn rejected_why(
     client_id: Uuid,
     e: PrioError,
 ) -> anyhow::Error {
-    let me = match api(server) {
-        Ok(api) => api.me(session).await,
+    let Ok(api) = api(server) else {
+        return e.into();
+    };
+    let me = match api.me(session).await {
+        Ok(me) => me,
+        Err(PrioError::EmailUnconfirmed) => return PrioError::EmailUnconfirmed.into(),
+        Err(PrioError::Account { code, .. }) if code == "account_disabled" => {
+            return anyhow!("This account is disabled. Ask the server's operator.");
+        }
+        // e.g. a token without account:read: nothing more to learn.
         Err(_) => return e.into(),
     };
-    match me {
-        Ok(me) if me.client_id != client_id => anyhow!(
+    if me.client_id != client_id {
+        return anyhow!(
             "This account's encryption key was replaced. Run `prio login` with the new key."
-        ),
-        Ok(me) if !me.email_verified => PrioError::EmailUnconfirmed.into(),
-        Err(PrioError::EmailUnconfirmed) => PrioError::EmailUnconfirmed.into(),
-        Err(PrioError::Account { code, .. }) if code == "account_disabled" => {
-            anyhow!("This account is disabled. Ask the server's operator.")
-        }
-        _ => e.into(),
+        );
+    }
+    // Unverified matters only where the server requires confirmation (on a
+    // server without email every account is unverified).
+    if !me.email_verified && api.info().await.is_ok_and(|i| i.email_confirmation) {
+        return PrioError::EmailUnconfirmed.into();
+    }
+    let lacks_sync = api.sessions(session).await.is_ok_and(|all| {
+        all.iter()
+            .any(|s| s.current && !s.scopes.iter().any(|sc| sc == "sync"))
+    });
+    if lacks_sync {
+        return anyhow!(
+            "This token lacks the sync scope: create a token with the sync scope to sync."
+        );
+    }
+    e.into()
+}
+
+/// Whether this device synced this server before (a `last_client_id`, and
+/// the saved server or a legacy key's is this one): then the account's
+/// tasks are likely this device's own, under a new key.
+fn synced_here(dir: &Path, server: &ServerUrl, last: Option<Uuid>) -> bool {
+    if last.is_none() {
+        return false;
+    }
+    let legacy = files::read_key_file(dir)
+        .ok()
+        .and_then(|k| prio_core::sync::SyncKey::decode(&k).ok())
+        .and_then(|k| ServerUrl::parse(&k.url).ok());
+    read_server(dir).is_some_and(|s| s.url == *server) || legacy.is_some_and(|u| u == *server)
+}
+
+/// The question when both this device and the account have tasks.
+/// `recommend_rejoin`: this device synced this server before.
+pub fn join_question(recommend_rejoin: bool) -> String {
+    let rejoin = "--rejoin (same tasks under a new key: keeps this device's changes)";
+    let rest = "--merge (keeps both sides' tasks), --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)";
+    if recommend_rejoin {
+        format!(
+            "This account already has tasks and so does this device, which synced with this server before: its key was probably replaced. Rerun `prio login` with {rejoin} (recommended), or {rest}."
+        )
+    } else {
+        format!(
+            "This account already has tasks and so does this device: rerun `prio login` with {rejoin}, {rest}."
+        )
     }
 }
 
@@ -728,6 +810,69 @@ mod tests {
             changes_added(3),
             "3 changes from this device were added after the key change."
         );
+    }
+
+    /// `rejected_why` against a canned account API: `me` (unverified, the
+    /// same client id), `info` and `sessions` (the caller's scopes).
+    fn rejected_with(email_confirmation: bool, scopes: &str) -> String {
+        let id = Uuid::new_v4();
+        let scopes = scopes.to_string();
+        let url = prio_core::test_support::http_server(move |path| {
+            let body = if path.ends_with("/me") {
+                format!(
+                    r#"{{"email":"e@example.test","email_verified":false,"client_id":"{id}","key_format":2,"allow_taskwarrior":false}}"#
+                )
+            } else if path.ends_with("/info") {
+                format!(
+                    r#"{{"signup":"open","smtp":false,"email_confirmation":{email_confirmation},"version":"t"}}"#
+                )
+            } else {
+                format!(
+                    r#"[{{"id":1,"kind":"token","name":"agent","scopes":{scopes},"created_ms":0,"last_used_ms":0,"expires_ms":null,"current":true}}]"#
+                )
+            };
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        });
+        let server = ServerUrl::parse(&url).unwrap();
+        let session = Session::new("a".repeat(43)).unwrap();
+        let e = PrioError::SyncRejected("the server answered 403".into());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(rejected_why(&server, &session, id, e))
+            .to_string()
+    }
+
+    #[test]
+    fn unverified_means_unconfirmed_only_where_confirmation_is_required() {
+        const CONFIRM: &str =
+            "Confirm your email to start syncing. Your tasks are safe on this device.";
+        // No email on the server: every account is unverified.
+        let no_sync = rejected_with(false, r#"["account:read"]"#);
+        assert!(no_sync.contains("sync scope"), "{no_sync}");
+        assert!(!no_sync.contains(CONFIRM));
+        let other = rejected_with(false, r#"["sync","account:read"]"#);
+        assert_eq!(other, "sync rejected: the server answered 403");
+        assert_eq!(rejected_with(true, r#"["sync","account:read"]"#), CONFIRM);
+    }
+
+    #[test]
+    fn join_question_always_offers_rejoin() {
+        for recommend in [false, true] {
+            let q = join_question(recommend);
+            assert!(
+                q.contains("--rejoin (same tasks under a new key: keeps this device's changes)"),
+                "{q}"
+            );
+            assert!(
+                q.contains("--merge") && q.contains("--keep-local") && q.contains("--keep-server")
+            );
+            assert_eq!(q.contains("(recommended)"), recommend, "{q}");
+        }
     }
 
     #[test]

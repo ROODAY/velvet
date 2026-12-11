@@ -56,6 +56,7 @@ fn dir_secrets(data: &Path) -> Vec<String> {
 /// `env`) appears in what it printed.
 pub fn run_env(data: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Out {
     let mut secrets = dir_secrets(data);
+    secrets.push(prio_core::test_support::TEST_PASSWORD.to_string());
     let mut cmd = Command::cargo_bin("prio").unwrap();
     for v in ENV {
         cmd.env_remove(v);
@@ -89,6 +90,51 @@ pub fn run_env(data: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) ->
         );
     }
     out
+}
+
+/// Runs `prio --data <data> <args>` with no terminal at all (on Windows a
+/// detached process, so `CONIN$` can't open), feeding `stdin`. `None` on unix
+/// when this test process has a terminal (`/dev/tty` opens), so the child
+/// would too.
+pub fn run_without_tty(data: &Path, args: &[&str], stdin: &str) -> Option<Out> {
+    use std::io::Write;
+    #[cfg(not(windows))]
+    if std::fs::File::open("/dev/tty").is_ok() {
+        eprintln!("this test needs a process without a terminal; skipping");
+        return None;
+    }
+    let bin = assert_cmd::cargo::cargo_bin("prio");
+    let mut cmd = std::process::Command::new(bin);
+    for v in ENV {
+        cmd.env_remove(v);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        cmd.creation_flags(DETACHED_PROCESS);
+    }
+    let mut child = cmd
+        .arg("--data")
+        .arg(data)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    Some(Out {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    })
 }
 
 pub fn run(data: &Path, args: &[&str], stdin: &str) -> Out {

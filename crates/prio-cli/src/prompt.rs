@@ -6,13 +6,17 @@
 use anyhow::{Context, Result};
 use std::io::{BufRead, IsTerminal, Write};
 
-/// The next line of stdin without its line ending; empty at the end of input.
+/// The next line of stdin without its line ending. The end of input is an
+/// error, not an empty answer.
 fn read_line() -> Result<String> {
     let mut s = String::new();
-    std::io::stdin()
+    let n = std::io::stdin()
         .lock()
         .read_line(&mut s)
         .context("cannot read from stdin")?;
+    if n == 0 {
+        anyhow::bail!("no answer: stdin ended");
+    }
     let end = s.trim_end_matches(['\r', '\n']).len();
     s.truncate(end);
     Ok(s)
@@ -38,7 +42,36 @@ pub fn secret(text: &str) -> Result<String> {
     stdin_secret(text)
 }
 
-/// A hidden answer read from stdin even on a terminal (`--key-stdin`).
+pub fn stdin_is_terminal() -> bool {
+    std::io::stdin().is_terminal()
+}
+
+/// Whether this process can open its terminal (`/dev/tty`, or `CONIN$` on
+/// Windows), whatever stdin is.
+fn has_tty() -> bool {
+    #[cfg(windows)]
+    let path = "CONIN$";
+    #[cfg(not(windows))]
+    let path = "/dev/tty";
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .is_ok()
+}
+
+/// A hidden answer typed on the terminal even when stdin is piped; `None`
+/// when there is no terminal.
+pub fn tty_secret(text: &str) -> Result<Option<String>> {
+    if !has_tty() {
+        return Ok(None);
+    }
+    rpassword::prompt_password(text)
+        .map(Some)
+        .context("cannot read the answer")
+}
+
+/// A hidden answer read from stdin.
 pub fn stdin_secret(text: &str) -> Result<String> {
     label(text);
     let answer = read_line()?;

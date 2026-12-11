@@ -161,7 +161,9 @@ enum Cmd {
         /// The account's email. Default: asked.
         #[arg(long)]
         email: Option<String>,
-        /// Read the key from stdin, even on a terminal (for scripts).
+        /// Read the key from piped stdin (for scripts); needs --email. The
+        /// password is then typed on the terminal. With no terminal at all,
+        /// stdin's first line is the password and the next line the key.
         #[arg(long)]
         key_stdin: bool,
         /// This device's name in the account's device list.
@@ -626,6 +628,13 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             } else {
                 SyncMode::Plain
             };
+            let has_session = dir.join(files::SESSION_FILE).exists()
+                || std::env::var("PRIO_TOKEN").is_ok_and(|v| !v.trim().is_empty());
+            if key.is_some() && has_session {
+                bail!(
+                    "This device is signed in, so it syncs with its session: `--key` and PRIO_SYNC_KEY are for devices that aren't. Unset PRIO_SYNC_KEY, or run `prio logout` first."
+                );
+            }
             match account_cmd::session_sync(dir).await? {
                 Some(s) => account_cmd::sync(engine, dir, json, s, mode).await?,
                 None if dir.join(files::ACCOUNT_FILE).exists() && key.is_none() => {
