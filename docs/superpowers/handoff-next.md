@@ -42,7 +42,7 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged, for the next agent,
   - `Medium_Phone_API_36.0` (AVD folder `Medium_Phone.avd`) for everyday work. It has 4 GB RAM since 2026-12-10; the old config is backed up next to it as `config.ini.bak-2026-12-10`.
   - `prio-ci-34` (API 34, google_apis, x86_64, pixel_6, 2 GB, 2 cores, swiftshader) matches CI exactly. Use it to reproduce CI-only emulator failures, cold-booted with `-wipe-data`. It's how this session's hang was found.
 - **Local wasm build:** LLVM is installed (winget). In Git Bash: `export PATH="/c/Program Files/LLVM/bin:$PATH" CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar`, then `npm run wasm` in `apps/web`.
-- **Worktrees:** only `prio-main` exists now. Make a new one per branch under `C:\Users\<you>\Code\worktrees\` and remove it once merged.
+- **Checkout:** the owner's main checkout is `C:\Users\<you>\Code\Prio-Client`, on `main` tracking `public` (since 2026-12-10; the `prio-main` worktree is gone). Do branch work in a worktree per branch under `C:\Users\<you>\Code\worktrees\`, made from it, and remove it once merged.
 - **Keystore:** `C:\Users\<you>\.prio\release.jks`. The signing config is the worktree's git-ignored `apps/mobile/android/key.properties`. If it's missing, ask the owner.
 
 ## Next items
@@ -150,8 +150,7 @@ It needs its own brainstorm. A is done, so the server setting is ready for it. Q
 ## Standing rules
 
 Same as `handoff-phase4.md` → "Standing rules", plus:
-- **Work in worktrees** under `C:\Users\<you>\Code\worktrees\`. `prio-main` tracks `public/main`. Never use Agent `isolation: "worktree"`.
-- **Never touch the primary checkout** `C:\Users\<you>\Code\Prio-Client`.
+- **Keep `Prio-Client` on `main` and clean;** the owner uses it. `git pull` there is fine. Do branch work in worktrees under `C:\Users\<you>\Code\worktrees\`. Never use Agent `isolation: "worktree"` (it nests inside Prio-Client).
 - **Push only to `public`** (github.com/ROODAY/prio), never to `origin` (the archived Prio-App/prio).
 - **Commits are signed.** Don't push unsigned commits.
 - **New dependencies need the owner's OK.**
