@@ -1,6 +1,6 @@
 # Handoff: next session
 
-Written 2026-12-07 at the end of a session, for the next agent, who starts with a clean context. It covers where things stand and the candidate next items. **The owner picks which item comes next:** ask before you start one. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
+Written 2026-12-07, updated 2026-12-10 after A (#19) merged, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** Start D with a brainstorm (superpowers:brainstorming); the open questions are under D. Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
 ## State of the world
 
@@ -14,7 +14,8 @@ Written 2026-12-07 at the end of a session, for the next agent, who starts with 
 - **The owner's deployment** runs on the owner's server, behind Traefik, and is tailnet-only.
   - **Sync server:** `https://prio.ts.rooday.com/sync`, moved there from `prio.rooday.com` this session with its data intact. `prio.rooday.com` is reserved for the public website. That site is a separate private repo, which another agent is building from its own handoff. It isn't this agent's job.
   - **Web app:** `https://prio.ts.rooday.com`.
-  - **Compose PR ROODAY/docker-compose#110** (prio-web 0.3.0 → 0.3.1, which brings the favicon) is open. **The owner merges it.** Check whether it has been merged.
+  - **Compose PR ROODAY/docker-compose#110** (prio-web 0.3.1) is merged.
+  - **The owner is holding the next compose update until D is done,** so the deployment still runs 0.3.1 and there's one account move.
 - **The owner's data is in Prio.** The Takeout cut-over is done. The import carries lists, subtasks, stars, times and deadlines. Claude re-created the repeats with the CLI and checked the result against Google read-only in Chrome. The default list carries Google's name ("Inbox"; #10).
   - Devices: the CLI on this machine (`%APPDATA%\prio-cli`, already on the new URL), the web app, and the Pixel (signed 0.3.1).
   - **Never handle the sync key.** Don't print it, ask for it, or type it anywhere. The owner runs anything that prints it in their own terminal, not through `!`.
@@ -31,23 +32,25 @@ Written 2026-12-07 at the end of a session, for the next agent, who starts with 
   - #12: README and `docs/self-hosting.md` (Caddy).
   - #14 and #16: the instant-sync and server-URL designs.
   - #15: prio-push.
+- **Merged 2026-12-10:** #19, A (server URL as a per-device setting, server moves, safe uploads). Not released yet; it ships with D.
 - **iOS is deferred** until the owner says otherwise.
 
 ### Tools on this machine
 - **Docker** runs only inside WSL: `wsl -e docker ...`.
 - **The owner's Pixel** is reachable over `adb` when plugged in and unlocked (serial `<adb-serial>`). It has a second profile that `adb` can't reach, so pass `--user 0` to `adb install` and `pm`.
 - **Emulators:**
-  - `Medium_Phone_API_36.0` for everyday work.
+  - `Medium_Phone_API_36.0` (AVD folder `Medium_Phone.avd`) for everyday work. It has 4 GB RAM since 2026-12-10; the old config is backed up next to it as `config.ini.bak-2026-12-10`.
   - `prio-ci-34` (API 34, google_apis, x86_64, pixel_6, 2 GB, 2 cores, swiftshader) matches CI exactly. Use it to reproduce CI-only emulator failures, cold-booted with `-wipe-data`. It's how this session's hang was found.
+- **Local wasm build:** LLVM is installed (winget). In Git Bash: `export PATH="/c/Program Files/LLVM/bin:$PATH" CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar`, then `npm run wasm` in `apps/web`.
+- **Worktrees:** only `prio-main` exists now. Make a new one per branch under `C:\Users\<you>\Code\worktrees\` and remove it once merged.
 - **Keystore:** `C:\Users\<you>\.prio\release.jks`. The signing config is the worktree's git-ignored `apps/mobile/android/key.properties`. If it's missing, ask the owner.
 
-## Candidate next items (owner chooses)
+## Next items
 
-Suggested order, with reasons. Confirm with the owner first.
+The owner's order: **D, then billing.** B and C are independent and can come later.
 
-### A. Server URL as a per-device setting (done, in PR)
-**Spec:** [`specs/2026-12-07-server-url-setting-design.md`](specs/2026-12-07-server-url-setting-design.md). **Plan:** [`plans/2026-12-10-server-url-setting.md`](plans/2026-12-10-server-url-setting.md). Branch `feat/server-url`.
-
+### A. Server URL as a per-device setting (done, merged as #19)
+**Spec:** [`specs/2026-12-07-server-url-setting-design.md`](specs/2026-12-07-server-url-setting-design.md). **Plan:** [`plans/2026-12-10-server-url-setting.md`](plans/2026-12-10-server-url-setting.md). 
 Done:
 - Each device stores its server address next to its key. Keys stay `prio1:` (item D replaces them), and a key's URL only fills in the server field.
 - CLI: `prio server [url] [--upload]`, `key-generate [--server]`, `key-set`, `key-info`, `join [--server]`. `key-url` is gone.
@@ -109,7 +112,12 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - never derive the encryption key from the password directly, because the server operator could brute-force weak passwords;
 - sign-in enforced in prio-push.
 
-It needs its own brainstorm. A is done, so the server setting is ready for it.
+It needs its own brainstorm. A is done, so the server setting is ready for it. Questions for the owner in that brainstorm:
+1. **Sign-in model:** username + password + a 1Password-style Secret Key (a weak password can't be brute-forced by the server operator; one more thing to keep for a new device), or password only (Bitwarden-style)?
+2. **Where sign-in lives:** prio-push (already in front of the sync server after B) or a separate small service? D may need B's prio-push routing first, or a slice of it.
+3. **Self-hosters:** accounts too, or can they keep a plain key?
+4. **Custom clients:** see the note below; this decides whether sign-in replaces the client id or sits beside it.
+5. **Migration:** the owner's devices (CLI, web, Pixel) must move to an account with no task loss. A one-time step is fine; the owner is the only user.
 
 **For D/billing, custom clients.** End-to-end encryption makes any client that speaks the TaskChampion protocol a full client, Taskwarrior included. Billing attaches to the hosted server.
 - Today the client_id is the only credential.
