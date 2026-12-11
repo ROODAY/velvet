@@ -730,7 +730,11 @@ async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResu
         .take_email_token(&body.token, EmailPurpose::Verify, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
-    state.db.set_verified(taken.account_id, true).await?;
+    {
+        // Shared, so the sweeper's exclusive section can't interleave.
+        let _writes = state.sync_writes.read().await;
+        state.db.set_verified(taken.account_id, true).await?;
+    }
     no_content()
 }
 
@@ -812,7 +816,11 @@ async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiRes
         .ok_or_else(token_invalid)?;
     let phc = hash(&state, body.new_password).await?;
     state.db.set_password(taken.account_id, &phc).await?;
-    state.db.set_verified(taken.account_id, true).await?;
+    {
+        // Shared (not across Argon2), so the sweeper can't interleave.
+        let _writes = state.sync_writes.read().await;
+        state.db.set_verified(taken.account_id, true).await?;
+    }
     state.db.revoke_sessions(taken.account_id, None).await?;
     state
         .db

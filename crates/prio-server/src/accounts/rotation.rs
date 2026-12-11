@@ -69,7 +69,9 @@ async fn has_versions(state: &AppState, client: Uuid) -> Result<bool, ApiError> 
 }
 
 /// Under the write lock: the account as it is now, if it still exists and
-/// the caller's session is still one of its sessions. A rotation commit that
+/// the caller's session is still one of its sessions and it is not disabled
+/// (`403 account_disabled`; the caller check already refuses that, this is
+/// defence in depth for an account disabled meanwhile). A rotation commit that
 /// finished after `authorize` may have changed the client id and revoked the
 /// session; the caller then gets `401 signed_out`.
 async fn current(state: &AppState, caller: &Caller) -> Result<Account, ApiError> {
@@ -79,6 +81,9 @@ async fn current(state: &AppState, caller: &Caller) -> Result<Account, ApiError>
         .account_by_id(caller.account.id)
         .await?
         .ok_or_else(signed_out)?;
+    if account.disabled {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
+    }
     let sessions = state.db.sessions(account.id).await?;
     if sessions.iter().any(|s| s.id == caller.session.id) {
         Ok(account)
@@ -126,11 +131,16 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
     if !has_versions(&state, rotation.pending_client_id).await? {
         return Err(conflict("rotation_incomplete"));
     }
-    let (old, new) = state
+    let committed = state
         .db
         .commit_rotation(account, caller.session.id, KEY_FORMAT)
-        .await?
-        .ok_or_else(|| conflict("no_rotation"))?;
+        .await?;
+    let Some((old, new)) = committed else {
+        // Refused: no rotation, or the rotating session was revoked after
+        // `current()` (revokes don't take the lock).
+        current(&state, &caller).await?;
+        return Err(conflict("no_rotation"));
+    };
     // The account has moved; a failed purge is logged (`purge`), not
     // undone, and the answer stays a success so the device moves too.
     let _ = purge(&state, old).await;

@@ -188,8 +188,9 @@ No data moves:
    0.3.x builds syncing on the plain route during the move; the address counts as confirmed, so
    they keep syncing with email confirmation on too.
 3. Open the printed link and set a password; then sign in on each device.
-4. When every device is on the new build, turn Allow Taskwarrior off (or keep it on to use
-   Taskwarrior; after rotating the key, turn it on again to use Taskwarrior with the new id).
+4. When every device is on the new build, turn Allow Taskwarrior off. To use Taskwarrior, rotate
+   the key first (a migrated account's key can't be typed into Taskwarrior, and the rotation
+   turns the switch off), then turn it on again.
 
 ## The prefix
 

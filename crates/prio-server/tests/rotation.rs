@@ -564,6 +564,22 @@ async fn a_begin_from_a_session_another_commit_revoked_is_signed_out() {
     assert_eq!(sync(&s, &token_a, pending, v).await.0, 200);
 }
 
+/// The caller check already refuses a disabled account before `current()`;
+/// `current()`'s own check is defence in depth for one disabled in between.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disabled_account_cannot_rotate() {
+    let dir = TempDir::new().unwrap();
+    let s = start_in(dir.path()).await;
+    let (token, old) = signup(&s, "ana@example.com").await;
+    let account = s.db.account_by_client_id(old).await.unwrap().unwrap();
+    s.db.set_disabled(account.id, true).await.unwrap();
+    for step in ["begin", "commit", "abort"] {
+        let a = rotate(&s, step, &token).await;
+        assert_eq!((a.status, a.error()), (403, "account_disabled"), "{step}");
+    }
+    assert_eq!(s.db.rotation(account.id).await.unwrap(), None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_commit_from_a_session_revoked_meanwhile_is_signed_out() {
     let dir = TempDir::new().unwrap();

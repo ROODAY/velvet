@@ -1127,7 +1127,8 @@ impl Db {
     /// `key_format` with Taskwarrior off, the rotation row goes, and every
     /// other session of the account is revoked (their push registrations and
     /// pairing grants with them). Returns `(old, new)` client ids, `None` if
-    /// there is no such rotation. Purging the old id's rows is the caller's.
+    /// there is no such rotation or the rotating session was revoked
+    /// meanwhile (revokes don't take `sync_writes`). Purging the old id's rows is the caller's.
     pub async fn commit_rotation(
         &self,
         account_id: i64,
@@ -1140,7 +1141,9 @@ impl Db {
                 .query_row(
                     "SELECT a.client_id, r.pending_client_id FROM rotations r
                      JOIN accounts a ON a.id = r.account_id
-                     WHERE r.account_id = ?1 AND r.session_id = ?2",
+                     WHERE r.account_id = ?1 AND r.session_id = ?2
+                       AND EXISTS (SELECT 1 FROM sessions s
+                                   WHERE s.id = ?2 AND s.account_id = ?1)",
                     params![account_id, session_id],
                     |r| Ok((uuid_at(r, 0)?, uuid_at(r, 1)?)),
                 )
@@ -1661,6 +1664,26 @@ mod tests {
             db.commit_rotation(a.id, rotating.id, 2).await.unwrap(),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn commit_refuses_a_revoked_rotating_session() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let (rotating, _) = device(&db, a.id).await;
+        let (other, _) = device(&db, a.id).await;
+        db.begin_rotation(a.id, client(10), rotating.id, NOW)
+            .await
+            .unwrap();
+        db.revoke_sessions(a.id, Some(other.id)).await.unwrap();
+        db.revoke_sessions(a.id, None).await.unwrap();
+        assert_eq!(
+            db.commit_rotation(a.id, rotating.id, 2).await.unwrap(),
+            None
+        );
+        let after = db.account_by_id(a.id).await.unwrap().unwrap();
+        assert_eq!(after.client_id, client(1));
+        assert!(db.rotation(a.id).await.unwrap().is_some());
     }
 
     #[tokio::test]

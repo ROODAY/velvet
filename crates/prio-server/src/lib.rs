@@ -292,6 +292,12 @@ impl PrioServer {
     /// the account deleted, so a failed purge is retried at the next sweep.
     async fn sweep_unconfirmed(&self, account: &accounts::db::Account) -> anyhow::Result<()> {
         let state = &self.state;
+        // Accounts with data are kept, so look before pausing every write.
+        let storage = state.sync_storage.clone();
+        let client = account.client_id;
+        if tokio::task::spawn_blocking(move || storage.has_versions(client)).await?? {
+            return Ok(());
+        }
         let _writes = state.sync_writes.write().await;
         let Some(account) = state
             .db
