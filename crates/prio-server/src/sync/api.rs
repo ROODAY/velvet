@@ -8,7 +8,8 @@
 //! `create_clients = true`).
 //!
 //! The handlers read the client id from the [`SyncClient`] request extension;
-//! whatever is mounted in front of them decides which ids get that far.
+//! the gate (`crate::gate`) in front of them decides which ids get that far,
+//! and marks writes it refuses with [`WriteBlocked`].
 //!
 //! The core's storage transactions are `!Send`, so its calls can't be awaited
 //! in an axum handler. Each runs on a blocking thread, driven there by
@@ -21,11 +22,11 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use serde::Deserialize;
 use taskchampion_sync_server_core::{
     AddVersionResult, GetVersionResult, NIL_VERSION_ID, ServerError, SnapshotUrgency, VersionId,
 };
@@ -33,6 +34,7 @@ use tracing::error;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::gate::refuse;
 
 /// The content type of history segments (opaque bytes).
 pub(crate) const HISTORY_SEGMENT_CONTENT_TYPE: &str =
@@ -54,8 +56,24 @@ pub(crate) struct SyncClient(pub(crate) Uuid);
 /// The session row that sent a request, when it came through a session.
 /// Its device isn't pushed about its own upload.
 #[derive(Clone, Copy, Debug)]
-#[allow(dead_code)] // inserted by the session route, which comes later
 pub(crate) struct SenderSession(pub(crate) i64);
+
+/// The client id's account has a pending key rotation and this is its old
+/// id: add-version and add-snapshot answer `423`, reads pass.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WriteBlocked;
+
+/// The version id in a path. Read by name, since the session route's
+/// `{token}` is a path parameter too.
+#[derive(Deserialize)]
+struct ParentVersion {
+    parent_version_id: VersionId,
+}
+
+#[derive(Deserialize)]
+struct SnapshotVersion {
+    version_id: VersionId,
+}
 
 /// The four endpoints, relative to where they are mounted.
 pub(crate) fn router() -> Router<Arc<AppState>> {
@@ -70,23 +88,6 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         )
         .route("/v1/client/add-snapshot/{version_id}", post(add_snapshot))
         .route("/v1/client/snapshot", get(get_snapshot))
-}
-
-/// Takes the client id from `X-Client-Id` as upstream does: missing or not a
-/// UUID is a `400`. Every id is let through.
-pub(crate) async fn client_id_header(mut req: Request, next: Next) -> Response {
-    let id = req
-        .headers()
-        .get(CLIENT_ID_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| Uuid::parse_str(v).ok());
-    match id {
-        Some(id) => {
-            req.extensions_mut().insert(SyncClient(id));
-            next.run(req).await
-        }
-        None => (StatusCode::BAD_REQUEST, "bad x-client-id").into_response(),
-    }
 }
 
 /// `Cache-Control: no-store, max-age=0` on every response, as upstream.
@@ -105,10 +106,14 @@ async fn add_version(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
     sender: Option<Extension<SenderSession>>,
-    Path(parent_version_id): Path<VersionId>,
+    blocked: Option<Extension<WriteBlocked>>,
+    Path(ParentVersion { parent_version_id }): Path<ParentVersion>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if blocked.is_some() {
+        return rotation_in_progress();
+    }
     if content_type(&headers) != HISTORY_SEGMENT_CONTENT_TYPE {
         return bad_request("Bad content-type");
     }
@@ -181,7 +186,7 @@ async fn add_version(
 async fn get_child_version(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
-    Path(parent_version_id): Path<VersionId>,
+    Path(ParentVersion { parent_version_id }): Path<ParentVersion>,
 ) -> Response {
     let core = state.clone();
     let result = on_core(move || async move {
@@ -225,10 +230,14 @@ async fn get_child_version(
 async fn add_snapshot(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
-    Path(version_id): Path<VersionId>,
+    blocked: Option<Extension<WriteBlocked>>,
+    Path(SnapshotVersion { version_id }): Path<SnapshotVersion>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if blocked.is_some() {
+        return rotation_in_progress();
+    }
     if content_type(&headers) != SNAPSHOT_CONTENT_TYPE {
         return bad_request("Bad content-type");
     }
@@ -312,6 +321,10 @@ async fn read_body(body: Body) -> Result<Bytes, Response> {
 fn header_value(id: Uuid) -> HeaderValue {
     // A hyphenated UUID is always a valid header value.
     HeaderValue::from_str(&id.to_string()).expect("a UUID is a valid header value")
+}
+
+fn rotation_in_progress() -> Response {
+    refuse(StatusCode::LOCKED, "rotation_in_progress")
 }
 
 fn bad_request(msg: &'static str) -> Response {

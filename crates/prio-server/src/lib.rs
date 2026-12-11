@@ -7,7 +7,10 @@
 //!
 //! Routes, under the configured prefix (`PREFIX`, default empty):
 //! - `GET <prefix>/`: `Prio server v<version>`;
-//! - `<prefix>/v1/client/*`: the sync protocol (`sync::api`);
+//! - `<prefix>/s/{token}/v1/client/*`: the sync protocol (`sync::api`) for a
+//!   session;
+//! - `<prefix>/v1/client/*`: the sync protocol without a session (Taskwarrior,
+//!   per account), both behind the `gate`;
 //! - `POST`/`DELETE <prefix>/push/register`: add or remove a registration.
 //!
 //! `/healthz` is served at the root, outside the prefix.
@@ -16,6 +19,7 @@ pub mod accounts;
 pub mod sync;
 
 mod config;
+mod gate;
 mod push;
 mod push_store;
 mod register;
@@ -51,7 +55,6 @@ pub struct PrioServer {
 pub(crate) struct AppState {
     pub(crate) cfg: Config,
     /// Accounts, sessions and the rest of `prio-server.sqlite3`.
-    #[allow(dead_code)] // the gate and the account API come next
     pub(crate) db: accounts::db::Db,
     pub(crate) store: push_store::Store,
     pub(crate) pusher: push::Pusher,
@@ -89,9 +92,15 @@ impl PrioServer {
     /// The HTTP app.
     pub fn router(&self) -> Router {
         let prefix = self.state.cfg.prefix.as_str();
-        // Until accounts gate it, every client id may sync.
-        let sync = sync::api::router()
-            .route_layer(middleware::from_fn(sync::api::client_id_header))
+        // Both routes nest the same handlers behind their own gate check.
+        let state = self.state.clone();
+        let by_session = sync::api::router()
+            .route_layer(middleware::from_fn_with_state(state.clone(), gate::session));
+        let plain =
+            sync::api::router().route_layer(middleware::from_fn_with_state(state, gate::plain));
+        let sync = Router::new()
+            .nest("/s/{token}", by_session)
+            .merge(plain)
             .layer(middleware::map_response(sync::api::no_store));
         let under_prefix = Router::new()
             .route(
@@ -109,6 +118,7 @@ impl PrioServer {
                 .nest(prefix, under_prefix)
         };
         app.route("/healthz", get(healthz))
+            .layer(middleware::from_fn(gate::log_request))
             .with_state(self.state.clone())
     }
 

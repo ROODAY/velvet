@@ -819,6 +819,28 @@ impl Db {
         .await
     }
 
+    /// The pending rotation whose new client id is `client_id`.
+    pub async fn rotation_by_pending(&self, client_id: Uuid) -> Result<Option<Rotation>> {
+        self.run(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT account_id, pending_client_id, session_id, started_ms FROM rotations
+                     WHERE pending_client_id = ?1",
+                    [client_id.to_string()],
+                    |r| {
+                        Ok(Rotation {
+                            account_id: r.get(0)?,
+                            pending_client_id: uuid_at(r, 1)?,
+                            session_id: r.get(2)?,
+                            started_ms: r.get(3)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
+        .await
+    }
+
     /// Records a pending rotation to `pending`, begun by `session_id`, replacing
     /// any other. The gate must match both the account and the session (ids
     /// are never reused, but a revoked session leaves the row). Returns
@@ -1214,7 +1236,13 @@ mod tests {
                 .map(|r| r.pending_client_id),
             Some(client(11))
         );
+        assert_eq!(db.rotation_by_pending(client(10)).await.unwrap(), None);
+        assert_eq!(
+            db.rotation_by_pending(client(11)).await.unwrap(),
+            db.rotation(a.id).await.unwrap()
+        );
         assert!(db.delete_rotation(a.id).await.unwrap());
+        assert_eq!(db.rotation_by_pending(client(11)).await.unwrap(), None);
         assert!(!db.delete_rotation(a.id).await.unwrap());
         assert_eq!(db.rotation(a.id).await.unwrap(), None);
     }
