@@ -35,7 +35,7 @@ CI runs on every push and pull request (`.github/workflows/ci.yml`). Run the che
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo build -p prio-server && cargo test --workspace
 ```
 
-The sync tests (prio-core, the CLI and the mobile bridge) each start their own prio-server from `target/debug/prio-server` (or `PRIO_SERVER_BIN`), with throwaway accounts in a temporary data directory, so build it first: `cargo build -p prio-server`. Without the binary they print a "skipping" line and pass; with `CI` set they fail instead. prio-server's compatibility test also needs the stock server: `cargo install taskchampion-sync-server --version 0.7.1 --locked`.
+The sync tests (prio-core, the CLI and the mobile bridge) each start their own prio-server from `target/debug/prio-server` (or `PRIO_SERVER_BIN`), with throwaway accounts in a temporary data directory, so build it first: `cargo build -p prio-server`. Without the binary they print a "skipping" line and pass, so a missing build looks like a green run; `cargo test --workspace -- --nocapture` shows the lines (cargo hides the output of passing tests). With a non-empty `CI` they fail instead. prio-server's compatibility test also needs the stock server: `cargo install taskchampion-sync-server --version 0.7.1 --locked`.
 
 Building for wasm32 needs clang. On Windows, put the Android NDK's `llvm/prebuilt/windows-x86_64/bin` on `PATH` and set `CC_wasm32_unknown_unknown=clang` and `AR_wasm32_unknown_unknown=llvm-ar`. On Ubuntu, `apt-get install clang llvm`.
 
