@@ -29,7 +29,7 @@ pub const SCHEMA_VERSION: i64 = 1;
 /// sessions.
 const SCHEMA_V1: &str = "
     CREATE TABLE accounts (
-        id                INTEGER PRIMARY KEY,
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
         email             TEXT NOT NULL UNIQUE,
         email_verified    INTEGER NOT NULL DEFAULT 0,
         password_hash     TEXT NOT NULL,
@@ -39,18 +39,23 @@ const SCHEMA_V1: &str = "
         disabled          INTEGER NOT NULL DEFAULT 0,
         created_ms        INTEGER NOT NULL
     );
-    -- `account_id` is NULL for a decoy session, which has `decoy_client_id`.
+    -- A session is either an account's (`account_id`, kind `device` or
+    -- `token`) or a decoy (no account, `decoy_client_id`, kind `decoy`).
+    -- AUTOINCREMENT: ids of deleted accounts and sessions are never reused,
+    -- since some references to them (rotations, push senders) have no FK.
     CREATE TABLE sessions (
-        id              INTEGER PRIMARY KEY,
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
         account_id      INTEGER REFERENCES accounts (id) ON DELETE CASCADE,
         decoy_client_id TEXT,
         token_hash      TEXT NOT NULL UNIQUE,
-        kind            TEXT NOT NULL CHECK (kind IN ('device', 'token')),
+        kind            TEXT NOT NULL CHECK (kind IN ('device', 'token', 'decoy')),
         name            TEXT NOT NULL,
         scopes          TEXT NOT NULL,
         expires_ms      INTEGER,
         created_ms      INTEGER NOT NULL,
-        last_used_ms    INTEGER NOT NULL
+        last_used_ms    INTEGER NOT NULL,
+        CHECK ((account_id IS NULL) = (decoy_client_id IS NOT NULL)),
+        CHECK ((kind = 'decoy') = (account_id IS NULL))
     );
     CREATE INDEX sessions_account ON sessions (account_id);
     -- `created_by` is NULL for an operator's invite.
@@ -200,7 +205,8 @@ pub struct PairingGrant {
     pub created_ms: i64,
 }
 
-/// An account's pending key rotation.
+/// An account's pending key rotation. Only the session that began it may use
+/// the pending client id: match both `account_id` and `session_id`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rotation {
     pub account_id: i64,
@@ -813,7 +819,9 @@ impl Db {
         .await
     }
 
-    /// Records a pending rotation to `pending`, replacing any other. Returns
+    /// Records a pending rotation to `pending`, begun by `session_id`, replacing
+    /// any other. The gate must match both the account and the session (ids
+    /// are never reused, but a revoked session leaves the row). Returns
     /// the replaced pending client id, whose rows the caller purges.
     pub async fn begin_rotation(
         &self,
@@ -1013,6 +1021,46 @@ mod tests {
         assert!(!db.touch_session(s.id, NOW + MIN + 1).await.unwrap());
         let (s, _) = db.session_by_token(&token, NOW).await.unwrap().unwrap();
         assert_eq!(s.last_used_ms, NOW + MIN);
+    }
+
+    #[tokio::test]
+    async fn deleted_ids_are_not_reused() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let (s, _) = device(&db, a.id).await;
+        assert!(db.revoke_session(s.id).await.unwrap());
+        let (next, _) = device(&db, a.id).await;
+        assert!(next.id > s.id, "{} reused", s.id);
+        assert!(db.delete_account(a.id).await.unwrap());
+        let b = account(&db, "bo@example.com", 2).await;
+        assert!(b.id > a.id, "{} reused", a.id);
+    }
+
+    #[test]
+    fn a_session_is_real_or_a_decoy() {
+        let db = Db::in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO accounts (email, password_hash, client_id, key_format, created_ms)
+             VALUES ('a@b', 'h', 'c', 2, 0)",
+            [],
+        )
+        .unwrap();
+        let insert = |account: &str, decoy: &str, kind: &str, hash: &str| {
+            conn.execute(
+                &format!(
+                    "INSERT INTO sessions (account_id, decoy_client_id, token_hash, kind, name,
+                         scopes, created_ms, last_used_ms)
+                     VALUES ({account}, {decoy}, '{hash}', '{kind}', 'n', 'sync', 0, 0)"
+                ),
+                [],
+            )
+        };
+        assert!(insert("NULL", "'d'", "decoy", "h1").is_ok());
+        assert!(insert("1", "NULL", "device", "h2").is_ok());
+        assert!(insert("1", "'d'", "device", "h3").is_err());
+        assert!(insert("NULL", "NULL", "decoy", "h4").is_err());
+        assert!(insert("1", "NULL", "other", "h5").is_err());
     }
 
     #[tokio::test]
