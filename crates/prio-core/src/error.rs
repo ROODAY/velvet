@@ -26,6 +26,22 @@ pub enum PrioError {
     /// server's history. Holds the server URL, never a key.
     #[error("This device's upload to {0} hasn't finished. Retry it, or use the server's tasks.")]
     UploadPending(String),
+    /// The server no longer accepts this device's session (`401`).
+    #[error("Signed out. Sign in again to keep syncing.")]
+    SignedOut,
+    #[error("This key doesn't unlock this account's tasks.")]
+    WrongKey,
+    #[error("Sync paused: your encryption key is being replaced.")]
+    RotationInProgress,
+    #[error("Confirm your email to start syncing. Your tasks are safe on this device.")]
+    EmailUnconfirmed,
+    /// An account API error: HTTP status, the server's error code and its message.
+    #[error("{message}")]
+    Account {
+        status: u16,
+        code: String,
+        message: String,
+    },
     #[error("storage error: {0}")]
     Storage(String),
     #[error("corrupt data: {0}")]
@@ -36,7 +52,8 @@ pub type Result<T> = std::result::Result<T, PrioError>;
 
 impl From<taskchampion::Error> for PrioError {
     fn from(e: taskchampion::Error) -> Self {
-        PrioError::Storage(e.to_string())
+        // A TaskChampion error can carry a session URL: never show its token.
+        PrioError::Storage(crate::sync::redact(&e.to_string()))
     }
 }
 
@@ -52,8 +69,30 @@ impl PrioError {
             PrioError::UnknownAccount(_) => "unknown_account",
             PrioError::HistoryMismatch(_) => "history_mismatch",
             PrioError::UploadPending(_) => "upload_pending",
+            PrioError::SignedOut => "signed_out",
+            PrioError::WrongKey => "wrong_key",
+            PrioError::RotationInProgress => "rotation_in_progress",
+            PrioError::EmailUnconfirmed => "email_unconfirmed",
+            PrioError::Account { .. } => "account",
             PrioError::Storage(_) => "storage",
             PrioError::Corrupt(_) => "corrupt",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taskchampion_errors_never_carry_a_session_token() {
+        let token = "AbC-_9".repeat(7) + "x";
+        assert_eq!(token.len(), 43);
+        let e = taskchampion::Error::Server(format!(
+            "http://h.example/s/{token}/v1/client/add-version/x responded with 500"
+        ));
+        let msg = PrioError::from(e).to_string();
+        assert!(!msg.contains(&token), "{msg}");
+        assert!(msg.contains("/s/<token>/"), "{msg}");
     }
 }

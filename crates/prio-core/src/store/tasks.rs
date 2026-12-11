@@ -250,7 +250,24 @@ impl<S: Storage> Store<S> {
             }
             sid = successor_id(sid);
         }
-        None
+        self.past_gap(id)
+            .into_iter()
+            .find(|t| t.status != TaskStatus::Deleted)
+    }
+
+    /// The instances that follow `id` (`prio.prev`), in uuid order. The chain
+    /// of ids has a gap where a deleted instance expired (TaskChampion removes
+    /// deleted records after 180 days); the instances past it still carry `prev`.
+    fn past_gap(&self, id: TaskId) -> Vec<TaskRecord> {
+        let mut v: Vec<TaskRecord> = self
+            .index
+            .tasks
+            .values()
+            .filter(|t| t.prev == Some(id) && t.id != id)
+            .cloned()
+            .collect();
+        v.sort_by_key(|t| t.id.0);
+        v
     }
 
     /// Adds the next instance of repeating task `prev` to `ops`, unless one
@@ -273,6 +290,26 @@ impl<S: Storage> Store<S> {
         loop {
             let Some(old) = self.index.task(sid).cloned() else {
                 if self.load_data(sid.0).await?.is_none() {
+                    // A gap: an earlier instance expired. Use what follows it.
+                    let after = self.past_gap(prev.id);
+                    if let Some(t) = after.iter().find(|t| t.status != TaskStatus::Deleted) {
+                        return Ok(Some(t.id));
+                    }
+                    let mut reopen = None;
+                    for t in &after {
+                        if self
+                            .load_data(t.id.0)
+                            .await?
+                            .is_some_and(|d| d.has(AUTO_DELETED))
+                        {
+                            reopen = Some(t.id);
+                            break;
+                        }
+                    }
+                    if let Some(t) = reopen {
+                        sid = t;
+                        continue;
+                    }
                     let s = TaskRecord {
                         id: sid,
                         when: Some(next),
@@ -1467,5 +1504,57 @@ mod tests {
             v.sort_by_key(|t| t.0);
             v
         });
+    }
+
+    /// Back-dates `id`'s `modified` past TaskChampion's 180 days and runs the
+    /// expiry `Store::open` runs, so a deleted record is removed.
+    async fn expire(s: &mut Store<InMemoryStorage>, id: TaskId) {
+        let mut ops = taskchampion::Operations::new();
+        let mut data = s.load_data(id.0).await.unwrap().unwrap();
+        let old = chrono::Utc::now() - chrono::Duration::days(181);
+        data.update(
+            crate::keys::MODIFIED,
+            Some(crate::keys::encode_ts(old)),
+            &mut ops,
+        );
+        s.replica.commit_operations(ops).await.unwrap();
+        s.replica.expire_tasks().await.unwrap();
+        s.refresh().await.unwrap();
+        assert!(s.load_data(id.0).await.unwrap().is_none(), "expired");
+    }
+
+    #[tokio::test]
+    async fn expired_successor_is_created_again() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let first = s.complete(id).await.unwrap().unwrap();
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(status(&s, first), TaskStatus::Deleted);
+        expire(&mut s, first).await;
+        assert_eq!(s.complete(id).await.unwrap(), Some(first));
+        assert_eq!(status(&s, first), TaskStatus::Open);
+        assert_eq!(open_instances(&s), vec![first]);
+    }
+
+    #[tokio::test]
+    async fn chain_survives_an_expired_user_deleted_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let first = s.complete(id).await.unwrap().unwrap();
+        // The user deletes the next instance; completing again makes another.
+        s.delete_task(first).await.unwrap();
+        s.uncomplete(id).await.unwrap();
+        let second = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(second, crate::keys::successor_id(first));
+        expire(&mut s, first).await;
+        // Still found past the gap: completing again returns it ...
+        assert_eq!(s.complete(id).await.unwrap(), Some(second));
+        // ... uncompleting removes it ...
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(status(&s, second), TaskStatus::Deleted);
+        assert_eq!(open_instances(&s), vec![id]);
+        // ... and completing reopens it, with no second open instance.
+        assert_eq!(s.complete(id).await.unwrap(), Some(second));
+        assert_eq!(open_instances(&s), vec![second]);
     }
 }

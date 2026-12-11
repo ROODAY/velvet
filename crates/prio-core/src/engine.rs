@@ -51,6 +51,21 @@ pub enum CommandOutput {
     Export(String),
 }
 
+/// What [`Engine::rejoin`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RejoinOutcome {
+    /// The tasks shown on this device changed.
+    pub changed: bool,
+    /// Records (tasks, lists, My Tasks) that got at least one of this
+    /// device's edits: "N changes from this device were added after the key
+    /// change."
+    ///
+    /// Counted against the server as it is now: a retry after a rejoin that
+    /// failed only after its push (the edits already reached the server)
+    /// finds them there and may report fewer, down to 0.
+    pub applied: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub tz: Tz,
@@ -107,7 +122,14 @@ enum Msg {
         fail: Option<&'static str>,
         reply: oneshot::Sender<Result<SyncOutcome>>,
     },
-    #[cfg(test)]
+    /// [`Engine::rejoin`].
+    Rejoin {
+        cfg: SyncConfig,
+        /// Test hook, as for `Join`.
+        fail: Option<&'static str>,
+        reply: oneshot::Sender<Result<RejoinOutcome>>,
+    },
+    #[cfg(all(test, feature = "native"))]
     LocalOps(oneshot::Sender<Result<usize>>),
 }
 
@@ -290,6 +312,9 @@ impl Engine {
     /// `mode` this is a plain sync. With a mode, for a server whose history
     /// isn't this replica's ([`PrioError::HistoryMismatch`]), the mode runs
     /// as it would for another account.
+    ///
+    /// `JoinMode::Rejoin` is [`Engine::rejoin`] (whatever `last_client_id`
+    /// is), reported as `SyncOutcome { changed, sent: false }`.
     pub async fn join(
         &self,
         cfg: SyncConfig,
@@ -331,6 +356,39 @@ impl Engine {
         self.join_inner(cfg, last, mode, Some(at)).await
     }
 
+    /// Rejoins the same account after its history was replaced (a key
+    /// rotation, or a move to another server: `HistoryMismatch`): takes the
+    /// account's history and replays this device's unsynced edits onto it
+    /// with the conflict check ([`crate::rejoin::plan`]), then syncs them.
+    ///
+    /// It runs as a storage wipe: the edits are collected from this replica,
+    /// a fresh one pulls the server, the plan is committed (no undo point)
+    /// and synced, and only then is the old replica dropped. Any failure
+    /// puts the old replica back, unsynced edits included, so a retry starts
+    /// over. A server with no data for the account is refused before
+    /// anything changes (`InvalidInput`), and so is an account holding none
+    /// of the tasks this device synced, after the pull and rolled back
+    /// (`HistoryMismatch` with [`crate::rejoin::OTHER_TASKS`]): replay is
+    /// for the same tasks under a new history only.
+    ///
+    /// While an upload is pending ([`Engine::pending_upload`]) it is refused
+    /// with [`PrioError::UploadPending`] before anything changes: the
+    /// replica was rebuilt for the upload, so its unsynced operations are
+    /// every record recreated at the rebuild's time, and replaying them would
+    /// recreate tasks, beat the server's newer edits and revive deletes. The
+    /// choices then are retrying the upload or `JoinMode::KeepRemote`.
+    pub async fn rejoin(&self, cfg: SyncConfig) -> Result<RejoinOutcome> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .unbounded_send(Msg::Rejoin {
+                cfg,
+                fail: None,
+                reply: tx,
+            })
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
     /// Engine over fresh in-memory storage (tests, previews).
     pub async fn open_in_memory(cfg: EngineConfig) -> Result<Engine> {
         Self::start(
@@ -339,6 +397,22 @@ impl Engine {
             // Memory is replaced by the factory alone.
             |_| async { Ok(false) },
             PendingSlot::memory(),
+        )
+        .await
+    }
+
+    /// [`Engine::open_in_memory`] without the meta record a new store
+    /// creates, so it holds no operations: its first [`Engine::sync`] only
+    /// pulls (a read-only copy of an account, e.g. to upload it under a new
+    /// key with [`Engine::upload_to_server`]). Meant for that copy, not for
+    /// commands.
+    pub async fn open_in_memory_bare(cfg: EngineConfig) -> Result<Engine> {
+        Self::start_with(
+            cfg.tz,
+            || async { Ok(taskchampion::storage::inmemory::InMemoryStorage::new()) },
+            |_| async { Ok(false) },
+            PendingSlot::memory(),
+            true,
         )
         .await
     }
@@ -421,12 +495,31 @@ impl Engine {
         W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
         WFut: Future<Output = Result<bool>> + 'static,
     {
+        Self::start_with(tz, make, wipe, pending, false).await
+    }
+
+    /// [`Engine::start`]; with `bare` the store is opened without a meta
+    /// record (see [`Engine::open_in_memory_bare`]).
+    async fn start_with<S, F, Fut, W, WFut>(
+        tz: Tz,
+        make: F,
+        wipe: W,
+        pending: PendingSlot,
+        bare: bool,
+    ) -> Result<Engine>
+    where
+        S: Storage + 'static,
+        F: Fn() -> Fut + MaybeSend + 'static,
+        Fut: Future<Output = Result<S>> + 'static,
+        W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
+        WFut: Future<Output = Result<bool>> + 'static,
+    {
         let (tx, rx) = mpsc::unbounded();
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Shared>>>();
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(run_owner(make, wipe, pending, tz, rx, ready_tx));
+        wasm_bindgen_futures::spawn_local(run_owner(make, wipe, pending, tz, rx, ready_tx, bare));
         #[cfg(not(target_arch = "wasm32"))]
-        let thread = spawn_thread(move || run_owner(make, wipe, pending, tz, rx, ready_tx))?;
+        let thread = spawn_thread(move || run_owner(make, wipe, pending, tz, rx, ready_tx, bare))?;
         let shared = ready_rx.await.map_err(|_| stopped())??;
         #[cfg(all(test, feature = "native"))]
         {
@@ -438,7 +531,7 @@ impl Engine {
     }
 
     /// Unsynced local operations in the store.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native"))]
     async fn local_operations_for_test(&self) -> usize {
         let (tx, rx) = oneshot::channel();
         self.tx.unbounded_send(Msg::LocalOps(tx)).unwrap();
@@ -496,6 +589,7 @@ async fn run_owner<S, F, Fut, W, WFut>(
     tz: Tz,
     rx: mpsc::UnboundedReceiver<Msg>,
     ready_tx: oneshot::Sender<Result<Arc<Shared>>>,
+    bare: bool,
 ) where
     S: Storage,
     F: Fn() -> Fut,
@@ -504,6 +598,7 @@ async fn run_owner<S, F, Fut, W, WFut>(
     WFut: Future<Output = Result<bool>>,
 {
     let store = match make().await {
+        Ok(storage) if bare => Store::open_bare(storage, tz).await,
         Ok(storage) => Store::open(storage, tz).await,
         Err(e) => Err(e),
     };
@@ -555,7 +650,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             Msg::Sync(cfg, reply) => {
                 let out = match pending.read().await {
                     Ok(None) => store.sync(&cfg).await,
-                    Ok(Some(p)) if p.url == normalized(&cfg.url) => {
+                    Ok(Some(p)) if marker_server(&p.url) == marker_server(&cfg.url) => {
                         let (reopened, out) = upload_store(store, &cfg, pending, make, wipe).await;
                         match reopened {
                             Some(s) => store = s,
@@ -566,21 +661,26 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                         }
                         out
                     }
-                    Ok(Some(p)) => Err(PrioError::UploadPending(p.url)),
+                    Ok(Some(p)) => Err(PrioError::UploadPending(marker_server(&p.url))),
                     Err(e) => Err(e),
                 };
                 publish(&store, false);
                 let _ = reply.send(out);
             }
             Msg::PendingUpload(reply) => {
-                let _ = reply.send(pending.read().await.map(|p| p.map(|p| p.url)));
+                let _ = reply.send(
+                    pending
+                        .read()
+                        .await
+                        .map(|p| p.map(|p| marker_server(&p.url))),
+                );
             }
             Msg::SetTz(tz, reply) => {
                 let out = store.set_tz(tz).await;
                 publish(&store, false);
                 let _ = reply.send(out);
             }
-            #[cfg(test)]
+            #[cfg(all(test, feature = "native"))]
             Msg::LocalOps(reply) => {
                 let _ = reply.send(store.num_local_operations().await);
             }
@@ -612,15 +712,40 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 // else retries the upload to its server, or is refused.
                 let (reopened, out) = match pending.read().await {
                     Err(e) => (Some(store), Err(e)),
+                    // Refused while an upload is pending (see `rejoin_store`).
+                    Ok(_) if mode == Some(JoinMode::Rejoin) => {
+                        let (reopened, out) =
+                            rejoin_store(store, &cfg, fail, make, wipe, pending).await;
+                        let out = out.map(|o| SyncOutcome {
+                            changed: o.changed,
+                            sent: false,
+                        });
+                        (reopened, out)
+                    }
                     Ok(None) => join_store(store, &cfg, last, mode, fail, make, wipe, None).await,
                     Ok(Some(_)) if mode == Some(JoinMode::KeepRemote) => {
                         join_store(store, &cfg, last, mode, fail, make, wipe, Some(pending)).await
                     }
-                    Ok(Some(p)) if p.url == normalized(&cfg.url) => {
+                    Ok(Some(p)) if marker_server(&p.url) == marker_server(&cfg.url) => {
                         upload_store(store, &cfg, pending, make, wipe).await
                     }
-                    Ok(Some(p)) => (Some(store), Err(PrioError::UploadPending(p.url))),
+                    Ok(Some(p)) => (
+                        Some(store),
+                        Err(PrioError::UploadPending(marker_server(&p.url))),
+                    ),
                 };
+                match reopened {
+                    Some(s) => store = s,
+                    None => {
+                        let _ = reply.send(out);
+                        return;
+                    }
+                }
+                publish(&store, false);
+                let _ = reply.send(out);
+            }
+            Msg::Rejoin { cfg, fail, reply } => {
+                let (reopened, out) = rejoin_store(store, &cfg, fail, make, wipe, pending).await;
                 match reopened {
                     Some(s) => store = s,
                     None => {
@@ -844,10 +969,107 @@ fn normalized(url: &str) -> String {
         .unwrap_or_else(|_| url.to_string())
 }
 
+/// The server a pending upload is recorded and compared by: the normalized
+/// URL without a session's `/s/<token>`, so the marker never holds a token
+/// and a new sign-in (a new token) still matches it. A marker written
+/// before this, with no `/s/`, is unchanged.
+fn marker_server(url: &str) -> String {
+    crate::sync::server_of(&normalized(url))
+}
+
+/// [`Engine::rejoin`] (and `JoinMode::Rejoin`): collects this replica's
+/// unsynced edits, then runs [`Body::Rejoin`] inside a storage wipe. Returns
+/// the store to keep using (`None`: nothing could be reopened).
+async fn rejoin_store<S, F, Fut, W, WFut>(
+    mut store: Store<S>,
+    cfg: &SyncConfig,
+    fail: Option<&'static str>,
+    make: &F,
+    wipe: &W,
+    pending: &PendingSlot,
+) -> (Option<Store<S>>, Result<RejoinOutcome>)
+where
+    S: Storage,
+    F: Fn() -> Fut,
+    Fut: Future<Output = Result<S>>,
+    W: Fn(WipeStep) -> WFut,
+    WFut: Future<Output = Result<bool>>,
+{
+    use crate::sync::{ServerProbe, ServerUrl, probe};
+    // While an upload is pending, this replica is the one `upload_store`
+    // rebuilt: its unsynced operations recreate every record with the
+    // rebuild's time, so replaying them would recreate tasks, beat the
+    // server's newer edits and revive deletes. Refuse: the choices are
+    // retrying the upload or keep-remote.
+    match pending.read().await {
+        Ok(None) => {}
+        Ok(Some(p)) => {
+            return (
+                Some(store),
+                Err(PrioError::UploadPending(marker_server(&p.url))),
+            );
+        }
+        Err(e) => return (Some(store), Err(e)),
+    }
+    // Rejoining an empty account would replace this replica with nothing
+    // and keep only the edits to records the server has: refuse first.
+    let server = match ServerUrl::parse(&cfg.url) {
+        Ok(s) => s,
+        Err(e) => return (Some(store), Err(e)),
+    };
+    if probe(&server, cfg.client_id).await == ServerProbe::NoData {
+        return (
+            Some(store),
+            Err(PrioError::InvalidInput(crate::rejoin::NO_TASKS.into())),
+        );
+    }
+    let edits = match store.unsynced_operations().await {
+        Ok(ops) => crate::rejoin::collect(&ops),
+        Err(e) => return (Some(store), Err(e)),
+    };
+    let before = store.index_arc();
+    // The live tasks this device synced (not created by its unsynced ops):
+    // if the account has none of them, it holds other tasks, and rejoining
+    // would drop these. Trashed tasks don't count: a rotation's upload
+    // leaves them out.
+    let synced: std::collections::BTreeSet<Uuid> = before
+        .tasks
+        .values()
+        .filter(|t| t.status != crate::model::TaskStatus::Deleted)
+        .map(|t| t.id.0)
+        .filter(|id| !edits.created.contains(id))
+        .collect();
+    let mut applied = 0;
+    let body = Body::Rejoin {
+        cfg,
+        edits: &edits,
+        synced: &synced,
+        fail,
+        applied: &mut applied,
+    };
+    // `keep_data`: storage that can't put the old replica back itself
+    // (memory) gets its records re-imported rather than nothing.
+    let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
+    let Some(store) = reopened else {
+        return (
+            None,
+            out.map(|()| RejoinOutcome {
+                changed: true,
+                applied,
+            }),
+        );
+    };
+    if let Err(e) = out {
+        return (Some(store), Err(e));
+    }
+    let changed = *store.index_arc() != *before;
+    (Some(store), Ok(RejoinOutcome { changed, applied }))
+}
+
 /// An [`Engine::upload_to_server`] that hasn't finished.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct PendingUpload {
-    /// The server the replica was rebuilt for (normalized).
+    /// The server the replica was rebuilt for ([`marker_server`]).
     url: String,
     /// The first version the upload added there, once the server accepted
     /// it, even if the sync failed afterwards.
@@ -978,9 +1200,9 @@ where
         Ok(s) => s,
         Err(e) => return (Some(store), Err(e)),
     };
-    let url = server.as_str().to_string();
+    let url = marker_server(server.as_str());
     let pending = match slot.read().await {
-        Ok(p) => p.filter(|p| p.url == url),
+        Ok(p) => p.filter(|p| marker_server(&p.url) == url),
         Err(e) => return (Some(store), Err(e)),
     };
     let before = store.index_arc();
@@ -1086,6 +1308,18 @@ enum Body<'a> {
         meta: &'a MetaRecord,
         fail: Option<&'static str>,
     },
+    /// Rejoin: pull the account's history into the empty store, replay this
+    /// device's unsynced `edits` with the conflict check, commit and push.
+    /// As with keep-local, a failure anywhere rolls back to the original
+    /// replica. `applied` gets [`Store::replay`]'s count.
+    Rejoin {
+        cfg: &'a SyncConfig,
+        edits: &'a crate::rejoin::Edits,
+        /// This device's synced live task ids ([`crate::rejoin::other_tasks`]).
+        synced: &'a std::collections::BTreeSet<Uuid>,
+        fail: Option<&'static str>,
+        applied: &'a mut usize,
+    },
 }
 
 /// Exports (if asked), drops the store, wipes the storage, reopens it empty
@@ -1124,7 +1358,7 @@ where
         let storage = make().await?;
         let mut fresh = match body {
             // No meta record of its own: nothing may upload on the pull.
-            Body::KeepLocal { .. } => Store::open_bare(storage, tz).await?,
+            Body::KeepLocal { .. } | Body::Rejoin { .. } => Store::open_bare(storage, tz).await?,
             Body::None => Store::open(storage, tz).await?,
         };
         match body {
@@ -1150,6 +1384,27 @@ where
                 fresh.sync(cfg).await?;
                 inject(fail, "after_push")?;
             }
+            Body::Rejoin {
+                cfg,
+                edits,
+                synced,
+                fail,
+                applied,
+            } => {
+                fresh.sync(cfg).await?;
+                inject(fail, "after_pull")?;
+                let pulled = fresh.index_arc();
+                if crate::rejoin::other_tasks(synced, |id| pulled.tasks.contains_key(&TaskId(*id)))
+                {
+                    return Err(PrioError::HistoryMismatch(
+                        crate::rejoin::OTHER_TASKS.into(),
+                    ));
+                }
+                *applied = fresh.replay(edits).await?;
+                inject(fail, "after_commit")?;
+                fresh.sync(cfg).await?;
+                inject(fail, "after_push")?;
+            }
         }
         // The commit point. If it fails the wipe failed: `fresh` is dropped
         // on the way out and the rollback below runs.
@@ -1168,6 +1423,11 @@ where
                 Ok(storage) => Store::open(storage, tz).await.ok(),
                 Err(_) => None,
             };
+            // Re-imported whole, trashed records included (unlike the
+            // `Body::None` rebuild for a new account): this puts the previous
+            // data back, and deleted records must stay deleted rather than
+            // vanish. Only storage that can't restore itself (memory, used
+            // for tests and previews) gets here.
             let (back, restored) = match back {
                 Some(mut s) if !by_storage && keep_data => {
                     let ok = s.import_as_new(records).await.is_ok();
@@ -1176,6 +1436,11 @@ where
                 Some(s) => (Some(s), by_storage),
                 None => (None, false),
             };
+            // A refused rejoin keeps its kind once the replica is back:
+            // callers offer the other choices.
+            if restored && crate::rejoin::is_other_tasks(&e) {
+                return (back, Err(e));
+            }
             let note = if restored {
                 "; previous data restored"
             } else if keep_data || by_storage {
@@ -1242,6 +1507,25 @@ const SQLITE_FILES: [&str; 4] = [
 ];
 #[cfg(feature = "native")]
 const BACKUP_SUFFIX: &str = ".prio-wipe-bak";
+
+/// Every file [`Engine::open_sqlite`] may keep in its directory: the SQLite
+/// database and its auxiliary files, a wipe's backups and marker, and the
+/// pending-upload record with its temporary file. For removing a device's
+/// data (`prio logout --remove-data`) without listing them anywhere else.
+#[cfg(feature = "native")]
+pub fn sqlite_data_files() -> Vec<String> {
+    SQLITE_FILES
+        .iter()
+        .map(|f| f.to_string())
+        .chain(SQLITE_FILES.iter().map(|f| format!("{f}{BACKUP_SUFFIX}")))
+        .chain([
+            WIPE_MARKER.to_string(),
+            PENDING_UPLOAD_FILE.to_string(),
+            // `PendingSlot::File` writes it aside, then renames it over.
+            format!("{PENDING_UPLOAD_FILE}.tmp"),
+        ])
+        .collect()
+}
 
 /// Runs `op`, retrying briefly: a dropped store's connection may close a
 /// moment later, and Windows refuses to move or delete an open file.
@@ -1803,18 +2087,19 @@ mod tests {
         drop(rx);
         let e = Engine::from_parts_for_test(tx);
         let stopped: Result<()> = Err(PrioError::Storage("engine stopped".into()));
-        let k = crate::test_support::Account::new("http://127.0.0.1:9");
-        assert_eq!(e.sync(k.config(false)).await.map(|_| ()), stopped);
+        let server = crate::sync::ServerUrl::parse("http://127.0.0.1:9").unwrap();
+        let k = crate::sync::SyncKey::generate(server.as_str());
+        assert_eq!(e.sync(k.config(&server, false)).await.map(|_| ()), stopped);
         assert_eq!(e.set_tz(chrono_tz::Asia::Tokyo).await, stopped);
     }
 
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn sync_publishes_only_when_it_changed_something() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
-        let k = crate::test_support::Account::new(&url);
+        let k = crate::test_support::Account::new(&srv).await;
         let a = Engine::open_in_memory(cfg()).await.unwrap();
         let b = Engine::open_in_memory(cfg()).await.unwrap();
         a.exec(Command::AddTask(new_task("from a"))).await.unwrap();
@@ -2006,7 +2291,8 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let e = Engine::open_in_memory(cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("before"))).await.unwrap();
-        let sync_cfg = crate::test_support::Account::new(&url).config(false);
+        let sync_cfg = crate::sync::SyncKey::generate(&url)
+            .config(&crate::sync::ServerUrl::parse(&url).unwrap(), false);
         let mut fut = Box::pin(e.sync(sync_cfg));
         assert!(futures::poll!(fut.as_mut()).is_pending());
         // Wait until the owner is really talking to the listener. Generous: on
@@ -2082,10 +2368,44 @@ mod tests {
         assert_eq!(e.snapshot().tasks.len(), 1);
     }
 
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_bare_engine_only_pulls_and_uploads_what_it_pulled() {
+        use crate::test_support::Account;
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+            return;
+        };
+        let acct = Account::new(&srv).await;
+        let a = Engine::open_in_memory(cfg()).await.unwrap();
+        a.exec(Command::AddTask(new_task("kept"))).await.unwrap();
+        a.exec(Command::CreateList {
+            name: "Work".into(),
+        })
+        .await
+        .unwrap();
+        a.sync(acct.config(false)).await.unwrap();
+        let copy = Engine::open_in_memory_bare(cfg()).await.unwrap();
+        assert_eq!(copy.local_operations_for_test().await, 0);
+        let pulled = copy.sync(acct.config(true)).await.unwrap();
+        assert!(!pulled.sent, "a bare engine's sync only pulls");
+        assert_eq!(copy.local_operations_for_test().await, 0);
+        assert_eq!(copy.snapshot().tasks, a.snapshot().tasks);
+        assert_eq!(copy.snapshot().lists, a.snapshot().lists);
+        assert_eq!(copy.snapshot().meta, a.snapshot().meta);
+        // Uploaded elsewhere, the copy carries the same tasks and lists.
+        let other = Account::new(&srv).await;
+        copy.upload_to_server(other.config(false)).await.unwrap();
+        let b = Engine::open_in_memory(cfg()).await.unwrap();
+        b.join(other.config(false), None, None).await.unwrap();
+        assert_eq!(b.snapshot().tasks, a.snapshot().tasks);
+        assert_eq!(b.snapshot().lists, a.snapshot().lists);
+    }
+
+    #[cfg(feature = "native")]
     #[tokio::test]
     async fn wipe_keep_data_rebuilds_unsynced() {
         use crate::test_support::Account;
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
         let e = Engine::open_in_memory(cfg()).await.unwrap();
@@ -2100,7 +2420,9 @@ mod tests {
         })
         .await
         .unwrap();
-        e.sync(Account::new(&url).config(false)).await.unwrap();
+        e.sync(Account::new(&srv).await.config(false))
+            .await
+            .unwrap();
         let before = e.snapshot();
         let rev = e.revision();
         e.wipe(true).await.unwrap();
@@ -2114,7 +2436,7 @@ mod tests {
         // account only succeeds from a NIL parent).
         assert!(e.local_operations_for_test().await > 0);
         // So a different account gets it all.
-        let other = Account::new(&url).config(false);
+        let other = Account::new(&srv).await.config(false);
         let probe = crate::join::probe_remote(&other).await.unwrap();
         assert!(!probe.has_data);
         e.sync(other.clone()).await.unwrap();
@@ -2451,7 +2773,7 @@ mod tests {
     #[cfg(feature = "native")]
     use crate::join::{JoinMode, probe_remote};
     #[cfg(feature = "native")]
-    use crate::test_support::Account;
+    use crate::test_support::{Account, PrioServer};
     #[cfg(feature = "native")]
     use std::collections::BTreeSet;
 
@@ -2476,8 +2798,8 @@ mod tests {
 
     /// An account with two tasks and a renamed My Tasks, plus a device on it.
     #[cfg(feature = "native")]
-    async fn account(url: &str) -> (Account, Engine, Vec<TaskId>) {
-        let k = Account::new(url);
+    async fn account(srv: &PrioServer) -> (Account, Engine, Vec<TaskId>) {
+        let k = Account::new(srv).await;
         let s = Engine::open_in_memory(cfg()).await.unwrap();
         s.exec(Command::RenameList {
             list: ListKey::MyTasks,
@@ -2491,22 +2813,27 @@ mod tests {
     }
 
     #[cfg(feature = "native")]
-    async fn device(sqlite: bool) -> (Engine, Option<std::path::PathBuf>) {
+    /// The temp dir comes first so a `let (dir, engine)` drops the engine
+    /// (closing its files) before the dir is removed.
+    async fn device(sqlite: bool) -> (Option<tempfile::TempDir>, Engine) {
         if sqlite {
-            let dir = std::env::temp_dir().join(format!("prio-join-{}", uuid::Uuid::new_v4()));
-            (
-                Engine::open_sqlite(dir.clone(), cfg()).await.unwrap(),
-                Some(dir),
-            )
+            let dir = tempfile::Builder::new()
+                .prefix("prio-join-")
+                .tempdir()
+                .unwrap();
+            let engine = Engine::open_sqlite(dir.path().to_path_buf(), cfg())
+                .await
+                .unwrap();
+            (Some(dir), engine)
         } else {
-            (Engine::open_in_memory(cfg()).await.unwrap(), None)
+            (None, Engine::open_in_memory(cfg()).await.unwrap())
         }
     }
 
     #[cfg(feature = "native")]
-    fn assert_clean(dir: &Option<std::path::PathBuf>) {
+    fn assert_clean(dir: &Option<tempfile::TempDir>) {
         if let Some(dir) = dir {
-            let names: Vec<_> = std::fs::read_dir(dir)
+            let names: Vec<_> = std::fs::read_dir(dir.path())
                 .unwrap()
                 .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
                 .collect();
@@ -2522,13 +2849,13 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn keep_local_retry_after_failure_between_steps_converges() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
         for sqlite in [false, true] {
             for stage in ["after_pull", "after_commit", "after_push"] {
-                let (k, s, _) = account(&url).await;
-                let (b, dir) = device(sqlite).await;
+                let (k, s, _) = account(&srv).await;
+                let (dir, b) = device(sqlite).await;
                 let mine = add(&b, "mine").await;
                 b.exec(Command::RenameList {
                     list: ListKey::MyTasks,
@@ -2575,12 +2902,12 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn keep_remote_retry_converges() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
         for sqlite in [false, true] {
-            let (k, s, s_ids) = account(&url).await;
-            let (b, _dir) = device(sqlite).await;
+            let (k, s, s_ids) = account(&srv).await;
+            let (_dir, b) = device(sqlite).await;
             add(&b, "mine").await;
             // The wipe is done (this device's data is discarded, as chosen)
             // when the sync step fails.
@@ -2602,7 +2929,7 @@ mod tests {
             assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Server"));
             // Retrying a join that already succeeded, with `last` not stored:
             // an edit made since is kept.
-            let other = Account::new(&url).client_id;
+            let other = Account::new(&srv).await.client_id;
             let id = s_ids[0];
             b.exec(Command::UpdateTask {
                 id,
@@ -2622,11 +2949,11 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn merge_retry_after_failed_sync_step_converges() {
-        let Some(url) = crate::test_support::sync_url() else {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
             return;
         };
-        let (k, s, s_ids) = account(&url).await;
-        let (b, _dir) = device(true).await;
+        let (k, s, s_ids) = account(&srv).await;
+        let (_dir, b) = device(true).await;
         let mine = add(&b, "mine").await;
         b.exec(Command::CreateList {
             name: "Home".into(),
@@ -2648,6 +2975,430 @@ mod tests {
         assert_eq!(live_ids(&b), expect);
         assert_eq!(live_ids(&s), expect);
         assert_eq!(b.snapshot().meta.my_tasks_name.as_deref(), Some("Server"));
+    }
+
+    #[cfg(feature = "native")]
+    fn api(a: &Account) -> crate::account::AccountApi<crate::account::ReqwestHttp> {
+        crate::account::AccountApi::new(
+            a.server.clone(),
+            crate::account::ReqwestHttp::new().unwrap(),
+        )
+    }
+
+    #[cfg(feature = "native")]
+    async fn retitle(e: &Engine, id: TaskId, title: &str) {
+        e.exec(Command::UpdateTask {
+            id,
+            patch: crate::TaskPatch {
+                title: Some(title.into()),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    }
+
+    #[cfg(feature = "native")]
+    fn title(e: &Engine, id: TaskId) -> String {
+        e.snapshot().tasks[&id].title.clone()
+    }
+
+    /// `modified` has one-second resolution: edits that must be ordered are
+    /// a second apart.
+    #[cfg(feature = "native")]
+    async fn tick() {
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn rejoin_after_rotation_keeps_unsynced_edits() {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+            return;
+        };
+        let a = Account::new(&srv).await;
+        let b = a.device().await;
+        let ea = Engine::open_in_memory(cfg()).await.unwrap();
+        let (dir, eb) = device(true).await;
+        let shared = add(&ea, "shared").await;
+        let other = add(&ea, "other").await;
+        ea.sync(a.config(false)).await.unwrap();
+        eb.sync(b.config(false)).await.unwrap();
+        tick().await;
+        // B, offline: an edit that never synced.
+        retitle(&eb, shared, "from B").await;
+
+        // A replaces the key: uploads to the pending id, then commits.
+        let pending = api(&a).rotate_begin(&a.session, &a.password).await.unwrap();
+        let new_key = crate::key::EncryptionKey::generate();
+        let up = SyncConfig::session(
+            &a.server,
+            &a.session,
+            pending,
+            &new_key,
+            crate::key::KeyFormat::Raw,
+            false,
+        );
+        ea.upload_to_server(up).await.unwrap();
+        let (client_id, format) = api(&a)
+            .rotate_commit(&a.session, &a.password)
+            .await
+            .unwrap();
+        assert_eq!(client_id, pending);
+        let rotated = Account {
+            client_id,
+            key: new_key,
+            format,
+            ..a.clone()
+        };
+
+        // B's session was revoked: it signs in again and rejoins.
+        let b2 = rotated.device().await;
+        let out = eb.rejoin(b2.config(false)).await.unwrap();
+        assert_eq!(out.applied, 1);
+        assert_eq!(title(&eb, shared), "from B");
+        assert_eq!(title(&eb, other), "other");
+        assert_eq!(eb.local_operations_for_test().await, 0);
+        assert_clean(&dir);
+        // B's edit is on the server: A gets it.
+        ea.sync(rotated.config(false)).await.unwrap();
+        assert_eq!(title(&ea, shared), "from B");
+        assert_eq!(live_ids(&ea), live_ids(&eb));
+        // And B keeps syncing normally.
+        retitle(&eb, other, "later").await;
+        eb.sync(b2.config(false)).await.unwrap();
+        ea.sync(rotated.config(false)).await.unwrap();
+        assert_eq!(title(&ea, other), "later");
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn rejoin_failure_rolls_back() {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+            return;
+        };
+        for stage in ["after_pull", "after_commit", "after_push"] {
+            let a = Account::new(&srv).await;
+            let b = a.device().await;
+            let ea = Engine::open_in_memory(cfg()).await.unwrap();
+            let (dir, eb) = device(true).await;
+            let shared = add(&ea, "shared").await;
+            ea.sync(a.config(false)).await.unwrap();
+            eb.sync(b.config(false)).await.unwrap();
+            tick().await;
+            retitle(&eb, shared, "from B").await;
+            add(&eb, "new on B").await;
+            let ids = live_ids(&eb);
+            let ops = eb.local_operations_for_test().await;
+            assert!(ops > 0);
+            let server_before = probe_remote(&a.config(false)).await.unwrap();
+
+            let err = eb
+                .join_failing_at(
+                    b.config(false),
+                    Some(a.client_id),
+                    Some(JoinMode::Rejoin),
+                    stage,
+                )
+                .await
+                .unwrap_err();
+            let msg = err.to_string();
+            assert!(
+                msg.contains("injected") && msg.contains("previous data restored"),
+                "{stage}: {msg}"
+            );
+            // B is exactly as it was, unsynced operations included.
+            assert_eq!(live_ids(&eb), ids, "{stage}");
+            assert_eq!(title(&eb, shared), "from B", "{stage}");
+            assert_eq!(eb.local_operations_for_test().await, ops, "{stage}");
+            assert_clean(&dir);
+            if stage != "after_push" {
+                // Nothing of B reached the server.
+                let after = probe_remote(&a.config(false)).await.unwrap();
+                assert_eq!(after, server_before, "{stage}");
+            }
+
+            // A retry finishes it. After `after_push` the edits are already
+            // on the server, so fewer (none) count as applied.
+            let out = eb.rejoin(b.config(false)).await.unwrap();
+            let expect = if stage == "after_push" { 0 } else { 2 };
+            assert_eq!(out.applied, expect, "{stage}");
+            assert_eq!(eb.local_operations_for_test().await, 0, "{stage}");
+            ea.sync(a.config(false)).await.unwrap();
+            for e in [&ea, &eb] {
+                assert_eq!(live_ids(e), ids, "{stage}");
+                assert_eq!(title(e, shared), "from B", "{stage}");
+                // No duplicates.
+                let snap = e.snapshot();
+                let copies = snap
+                    .tasks
+                    .values()
+                    .filter(|t| t.title == "new on B")
+                    .count();
+                assert_eq!(copies, 1, "{stage}");
+                assert_eq!(snap.tasks.len(), 2, "{stage}");
+            }
+        }
+    }
+
+    /// Rejoin replays onto the same tasks only: an account holding none of
+    /// the tasks this device synced (another account, or one deleted and
+    /// recreated) is refused, and the replica stays as it was.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn rejoin_refuses_an_account_with_other_tasks() {
+        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+            return;
+        };
+        let mine = Account::new(&srv).await;
+        let (dir, e) = device(true).await;
+        let synced = add(&e, "synced").await;
+        e.sync(mine.config(false)).await.unwrap();
+        tick().await;
+        // Offline: an edit and a new task.
+        retitle(&e, synced, "edited").await;
+        add(&e, "offline").await;
+        let ids = live_ids(&e);
+        let ops = e.local_operations_for_test().await;
+        assert!(ops > 0);
+
+        let other = Account::new(&srv).await;
+        let o = Engine::open_in_memory(cfg()).await.unwrap();
+        add(&o, "someone else's").await;
+        o.sync(other.config(false)).await.unwrap();
+        let server_before = probe_remote(&other.config(false)).await.unwrap();
+
+        for refused in [
+            e.rejoin(other.config(false)).await.unwrap_err(),
+            e.join(other.config(false), None, Some(JoinMode::Rejoin))
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(crate::rejoin::is_other_tasks(&refused), "{refused:?}");
+            assert_eq!(live_ids(&e), ids);
+            assert_eq!(title(&e, synced), "edited");
+            assert_eq!(e.local_operations_for_test().await, ops);
+            assert_clean(&dir);
+        }
+        assert_eq!(
+            probe_remote(&other.config(false)).await.unwrap(),
+            server_before
+        );
+        // Still syncs its own account, the edits included.
+        e.sync(mine.config(false)).await.unwrap();
+        assert_eq!(e.local_operations_for_test().await, 0);
+
+        // A device with no synced task (only offline ones) rejoins.
+        let (_d2, fresh) = device(true).await;
+        let new = add(&fresh, "new here").await;
+        fresh.rejoin(other.config(false)).await.unwrap();
+        assert!(live_ids(&fresh).contains(&new.0));
+        assert_eq!(live_ids(&fresh).len(), 2);
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn history_mismatch_then_rejoin() {
+        use crate::test_support::spawn_prio_server;
+        let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
+            return;
+        };
+        let a = Account::legacy(&s1).await;
+        let b = a.device().await;
+        let ea = Engine::open_in_memory(cfg()).await.unwrap();
+        let (dir, eb) = device(true).await;
+        let by_b = add(&ea, "B edits").await;
+        let by_a = add(&ea, "A edits").await;
+        let gone = add(&ea, "gone").await;
+        ea.sync(a.config(false)).await.unwrap();
+        eb.sync(b.config(false)).await.unwrap();
+        ea.exec(Command::DeleteTask { id: gone }).await.unwrap();
+        ea.sync(a.config(false)).await.unwrap();
+        eb.sync(b.config(false)).await.unwrap();
+        assert!(!live_ids(&eb).contains(&gone.0));
+        tick().await;
+        retitle(&eb, by_b, "from B").await; // offline
+        tick().await;
+        retitle(&ea, by_a, "from A").await; // newer, then A moves
+
+        // A's move flow: upload to the same account on server 2.
+        let a2 = a.legacy_on(&s2).await;
+        ea.upload_to_server(a2.config(false)).await.unwrap();
+
+        let b2 = a2.device().await;
+        let err = eb.sync(b2.config(false)).await.unwrap_err();
+        assert!(matches!(err, PrioError::HistoryMismatch(_)), "{err:?}");
+        let out = eb
+            .join(b2.config(false), Some(a.client_id), Some(JoinMode::Rejoin))
+            .await
+            .unwrap();
+        assert!(!out.sent);
+        assert_eq!(title(&eb, by_b), "from B");
+        assert_eq!(title(&eb, by_a), "from A");
+        let expect = BTreeSet::from([by_a.0, by_b.0]);
+        assert_eq!(live_ids(&eb), expect);
+        assert_clean(&dir);
+        ea.sync(a2.config(false)).await.unwrap();
+        assert_eq!(title(&ea, by_b), "from B");
+        assert_eq!(title(&ea, by_a), "from A");
+        // No delete came back.
+        assert_eq!(live_ids(&ea), expect);
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn pending_upload_survives_a_new_session() {
+        use crate::sync::ServerUrl;
+        use crate::test_support::{Fault, fault_proxy, spawn_prio_server};
+        let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
+            return;
+        };
+        let a = Account::new(&s1).await;
+        let e = Engine::open_in_memory(cfg()).await.unwrap();
+        add(&e, "one").await;
+        add(&e, "two").await;
+        e.sync(a.config(false)).await.unwrap();
+
+        // An empty account on server 2, behind a proxy that fails uploads.
+        let target = Account::new(&s2).await;
+        let proxy = fault_proxy(&s2.url);
+        let via_proxy = ServerUrl::parse(&proxy.url).unwrap();
+        let via = |acct: &Account| {
+            SyncConfig::session(
+                &via_proxy,
+                &acct.session,
+                acct.client_id,
+                &acct.key,
+                acct.format,
+                false,
+            )
+        };
+        proxy.fail("add-version", Fault::Refuse);
+        e.upload_to_server(via(&target)).await.unwrap_err();
+        let marker = e.pending_upload().await.unwrap().unwrap();
+        assert_eq!(marker, via_proxy.as_str());
+        assert!(!marker.contains(target.session.as_str()));
+
+        // A new sign-in: a new token.
+        let again = target.device().await;
+        assert_ne!(again.session, target.session);
+        // Elsewhere is refused, and the message holds no token.
+        let err = e.sync(a.config(false)).await.unwrap_err();
+        assert!(matches!(err, PrioError::UploadPending(_)), "{err:?}");
+        let msg = err.to_string();
+        assert!(!msg.contains(target.session.as_str()), "{msg}");
+        assert!(!msg.contains("/s/"), "{msg}");
+        // The new session's URL is the same pending server: the upload
+        // finishes there.
+        proxy.heal();
+        e.sync(via(&again)).await.unwrap();
+        assert_eq!(e.pending_upload().await.unwrap(), None);
+        let f = Engine::open_in_memory(cfg()).await.unwrap();
+        f.sync(again.config(false)).await.unwrap();
+        assert_eq!(live_ids(&f), live_ids(&e));
+        assert_eq!(live_ids(&f).len(), 2);
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn rejoin_refuses_an_empty_account_or_a_pending_upload() {
+        use crate::test_support::{Fault, fault_proxy, spawn_prio_server};
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        let a = Account::new(&srv).await;
+        let (dir, e) = device(true).await;
+        add(&e, "one").await;
+        e.sync(a.config(false)).await.unwrap();
+        let ids = live_ids(&e);
+        // Rejoining an account with no tasks would drop this device's.
+        let empty = Account::new(&srv).await;
+        let err = e.rejoin(empty.config(false)).await.unwrap_err();
+        assert_eq!(
+            err,
+            PrioError::InvalidInput(
+                "this server has no tasks for your account: upload this device's tasks instead"
+                    .into()
+            )
+        );
+        assert_eq!(live_ids(&e), ids);
+
+        // An unfinished upload to the empty account, through a proxy.
+        let proxy = fault_proxy(&srv.url);
+        let via_proxy = crate::sync::ServerUrl::parse(&proxy.url).unwrap();
+        let to_empty = SyncConfig::session(
+            &via_proxy,
+            &empty.session,
+            empty.client_id,
+            &empty.key,
+            empty.format,
+            false,
+        );
+        proxy.fail("add-version", Fault::Refuse);
+        e.upload_to_server(to_empty.clone()).await.unwrap_err();
+        let marker = e.pending_upload().await.unwrap();
+        assert_eq!(marker.as_deref(), Some(via_proxy.as_str()));
+        let ops = e.local_operations_for_test().await;
+        // Rejoin is refused anywhere, the pending server included; nothing
+        // changes.
+        for to in [to_empty, a.config(false)] {
+            let err = e.rejoin(to.clone()).await.unwrap_err();
+            assert_eq!(err, PrioError::UploadPending(via_proxy.as_str().into()));
+            let err = e
+                .join(to, Some(a.client_id), Some(JoinMode::Rejoin))
+                .await
+                .unwrap_err();
+            assert_eq!(err, PrioError::UploadPending(via_proxy.as_str().into()));
+            assert_eq!(e.pending_upload().await.unwrap(), marker);
+            assert_eq!(live_ids(&e), ids);
+            assert_eq!(e.local_operations_for_test().await, ops);
+        }
+        assert_clean(&dir);
+    }
+
+    /// The replica of a pending upload is a rebuild: replaying it would
+    /// recreate, overwrite and revive. Rejoin must leave the server alone.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn rejoin_with_a_pending_upload_leaves_other_devices_edits_alone() {
+        use crate::test_support::{Fault, fault_proxy, spawn_prio_server};
+        let Some(srv) = spawn_prio_server(false) else {
+            return;
+        };
+        let a = Account::new(&srv).await;
+        let d = Engine::open_in_memory(cfg()).await.unwrap();
+        let (_dir, e) = device(true).await;
+        let edited = add(&d, "edited").await;
+        let deleted = add(&d, "deleted").await;
+        d.sync(a.config(false)).await.unwrap();
+        e.sync(a.device().await.config(false)).await.unwrap();
+        // This device starts an upload that doesn't finish.
+        let empty = Account::new(&srv).await;
+        let proxy = fault_proxy(&srv.url);
+        let to_empty = SyncConfig::session(
+            &crate::sync::ServerUrl::parse(&proxy.url).unwrap(),
+            &empty.session,
+            empty.client_id,
+            &empty.key,
+            empty.format,
+            false,
+        );
+        proxy.fail("add-version", Fault::Refuse);
+        e.upload_to_server(to_empty).await.unwrap_err();
+        // Meanwhile another device edits and deletes on the account.
+        tick().await;
+        retitle(&d, edited, "newer elsewhere").await;
+        d.exec(Command::DeleteTask { id: deleted }).await.unwrap();
+        d.sync(a.config(false)).await.unwrap();
+        let server = probe_remote(&a.config(false)).await.unwrap();
+
+        let err = e.rejoin(a.config(false)).await.unwrap_err();
+        assert!(matches!(err, PrioError::UploadPending(_)), "{err:?}");
+        assert_eq!(probe_remote(&a.config(false)).await.unwrap(), server);
+        d.sync(a.config(false)).await.unwrap();
+        assert_eq!(title(&d, edited), "newer elsewhere");
+        assert_eq!(live_ids(&d), BTreeSet::from([edited.0]));
+        assert!(e.pending_upload().await.unwrap().is_some());
     }
 }
 

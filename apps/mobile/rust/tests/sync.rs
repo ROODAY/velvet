@@ -1,20 +1,28 @@
-//! Sync through the bridge against a real taskchampion-sync-server. Skipped
-//! unless `PRIO_SYNC_URL` is set. One test: the bridge has one engine per
-//! process.
+//! Sync through the bridge against real prio-servers, with a key format 1
+//! account's `prio1:` key on the plain route (Allow Taskwarrior on). Skipped
+//! locally when the binary is missing (`cargo build -p prio-server`). One
+//! test: the bridge has one engine per process.
 
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use prio_core::sync::{ServerUrl, SyncKey};
 use prio_core::{ListKey, NewTask};
 use prio_mobile::api::engine::*;
-use prio_mobile::api::keys::{generate_key, key_client_id, probe_server};
+use prio_mobile::api::keys::{key_client_id, probe_server};
 use prio_mobile::api::types::*;
 
 #[tokio::test]
 async fn sync_with_cli_roundtrip() {
-    let Some(url) = prio_core::test_support::sync_url() else {
+    let (Some(srv), Some(empty)) = (
+        prio_core::test_support::spawn_prio_server(false),
+        prio_core::test_support::spawn_prio_server(false),
+    ) else {
         return;
     };
-    let key = generate_key(url.clone());
+    let url = srv.url.clone();
+    let account = prio_core::test_support::Account::legacy(&srv).await;
+    // The server the account moves to below holds it without data.
+    account.legacy_on(&empty).await;
+    let key = account.legacy_key().encode();
     let dir = tempfile::tempdir().unwrap();
     open_engine(dir.path().to_string_lossy().into_owned(), "UTC".into())
         .await
@@ -87,9 +95,6 @@ async fn sync_with_cli_roundtrip() {
     // Moving to an empty server: the other device uploads, the phone's
     // history no longer matches, and the recovery (join with the same
     // account and a mode) takes the server's tasks.
-    let Some(empty) = prio_core::test_support::spawn_sync_server() else {
-        return;
-    };
     let id = key_client_id(key.clone()).unwrap();
     assert_eq!(
         probe_server(empty.url.clone(), id.clone()).await.unwrap(),

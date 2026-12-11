@@ -7,7 +7,7 @@ mod common;
 
 use common::{StockServer, TestServer};
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{Account, today};
+use prio_core::test_support::{LegacyAccount, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
 use tempfile::TempDir;
@@ -51,7 +51,7 @@ async fn opens_a_stock_0_7_1_data_directory() {
     let Some(stock) = StockServer::start(dir.path()).await else {
         return;
     };
-    let account = Account::new(&stock.url);
+    let account = LegacyAccount::new(&stock.url);
     a.exec(Command::AddTask(new_task("from stock")))
         .await
         .unwrap();

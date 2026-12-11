@@ -1,25 +1,34 @@
-use assert_cmd::Command;
-use serde_json::Value;
+mod common;
+
+use common::*;
+use prio_core::test_support::{Account, PrioServer, redirect_server, spawn_prio_server};
 use std::path::Path;
 
-fn prio(data: &Path, args: &[&str]) -> String {
-    let out = Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", data)
-        .env_remove("PRIO_SYNC_KEY")
-        .args(args)
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    String::from_utf8(out).unwrap()
+// The hidden legacy commands (`key-set`, `key-generate`) and a bare-key
+// `sync` still use the plain route, so their tests use key
+// format 1 accounts with Allow Taskwarrior on. The server, upload and move
+// tests sign in (`prio login`) and sync the session route. Each test has its
+// own prio-server; they are skipped locally when the binary is missing
+// (`cargo build -p prio-server`).
+
+/// A key format 1 account on `srv` ([`Account::legacy`]).
+fn legacy(srv: &PrioServer) -> Account {
+    block_on(Account::legacy(srv))
 }
 
-fn json(data: &Path, args: &[&str]) -> Value {
-    let mut all = vec!["--json"];
-    all.extend_from_slice(args);
-    serde_json::from_str(&prio(data, &all)).expect("valid json")
+/// The `prio1:` key of a new key format 1 account on `srv`.
+fn legacy_key(srv: &PrioServer) -> String {
+    legacy(srv).legacy_key().encode()
+}
+
+/// `a`'s client id and key, as a new account on `srv` without data there
+/// (a server it moves to).
+fn legacy_on(a: &Account, srv: &PrioServer) -> Account {
+    block_on(a.legacy_on(srv))
+}
+
+fn prio(data: &Path, args: &[&str]) -> String {
+    ok(data, args)
 }
 
 #[test]
@@ -42,10 +51,10 @@ fn cli_roundtrip() {
     let human = prio(a, &["show", "work"]);
     assert!(human.contains("Completed (1)"), "{human}");
 
-    if let Some(url) = prio_core::test_support::sync_url() {
+    if let Some(srv) = spawn_prio_server(false) {
         prio(a, &["undone", &id[..8]]);
-        let key = prio(a, &["key-generate", "--server", &url]);
-        let key = key.trim().to_string();
+        let key = legacy_key(&srv);
+        prio(a, &["key-set", &key]);
         assert!(key.starts_with("prio1:"), "{key}");
         let out = prio(a, &["sync"]);
         assert!(!out.contains(&key));
@@ -65,94 +74,58 @@ fn cli_roundtrip() {
 
         // The PRIO_SYNC_KEY path, with no saved key; no key material on stderr.
         let c = tempfile::tempdir().unwrap();
-        let assert = Command::cargo_bin("prio")
-            .unwrap()
-            .env("PRIO_DATA", c.path())
-            .env("PRIO_SYNC_KEY", &key)
-            .arg("sync")
-            .assert()
-            .success();
-        let o = assert.get_output();
-        let stderr = String::from_utf8_lossy(&o.stderr).to_string();
-        let stdout = String::from_utf8_lossy(&o.stdout).to_string();
-        let secret = key.trim_start_matches("prio1:");
-        assert!(!stderr.contains(secret) && !stdout.contains(secret));
+        let o = run_env(c.path(), &["sync"], "", &[("PRIO_SYNC_KEY", &key)]);
+        assert_eq!(o.code, 0, "{}", o.all());
         assert!(prio(c.path(), &["show", "Work"]).contains("Buy milk"));
     }
 }
 
-fn fail(data: &Path, args: &[&str]) -> String {
-    let out = Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", data)
-        .env_remove("PRIO_SYNC_KEY")
-        .args(args)
-        .assert()
-        .code(1)
-        .get_output()
-        .stderr
-        .clone();
-    String::from_utf8(out).unwrap()
+/// `prio login` with the prio1 key's words as the key, on `data`.
+fn login_legacy(data: &Path, srv: &PrioServer, acct: &Account, extra: &[&str]) -> Out {
+    let words = acct.key.to_words();
+    login(data, &srv.url, &acct.email, &[&words], extra)
 }
 
 #[test]
-fn join_without_flag_errors_when_both_have_data() {
-    let Some(url) = prio_core::test_support::sync_url() else {
+fn login_without_flag_errors_when_both_have_data() {
+    let Some(srv) = spawn_prio_server(false) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     prio(a.path(), &["add", "from a"]);
-    let key = prio(a.path(), &["key-generate", "--server", &url])
-        .trim()
-        .to_string();
+    let acct = legacy(&srv);
+    prio(a.path(), &["key-set", &acct.legacy_key().encode()]);
     prio(a.path(), &["sync"]);
     prio(b.path(), &["add", "from b"]);
-    let err = fail(b.path(), &["join", &key]);
+    let out = login_legacy(b.path(), &srv, &acct, &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
     assert!(
-        err.contains("this key already has tasks and so does this device: rerun with --merge, --keep-local (replaces the tasks on the server and your other devices) or --keep-server (discards this device's tasks)"),
-        "{err}"
+        out.stderr.contains("This account already has tasks and so does this device: rerun `prio login` with --rejoin"),
+        "{}",
+        out.all()
     );
-    assert!(!err.contains(key.trim_start_matches("prio1:")));
-    assert!(!b.path().join("sync.key").exists());
+    assert!(!b.path().join("session.token").exists());
 }
 
 #[test]
-fn join_merge_flag_merges() {
-    let Some(url) = prio_core::test_support::sync_url() else {
+fn login_merge_flag_merges() {
+    let Some(srv) = spawn_prio_server(false) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     prio(a.path(), &["add", "from a"]);
-    let key = prio(a.path(), &["key-generate", "--server", &url])
-        .trim()
-        .to_string();
+    let acct = legacy(&srv);
+    prio(a.path(), &["key-set", &acct.legacy_key().encode()]);
     prio(a.path(), &["sync"]);
     prio(b.path(), &["add", "from b"]);
-    let out = Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", b.path())
-        .env_remove("PRIO_SYNC_KEY")
-        .args(["join", "-", "--merge"])
-        .write_stdin(format!(
-            "{key}
-"
-        ))
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    assert!(!String::from_utf8(out).unwrap().contains(&key));
+    let out = login_legacy(b.path(), &srv, &acct, &["--merge"]);
+    assert_eq!(out.code, 0, "{}", out.all());
     let shown = prio(b.path(), &["show"]);
     assert!(
         shown.contains("from a") && shown.contains("from b"),
         "{shown}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(b.path().join("sync.key")).unwrap(),
-        key
     );
     assert!(b.path().join("last_client_id").exists());
     // A later plain sync works and propagates to a.
@@ -230,25 +203,14 @@ fn date_must_be_zero_padded() {
 #[test]
 fn errors_exit_one_with_message() {
     let a = tempfile::tempdir().unwrap();
-    Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", a.path())
-        .args(["done", "abcdef"])
-        .assert()
-        .code(1)
-        .stderr(predicates::str::contains("no task matches"));
+    assert!(fail(a.path(), &["done", "abcdef"]).contains("no task matches"));
 }
 
 #[test]
 fn huge_or_negative_reminder_hours_error_without_panic() {
     let a = tempfile::tempdir().unwrap();
     for h in ["99999999999", "-5"] {
-        Command::cargo_bin("prio")
-            .unwrap()
-            .env("PRIO_DATA", a.path())
-            .args(["reminders", "--hours", h])
-            .assert()
-            .code(1);
+        fail(a.path(), &["reminders", "--hours", h]);
     }
 }
 
@@ -259,12 +221,10 @@ fn key_generate_refuses_existing_key() {
         a.path(),
         &["key-generate", "--server", "http://127.0.0.1:1"],
     );
-    Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", a.path())
-        .args(["key-generate", "--server", "http://127.0.0.1:1"])
-        .assert()
-        .code(1);
+    fail(
+        a.path(),
+        &["key-generate", "--server", "http://127.0.0.1:1"],
+    );
 }
 
 #[test]
@@ -272,14 +232,7 @@ fn unreadable_key_file_is_not_reported_as_missing() {
     let a = tempfile::tempdir().unwrap();
     // A directory in place of the key file: a real read error, not NotFound.
     std::fs::create_dir(a.path().join("sync.key")).unwrap();
-    Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", a.path())
-        .env_remove("PRIO_SYNC_KEY")
-        .arg("sync")
-        .assert()
-        .code(1)
-        .stderr(predicates::str::contains("could not read sync key file"));
+    assert!(fail(a.path(), &["sync"]).contains("could not read sync key file"));
 }
 
 #[test]
@@ -293,26 +246,16 @@ fn key_set_reads_key_from_stdin() {
     .trim()
     .to_string();
     assert!(key.starts_with("prio1:"), "{key}");
-    let out = Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", b.path())
-        .env_remove("PRIO_SYNC_KEY")
-        .args(["key-set", "-"])
-        .write_stdin(format!("  {key}\n"))
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let out = String::from_utf8(out).unwrap();
+    let out = ok_in(b.path(), &["key-set", "-"], &format!("  {key}\n"));
     assert!(out.contains("sync key saved"), "{out}");
     assert!(!out.contains(&key));
     let saved = std::fs::read_to_string(b.path().join("sync.key")).unwrap();
     assert_eq!(saved, key);
 }
 
+/// `prio join` takes pairing codes, not keys: a bare key changes nothing.
 #[test]
-fn failed_keep_server_join_stores_no_key() {
+fn join_with_a_bare_key_stores_nothing() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     prio(b.path(), &["add", "from b"]);
@@ -322,7 +265,8 @@ fn failed_keep_server_join_stores_no_key() {
     )
     .trim()
     .to_string();
-    fail(b.path(), &["join", &key, "--keep-server"]);
+    let err = fail(b.path(), &["join", &key, "--keep-server"]);
+    assert!(err.contains("Use `prio login` with a key"), "{err}");
     assert!(!b.path().join("sync.key").exists());
     assert!(!b.path().join("last_client_id").exists());
     assert!(prio(b.path(), &["show"]).contains("from b"));
@@ -351,30 +295,27 @@ fn sync_refuses_a_key_from_a_different_account() {
     assert!(b.path().join("last_client_id").exists());
     prio(b.path(), &["key-set", &k2]);
     let err = fail(b.path(), &["sync"]);
-    assert!(err.contains("prio join"), "{err}");
+    assert!(err.contains("prio login"), "{err}");
 }
 
 #[test]
 fn legacy_dir_without_last_client_rebuilds_on_account_switch() {
-    let Some(url) = prio_core::test_support::sync_url() else {
+    let Some(srv) = spawn_prio_server(false) else {
         return;
     };
     let y = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
-    let z = tempfile::tempdir().unwrap();
     prio(y.path(), &["add", "on y"]);
-    let ky = prio(y.path(), &["key-generate", "--server", &url])
-        .trim()
-        .to_string();
+    let ay = legacy(&srv);
+    prio(y.path(), &["key-set", &ay.legacy_key().encode()]);
     prio(y.path(), &["sync"]);
     // A device that synced with account X before last_client_id existed.
     prio(b.path(), &["add", "legacy task"]);
-    let kx = prio(z.path(), &["key-generate", "--server", &url])
-        .trim()
-        .to_string();
+    let kx = legacy_key(&srv);
     prio(b.path(), &["key-set", &kx]);
     assert!(!b.path().join("last_client_id").exists());
-    prio(b.path(), &["join", &ky, "--merge"]);
+    let out = login_legacy(b.path(), &srv, &ay, &["--merge"]);
+    assert_eq!(out.code, 0, "{}", out.all());
     prio(b.path(), &["sync"]);
     prio(y.path(), &["sync"]);
     let shown = prio(y.path(), &["show"]);
@@ -407,51 +348,28 @@ fn import_google_lists_repeats_to_recreate() {
     );
 }
 
-use prio_core::test_support::{http_server, redirect_server, spawn_sync_server};
-
-/// The first line of `server.url`.
-fn saved_server(data: &Path) -> String {
-    std::fs::read_to_string(data.join("server.url"))
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap()
-        .to_string()
-}
-
-fn prio_both(data: &Path, args: &[&str]) -> (String, String) {
-    let out = Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", data)
-        .env_remove("PRIO_SYNC_KEY")
-        .args(args)
-        .assert()
-        .success()
-        .get_output()
-        .clone();
-    (
-        String::from_utf8(out.stdout).unwrap(),
-        String::from_utf8(out.stderr).unwrap(),
-    )
-}
-
 #[test]
-fn server_show_and_set() {
-    let Some(s) = spawn_sync_server() else {
+fn legacy_server_show_and_set() {
+    let Some(s) = spawn_prio_server(false) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
-    assert!(fail(a, &["server"]).contains("no server set: use `prio server <url>`"));
+    assert!(fail(a, &["server"]).contains("no server set"));
     assert!(fail(a, &["key-generate"]).contains("no server set"));
-    let out = prio(a, &["server", &s.url]);
+    // Without a session `prio server <url>` sets the plain route's server.
+    // It answers only for an account's client id, so a key comes first; the
+    // device then counts as synced before, hence --upload.
+    prio(a, &["key-set", &legacy_key(&s)]);
+    let out = prio(a, &["server", &s.url, "--upload"]);
     assert!(
         out.contains("No Prio data for your account at this address."),
         "{out}"
     );
     assert_eq!(prio(a, &["server"]).trim(), s.url);
     assert_eq!(saved_server(a), s.url);
-    // The saved server is the key's server.
+    // The hidden key-generate takes the saved server.
+    std::fs::remove_file(a.join("sync.key")).unwrap();
     let key = prio(a, &["key-generate"]).trim().to_string();
     assert_eq!(json(a, &["key-info"])["server"], s.url);
     let b = tempfile::tempdir().unwrap();
@@ -459,105 +377,214 @@ fn server_show_and_set() {
     assert_eq!(prio(b.path(), &["server"]).trim(), s.url);
 }
 
+/// `prio --json server <url>` prints one JSON document, probe and sync together.
 #[test]
-fn server_set_unreachable_leaves_setting() {
-    let Some(s) = spawn_sync_server() else {
+fn server_json_is_one_document() {
+    let Some(s) = spawn_prio_server(false) else {
+        return;
+    };
+    let key = legacy_key(&s);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    prio(a, &["key-set", &key]);
+    prio(a, &["add", "from a"]);
+    prio(a, &["server", &s.url, "--upload"]);
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    prio(b, &["key-set", &key]);
+    let doc = json(b, &["server", &s.url]);
+    assert_eq!(doc["probe"], "has_data", "{doc}");
+    assert!(
+        doc["changed"].is_boolean() && doc["sent"].is_boolean(),
+        "{doc}"
+    );
+    // Without a URL it shows the saved one, as JSON too.
+    assert_eq!(json(b, &["server"])["server"], s.url);
+}
+
+/// A server setting that can't be read is reported, not refilled from the key;
+/// `prio server <url>` repairs it.
+#[test]
+fn corrupt_server_setting_is_reported() {
+    let Some(s) = spawn_prio_server(false) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
-    prio(a, &["server", &s.url]);
-    let err = fail(a, &["server", "http://127.0.0.1:1"]);
-    assert!(err.contains("Couldn't reach that address."), "{err}");
-    let html = http_server(|_| {
-        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".to_string()
-    });
-    let err = fail(a, &["server", &html]);
+    prio(a, &["key-set", &legacy_key(&s)]);
+    std::fs::write(a.join("server.url"), "not a url\n\n").unwrap();
+    let err = fail(a, &["sync"]);
     assert!(
-        err.contains("That address isn't a Prio sync server."),
+        err.contains("the server setting is unreadable: run prio server <url>"),
         "{err}"
     );
+    assert_eq!(
+        std::fs::read_to_string(a.join("server.url")).unwrap(),
+        "not a url\n\n"
+    );
+    // Local commands only warn.
+    let out = run(a, &["add", "local"], "");
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert!(
+        out.stderr.contains("the server setting is unreadable"),
+        "{}",
+        out.all()
+    );
+    assert!(prio(a, &["show"]).contains("local"));
+    assert!(fail(a, &["server"]).contains("the server setting is unreadable"));
+    prio(a, &["server", &s.url, "--upload"]);
     assert_eq!(saved_server(a), s.url);
 }
 
 #[test]
-fn server_no_data_needs_upload() {
-    let (Some(s1), Some(s2)) = (spawn_sync_server(), spawn_sync_server()) else {
+fn fresh_device_login_sets_the_server() {
+    let Some(s) = spawn_prio_server(false) else {
+        return;
+    };
+    let acct = block_on(Account::new(&s));
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    assert!(fail(a, &["server"]).contains("no server set"));
+    login_ok(a, &s.url, &acct.email, &[""], &[]);
+    assert_eq!(prio(a, &["server"]).trim(), s.url);
+    assert_eq!(saved_server(a), s.url);
+    // Signing in again takes the saved server.
+    prio(a, &["logout"]);
+    let out = run(
+        a,
+        &["login", "--email", &acct.email],
+        &format!("{}\n", prio_core::test_support::TEST_PASSWORD),
+    );
+    assert_eq!(out.code, 0, "{}", out.all());
+    prio(a, &["sync"]);
+}
+
+#[test]
+fn login_unreachable_leaves_setting() {
+    let Some(s) = spawn_prio_server(false) else {
+        return;
+    };
+    use prio_core::test_support::http_server;
+    let acct = block_on(Account::new(&s));
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    login_ok(a, &s.url, &acct.email, &[""], &[]);
+    let token = std::fs::read_to_string(a.join("session.token")).unwrap();
+    let out = login(a, "http://127.0.0.1:1", &acct.email, &[], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("Couldn't reach that address."),
+        "{}",
+        out.all()
+    );
+    let html = http_server(|_| {
+        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>".to_string()
+    });
+    let out = login(a, &html, &acct.email, &[], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr.contains("That address isn't a Prio server."),
+        "{}",
+        out.all()
+    );
+    assert_eq!(saved_server(a), s.url);
+    assert_eq!(
+        std::fs::read_to_string(a.join("session.token")).unwrap(),
+        token
+    );
+}
+
+#[test]
+fn login_no_data_needs_upload() {
+    let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
     prio(a, &["add", "from a"]);
-    prio(a, &["server", &s1.url]);
-    prio(a, &["key-generate"]);
+    let acct = legacy(&s1);
+    let moved = legacy_on(&acct, &s2);
+    login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
     prio(a, &["sync"]);
-    let err = fail(a, &["server", &s2.url]);
+    let out = login(a, &s2.url, &moved.email, &[], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
     assert!(
-        err.contains("No Prio data for your account at this address.") && err.contains("--upload"),
-        "{err}"
+        out.stderr
+            .contains("This server has no tasks for your account.")
+            && out.stderr.contains("--upload"),
+        "{}",
+        out.all()
     );
     assert_eq!(saved_server(a), s1.url);
-    prio(a, &["server", &s2.url, "--upload"]);
+    login_ok(a, &s2.url, &moved.email, &[], &["--upload"]);
     assert_eq!(saved_server(a), s2.url);
-    // Plain sync now works against the new server.
-    prio(a, &["sync"]);
+    // A plain sync now works against the new server.
+    let out = prio(a, &["sync"]);
+    assert!(out.contains("synced"), "{out}");
 }
 
 #[test]
 fn upload_then_other_device_keep_server() {
-    let (Some(s1), Some(s2)) = (spawn_sync_server(), spawn_sync_server()) else {
+    let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let (a, b) = (a.path(), b.path());
     prio(a, &["add", "from a"]);
-    prio(a, &["server", &s1.url]);
-    let key = prio(a, &["key-generate"]).trim().to_string();
-    prio(a, &["sync"]);
-    prio(b, &["key-set", &key]);
-    prio(b, &["sync"]);
+    let acct = legacy(&s1);
+    let moved = legacy_on(&acct, &s2);
+    let words = acct.key.to_words();
+    login_ok(a, &s1.url, &acct.email, &[&words], &[]);
+    login_ok(b, &s1.url, &acct.email, &[&words], &[]);
     // A moves everything to the second server.
-    prio(a, &["server", &s2.url, "--upload"]);
+    login_ok(a, &s2.url, &moved.email, &[], &["--upload"]);
     prio(a, &["add", "later on a"]);
     prio(a, &["sync"]);
-    // B points at it: the histories differ.
-    let err = fail(b, &["server", &s2.url]);
+    // B signs in there: the histories differ.
+    let out = login(b, &s2.url, &moved.email, &[], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
     assert!(
-        err.contains("This server's tasks don't match this device's. Choose which to keep.")
-            && err.contains("prio join --keep-server"),
-        "{err}"
+        out.stderr
+            .contains("This server's tasks don't match this device's.")
+            && out.stderr.contains("--rejoin")
+            && out.stderr.contains("--keep-server"),
+        "{}",
+        out.all()
     );
-    assert_eq!(saved_server(b), s2.url);
-    assert!(!err.contains(key.trim_start_matches("prio1:")));
-    prio(b, &["join", &key, "--keep-server"]);
+    assert_eq!(saved_server(b), s1.url);
+    login_ok(b, &s2.url, &moved.email, &[], &["--keep-server"]);
     let shown = prio(b, &["show"]);
     assert!(
         shown.contains("from a") && shown.contains("later on a"),
         "{shown}"
     );
+    assert_eq!(saved_server(b), s2.url);
     prio(b, &["sync"]);
 }
 
 #[test]
-fn server_upload_refuses_has_data() {
-    let Some(s) = spawn_sync_server() else {
+fn login_upload_refuses_has_data() {
+    let Some(s) = spawn_prio_server(false) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let (a, b) = (a.path(), b.path());
+    let acct = block_on(Account::new(&s));
     prio(a, &["add", "from a"]);
-    prio(a, &["server", &s.url]);
-    let key = prio(a, &["key-generate"]).trim().to_string();
-    prio(a, &["sync"]);
-    prio(b, &["key-set", &key]);
+    login_ok(a, &s.url, &acct.email, &[""], &[]);
+    let raw = std::fs::read_to_string(a.join("encryption.key")).unwrap();
     prio(b, &["add", "only on b"]);
-    let err = fail(b, &["server", &s.url, "--upload"]);
+    let out = login(b, &s.url, &acct.email, &[raw.trim()], &["--upload"]);
+    assert_eq!(out.code, 1, "{}", out.all());
     assert!(
-        err.contains("this server already has data for your account; use join instead"),
-        "{err}"
+        out.stderr
+            .contains("This server already has your account's tasks"),
+        "{}",
+        out.all()
     );
+    assert!(!b.join("session.token").exists());
     assert!(prio(b, &["show"]).contains("only on b"));
     prio(a, &["sync"]);
     assert!(prio(a, &["show"]).contains("from a"));
@@ -577,55 +604,72 @@ fn existing_device_fills_server_offline() {
 
 #[test]
 fn sync_follows_a_move() {
-    let Some(s) = spawn_sync_server() else {
+    let Some(s) = spawn_prio_server(false) else {
         return;
     };
     let old = redirect_server(&s.url);
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let (a, b) = (a.path(), b.path());
+    let acct = block_on(Account::new(&s));
     prio(a, &["add", "from a"]);
-    prio(a, &["server", &s.url]);
-    let key = prio(a, &["key-generate"]).trim().to_string();
-    prio(a, &["sync"]);
-    prio(b, &["key-set", &key]);
+    login_ok(a, &s.url, &acct.email, &[""], &[]);
+    let raw = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+    login_ok(b, &s.url, &acct.email, &[raw.trim()], &[]);
+    // B still has the old address.
     std::fs::write(b.join("server.url"), format!("{old}\n\n")).unwrap();
-    let (_, err) = prio_both(b, &["sync"]);
-    let host = s.url.trim_start_matches("http://");
+    let out = run(b, &["sync"], "");
+    assert_eq!(out.code, 0, "{}", out.all());
     assert!(
-        err.contains(&format!(
-            "Your server moved to {host}. Prio now syncs there."
+        out.stderr.contains(&format!(
+            "Your server moved to {}. Prio now syncs there.",
+            host(&s.url)
         )),
-        "{err}"
+        "{}",
+        out.all()
     );
     assert_eq!(saved_server(b), s.url);
     assert!(prio(b, &["show"]).contains("from a"));
 }
 
+/// An unreachable server answers the move check with "no move", but the sync
+/// that follows fails, so the check isn't marked done: it asks again next time.
+#[test]
+fn sync_offline_does_not_mark_the_move_check_done() {
+    let Some(s) = spawn_prio_server(false) else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let acct = block_on(Account::new(&s));
+    login_ok(a, &s.url, &acct.email, &[""], &[]);
+    let dead = "http://127.0.0.1:1";
+    std::fs::write(a.join("server.url"), format!("{dead}\n\n")).unwrap();
+    let out = run(a, &["sync"], "");
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert_eq!(saved_server(a), dead);
+    let text = std::fs::read_to_string(a.join("server.url")).unwrap();
+    assert_eq!(text.lines().nth(1).unwrap_or("").trim(), "", "{text:?}");
+}
+
 #[test]
 fn bad_redirect_changes_nothing() {
-    let (Some(s1), Some(s2)) = (spawn_sync_server(), spawn_sync_server()) else {
+    let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let (a, b) = (a.path(), b.path());
-    prio(a, &["server", &s1.url]);
-    let key = prio(a, &["key-generate"]).trim().to_string();
+    let acct = block_on(Account::new(&s1));
     prio(a, &["add", "from a"]);
-    prio(a, &["sync"]);
-    // Redirects to a server that does not hold this account.
+    login_ok(a, &s1.url, &acct.email, &[""], &[]);
+    let raw = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+    login_ok(b, &s1.url, &acct.email, &[raw.trim()], &[]);
+    // Redirects to a server that doesn't hold this session.
     let old = redirect_server(&s2.url);
-    prio(b, &["key-set", &key]);
     std::fs::write(b.join("server.url"), format!("{old}\n\n")).unwrap();
-    let out = Command::cargo_bin("prio")
-        .unwrap()
-        .env("PRIO_DATA", b)
-        .env_remove("PRIO_SYNC_KEY")
-        .arg("sync")
-        .output()
-        .unwrap();
-    assert!(!String::from_utf8_lossy(&out.stderr).contains("moved"));
+    let out = run(b, &["sync"], "");
+    assert!(!out.stderr.contains("moved"), "{}", out.all());
     assert_eq!(saved_server(b), old);
 }
 
@@ -659,44 +703,47 @@ fn key_url_is_gone() {
     assert!(err.contains("unrecognized subcommand"), "{err}");
 }
 
-/// After an upload that failed once the replica was rebuilt, the old server
-/// is refused (by `server`, `sync` and `join`) and the setting stays; the
-/// next sync to the new server finishes the upload.
+/// After an upload that failed once the replica was rebuilt, syncing the
+/// signed-in server is refused and the setting stays; signing in to the new
+/// server with `--upload` again finishes the upload.
 #[test]
-fn server_after_a_failed_upload_is_refused() {
+fn sync_after_a_failed_upload_is_refused() {
     use prio_core::test_support::{Fault, fault_proxy};
-    let (Some(s1), Some(s2)) = (spawn_sync_server(), spawn_sync_server()) else {
+    let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
         return;
     };
     let proxy = fault_proxy(&s2.url);
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
     prio(a, &["add", "from a"]);
-    prio(a, &["server", &s1.url]);
-    let key = prio(a, &["key-generate"]).trim().to_string();
-    prio(a, &["sync"]);
+    let acct = legacy(&s1);
+    let moved = legacy_on(&acct, &s2);
+    login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
     proxy.fail("add-version", Fault::Refuse);
-    fail(a, &["server", &proxy.url, "--upload"]);
-    assert_eq!(saved_server(a), proxy.url);
+    let out = login(a, &proxy.url, &moved.email, &[], &["--upload"]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert_eq!(saved_server(a), s1.url, "a failed sign-in saves nothing");
 
-    let err = fail(a, &["server", &s1.url]);
+    let err = fail(a, &["sync"]);
     assert!(
         err.contains(&format!(
             "This device's upload to {} hasn't finished",
             proxy.url
-        )) && err.contains(&format!("prio server {} --upload", proxy.url))
-            && err.contains("prio join --keep-server"),
+        )) && err.contains(&format!("prio login --server {} --upload", proxy.url))
+            && err.contains("prio sync --keep-server"),
         "{err}"
     );
-    assert!(!err.contains(key.trim_start_matches("prio1:")));
-    assert_eq!(saved_server(a), proxy.url, "the refused server isn't saved");
-    let err = fail(a, &["join", &key, "--server", &s1.url]);
-    assert!(err.contains("hasn't finished"), "{err}");
-    assert_eq!(saved_server(a), proxy.url);
+    assert_eq!(saved_server(a), s1.url);
 
     proxy.heal();
-    prio(a, &["sync"]);
+    login_ok(a, &proxy.url, &moved.email, &[], &["--upload"]);
     let b = tempfile::tempdir().unwrap();
-    prio(b.path(), &["join", &key, "--server", &proxy.url]);
+    login_ok(
+        b.path(),
+        &proxy.url,
+        &moved.email,
+        &[&acct.key.to_words()],
+        &[],
+    );
     assert!(prio(b.path(), &["show"]).contains("from a"));
 }

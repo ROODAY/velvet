@@ -2,24 +2,31 @@
 //! index is refreshed after every commit.
 
 mod lists;
+pub(crate) mod tap;
 mod tasks;
 
 use crate::error::{PrioError, Result};
 use crate::index::Index;
-use crate::keys::META_UUID;
+use crate::keys::{META_UUID, MODIFIED, decode_ts, encode_ts};
 use crate::model::MetaRecord;
 use crate::record::{Record, force_meta_fields, parse_record, write_meta_fields};
 use crate::sync::{SyncConfig, SyncOutcome, map_sync_error};
 use chrono_tz::Tz;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use tap::Tap;
 use taskchampion::server::Server;
 use taskchampion::storage::Storage;
 use taskchampion::{Operation, Operations, Replica, TaskData};
 use uuid::Uuid;
 
+/// Above this many records, [`Store::stamp_modified`] reads them all at once.
+const STAMP_ONE_BY_ONE: usize = 8;
+
 pub struct Store<S: Storage> {
-    replica: Replica<S>,
+    replica: Replica<Tap<S>>,
+    /// Shared with the replica's storage (see [`tap`]).
+    want: tap::Shared,
     index: Arc<Index>,
     tz: Tz,
 }
@@ -38,10 +45,12 @@ impl<S: Storage> Store<S> {
     }
 
     async fn open_with(storage: S, tz: Tz, with_meta: bool) -> Result<Store<S>> {
+        let (storage, want) = Tap::new(storage);
         let mut replica = Replica::new(storage);
         replica.expire_tasks().await?;
         let mut store = Store {
             replica,
+            want,
             index: Arc::new(Index::from_records([], tz)),
             tz,
         };
@@ -156,8 +165,67 @@ impl<S: Storage> Store<S> {
         if ops.iter().all(|o| matches!(o, Operation::UndoPoint)) {
             return Ok(());
         }
+        let mut ops = ops;
+        self.stamp_modified(&mut ops).await?;
         self.replica.commit_operations(ops).await?;
         self.refresh().await
+    }
+
+    /// Sets `modified` to now on every record `ops` create or change, unless
+    /// `ops` set it themselves (a re-import keeps each record's own). The
+    /// rejoin conflict check (`crate::rejoin`) compares edits against it.
+    async fn stamp_modified(&mut self, ops: &mut Operations) -> Result<()> {
+        let mut touched = Vec::new();
+        let mut skip = HashSet::new();
+        for op in ops.iter() {
+            match op {
+                Operation::Update { uuid, property, .. } if property == MODIFIED => {
+                    skip.insert(*uuid);
+                }
+                Operation::Create { uuid } | Operation::Update { uuid, .. } => {
+                    touched.push(*uuid);
+                }
+                // A removed record takes no more updates.
+                Operation::Delete { uuid, .. } => {
+                    skip.insert(*uuid);
+                }
+                Operation::UndoPoint => {}
+            }
+        }
+        touched.retain(|uuid| skip.insert(*uuid));
+        // One read per record is a transaction each; a big batch reads all.
+        let mut current: HashMap<Uuid, Option<String>> = HashMap::new();
+        if touched.len() > STAMP_ONE_BY_ONE {
+            for (uuid, data) in self.all_data().await? {
+                current.insert(uuid, data.get(MODIFIED).map(String::from));
+            }
+        } else {
+            for uuid in &touched {
+                let data = self.load_data(*uuid).await?;
+                current.insert(*uuid, data.and_then(|d| d.get(MODIFIED).map(String::from)));
+            }
+        }
+        let now = chrono::Utc::now();
+        let stamp = encode_ts(now);
+        for uuid in touched {
+            let old_value = current.remove(&uuid).flatten();
+            // Never back: a stamp from a clock ahead of this one stays.
+            if old_value
+                .as_deref()
+                .and_then(decode_ts)
+                .is_some_and(|t| t.timestamp() >= now.timestamp())
+            {
+                continue;
+            }
+            ops.push(Operation::Update {
+                uuid,
+                property: MODIFIED.to_string(),
+                old_value,
+                value: Some(stamp.clone()),
+                timestamp: now,
+            });
+        }
+        Ok(())
     }
 
     /// Loads the stored data for `uuid`, if the record exists.
@@ -297,6 +365,68 @@ impl<S: Storage> Store<S> {
         Ok(self.replica.num_local_operations().await? > 0)
     }
 
+    /// Every operation not yet synced, undo points included, in order.
+    pub async fn unsynced_operations(&mut self) -> Result<Vec<Operation>> {
+        *self.want.lock().unwrap_or_else(|e| e.into_inner()) = tap::Want::Armed;
+        let counted = self.replica.num_local_operations().await;
+        let got = std::mem::take(&mut *self.want.lock().unwrap_or_else(|e| e.into_inner()));
+        counted?;
+        match got {
+            tap::Want::Got(ops) => Ok(ops),
+            // TaskChampion counted without reading through the storage.
+            _ => Err(PrioError::Corrupt(
+                "couldn't read the unsynced changes".into(),
+            )),
+        }
+    }
+
+    /// Replays the device's unsynced `edits` onto this (freshly pulled)
+    /// replica with the conflict check ([`crate::rejoin::plan`]), commits
+    /// them as new unsynced operations without an undo point, and returns
+    /// how many records got an applied edit (see [`crate::rejoin::plan`]).
+    pub async fn replay(&mut self, edits: &crate::rejoin::Edits) -> Result<usize> {
+        use crate::rejoin::Change;
+        let server: HashMap<Uuid, crate::rejoin::TaskMap> =
+            self.export_all().await?.into_iter().collect();
+        let (changes, applied) = crate::rejoin::plan(edits, &server);
+        let mut ops = Operations::new();
+        let mut open: HashMap<Uuid, TaskData> = HashMap::new();
+        for change in changes {
+            match change {
+                Change::Create(uuid) => {
+                    open.insert(uuid, TaskData::create(uuid, &mut ops));
+                }
+                Change::Update {
+                    uuid,
+                    property,
+                    value,
+                } => {
+                    let data = match open.entry(uuid) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            match self.replica.get_task_data(uuid).await? {
+                                Some(data) => e.insert(data),
+                                None => continue,
+                            }
+                        }
+                    };
+                    data.update(property, value, &mut ops);
+                }
+                Change::Delete(uuid) => {
+                    let data = match open.remove(&uuid) {
+                        Some(data) => Some(data),
+                        None => self.load_data(uuid).await?,
+                    };
+                    if let Some(mut data) = data {
+                        data.delete(&mut ops);
+                    }
+                }
+            }
+        }
+        self.commit(ops).await?;
+        Ok(applied)
+    }
+
     /// Unsynced local operations (for tests).
     #[cfg(test)]
     pub(crate) async fn num_local_operations(&mut self) -> Result<usize> {
@@ -369,6 +499,46 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "native")]
+    async fn open_expires_old_deleted_tasks() {
+        use crate::keys::{MODIFIED, encode_ts};
+        use crate::model::{ListKey, NewTask};
+        use crate::store::Store;
+        use taskchampion::SqliteStorage;
+        use taskchampion::storage::AccessMode;
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || SqliteStorage::new(tmp.path(), AccessMode::ReadWrite, true);
+        let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
+        let new = |title: &str| NewTask {
+            list: ListKey::MyTasks,
+            parent: None,
+            title: title.into(),
+            details: String::new(),
+            when: None,
+            deadline: None,
+            starred: false,
+            repeat: None,
+        };
+        let (old, recent) = (
+            s.add_task(new("old")).await.unwrap(),
+            s.add_task(new("recent")).await.unwrap(),
+        );
+        s.delete_task(old).await.unwrap();
+        s.delete_task(recent).await.unwrap();
+        // Back-date `old` past TaskChampion's 180 days; `recent` keeps its stamp.
+        let mut ops = taskchampion::Operations::new();
+        let mut data = s.load_data(old.0).await.unwrap().unwrap();
+        let when = chrono::Utc::now() - chrono::Duration::days(181);
+        data.update(MODIFIED, Some(encode_ts(when)), &mut ops);
+        s.replica.commit_operations(ops).await.unwrap();
+        drop(s);
+
+        let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
+        assert!(s.load_data(old.0).await.unwrap().is_none(), "expired");
+        assert!(s.load_data(recent.0).await.unwrap().is_some(), "kept");
+    }
+
+    #[tokio::test]
     async fn ensure_meta_with_non_meta_record_at_meta_uuid() {
         use crate::keys::{KIND, KIND_META, META_UUID, STATUS};
         let mut s = mem_store(TZ).await;
@@ -398,6 +568,122 @@ mod tests {
         assert_eq!(creates, 1, "the existing record must not be created again");
     }
 
+    fn modified_of(data: &taskchampion::TaskData) -> Option<i64> {
+        data.get(crate::keys::MODIFIED)
+            .and_then(crate::keys::decode_ts)
+            .map(|t| t.timestamp())
+    }
+
+    #[tokio::test]
+    async fn commands_stamp_modified() {
+        use crate::model::{ListKey, NewTask, TaskPatch};
+        let mut s = mem_store(TZ).await;
+        let before = chrono::Utc::now().timestamp();
+        let id = s
+            .add_task(NewTask {
+                list: ListKey::MyTasks,
+                parent: None,
+                title: "a".into(),
+                details: String::new(),
+                when: None,
+                deadline: None,
+                starred: false,
+                repeat: None,
+            })
+            .await
+            .unwrap();
+        let created = modified_of(&s.load_data(id.0).await.unwrap().unwrap()).unwrap();
+        assert!(created >= before, "{created} < {before}");
+        // Back-date it, then edit: the stamp moves to now, once per record.
+        let mut ops = taskchampion::Operations::new();
+        let mut data = s.load_data(id.0).await.unwrap().unwrap();
+        data.update(crate::keys::MODIFIED, Some("1000".into()), &mut ops);
+        s.replica.commit_operations(ops).await.unwrap();
+        s.update_task(
+            id,
+            TaskPatch {
+                title: Some("b".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let ops = s.replica.get_undo_operations().await.unwrap();
+        let stamps: Vec<_> = ops
+            .iter()
+            .filter(|o| matches!(o, Operation::Update { property, .. } if property == crate::keys::MODIFIED))
+            .collect();
+        assert_eq!(stamps.len(), 1, "{ops:?}");
+        assert!(
+            matches!(stamps[0], Operation::Update { old_value, .. } if old_value.as_deref() == Some("1000"))
+        );
+        assert!(modified_of(&s.load_data(id.0).await.unwrap().unwrap()).unwrap() >= before);
+        // Undo restores the old stamp with the old title.
+        assert!(s.undo().await.unwrap());
+        assert_eq!(
+            modified_of(&s.load_data(id.0).await.unwrap().unwrap()),
+            Some(1000)
+        );
+    }
+
+    #[tokio::test]
+    async fn stamping_many_records_and_a_stamp_ahead() {
+        let mut s = mem_store(TZ).await;
+        let before = chrono::Utc::now().timestamp();
+        // More records than are read one by one.
+        let ids: Vec<Uuid> = (0..20).map(|i| Uuid::from_u128(100 + i)).collect();
+        let recs = ids
+            .iter()
+            .map(|u| {
+                let props = std::collections::HashMap::from([
+                    ("description".to_string(), "x".to_string()),
+                    ("status".to_string(), "pending".to_string()),
+                ]);
+                (*u, props)
+            })
+            .collect();
+        s.import_as_new(recs).await.unwrap();
+        for u in &ids {
+            let m = modified_of(&s.load_data(*u).await.unwrap().unwrap()).unwrap();
+            assert!(m >= before, "{m}");
+        }
+        // A stamp from a clock ahead of this one is not moved back.
+        let mut ops = taskchampion::Operations::new();
+        let mut data = s.load_data(ids[0]).await.unwrap().unwrap();
+        data.update(crate::keys::MODIFIED, Some("4000000000".into()), &mut ops);
+        s.replica.commit_operations(ops).await.unwrap();
+        s.update_task(
+            crate::model::TaskId(ids[0]),
+            crate::model::TaskPatch {
+                title: Some("y".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            modified_of(&s.load_data(ids[0]).await.unwrap().unwrap()),
+            Some(4000000000)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_given_modified_is_kept() {
+        // A re-import (`upload_to_server`) carries each record's own stamp.
+        let mut s = mem_store(TZ).await;
+        let u = Uuid::from_u128(7);
+        let props = std::collections::HashMap::from([
+            ("description".to_string(), "x".to_string()),
+            ("status".to_string(), "pending".to_string()),
+            (crate::keys::MODIFIED.to_string(), "1234".to_string()),
+        ]);
+        s.import_as_new(vec![(u, props)]).await.unwrap();
+        assert_eq!(
+            modified_of(&s.load_data(u).await.unwrap().unwrap()),
+            Some(1234)
+        );
+    }
+
     #[tokio::test]
     async fn noop_command_does_not_consume_undo_step() {
         let mut s = mem_store(TZ).await;
@@ -414,6 +700,7 @@ mod tests {
     }
 
     use std::cell::RefCell;
+    use taskchampion::Operation;
     use uuid::Uuid;
     type Result<T> = std::result::Result<T, taskchampion::Error>;
     use std::rc::Rc;

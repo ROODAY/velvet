@@ -137,15 +137,27 @@ void main() {
   test('rejected_is_an_error', () async {
     final r = await rig(DeviceMode.synced);
     r.engine.failNext = const PrioException('sync_rejected', 'no');
+    r.settings.lastMoveCheck = r.clock
+        .now()
+        .millisecondsSinceEpoch; // a failed sync clears it
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.rejected);
     r.engine.failNext = const PrioException('unknown_account', 'no');
+    r.settings.lastMoveCheck = r.clock
+        .now()
+        .millisecondsSinceEpoch; // a failed sync clears it
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.unknownAccount);
     r.engine.failNext = const PrioException('history_mismatch', 'no');
+    r.settings.lastMoveCheck = r.clock
+        .now()
+        .millisecondsSinceEpoch; // a failed sync clears it
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.historyMismatch);
     r.engine.failNext = const PrioException('corrupt', 'bad');
+    r.settings.lastMoveCheck = r.clock
+        .now()
+        .millisecondsSinceEpoch; // a failed sync clears it
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.error);
   });
@@ -288,6 +300,21 @@ void serverTests() {
     await r.sync.syncNow();
     expect(r.engine.moveChecked, [oldServer, oldServer]);
   });
+
+  test(
+    'an unreachable server answers no move; the failed sync clears the mark',
+    () async {
+      final r = await rig(DeviceMode.synced, moveCheckDue: true);
+      // As the bridge does: unreachable is `null`, not an error.
+      r.engine.checkMovedResult = (_) => null;
+      r.engine.failSyncNext = const PrioException('sync_unreachable', 'down');
+      await r.sync.syncNow();
+      expect(r.settings.lastMoveCheck, isNull);
+      await r.sync.syncNow();
+      // Asked before and after the failed sync, then again before the next.
+      expect(r.engine.moveChecked, hasLength(3));
+    },
+  );
 
   test('a sync error runs the check; a move found then syncs there', () async {
     final r = await rig(DeviceMode.synced);

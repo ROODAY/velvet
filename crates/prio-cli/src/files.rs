@@ -1,0 +1,321 @@
+//! The data dir's settings and secrets.
+//!
+//! - `session.token`: the session token (secret).
+//! - `encryption.key`: the key's 43-character raw string (secret).
+//! - `account.json`: `{server, email, client_id, key_format}`, no secrets.
+//! - `server.url`: the sync server, then the time of the last move check.
+//! - `last_client_id`: the account this replica last synced with.
+//! - `sync.key`: a legacy `prio1:` key (bare-key sync and migration only).
+//! - `encryption.key.pending`: during `prio key rotate`, from just before
+//!   the commit until its outcome is known, the new key and the client ids
+//!   (secret).
+//!
+//! The first three, `sync.key` and the pending key are written by
+//! [`write_private`].
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::{DateTime, Utc};
+use prio_core::key::{EncryptionKey, parse_key};
+use prio_core::sync::{ServerUrl, Session};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub const KEY_FILE: &str = "sync.key";
+pub const LAST_CLIENT_FILE: &str = "last_client_id";
+/// The server setting: its URL, then the time of the last move check.
+pub const SERVER_FILE: &str = "server.url";
+pub const SESSION_FILE: &str = "session.token";
+pub const ACCOUNT_FILE: &str = "account.json";
+pub const ENCRYPTION_KEY_FILE: &str = "encryption.key";
+pub const PENDING_KEY_FILE: &str = "encryption.key.pending";
+
+/// Every file of the CLI's own in the data dir.
+pub const CLI_FILES: [&str; 7] = [
+    SESSION_FILE,
+    ENCRYPTION_KEY_FILE,
+    PENDING_KEY_FILE,
+    KEY_FILE,
+    ACCOUNT_FILE,
+    LAST_CLIENT_FILE,
+    SERVER_FILE,
+];
+
+/// Whether `name` is a leftover the CLI made beside its files: a pending key
+/// set aside ([`set_pending_key_aside`]: `encryption.key.pending.damaged`,
+/// `.damaged.2`, ...) or a [`write_private`] temporary file
+/// (`.<file>.<uuid>.tmp`) that a crash left behind.
+pub fn is_leftover(name: &str) -> bool {
+    let aside = format!("{PENDING_KEY_FILE}.damaged");
+    if let Some(rest) = name.strip_prefix(&aside) {
+        return rest.is_empty()
+            || rest
+                .strip_prefix('.')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    }
+    let Some(inner) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".tmp")) else {
+        return false;
+    };
+    CLI_FILES.iter().any(|f| {
+        inner
+            .strip_prefix(f)
+            .and_then(|r| r.strip_prefix('.'))
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+    })
+}
+
+/// The server setting.
+pub struct ServerSetting {
+    pub url: ServerUrl,
+    /// When the server was last asked whether it moved. `None`: ask next time.
+    pub checked: Option<DateTime<Utc>>,
+}
+
+pub fn read_server(dir: &Path) -> Option<ServerSetting> {
+    let text = std::fs::read_to_string(dir.join(SERVER_FILE)).ok()?;
+    let mut lines = text.lines();
+    let url = ServerUrl::parse(lines.next()?.trim()).ok()?;
+    let checked = lines
+        .next()
+        .and_then(|l| DateTime::parse_from_rfc3339(l.trim()).ok())
+        .map(|t| t.with_timezone(&Utc));
+    Some(ServerSetting { url, checked })
+}
+
+/// Whether `server.url` exists with something in it that isn't a server URL.
+/// (A missing or empty file is just unset.)
+pub fn server_setting_damaged(dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join(SERVER_FILE)) else {
+        return false;
+    };
+    let first = text.lines().next().unwrap_or("").trim();
+    !first.is_empty() && ServerUrl::parse(first).is_err()
+}
+
+pub fn write_server(dir: &Path, url: &ServerUrl, checked: Option<DateTime<Utc>>) -> Result<()> {
+    create_data_dir(dir)?;
+    let when = checked.map(|t| t.to_rfc3339()).unwrap_or_default();
+    std::fs::write(dir.join(SERVER_FILE), format!("{url}\n{when}\n"))
+        .map_err(|e| anyhow!("cannot write the server setting: {:?}", e.kind()))
+}
+
+pub fn read_key_file(dir: &Path) -> Result<String> {
+    match std::fs::read_to_string(dir.join(KEY_FILE)) {
+        Ok(s) => Ok(s.trim().to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            bail!("no sync key: use --key, PRIO_SYNC_KEY, or key-set")
+        }
+        Err(e) => bail!("could not read sync key file: {:?}", e.kind()),
+    }
+}
+
+/// The client id of the account this data dir last synced with, if known.
+pub fn read_last_client(dir: &Path) -> Option<uuid::Uuid> {
+    let s = std::fs::read_to_string(dir.join(LAST_CLIENT_FILE)).ok()?;
+    uuid::Uuid::parse_str(s.trim()).ok()
+}
+
+/// Best effort: the sync already happened, so a failure only warns.
+pub fn write_last_client(dir: &Path, id: uuid::Uuid) {
+    if let Err(e) = std::fs::write(dir.join(LAST_CLIENT_FILE), id.to_string()) {
+        eprintln!("warning: cannot write {LAST_CLIENT_FILE}: {:?}", e.kind());
+    }
+}
+
+pub fn create_data_dir(dir: &Path) -> Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir).context("cannot create the data dir")
+}
+
+/// Writes `contents` to `dir/name`, readable by the owner only (0600 on
+/// unix): a temporary file first, then renamed over the old one, so a crash
+/// never leaves half a file. With `exclusive`, refuses if it exists.
+/// Errors name `what` and the error kind, never the contents.
+pub fn write_private(
+    dir: &Path,
+    name: &str,
+    what: &str,
+    contents: &str,
+    exclusive: bool,
+) -> Result<()> {
+    create_data_dir(dir)?;
+    let path = dir.join(name);
+    if exclusive && path.exists() {
+        bail!("a {what} already exists; delete {name} in the data dir to replace it");
+    }
+    let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    let cannot = |e: std::io::Error| anyhow!("cannot write the {what}: {:?}", e.kind());
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let written = (|| {
+        let mut f = opts.open(&tmp)?;
+        std::io::Write::write_all(&mut f, contents.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &path)
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(cannot(e));
+    }
+    Ok(())
+}
+
+/// Writes the legacy sync key file. With `exclusive`, fails if it exists.
+pub fn write_key(dir: &Path, encoded: &str, exclusive: bool) -> Result<()> {
+    write_private(dir, KEY_FILE, "sync key file", encoded, exclusive)
+}
+
+/// `account.json`: who this device is signed in as. No secrets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountFile {
+    pub server: String,
+    pub email: String,
+    pub client_id: uuid::Uuid,
+    pub key_format: u8,
+}
+
+pub fn read_account(dir: &Path) -> Option<AccountFile> {
+    let text = std::fs::read_to_string(dir.join(ACCOUNT_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn write_account(dir: &Path, a: &AccountFile) -> Result<()> {
+    let text = serde_json::to_string_pretty(a)?;
+    write_private(dir, ACCOUNT_FILE, "account file", &text, false)
+}
+
+/// The saved session, if this device is signed in.
+pub fn read_session(dir: &Path) -> Result<Option<Session>> {
+    match std::fs::read_to_string(dir.join(SESSION_FILE)) {
+        Ok(s) => Session::new(s.trim().to_string())
+            .map(Some)
+            .map_err(|_| anyhow!("{SESSION_FILE} is damaged: run `prio login`")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => bail!("could not read {SESSION_FILE}: {:?}", e.kind()),
+    }
+}
+
+pub fn write_session(dir: &Path, s: &Session) -> Result<()> {
+    write_private(dir, SESSION_FILE, "session file", s.as_str(), false)
+}
+
+/// The saved encryption key, if any.
+pub fn read_encryption_key(dir: &Path) -> Result<Option<EncryptionKey>> {
+    match std::fs::read_to_string(dir.join(ENCRYPTION_KEY_FILE)) {
+        Ok(s) => parse_key(&s)
+            .map(|p| Some(p.key))
+            .map_err(|_| anyhow!("{ENCRYPTION_KEY_FILE} is damaged")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => bail!("could not read {ENCRYPTION_KEY_FILE}: {:?}", e.kind()),
+    }
+}
+
+pub fn write_encryption_key(dir: &Path, key: &EncryptionKey) -> Result<()> {
+    write_private(
+        dir,
+        ENCRYPTION_KEY_FILE,
+        "encryption key file",
+        &key.to_raw(),
+        false,
+    )
+}
+
+/// Deletes `dir/name`; whether it was there.
+pub fn remove(dir: &Path, name: &str) -> Result<bool> {
+    match std::fs::remove_file(dir.join(name)) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => bail!("cannot delete {name}: {:?}", e.kind()),
+    }
+}
+
+/// A key rotation's new key, kept until the commit's outcome is known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingKey {
+    /// The client id the account moves to if the commit went through.
+    pub client_id: uuid::Uuid,
+    /// The client id before the rotation.
+    pub old_client_id: uuid::Uuid,
+    pub key: EncryptionKey,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PendingKeyFile {
+    client_id: uuid::Uuid,
+    old_client_id: uuid::Uuid,
+    key: String,
+}
+
+pub fn write_pending_key(dir: &Path, p: &PendingKey) -> Result<()> {
+    let text = serde_json::to_string(&PendingKeyFile {
+        client_id: p.client_id,
+        old_client_id: p.old_client_id,
+        key: p.key.to_raw(),
+    })?;
+    write_private(dir, PENDING_KEY_FILE, "pending key file", &text, false)
+}
+
+/// The pending key file exists but isn't a pending key. Never holds its
+/// contents.
+#[derive(Debug)]
+pub struct DamagedPendingKey;
+
+impl std::fmt::Display for DamagedPendingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the pending key file is damaged: {PENDING_KEY_FILE} can't be read as a new key"
+        )
+    }
+}
+
+impl std::error::Error for DamagedPendingKey {}
+
+/// Whether `e` (from [`read_pending_key`]) is a [`DamagedPendingKey`].
+pub fn is_damaged_pending_key(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<DamagedPendingKey>().is_some()
+}
+
+/// Moves the pending key file to `encryption.key.pending.damaged` (or
+/// `.damaged.2`, ... if that exists): it may hold the only copy of a key, so
+/// it is never deleted. Returns the new name.
+pub fn set_pending_key_aside(dir: &Path) -> Result<String> {
+    let from = dir.join(PENDING_KEY_FILE);
+    for n in 1.. {
+        let name = match n {
+            1 => format!("{PENDING_KEY_FILE}.damaged"),
+            n => format!("{PENDING_KEY_FILE}.damaged.{n}"),
+        };
+        let to = dir.join(&name);
+        if to.exists() {
+            continue;
+        }
+        std::fs::rename(&from, &to)
+            .map_err(|e| anyhow!("cannot move {PENDING_KEY_FILE} aside: {:?}", e.kind()))?;
+        return Ok(name);
+    }
+    unreachable!("the loop only ends by returning")
+}
+
+/// The pending rotation key, if any. A damaged file is an error
+/// ([`DamagedPendingKey`]) that never shows its contents.
+pub fn read_pending_key(dir: &Path) -> Result<Option<PendingKey>> {
+    let text = match std::fs::read_to_string(dir.join(PENDING_KEY_FILE)) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => bail!("could not read {PENDING_KEY_FILE}: {:?}", e.kind()),
+    };
+    let damaged = || anyhow::Error::new(DamagedPendingKey);
+    let f: PendingKeyFile = serde_json::from_str(&text).map_err(|_| damaged())?;
+    let key = parse_key(&f.key).map_err(|_| damaged())?.key;
+    Ok(Some(PendingKey {
+        client_id: f.client_id,
+        old_client_id: f.old_client_id,
+        key,
+    }))
+}

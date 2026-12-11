@@ -1,9 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Prio mark as a silhouette: notification icons are alpha-only, so every
+     row is fully opaque white. 36-unit mark scaled 0.72 and centred in 24 dp. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M9,16.2L4.8,12l-1.4,1.4L9,19 21,7l-1.4,-1.4z"/>
+    <group
+        android:scaleX="0.72"
+        android:scaleY="0.72"
+        android:translateX="-1.5"
+        android:translateY="-0.96">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M5,9a3,3 0 1,0 6,0a3,3 0 1,0 -6,0M5,18a3,3 0 1,0 6,0a3,3 0 1,0 -6,0M5,27a3,3 0 1,0 6,0a3,3 0 1,0 -6,0" />
+        <path
+            android:pathData="M15,9H31M15,18H27M15,27H23"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="3" />
+    </group>
 </vector>

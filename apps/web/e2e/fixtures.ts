@@ -2,7 +2,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -12,20 +12,20 @@ const repoRoot = path.resolve(import.meta.dirname, "../../..");
 export const syncPort = process.env.PRIO_SYNC_PORT ?? "8080";
 export const syncTarget = process.env.PRIO_SYNC_TARGET ?? `http://127.0.0.1:${syncPort}`;
 
-async function reachable(url: string): Promise<boolean> {
+/** True when `GET <url>/` answers "Prio server v…": the server under test is a prio-server, not a stock one. */
+async function isPrioServer(url: string): Promise<boolean> {
   try {
-    await fetch(url, { signal: AbortSignal.timeout(1500) });
-    return true; // any HTTP answer counts
+    const res = await fetch(`${url}/`, { signal: AbortSignal.timeout(1500) });
+    return res.ok && (await res.text()).startsWith("Prio server v");
   } catch {
     return false;
   }
 }
 
-function syncServerBin(): string {
-  if (process.env.PRIO_SYNC_BIN) return process.env.PRIO_SYNC_BIN;
-  const exe = process.platform === "win32" ? "taskchampion-sync-server.exe" : "taskchampion-sync-server";
-  const cargo = path.join(homedir(), ".cargo", "bin", exe);
-  return existsSync(cargo) ? cargo : exe;
+function prioServerBin(): string {
+  if (process.env.PRIO_SERVER_BIN) return path.resolve(repoRoot, process.env.PRIO_SERVER_BIN);
+  const base = path.join(repoRoot, "target", "debug", "prio-server");
+  return existsSync(base + ".exe") ? base + ".exe" : base;
 }
 
 function cliBin(): string {
@@ -34,15 +34,34 @@ function cliBin(): string {
   return existsSync(base + ".exe") ? base + ".exe" : base;
 }
 
-/** A taskchampion-sync-server on `127.0.0.1:<port>` with a temp data dir; `stop` kills it and removes the dir. */
-export async function spawnSyncServer(port: string): Promise<{ url: string; stop(): Promise<void> }> {
+/**
+ * A prio-server on `127.0.0.1:<port>` with a temp data dir; `stop` kills it and removes the dir. It accepts any client
+ * id on the plain `/v1/client/*` route (`ALLOW_ANY_CLIENT`), because the web app is still on bare keys.
+ */
+export async function spawnPrioServer(port: string): Promise<{ url: string; stop(): Promise<void> }> {
   const url = `http://127.0.0.1:${port}`;
-  const dir = mkdtempSync(path.join(tmpdir(), "prio-tcss-"));
-  const proc = spawn(syncServerBin(), ["--listen", `127.0.0.1:${port}`, "--data-dir", dir], {
-    stdio: ["ignore", "ignore", "pipe"],
+  const bin = prioServerBin();
+  if (!existsSync(bin)) throw new Error(`prio-server not found at ${bin}: build it: cargo build -p prio-server`);
+  const dir = mkdtempSync(path.join(tmpdir(), "prio-server-"));
+  const proc = spawn(bin, [], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "SMTP_URL" && k !== "SMTP_FROM")),
+      LISTEN: `127.0.0.1:${port}`,
+      DATA_DIR: dir,
+      WEB_URL: "http://web.test",
+      ALLOW_ANY_CLIENT: "true",
+      LOG_LEVEL: "info",
+    },
   });
-  let stderr = "";
-  proc.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+  // Kept only until the server is up, for the start-up error; later output is dropped.
+  let output = "";
+  let listening = true;
+  const collect = (d: Buffer) => {
+    if (listening) output += d.toString();
+  };
+  proc.stdout.on("data", collect);
+  proc.stderr.on("data", collect);
   let dead: string | null = null;
   const exited = new Promise<void>((resolve) => {
     proc.once("error", (e) => {
@@ -61,14 +80,17 @@ export async function spawnSyncServer(port: string): Promise<{ url: string; stop
     clearTimeout(timer);
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   };
+  // Only this child prints "prio-server listening", so a taken port (another process answering) can't pass for it.
   let up = false;
-  for (let i = 0; i < 50 && !up && dead === null; i++) {
-    up = await reachable(url);
+  for (let i = 0; i < 100 && !up && dead === null; i++) {
+    up = output.includes("prio-server listening") && (await isPrioServer(url));
     if (!up) await new Promise((r) => setTimeout(r, 200));
   }
+  listening = false;
+  output = up ? "" : output;
   if (!up) {
     await stop();
-    throw new Error(`sync server did not start on ${url} (${dead ?? "timeout"}): ${stderr}`);
+    throw new Error(`prio-server did not start on ${url} (${dead ?? "timeout"}): ${output}`);
   }
   return { url, stop };
 }
@@ -100,11 +122,18 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   syncServer: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
-      const own = (await reachable(syncTarget)) ? null : await spawnSyncServer(syncPort);
-      try {
+      if (process.env.PRIO_SYNC_TARGET) {
+        if (!(await isPrioServer(syncTarget))) {
+          throw new Error(`PRIO_SYNC_TARGET (${syncTarget}) isn't a reachable prio-server`);
+        }
         await use(syncTarget);
+        return;
+      }
+      const own = await spawnPrioServer(syncPort);
+      try {
+        await use(own.url);
       } finally {
-        await own?.stop();
+        await own.stop();
       }
     },
     { scope: "worker", auto: true },

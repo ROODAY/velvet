@@ -1,6 +1,6 @@
 # Handoff: next session
 
-Written 2026-12-07, updated 2026-12-10 after A (#19) merged and again when accounts plan 1 (the server) was done, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **plan 1 (the server) is done; plan 2 (core and CLI) is next** (see D). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
+Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, and 2026-12-11 when plan 2 (core and CLI) was done, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **plans 1 (the server) and 2 (core and CLI) are done; plan 3 (web) is next** (see D). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
 ## State of the world
 
@@ -33,7 +33,7 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and again when accou
   - #14 and #16: the instant-sync and server-URL designs.
   - #15: prio-push.
 - **Merged 2026-12-10:** #19, A (server URL as a per-device setting, server moves, safe uploads). Not released yet; it ships with D.
-- **Done 2026-12-10, PR #22 (branch `feat/accounts-server`, CI green, not merged yet):** D's plan 1, the server (`crates/prio-server`, which replaces `crates/prio-push`). Details under D.
+- **Merged 2026-12-10, PR #22:** D's plan 1, the server (`crates/prio-server`, which replaces `crates/prio-push`). Details under D.
 - **iOS is deferred** until the owner says otherwise.
 
 ### Tools on this machine
@@ -110,9 +110,9 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 ### D. Accounts: username and password (in progress, then billing)
 **Spec:** [`specs/2026-12-10-accounts-design.md`](specs/2026-12-10-accounts-design.md) (the brainstorm's answers are in it). **Plan 1:** [`plans/2026-12-10-accounts-1-server.md`](plans/2026-12-10-accounts-1-server.md); its "The five plans" list is the order:
 
-1. **The server: done** (PR #22, branch `feat/accounts-server`). If #22 isn't merged when plan 2 starts, branch plan 2 from `feat/accounts-server` and rebase onto `main` once it merges.
-2. **Core and CLI: next.** Account API client, key forms (24 words, raw string, legacy `prio1:`), key formats 1/2, key check, the session sync URL `<server>/s/<token>`, `PrioError::SignedOut`, conflict-checked rejoin (also in A's server-move flow, replacing Merge there), zxcvbn, every CLI command in the spec, the rare-case test that pins option 3's known miss, and moving prio-core's test setups to prio-server with seeded accounts. Write its plan from the spec first.
-3. Web: onboarding, pairing, Settings → Account/Devices, strength meter, signed-out and moved states, the `#/signup`, `#/reset` and `#/verify` routes the server's links point to.
+1. **The server: done** (merged as PR #22). Plan 2 branches from `public/main`.
+2. **Core and CLI: done** ([plan](plans/2026-12-10-accounts-2-core-cli.md); PR from `feat/accounts-core`). What it built is under "What plan 2 built" below.
+3. **Web: next.** Write its plan from the spec first. onboarding, pairing, Settings → Account/Devices, strength meter, signed-out and moved states, the `#/signup`, `#/reset` and `#/verify` routes the server's links point to.
 4. Android: as web, plus QR scanning and `tool/e2e.sh` scenarios.
 5. Deployment and migration: compose, Caddyfile, `docs/self-hosting.md`, a migration rehearsal on throwaway data, the owner's compose PR, release.
 
@@ -122,6 +122,45 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - `prio-server.sqlite3`: accounts (Argon2id passwords), device sessions and scoped agent tokens, invites, email links, pairing grants, pending rotations, push registrations keyed to sessions.
 - The account API `<prefix>/account/api/*`: signup (`SIGNUP` closed/invite/open, with decoys for taken addresses while confirmation is on), login, sessions, tokens, password change, email verification and reset over SMTP, pairing, key rotation (`rotate/begin|commit|abort`, old id write-blocked meanwhile), account deletion with purge. Rate limits and link lifetimes are operator settings.
 - The operator CLI `prio-server admin` (`create-user [--client-id] [--allow-taskwarrior]`, `invite`, `reset-link`, `disable`/`enable`, `delete --yes`, `list`, `orphans`) and an hourly sweeper (decoys, unconfirmed accounts without data, expired registrations).
+
+**What plan 2 built:**
+- **prio-core:**
+  - `key` (24 words via the `bip39` crate, raw base64url, legacy `prio1:`; formats 1 and 2) and `pairing` (`prio://pair?server=&grant=&key=`, plus the legacy `prio://join`);
+  - `sync::Session`, `session_url`, `redact` (tokens never reach errors), `check_key`;
+  - `PrioError::{SignedOut, WrongKey, RotationInProgress, EmailUnconfirmed, Account}`;
+  - `account::AccountApi` for every route;
+  - `rejoin` (conflict-checked replay) with `JoinMode::Rejoin` and `Engine::rejoin`. Rejoin refuses an account that holds none of this device's synced tasks, and is refused while an upload is pending.
+  - `strength` (zxcvbn, on with `native`, so it also ships in the Android library).
+- **Store changes** (owner sign-off asked):
+  - every write now stamps `modified` (ruling R6);
+  - that turns on TaskChampion's 180-day expiry of deleted tasks on open (ruling R7);
+  - repeat chains survive an expired successor.
+- **The CLI:** `login`, `logout [--remove-data]`, session `sync [--rejoin|--keep-server]`, `join <code>`, `pair`, `account [delete]`, `password`, `devices [revoke]`, `token create|rm`, `key show`, `key rotate [--abort]`, `taskwarrior on|off`; plus the `PRIO_TOKEN`, `PRIO_KEY`, `PRIO_SERVER`, `PRIO_CLIENT_ID` and `PRIO_KEY_FORMAT` variables.
+  - A `prio1:` device signs in with no key prompt and keeps its replica.
+  - Rotation keeps the new key in `encryption.key.pending` until the commit's outcome is known.
+  - `key-generate`, `key-set` and `key-info` are hidden legacy commands, kept for the web and Android e2e harnesses until plans 3–4.
+- **Tests:** every core, CLI and bridge sync test runs against prio-server with seeded accounts.
+  - The web fixture and `tool/e2e.sh` start prio-server with `ALLOW_ANY_CLIENT=true`, because the apps still sync over the plain route. Plans 3–4 remove that.
+  - The web fixture fails when `PRIO_SYNC_TARGET` isn't a prio-server.
+  - CI no longer starts a stock server, except the core job for prio-server's compat test.
+- **Brand:** new icon and mark (`docs/brand/`, `tool/icons/render_icons.py`) on Android (launcher, themed layer, notification icon), web (favicons, top bar) and iOS.
+- **Manual regression checklist:** [`docs/testing/manual-regression.md`](../testing/manual-regression.md). Run it at the end of each plan and record it in the PR.
+- **Taskwarrior format 2:** a format-2 account's plain-route secret is the ASCII bytes of the 43-character string. Taskwarrior v3.4.1 sends `encryption_secret.as_bytes()` (`CmdSync.cpp`; `taskchampion-cpp/src/lib.rs:614`), so `prio taskwarrior on` prints a config that Taskwarrior can use.
+
+**For plans 3–4:**
+- **Don't rotate the owner's account before plans 3–4 ship.** `prio key rotate` turns Allow Taskwarrior off, and the web and Android apps sync over that plain route until then.
+- The web's `parseJoinInput` matches `prio://` case-sensitively and accepts a server URL with `?`; Rust now refuses both. Align them in plan 3.
+- The rejoin guard counts tasks, not lists. A device with synced lists but no live tasks could rejoin a different account and lose those lists locally (ruling R12).
+- Android now clears its move-check mark when a sync fails, because `check_moved` answers `None` when the server is unreachable.
+- The "N changes from this device were added" count counts the tasks and lists that got an edit, not Prio's internal meta record (ruling R8; the owner asked that the number never be higher than expected).
+- The 180-day expiry of deleted tasks (ruling R7) is fixed inside TaskChampion, and the owner accepted it. Prio has no trash: a delete is final apart from the Undo snackbar.
+- Engine tests still leak one `prio-join-*` and some `prio-wipe3-*` temp dirs per run.
+
+**Plan 2 checked end to end (2026-12-11)** against the `prio-server` image in WSL (`ALLOW_ANY_CLIENT`, `SIGNUP=open`), following the manual checklist:
+- automated: `cargo test --workspace`, clippy and fmt (native and wasm), web unit tests (117) and Playwright on all browsers (522 passed, 4 skipped), `flutter test` (370 passed, 4 skipped);
+- CLI by hand: A1–A8 all pass (signup and login, second device, key typo versus wrong key, pair and join with a reused code refused, rotation with the rejoin notice, revoke, logout keeps tasks, Taskwarrior on and off);
+- web in Chrome: B1, B2, B4, B10 and B11 by hand; B3, B5–B7 and B9 through the e2e suite. B8 (web and CLI on one key, by hand) was skipped, because reading the key out of the page is off limits for the agent; the web e2e covers that path;
+- Android emulator (API 36): all 8 `tool/e2e.sh` scenarios pass, plus C1–C6, C8 and C9 by hand (new launcher and notification icons; the themed-icon layer was not switched on in the launcher, and C7 is covered by `both_directions_with_cli`; onboarding, add, reminder with Mark completed and Reschedule, dark mode, no ANR). Running `sync` in one go used to hang on Windows; `tool/e2e.sh`'s exit trap now stops the second server before deleting its data dir.
 
 **Checked end to end (2026-12-10)** against the `prio-server` image running in WSL, with today's (unchanged) clients:
 - web: the Playwright suite (521 passed; the one failure, webkit `dnd.spec.ts:111`, is a flake that also fails on the stock server), and driven by hand in Chrome;
@@ -135,8 +174,9 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 **The deployment is unchanged until plan 5.** The owner's server still runs 0.3.1 with the stock sync server; nothing from D is deployed or released before plan 5's migration and the owner's compose PR.
 
 **Deferred to later plans** (from plan 1's reviews; details in `.superpowers/sdd/2026-12-10-accounts-1-server/progress.md`, which is excluded from git and exists only on this machine):
-- **Plan 2/3 (clients):** an invite is used up even when signup then fails with `409 email_taken`; `device_name` and token names are unbounded and may be empty; show what the `pair` scope means (a grant becomes a non-expiring device session, even from an expiring token); offer `rotate/abort` on `423 rotation_in_progress`; a late sync write from a session that a rotation commit revoked gets `401 signed_out` (not `403 wrong_client`), so the client's error mapping must treat it as signed out.
+- **Plan 3 (clients; plan 2 did the CLI side of the rest):** an invite is used up even when signup then fails with `409 email_taken`; `device_name` and token names are unbounded and may be empty; show what the `pair` scope means (a grant becomes a non-expiring device session, even from an expiring token); offer `rotate/abort` on `423 rotation_in_progress`; a late sync write from a session that a rotation commit revoked gets `401 signed_out` (not `403 wrong_client`), so the client's error mapping must treat it as signed out.
 - **Plan 5 (deployment):**
+  - **after the owner's devices have moved to accounts, delete the legacy paths:** `prio1:` keys, `prio://join` links, the hidden `key-generate`/`key-set`/`key-info` commands, `ALLOW_ANY_CLIENT` in the harnesses, and the plain-route sync in the apps. The owner prefers clean code to backwards compatibility (they're the only user), as long as no data is lost; these paths exist only so the migration keeps their tasks;
   - the image rename from prio-push loses old push registrations (release note);
   - a client that disconnects after commit can miss a push;
   - `info`'s version and the index page say `0.0.0`;
@@ -157,14 +197,17 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
   - Android keeps the new address after a refused upload that changed nothing (the web puts the old one back).
 - **The moved notice** appears only the next time Settings opens.
 - **Other deferred minors** (details in `.superpowers/sdd/2026-12-10-server-url-setting/progress.md`):
-  - core: `ServerUrl::parse` accepts `?` and `#`; `check_moved` returns Err when the old base is unreachable;
-  - CLI: `prio server --json` prints two JSON documents; a corrupt `server.url` is silently refilled from the key;
+  - (core and CLI items fixed in plan 2)
   - web: a `clearKey` versus fill-in race; `MismatchOffer` may show a raw error; the unknown-account status doesn't point to Change → Upload;
   - Android: a stale per-isolate prefs cache can let a late move overwrite a newer server; the join form's server field is filled only when empty; background and foreground upload retries may overlap; `tool/e2e.sh` doesn't fail when its second server never starts;
-  - wasm: a clippy `collapsible_if` on the wasm target;
-  - tests: `engine.rs` tests leave `prio-join-*` dirs in the temp folder.
 
 ### Smaller loose ends
+- **Recoverable trash (deferred, owner's idea, 2026-12-11):** deleted tasks recoverable for a while before they expire. That needs Prio's own expiry, with its own window, in place of TaskChampion's fixed 180 days.
+- **Licenses (audit 2026-12-11):** nothing blocks a paid hosting-only service. Before distributing:
+  - ship third-party notices with the web bundle and the APK (there are none yet; tools like cargo-about need the owner's OK), and add a licenses page in the app;
+  - `mobile_scanner` bundles Google's proprietary ML Kit into the APK (Google's terms, no F-Droid). Consider its unbundled variant or a ZXing-based scanner;
+  - published images carry GPL base-image parts (glibc, busybox): link to the upstream sources.
+- **Reminders on a fresh Android 14+ install fire late** (about 2 minutes on the emulator): the app falls back to `inexactAllowWhileIdle` when exact alarms aren't granted, and Android denies `SCHEDULE_EXACT_ALARM` by default. This predates plan 2. Consider asking for the exact-alarm permission from the reminder UI.
 - **Release-build check:** the emulator suite runs debug builds. Before a release, install the signed APK on the Pixel and check that a timed reminder fires and that Mark completed works. A release-build `tool/e2e.sh` scenario would automate this.
 - **`tool/e2e.sh` on a real phone:** `pm clear` and `pm list` need `--user 0`, and the perf scenario uninstalls a release install.
 - **Unchecked on a real device:** importing a Takeout file through the system file picker.

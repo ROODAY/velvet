@@ -1,22 +1,5 @@
 //! Helpers shared by tests.
 
-/// URL of the sync server used by sync tests, read from `PRIO_SYNC_URL`.
-///
-/// Returns `None` (after an `eprintln!`) when the variable is unset locally,
-/// so the test can skip. Panics if `CI` is set and the variable is missing.
-pub fn sync_url() -> Option<String> {
-    match std::env::var("PRIO_SYNC_URL") {
-        Ok(url) if !url.is_empty() => Some(url),
-        _ => {
-            if std::env::var_os("CI").is_some() {
-                panic!("PRIO_SYNC_URL must be set when CI is set");
-            }
-            eprintln!("PRIO_SYNC_URL not set; skipping sync-server test");
-            None
-        }
-    }
-}
-
 /// A store over fresh in-memory storage, for tests.
 pub async fn mem_store(
     tz: chrono_tz::Tz,
@@ -31,19 +14,21 @@ pub fn today() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(2100, 1, 1).expect("valid date")
 }
 
-/// A sync key plus the server it is used with, as tests pair them.
+/// A sync key plus the URL it is used with, without an account: for
+/// prio-server's own tests of its routes (any URL, e.g. a session's). Tests
+/// of Prio's sync use `Account` on a [`PrioServer`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct Account {
+pub struct LegacyAccount {
     pub url: String,
     pub client_id: uuid::Uuid,
     pub secret: [u8; 32],
 }
 
-impl Account {
+impl LegacyAccount {
     /// A new account (a freshly generated key) on the server at `url`.
-    pub fn new(url: &str) -> Account {
+    pub fn new(url: &str) -> LegacyAccount {
         let k = crate::sync::SyncKey::generate(url);
-        Account {
+        LegacyAccount {
             url: url.to_string(),
             client_id: k.client_id,
             secret: k.secret,
@@ -64,78 +49,375 @@ impl Account {
     }
 }
 
-/// A taskchampion-sync-server of its own, on a free local port with an empty
-/// temporary data directory. Dropping it stops the server and removes the
-/// directory.
-pub struct SyncServer {
+/// A prio-server process of its own ([`spawn_prio_server`]), on a free local
+/// port with an empty temporary `DATA_DIR`. Dropping it stops the server and
+/// removes the directory.
+pub struct PrioServer {
+    /// `http://127.0.0.1:<port>/sync`: the base devices sync through and the
+    /// account API is under.
     pub url: String,
+    bin: std::path::PathBuf,
+    env: Vec<(&'static str, String)>,
     child: std::process::Child,
     dir: std::path::PathBuf,
 }
 
-impl Drop for SyncServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
+impl PrioServer {
+    /// Runs `prio-server admin <args>` on this server's `DATA_DIR`, with the
+    /// server's environment, and returns what it printed. Panics if it fails.
+    pub fn admin(&self, args: &[&str]) -> String {
+        let out = std::process::Command::new(&self.bin)
+            .arg("admin")
+            .args(args)
+            .envs(self.env.iter().map(|(k, v)| (*k, v)))
+            .env_remove("SMTP_URL")
+            .env_remove("SMTP_FROM")
+            .output()
+            .expect("run prio-server admin");
+        assert!(
+            out.status.success(),
+            "prio-server admin {} failed: {}",
+            args.first().unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 }
 
-/// Starts a fresh `taskchampion-sync-server` (from `PATH`, else
-/// `~/.cargo/bin`). Returns `None` (after an `eprintln!`) when the binary is
+impl Drop for PrioServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // On Windows the files can stay locked for a moment after the exit.
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+/// `PRIO_SERVER_BIN`, else `<workspace>/target/debug/prio-server[.exe]`.
+fn prio_server_bin() -> std::path::PathBuf {
+    if let Some(bin) = std::env::var_os("PRIO_SERVER_BIN").filter(|b| !b.is_empty()) {
+        return bin.into();
+    }
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("target")
+        .join("debug")
+        .join(format!("prio-server{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The raw answer to `GET <path>` on `port`, or `None` without one.
+fn get(port: u16, path: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s =
+        std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(1)).ok()?;
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    let mut answer = String::new();
+    s.write_all(req.as_bytes()).ok()?;
+    s.read_to_string(&mut answer).ok()?;
+    Some(answer)
+}
+
+/// Whether an environment variable counts as set: an empty one doesn't.
+fn is_set(v: Option<std::ffi::OsString>) -> bool {
+    v.is_some_and(|v| !v.is_empty())
+}
+
+/// Removes a directory when dropped, unless it was handed on with
+/// [`DirGuard::keep`]: so a panic while starting a server leaves nothing.
+struct DirGuard(Option<std::path::PathBuf>);
+
+impl DirGuard {
+    fn keep(mut self) -> std::path::PathBuf {
+        self.0.take().expect("the guard still holds its dir")
+    }
+}
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.0 {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Starts a fresh prio-server ([`prio_server_bin`]) with `PREFIX=/sync`,
+/// open signup, no email, rate limits out of the way, and
+/// `ALLOW_ANY_CLIENT` set to `allow_any_client`; returns once `/healthz`
+/// answers. Returns `None` (after an `eprintln!`) when the binary is
 /// missing locally, so the test can skip. Panics if `CI` is set and it is
 /// missing.
-pub fn spawn_sync_server() -> Option<SyncServer> {
+///
+/// The port is picked by binding and dropping a listener, so a test running
+/// in parallel can take it first. A server that exits early, or a port
+/// answered by another process, is retried on a new port (three tries).
+pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
+    let bin = prio_server_bin();
+    if !bin.is_file() {
+        if is_set(std::env::var_os("CI")) {
+            panic!(
+                "{} must exist when CI is set (cargo build -p prio-server)",
+                bin.display()
+            );
+        }
+        eprintln!(
+            "{} not found (cargo build -p prio-server); skipping prio-server test",
+            bin.display()
+        );
+        return None;
+    }
+    let mut why = Vec::new();
+    for _ in 0..3 {
+        match try_spawn_prio_server(&bin, allow_any_client) {
+            Ok(server) => return Some(server),
+            Err(e) => why.push(e),
+        }
+    }
+    panic!("prio-server did not start in 3 tries:\n{}", why.join("\n"));
+}
+
+/// One try of [`spawn_prio_server`] on a fresh port. On `Err` the child is
+/// stopped and its directory removed (by dropping the [`PrioServer`]).
+fn try_spawn_prio_server(
+    bin: &std::path::Path,
+    allow_any_client: bool,
+) -> Result<PrioServer, String> {
     use std::process::{Command, Stdio};
-    const BIN: &str = "taskchampion-sync-server";
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .expect("a free local port")
         .port();
-    let dir = std::env::temp_dir().join(format!("prio-tcss-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("prio-server-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("create the server's data dir");
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    let mut candidates = std::iter::once(std::path::PathBuf::from(BIN)).chain(home.map(|h| {
-        std::path::Path::new(&h)
-            .join(".cargo")
-            .join("bin")
-            .join(BIN)
-    }));
-    let child = candidates.find_map(|bin| {
-        Command::new(bin)
-            .arg("--listen")
-            .arg(format!("127.0.0.1:{port}"))
-            .arg("--data-dir")
-            .arg(&dir)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()
-    });
-    let Some(child) = child else {
-        let _ = std::fs::remove_dir_all(&dir);
-        if std::env::var_os("CI").is_some() {
-            panic!("{BIN} must be installed when CI is set");
-        }
-        eprintln!("{BIN} not found; skipping second-server test");
-        return None;
-    };
-    let server = SyncServer {
-        url: format!("http://127.0.0.1:{port}"),
+    let guard = DirGuard(Some(dir.clone()));
+    let unlimited = || "100000".to_string();
+    let env: Vec<(&'static str, String)> = vec![
+        ("LISTEN", format!("127.0.0.1:{port}")),
+        ("PREFIX", "/sync".into()),
+        ("DATA_DIR", dir.to_string_lossy().into_owned()),
+        ("WEB_URL", "http://web.test".into()),
+        ("SIGNUP", "open".into()),
+        ("RATE_SIGNUP_PER_HOUR", unlimited()),
+        ("RATE_LOGIN_PER_MIN", unlimited()),
+        ("RATE_LOGIN_IP_PER_MIN", unlimited()),
+        ("RATE_PAIR_PER_MIN", unlimited()),
+        ("ALLOW_ANY_CLIENT", allow_any_client.to_string()),
+        // The "listening" line below is logged at info.
+        ("LOG_LEVEL", "info".into()),
+    ];
+    let log_path = dir.join("server.log");
+    let (out, err) = std::fs::File::create(&log_path)
+        .and_then(|out| Ok((out.try_clone()?, out)))
+        .unwrap_or_else(|e| panic!("create the server's log: {e}"));
+    let child = Command::new(bin)
+        .envs(env.iter().map(|(k, v)| (*k, v)))
+        .env_remove("SMTP_URL")
+        .env_remove("SMTP_FROM")
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err))
+        .spawn()
+        .unwrap_or_else(|e| panic!("start {}: {e}", bin.display()));
+    let mut server = PrioServer {
+        url: format!("http://127.0.0.1:{port}/sync"),
+        bin: bin.to_path_buf(),
+        env,
         child,
-        dir,
+        // From here on the server's Drop removes it.
+        dir: guard.keep(),
     };
-    // Wait until it accepts connections.
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let log = || std::fs::read_to_string(&log_path).unwrap_or_default();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while std::net::TcpStream::connect(addr).is_err() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{BIN} did not start listening"
-        );
+    loop {
+        if let Ok(Some(status)) = server.child.try_wait() {
+            return Err(format!("port {port}: exited ({status}):\n{}", log()));
+        }
+        // Only this child logs that it bound the port; then the answers are its own.
+        if log().contains("prio-server listening")
+            && get(port, "/healthz").is_some_and(|a| a.starts_with("HTTP/1.1 200"))
+        {
+            let root = get(port, "/sync/").unwrap_or_default();
+            if root.starts_with("HTTP/1.1 200") && root.contains("Prio server v") {
+                return Ok(server);
+            }
+            return Err(format!(
+                "port {port}: GET /sync/ is not prio-server's:\n{root}"
+            ));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("port {port}: no answer on /healthz:\n{}", log()));
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    Some(server)
+}
+
+/// The password of every [`Account`].
+#[cfg(feature = "native")]
+pub const TEST_PASSWORD: &str = "correct horse battery staple";
+
+/// A throwaway account on a [`PrioServer`], with one device session and a
+/// fresh encryption key.
+#[cfg(feature = "native")]
+#[derive(Debug, Clone)]
+pub struct Account {
+    pub server: crate::sync::ServerUrl,
+    pub email: String,
+    pub password: String,
+    pub session: crate::sync::Session,
+    pub client_id: uuid::Uuid,
+    pub key: crate::key::EncryptionKey,
+    pub format: crate::key::KeyFormat,
+}
+
+#[cfg(feature = "native")]
+impl Account {
+    fn api(
+        server: &crate::sync::ServerUrl,
+    ) -> crate::account::AccountApi<crate::account::ReqwestHttp> {
+        let http = crate::account::ReqwestHttp::new().expect("build the HTTP client");
+        crate::account::AccountApi::new(server.clone(), http)
+    }
+
+    fn email() -> String {
+        format!("t-{}@example.test", uuid::Uuid::new_v4())
+    }
+
+    /// Signs up a new account (`t-<uuid>@example.test`, [`TEST_PASSWORD`],
+    /// key format 2) with a freshly generated key.
+    pub async fn new(server: &PrioServer) -> Account {
+        let url = crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid");
+        let email = Account::email();
+        let signed = Account::api(&url)
+            .signup(&email, TEST_PASSWORD, "test device", None)
+            .await
+            .expect("sign up a test account");
+        Account {
+            server: url,
+            email,
+            password: TEST_PASSWORD.to_string(),
+            session: signed.session,
+            client_id: signed.client_id,
+            key: crate::key::EncryptionKey::generate(),
+            format: signed.key_format,
+        }
+    }
+
+    /// A key format 1 account, as a migrated one is: made by `prio-server
+    /// admin create-user --client-id <new id> --allow-taskwarrior` (so its
+    /// address is confirmed and the plain route is on), its password set
+    /// through the printed link, then signed in. For [`Account::legacy_key`].
+    pub async fn legacy(server: &PrioServer) -> Account {
+        Account::legacy_with(
+            server,
+            uuid::Uuid::new_v4(),
+            crate::key::EncryptionKey::generate(),
+        )
+        .await
+    }
+
+    /// The same key format 1 account (client id and key, a new address) made
+    /// on `server`, where it has no data yet: what a server the account moves
+    /// to holds before the upload.
+    pub async fn legacy_on(&self, server: &PrioServer) -> Account {
+        Account::legacy_with(server, self.client_id, self.key.clone()).await
+    }
+
+    async fn legacy_with(
+        server: &PrioServer,
+        client_id: uuid::Uuid,
+        key: crate::key::EncryptionKey,
+    ) -> Account {
+        let url = crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid");
+        let email = Account::email();
+        let printed = server.admin(&[
+            "create-user",
+            &email,
+            "--client-id",
+            &client_id.to_string(),
+            "--allow-taskwarrior",
+        ]);
+        let token = printed
+            .split("token=")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .expect("create-user prints a set-password link");
+        let api = Account::api(&url);
+        api.reset_confirm(token, TEST_PASSWORD)
+            .await
+            .expect("set the password through the link");
+        let signed = api
+            .login(&email, TEST_PASSWORD, "test device")
+            .await
+            .expect("sign in to the legacy account");
+        assert_eq!(signed.client_id, client_id);
+        assert_eq!(signed.key_format, crate::key::KeyFormat::Legacy);
+        Account {
+            server: url,
+            email,
+            password: TEST_PASSWORD.to_string(),
+            session: signed.session,
+            client_id,
+            key,
+            format: signed.key_format,
+        }
+    }
+
+    /// The session route's configuration for this device.
+    pub fn config(&self, avoid_snapshots: bool) -> crate::sync::SyncConfig {
+        crate::sync::SyncConfig::session(
+            &self.server,
+            &self.session,
+            self.client_id,
+            &self.key,
+            self.format,
+            avoid_snapshots,
+        )
+    }
+
+    /// Another device of the same account: a new sign-in, so a new session.
+    pub async fn device(&self) -> Account {
+        let signed = Account::api(&self.server)
+            .login(&self.email, &self.password, "test device")
+            .await
+            .expect("sign in another test device");
+        Account {
+            session: signed.session,
+            ..self.clone()
+        }
+    }
+
+    /// Turns Allow Taskwarrior (the plain route) on.
+    pub async fn with_taskwarrior(self) -> Account {
+        let on = Account::api(&self.server)
+            .set_taskwarrior(&self.session, true)
+            .await
+            .expect("turn Allow Taskwarrior on");
+        assert!(on);
+        self
+    }
+
+    /// The plain route's key for this account: `{url: server, client_id,
+    /// secret}`. Only a key format 1 account ([`Account::legacy`]) has one;
+    /// panics for another.
+    pub fn legacy_key(&self) -> crate::sync::SyncKey {
+        assert_eq!(
+            self.format,
+            crate::key::KeyFormat::Legacy,
+            "legacy_key needs a key format 1 account (Account::legacy)"
+        );
+        let secret = self.key.secret(crate::key::KeyFormat::Legacy);
+        crate::sync::SyncKey {
+            url: self.server.as_str().to_string(),
+            client_id: self.client_id,
+            secret: secret.try_into().expect("a format 1 secret is 32 bytes"),
+        }
+    }
 }
 
 /// A local HTTP server that answers every request with the raw response
@@ -210,13 +492,22 @@ pub enum Fault {
 /// interrupt a sync part-way. Each connection serves one request.
 pub struct FaultProxy {
     pub url: String,
-    faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault)>>>,
+    faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault, usize)>>>,
 }
 
 impl FaultProxy {
     /// Fails every request whose path contains `route` (e.g. `"add-version"`).
     pub fn fail(&self, route: &str, fault: Fault) {
-        self.faults.lock().unwrap().push((route.to_string(), fault));
+        self.fail_after(route, fault, 0);
+    }
+
+    /// [`FaultProxy::fail`], but the first `pass` matching requests go
+    /// through untouched.
+    pub fn fail_after(&self, route: &str, fault: Fault, pass: usize) {
+        self.faults
+            .lock()
+            .unwrap()
+            .push((route.to_string(), fault, pass));
     }
 
     /// Passes everything through again.
@@ -226,16 +517,21 @@ impl FaultProxy {
 }
 
 /// Starts a [`FaultProxy`] in front of the server at `backend`
-/// (`http://host:port`).
+/// (`http://host:port`, with a path or without). The proxy's URL has the
+/// same path, and requests are passed on with theirs unchanged.
 pub fn fault_proxy(backend: &str) -> FaultProxy {
     use std::io::{BufRead, BufReader, Read, Write};
-    let addr = backend
-        .trim_start_matches("http://")
-        .trim_end_matches('/')
-        .to_string();
-    let faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault)>>> = Default::default();
+    let rest = backend.trim_start_matches("http://").trim_end_matches('/');
+    let (addr, base_path) = match rest.find('/') {
+        Some(i) => (rest[..i].to_string(), &rest[i..]),
+        None => (rest.to_string(), ""),
+    };
+    let faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault, usize)>>> = Default::default();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a local port");
-    let url = format!("http://{}", listener.local_addr().expect("local address"));
+    let url = format!(
+        "http://{}{base_path}",
+        listener.local_addr().expect("local address")
+    );
     let shared = faults.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -269,9 +565,15 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
             let fault = shared
                 .lock()
                 .unwrap()
-                .iter()
-                .find(|(route, _)| path.contains(route.as_str()))
-                .map(|(_, f)| *f);
+                .iter_mut()
+                .find(|(route, _, _)| path.contains(route.as_str()))
+                .and_then(|(_, f, pass)| match pass {
+                    0 => Some(*f),
+                    n => {
+                        *n -= 1;
+                        None
+                    }
+                });
             const FAILED: &str = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             if fault == Some(Fault::Refuse) {
                 let _ = stream.write_all(FAILED.as_bytes());
@@ -291,4 +593,30 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
         }
     });
     FaultProxy { url, faults }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_variable_counts_as_unset() {
+        assert!(!is_set(None));
+        assert!(!is_set(Some("".into())));
+        assert!(is_set(Some("1".into())));
+    }
+
+    #[test]
+    fn the_guard_removes_its_dir_unless_kept() {
+        let base = std::env::temp_dir();
+        let gone = base.join(format!("prio-guard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&gone).unwrap();
+        drop(DirGuard(Some(gone.clone())));
+        assert!(!gone.exists());
+        let kept = base.join(format!("prio-guard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&kept).unwrap();
+        let path = DirGuard(Some(kept.clone())).keep();
+        assert!(path.exists());
+        std::fs::remove_dir_all(&path).unwrap();
+    }
 }

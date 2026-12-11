@@ -13,6 +13,8 @@ pub const DUE: &str = "due";
 pub const SCHEDULED: &str = "scheduled";
 pub const END: &str = "end";
 pub const ENTRY: &str = "entry";
+/// When the record last changed (unix seconds); written with every command.
+pub const MODIFIED: &str = "modified";
 pub const TAG_STARRED: &str = "tag_starred";
 
 pub const DETAILS: &str = "prio.details";

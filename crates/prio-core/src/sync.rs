@@ -1,6 +1,7 @@
 //! Sync configuration, the shareable sync key, and error mapping.
 
 use crate::error::{PrioError, Result};
+use crate::key::{EncryptionKey, KeyFormat};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,7 @@ pub struct SyncConfig {
 impl std::fmt::Debug for SyncConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SyncConfig")
-            .field("url", &self.url)
+            .field("url", &redact(&self.url))
             .field("client_id", &self.client_id)
             .field("secret", &"<redacted>")
             .field("avoid_snapshots", &self.avoid_snapshots)
@@ -38,6 +39,95 @@ impl SyncConfig {
     }
 }
 
+impl SyncConfig {
+    /// The configuration for syncing through a session: the URL is
+    /// `<server>/s/<token>` and the secret is `key` in `format`.
+    pub fn session(
+        server: &ServerUrl,
+        session: &Session,
+        client_id: Uuid,
+        key: &EncryptionKey,
+        format: KeyFormat,
+        avoid_snapshots: bool,
+    ) -> SyncConfig {
+        SyncConfig {
+            url: session_url(server, session).as_str().to_string(),
+            client_id,
+            secret: key.secret(format),
+            avoid_snapshots,
+        }
+    }
+}
+
+/// A session token: 43 base64url characters (32 random bytes, no padding).
+/// It is a credential, so `Debug` hides it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Session(String);
+
+impl Session {
+    pub fn new(token: String) -> Result<Session> {
+        let ok = token.len() == TOKEN_LEN && token.bytes().all(is_b64url);
+        if ok {
+            Ok(Session(token))
+        } else {
+            Err(PrioError::InvalidInput(
+                "invalid session token: expected 43 base64url characters".into(),
+            ))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Session(<redacted>)")
+    }
+}
+
+const TOKEN_LEN: usize = 43;
+
+fn is_b64url(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+}
+
+/// `<server>/s/<token>`, the base URL of a session's sync routes.
+pub fn session_url(server: &ServerUrl, session: &Session) -> ServerUrl {
+    ServerUrl(format!("{}/s/{}", server.as_str(), session.as_str()))
+}
+
+/// `url` without a trailing `/s/<token>` (43 base64url characters); any
+/// other string comes back unchanged.
+pub fn server_of(url: &str) -> String {
+    if let Some((base, token)) = url.rsplit_once("/s/")
+        && token.len() == TOKEN_LEN
+        && token.bytes().all(is_b64url)
+    {
+        return base.to_string();
+    }
+    url.to_string()
+}
+
+/// `s` with every `/s/<segment>` (a segment ends at `/`, whitespace, a
+/// bracket, a quote, `?`, `#` or the end) shown as `/s/<token>`. Applied to
+/// every message built from a URL, since a session URL holds the token.
+pub fn redact(s: &str) -> String {
+    let end = |c: char| c == '/' || c.is_whitespace() || "()[]<>\"'`?#,;".contains(c);
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("/s/") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let n = tail.find(end).unwrap_or(tail.len());
+        out.push_str("<token>");
+        rest = &tail[n..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncOutcome {
     /// Whether the synced data differs from what was there before.
@@ -48,7 +138,7 @@ pub struct SyncOutcome {
 }
 
 /// A sync server's base URL: `http://` or `https://`, a non-empty host, no
-/// surrounding whitespace and no trailing slash.
+/// query or fragment, no surrounding whitespace and no trailing slash.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ServerUrl(String);
 
@@ -65,6 +155,9 @@ impl ServerUrl {
         let host = rest.split(['/', '?', '#']).next().unwrap_or("");
         if host.is_empty() {
             return Err(bad("no host"));
+        }
+        if rest.contains(['?', '#']) {
+            return Err(bad("no query or fragment"));
         }
         Ok(ServerUrl(url.to_string()))
     }
@@ -259,44 +352,131 @@ const MOVE_ROUTE: &str = "/v1/client/get-child-version/00000000-0000-0000-0000-0
 /// - [`probe`] at the new base reports [`ServerProbe::HasData`] for
 ///   `client_id`.
 ///
-/// Any other answer is `Ok(None)`. No answer at all (network, DNS or TLS
-/// failure) is `SyncUnreachable`.
+/// Any other answer is `Ok(None)`, and so is no answer at all (network, DNS
+/// or TLS failure): an old address that can't be reached has not said it
+/// moved. Callers that must know whether the question was answered, to decide
+/// when to ask again, rely on the sync that follows failing as unreachable.
 #[cfg(feature = "native")]
 pub async fn check_moved(server: &ServerUrl, client_id: Uuid) -> Result<Option<ServerUrl>> {
+    check_moved_at(server, server.as_str(), "", client_id).await
+}
+
+/// [`check_moved`] for a session: asks `<server>/s/<token>` + [`MOVE_ROUTE`].
+/// The `Location` must end with `/s/<token>` + [`MOVE_ROUTE`] (the token
+/// moved with the database); the probe then runs at the new session URL.
+#[cfg(feature = "native")]
+pub async fn check_moved_session(
+    server: &ServerUrl,
+    session: &Session,
+    client_id: Uuid,
+) -> Result<Option<ServerUrl>> {
+    let url = session_url(server, session);
+    let suffix = format!("/s/{}", session.as_str());
+    check_moved_at(server, url.as_str(), &suffix, client_id).await
+}
+
+/// `from` is where the request goes; `suffix` is what follows the base in
+/// both `from` and the expected `Location`, before [`MOVE_ROUTE`].
+#[cfg(feature = "native")]
+async fn check_moved_at(
+    server: &ServerUrl,
+    from: &str,
+    suffix: &str,
+    client_id: Uuid,
+) -> Result<Option<ServerUrl>> {
     use std::time::Duration;
-    let unreachable = |e: reqwest::Error| PrioError::SyncUnreachable(e.to_string());
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60))
         .build()
-        .map_err(unreachable)?;
-    let resp = client
-        .get(format!("{}{MOVE_ROUTE}", server.as_str()))
+        .map_err(|e| PrioError::Storage(redact(&e.to_string())))?;
+    let Ok(resp) = client
+        .get(format!("{from}{MOVE_ROUTE}"))
         .header("X-Client-Id", client_id.to_string())
         .send()
         .await
-        .map_err(unreachable)?;
+    else {
+        return Ok(None);
+    };
     let location = resp
         .headers()
         .get(reqwest::header::LOCATION)
         .and_then(|v| v.to_str().ok());
-    let Some(new) = moved_base(server, resp.status().as_u16(), location) else {
+    let Some(new) = moved_base(server, resp.status().as_u16(), location, suffix) else {
         return Ok(None);
     };
-    Ok((probe(&new, client_id).await == ServerProbe::HasData).then_some(new))
+    let probed = if suffix.is_empty() {
+        new.clone()
+    } else {
+        ServerUrl(format!("{}{suffix}", new.as_str()))
+    };
+    Ok((probe(&probed, client_id).await == ServerProbe::HasData).then_some(new))
 }
 
 /// The new base a redirect points at, by [`check_moved`]'s rules, before the
-/// probe.
+/// probe. `suffix` is `""` or `/s/<token>`: what `Location` must carry
+/// between the new base and [`MOVE_ROUTE`].
 #[cfg(feature = "native")]
-fn moved_base(old: &ServerUrl, status: u16, location: Option<&str>) -> Option<ServerUrl> {
+fn moved_base(
+    old: &ServerUrl,
+    status: u16,
+    location: Option<&str>,
+    suffix: &str,
+) -> Option<ServerUrl> {
     if !matches!(status, 301 | 308) {
         return None;
     }
-    let new = ServerUrl::parse(location?.strip_suffix(MOVE_ROUTE)?).ok()?;
+    let base = location?.strip_suffix(MOVE_ROUTE)?.strip_suffix(suffix)?;
+    let new = ServerUrl::parse(base).ok()?;
     let downgrade = old.as_str().starts_with("https://") && new.as_str().starts_with("http://");
     (!downgrade && new != *old).then_some(new)
+}
+
+/// What [`check_key`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCheck {
+    /// The account has data and the key decrypts it.
+    Unlocks,
+    /// The account has no data, so any key fits.
+    NoData,
+}
+
+/// Whether `cfg`'s key opens the account's data, without uploading anything.
+/// It reads the nil version's child through TaskChampion's remote server: a
+/// version (it decrypted) is [`KeyCheck::Unlocks`], a decrypt failure is
+/// [`PrioError::WrongKey`]. With no such version (`NoSuchVersion`, or the
+/// `410` of a history that starts elsewhere) the latest snapshot decides:
+/// one that decrypts unlocks, one that doesn't is the wrong key, none is
+/// [`KeyCheck::NoData`]. Other errors are [`map_sync_error`]'s.
+pub async fn check_key(cfg: &SyncConfig) -> Result<KeyCheck> {
+    let mut server = raw_server(cfg).await?;
+    check_key_on(server.as_mut()).await
+}
+
+async fn check_key_on(server: &mut dyn Server) -> Result<KeyCheck> {
+    match server.get_child_version(Uuid::nil()).await {
+        Ok(GetVersionResult::Version { .. }) => return Ok(KeyCheck::Unlocks),
+        Ok(GetVersionResult::NoSuchVersion) => {}
+        Err(taskchampion::Error::Server(s)) if http_status(&s) == Some(410) => {}
+        Err(e) => return Err(key_error(e)),
+    }
+    match server.get_snapshot().await {
+        Ok(Some(_)) => Ok(KeyCheck::Unlocks),
+        Ok(None) => Ok(KeyCheck::NoData),
+        Err(e) => Err(key_error(e)),
+    }
+}
+
+/// [`PrioError::WrongKey`] for a decrypt failure, else [`map_sync_error`].
+fn key_error(e: taskchampion::Error) -> PrioError {
+    if let taskchampion::Error::Other(a) = &e {
+        let root = a.chain().last().map(|c| c.to_string()).unwrap_or_default();
+        if root.starts_with("error while unsealing") {
+            return PrioError::WrongKey;
+        }
+    }
+    map_sync_error(e)
 }
 
 /// The server every sync goes through: `cfg`'s sync server behind the
@@ -449,15 +629,20 @@ impl Server for GuardedServer {
 }
 
 /// Maps a TaskChampion error from a sync call onto a typed error. The
-/// message (including the anyhow cause chain) is kept in the result.
+/// message (including the anyhow cause chain) is kept in the result, with
+/// any session token in it redacted ([`redact`]).
 ///
 /// TaskChampion flattens HTTP failures into `Error::Server(String)` before we
 /// see them, so the type is gone. We therefore match only on the fixed prefix
 /// or suffix of those messages, never on text that can contain the user's URL
 /// (`"<url> responded with <code> <reason>"`, `"error sending request ..."`).
 pub(crate) fn map_sync_error(e: taskchampion::Error) -> PrioError {
-    let msg = format!("{e:#}");
-    match classify(&e) {
+    // Classify the original text, then keep only the redacted one.
+    let kind = classify(&e);
+    let msg = redact(&format!("{e:#}"));
+    match kind {
+        Kind::SignedOut => PrioError::SignedOut,
+        Kind::Rotation => PrioError::RotationInProgress,
         Kind::Unreachable => PrioError::SyncUnreachable(msg),
         Kind::Rejected => PrioError::SyncRejected(msg),
         Kind::UnknownAccount => PrioError::UnknownAccount(msg),
@@ -468,6 +653,8 @@ pub(crate) fn map_sync_error(e: taskchampion::Error) -> PrioError {
 }
 
 enum Kind {
+    SignedOut,
+    Rotation,
     Unreachable,
     Rejected,
     UnknownAccount,
@@ -489,6 +676,8 @@ fn classify(e: &taskchampion::Error) -> Kind {
                 Kind::Invalid
             } else if let Some(code) = http_status(s) {
                 match code {
+                    401 if on_session_route(s) => Kind::SignedOut,
+                    423 if client_route(s).is_some() => Kind::Rotation,
                     401 | 403 => Kind::Rejected,
                     404 if client_route(s).is_some() => Kind::UnknownAccount,
                     // The server has versions for this account, but none
@@ -542,6 +731,19 @@ fn client_route(s: &str) -> Option<&str> {
         _ => false,
     };
     ok.then_some(name)
+}
+
+/// Whether the URL in `"<url> responded with ..."` is a session route: the
+/// part before `/v1/client/` ends in `/s/<43 base64url characters>`.
+fn on_session_route(s: &str) -> bool {
+    let Some((url, _)) = s.rsplit_once(" responded with ") else {
+        return false;
+    };
+    let Some((base, _)) = url.rsplit_once("/v1/client/") else {
+        return false;
+    };
+    base.rsplit_once("/s/")
+        .is_some_and(|(_, t)| t.len() == TOKEN_LEN && t.bytes().all(is_b64url))
 }
 
 /// The status code of `"<url> responded with <code> <reason>"`.
@@ -650,7 +852,6 @@ mod tests {
                 "https://tasks.example.com/sync",
             ),
             ("http://127.0.0.1:8080/", "http://127.0.0.1:8080"),
-            ("http://h/x?y#z", "http://h/x?y#z"),
         ] {
             assert_eq!(ServerUrl::parse(input).unwrap().as_str(), want, "{input}");
         }
@@ -664,6 +865,9 @@ mod tests {
             "https:///x",
             "http://?q",
             "https://#f",
+            "http://h/x?y",
+            "http://h/x#z",
+            "http://h/x?y#z",
         ] {
             let r = ServerUrl::parse(bad);
             assert!(
@@ -770,38 +974,175 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "native")]
+    fn mb(old: &ServerUrl, status: u16, location: Option<&str>) -> Option<ServerUrl> {
+        moved_base(old, status, location, "")
+    }
+
     #[test]
     #[cfg(feature = "native")]
     fn moved_base_rules() {
         let old = server("https://tasks.example.com/sync");
         let at = |base: &str| format!("{base}{MOVE_ROUTE}");
         let new = "https://new.example.com/sync";
-        assert_eq!(moved_base(&old, 308, Some(&at(new))), Some(server(new)));
-        assert_eq!(moved_base(&old, 301, Some(&at(new))), Some(server(new)));
+        assert_eq!(mb(&old, 308, Some(&at(new))), Some(server(new)));
+        assert_eq!(mb(&old, 301, Some(&at(new))), Some(server(new)));
         // An upgrade is fine, a downgrade is not.
         let plain = server("http://tasks.example.com/sync");
-        assert_eq!(moved_base(&plain, 308, Some(&at(new))), Some(server(new)));
+        assert_eq!(mb(&plain, 308, Some(&at(new))), Some(server(new)));
         assert_eq!(
-            moved_base(&old, 308, Some(&at("http://new.example.com/sync"))),
+            mb(&old, 308, Some(&at("http://new.example.com/sync"))),
             None
         );
         // Other statuses, a missing or relative Location, another route, or
         // the same base.
         for status in [200, 302, 303, 307, 404] {
-            assert_eq!(moved_base(&old, status, Some(&at(new))), None, "{status}");
+            assert_eq!(mb(&old, status, Some(&at(new))), None, "{status}");
         }
-        assert_eq!(moved_base(&old, 308, None), None);
-        assert_eq!(moved_base(&old, 308, Some(MOVE_ROUTE)), None);
+        assert_eq!(mb(&old, 308, None), None);
+        assert_eq!(mb(&old, 308, Some(MOVE_ROUTE)), None);
+        assert_eq!(mb(&old, 308, Some("https://new.example.com/login")), None);
+        assert_eq!(mb(&old, 308, Some(&format!("{}?x", at(new)))), None);
+        assert_eq!(mb(&old, 308, Some(&at("ftp://new.example.com"))), None);
+        assert_eq!(mb(&old, 308, Some(&at(old.as_str()))), None);
+    }
+
+    const TOKEN: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
+
+    fn session() -> Session {
+        Session::new(TOKEN.to_string()).unwrap()
+    }
+
+    #[test]
+    fn session_url_and_server_of() {
+        let base = server("https://h/sync");
+        let url = session_url(&base, &session());
+        assert_eq!(url.as_str(), format!("https://h/sync/s/{TOKEN}"));
+        assert_eq!(server_of(url.as_str()), "https://h/sync");
+        assert_eq!(server_of("https://h/sync"), "https://h/sync");
+        assert!(Session::new("short".into()).is_err());
+        assert!(Session::new(format!("{}=", &TOKEN[..42])).is_err());
+        assert!(!format!("{:?}", session()).contains(TOKEN));
+    }
+
+    #[test]
+    fn redact_replaces_every_token_segment() {
         assert_eq!(
-            moved_base(&old, 308, Some("https://new.example.com/login")),
+            redact(&format!(
+                "http://h/s/{TOKEN}/v1/client/x and http://g/s/other/v1"
+            )),
+            "http://h/s/<token>/v1/client/x and http://g/s/<token>/v1"
+        );
+        assert_eq!(redact(&format!("http://h/s/{TOKEN}")), "http://h/s/<token>");
+        assert_eq!(
+            redact(&format!("for url (http://h/s/{TOKEN})")),
+            "for url (http://h/s/<token>)"
+        );
+        assert_eq!(redact("http://h/sync/v1"), "http://h/sync/v1");
+    }
+
+    #[test]
+    fn sync_errors_never_carry_the_token() {
+        let id = Uuid::new_v4();
+        let u = format!("http://h/s/{TOKEN}/v1/client/get-child-version/{id}");
+        let mut errs: Vec<_> = [401, 403, 404, 410, 423, 500]
+            .iter()
+            .map(|c| srv(&format!("{u} responded with {c} Status")))
+            .collect();
+        errs.push(srv(&format!("error sending request for url ({u})")));
+        for e in errs {
+            let m = map_sync_error(e);
+            let shown = format!("{m}");
+            assert!(!shown.contains(TOKEN), "{shown}");
+            assert!(!format!("{m:?}").contains(TOKEN));
+            if !matches!(m, PrioError::SignedOut | PrioError::RotationInProgress) {
+                assert!(shown.contains("/s/<token>"), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn status_401_on_a_session_route_is_signed_out() {
+        let id = Uuid::new_v4();
+        let e = srv(&format!(
+            "http://h/s/{TOKEN}/v1/client/add-version/{id} responded with 401 Unauthorized"
+        ));
+        assert_eq!(map_sync_error(e), PrioError::SignedOut);
+        let e = srv(&format!(
+            "http://h/v1/client/add-version/{id} responded with 401 Unauthorized"
+        ));
+        assert!(matches!(map_sync_error(e), PrioError::SyncRejected(_)));
+    }
+
+    #[test]
+    fn status_423_is_rotation_in_progress() {
+        let id = Uuid::new_v4();
+        for u in [
+            format!("http://h/s/{TOKEN}/v1/client/add-version/{id}"),
+            format!("http://h/v1/client/add-version/{id}"),
+        ] {
+            let e = srv(&format!("{u} responded with 423 Locked"));
+            assert_eq!(map_sync_error(e), PrioError::RotationInProgress);
+        }
+    }
+
+    #[test]
+    fn session_config_uses_the_format() {
+        let key = EncryptionKey::generate();
+        let id = Uuid::new_v4();
+        for format in [KeyFormat::Legacy, KeyFormat::Raw] {
+            let cfg = SyncConfig::session(
+                &server("https://h/sync"),
+                &session(),
+                id,
+                &key,
+                format,
+                false,
+            );
+            assert_eq!(cfg.secret, key.secret(format));
+            assert_eq!(cfg.url, format!("https://h/sync/s/{TOKEN}"));
+            assert_eq!(cfg.client_id, id);
+            let dbg = format!("{cfg:?}");
+            assert!(!dbg.contains(TOKEN) && dbg.contains("/s/<token>"), "{dbg}");
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "native")]
+    fn moved_base_with_a_session_suffix() {
+        let old = server("https://tasks.example.com/sync");
+        let suffix = format!("/s/{TOKEN}");
+        let loc = |base: &str, t: &str| format!("{base}/s/{t}{MOVE_ROUTE}");
+        let new = "https://new.example.com/sync";
+        assert_eq!(
+            moved_base(&old, 308, Some(&loc(new, TOKEN)), &suffix),
+            Some(server(new))
+        );
+        let other = "ZbcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
+        assert_eq!(moved_base(&old, 308, Some(&loc(new, other)), &suffix), None);
+        // A downgrade, the same base and a query are each refused.
+        assert_eq!(
+            moved_base(
+                &server("https://tasks.example.com/sync"),
+                308,
+                Some(&loc("http://new.example.com/sync", TOKEN)),
+                &suffix
+            ),
             None
         );
-        assert_eq!(moved_base(&old, 308, Some(&format!("{}?x", at(new)))), None);
         assert_eq!(
-            moved_base(&old, 308, Some(&at("ftp://new.example.com"))),
+            moved_base(&old, 308, Some(&loc(old.as_str(), TOKEN)), &suffix),
             None
         );
-        assert_eq!(moved_base(&old, 308, Some(&at(old.as_str()))), None);
+        assert_eq!(
+            moved_base(&old, 308, Some(&format!("{}?x", loc(new, TOKEN))), &suffix),
+            None
+        );
+        // A plain-route Location doesn't satisfy a session suffix.
+        assert_eq!(
+            moved_base(&old, 308, Some(&format!("{new}{MOVE_ROUTE}")), &suffix),
+            None
+        );
     }
 
     #[test]
@@ -944,5 +1285,50 @@ mod tests {
         let mut g = guarded(none);
         let e = upload(&mut g).await.unwrap_err();
         assert!(matches!(map_sync_error(e), PrioError::UnknownAccount(_)));
+    }
+
+    /// `check_key`'s reading of each answer (the scripted server has no
+    /// snapshot); it never uploads.
+    #[tokio::test]
+    async fn check_key_answers() {
+        async fn check(answer: fn() -> TcResult<GetVersionResult>) -> Result<KeyCheck> {
+            let mut s = Scripted {
+                check: answer,
+                added: 0,
+            };
+            let r = check_key_on(&mut s).await;
+            assert_eq!(s.added, 0);
+            r
+        }
+        let version = || {
+            Ok(GetVersionResult::Version {
+                version_id: Uuid::new_v4(),
+                parent_version_id: Uuid::nil(),
+                history_segment: Vec::new(),
+            })
+        };
+        assert_eq!(check(version).await, Ok(KeyCheck::Unlocks));
+        let none = || Ok(GetVersionResult::NoSuchVersion);
+        assert_eq!(check(none).await, Ok(KeyCheck::NoData));
+        let gone = || {
+            Err(srv(
+                "http://h/s/x/v1/client/get-child-version/00000000-0000-0000-0000-000000000000 responded with 410 Gone",
+            ))
+        };
+        assert_eq!(check(gone).await, Ok(KeyCheck::NoData));
+        let sealed = || {
+            use anyhow::Context;
+            Err(taskchampion::Error::Other(
+                Err::<(), _>(anyhow::anyhow!("error while unsealing encrypted value: x"))
+                    .context("ctx")
+                    .unwrap_err(),
+            ))
+        };
+        assert_eq!(check(sealed).await, Err(PrioError::WrongKey));
+        let offline = || Err(srv("error sending request for url (http://h/v1/x)"));
+        assert!(matches!(
+            check(offline).await,
+            Err(PrioError::SyncUnreachable(_))
+        ));
     }
 }

@@ -48,8 +48,10 @@ bool moveCheckDue(AppSettings settings, DateTime now) {
 }
 
 /// Asks the stored server whether it moved. On a move, saves the new server
-/// and the one-time notice, and returns the new server. A check that could
-/// not be asked is no move, and is not counted as done.
+/// and the one-time notice, and returns the new server. A check that threw
+/// is no move, and is not counted as done. (The bridge answers `null`, not an
+/// error, for an unreachable server: [syncWithServer] clears the mark when
+/// the sync that follows fails.)
 Future<String?> followServerMove(
   EngineApi engine,
   AppSettings settings,
@@ -98,8 +100,18 @@ Future<SyncResultDto?> syncWithServer(
     return await engine.sync(server, key);
   } on Object {
     final moved = await followServerMove(engine, settings, key, now);
-    if (moved == null) rethrow;
-    return engine.sync(moved, key);
+    if (moved == null) {
+      // The bridge answers "no move" for an unreachable server, so a check
+      // beside a failed sync isn't counted as done: ask again next time.
+      settings.lastMoveCheck = null;
+      rethrow;
+    }
+    try {
+      return await engine.sync(moved, key);
+    } on Object {
+      settings.lastMoveCheck = null;
+      rethrow;
+    }
   }
 }
 

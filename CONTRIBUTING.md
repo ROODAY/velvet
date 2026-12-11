@@ -29,26 +29,21 @@ docs/                Self-hosting guide, screenshots, design and plans.
 
 ## Development
 
-CI runs on every push and pull request (`.github/workflows/ci.yml`). Run the checks below locally before opening a PR: the Rust commands here, the web checks (see [Web app](#web-app)), and for the Android app `flutter analyze`, `flutter test`, and the emulator suite (see [Mobile app](#mobile-app-android)).
+CI runs on every push and pull request (`.github/workflows/ci.yml`). Run the checks below locally before opening a PR: the Rust commands here, the web checks (see [Web app](#web-app)), and for the Android app `flutter analyze`, `flutter test`, and the emulator suite (see [Mobile app](#mobile-app-android)). Changes to core, sync, the server or a client's UI also get the manual pass in [docs/testing/manual-regression.md](docs/testing/manual-regression.md), recorded in the PR.
 
 ```sh
-cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo build -p prio-server && cargo test --workspace
 ```
 
-Sync-server tests read `PRIO_SYNC_URL`; they skip locally if it is unset. Run a server with:
-
-```sh
-taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir <tmp>
-PRIO_SYNC_URL=http://127.0.0.1:8080 cargo test --workspace
-```
+The sync tests (prio-core, the CLI and the mobile bridge) each start their own prio-server from `target/debug/prio-server` (or `PRIO_SERVER_BIN`), with throwaway accounts in a temporary data directory, so build it first: `cargo build -p prio-server`. Without the binary they print a "skipping" line and pass, so a missing build looks like a green run; `cargo test --workspace -- --nocapture` shows the lines (cargo hides the output of passing tests). With a non-empty `CI` they fail instead. prio-server's compatibility test also needs the stock server: `cargo install taskchampion-sync-server --version 0.7.1 --locked`.
 
 Building for wasm32 needs clang. On Windows, put the Android NDK's `llvm/prebuilt/windows-x86_64/bin` on `PATH` and set `CC_wasm32_unknown_unknown=clang` and `AR_wasm32_unknown_unknown=llvm-ar`. On Ubuntu, `apt-get install clang llvm`.
 
 ## Web app
 
-Prerequisites: Rust (the pinned toolchain installs itself), `wasm-pack`, Node 22+, and clang for the wasm build (see above), plus `cargo install taskchampion-sync-server`.
+Prerequisites: Rust (the pinned toolchain installs itself), `wasm-pack`, Node 22+, and clang for the wasm build (see above).
 
-1. Start a sync server: `taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir <tmp>`.
+1. Start a sync server: `cargo build -p prio-server`, then `LISTEN=127.0.0.1:8080 DATA_DIR=<tmp> WEB_URL=http://web.test ALLOW_ANY_CLIENT=true target/debug/prio-server` (`ALLOW_ANY_CLIENT` opens the bare-key route the web app still uses; tests only).
 2. From `apps/web`, `npm ci`, then either:
    - `npm run dev`: Vite dev server, proxying `/sync` to the sync server, or
    - `npm run build && npm run preview`: the production build. The proxy target defaults to `http://127.0.0.1:8080`; set `PRIO_SYNC_TARGET` to use another server.
@@ -62,14 +57,14 @@ Prerequisites: Rust (the pinned toolchain installs itself), `wasm-pack`, Node 22
 Tests, from `apps/web`:
 
 - `npm test`: vitest unit tests. `npm run lint` and `npm run typecheck` are part of the check.
-- `npm run e2e`: Playwright in Chromium, Firefox and WebKit (`npx playwright install` once). It builds the app, starts a sync server if none listens on 127.0.0.1:8080, and uses the `prio` CLI binary (`cargo build -p prio-cli` first). Port 4173 must be free or already serving this build.
+- `npm run e2e`: Playwright in Chromium, Firefox and WebKit (`npx playwright install` once). It builds the app, starts its own prio-server on 127.0.0.1:8080 (`cargo build -p prio-server` first; `PRIO_SERVER_BIN` overrides the binary, and `PRIO_SYNC_TARGET` points it at an already running prio-server instead), and uses the `prio` CLI binary (`cargo build -p prio-cli` first). Port 4173 must be free or already serving this build.
 - The `visual` project compares Chromium screenshots with the baselines in `e2e/__screenshots__/`. It runs by default only on Windows outside CI, or anywhere with `PRIO_VISUAL=1`. To regenerate after an intended UI change: `npx playwright test --project=visual --update-snapshots`, then review the changed images.
 
 ## Mobile app (Android)
 
-Prerequisites: Flutter 3.38.6 stable (the version CI uses), the Android SDK with an emulator image, Rust, and `taskchampion-sync-server`.
+Prerequisites: Flutter 3.38.6 stable (the version CI uses), the Android SDK with an emulator image, and Rust.
 
-1. Start a sync server on the host: `taskchampion-sync-server --listen 127.0.0.1:8080 --data-dir <tmp>`. The emulator reaches the host at `10.0.2.2:8080`, so a key whose server URL is `http://10.0.2.2:8080` works on the emulator.
+1. Start a sync server on the host: `cargo build -p prio-server`, then `LISTEN=127.0.0.1:8080 DATA_DIR=<tmp> WEB_URL=http://web.test ALLOW_ANY_CLIENT=true target/debug/prio-server`. The emulator reaches the host at `10.0.2.2:8080`, so a key whose server URL is `http://10.0.2.2:8080` works on the emulator.
 2. Start an emulator (or plug in a device), then from `apps/mobile`: `flutter run`.
 3. Sync, truthfully, because a key embeds its server URL and the debug build allows cleartext HTTP only to `10.0.2.2`:
    - **Single device on the emulator:** choose "Create new key" in the app and enter the server URL `http://10.0.2.2:8080`. This syncs the emulator with the local server only.
