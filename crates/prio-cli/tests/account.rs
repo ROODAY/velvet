@@ -1451,6 +1451,39 @@ fn key_rotate_end_to_end() {
     assert_eq!(cli_titles(a), ["from B", "other"]);
 }
 
+/// With `PRIO_KEY` set, the old key would override the new one after a
+/// rotation: refused before anything happens.
+#[test]
+fn key_rotate_refuses_while_prio_key_is_set() {
+    let Some(srv) = spawn_prio_server(false) else {
+        return;
+    };
+    let (a, acct, words) = cli_device(&srv);
+    let a = a.path();
+    let key = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+    let out = run_env(
+        a,
+        &["key", "rotate", "--yes"],
+        &password_line(),
+        &[("PRIO_KEY", &raw_of(&words))],
+    );
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr
+            .contains("Unset PRIO_KEY first: after the rotation it would override the new key."),
+        "{}",
+        out.all()
+    );
+    assert!(!a.join("encryption.key.pending").exists());
+    assert_eq!(
+        std::fs::read_to_string(a.join("encryption.key")).unwrap(),
+        key
+    );
+    assert_eq!(account_json(a)["client_id"], acct.client_id.to_string());
+    let me = block_on(api(&acct).me(&acct.session)).unwrap();
+    assert_eq!(me.client_id, acct.client_id);
+}
+
 #[test]
 fn key_rotate_abort() {
     let Some(srv) = spawn_prio_server(false) else {

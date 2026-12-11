@@ -1849,6 +1849,9 @@ fn report_adopted(json: bool, applied: usize) -> Result<()> {
 /// stays, and the next `prio sync`, `prio key rotate` or `prio key rotate
 /// --abort` settles it ([`settle_pending_key`]).
 pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> Result<()> {
+    if env("PRIO_KEY").is_some() {
+        bail!("Unset PRIO_KEY first: after the rotation it would override the new key.");
+    }
     let s = signed(dir)?;
     s.device_only()?;
     let mut password = None;
