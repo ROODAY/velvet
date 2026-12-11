@@ -36,6 +36,7 @@ use tracing::error;
 use uuid::Uuid;
 
 use super::db::{Account, DbError, EmailPurpose, Lookup, Session, SessionKind};
+use super::pairing;
 use super::scopes::Scopes;
 use super::secret::{check_password_rules, hash_password, normalize_email, verify_password};
 use crate::config::SignupMode;
@@ -48,7 +49,7 @@ pub const MAX_BODY: usize = 16 * 1024;
 /// The key format of new accounts.
 const KEY_FORMAT: u8 = 2;
 
-const MINUTE: Duration = Duration::from_secs(60);
+pub(super) const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -70,6 +71,8 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         .route("/verify/resend", post(resend))
         .route("/reset/request", post(reset_request))
         .route("/reset/confirm", post(reset_confirm))
+        .route("/pair", post(pairing::create))
+        .route("/pair/redeem", post(pairing::redeem))
         // Answers hold tokens and account details.
         .layer(middleware::map_response(crate::sync::api::no_store))
 }
@@ -121,6 +124,7 @@ fn message(code: &str) -> &'static str {
         "rate_limited" => "Too many tries. Wait and try again.",
         "not_found" => "Not found.",
         "email_unconfirmed" => "Confirm your email address first.",
+        "grant_invalid" => "The pairing code is invalid, used or expired.",
         "token_invalid" => "The link is invalid, used or expired.",
         "body_too_large" => "The request body is too large.",
         "bad_request" => "The request body isn't valid JSON for this call.",
@@ -156,7 +160,7 @@ impl From<DbError> for ApiError {
     }
 }
 
-type ApiResult = Result<Response, ApiError>;
+pub(super) type ApiResult = Result<Response, ApiError>;
 
 /// The authenticated caller.
 pub(crate) struct Caller {
@@ -228,7 +232,7 @@ pub(crate) async fn any_caller(
 
 /// The body as `T`: `413` past [`MAX_BODY`], `400 bad_request` if it isn't
 /// such JSON.
-async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiError> {
+pub(super) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiError> {
     let bytes = axum::body::to_bytes(body, MAX_BODY)
         .await
         .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"))?;
@@ -238,7 +242,7 @@ async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiError> {
 
 /// The client's IP for rate limits: the rightmost `X-Forwarded-For` entry
 /// with `TRUST_FORWARDED`, else the socket peer.
-fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extensions) -> String {
+pub(super) fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extensions) -> String {
     if trust_forwarded {
         let forwarded = headers
             .get_all("x-forwarded-for")
@@ -258,7 +262,12 @@ fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extensions) -> St
 }
 
 /// Counts a try against `key`: `429 rate_limited` past `limit` per `window`.
-fn limit(state: &AppState, key: &str, limit: u32, window: Duration) -> Result<(), ApiError> {
+pub(super) fn limit(
+    state: &AppState,
+    key: &str,
+    limit: u32,
+    window: Duration,
+) -> Result<(), ApiError> {
     if state.limiter.check(key, limit, window) {
         return Ok(());
     }
@@ -307,7 +316,7 @@ fn new_client_id() -> Uuid {
     uuid::Builder::from_random_bytes(bytes).into_uuid()
 }
 
-fn json(status: StatusCode, body: serde_json::Value) -> ApiResult {
+pub(super) fn json(status: StatusCode, body: serde_json::Value) -> ApiResult {
     Ok(json_response(status, body))
 }
 
@@ -316,7 +325,7 @@ fn no_content() -> ApiResult {
 }
 
 /// `{token, client_id, key_format}` for a new device session.
-async fn device_session(
+pub(super) async fn device_session(
     state: &AppState,
     account: &Account,
     name: &str,
