@@ -219,6 +219,16 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 export { expect };
 
 /**
+ * Sets up the CLI on `page`'s account with a setup code (`pairCode`, then `prio join <code>`). Returns the code, a
+ * secret (for a test's console-leak check).
+ */
+export async function cliJoin(page: Page, cli: Cli): Promise<string> {
+  const code = await page.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  await cli(["join", code]);
+  return code;
+}
+
+/**
  * Opens the app with the test hook and waits for the engine and the board.
  * Unless `paired: false`, a browser still at the welcome screen signs up a new account first (`signUp`), so the app
  * shows the board. Onboarding tests pass `paired: false`. `legacyKey` stores a bare `prio1:` sync key instead, for the

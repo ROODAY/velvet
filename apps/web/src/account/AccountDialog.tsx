@@ -1,11 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { type AccountState, EngineError, type Me, type ServerInfo } from "../engine/rpc";
 import { ExportButton } from "../settings/ImportExport";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { ChangePassword, passwordChangedText } from "./ChangePassword";
+import { DevicesPanel } from "./DevicesPanel";
+import { PairPanel } from "./PairPanel";
 import { PasswordPrompt, passwordErrorText } from "./PasswordPrompt";
+import { TokenDialog } from "./TokenDialog";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -49,12 +52,12 @@ export function ResendEmail({ email, label = "Resend the email" }: { email: stri
   );
 }
 
-type Confirm = "signOut" | "remove" | "delete" | "password" | null;
+type Confirm = "signOut" | "remove" | "delete" | "password" | "token" | null;
 
 /**
  * Settings → Account and devices. Account: the email (and whether it is confirmed), Change password, Sign out, Sign
- * out and remove this device's data, Delete account. Tasks 8 and 9 add the Devices, Encryption key and Taskwarrior
- * sections after it.
+ * out and remove this device's data, Delete account. Devices: the account's devices and tokens, Create token, and a
+ * setup code for another device. Task 9 adds the Encryption key and Taskwarrior sections after them.
  */
 export function AccountDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   // The content is mounted while the dialog is open: each opening reads the account afresh.
@@ -75,6 +78,9 @@ function AccountContent({ onClose }: { onClose(): void }) {
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Bumped after an action that changes the device list elsewhere (a token made, a setup code gone).
+  const [devicesVersion, setDevicesVersion] = useState(0);
+  const refreshDevices = useCallback(() => setDevicesVersion((n) => n + 1), []);
 
   useEffect(() => {
     if (!engine) return;
@@ -173,10 +179,22 @@ function AccountContent({ onClose }: { onClose(): void }) {
             </Button>
           </Box>
         </Section>
+        <Section title="Devices">
+          <DevicesPanel version={devicesVersion} />
+          <Box>
+            <Button variant="outlined" disabled={!engine || account === null} onClick={() => setConfirm("token")}>
+              Create token
+            </Button>
+          </Box>
+        </Section>
+        <Section title="Set up another device">
+          <PairPanel onHidden={refreshDevices} />
+        </Section>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
+      <TokenDialog open={confirm === "token"} onClose={() => setConfirm(null)} onCreated={refreshDevices} />
       <ChangePassword
         open={confirm === "password"}
         email={email}
