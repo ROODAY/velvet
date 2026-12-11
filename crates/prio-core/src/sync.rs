@@ -352,8 +352,10 @@ const MOVE_ROUTE: &str = "/v1/client/get-child-version/00000000-0000-0000-0000-0
 /// - [`probe`] at the new base reports [`ServerProbe::HasData`] for
 ///   `client_id`.
 ///
-/// Any other answer is `Ok(None)`. No answer at all (network, DNS or TLS
-/// failure) is `SyncUnreachable`.
+/// Any other answer is `Ok(None)`, and so is no answer at all (network, DNS
+/// or TLS failure): an old address that can't be reached has not said it
+/// moved. Callers that must know whether the question was answered, to decide
+/// when to ask again, rely on the sync that follows failing as unreachable.
 #[cfg(feature = "native")]
 pub async fn check_moved(server: &ServerUrl, client_id: Uuid) -> Result<Option<ServerUrl>> {
     check_moved_at(server, server.as_str(), "", client_id).await
@@ -383,19 +385,20 @@ async fn check_moved_at(
     client_id: Uuid,
 ) -> Result<Option<ServerUrl>> {
     use std::time::Duration;
-    let unreachable = |e: reqwest::Error| PrioError::SyncUnreachable(redact(&e.to_string()));
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60))
         .build()
-        .map_err(unreachable)?;
-    let resp = client
+        .map_err(|e| PrioError::Storage(redact(&e.to_string())))?;
+    let Ok(resp) = client
         .get(format!("{from}{MOVE_ROUTE}"))
         .header("X-Client-Id", client_id.to_string())
         .send()
         .await
-        .map_err(unreachable)?;
+    else {
+        return Ok(None);
+    };
     let location = resp
         .headers()
         .get(reqwest::header::LOCATION)

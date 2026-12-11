@@ -573,6 +573,26 @@ fn sync_follows_a_move() {
     assert!(prio(b, &["show"]).contains("from a"));
 }
 
+/// An unreachable server answers the move check with "no move", but the sync
+/// that follows fails, so the check isn't marked done: it asks again next time.
+#[test]
+fn sync_offline_does_not_mark_the_move_check_done() {
+    let Some(s) = spawn_prio_server(false) else {
+        return;
+    };
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let acct = block_on(Account::new(&s));
+    login_ok(a, &s.url, &acct.email, &[""], &[]);
+    let dead = "http://127.0.0.1:1";
+    std::fs::write(a.join("server.url"), format!("{dead}\n\n")).unwrap();
+    let out = run(a, &["sync"], "");
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert_eq!(saved_server(a), dead);
+    let text = std::fs::read_to_string(a.join("server.url")).unwrap();
+    assert_eq!(text.lines().nth(1).unwrap_or("").trim(), "", "{text:?}");
+}
+
 #[test]
 fn bad_redirect_changes_nothing() {
     let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {

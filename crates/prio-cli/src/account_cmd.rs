@@ -597,8 +597,9 @@ pub async fn sync(
         .checked
         .is_none_or(|t| t > now || now - t > chrono::Duration::days(1));
     if due {
-        // An error means "couldn't ask", not "moved": it neither moves nor
-        // marks the check done.
+        // An unreachable server answers `None`, so the check is marked done
+        // here; a sync that then fails clears the mark again (below).
+        // Any error means "couldn't ask": it neither moves nor marks it done.
         if let Ok(found) = check_moved_session(&s.server, &s.session, s.client_id).await {
             if let Some(new) = found {
                 eprintln!(

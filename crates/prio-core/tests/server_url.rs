@@ -400,9 +400,14 @@ async fn check_moved_on_a_normal_server_is_none() {
 }
 
 #[tokio::test]
-async fn check_moved_unreachable_is_an_error() {
+async fn check_moved_unreachable_is_none() {
     let r = check_moved(&url("http://127.0.0.1:1"), Uuid::new_v4()).await;
-    assert!(matches!(&r, Err(PrioError::SyncUnreachable(_))), "{r:?}");
+    assert_eq!(r, Ok(None));
+    let session = prio_core::sync::Session::new("a".repeat(43)).unwrap();
+    let r =
+        prio_core::sync::check_moved_session(&url("http://127.0.0.1:1"), &session, Uuid::new_v4())
+            .await;
+    assert_eq!(r, Ok(None));
 }
 
 // ---- an upload that didn't finish (the pending-upload marker) ----
