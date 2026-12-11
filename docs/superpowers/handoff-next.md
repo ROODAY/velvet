@@ -33,7 +33,7 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and again when accou
   - #14 and #16: the instant-sync and server-URL designs.
   - #15: prio-push.
 - **Merged 2026-12-10:** #19, A (server URL as a per-device setting, server moves, safe uploads). Not released yet; it ships with D.
-- **Done 2026-12-10, PR #22 (branch `feat/accounts-server`, CI green, not merged yet):** D's plan 1, the server (`crates/prio-server`, which replaces `crates/prio-push`). Details under D.
+- **Merged 2026-12-10, PR #22:** D's plan 1, the server (`crates/prio-server`, which replaces `crates/prio-push`). Details under D.
 - **iOS is deferred** until the owner says otherwise.
 
 ### Tools on this machine
@@ -110,8 +110,8 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 ### D. Accounts: username and password (in progress, then billing)
 **Spec:** [`specs/2026-12-10-accounts-design.md`](specs/2026-12-10-accounts-design.md) (the brainstorm's answers are in it). **Plan 1:** [`plans/2026-12-10-accounts-1-server.md`](plans/2026-12-10-accounts-1-server.md); its "The five plans" list is the order:
 
-1. **The server: done** (PR #22, branch `feat/accounts-server`). If #22 isn't merged when plan 2 starts, branch plan 2 from `feat/accounts-server` and rebase onto `main` once it merges.
-2. **Core and CLI: next.** Account API client, key forms (24 words, raw string, legacy `prio1:`), key formats 1/2, key check, the session sync URL `<server>/s/<token>`, `PrioError::SignedOut`, conflict-checked rejoin (also in A's server-move flow, replacing Merge there), zxcvbn, every CLI command in the spec, the rare-case test that pins option 3's known miss, and moving prio-core's test setups to prio-server with seeded accounts. Write its plan from the spec first.
+1. **The server: done** (merged as PR #22). Plan 2 branches from `public/main`.
+2. **Core and CLI: next** ([plan](plans/2026-12-10-accounts-2-core-cli.md)). Account API client, key forms (24 words, raw string, legacy `prio1:`), key formats 1/2, key check, the session sync URL `<server>/s/<token>`, `PrioError::SignedOut`, conflict-checked rejoin (also in A's server-move flow, replacing Merge there), zxcvbn, every CLI command in the spec, the rare-case test that pins option 3's known miss, and moving prio-core's test setups to prio-server with seeded accounts. Write its plan from the spec first.
 3. Web: onboarding, pairing, Settings → Account/Devices, strength meter, signed-out and moved states, the `#/signup`, `#/reset` and `#/verify` routes the server's links point to.
 4. Android: as web, plus QR scanning and `tool/e2e.sh` scenarios.
 5. Deployment and migration: compose, Caddyfile, `docs/self-hosting.md`, a migration rehearsal on throwaway data, the owner's compose PR, release.
