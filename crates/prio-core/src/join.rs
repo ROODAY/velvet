@@ -27,6 +27,13 @@ pub enum JoinMode {
     KeepLocal,
     /// Discard this device's data and take the account's.
     KeepRemote,
+    /// Same tasks, new history (after a key rotation, or a move to another
+    /// server): take the account's history and replay this device's
+    /// unsynced edits onto it with the conflict check
+    /// ([`crate::rejoin::plan`]). For the same account only: after
+    /// `HistoryMismatch` callers offer this and `KeepRemote`; `Merge` stays
+    /// the choice for another account.
+    Rejoin,
 }
 
 /// Whether joining needs a question, and what the two sides hold.

@@ -4,4 +4,4 @@
  * What to do with this device's own data when joining a key whose server
  * also has data.
  */
-export type JoinMode = "Merge" | "KeepLocal" | "KeepRemote";
+export type JoinMode = "Merge" | "KeepLocal" | "KeepRemote" | "Rejoin";
