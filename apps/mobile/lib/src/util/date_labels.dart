@@ -159,3 +159,17 @@ String relativeTime(int ms, int nowMs, tz.Location loc) {
   final label = '${_months[c.m - 1]} ${c.d}';
   return c.y == zonedParts(nowMs, loc).y ? label : '$label, ${c.y}';
 }
+
+/// The date of the instant [ms] in [loc]: "Jan 31, 2027" (the web's
+/// `fullDate`).
+String fullDate(int ms, tz.Location loc) {
+  final c = zonedParts(ms, loc);
+  return mediumDateLabel(c.y, c.m, c.d);
+}
+
+/// The date and time of the instant [ms] in [loc]: "Jan 31, 2027, 12:00 AM"
+/// (the web's `fullDateTime`).
+String fullDateTime(int ms, tz.Location loc) {
+  final c = zonedParts(ms, loc);
+  return '${mediumDateLabel(c.y, c.m, c.d)}, ${_clock(c.h, c.min)}';
+}

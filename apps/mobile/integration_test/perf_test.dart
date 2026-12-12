@@ -29,6 +29,8 @@ import 'package:flutter/foundation.dart' show kProfileMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:prio/src/account/account_service.dart';
+import 'package:prio/src/account/signin.dart';
 import 'package:prio/src/ui/home/list_page.dart';
 import 'package:prio/src/ui/scope.dart';
 import 'package:prio/src/ui/theme.dart';
@@ -112,8 +114,21 @@ Future<ViewsController> _pumpPages(
   final sync = SyncController(
     rig.engine,
     rig.settings,
-    rig.keys,
+    rig.secrets,
     const Clock(),
+  );
+  final signIn = SignIn(
+    engine: rig.engine,
+    settings: rig.settings,
+    secrets: rig.secrets,
+    deviceName: () async => 'Prio on perf',
+  );
+  final accounts = AccountService(
+    engine: rig.engine,
+    settings: rig.settings,
+    secrets: rig.secrets,
+    sync: sync,
+    signIn: signIn,
   );
   await tester.pumpWidget(
     MaterialApp(
@@ -124,7 +139,9 @@ Future<ViewsController> _pumpPages(
         views: views,
         sync: sync,
         clock: const Clock(),
-        keys: rig.keys,
+        secrets: rig.secrets,
+        accounts: accounts,
+        signIn: signIn,
         child: Scaffold(
           body: ValueListenableBuilder<ListKeyDto>(
             valueListenable: shown,

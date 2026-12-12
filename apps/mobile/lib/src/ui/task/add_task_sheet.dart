@@ -41,6 +41,7 @@ class _AddSheet extends StatefulWidget {
 class _AddSheetState extends State<_AddSheet> {
   final _title = TextEditingController();
   final _details = TextEditingController();
+  final _detailsFocus = FocusNode();
   bool _showDetails = false;
   WhenDto? _when;
   RepeatRuleDto? _repeat;
@@ -52,6 +53,7 @@ class _AddSheetState extends State<_AddSheet> {
   void dispose() {
     _title.dispose();
     _details.dispose();
+    _detailsFocus.dispose();
     super.dispose();
   }
 
@@ -62,6 +64,15 @@ class _AddSheetState extends State<_AddSheet> {
       _details.text.trim().isNotEmpty ||
       _when != null ||
       _starred != widget.starred;
+
+  void _openDetails() {
+    setState(() => _showDetails = true);
+    // The field exists only after this frame; the title holds the focus until
+    // then, so autofocus on the new field would be ignored.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _detailsFocus.requestFocus();
+    });
+  }
 
   Future<void> _pickDate() async {
     final pick = await showDateTimePicker(
@@ -172,7 +183,7 @@ class _AddSheetState extends State<_AddSheet> {
               if (_showDetails)
                 TextField(
                   controller: _details,
-                  autofocus: true,
+                  focusNode: _detailsFocus,
                   minLines: 1,
                   maxLines: 4,
                   textCapitalization: TextCapitalization.sentences,
@@ -201,7 +212,7 @@ class _AddSheetState extends State<_AddSheet> {
                 children: [
                   IconButton(
                     tooltip: 'Add details',
-                    onPressed: () => setState(() => _showDetails = true),
+                    onPressed: _openDetails,
                     icon: const Icon(Icons.notes),
                   ),
                   IconButton(

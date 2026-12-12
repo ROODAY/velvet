@@ -7,9 +7,50 @@ import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
 import '../scope.dart';
 
+/// The one-line description of [status] (the web's `syncText`, without the
+/// last-synced time). [pendingUpload]: the server of an unfinished upload.
+String syncText(SyncStatus status, {String? pendingUpload}) => switch (status) {
+  SyncStatus.local => 'Sync is off on this device',
+  SyncStatus.idle => 'Up to date',
+  SyncStatus.syncing => 'Syncing…',
+  SyncStatus.offline => 'Offline',
+  SyncStatus.rejected => "The server refused this device's sync.",
+  SyncStatus.unknownAccount => 'This server has no tasks for your account.',
+  SyncStatus.historyMismatch => historyMismatchText,
+  SyncStatus.uploadPending => uploadPendingText(pendingUpload),
+  SyncStatus.error => "Couldn't sync",
+  SyncStatus.signedOut => 'Signed out. Sign in again to keep syncing.',
+  SyncStatus.emailUnconfirmed =>
+    'Confirm your email to start syncing. Your tasks are safe on this device.',
+  SyncStatus.rotationInProgress =>
+    'Sync paused: your encryption key is being replaced.',
+  SyncStatus.rotationUnfinished =>
+    "Your last key replacement didn't finish. Cancel it to keep syncing.",
+  SyncStatus.disabled => "This account is disabled. Ask the server's operator.",
+};
+
+/// A status that needs the person to act, shown as an error that links to
+/// Settings.
+bool needsAction(SyncStatus status) => switch (status) {
+  SyncStatus.rejected ||
+  SyncStatus.unknownAccount ||
+  SyncStatus.historyMismatch ||
+  SyncStatus.uploadPending ||
+  SyncStatus.error ||
+  SyncStatus.signedOut ||
+  SyncStatus.emailUnconfirmed ||
+  SyncStatus.rotationUnfinished ||
+  SyncStatus.disabled => true,
+  SyncStatus.local ||
+  SyncStatus.idle ||
+  SyncStatus.syncing ||
+  SyncStatus.offline ||
+  SyncStatus.rotationInProgress => false,
+};
+
 /// A quiet one-line sync status under the title. Nothing in local mode or when
-/// all is well; being offline is a muted note, never an error. Only a rejected
-/// key or a failed sync shows an error, and it links to Settings.
+/// all is well; being offline is a muted note, never an error. A status that
+/// [needsAction] shows an error, and it links to Settings.
 class SyncIndicator extends StatelessWidget {
   const SyncIndicator({super.key});
 
@@ -32,30 +73,26 @@ class SyncIndicator extends StatelessWidget {
                 scope.clock.now().millisecondsSinceEpoch,
                 tz.local,
               );
-        final (String text, bool isError) = switch (sync.status) {
-          SyncStatus.local || SyncStatus.idle => ('', false),
-          SyncStatus.syncing => ('Syncing…', false),
-          SyncStatus.offline => (
+        final status = sync.status;
+        final isError = needsAction(status);
+        final text = switch (status) {
+          SyncStatus.local || SyncStatus.idle => '',
+          SyncStatus.offline =>
             since == null ? 'Offline' : 'Offline · last synced $since',
-            false,
-          ),
-          SyncStatus.rejected => (
-            'The sync server rejected this device\'s key. Check Settings.',
-            true,
-          ),
-          SyncStatus.unknownAccount => (
-            '$unknownAccountText. Check Settings.',
-            true,
-          ),
-          SyncStatus.historyMismatch => (
-            '$historyMismatchText Check Settings.',
-            true,
-          ),
-          SyncStatus.uploadPending => (
-            '${uploadPendingText(sync.unfinishedUploadTo)} Check Settings.',
-            true,
-          ),
-          SyncStatus.error => ('Couldn\'t sync. Check Settings.', true),
+          SyncStatus.syncing ||
+          SyncStatus.rotationInProgress => syncText(status),
+          SyncStatus.error => "Couldn't sync. Check Settings.",
+          // The account statuses: the web's words, verbatim.
+          SyncStatus.signedOut ||
+          SyncStatus.emailUnconfirmed ||
+          SyncStatus.rotationUnfinished ||
+          SyncStatus.disabled => syncText(status),
+          SyncStatus.rejected ||
+          SyncStatus.unknownAccount ||
+          SyncStatus.historyMismatch ||
+          SyncStatus.uploadPending =>
+            '${syncText(status, pendingUpload: sync.unfinishedUploadTo)} '
+                'Check Settings.',
         };
         if (text.isEmpty) return const SizedBox.shrink();
         final color = isError ? s.error : s.onSurfaceVariant;

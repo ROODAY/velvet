@@ -82,6 +82,29 @@ List<CommandDto> _updates(FakeEngineApi e) =>
     e.commands.whereType<CommandDto_UpdateTask>().toList();
 
 void main() {
+  testWidgets('the details icon moves the focus to the details field', (
+    tester,
+  ) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    final title = find.widgetWithText(TextField, 'New task');
+    await tester.enterText(title, 'Pay rent');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Add details'));
+    await tester.pumpAndSettle();
+    final details = tester.widget<TextField>(
+      find.widgetWithText(TextField, 'Add details'),
+    );
+    expect(details.focusNode, isNotNull);
+    expect(details.focusNode!.hasFocus, isTrue);
+    final titleEditable = tester.state<EditableTextState>(
+      find.descendant(of: title, matching: find.byType(EditableText)),
+    );
+    expect(titleEditable.widget.focusNode.hasFocus, isFalse);
+  });
+
   testWidgets('add_sheet_creates_task_at_top', (tester) async {
     final engine = _setup();
     await pumpPrio(tester, engine);
@@ -910,7 +933,17 @@ void main() {
 
   testWidgets('sync_waits_while_undo_snackbar_visible', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine, mode: DeviceMode.synced, syncKey: 'k');
+    const account = AccountRecord(
+      email: 'me@example.com',
+      clientId: 'fake-client',
+      keyFormat: 2,
+    );
+    await pumpPrio(
+      tester,
+      engine,
+      account: account,
+      lastClientId: account.clientId,
+    );
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
@@ -918,14 +951,14 @@ void main() {
     // Past the 2 s edit debounce, snackbar still up: no sync yet.
     await tester.pump(const Duration(seconds: 3));
     expect(find.text('Task completed'), findsOneWidget);
-    expect(engine.calls.where((c) => c == 'sync'), isEmpty);
+    expect(engine.callsTo('syncSession'), isEmpty);
     // It closes by timeout: the held sync runs once.
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(find.text('Task completed'), findsNothing);
-    expect(engine.calls.where((c) => c == 'sync'), hasLength(1));
+    expect(engine.callsTo('syncSession'), hasLength(1));
   });
 
   testWidgets('new_command_dismisses_undo_snackbar', (tester) async {

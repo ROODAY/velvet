@@ -1,5 +1,5 @@
 // Markers the on-device tests give the host script (tool/e2e.sh), which waits
-// for one before its next step. Not a test file.
+// for one before its next step, and the host's signals back. Not a test file.
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
@@ -14,4 +14,25 @@ Future<void> marker(String name) async {
   print('E2E-$name');
   final dir = await getApplicationSupportDirectory();
   await File('${dir.path}/e2e-$name').create(recursive: true);
+}
+
+/// Waits (up to [within]) for the host to write `e2e-host-<name>` in the
+/// app's files directory (tool/e2e.sh `host_signal`) and returns what it
+/// holds (it may be a secret: never print it). Null when it never came.
+Future<String?> hostSignal(
+  String name, {
+  Duration within = const Duration(minutes: 2),
+}) async {
+  final dir = await getApplicationSupportDirectory();
+  final f = File('${dir.path}/e2e-host-$name');
+  final end = DateTime.now().add(within);
+  while (DateTime.now().isBefore(end)) {
+    if (f.existsSync()) {
+      // The host writes it in one go; a moment for the write to land.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return f.readAsStringSync().trim();
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+  return null;
 }

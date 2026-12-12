@@ -7,24 +7,33 @@ const mergeHelp = 'Keep both. Lists with the same name are combined.';
 const keepServerHelp =
     "Remove this device's tasks and use the ones from the server.";
 
+/// The rejoin choice's words (the web's `REJOIN`).
+const rejoinLabel = "Add this device's changes";
+const rejoinHelp =
+    "This device's changes since it last synced are added to the account's "
+    "tasks. Use this when they're the same tasks under a new key.";
+
 /// The choices after a `history_mismatch`, in Settings and in Join: "Use the
 /// server's tasks" (asks first with [ReplaceDeviceDialog]: it drops this
 /// device's unsynced changes) or "Merge" (at once). Never "keep this
 /// device's", which would replace other devices' tasks on the server.
 /// [onChoose] gets the confirmed mode. With [onRetryUpload] (an unfinished
 /// upload, `upload_pending`) "Retry the upload" replaces "Merge", which would
-/// sync the replica the upload rebuilt.
+/// sync the replica the upload rebuilt. [rejoin] (a device that synced with
+/// the account before) adds "Add this device's changes" after "Merge".
 class MismatchChoices extends StatelessWidget {
   const MismatchChoices({
     super.key,
     required this.busy,
     required this.onChoose,
     this.onRetryUpload,
+    this.rejoin = false,
   });
 
   final bool busy;
   final void Function(JoinModeDto mode) onChoose;
   final VoidCallback? onRetryUpload;
+  final bool rejoin;
 
   Future<void> _keepRemote(BuildContext context) async {
     final sure = await showDialog<bool>(
@@ -58,12 +67,18 @@ class MismatchChoices extends StatelessWidget {
                 onPressed: busy ? null : () => onChoose(JoinModeDto.merge),
                 child: const Text('Merge'),
               ),
+            if (onRetryUpload == null && rejoin)
+              OutlinedButton(
+                onPressed: busy ? null : () => onChoose(JoinModeDto.rejoin),
+                child: const Text(rejoinLabel),
+              ),
           ],
         ),
         const SizedBox(height: 8),
         Text(
           onRetryUpload == null
               ? "Use the server's tasks: $keepServerHelp Merge: $mergeHelp"
+                    "${rejoin ? ' $rejoinLabel: $rejoinHelp' : ''}"
               : "Use the server's tasks: $keepServerHelp",
           style: Theme.of(context).textTheme.bodySmall,
         ),

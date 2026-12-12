@@ -1,0 +1,857 @@
+// The sign-in state machine: the port of the web's
+// `apps/web/src/engine/signin.ts` (the CLI's `pick_key` and `signed_in`),
+// function by function. The core and the stores come in as deps, so unit
+// tests run it. The session it gets is held here, in memory, until every step
+// succeeds; nothing is stored before, and on cancel or failure the session is
+// revoked.
+//
+// Android differences: the legacy key is `SecretStore.legacyKey` (the web's
+// `syncKey`); `store` writes the secrets to `SecretStore` and the account,
+// the server and `lastClientId` to `AppSettings`, then sets the mode synced.
+
+import 'package:flutter/foundation.dart';
+
+import '../core/engine.dart';
+import '../rust/api/types.dart';
+import '../state/secret_store.dart';
+import '../state/settings.dart';
+import 'session_sync.dart' show PendingOutcome, pendingOutcome;
+
+/// Where a sign-in waits.
+@immutable
+sealed class SignInStep {
+  const SignInStep();
+}
+
+/// A legacy `prio://join` link was read: sign in with a password on [server]
+/// (its key is kept).
+final class PasswordStep extends SignInStep {
+  final String? server;
+  const PasswordStep(this.server);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PasswordStep && other.server == server;
+
+  @override
+  int get hashCode => Object.hash(PasswordStep, server);
+
+  @override
+  String toString() => 'PasswordStep($server)';
+}
+
+/// The account has tasks: enter its 24 words or its key. [rotated]: its key
+/// was replaced on another device.
+final class KeyStep extends SignInStep {
+  final bool rotated;
+  const KeyStep(this.rotated);
+
+  @override
+  bool operator ==(Object other) =>
+      other is KeyStep && other.rotated == rotated;
+
+  @override
+  int get hashCode => Object.hash(KeyStep, rotated);
+
+  @override
+  String toString() => 'KeyStep(rotated: $rotated)';
+}
+
+/// A new key: show its [words]; [SignInChoice.wordsSaved] goes on. Holds a
+/// key: never log it.
+final class WordsStep extends SignInStep {
+  final String words;
+  const WordsStep(this.words);
+
+  @override
+  bool operator ==(Object other) => other is WordsStep && other.words == words;
+
+  @override
+  int get hashCode => Object.hash(WordsStep, words);
+
+  @override
+  String toString() => 'WordsStep(<redacted>)';
+}
+
+/// Both sides have tasks: choose a [JoinModeDto] ([JoinModeDto.rejoin] only
+/// when [rejoin]).
+final class QuestionStep extends SignInStep {
+  final bool recommendRejoin;
+  final bool rejoin;
+  const QuestionStep({required this.recommendRejoin, required this.rejoin});
+
+  @override
+  bool operator ==(Object other) =>
+      other is QuestionStep &&
+      other.recommendRejoin == recommendRejoin &&
+      other.rejoin == rejoin;
+
+  @override
+  int get hashCode => Object.hash(QuestionStep, recommendRejoin, rejoin);
+
+  @override
+  String toString() =>
+      'QuestionStep(recommendRejoin: $recommendRejoin, rejoin: $rejoin)';
+}
+
+/// The server has no tasks for the account: [SignInChoice.upload].
+final class UploadStep extends SignInStep {
+  const UploadStep();
+
+  @override
+  bool operator ==(Object other) => other is UploadStep;
+
+  @override
+  int get hashCode => (UploadStep).hashCode;
+
+  @override
+  String toString() => 'UploadStep()';
+}
+
+/// An upload to [server] hasn't finished: only [JoinModeDto.keepRemote]
+/// continues.
+final class UploadPendingStep extends SignInStep {
+  final String server;
+  const UploadPendingStep(this.server);
+
+  @override
+  bool operator ==(Object other) =>
+      other is UploadPendingStep && other.server == server;
+
+  @override
+  int get hashCode => Object.hash(UploadPendingStep, server);
+
+  @override
+  String toString() => 'UploadPendingStep($server)';
+}
+
+/// Signed up; the server requires a confirmed address. Everything is stored:
+/// syncing starts once the address is confirmed.
+final class UnconfirmedStep extends SignInStep {
+  const UnconfirmedStep();
+
+  @override
+  bool operator ==(Object other) => other is UnconfirmedStep;
+
+  @override
+  int get hashCode => (UnconfirmedStep).hashCode;
+
+  @override
+  String toString() => 'UnconfirmedStep()';
+}
+
+/// Signed in. [applied]: this device's changes added after a key change (a
+/// rejoin), see [changesAdded].
+final class DoneStep extends SignInStep {
+  final int applied;
+  const DoneStep(this.applied);
+
+  @override
+  bool operator ==(Object other) =>
+      other is DoneStep && other.applied == applied;
+
+  @override
+  int get hashCode => Object.hash(DoneStep, applied);
+
+  @override
+  String toString() => 'DoneStep($applied)';
+}
+
+/// What [SignIn.continueWith] answers a step with: [wordsSaved], [upload],
+/// or a join mode ([SignInChoice.join]).
+@immutable
+sealed class SignInChoice {
+  const SignInChoice();
+
+  /// The new key's words are saved (the words step).
+  static const wordsSaved = WordsSavedChoice();
+
+  /// Upload this device's tasks (the upload step).
+  static const upload = UploadChoice();
+
+  /// How this device's tasks meet the account's (the question, upload and
+  /// upload-pending steps).
+  const factory SignInChoice.join(JoinModeDto mode) = JoinChoice;
+}
+
+final class WordsSavedChoice extends SignInChoice {
+  const WordsSavedChoice();
+
+  @override
+  String toString() => 'words_saved';
+}
+
+final class UploadChoice extends SignInChoice {
+  const UploadChoice();
+
+  @override
+  String toString() => 'upload';
+}
+
+final class JoinChoice extends SignInChoice {
+  final JoinModeDto mode;
+  const JoinChoice(this.mode);
+
+  @override
+  bool operator ==(Object other) => other is JoinChoice && other.mode == mode;
+
+  @override
+  int get hashCode => Object.hash(JoinChoice, mode);
+
+  @override
+  String toString() => mode.name;
+}
+
+/// "N changes from this device were added after the key change."
+String changesAdded(int n) => n == 1
+    ? '1 change from this device was added after the key change.'
+    : '$n changes from this device were added after the key change.';
+
+const _confirmOrPassword =
+    "Couldn't sign in. Check your password, or confirm your email first.";
+const _unreachable = "Couldn't reach that address.";
+const _notPrio = "That address isn't a Prio server.";
+const _otherPrio1 = 'This prio1 key belongs to another account.';
+const _hasTasks =
+    'This account already has tasks: enter its 24 words or its key.';
+const _disabled = "This account is disabled. Ask the server's operator.";
+
+const _cancelled = 'invalid input: the sign-in was cancelled';
+
+PrioException _cancelledError() =>
+    const PrioException('invalid_input', _cancelled);
+
+/// Wraps an error that keeps the sign-in where it is (its session too): the
+/// person can try again.
+class _Stay {
+  final Object error;
+  const _Stay(this.error);
+}
+
+enum _KeySource { given, pending, legacy, stored, generated }
+
+/// A key from a code or link, with the client id a `prio1:` key names.
+typedef _Given = ({String key, String? clientId});
+
+/// The sign-in in progress. Holds secrets: never log it.
+class _Pending {
+  final String server;
+  final String email;
+  final SignedInDto signed;
+  final bool signup;
+
+  /// The server requires a confirmed address (`info.email_confirmation`);
+  /// only asked on signup.
+  final bool confirmation;
+
+  /// The account as stored before this sign-in (`sameAccount` compares with
+  /// it).
+  final AccountRecord? before;
+  String? key;
+  _KeySource? source;
+  KeyFoundDto? found;
+
+  /// The step it waits at; null before the first.
+  SignInStep? step;
+
+  _Pending({
+    required this.server,
+    required this.email,
+    required this.signed,
+    required this.signup,
+    required this.confirmation,
+    required this.before,
+  });
+}
+
+int _keyFormat(int n) {
+  if (n == 1 || n == 2) return n;
+  throw PrioException('corrupt', 'corrupt data: unknown key format $n');
+}
+
+/// The sign-in: one for the app (a sign-in started replaces the one in
+/// progress and revokes its session). Every error it throws is a
+/// [PrioException] with the core's kind (and code), or the error as the core
+/// or the stores threw it.
+class SignIn {
+  final EngineApi engine;
+  final AppSettings settings;
+  final SecretStore secrets;
+
+  /// This device's name on the account's device list, asked for when a
+  /// sign-in starts (the platform channel can be slow at boot).
+  final Future<String> Function() deviceName;
+
+  SignIn({
+    required this.engine,
+    required this.settings,
+    required this.secrets,
+    required this.deviceName,
+  });
+
+  _Pending? _pending;
+
+  /// A legacy `prio://join` link's key, kept for the next [login] (rule 1).
+  _Given? _kept;
+
+  /// Bumped by every cancel: a sign-in whose session was still being made
+  /// when a cancel came (cancel doesn't wait for it) sees the bump and ends.
+  int _cancels = 0;
+
+  SessionConfigDto _cfgOf(_Pending p, [String? key]) => SessionConfigDto(
+    server: p.server,
+    token: p.signed.token,
+    clientId: p.signed.clientId,
+    key: key ?? p.key!,
+    keyFormat: _keyFormat(p.signed.keyFormat),
+  );
+
+  /// The account stored before has this email and server.
+  bool _sameAccount(_Pending p) {
+    final before = p.before;
+    return before != null &&
+        before.email.toLowerCase() == p.email.toLowerCase() &&
+        settings.serverUrl == p.server;
+  }
+
+  Future<void> _revoke(String server, String token) async {
+    try {
+      await engine.logout(server, token);
+    } on Object {
+      // Best effort: nothing refers to the session.
+    }
+  }
+
+  /// Ends the sign-in in progress: its session is revoked.
+  Future<void> _drop() async {
+    final p = _pending;
+    _pending = null;
+    if (p != null) await _revoke(p.server, p.signed.token);
+  }
+
+  /// Runs a step of the sign-in in progress. A [_Stay] error keeps it where
+  /// it was; any other error ends it (revoked, nothing stored). A step that
+  /// resolves done or unconfirmed ends it too.
+  Future<SignInStep> _run(Future<SignInStep> Function(_Pending p) f) async {
+    final p = _pending;
+    if (p == null) {
+      throw const PrioException(
+        'invalid_input',
+        'invalid input: no sign-in is in progress',
+      );
+    }
+    try {
+      final step = await f(p);
+      if (step is DoneStep || step is UnconfirmedStep) {
+        if (identical(_pending, p)) _pending = null;
+      } else {
+        p.step = step;
+      }
+      return step;
+    } on _Stay catch (s) {
+      throw s.error;
+    } on Object {
+      if (identical(_pending, p)) await _drop();
+      rethrow;
+    }
+  }
+
+  /// Rule 1's messages for a failed `signup`, `login` or `redeem`.
+  Future<Object> _sessionError(Object e, String server) async {
+    if (e is! PrioException) return e;
+    if (e.kind == 'sync_unreachable') {
+      return const PrioException('sync_unreachable', _unreachable);
+    }
+    if (e.kind == 'account' && (e.code?.startsWith('http_') ?? false)) {
+      return PrioException('account', _notPrio, code: e.code);
+    }
+    if (e.kind == 'account' && e.code == 'wrong_credentials') {
+      bool confirm;
+      try {
+        confirm = (await engine.accountInfo(server)).emailConfirmation;
+      } on Object {
+        confirm = false;
+      }
+      return PrioException(
+        'account',
+        confirm ? _confirmOrPassword : e.message,
+        code: e.code,
+      );
+    }
+    return e;
+  }
+
+  /// Starts a sign-in with the session [get] makes, then picks its key.
+  /// [email] null: the account's, from `me` (a pairing code).
+  Future<SignInStep> _start(
+    String server,
+    String? email,
+    bool signup,
+    Future<SignedInDto> Function() get,
+    _Given? given,
+  ) async {
+    final gen = _cancels; // before _drop: a cancel while it revokes counts
+    await _drop();
+    SignedInDto signed;
+    var confirmation = false;
+    try {
+      if (signup) {
+        confirmation = (await engine.accountInfo(server)).emailConfirmation;
+      }
+      signed = await get();
+    } on Object catch (e) {
+      throw await _sessionError(e, server);
+    }
+    if (email == null) {
+      try {
+        email = (await engine.me(server, signed.token)).email;
+      } on Object {
+        await _revoke(server, signed.token);
+        rethrow;
+      }
+    }
+    final before = settings.account;
+    if (_cancels != gen) {
+      await _revoke(server, signed.token);
+      throw _cancelledError();
+    }
+    _pending = _Pending(
+      server: server,
+      email: email,
+      signed: signed,
+      signup: signup,
+      confirmation: confirmation,
+      before: before,
+    );
+    _kept = null;
+    return _run((p) => _pickKey(p, given));
+  }
+
+  /// Rule 2: the key, first that applies.
+  Future<SignInStep> _pickKey(_Pending p, _Given? given) async {
+    final id = p.signed.clientId;
+    if (given != null) {
+      if (given.clientId != null && given.clientId != id) {
+        throw const PrioException('invalid_input', _otherPrio1);
+      }
+      return _withKey(p, given.key, _KeySource.given);
+    }
+    final pendingKey = await secrets.pendingKey.read();
+    if (pendingKey != null && pendingKey.clientId == id) {
+      return _withKey(p, pendingKey.key, _KeySource.pending);
+    }
+    final syncKey = await secrets.legacyKey.read();
+    if (syncKey != null) {
+      try {
+        final parsed = engine.parseKey(syncKey);
+        if (parsed.legacyClientId == id) {
+          return _withKey(p, parsed.key, _KeySource.legacy);
+        }
+      } on Object {
+        // A damaged legacy key is no key.
+      }
+    }
+    final stored = await secrets.encryptionKey.read();
+    if (stored != null && p.before?.clientId == id) {
+      return _withKey(p, stored, _KeySource.stored);
+    }
+    if (p.signup) return _generated(p);
+    // The probe reads only what the server holds: any key will do for its
+    // config.
+    ServerProbeDto probe;
+    try {
+      probe = await engine.probeSession(_cfgOf(p, engine.newKey()));
+    } on PrioException catch (e) {
+      if (e.kind == 'sync_rejected') throw (await _refusal(p)) ?? e;
+      rethrow;
+    }
+    if (probe == ServerProbeDto.noData) return _generated(p);
+    if (probe == ServerProbeDto.refused) {
+      // An unconfirmed or disabled account says so here; otherwise the key
+      // step asks and its check explains.
+      final why = await _refusal(p);
+      if (why != null) throw why;
+    }
+    return _keyStep(p);
+  }
+
+  SignInStep _keyStep(_Pending p) {
+    final before = p.before;
+    final rotated =
+        before != null &&
+        before.clientId != p.signed.clientId &&
+        _sameAccount(p);
+    return KeyStep(rotated);
+  }
+
+  /// Rule 3: a new key shows its words first.
+  SignInStep _generated(_Pending p) {
+    final key = engine.newKey();
+    p.key = key;
+    p.source = _KeySource.generated;
+    return WordsStep(engine.keyWords(key));
+  }
+
+  /// After the words: signup with confirmation stores everything now, else
+  /// on to the check.
+  Future<SignInStep> _wordsSaved(_Pending p) async {
+    if (p.signup && p.confirmation) {
+      // The server refuses every check until the address is confirmed. The
+      // first sync after that is a join, which uploads this device's tasks
+      // (lastClientId stays unset).
+      await _store(p, false);
+      return const UnconfirmedStep();
+    }
+    return _check(p);
+  }
+
+  Future<SignInStep> _withKey(_Pending p, String key, _KeySource source) {
+    p.key = key;
+    p.source = source;
+    return _check(p);
+  }
+
+  /// Why the session route refuses (the CLI's `rejected_why`): an
+  /// unconfirmed or disabled account, else null.
+  Future<PrioException?> _refusal(_Pending p) async {
+    try {
+      await engine.me(p.server, p.signed.token);
+    } on PrioException catch (m) {
+      if (m.kind == 'email_unconfirmed') return m;
+      if (m.kind == 'account' && m.code == 'account_disabled') {
+        return PrioException('account', _disabled, code: m.code);
+      }
+    } on Object {
+      // Not a refusal it can name.
+    }
+    return null;
+  }
+
+  /// The error for a refused check: [_refusal]'s, else the refusal itself.
+  Future<Object> _rejected(_Pending p, Object e) async =>
+      (await _refusal(p)) ?? e;
+
+  /// Rule 4: the key opens the account's data, or there is none.
+  Future<SignInStep> _check(_Pending p) async {
+    KeyFoundDto found;
+    try {
+      found = await engine.checkSessionKey(_cfgOf(p));
+    } on PrioException catch (e) {
+      if (p.source == _KeySource.generated && e.kind == 'wrong_key') {
+        throw const PrioException('invalid_input', _hasTasks);
+      }
+      if (e.kind == 'wrong_key') {
+        // An entered key stays on the key step; a key this device had moves
+        // there.
+        if (p.source == _KeySource.given && p.step is KeyStep) {
+          throw _Stay(e);
+        }
+        return _keyStep(p);
+      }
+      if (e.kind == 'sync_rejected') throw await _rejected(p, e);
+      rethrow;
+    }
+    if (p.source == _KeySource.generated && found == KeyFoundDto.unlocks) {
+      throw const PrioException('invalid_input', _hasTasks);
+    }
+    p.found = found;
+    // Rule 5: an unfinished upload to another server.
+    final upload = await engine.pendingUpload();
+    if (upload != null && upload != p.server) return UploadPendingStep(upload);
+    return _mode(p);
+  }
+
+  /// The account this replica last synced with: `lastClientId`, or, on an
+  /// install from before that setting (pre-0.3.0), its `prio1:` key's client
+  /// id.
+  Future<String?> _lastClientId() async {
+    final last = settings.lastClientId;
+    if (last != null) return last;
+    final syncKey = await secrets.legacyKey.read();
+    if (syncKey == null) return null;
+    try {
+      return engine.parseKey(syncKey).legacyClientId;
+    } on Object {
+      return null; // a damaged legacy key is no key
+    }
+  }
+
+  /// Whether this device synced this server before (its last account, and
+  /// the server setting or a legacy key's).
+  Future<bool> _syncedHere(_Pending p, String? last) async {
+    if (last == null) return false;
+    if (settings.serverUrl == p.server) return true;
+    final syncKey = await secrets.legacyKey.read();
+    return syncKey != null && engine.legacyKeyServer(syncKey) == p.server;
+  }
+
+  /// Rule 6: how this device's tasks meet the account's, when nothing was
+  /// chosen.
+  Future<SignInStep> _mode(_Pending p) async {
+    final id = p.signed.clientId;
+    final last = await _lastClientId();
+    if (last == id) {
+      // This replica synced this account before: a server without its data
+      // needs the upload, not a sync.
+      if (p.found == KeyFoundDto.noData) return const UploadStep();
+      return _join(p, null);
+    }
+    final before = p.before;
+    final rotated = before != null && before.clientId != id && _sameAccount(p);
+    if (rotated) return _join(p, JoinModeDto.rejoin);
+    final here = await _syncedHere(p, last);
+    final replaced =
+        here && last != null && last != id && p.found == KeyFoundDto.unlocks;
+    // Rejoin adds the changes since this replica last synced: a replica that
+    // never synced has none to add.
+    if (replaced || (await engine.checkJoinSession(_cfgOf(p), last)).ask) {
+      return QuestionStep(recommendRejoin: here, rejoin: last != null);
+    }
+    return _join(p, null);
+  }
+
+  /// Joins (rule 7 maps its refusals to steps), then stores (rule 8).
+  /// [upload] uploads instead of joining.
+  Future<SignInStep> _join(
+    _Pending p,
+    JoinModeDto? mode, {
+    bool upload = false,
+  }) async {
+    final cfg = _cfgOf(p);
+    final last = await _lastClientId();
+    var applied = 0;
+    try {
+      if (upload) {
+        await engine.uploadSession(cfg);
+      } else if (mode == JoinModeDto.rejoin) {
+        applied = (await engine.rejoin(cfg)).applied;
+      } else {
+        await engine.joinSession(cfg, last, mode);
+      }
+    } on PrioException catch (e) {
+      if (e.code == 'other_tasks') {
+        return const QuestionStep(recommendRejoin: false, rejoin: false);
+      }
+      if (e.code == 'no_tasks' || e.kind == 'unknown_account') {
+        return const UploadStep();
+      }
+      if (e.kind == 'history_mismatch') {
+        return const QuestionStep(recommendRejoin: true, rejoin: true);
+      }
+      if (e.code == 'choose_join') {
+        return QuestionStep(
+          recommendRejoin: await _syncedHere(p, last),
+          rejoin: last != null,
+        );
+      }
+      if (e.kind == 'upload_pending') {
+        final pending = await engine.pendingUpload();
+        if (pending != null && pending != p.server) {
+          return UploadPendingStep(pending);
+        }
+      }
+      rethrow;
+    }
+    await _store(p, true);
+    return DoneStep(applied);
+  }
+
+  /// Rule 8: stores the sign-in, the session last, then the mode; then drops
+  /// a legacy key and settles a pending key.
+  Future<void> _store(_Pending p, bool joined) async {
+    // Cancelled while its join ran (cancel doesn't wait): its session is
+    // revoked, so nothing may be stored.
+    if (!identical(_pending, p)) throw _cancelledError();
+    final id = p.signed.clientId;
+    final thisAccount = _sameAccount(p); // before the server setting is written
+    final format = _keyFormat(p.signed.keyFormat);
+    await secrets.encryptionKey.write(p.key!);
+    settings.account = AccountRecord(
+      email: p.email,
+      clientId: id,
+      keyFormat: format,
+    );
+    if (joined) settings.lastClientId = id;
+    settings.serverUrl = p.server;
+    // Cancelled while the key was written: the session is revoked, so it
+    // isn't stored, and a session stored before (another account's) goes
+    // too: the device reads as signed out.
+    if (!identical(_pending, p)) {
+      await secrets.session.delete();
+      throw _cancelledError();
+    }
+    await secrets.session.write(p.signed.token);
+    settings.mode = DeviceMode.synced;
+    // Signed in from here on: what's left only warns.
+    try {
+      // A legacy key is done with once an account is stored: this device's
+      // tasks go to the account (by the join, or by the first sync after a
+      // confirmation), and a key left behind would keep the device synced
+      // after the account is gone. Its own account's key is in
+      // encryptionKey now when it was the one used.
+      if (await secrets.legacyKey.read() != null) {
+        await secrets.legacyKey.delete();
+      }
+      final pk = await secrets.pendingKey.read();
+      if (pk != null) {
+        // A pending key is settled by the account's client id; one of
+        // another account is never dropped (it may be the only copy of that
+        // account's new key).
+        final outcome = pendingOutcome(pk.clientId, pk.oldClientId, false, id);
+        if (outcome == PendingOutcome.adopt ||
+            (outcome == PendingOutcome.drop && thisAccount)) {
+          await secrets.pendingKey.delete();
+        }
+      }
+    } on Object catch (e) {
+      debugPrint(
+        "sign-in: signed in, but couldn't tidy the secrets: ${e.runtimeType}",
+      );
+    }
+  }
+
+  /// What each step accepts.
+  Future<SignInStep> _next(_Pending p, SignInChoice choice) async {
+    _Stay refuse() => _Stay(
+      PrioException(
+        'invalid_input',
+        "invalid input: $choice doesn't answer this step",
+      ),
+    );
+    final step = p.step;
+    switch (step) {
+      case WordsStep():
+        if (choice is! WordsSavedChoice) throw refuse();
+        return _wordsSaved(p);
+      case QuestionStep(:final rejoin):
+        if (choice is! JoinChoice ||
+            (choice.mode == JoinModeDto.rejoin && !rejoin)) {
+          throw refuse();
+        }
+        return _join(p, choice.mode);
+      case UploadStep():
+        switch (choice) {
+          case WordsSavedChoice():
+            throw refuse();
+          case UploadChoice():
+            return _join(p, null, upload: true);
+          case JoinChoice(:final mode):
+            return _join(p, mode);
+        }
+      case UploadPendingStep():
+        if (choice is! JoinChoice || choice.mode != JoinModeDto.keepRemote) {
+          throw refuse();
+        }
+        return _join(p, choice.mode);
+      default:
+        throw refuse();
+    }
+  }
+
+  /// Signs up on [server], then picks the key (a new one on an empty
+  /// account).
+  Future<SignInStep> signup(
+    String server,
+    String email,
+    String password,
+    String? invite,
+  ) async {
+    final srv = engine.normalizeServer(server);
+    final e = email.trim();
+    return _start(
+      srv,
+      e,
+      true,
+      () async => engine.signup(srv, e, password, await deviceName(), invite),
+      null,
+    );
+  }
+
+  /// Signs in on [server] with a password; a kept legacy link's key is used.
+  Future<SignInStep> login(String server, String email, String password) async {
+    final srv = engine.normalizeServer(server);
+    final e = email.trim();
+    return _start(
+      srv,
+      e,
+      false,
+      () async => engine.login(srv, e, password, await deviceName()),
+      _kept,
+    );
+  }
+
+  /// Signs in with a pairing code (from Settings → Devices on another
+  /// device). A legacy `prio://join` link has no grant: its key waits for a
+  /// password sign-in ([PasswordStep]).
+  Future<SignInStep> redeemCode(String code) async {
+    final c = engine.parsePairCode(code);
+    switch (c) {
+      case PairCodeDto_Join(:final server, :final key, :final clientId):
+        await _drop();
+        _kept = (key: key, clientId: clientId);
+        return PasswordStep(
+          server == null ? null : engine.normalizeServer(server),
+        );
+      case PairCodeDto_Pair(:final server, :final grant, :final key):
+        final srv = engine.normalizeServer(server);
+        return _start(
+          srv,
+          null,
+          false,
+          () async => engine.redeem(srv, grant, await deviceName()),
+          (key: key, clientId: null),
+        );
+    }
+  }
+
+  /// At the key step: the entered key. A malformed key or another account's
+  /// `prio1:` key stays on the step.
+  Future<SignInStep> key(String text) => _run((p) async {
+    if (p.step is! KeyStep) {
+      throw const _Stay(
+        PrioException('invalid_input', 'invalid input: no key is asked for'),
+      );
+    }
+    ParsedKeyDto parsed;
+    try {
+      parsed = engine.parseKey(text);
+    } on Object catch (e) {
+      throw _Stay(e);
+    }
+    if (parsed.legacyClientId != null &&
+        parsed.legacyClientId != p.signed.clientId) {
+      throw const _Stay(PrioException('invalid_input', _otherPrio1));
+    }
+    return _withKey(p, parsed.key, _KeySource.given);
+  });
+
+  /// Answers the step the sign-in waits at.
+  Future<SignInStep> continueWith(SignInChoice choice) =>
+      _run((p) => _next(p, choice));
+
+  /// Drops the sign-in in progress (its session is revoked) and a kept
+  /// legacy link.
+  Future<void> cancel() async {
+    _cancels++;
+    _kept = null;
+    await _drop();
+  }
+}
+
+/// The server a sign-in form starts at: the server setting, else the server
+/// of a 0.3.x device's `prio1:` key (0.3.x had no server setting). Only the
+/// server is read from the key; null when neither gives one.
+Future<String?> signInServer(
+  AppSettings settings,
+  SecretStore secrets,
+  EngineApi engine,
+) async {
+  final server = settings.serverUrl;
+  if (server != null) return server;
+  try {
+    final key = await secrets.legacyKey.read();
+    return key == null ? null : engine.legacyKeyServer(key);
+  } on Object {
+    return null; // an unreadable store or key: an empty field
+  }
+}

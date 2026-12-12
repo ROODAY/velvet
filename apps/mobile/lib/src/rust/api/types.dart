@@ -9,18 +9,22 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `instant`, `invalid`, `opt`, `parse_date`, `parse_task_id`, `parse_tz`, `parse_uuid`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
 
 /// The error every fallible bridge function returns. `kind` is
-/// `PrioError::kind()`.
+/// `PrioError::kind()`. `code` tells refusals apart (as the web's error
+/// body does): the server's code on an `account` error (`wrong_password`,
+/// `account_disabled`, `http_404`, ...), and `other_tasks`, `no_tasks` or
+/// `choose_join` for the core's rejoin and join refusals.
 class BridgeError implements FrbException {
   final String kind;
   final String message;
+  final String? code;
 
-  const BridgeError({required this.kind, required this.message});
+  const BridgeError({required this.kind, required this.message, this.code});
 
   @override
-  int get hashCode => kind.hashCode ^ message.hashCode;
+  int get hashCode => kind.hashCode ^ message.hashCode ^ code.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -28,7 +32,8 @@ class BridgeError implements FrbException {
       other is BridgeError &&
           runtimeType == other.runtimeType &&
           kind == other.kind &&
-          message == other.message;
+          message == other.message &&
+          code == other.code;
 }
 
 @freezed
@@ -91,6 +96,17 @@ sealed class CommandOutputDto with _$CommandOutputDto {
       CommandOutputDto_Export;
 }
 
+@freezed
+sealed class CommittedDto with _$CommittedDto {
+  const CommittedDto._();
+
+  const factory CommittedDto.done({required int keyFormat}) = CommittedDto_Done;
+  const factory CommittedDto.dropped({required BridgeError error}) =
+      CommittedDto_Dropped;
+  const factory CommittedDto.unknown({required BridgeError error}) =
+      CommittedDto_Unknown;
+}
+
 class FireNowDto {
   final ReminderDto reminder;
   final String key;
@@ -116,6 +132,25 @@ class FireNowDto {
 }
 
 enum FreqDto { daily, weekly, monthly, yearly }
+
+/// A single-use pairing grant. `Debug` hides the grant.
+class GrantDto {
+  final String grant;
+  final PlatformInt64 expiresMs;
+
+  const GrantDto({required this.grant, required this.expiresMs});
+
+  @override
+  int get hashCode => grant.hashCode ^ expiresMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GrantDto &&
+          runtimeType == other.runtimeType &&
+          grant == other.grant &&
+          expiresMs == other.expiresMs;
+}
 
 class ImportReportDto {
   final int listsCreated;
@@ -183,24 +218,17 @@ class JoinCheckDto {
           localTasks == other.localTasks;
 }
 
-enum JoinModeDto { merge, keepLocal, keepRemote }
+enum JoinModeDto {
+  merge,
+  keepLocal,
+  keepRemote,
 
-/// What a key reveals: its server URL, never the secret.
-class KeyInfoDto {
-  final String url;
-
-  const KeyInfoDto({required this.url});
-
-  @override
-  int get hashCode => url.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is KeyInfoDto &&
-          runtimeType == other.runtimeType &&
-          url == other.url;
+  /// Same tasks, new history (after a key rotation): see `JoinMode::Rejoin`.
+  rejoin,
 }
+
+/// Whether a session config's key opens the account's data.
+enum KeyFoundDto { unlocks, noData }
 
 @freezed
 sealed class ListKeyDto with _$ListKeyDto {
@@ -260,6 +288,42 @@ class ListViewDto {
           list == other.list &&
           open == other.open &&
           completed == other.completed;
+}
+
+/// `GET me`.
+class MeDto {
+  final String email;
+  final bool emailVerified;
+  final String clientId;
+  final int keyFormat;
+  final bool allowTaskwarrior;
+
+  const MeDto({
+    required this.email,
+    required this.emailVerified,
+    required this.clientId,
+    required this.keyFormat,
+    required this.allowTaskwarrior,
+  });
+
+  @override
+  int get hashCode =>
+      email.hashCode ^
+      emailVerified.hashCode ^
+      clientId.hashCode ^
+      keyFormat.hashCode ^
+      allowTaskwarrior.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MeDto &&
+          runtimeType == other.runtimeType &&
+          email == other.email &&
+          emailVerified == other.emailVerified &&
+          clientId == other.clientId &&
+          keyFormat == other.keyFormat &&
+          allowTaskwarrior == other.allowTaskwarrior;
 }
 
 @freezed
@@ -344,6 +408,64 @@ class NewTaskDto {
           repeat == other.repeat;
 }
 
+/// A new agent token, shown once, and its session id. `Debug` hides the token.
+class NewTokenDto {
+  final String token;
+  final PlatformInt64 id;
+
+  const NewTokenDto({required this.token, required this.id});
+
+  @override
+  int get hashCode => token.hashCode ^ id.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NewTokenDto &&
+          runtimeType == other.runtimeType &&
+          token == other.token &&
+          id == other.id;
+}
+
+@freezed
+sealed class PairCodeDto with _$PairCodeDto {
+  const PairCodeDto._();
+
+  const factory PairCodeDto.pair({
+    required String server,
+    required String grant,
+    required String key,
+  }) = PairCodeDto_Pair;
+  const factory PairCodeDto.join({
+    String? server,
+    required String key,
+    required String clientId,
+  }) = PairCodeDto_Join;
+
+  @override
+  String toString() => 'PairCodeDto(<redacted>)';
+}
+
+/// A key typed or pasted in any form: `key` is its raw form, and a `prio1:`
+/// key also gives its client id.
+class ParsedKeyDto {
+  final String key;
+  final String? legacyClientId;
+
+  const ParsedKeyDto({required this.key, this.legacyClientId});
+
+  @override
+  int get hashCode => key.hashCode ^ legacyClientId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ParsedKeyDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          legacyClientId == other.legacyClientId;
+}
+
 @freezed
 sealed class PatchDate with _$PatchDate {
   const PatchDate._();
@@ -380,6 +502,52 @@ sealed class PatchWhen with _$PatchWhen {
 
   static Future<PatchWhen> default_() =>
       RustLib.instance.api.crateApiTypesPatchWhenDefault();
+}
+
+/// A key rotation's new key (`rotation::PendingKey`), kept between
+/// `rotate_prepare` and `rotate_commit`. `key` is the raw form; `Debug`
+/// hides it.
+class PendingKeyDto {
+  final String clientId;
+  final String oldClientId;
+  final String key;
+
+  const PendingKeyDto({
+    required this.clientId,
+    required this.oldClientId,
+    required this.key,
+  });
+
+  @override
+  int get hashCode => clientId.hashCode ^ oldClientId.hashCode ^ key.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PendingKeyDto &&
+          runtimeType == other.runtimeType &&
+          clientId == other.clientId &&
+          oldClientId == other.oldClientId &&
+          key == other.key;
+}
+
+/// What `rejoin` did: `applied` is how many records got this device's edits.
+class RejoinDto {
+  final bool changed;
+  final int applied;
+
+  const RejoinDto({required this.changed, required this.applied});
+
+  @override
+  int get hashCode => changed.hashCode ^ applied.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RejoinDto &&
+          runtimeType == other.runtimeType &&
+          changed == other.changed &&
+          applied == other.applied;
 }
 
 class ReminderDto {
@@ -476,10 +644,180 @@ class RepeatRuleDto {
           end == other.end;
 }
 
+/// `GET info`. `signup` is `closed`, `invite` or `open`.
+class ServerInfoDto {
+  final String signup;
+  final bool smtp;
+  final bool emailConfirmation;
+  final String version;
+
+  const ServerInfoDto({
+    required this.signup,
+    required this.smtp,
+    required this.emailConfirmation,
+    required this.version,
+  });
+
+  @override
+  int get hashCode =>
+      signup.hashCode ^
+      smtp.hashCode ^
+      emailConfirmation.hashCode ^
+      version.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ServerInfoDto &&
+          runtimeType == other.runtimeType &&
+          signup == other.signup &&
+          smtp == other.smtp &&
+          emailConfirmation == other.emailConfirmation &&
+          version == other.version;
+}
+
 /// What a server holds for an account ([`prio_core::sync::probe`]).
 enum ServerProbeDto { hasData, noData, refused, notASyncServer, unreachable }
 
+/// A device session and the key it syncs with: what every session op takes.
+/// `key` is the 43-character raw form; `key_format` is 1 or 2. `Debug`
+/// hides the token and the key.
+class SessionConfigDto {
+  final String server;
+  final String token;
+  final String clientId;
+  final String key;
+  final int keyFormat;
+
+  const SessionConfigDto({
+    required this.server,
+    required this.token,
+    required this.clientId,
+    required this.key,
+    required this.keyFormat,
+  });
+
+  @override
+  int get hashCode =>
+      server.hashCode ^
+      token.hashCode ^
+      clientId.hashCode ^
+      key.hashCode ^
+      keyFormat.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionConfigDto &&
+          runtimeType == other.runtimeType &&
+          server == other.server &&
+          token == other.token &&
+          clientId == other.clientId &&
+          key == other.key &&
+          keyFormat == other.keyFormat;
+}
+
+/// One entry of `GET sessions`. `kind` is `device` or `token`; times are ms.
+class SessionInfoDto {
+  final PlatformInt64 id;
+  final String kind;
+  final String name;
+  final List<String> scopes;
+  final PlatformInt64 createdMs;
+  final PlatformInt64 lastUsedMs;
+  final PlatformInt64? expiresMs;
+
+  /// Whether this is the calling session.
+  final bool current;
+
+  const SessionInfoDto({
+    required this.id,
+    required this.kind,
+    required this.name,
+    required this.scopes,
+    required this.createdMs,
+    required this.lastUsedMs,
+    this.expiresMs,
+    required this.current,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      scopes.hashCode ^
+      createdMs.hashCode ^
+      lastUsedMs.hashCode ^
+      expiresMs.hashCode ^
+      current.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionInfoDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          name == other.name &&
+          scopes == other.scopes &&
+          createdMs == other.createdMs &&
+          lastUsedMs == other.lastUsedMs &&
+          expiresMs == other.expiresMs &&
+          current == other.current;
+}
+
+/// A new device session (`signup`, `login`, `redeem`). `Debug` hides the token.
+class SignedInDto {
+  final String token;
+  final String clientId;
+  final int keyFormat;
+
+  const SignedInDto({
+    required this.token,
+    required this.clientId,
+    required this.keyFormat,
+  });
+
+  @override
+  int get hashCode => token.hashCode ^ clientId.hashCode ^ keyFormat.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SignedInDto &&
+          runtimeType == other.runtimeType &&
+          token == other.token &&
+          clientId == other.clientId &&
+          keyFormat == other.keyFormat;
+}
+
 enum SortModeDto { myOrder, date, deadline, starredRecently, title }
+
+/// How guessable a password is: `score` 0 to 4.
+class StrengthDto {
+  final int score;
+  final String? warning;
+  final List<String> suggestions;
+
+  const StrengthDto({
+    required this.score,
+    this.warning,
+    required this.suggestions,
+  });
+
+  @override
+  int get hashCode => score.hashCode ^ warning.hashCode ^ suggestions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StrengthDto &&
+          runtimeType == other.runtimeType &&
+          score == other.score &&
+          warning == other.warning &&
+          suggestions == other.suggestions;
+}
 
 class SyncResultDto {
   final bool changed;
@@ -636,6 +974,18 @@ class TimerDto {
           runtimeType == other.runtimeType &&
           reminder == other.reminder &&
           inMs == other.inMs;
+}
+
+@freezed
+sealed class TokenExpiryDto with _$TokenExpiryDto {
+  const TokenExpiryDto._();
+
+  const factory TokenExpiryDto.never() = TokenExpiryDto_Never;
+  const factory TokenExpiryDto.days(int field0) = TokenExpiryDto_Days;
+  const factory TokenExpiryDto.through({
+    required String date,
+    required String tz,
+  }) = TokenExpiryDto_Through;
 }
 
 enum WeekdayDto { mon, tue, wed, thu, fri, sat, sun }

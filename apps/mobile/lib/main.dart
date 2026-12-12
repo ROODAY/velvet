@@ -9,6 +9,9 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 
+import 'src/account/account_service.dart';
+import 'src/account/device_name.dart';
+import 'src/account/signin.dart';
 import 'src/background/background.dart';
 import 'src/background/pending_actions.dart';
 import 'src/boot_guard.dart';
@@ -22,18 +25,22 @@ import 'src/reminders/reschedule.dart';
 import 'src/rust/api/types.dart';
 import 'src/state/clock.dart';
 import 'src/state/device_tz.dart';
-import 'src/state/key_store.dart';
+import 'src/state/secret_store.dart';
 import 'src/state/settings.dart';
 import 'src/state/sync_controller.dart';
 import 'src/state/views.dart';
 import 'src/util/bounded.dart';
 import 'src/ui/home/home_screen.dart';
 import 'src/ui/lists/new_list_screen.dart';
-import 'src/ui/onboarding/create_key_screen.dart';
-import 'src/ui/onboarding/join_flow.dart';
+import 'src/ui/account/account_screen.dart';
+import 'src/ui/account/change_password_screen.dart';
+import 'src/ui/account/key_panel.dart' show keyAdoptedText;
+import 'src/ui/account/sign_in_flow.dart' show SignInStart;
+import 'src/ui/account/token_screen.dart';
 import 'src/ui/onboarding/welcome_screen.dart';
 import 'src/ui/settings/permissions_screen.dart';
 import 'src/ui/settings/settings_screen.dart';
+import 'src/ui/common/undo_snackbar.dart';
 import 'src/ui/device_io.dart';
 import 'src/ui/scope.dart';
 import 'src/ui/task/task_detail_screen.dart';
@@ -94,27 +101,45 @@ Future<void> _start(Directory dir, String deviceZone) async {
   if (const bool.fromEnvironment('PRIO_SEED')) {
     await seedForDebug(engine, settings);
   }
-  final keys = KeyStore();
-  // The periodic background run (replan, and sync when synced) is registered
-  // in both modes; local mode makes no network request.
-  await setUpBackgroundSync(settings);
+  final secrets = SecretStore(settings);
   try {
+    // The mode needs to know whether a legacy `prio1:` key is stored.
     await bounded(
-      'key store read',
-      Future.wait([
-        backfillLastClientId(settings, keys, engine.keyClientId),
-        // An install from before the server setting: offline, from the key.
-        backfillServerUrl(settings, keys, engine),
-      ]),
+      'secret store read',
+      secrets.legacyKey.refreshFlag(),
       const Duration(seconds: 10),
     );
   } on Object catch (e) {
     // The secure store did not answer: start anyway; a later sync reads it.
-    debugPrint('boot: key store unavailable: ${e.runtimeType}');
+    debugPrint('boot: secret store unavailable: ${e.runtimeType}');
   }
+  // The periodic background run (replan, and sync when synced) is registered
+  // in both modes; local mode makes no network request.
+  await setUpBackgroundSync(settings);
   const clock = Clock();
   final views = ViewsController(engine, clock);
-  final sync = SyncController(engine, settings, keys, clock);
+  final sync = SyncController(engine, settings, secrets, clock);
+  // Asked now, awaited only when a sign-in starts: the channel must never
+  // hold up the first frame.
+  final name = bounded(
+    'device name',
+    currentDeviceName(),
+    const Duration(seconds: 5),
+  ).catchError((Object _) => deviceName(null));
+  final signIn = SignIn(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    deviceName: () => name,
+  );
+  final accounts = AccountService(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    sync: sync,
+    signIn: signIn,
+    clock: clock,
+  );
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
   // A new zone changes what "today" is; the engine's index may not change, so
   // nothing else would tell the views.
@@ -206,7 +231,9 @@ Future<void> _start(Directory dir, String deviceZone) async {
       views: views,
       sync: sync,
       clock: clock,
-      keys: keys,
+      secrets: secrets,
+      accounts: accounts,
+      signIn: signIn,
       permissions: permissions,
       navigatorKey: navKey,
       hooks: AppHooks(
@@ -245,7 +272,9 @@ class PrioApp extends StatefulWidget {
   final ViewsController views;
   final SyncController sync;
   final Clock clock;
-  final KeyStore keys;
+  final SecretStore secrets;
+  final AccountService accounts;
+  final SignIn signIn;
   final DeviceIo io;
   final AppHooks hooks;
   final TaskActions actions;
@@ -259,7 +288,9 @@ class PrioApp extends StatefulWidget {
     required this.views,
     required this.sync,
     this.clock = const Clock(),
-    required this.keys,
+    required this.secrets,
+    required this.accounts,
+    required this.signIn,
     this.io = const PlatformIo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
@@ -295,20 +326,69 @@ class _ModeListenable extends ChangeNotifier {
   }
 }
 
+/// The pages Welcome opens to sign in, create an account or use a code.
+const _signInRoutes = {'/signin', '/signup', '/code'};
+
 class _PrioAppState extends State<PrioApp> {
   late final _ModeListenable _mode = _ModeListenable(widget.settings);
-  late final GoRouter _router = GoRouter(
+  late DeviceMode _lastMode;
+
+  /// The app's snackbars outside any one page (the key notice).
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+
+  @override
+  void initState() {
+    super.initState();
+    _lastMode = widget.settings.mode;
+    _mode.addListener(_modeChanged);
+    widget.sync.addListener(_synced);
+  }
+
+  /// After a sync: that a pending key replacement turned out to have gone
+  /// through (settled by the sync), and how many of this device's changes it
+  /// added, once (the web's `useChangesAddedNotice`).
+  void _synced() {
+    final settled = widget.sync.takeKeySettled();
+    final applied = widget.sync.takeApplied();
+    final added = applied != null && applied > 0 ? changesAdded(applied) : null;
+    final String text;
+    if (settled == KeySettled.adopted) {
+      text = added == null ? keyAdoptedText : '$keyAdoptedText $added';
+    } else if (added != null) {
+      text = added;
+    } else {
+      return;
+    }
+    final m = _messenger.currentState;
+    if (m != null) showNote(m, text);
+  }
+
+  /// Leaving Welcome is seen here, however it happens (a sign-in may finish
+  /// after its page was popped).
+  void _modeChanged() {
+    final mode = widget.settings.mode;
+    if (_lastMode == DeviceMode.welcome && mode != DeviceMode.welcome) {
+      widget.hooks.onLeftWelcome();
+    }
+    _lastMode = mode;
+  }
+
+  /// [_router] once built (its first redirect runs while it is built).
+  GoRouter? _built;
+  late final GoRouter _router = _built = GoRouter(
     navigatorKey: widget.navigatorKey,
     refreshListenable: _mode,
     redirect: (context, state) {
       final welcome = widget.settings.mode == DeviceMode.welcome;
       final at = state.matchedLocation;
-      // While no mode is chosen only the welcome page and the Create / Join
-      // pages it opens are reachable.
-      if (welcome && at != '/welcome' && !at.startsWith('/pair/')) {
+      // While no mode is chosen only the welcome page and the sign-in pages
+      // it opens are reachable.
+      if (welcome && at != '/welcome' && !_signInRoutes.contains(at)) {
         return '/welcome';
       }
-      if (!welcome && at == '/welcome') return '/';
+      // A sign-in from Welcome stores the mode before its last step (the
+      // unconfirmed one) and leaves by itself.
+      if (!welcome && at == '/welcome' && !_signingIn()) return '/';
       return null;
     },
     routes: [
@@ -323,14 +403,58 @@ class _PrioAppState extends State<PrioApp> {
         path: '/settings/permissions',
         builder: (_, _) => const PermissionsScreen(),
       ),
+      GoRoute(
+        path: '/settings/account',
+        builder: (_, _) => const AccountScreen(),
+      ),
+      GoRoute(
+        path: '/settings/account/password',
+        builder: (_, s) => ChangePasswordScreen(
+          email: s.extra is String ? s.extra! as String : '',
+        ),
+      ),
+      GoRoute(
+        path: '/settings/account/token',
+        builder: (_, _) => const TokenScreen(),
+      ),
+      GoRoute(
+        path: '/settings/signin',
+        builder: (_, _) => const SettingsSignIn(SignInStart.signIn),
+      ),
+      GoRoute(
+        path: '/settings/signup',
+        builder: (_, _) => const SettingsSignIn(SignInStart.create),
+      ),
+      GoRoute(
+        path: '/settings/code',
+        builder: (_, _) => const SettingsSignIn(SignInStart.code),
+      ),
       GoRoute(path: '/welcome', builder: (_, _) => const WelcomeScreen()),
-      GoRoute(path: '/pair/create', builder: (_, _) => const CreateKeyScreen()),
-      GoRoute(path: '/pair/join', builder: (_, _) => const JoinFlow()),
+      GoRoute(
+        path: '/signin',
+        builder: (_, _) => const WelcomeSignIn(SignInStart.signIn),
+      ),
+      GoRoute(
+        path: '/signup',
+        builder: (_, _) => const WelcomeSignIn(SignInStart.create),
+      ),
+      GoRoute(
+        path: '/code',
+        builder: (_, _) => const WelcomeSignIn(SignInStart.code),
+      ),
     ],
   );
 
+  /// A sign-in page is open over Welcome.
+  bool _signingIn() =>
+      _built?.routerDelegate.currentConfiguration.matches.any(
+        (m) => _signInRoutes.contains(m.matchedLocation),
+      ) ??
+      false;
+
   @override
   void dispose() {
+    widget.sync.removeListener(_synced);
     _router.dispose();
     _mode.dispose();
     super.dispose();
@@ -342,6 +466,7 @@ class _PrioAppState extends State<PrioApp> {
       builder: (light, dark) => ListenableBuilder(
         listenable: widget.settings,
         builder: (context, _) => MaterialApp.router(
+          scaffoldMessengerKey: _messenger,
           title: 'Prio',
           theme: buildTheme(Brightness.light, light),
           darkTheme: buildTheme(Brightness.dark, dark),
@@ -357,7 +482,9 @@ class _PrioAppState extends State<PrioApp> {
             views: widget.views,
             sync: widget.sync,
             clock: widget.clock,
-            keys: widget.keys,
+            secrets: widget.secrets,
+            accounts: widget.accounts,
+            signIn: widget.signIn,
             io: widget.io,
             hooks: widget.hooks,
             actions: widget.actions,

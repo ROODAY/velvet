@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `engine`, `forward_changes`, `key_config`, `on_own_thread`, `spawn_watch`
+// These functions are ignored because they are not marked as `pub`: `engine`, `forward_changes`, `on_own_thread`, `spawn_watch`
 
 /// How many times the store was really opened in this process. Counted in
 /// debug builds and tests only; a release build always reports 0.
@@ -57,47 +57,61 @@ BigInt revision() => RustLib.instance.api.crateApiEngineRevision();
 Stream<BigInt> watchChanges() =>
     RustLib.instance.api.crateApiEngineWatchChanges();
 
-/// Syncs `key`'s account with `server`.
-Future<SyncResultDto> sync_({required String server, required String key}) =>
-    RustLib.instance.api.crateApiEngineSync(server: server, key: key);
+/// Syncs through the session in `cfg`.
+Future<SyncResultDto> syncSession({required SessionConfigDto cfg}) =>
+    RustLib.instance.api.crateApiEngineSyncSession(cfg: cfg);
 
-/// Whether joining `key` on `server` needs a question. `last_client_id` is
-/// the uuid of the account this replica last synced with.
-Future<JoinCheckDto> checkJoin({
-  required String server,
-  required String key,
+/// Whether joining the session's account needs a question.
+/// `last_client_id` is the uuid of the account this replica last synced
+/// with.
+Future<JoinCheckDto> checkJoinSession({
+  required SessionConfigDto cfg,
   String? lastClientId,
-}) => RustLib.instance.api.crateApiEngineCheckJoin(
-  server: server,
-  key: key,
+}) => RustLib.instance.api.crateApiEngineCheckJoinSession(
+  cfg: cfg,
   lastClientId: lastClientId,
 );
 
-/// Joins `key` on `server` and syncs. Retry with the same arguments after a
-/// failure. With `last_client_id` equal to the key's account and a `mode`,
-/// it runs that mode (the recovery after `history_mismatch`).
-Future<SyncResultDto> join({
-  required String server,
-  required String key,
+/// Joins the session's account and syncs. Retry with the same arguments
+/// after a failure. With `last_client_id` equal to the account's and a
+/// `mode`, it runs that mode (the recovery after `history_mismatch`);
+/// `mode` also takes `Rejoin`.
+Future<SyncResultDto> joinSession({
+  required SessionConfigDto cfg,
   String? lastClientId,
   JoinModeDto? mode,
-}) => RustLib.instance.api.crateApiEngineJoin(
-  server: server,
-  key: key,
+}) => RustLib.instance.api.crateApiEngineJoinSession(
+  cfg: cfg,
   lastClientId: lastClientId,
   mode: mode,
 );
 
-/// Uploads this replica to `server`, which must have no data for `key`'s
-/// account (the core probes and refuses otherwise: `invalid_input`, or
-/// `sync_unreachable` / `sync_rejected` for those answers).
-Future<SyncResultDto> uploadToServer({
-  required String server,
-  required String key,
-}) =>
-    RustLib.instance.api.crateApiEngineUploadToServer(server: server, key: key);
+/// Replays this device's unsynced edits onto the account's new history
+/// (after a key rotation).
+Future<RejoinDto> rejoin({required SessionConfigDto cfg}) =>
+    RustLib.instance.api.crateApiEngineRejoin(cfg: cfg);
 
-/// The server an unfinished `upload_to_server` is for (normalized), if any.
+/// Uploads this replica to the session's server, which must have no data
+/// for the account (the core probes and refuses otherwise: `invalid_input`,
+/// or `sync_unreachable` / `sync_rejected` for those answers).
+Future<SyncResultDto> uploadSession({required SessionConfigDto cfg}) =>
+    RustLib.instance.api.crateApiEngineUploadSession(cfg: cfg);
+
+/// Starts a key rotation and uploads the account's tasks under a new key
+/// (`rotation::prepare`). Keep the pending key until `rotate_commit` says
+/// what happened. A failure changed nothing on this device.
+Future<PendingKeyDto> rotatePrepare({
+  required SessionConfigDto cfg,
+  required String password,
+}) => RustLib.instance.api.crateApiEngineRotatePrepare(
+  cfg: cfg,
+  password: password,
+);
+
+/// Empties this device's storage (unsynced changes included).
+Future<void> clear() => RustLib.instance.api.crateApiEngineClear();
+
+/// The server an unfinished `upload_session` is for (normalized), if any.
 /// While there is one, syncs and joins to it retry the upload; to any other
 /// server they fail with `upload_pending`, except a `KeepRemote` join.
 Future<String?> pendingUpload() =>

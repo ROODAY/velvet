@@ -229,6 +229,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     requestSync().catch((e: unknown) => console.error("prio worker: sync error", e));
   }
 
+  /** What the 60 s timer does: the day check, and a sync when some page is visible. */
+  function checkDayAndSyncIfVisible() {
+    void checkDay();
+    if ([...ports.values()].some((p) => p.visible)) backgroundSync();
+  }
+
   /** A sync nobody asked for (timer, edit, focus): none while the server moved or the account is disabled. */
   function backgroundSync() {
     if (syncState.status === "moved" || syncState.status === "disabled") return;
@@ -464,6 +470,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         nowOffset = req.ms === null ? 0 : req.ms - Date.now();
         await checkDay();
         return null;
+      case "testTick":
+        if (import.meta.env.VITE_E2E !== "1") throw new Error("testTick is only available in e2e builds");
+        checkDayAndSyncIfVisible();
+        // The timer does not wait for its sync; the test does, so a request it made is over before the test looks.
+        if (inflight) await inflight.catch(() => undefined);
+        return null;
       case "testTz":
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testTz is only available in e2e builds");
         // Stands in for the machine's zone changing (travel); the day check then follows it the way it does in real use.
@@ -654,10 +666,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       }
     });
     armMidnight();
-    setInterval(() => {
-      void checkDay();
-      if ([...ports.values()].some((p) => p.visible)) backgroundSync();
-    }, VISIBLE_SYNC_INTERVAL_MS);
+    setInterval(checkDayAndSyncIfVisible, VISIBLE_SYNC_INTERVAL_MS);
     setInterval(() => {
       const cutoff = Date.now() - PORT_TIMEOUT_MS;
       for (const [port, st] of ports) if (st.lastSeen < cutoff) ports.delete(port);

@@ -6,6 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/account.dart';
 import 'api/engine.dart';
 import 'api/keys.dart';
 import 'api/policy.dart';
@@ -42,6 +43,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  BridgeError dco_decode_box_autoadd_bridge_error(dynamic raw);
+
+  @protected
   CommandDto dco_decode_box_autoadd_command_dto(dynamic raw);
 
   @protected
@@ -66,16 +70,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewTaskDto dco_decode_box_autoadd_new_task_dto(dynamic raw);
 
   @protected
+  PendingKeyDto dco_decode_box_autoadd_pending_key_dto(dynamic raw);
+
+  @protected
   ReminderDto dco_decode_box_autoadd_reminder_dto(dynamic raw);
 
   @protected
   RepeatRuleDto dco_decode_box_autoadd_repeat_rule_dto(dynamic raw);
 
   @protected
+  SessionConfigDto dco_decode_box_autoadd_session_config_dto(dynamic raw);
+
+  @protected
   TaskItemDto dco_decode_box_autoadd_task_item_dto(dynamic raw);
 
   @protected
   TaskPatchDto dco_decode_box_autoadd_task_patch_dto(dynamic raw);
+
+  @protected
+  TokenExpiryDto dco_decode_box_autoadd_token_expiry_dto(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
@@ -93,10 +106,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommandOutputDto dco_decode_command_output_dto(dynamic raw);
 
   @protected
+  CommittedDto dco_decode_committed_dto(dynamic raw);
+
+  @protected
   FireNowDto dco_decode_fire_now_dto(dynamic raw);
 
   @protected
   FreqDto dco_decode_freq_dto(dynamic raw);
+
+  @protected
+  GrantDto dco_decode_grant_dto(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -117,7 +136,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinModeDto dco_decode_join_mode_dto(dynamic raw);
 
   @protected
-  KeyInfoDto dco_decode_key_info_dto(dynamic raw);
+  KeyFoundDto dco_decode_key_found_dto(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -132,6 +151,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ListSummaryDto> dco_decode_list_list_summary_dto(dynamic raw);
 
   @protected
+  Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -139,6 +161,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReminderDto> dco_decode_list_reminder_dto(dynamic raw);
+
+  @protected
+  List<SessionInfoDto> dco_decode_list_session_info_dto(dynamic raw);
 
   @protected
   ListSummaryDto dco_decode_list_summary_dto(dynamic raw);
@@ -159,6 +184,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WeekdayDto> dco_decode_list_weekday_dto(dynamic raw);
 
   @protected
+  MeDto dco_decode_me_dto(dynamic raw);
+
+  @protected
   MonthlyByDto dco_decode_monthly_by_dto(dynamic raw);
 
   @protected
@@ -166,6 +194,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NewTaskDto dco_decode_new_task_dto(dynamic raw);
+
+  @protected
+  NewTokenDto dco_decode_new_token_dto(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -195,6 +226,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WhenDto? dco_decode_opt_box_autoadd_when_dto(dynamic raw);
 
   @protected
+  PairCodeDto dco_decode_pair_code_dto(dynamic raw);
+
+  @protected
+  ParsedKeyDto dco_decode_parsed_key_dto(dynamic raw);
+
+  @protected
   PatchDate dco_decode_patch_date(dynamic raw);
 
   @protected
@@ -204,7 +241,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PatchWhen dco_decode_patch_when(dynamic raw);
 
   @protected
+  PendingKeyDto dco_decode_pending_key_dto(dynamic raw);
+
+  @protected
   (String, PlatformInt64) dco_decode_record_string_i_64(dynamic raw);
+
+  @protected
+  RejoinDto dco_decode_rejoin_dto(dynamic raw);
 
   @protected
   ReminderDto dco_decode_reminder_dto(dynamic raw);
@@ -219,10 +262,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatRuleDto dco_decode_repeat_rule_dto(dynamic raw);
 
   @protected
+  ServerInfoDto dco_decode_server_info_dto(dynamic raw);
+
+  @protected
   ServerProbeDto dco_decode_server_probe_dto(dynamic raw);
 
   @protected
+  SessionConfigDto dco_decode_session_config_dto(dynamic raw);
+
+  @protected
+  SessionInfoDto dco_decode_session_info_dto(dynamic raw);
+
+  @protected
+  SignedInDto dco_decode_signed_in_dto(dynamic raw);
+
+  @protected
   SortModeDto dco_decode_sort_mode_dto(dynamic raw);
+
+  @protected
+  StrengthDto dco_decode_strength_dto(dynamic raw);
 
   @protected
   SyncResultDto dco_decode_sync_result_dto(dynamic raw);
@@ -238,6 +296,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TimerDto dco_decode_timer_dto(dynamic raw);
+
+  @protected
+  TokenExpiryDto dco_decode_token_expiry_dto(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -280,6 +341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  BridgeError sse_decode_box_autoadd_bridge_error(SseDeserializer deserializer);
+
+  @protected
   CommandDto sse_decode_box_autoadd_command_dto(SseDeserializer deserializer);
 
   @protected
@@ -310,10 +374,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NewTaskDto sse_decode_box_autoadd_new_task_dto(SseDeserializer deserializer);
 
   @protected
+  PendingKeyDto sse_decode_box_autoadd_pending_key_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ReminderDto sse_decode_box_autoadd_reminder_dto(SseDeserializer deserializer);
 
   @protected
   RepeatRuleDto sse_decode_box_autoadd_repeat_rule_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SessionConfigDto sse_decode_box_autoadd_session_config_dto(
     SseDeserializer deserializer,
   );
 
@@ -324,6 +398,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskPatchDto sse_decode_box_autoadd_task_patch_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TokenExpiryDto sse_decode_box_autoadd_token_expiry_dto(
     SseDeserializer deserializer,
   );
 
@@ -343,10 +422,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CommandOutputDto sse_decode_command_output_dto(SseDeserializer deserializer);
 
   @protected
+  CommittedDto sse_decode_committed_dto(SseDeserializer deserializer);
+
+  @protected
   FireNowDto sse_decode_fire_now_dto(SseDeserializer deserializer);
 
   @protected
   FreqDto sse_decode_freq_dto(SseDeserializer deserializer);
+
+  @protected
+  GrantDto sse_decode_grant_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -367,7 +452,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinModeDto sse_decode_join_mode_dto(SseDeserializer deserializer);
 
   @protected
-  KeyInfoDto sse_decode_key_info_dto(SseDeserializer deserializer);
+  KeyFoundDto sse_decode_key_found_dto(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -384,6 +469,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -393,6 +481,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReminderDto> sse_decode_list_reminder_dto(SseDeserializer deserializer);
+
+  @protected
+  List<SessionInfoDto> sse_decode_list_session_info_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ListSummaryDto sse_decode_list_summary_dto(SseDeserializer deserializer);
@@ -413,6 +506,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WeekdayDto> sse_decode_list_weekday_dto(SseDeserializer deserializer);
 
   @protected
+  MeDto sse_decode_me_dto(SseDeserializer deserializer);
+
+  @protected
   MonthlyByDto sse_decode_monthly_by_dto(SseDeserializer deserializer);
 
   @protected
@@ -420,6 +516,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NewTaskDto sse_decode_new_task_dto(SseDeserializer deserializer);
+
+  @protected
+  NewTokenDto sse_decode_new_token_dto(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -457,6 +556,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WhenDto? sse_decode_opt_box_autoadd_when_dto(SseDeserializer deserializer);
 
   @protected
+  PairCodeDto sse_decode_pair_code_dto(SseDeserializer deserializer);
+
+  @protected
+  ParsedKeyDto sse_decode_parsed_key_dto(SseDeserializer deserializer);
+
+  @protected
   PatchDate sse_decode_patch_date(SseDeserializer deserializer);
 
   @protected
@@ -466,9 +571,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PatchWhen sse_decode_patch_when(SseDeserializer deserializer);
 
   @protected
+  PendingKeyDto sse_decode_pending_key_dto(SseDeserializer deserializer);
+
+  @protected
   (String, PlatformInt64) sse_decode_record_string_i_64(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RejoinDto sse_decode_rejoin_dto(SseDeserializer deserializer);
 
   @protected
   ReminderDto sse_decode_reminder_dto(SseDeserializer deserializer);
@@ -483,10 +594,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatRuleDto sse_decode_repeat_rule_dto(SseDeserializer deserializer);
 
   @protected
+  ServerInfoDto sse_decode_server_info_dto(SseDeserializer deserializer);
+
+  @protected
   ServerProbeDto sse_decode_server_probe_dto(SseDeserializer deserializer);
 
   @protected
+  SessionConfigDto sse_decode_session_config_dto(SseDeserializer deserializer);
+
+  @protected
+  SessionInfoDto sse_decode_session_info_dto(SseDeserializer deserializer);
+
+  @protected
+  SignedInDto sse_decode_signed_in_dto(SseDeserializer deserializer);
+
+  @protected
   SortModeDto sse_decode_sort_mode_dto(SseDeserializer deserializer);
+
+  @protected
+  StrengthDto sse_decode_strength_dto(SseDeserializer deserializer);
 
   @protected
   SyncResultDto sse_decode_sync_result_dto(SseDeserializer deserializer);
@@ -502,6 +628,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TimerDto sse_decode_timer_dto(SseDeserializer deserializer);
+
+  @protected
+  TokenExpiryDto sse_decode_token_expiry_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -547,6 +676,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_bridge_error(
+    BridgeError self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_command_dto(
@@ -597,6 +732,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_pending_key_dto(
+    PendingKeyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_reminder_dto(
     ReminderDto self,
     SseSerializer serializer,
@@ -609,6 +750,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_session_config_dto(
+    SessionConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_task_item_dto(
     TaskItemDto self,
     SseSerializer serializer,
@@ -617,6 +764,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_task_patch_dto(
     TaskPatchDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_token_expiry_dto(
+    TokenExpiryDto self,
     SseSerializer serializer,
   );
 
@@ -639,10 +792,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_committed_dto(CommittedDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_fire_now_dto(FireNowDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_freq_dto(FreqDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_grant_dto(GrantDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -666,7 +825,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_join_mode_dto(JoinModeDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_key_info_dto(KeyInfoDto self, SseSerializer serializer);
+  void sse_encode_key_found_dto(KeyFoundDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -687,6 +846,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_i_64_strict(
+    Int64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -701,6 +866,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_reminder_dto(
     List<ReminderDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_session_info_dto(
+    List<SessionInfoDto> self,
     SseSerializer serializer,
   );
 
@@ -735,6 +906,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_me_dto(MeDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_monthly_by_dto(MonthlyByDto self, SseSerializer serializer);
 
   @protected
@@ -742,6 +916,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_new_task_dto(NewTaskDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_new_token_dto(NewTokenDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
@@ -789,6 +966,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_pair_code_dto(PairCodeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_parsed_key_dto(ParsedKeyDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_patch_date(PatchDate self, SseSerializer serializer);
 
   @protected
@@ -798,10 +981,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_patch_when(PatchWhen self, SseSerializer serializer);
 
   @protected
+  void sse_encode_pending_key_dto(PendingKeyDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_record_string_i_64(
     (String, PlatformInt64) self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_rejoin_dto(RejoinDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_reminder_dto(ReminderDto self, SseSerializer serializer);
@@ -819,13 +1008,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_repeat_rule_dto(RepeatRuleDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_server_info_dto(ServerInfoDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_server_probe_dto(
     ServerProbeDto self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_session_config_dto(
+    SessionConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_session_info_dto(
+    SessionInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_signed_in_dto(SignedInDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_sort_mode_dto(SortModeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_strength_dto(StrengthDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_sync_result_dto(SyncResultDto self, SseSerializer serializer);
@@ -841,6 +1051,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_timer_dto(TimerDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_token_expiry_dto(
+    TokenExpiryDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

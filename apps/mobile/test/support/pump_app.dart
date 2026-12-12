@@ -1,11 +1,13 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/main.dart';
+import 'package:prio/src/account/account_service.dart';
+import 'package:prio/src/account/signin.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:prio/src/reminders/permissions.dart';
 import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/key_store.dart';
+import 'package:prio/src/state/secret_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 import 'package:prio/src/state/views.dart';
@@ -21,6 +23,10 @@ final testNow = DateTime.utc(2026, 12, 4, 10);
 /// The server setting of a synced test app.
 const testServer = 'https://tasks.example.com/sync';
 
+/// The session token and the key of a test app with an account.
+final testToken = 't' * 43;
+final testKey = 'k' * 43;
+
 class TestApp {
   TestApp(
     this.engine,
@@ -28,16 +34,20 @@ class TestApp {
     this.views,
     this.sync,
     this.clock,
-    this.keys,
+    this.secrets,
     this.backend,
+    this.accounts,
+    this.signIn,
   );
   final FakeEngineApi engine;
   final AppSettings settings;
   final ViewsController views;
   final SyncController sync;
   final FakeClock clock;
-  final KeyStore keys;
-  final MemoryKeyBackend backend;
+  final SecretStore secrets;
+  final MemorySecretBackend backend;
+  final AccountService accounts;
+  final SignIn signIn;
 }
 
 ListSummaryDto summary(String name, {int open = 0, ListKeyDto? key}) =>
@@ -94,36 +104,71 @@ Future<TestApp> pumpPrio(
   SyncStatus? status,
   ThemeChoice theme = ThemeChoice.light,
 
-  /// The stored sync key; without one a synced app never reaches the engine.
+  /// The stored legacy `prio1:` key: a synced app without an [account] is a
+  /// 0.3.x device, signed out until it signs in (it never syncs on the key).
   String? syncKey,
+
+  /// The device's account: a synced device signed in to it (its session and
+  /// key are [testToken] and [testKey]), or signed out with [signedIn] false.
+  /// Its server is [serverUrl] or [testServer].
+  AccountRecord? account,
+  bool signedIn = true,
   String? lastClientId,
 
-  /// The server setting; synced apps default to [testServer].
+  /// The server setting; synced apps default to [testServer] unless
+  /// [withServer] is false (a 0.3.x install had no server setting).
   String? serverUrl,
+  bool withServer = true,
   DeviceIo io = const PlatformIo(),
   AppHooks hooks = const AppHooks(),
-  MemoryKeyBackend? backend,
+  MemorySecretBackend? backend,
   Permissions? permissions,
   GlobalKey<NavigatorState>? navigatorKey,
 }) async {
   tzdata.initializeTimeZones();
   tz.setLocalLocation(tz.UTC);
   SharedPreferences.setMockInitialValues({
-    'mode': mode.name,
+    'mode': (account == null ? mode : DeviceMode.synced).name,
+    if (mode == DeviceMode.synced && account == null) 'hasLegacyKey': true,
+    'account': ?account?.encode(),
     'theme': theme.name,
     'lastClientId': ?lastClientId,
     'serverUrl':
-        ?(serverUrl ?? (mode == DeviceMode.synced ? testServer : null)),
+        ?(serverUrl ??
+        (withServer && (mode == DeviceMode.synced || account != null)
+            ? testServer
+            : null)),
     // The daily move check was just done.
     'lastMoveCheck': testNow.millisecondsSinceEpoch,
   });
   final settings = await AppSettings.load();
   final clock = FakeClock(testNow);
   final views = ViewsController(engine, clock);
-  final store = backend ?? MemoryKeyBackend(syncKey);
-  final keys = KeyStore(store);
-  final sync = SyncController(engine, settings, keys, clock);
+  final store =
+      backend ??
+      (account != null
+          ? MemorySecretBackend({
+              if (signedIn) 'session': testToken,
+              'encryptionKey': testKey,
+            })
+          : MemorySecretBackend.legacy(syncKey));
+  final secrets = SecretStore(settings, store);
+  final sync = SyncController(engine, settings, secrets, clock);
   if (status != null) sync.status = status;
+  final signIn = SignIn(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    deviceName: () async => 'Prio on test',
+  );
+  final accounts = AccountService(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    sync: sync,
+    signIn: signIn,
+    clock: clock,
+  );
   await tester.pumpWidget(
     _Owner(
       dispose: () {
@@ -136,7 +181,9 @@ Future<TestApp> pumpPrio(
         views: views,
         sync: sync,
         clock: clock,
-        keys: keys,
+        secrets: secrets,
+        accounts: accounts,
+        signIn: signIn,
         io: io,
         hooks: hooks,
         permissions: permissions,
@@ -145,7 +192,17 @@ Future<TestApp> pumpPrio(
     ),
   );
   await tester.pumpAndSettle();
-  return TestApp(engine, settings, views, sync, clock, keys, store);
+  return TestApp(
+    engine,
+    settings,
+    views,
+    sync,
+    clock,
+    secrets,
+    store,
+    accounts,
+    signIn,
+  );
 }
 
 /// Disposes the controllers with the tree: the test binding fails on timers

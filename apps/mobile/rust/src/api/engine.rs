@@ -1,12 +1,12 @@
 //! The engine singleton and everything that reads or drives it.
 
+use super::account::session_config;
 use super::types::*;
 use crate::frb_generated::StreamSink;
 use chrono::NaiveTime;
 use futures::StreamExt;
 use once_cell::sync::OnceCell;
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::sync::{ServerUrl, SyncConfig, SyncKey};
 use prio_core::{PrioError, views};
 
 static ENGINE: OnceCell<Engine> = OnceCell::new();
@@ -180,60 +180,64 @@ where
     rx.await.map_err(|_| failed("server thread stopped"))?
 }
 
-/// The sync configuration for `key`'s account on `server` (phones avoid
-/// snapshots). The key's own URL is not used: the device's server setting is
-/// the only one that counts.
-fn key_config(server: &str, key: &str) -> Result<SyncConfig, PrioError> {
-    Ok(SyncKey::decode(key)?.config(&ServerUrl::parse(server)?, true))
-}
-
-/// Syncs `key`'s account with `server`.
-pub async fn sync(server: String, key: String) -> BridgeResult<SyncResultDto> {
-    let cfg = key_config(&server, &key)?;
-    let out = engine()?.sync(cfg).await?;
+/// Syncs through the session in `cfg`.
+pub async fn sync_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
+    let c = session_config(cfg)?;
+    let out = engine()?.sync(c.sync).await?;
     Ok(SyncResultDto {
         changed: out.changed,
     })
 }
 
-/// Whether joining `key` on `server` needs a question. `last_client_id` is
-/// the uuid of the account this replica last synced with.
-pub async fn check_join(
-    server: String,
-    key: String,
+/// Whether joining the session's account needs a question.
+/// `last_client_id` is the uuid of the account this replica last synced
+/// with.
+pub async fn check_join_session(
+    cfg: SessionConfigDto,
     last_client_id: Option<String>,
 ) -> BridgeResult<JoinCheckDto> {
-    let cfg = key_config(&server, &key)?;
+    let c = session_config(cfg)?;
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
-    Ok(engine()?.check_join(cfg, last).await?.into())
+    Ok(engine()?.check_join(c.sync, last).await?.into())
 }
 
-/// Joins `key` on `server` and syncs. Retry with the same arguments after a
-/// failure. With `last_client_id` equal to the key's account and a `mode`,
-/// it runs that mode (the recovery after `history_mismatch`).
-pub async fn join(
-    server: String,
-    key: String,
+/// Joins the session's account and syncs. Retry with the same arguments
+/// after a failure. With `last_client_id` equal to the account's and a
+/// `mode`, it runs that mode (the recovery after `history_mismatch`);
+/// `mode` also takes `Rejoin`.
+pub async fn join_session(
+    cfg: SessionConfigDto,
     last_client_id: Option<String>,
     mode: Option<JoinModeDto>,
 ) -> BridgeResult<SyncResultDto> {
-    let cfg = key_config(&server, &key)?;
+    let c = session_config(cfg)?;
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
-    let out = engine()?.join(cfg, last, mode.map(Into::into)).await?;
+    let out = engine()?.join(c.sync, last, mode.map(Into::into)).await?;
     Ok(SyncResultDto {
         changed: out.changed,
     })
 }
 
-/// Uploads this replica to `server`, which must have no data for `key`'s
-/// account (the core probes and refuses otherwise: `invalid_input`, or
-/// `sync_unreachable` / `sync_rejected` for those answers).
-pub async fn upload_to_server(server: String, key: String) -> BridgeResult<SyncResultDto> {
-    let cfg = key_config(&server, &key)?;
+/// Replays this device's unsynced edits onto the account's new history
+/// (after a key rotation).
+pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
+    let c = session_config(cfg)?;
+    let out = engine()?.rejoin(c.sync).await?;
+    Ok(RejoinDto {
+        changed: out.changed,
+        applied: u32::try_from(out.applied).unwrap_or(u32::MAX),
+    })
+}
+
+/// Uploads this replica to the session's server, which must have no data
+/// for the account (the core probes and refuses otherwise: `invalid_input`,
+/// or `sync_unreachable` / `sync_rejected` for those answers).
+pub async fn upload_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
+    let c = session_config(cfg)?;
     let e = engine()?;
     // The core probes the server first, which is not `Send`.
     on_own_thread(move || async move {
-        let out = e.upload_to_server(cfg).await?;
+        let out = e.upload_to_server(c.sync).await?;
         Ok(SyncResultDto {
             changed: out.changed,
         })
@@ -241,7 +245,31 @@ pub async fn upload_to_server(server: String, key: String) -> BridgeResult<SyncR
     .await
 }
 
-/// The server an unfinished `upload_to_server` is for (normalized), if any.
+/// Starts a key rotation and uploads the account's tasks under a new key
+/// (`rotation::prepare`). Keep the pending key until `rotate_commit` says
+/// what happened. A failure changed nothing on this device.
+pub async fn rotate_prepare(
+    cfg: SessionConfigDto,
+    password: String,
+) -> BridgeResult<PendingKeyDto> {
+    let c = session_config(cfg)?;
+    let e = engine()?;
+    let api = super::account::api(&c.server)?;
+    on_own_thread(move || async move {
+        let p = prio_core::rotation::prepare(&e, &api, &c.session, &password, &c.sync)
+            .await
+            .map_err(PrioError::from)?;
+        Ok(p.pending.into())
+    })
+    .await
+}
+
+/// Empties this device's storage (unsynced changes included).
+pub async fn clear() -> BridgeResult<()> {
+    Ok(engine()?.clear().await?)
+}
+
+/// The server an unfinished `upload_session` is for (normalized), if any.
 /// While there is one, syncs and joins to it retry the upload; to any other
 /// server they fail with `upload_pending`, except a `KeepRemote` join.
 pub async fn pending_upload() -> BridgeResult<Option<String>> {
@@ -341,18 +369,59 @@ mod tests {
         fn send<T: Send>(_: T) {}
         send(open_engine(String::new(), String::new()));
         send(exec(CommandDto::Undo));
-        send(sync(String::new(), String::new()));
-        send(check_join(String::new(), String::new(), None));
-        send(join(String::new(), String::new(), None, None));
-        send(upload_to_server(String::new(), String::new()));
-        send(super::super::keys::probe_server(
-            String::new(),
-            String::new(),
-        ));
-        send(super::super::keys::check_moved(
-            String::new(),
-            String::new(),
-        ));
         send(set_tz(String::new()));
+
+        use super::super::account as a;
+        let cfg = || SessionConfigDto {
+            server: String::new(),
+            token: String::new(),
+            client_id: String::new(),
+            key: String::new(),
+            key_format: 2,
+        };
+        let s = String::new;
+        send(sync_session(cfg()));
+        send(check_join_session(cfg(), None));
+        send(join_session(cfg(), None, None));
+        send(rejoin(cfg()));
+        send(upload_session(cfg()));
+        send(rotate_prepare(cfg(), s()));
+        send(clear());
+        send(super::super::keys::check_moved_session(cfg()));
+        send(a::account_info(s()));
+        send(a::signup(s(), s(), s(), s(), None));
+        send(a::login(s(), s(), s(), s()));
+        send(a::redeem(s(), s(), s()));
+        send(a::logout(s(), s()));
+        send(a::me(s(), s()));
+        send(a::sessions(s(), s()));
+        send(a::revoke_session(s(), s(), 0));
+        send(a::create_token(
+            s(),
+            s(),
+            s(),
+            vec![],
+            TokenExpiryDto::Never,
+        ));
+        send(a::change_password(s(), s(), s(), s(), vec![]));
+        send(a::check_password(s(), s(), s()));
+        send(a::set_taskwarrior(s(), s(), true));
+        send(a::verify_resend(s(), s()));
+        send(a::reset_request(s(), s()));
+        send(a::pair(s(), s()));
+        send(a::rotate_abort(s(), s(), s()));
+        send(a::rotate_commit(
+            s(),
+            s(),
+            s(),
+            PendingKeyDto {
+                client_id: s(),
+                old_client_id: s(),
+                key: s(),
+            },
+        ));
+        send(a::delete_account(s(), s(), s()));
+        send(a::probe_session(cfg()));
+        send(a::check_session_key(cfg()));
     }
 }

@@ -1926,6 +1926,370 @@ as String,
 }
 
 /// @nodoc
+mixin _$CommittedDto {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CommittedDto);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'CommittedDto()';
+}
+
+
+}
+
+/// @nodoc
+class $CommittedDtoCopyWith<$Res>  {
+$CommittedDtoCopyWith(CommittedDto _, $Res Function(CommittedDto) __);
+}
+
+
+/// Adds pattern-matching-related methods to [CommittedDto].
+extension CommittedDtoPatterns on CommittedDto {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommittedDto_Done value)?  done,TResult Function( CommittedDto_Dropped value)?  dropped,TResult Function( CommittedDto_Unknown value)?  unknown,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case CommittedDto_Done() when done != null:
+return done(_that);case CommittedDto_Dropped() when dropped != null:
+return dropped(_that);case CommittedDto_Unknown() when unknown != null:
+return unknown(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommittedDto_Done value)  done,required TResult Function( CommittedDto_Dropped value)  dropped,required TResult Function( CommittedDto_Unknown value)  unknown,}){
+final _that = this;
+switch (_that) {
+case CommittedDto_Done():
+return done(_that);case CommittedDto_Dropped():
+return dropped(_that);case CommittedDto_Unknown():
+return unknown(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommittedDto_Done value)?  done,TResult? Function( CommittedDto_Dropped value)?  dropped,TResult? Function( CommittedDto_Unknown value)?  unknown,}){
+final _that = this;
+switch (_that) {
+case CommittedDto_Done() when done != null:
+return done(_that);case CommittedDto_Dropped() when dropped != null:
+return dropped(_that);case CommittedDto_Unknown() when unknown != null:
+return unknown(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int keyFormat)?  done,TResult Function( BridgeError error)?  dropped,TResult Function( BridgeError error)?  unknown,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case CommittedDto_Done() when done != null:
+return done(_that.keyFormat);case CommittedDto_Dropped() when dropped != null:
+return dropped(_that.error);case CommittedDto_Unknown() when unknown != null:
+return unknown(_that.error);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int keyFormat)  done,required TResult Function( BridgeError error)  dropped,required TResult Function( BridgeError error)  unknown,}) {final _that = this;
+switch (_that) {
+case CommittedDto_Done():
+return done(_that.keyFormat);case CommittedDto_Dropped():
+return dropped(_that.error);case CommittedDto_Unknown():
+return unknown(_that.error);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int keyFormat)?  done,TResult? Function( BridgeError error)?  dropped,TResult? Function( BridgeError error)?  unknown,}) {final _that = this;
+switch (_that) {
+case CommittedDto_Done() when done != null:
+return done(_that.keyFormat);case CommittedDto_Dropped() when dropped != null:
+return dropped(_that.error);case CommittedDto_Unknown() when unknown != null:
+return unknown(_that.error);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class CommittedDto_Done extends CommittedDto {
+  const CommittedDto_Done({required this.keyFormat}): super._();
+  
+
+ final  int keyFormat;
+
+/// Create a copy of CommittedDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommittedDto_DoneCopyWith<CommittedDto_Done> get copyWith => _$CommittedDto_DoneCopyWithImpl<CommittedDto_Done>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CommittedDto_Done&&(identical(other.keyFormat, keyFormat) || other.keyFormat == keyFormat));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,keyFormat);
+
+@override
+String toString() {
+  return 'CommittedDto.done(keyFormat: $keyFormat)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommittedDto_DoneCopyWith<$Res> implements $CommittedDtoCopyWith<$Res> {
+  factory $CommittedDto_DoneCopyWith(CommittedDto_Done value, $Res Function(CommittedDto_Done) _then) = _$CommittedDto_DoneCopyWithImpl;
+@useResult
+$Res call({
+ int keyFormat
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommittedDto_DoneCopyWithImpl<$Res>
+    implements $CommittedDto_DoneCopyWith<$Res> {
+  _$CommittedDto_DoneCopyWithImpl(this._self, this._then);
+
+  final CommittedDto_Done _self;
+  final $Res Function(CommittedDto_Done) _then;
+
+/// Create a copy of CommittedDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? keyFormat = null,}) {
+  return _then(CommittedDto_Done(
+keyFormat: null == keyFormat ? _self.keyFormat : keyFormat // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommittedDto_Dropped extends CommittedDto {
+  const CommittedDto_Dropped({required this.error}): super._();
+  
+
+ final  BridgeError error;
+
+/// Create a copy of CommittedDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommittedDto_DroppedCopyWith<CommittedDto_Dropped> get copyWith => _$CommittedDto_DroppedCopyWithImpl<CommittedDto_Dropped>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CommittedDto_Dropped&&(identical(other.error, error) || other.error == error));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,error);
+
+@override
+String toString() {
+  return 'CommittedDto.dropped(error: $error)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommittedDto_DroppedCopyWith<$Res> implements $CommittedDtoCopyWith<$Res> {
+  factory $CommittedDto_DroppedCopyWith(CommittedDto_Dropped value, $Res Function(CommittedDto_Dropped) _then) = _$CommittedDto_DroppedCopyWithImpl;
+@useResult
+$Res call({
+ BridgeError error
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommittedDto_DroppedCopyWithImpl<$Res>
+    implements $CommittedDto_DroppedCopyWith<$Res> {
+  _$CommittedDto_DroppedCopyWithImpl(this._self, this._then);
+
+  final CommittedDto_Dropped _self;
+  final $Res Function(CommittedDto_Dropped) _then;
+
+/// Create a copy of CommittedDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
+  return _then(CommittedDto_Dropped(
+error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
+as BridgeError,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommittedDto_Unknown extends CommittedDto {
+  const CommittedDto_Unknown({required this.error}): super._();
+  
+
+ final  BridgeError error;
+
+/// Create a copy of CommittedDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommittedDto_UnknownCopyWith<CommittedDto_Unknown> get copyWith => _$CommittedDto_UnknownCopyWithImpl<CommittedDto_Unknown>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CommittedDto_Unknown&&(identical(other.error, error) || other.error == error));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,error);
+
+@override
+String toString() {
+  return 'CommittedDto.unknown(error: $error)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommittedDto_UnknownCopyWith<$Res> implements $CommittedDtoCopyWith<$Res> {
+  factory $CommittedDto_UnknownCopyWith(CommittedDto_Unknown value, $Res Function(CommittedDto_Unknown) _then) = _$CommittedDto_UnknownCopyWithImpl;
+@useResult
+$Res call({
+ BridgeError error
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommittedDto_UnknownCopyWithImpl<$Res>
+    implements $CommittedDto_UnknownCopyWith<$Res> {
+  _$CommittedDto_UnknownCopyWithImpl(this._self, this._then);
+
+  final CommittedDto_Unknown _self;
+  final $Res Function(CommittedDto_Unknown) _then;
+
+/// Create a copy of CommittedDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? error = null,}) {
+  return _then(CommittedDto_Unknown(
+error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
+as BridgeError,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$ListKeyDto {
 
 
@@ -2471,6 +2835,326 @@ class _$MonthlyByDto_NthWeekdayCopyWithImpl<$Res>
 n: null == n ? _self.n : n // ignore: cast_nullable_to_non_nullable
 as int,weekday: null == weekday ? _self.weekday : weekday // ignore: cast_nullable_to_non_nullable
 as WeekdayDto,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$PairCodeDto {
+
+ String? get server; String get key;
+/// Create a copy of PairCodeDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PairCodeDtoCopyWith<PairCodeDto> get copyWith => _$PairCodeDtoCopyWithImpl<PairCodeDto>(this as PairCodeDto, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PairCodeDto&&(identical(other.server, server) || other.server == server)&&(identical(other.key, key) || other.key == key));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,server,key);
+
+
+
+}
+
+/// @nodoc
+abstract mixin class $PairCodeDtoCopyWith<$Res>  {
+  factory $PairCodeDtoCopyWith(PairCodeDto value, $Res Function(PairCodeDto) _then) = _$PairCodeDtoCopyWithImpl;
+@useResult
+$Res call({
+ String server, String key
+});
+
+
+
+
+}
+/// @nodoc
+class _$PairCodeDtoCopyWithImpl<$Res>
+    implements $PairCodeDtoCopyWith<$Res> {
+  _$PairCodeDtoCopyWithImpl(this._self, this._then);
+
+  final PairCodeDto _self;
+  final $Res Function(PairCodeDto) _then;
+
+/// Create a copy of PairCodeDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? server = null,Object? key = null,}) {
+  return _then(_self.copyWith(
+server: null == server ? _self.server! : server // ignore: cast_nullable_to_non_nullable
+as String,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [PairCodeDto].
+extension PairCodeDtoPatterns on PairCodeDto {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PairCodeDto_Pair value)?  pair,TResult Function( PairCodeDto_Join value)?  join,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PairCodeDto_Pair() when pair != null:
+return pair(_that);case PairCodeDto_Join() when join != null:
+return join(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PairCodeDto_Pair value)  pair,required TResult Function( PairCodeDto_Join value)  join,}){
+final _that = this;
+switch (_that) {
+case PairCodeDto_Pair():
+return pair(_that);case PairCodeDto_Join():
+return join(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PairCodeDto_Pair value)?  pair,TResult? Function( PairCodeDto_Join value)?  join,}){
+final _that = this;
+switch (_that) {
+case PairCodeDto_Pair() when pair != null:
+return pair(_that);case PairCodeDto_Join() when join != null:
+return join(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String server,  String grant,  String key)?  pair,TResult Function( String? server,  String key,  String clientId)?  join,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PairCodeDto_Pair() when pair != null:
+return pair(_that.server,_that.grant,_that.key);case PairCodeDto_Join() when join != null:
+return join(_that.server,_that.key,_that.clientId);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String server,  String grant,  String key)  pair,required TResult Function( String? server,  String key,  String clientId)  join,}) {final _that = this;
+switch (_that) {
+case PairCodeDto_Pair():
+return pair(_that.server,_that.grant,_that.key);case PairCodeDto_Join():
+return join(_that.server,_that.key,_that.clientId);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String server,  String grant,  String key)?  pair,TResult? Function( String? server,  String key,  String clientId)?  join,}) {final _that = this;
+switch (_that) {
+case PairCodeDto_Pair() when pair != null:
+return pair(_that.server,_that.grant,_that.key);case PairCodeDto_Join() when join != null:
+return join(_that.server,_that.key,_that.clientId);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PairCodeDto_Pair extends PairCodeDto {
+  const PairCodeDto_Pair({required this.server, required this.grant, required this.key}): super._();
+  
+
+@override final  String server;
+ final  String grant;
+@override final  String key;
+
+/// Create a copy of PairCodeDto
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PairCodeDto_PairCopyWith<PairCodeDto_Pair> get copyWith => _$PairCodeDto_PairCopyWithImpl<PairCodeDto_Pair>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PairCodeDto_Pair&&(identical(other.server, server) || other.server == server)&&(identical(other.grant, grant) || other.grant == grant)&&(identical(other.key, key) || other.key == key));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,server,grant,key);
+
+
+
+}
+
+/// @nodoc
+abstract mixin class $PairCodeDto_PairCopyWith<$Res> implements $PairCodeDtoCopyWith<$Res> {
+  factory $PairCodeDto_PairCopyWith(PairCodeDto_Pair value, $Res Function(PairCodeDto_Pair) _then) = _$PairCodeDto_PairCopyWithImpl;
+@override @useResult
+$Res call({
+ String server, String grant, String key
+});
+
+
+
+
+}
+/// @nodoc
+class _$PairCodeDto_PairCopyWithImpl<$Res>
+    implements $PairCodeDto_PairCopyWith<$Res> {
+  _$PairCodeDto_PairCopyWithImpl(this._self, this._then);
+
+  final PairCodeDto_Pair _self;
+  final $Res Function(PairCodeDto_Pair) _then;
+
+/// Create a copy of PairCodeDto
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? server = null,Object? grant = null,Object? key = null,}) {
+  return _then(PairCodeDto_Pair(
+server: null == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
+as String,grant: null == grant ? _self.grant : grant // ignore: cast_nullable_to_non_nullable
+as String,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class PairCodeDto_Join extends PairCodeDto {
+  const PairCodeDto_Join({this.server, required this.key, required this.clientId}): super._();
+  
+
+@override final  String? server;
+@override final  String key;
+ final  String clientId;
+
+/// Create a copy of PairCodeDto
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PairCodeDto_JoinCopyWith<PairCodeDto_Join> get copyWith => _$PairCodeDto_JoinCopyWithImpl<PairCodeDto_Join>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PairCodeDto_Join&&(identical(other.server, server) || other.server == server)&&(identical(other.key, key) || other.key == key)&&(identical(other.clientId, clientId) || other.clientId == clientId));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,server,key,clientId);
+
+
+
+}
+
+/// @nodoc
+abstract mixin class $PairCodeDto_JoinCopyWith<$Res> implements $PairCodeDtoCopyWith<$Res> {
+  factory $PairCodeDto_JoinCopyWith(PairCodeDto_Join value, $Res Function(PairCodeDto_Join) _then) = _$PairCodeDto_JoinCopyWithImpl;
+@override @useResult
+$Res call({
+ String? server, String key, String clientId
+});
+
+
+
+
+}
+/// @nodoc
+class _$PairCodeDto_JoinCopyWithImpl<$Res>
+    implements $PairCodeDto_JoinCopyWith<$Res> {
+  _$PairCodeDto_JoinCopyWithImpl(this._self, this._then);
+
+  final PairCodeDto_Join _self;
+  final $Res Function(PairCodeDto_Join) _then;
+
+/// Create a copy of PairCodeDto
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? server = freezed,Object? key = null,Object? clientId = null,}) {
+  return _then(PairCodeDto_Join(
+server: freezed == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
+as String?,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,clientId: null == clientId ? _self.clientId : clientId // ignore: cast_nullable_to_non_nullable
+as String,
   ));
 }
 
@@ -3698,6 +4382,338 @@ class _$RepeatEndDto_AfterCopyWithImpl<$Res>
   return _then(RepeatEndDto_After(
 null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
 as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$TokenExpiryDto {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TokenExpiryDto);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'TokenExpiryDto()';
+}
+
+
+}
+
+/// @nodoc
+class $TokenExpiryDtoCopyWith<$Res>  {
+$TokenExpiryDtoCopyWith(TokenExpiryDto _, $Res Function(TokenExpiryDto) __);
+}
+
+
+/// Adds pattern-matching-related methods to [TokenExpiryDto].
+extension TokenExpiryDtoPatterns on TokenExpiryDto {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( TokenExpiryDto_Never value)?  never,TResult Function( TokenExpiryDto_Days value)?  days,TResult Function( TokenExpiryDto_Through value)?  through,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case TokenExpiryDto_Never() when never != null:
+return never(_that);case TokenExpiryDto_Days() when days != null:
+return days(_that);case TokenExpiryDto_Through() when through != null:
+return through(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( TokenExpiryDto_Never value)  never,required TResult Function( TokenExpiryDto_Days value)  days,required TResult Function( TokenExpiryDto_Through value)  through,}){
+final _that = this;
+switch (_that) {
+case TokenExpiryDto_Never():
+return never(_that);case TokenExpiryDto_Days():
+return days(_that);case TokenExpiryDto_Through():
+return through(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( TokenExpiryDto_Never value)?  never,TResult? Function( TokenExpiryDto_Days value)?  days,TResult? Function( TokenExpiryDto_Through value)?  through,}){
+final _that = this;
+switch (_that) {
+case TokenExpiryDto_Never() when never != null:
+return never(_that);case TokenExpiryDto_Days() when days != null:
+return days(_that);case TokenExpiryDto_Through() when through != null:
+return through(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  never,TResult Function( int field0)?  days,TResult Function( String date,  String tz)?  through,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case TokenExpiryDto_Never() when never != null:
+return never();case TokenExpiryDto_Days() when days != null:
+return days(_that.field0);case TokenExpiryDto_Through() when through != null:
+return through(_that.date,_that.tz);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  never,required TResult Function( int field0)  days,required TResult Function( String date,  String tz)  through,}) {final _that = this;
+switch (_that) {
+case TokenExpiryDto_Never():
+return never();case TokenExpiryDto_Days():
+return days(_that.field0);case TokenExpiryDto_Through():
+return through(_that.date,_that.tz);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  never,TResult? Function( int field0)?  days,TResult? Function( String date,  String tz)?  through,}) {final _that = this;
+switch (_that) {
+case TokenExpiryDto_Never() when never != null:
+return never();case TokenExpiryDto_Days() when days != null:
+return days(_that.field0);case TokenExpiryDto_Through() when through != null:
+return through(_that.date,_that.tz);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class TokenExpiryDto_Never extends TokenExpiryDto {
+  const TokenExpiryDto_Never(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TokenExpiryDto_Never);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'TokenExpiryDto.never()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class TokenExpiryDto_Days extends TokenExpiryDto {
+  const TokenExpiryDto_Days(this.field0): super._();
+  
+
+ final  int field0;
+
+/// Create a copy of TokenExpiryDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$TokenExpiryDto_DaysCopyWith<TokenExpiryDto_Days> get copyWith => _$TokenExpiryDto_DaysCopyWithImpl<TokenExpiryDto_Days>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TokenExpiryDto_Days&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,field0);
+
+@override
+String toString() {
+  return 'TokenExpiryDto.days(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $TokenExpiryDto_DaysCopyWith<$Res> implements $TokenExpiryDtoCopyWith<$Res> {
+  factory $TokenExpiryDto_DaysCopyWith(TokenExpiryDto_Days value, $Res Function(TokenExpiryDto_Days) _then) = _$TokenExpiryDto_DaysCopyWithImpl;
+@useResult
+$Res call({
+ int field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$TokenExpiryDto_DaysCopyWithImpl<$Res>
+    implements $TokenExpiryDto_DaysCopyWith<$Res> {
+  _$TokenExpiryDto_DaysCopyWithImpl(this._self, this._then);
+
+  final TokenExpiryDto_Days _self;
+  final $Res Function(TokenExpiryDto_Days) _then;
+
+/// Create a copy of TokenExpiryDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(TokenExpiryDto_Days(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class TokenExpiryDto_Through extends TokenExpiryDto {
+  const TokenExpiryDto_Through({required this.date, required this.tz}): super._();
+  
+
+ final  String date;
+ final  String tz;
+
+/// Create a copy of TokenExpiryDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$TokenExpiryDto_ThroughCopyWith<TokenExpiryDto_Through> get copyWith => _$TokenExpiryDto_ThroughCopyWithImpl<TokenExpiryDto_Through>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TokenExpiryDto_Through&&(identical(other.date, date) || other.date == date)&&(identical(other.tz, tz) || other.tz == tz));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,date,tz);
+
+@override
+String toString() {
+  return 'TokenExpiryDto.through(date: $date, tz: $tz)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $TokenExpiryDto_ThroughCopyWith<$Res> implements $TokenExpiryDtoCopyWith<$Res> {
+  factory $TokenExpiryDto_ThroughCopyWith(TokenExpiryDto_Through value, $Res Function(TokenExpiryDto_Through) _then) = _$TokenExpiryDto_ThroughCopyWithImpl;
+@useResult
+$Res call({
+ String date, String tz
+});
+
+
+
+
+}
+/// @nodoc
+class _$TokenExpiryDto_ThroughCopyWithImpl<$Res>
+    implements $TokenExpiryDto_ThroughCopyWith<$Res> {
+  _$TokenExpiryDto_ThroughCopyWithImpl(this._self, this._then);
+
+  final TokenExpiryDto_Through _self;
+  final $Res Function(TokenExpiryDto_Through) _then;
+
+/// Create a copy of TokenExpiryDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? date = null,Object? tz = null,}) {
+  return _then(TokenExpiryDto_Through(
+date: null == date ? _self.date : date // ignore: cast_nullable_to_non_nullable
+as String,tz: null == tz ? _self.tz : tz // ignore: cast_nullable_to_non_nullable
+as String,
   ));
 }
 

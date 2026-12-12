@@ -7,42 +7,15 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-/// A new key for the sync server at `url` (the server it is created on; it
-/// fills the server field when the key is pasted elsewhere).
-String generateKey({required String url}) =>
-    RustLib.instance.api.crateApiKeysGenerateKey(url: url);
-
-/// Validates `key` and returns its server URL only.
-KeyInfoDto checkKey({required String key}) =>
-    RustLib.instance.api.crateApiKeysCheckKey(key: key);
-
-/// The account's client id (uuid); store it as the last-synced account.
-String keyClientId({required String key}) =>
-    RustLib.instance.api.crateApiKeysKeyClientId(key: key);
-
 /// The canonical form of a server URL (trimmed, no trailing slash), or
 /// `invalid_input` with the reason.
 String normalizeServer({required String url}) =>
     RustLib.instance.api.crateApiKeysNormalizeServer(url: url);
 
-/// What `server` holds for the account `client_id` (uuid), without its
-/// secret. Uploads nothing.
-Future<ServerProbeDto> probeServer({
-  required String server,
-  required String clientId,
-}) => RustLib.instance.api.crateApiKeysProbeServer(
-  server: server,
-  clientId: clientId,
-);
-
-/// The server's new address when `server` answers with a move redirect to a
-/// server that has the account's data; `None` otherwise, including when the
-/// server can't be reached (it hasn't said it moved). Callers that count a
-/// check as done must clear that when the sync that follows fails.
-Future<String?> checkMoved({
-  required String server,
-  required String clientId,
-}) => RustLib.instance.api.crateApiKeysCheckMoved(
-  server: server,
-  clientId: clientId,
-);
+/// The server's new address (normalized) when the session's server answers
+/// with a move redirect to a server that has the account's data; `None`
+/// otherwise, including when it can't be reached (it hasn't said it moved).
+/// Callers that count a check as done must clear that when the sync that
+/// follows fails.
+Future<String?> checkMovedSession({required SessionConfigDto cfg}) =>
+    RustLib.instance.api.crateApiKeysCheckMovedSession(cfg: cfg);

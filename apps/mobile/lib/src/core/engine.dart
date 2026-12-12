@@ -4,18 +4,30 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import '../rust/api/account.dart' as account;
 import '../rust/api/engine.dart' as rust;
 import '../rust/api/keys.dart' as keys;
 import '../rust/api/policy.dart' as policy;
 import '../rust/api/types.dart';
 import '../rust/frb_generated.dart';
 
-/// An error from the Rust core. Match on [kind], never on [message].
+/// An error from the Rust core. Match on [kind] (and [code]), never on
+/// [message].
 class PrioException implements Exception {
   final String kind;
   final String message;
 
-  const PrioException(this.kind, this.message);
+  /// Tells refusals apart: the server's code on an `account` error
+  /// (`wrong_password`, `account_disabled`, `http_404`, ...), or
+  /// `other_tasks`, `no_tasks` or `choose_join` for the core's rejoin and
+  /// join refusals.
+  final String? code;
+
+  const PrioException(this.kind, this.message, {this.code});
+
+  /// The [PrioException] of a bridge error.
+  factory PrioException.fromBridge(BridgeError e) =>
+      PrioException(e.kind, e.message, code: e.code);
 
   @override
   String toString() => 'PrioException($kind): $message';
@@ -36,30 +48,7 @@ abstract class EngineApi {
   /// A broadcast stream of engine revisions, one per change.
   Stream<int> changes();
 
-  /// Syncs [key]'s account with [server] (the device's server setting; the
-  /// key's own URL is not used).
-  Future<SyncResultDto> sync(String server, String key);
-  Future<JoinCheckDto> checkJoin(
-    String server,
-    String key,
-    String? lastClientId,
-  );
-
-  /// With [lastClientId] equal to the key's account and a [mode], runs that
-  /// mode: the recovery after `history_mismatch`.
-  Future<SyncResultDto> join(
-    String server,
-    String key,
-    String? lastClientId,
-    JoinModeDto? mode,
-  );
-
-  /// Uploads this device's tasks to [server], which must have no data for
-  /// the account; the core probes and refuses otherwise (`invalid_input`,
-  /// or `sync_unreachable` / `sync_rejected` for those answers).
-  Future<SyncResultDto> uploadToServer(String server, String key);
-
-  /// The server an unfinished [uploadToServer] is for, or null. The core
+  /// The server an unfinished [uploadSession] is for, or null. The core
   /// keeps it: while set, syncs and joins to it retry the upload, and to any
   /// other server fail with `upload_pending` (except a keep-remote join).
   Future<String?> pendingUpload();
@@ -68,26 +57,134 @@ abstract class EngineApi {
   /// (`invalid_input`) with the reason.
   String normalizeServer(String url);
 
-  /// What [server] holds for the account [clientId], without its secret.
-  Future<ServerProbeDto> probeServer(String server, String clientId);
-
-  /// The server's new address when [server] answers with a move to a server
-  /// that has the account's data, else null. Throws when it couldn't ask:
-  /// treat that as no move.
-  Future<String?> checkMoved(String server, String clientId);
-
-  /// The account's client id (uuid) for a sync key.
-  String keyClientId(String key);
-
-  /// A new sync key for the server at [url].
-  String generateKey(String url);
-
-  /// Validates [key]; reveals the server URL only.
-  KeyInfoDto checkKey(String key);
-
   /// Asks the core whether saving [rule] on a task with [when] and [deadline]
   /// would be accepted. Throws [PrioException] with the core's message if not.
   void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline);
+
+  // ---- accounts (each takes the server; the account routes a token) ----
+
+  /// The server's `GET info`.
+  Future<ServerInfoDto> accountInfo(String server);
+  Future<SignedInDto> signup(
+    String server,
+    String email,
+    String password,
+    String deviceName,
+    String? invite,
+  );
+  Future<SignedInDto> login(
+    String server,
+    String email,
+    String password,
+    String deviceName,
+  );
+
+  /// A session from a pairing code's grant.
+  Future<SignedInDto> redeem(String server, String grant, String deviceName);
+
+  /// Revokes the session [token].
+  Future<void> logout(String server, String token);
+  Future<MeDto> me(String server, String token);
+  Future<List<SessionInfoDto>> sessions(String server, String token);
+  Future<void> revokeSession(String server, String token, int id);
+
+  /// A new agent token with [scopes], shown once.
+  Future<NewTokenDto> createToken(
+    String server,
+    String token,
+    String name,
+    List<String> scopes,
+    TokenExpiryDto expiry,
+  );
+
+  /// Changes the password and signs out the sessions in [revoke].
+  Future<void> changePassword(
+    String server,
+    String token,
+    String current,
+    String next,
+    List<int> revoke,
+  );
+
+  /// Throws `account` with the code `wrong_password` for a wrong password.
+  Future<void> checkPassword(String server, String token, String password);
+
+  /// Turns Allow Taskwarrior on or off; returns the new setting.
+  Future<bool> setTaskwarrior(String server, String token, bool on);
+  Future<void> verifyResend(String server, String token);
+  Future<void> resetRequest(String server, String email);
+
+  /// A single-use pairing grant for setting up another device.
+  Future<GrantDto> pair(String server, String token);
+
+  /// Drops a pending key rotation.
+  Future<void> rotateAbort(String server, String token, String password);
+
+  /// Commits the rotation [pending] (from [rotatePrepare]).
+  Future<CommittedDto> rotateCommit(
+    String server,
+    String token,
+    String password,
+    PendingKeyDto pending,
+  );
+  Future<void> deleteAccount(String server, String token, String password);
+
+  /// A new encryption key: the 43-character raw form.
+  String newKey();
+
+  /// The 24 words of the raw key [raw].
+  String keyWords(String raw);
+
+  /// A key in any form (24 words, raw, `prio1:`), as its raw form.
+  ParsedKeyDto parseKey(String text);
+
+  /// A `prio://pair` code, or a legacy `prio://join` link.
+  PairCodeDto parsePairCode(String text);
+
+  /// A `prio://pair` code for [grant] and the raw key [key].
+  String pairLink(String server, String grant, String key);
+
+  /// How guessable [password] is; [inputs] are words it shouldn't lean on.
+  StrengthDto strength(String password, List<String> inputs);
+
+  /// The server of a `prio1:` key, normalized; null if it is unreadable.
+  String? legacyKeyServer(String key);
+
+  /// What the server holds for the session's account, through the session.
+  Future<ServerProbeDto> probeSession(SessionConfigDto cfg);
+
+  /// Whether [cfg]'s key opens the account's data; throws `wrong_key`.
+  Future<KeyFoundDto> checkSessionKey(SessionConfigDto cfg);
+
+  // ---- session sync (the engine) ----
+
+  Future<SyncResultDto> syncSession(SessionConfigDto cfg);
+  Future<JoinCheckDto> checkJoinSession(
+    SessionConfigDto cfg,
+    String? lastClientId,
+  );
+
+  /// [mode] also takes [JoinModeDto.rejoin].
+  Future<SyncResultDto> joinSession(
+    SessionConfigDto cfg,
+    String? lastClientId,
+    JoinModeDto? mode,
+  );
+
+  /// Replays this device's unsynced edits onto the account's new history.
+  Future<RejoinDto> rejoin(SessionConfigDto cfg);
+  Future<SyncResultDto> uploadSession(SessionConfigDto cfg);
+
+  /// Starts a key rotation and uploads the tasks under a new key. Keep the
+  /// pending key until [rotateCommit] says what happened.
+  Future<PendingKeyDto> rotatePrepare(SessionConfigDto cfg, String password);
+
+  /// Empties this device's storage (unsynced changes included).
+  Future<void> clear();
+
+  /// The server's new address when the session's server says it moved to a
+  /// server that has the account's data, else null.
+  Future<String?> checkMovedSession(SessionConfigDto cfg);
 }
 
 Future<void>? _rustInit;
@@ -134,7 +231,7 @@ T _guard<T>(T Function() f) {
   try {
     return f();
   } on BridgeError catch (e) {
-    throw PrioException(e.kind, e.message);
+    throw PrioException.fromBridge(e);
   }
 }
 
@@ -142,7 +239,7 @@ Future<T> _guardAsync<T>(Future<T> Function() f) async {
   try {
     return await f();
   } on BridgeError catch (e) {
-    throw PrioException(e.kind, e.message);
+    throw PrioException.fromBridge(e);
   }
 }
 
@@ -199,7 +296,7 @@ class RustEngineApi implements EngineApi {
       onError: (Object e, StackTrace st) {
         _source = null;
         controller.addError(
-          e is BridgeError ? PrioException(e.kind, e.message) : e,
+          e is BridgeError ? PrioException.fromBridge(e) : e,
           st,
         );
       },
@@ -209,38 +306,6 @@ class RustEngineApi implements EngineApi {
   }
 
   @override
-  Future<SyncResultDto> sync(String server, String key) =>
-      _guardAsync(() => rust.sync_(server: server, key: key));
-
-  @override
-  Future<JoinCheckDto> checkJoin(
-    String server,
-    String key,
-    String? lastClientId,
-  ) => _guardAsync(
-    () => rust.checkJoin(server: server, key: key, lastClientId: lastClientId),
-  );
-
-  @override
-  Future<SyncResultDto> join(
-    String server,
-    String key,
-    String? lastClientId,
-    JoinModeDto? mode,
-  ) => _guardAsync(
-    () => rust.join(
-      server: server,
-      key: key,
-      lastClientId: lastClientId,
-      mode: mode,
-    ),
-  );
-
-  @override
-  Future<SyncResultDto> uploadToServer(String server, String key) =>
-      _guardAsync(() => rust.uploadToServer(server: server, key: key));
-
-  @override
   Future<String?> pendingUpload() => _guardAsync(rust.pendingUpload);
 
   @override
@@ -248,25 +313,242 @@ class RustEngineApi implements EngineApi {
       _guard(() => keys.normalizeServer(url: url));
 
   @override
-  Future<ServerProbeDto> probeServer(String server, String clientId) =>
-      _guardAsync(() => keys.probeServer(server: server, clientId: clientId));
-
-  @override
-  Future<String?> checkMoved(String server, String clientId) =>
-      _guardAsync(() => keys.checkMoved(server: server, clientId: clientId));
-
-  @override
-  String keyClientId(String key) => _guard(() => keys.keyClientId(key: key));
-
-  @override
-  String generateKey(String url) => _guard(() => keys.generateKey(url: url));
-
-  @override
-  KeyInfoDto checkKey(String key) => _guard(() => keys.checkKey(key: key));
-
-  @override
   void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline) =>
       _guard(
         () => policy.checkRepeat(rule: rule, when: when, deadline: deadline),
       );
+  @override
+  Future<ServerInfoDto> accountInfo(String server) =>
+      _guardAsync(() => account.accountInfo(server: server));
+
+  @override
+  Future<SignedInDto> signup(
+    String server,
+    String email,
+    String password,
+    String deviceName,
+    String? invite,
+  ) => _guardAsync(
+    () => account.signup(
+      server: server,
+      email: email,
+      password: password,
+      deviceName: deviceName,
+      invite: invite,
+    ),
+  );
+
+  @override
+  Future<SignedInDto> login(
+    String server,
+    String email,
+    String password,
+    String deviceName,
+  ) => _guardAsync(
+    () => account.login(
+      server: server,
+      email: email,
+      password: password,
+      deviceName: deviceName,
+    ),
+  );
+
+  @override
+  Future<SignedInDto> redeem(String server, String grant, String deviceName) =>
+      _guardAsync(
+        () => account.redeem(
+          server: server,
+          grant: grant,
+          deviceName: deviceName,
+        ),
+      );
+
+  @override
+  Future<void> logout(String server, String token) =>
+      _guardAsync(() => account.logout(server: server, token: token));
+
+  @override
+  Future<MeDto> me(String server, String token) =>
+      _guardAsync(() => account.me(server: server, token: token));
+
+  @override
+  Future<List<SessionInfoDto>> sessions(String server, String token) =>
+      _guardAsync(() => account.sessions(server: server, token: token));
+
+  @override
+  Future<void> revokeSession(String server, String token, int id) =>
+      _guardAsync(
+        () => account.revokeSession(server: server, token: token, id: id),
+      );
+
+  @override
+  Future<NewTokenDto> createToken(
+    String server,
+    String token,
+    String name,
+    List<String> scopes,
+    TokenExpiryDto expiry,
+  ) => _guardAsync(
+    () => account.createToken(
+      server: server,
+      token: token,
+      name: name,
+      scopes: scopes,
+      expiry: expiry,
+    ),
+  );
+
+  @override
+  Future<void> changePassword(
+    String server,
+    String token,
+    String current,
+    String next,
+    List<int> revoke,
+  ) => _guardAsync(
+    () => account.changePassword(
+      server: server,
+      token: token,
+      current: current,
+      new_: next,
+      revoke: Int64List.fromList(revoke),
+    ),
+  );
+
+  @override
+  Future<void> checkPassword(String server, String token, String password) =>
+      _guardAsync(
+        () => account.checkPassword(
+          server: server,
+          token: token,
+          password: password,
+        ),
+      );
+
+  @override
+  Future<bool> setTaskwarrior(String server, String token, bool on) =>
+      _guardAsync(
+        () => account.setTaskwarrior(server: server, token: token, on_: on),
+      );
+
+  @override
+  Future<void> verifyResend(String server, String token) =>
+      _guardAsync(() => account.verifyResend(server: server, token: token));
+
+  @override
+  Future<void> resetRequest(String server, String email) =>
+      _guardAsync(() => account.resetRequest(server: server, email: email));
+
+  @override
+  Future<GrantDto> pair(String server, String token) =>
+      _guardAsync(() => account.pair(server: server, token: token));
+
+  @override
+  Future<void> rotateAbort(String server, String token, String password) =>
+      _guardAsync(
+        () => account.rotateAbort(
+          server: server,
+          token: token,
+          password: password,
+        ),
+      );
+
+  @override
+  Future<CommittedDto> rotateCommit(
+    String server,
+    String token,
+    String password,
+    PendingKeyDto pending,
+  ) => _guardAsync(
+    () => account.rotateCommit(
+      server: server,
+      token: token,
+      password: password,
+      pending: pending,
+    ),
+  );
+
+  @override
+  Future<void> deleteAccount(String server, String token, String password) =>
+      _guardAsync(
+        () => account.deleteAccount(
+          server: server,
+          token: token,
+          password: password,
+        ),
+      );
+
+  @override
+  String newKey() => _guard(account.newKey);
+
+  @override
+  String keyWords(String raw) => _guard(() => account.keyWords(raw: raw));
+
+  @override
+  ParsedKeyDto parseKey(String text) =>
+      _guard(() => account.parseKey(text: text));
+
+  @override
+  PairCodeDto parsePairCode(String text) =>
+      _guard(() => account.parsePairCode(text: text));
+
+  @override
+  String pairLink(String server, String grant, String key) =>
+      _guard(() => account.pairLink(server: server, grant: grant, key: key));
+
+  @override
+  StrengthDto strength(String password, List<String> inputs) =>
+      _guard(() => account.strength(password: password, inputs: inputs));
+
+  @override
+  String? legacyKeyServer(String key) =>
+      _guard(() => account.legacyKeyServer(key: key));
+
+  @override
+  Future<ServerProbeDto> probeSession(SessionConfigDto cfg) =>
+      _guardAsync(() => account.probeSession(cfg: cfg));
+
+  @override
+  Future<KeyFoundDto> checkSessionKey(SessionConfigDto cfg) =>
+      _guardAsync(() => account.checkSessionKey(cfg: cfg));
+
+  @override
+  Future<SyncResultDto> syncSession(SessionConfigDto cfg) =>
+      _guardAsync(() => rust.syncSession(cfg: cfg));
+
+  @override
+  Future<JoinCheckDto> checkJoinSession(
+    SessionConfigDto cfg,
+    String? lastClientId,
+  ) => _guardAsync(
+    () => rust.checkJoinSession(cfg: cfg, lastClientId: lastClientId),
+  );
+
+  @override
+  Future<SyncResultDto> joinSession(
+    SessionConfigDto cfg,
+    String? lastClientId,
+    JoinModeDto? mode,
+  ) => _guardAsync(
+    () => rust.joinSession(cfg: cfg, lastClientId: lastClientId, mode: mode),
+  );
+
+  @override
+  Future<RejoinDto> rejoin(SessionConfigDto cfg) =>
+      _guardAsync(() => rust.rejoin(cfg: cfg));
+
+  @override
+  Future<SyncResultDto> uploadSession(SessionConfigDto cfg) =>
+      _guardAsync(() => rust.uploadSession(cfg: cfg));
+
+  @override
+  Future<PendingKeyDto> rotatePrepare(SessionConfigDto cfg, String password) =>
+      _guardAsync(() => rust.rotatePrepare(cfg: cfg, password: password));
+
+  @override
+  Future<void> clear() => _guardAsync(rust.clear);
+
+  @override
+  Future<String?> checkMovedSession(SessionConfigDto cfg) =>
+      _guardAsync(() => keys.checkMovedSession(cfg: cfg));
 }

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/settings.dart';
+import 'package:prio/src/state/sync_controller.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -48,6 +49,9 @@ void goldenTest(
   Future<void> Function(WidgetTester tester)? drive,
   DeviceMode mode = DeviceMode.local,
   String? syncKey,
+  AccountRecord? account,
+  bool signedIn = true,
+  SyncStatus? status,
 }) {
   for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
     testWidgets('${name}_${theme.name}', (tester) async {
@@ -65,6 +69,9 @@ void goldenTest(
           mode: mode,
           theme: theme,
           syncKey: syncKey,
+          account: account,
+          signedIn: signedIn,
+          status: status,
         );
         await tester.pumpAndSettle();
         if (drive != null) await drive(tester);

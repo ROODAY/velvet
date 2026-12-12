@@ -9,14 +9,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:workmanager/workmanager.dart';
 
+import '../account/session_sync.dart';
 import '../core/engine.dart';
 import '../reminders/notifier.dart';
 import '../reminders/reminder_scheduler.dart';
 import '../rust/api/types.dart';
 import '../state/clock.dart';
-import '../state/key_store.dart';
+import '../state/secret_store.dart';
 import '../state/settings.dart';
-import '../state/sync_controller.dart';
 import '../util/bounded.dart';
 import '../state/device_tz.dart';
 import 'pending_actions.dart';
@@ -25,15 +25,17 @@ import 'pending_actions.dart';
 const syncTaskName = 'prio.sync';
 
 /// Everything a background isolate needs, built without any Flutter UI state:
-/// the settings from SharedPreferences, the key store, the process-wide
+/// the settings from SharedPreferences, the secret store, the process-wide
 /// engine (the same directory the app uses; `open` is a no-op if it is
 /// already open) and the reminder scheduler.
 class BackgroundContext {
-  BackgroundContext._(this.engine, this.settings, this.keys, this.scheduler);
+  /// [open] builds the real one; tests pass fakes.
+  @visibleForTesting
+  BackgroundContext(this.engine, this.settings, this.secrets, this.scheduler);
 
-  final RustEngineApi engine;
+  final EngineApi engine;
   final AppSettings settings;
-  final KeyStore keys;
+  final SecretStore secrets;
   final ReminderScheduler scheduler;
 
   static Future<BackgroundContext> open() async {
@@ -66,6 +68,13 @@ class BackgroundContext {
       debugPrint('background setTz failed: ${e.runtimeType}');
     }
     final settings = await bounded('load settings', AppSettings.load(), step);
+    final secrets = SecretStore(settings);
+    try {
+      // The mode needs to know whether a legacy `prio1:` key is stored.
+      await bounded('secret store read', secrets.legacyKey.refreshFlag(), step);
+    } on Object catch (e) {
+      debugPrint('background secret store unavailable: ${e.runtimeType}');
+    }
     final notifier = LocalNotifier(FlutterLocalNotificationsPlugin());
     // Taps are handled by the app, not here.
     await bounded('notifier init', notifier.init((_) {}), step);
@@ -75,24 +84,33 @@ class BackgroundContext {
       notifier,
       const Clock(),
     );
-    return BackgroundContext._(engine, settings, KeyStore(), scheduler);
+    return BackgroundContext(engine, settings, secrets, scheduler);
   }
 
-  /// Syncs with the stored server when the device is in synced mode, with
-  /// the app's move check (a missing server is first filled from the key).
+  /// One sync attempt when the device is in synced mode: the app's own
+  /// (`syncAttempt`), with its move check. It reads every secret fresh,
+  /// makes no request without a stored session, never writes a session, and
+  /// never adopts a pending key.
   /// Never throws: an unreachable server (or any other failure) is normal
-  /// here, the next run tries again. Only the error's kind or type is logged,
-  /// never its text.
+  /// here, the next run tries again. Only the status and the error's kind or
+  /// type are logged, never its text.
   Future<void> syncIfSynced() async {
     if (settings.mode != DeviceMode.synced) return;
     try {
-      await backfillServerUrl(settings, keys, engine);
-      final key = await keys.read();
-      if (key == null) return;
-      final out = await syncWithServer(engine, settings, key, DateTime.now());
-      if (out == null) debugPrint('background sync skipped: no server');
-    } on PrioException catch (e) {
-      debugPrint('background sync failed: ${e.kind}');
+      final a = await syncAttempt(
+        SessionDeps(
+          engine: engine,
+          settings: settings,
+          secrets: secrets,
+          background: true,
+        ),
+      );
+      if (a.status != SyncStatus.idle) {
+        debugPrint(
+          'background sync: ${a.status.name}'
+          '${a.failure == null ? '' : ' (${a.failure})'}',
+        );
+      }
     } on Object catch (e) {
       debugPrint('background sync failed: ${e.runtimeType}');
     }

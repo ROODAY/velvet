@@ -1,6 +1,6 @@
 # Handoff: next session
 
-Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, and 2026-12-11 when plan 2 (core and CLI) and then plan 3 (web) were done, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **plans 1 (the server), 2 (core and CLI) and 3 (web) are done; plan 4 (Android) is next** (see D). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
+Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, and 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **plans 1 (the server), 2 (core and CLI), 3 (web) and 4 (Android) are done; plan 5 (deployment and migration) is next** (see D). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
 ## State of the world
 
@@ -113,7 +113,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 1. **The server: done** (merged as PR #22). Plan 2 branches from `public/main`.
 2. **Core and CLI: done** ([plan](plans/2026-12-10-accounts-2-core-cli.md); PR from `feat/accounts-core`). What it built is under "What plan 2 built" below.
 3. **Web: done** ([plan](plans/2026-12-11-accounts-3-web.md); PR from `feat/accounts-web`). What it built is under "What plan 3 built" below.
-4. Android: as web, plus QR scanning and `tool/e2e.sh` scenarios.
+4. **Android: done** ([plan](plans/2026-12-11-accounts-4-android.md); PR from `feat/accounts-android`). What it built is under "What plan 4 built" below.
 5. Deployment and migration: compose, Caddyfile, `docs/self-hosting.md`, a migration rehearsal on throwaway data, the owner's compose PR, release.
 
 **What plan 1 built** (`crates/prio-server`, image `ghcr.io/rooday/prio-server`, operator docs in [`deploy/server/README.md`](../../deploy/server/README.md)):
@@ -174,7 +174,34 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 
 **Plan 1's deferred plan-3 items, done in plan 3:** invites survive `409 email_taken`; names are bounded (`name_invalid`); the web explains the `pair` scope ("A token with pair can set up devices, which is as strong as a device."); `423 rotation_in_progress` offers to cancel the replacement; a late write's `401 signed_out` reads as signed out. Also from "For plans 3–4": the web's `parseJoinInput` is gone: setup codes and legacy `prio://join` links go through the core's parser.
 
-**For plan 4 (Android):**
+**What plan 4 built** (Android; [plan](plans/2026-12-11-accounts-4-android.md); PR from `feat/accounts-android`):
+- **The bridge** (`apps/mobile/rust`): the account API and key forms, pairing codes, strength, and session sync (`sync_session`, `join_session`, `probe_session`, rejoin, upload, key check). Errors carry an optional `code`, as the web's do. The `prio1:` sync, join and probe ops are gone.
+- **Sign-in** is one Dart state machine, `account/signin.dart`, a port of the web's `engine/signin.ts` with the same key rules and steps. The session is held in memory until every step succeeds.
+- **Session sync** (`account/session_sync.dart`) is shared by the app and the background task. The background never adopts a pending key or writes the account: it reports `rotationUnfinished`, and the app adopts on its next sync. Failures are judged against the adopted session.
+- **Storage:** `SecretStore` (Android secure storage) holds the session token, the encryption key, a pending key and a 0.3.x legacy `prio1:` key. The legacy key is read once to sign in without a key, then deleted. The preferences hold `serverUrl`, `account`, `lastClientId` and `mode`. A 0.3.x device's sign-in starts at its key's server.
+- **Statuses** as the web's: `signedOut`, `emailUnconfirmed`, `rotationInProgress`, `rotationUnfinished`, `disabled`, `moved`, plus `historyMismatch`, `uploadPending` and `unknownAccount` with their offers. A server move is followed through the session route.
+- **UI:** Welcome (Create account, Sign in, Set up with a code, Use on this device only), the strength meter, the QR scan for setup codes, and Settings → Account and devices (password change, sign out with or without the device's data, delete account, devices and tokens with revoke, setup code with QR and countdown, Show and Replace encryption key through `prio_core::rotation`, cancel a replacement, Taskwarrior). The Server → Change row is gone. Copying a secret goes through one `copySecret()` helper.
+- **Tests:** goldens for Settings on a session and Account and devices; `tool/e2e.sh` runs on accounts (no `ALLOW_ANY_CLIENT`) with the new `signin_codes_and_signout` scenarios and a new `accounts` group in CI.
+- **Web e2e:** the 65 s wait in the local-only test is gone. `page.clock` can't reach the worker's 60 s sync timer: with the clock installed and 65 s run, 0 `/sync` requests happened; with a real 65 s wait, 1 did. So an e2e-only `testTick` request (gated on `VITE_E2E`, like `testNow` and `testTz`) runs the timer's callback once.
+- **Docs:** the manual checklist's Android section and D now run on accounts (C2, C7, C10-C14, Android in D).
+
+**Left for plan 5** (the legacy paths, after the owner's devices have moved):
+- `prio1:` keys, `prio://join` links, and the hidden CLI commands `key-generate`, `key-set` and `key-info`. `tool/e2e.sh`'s `migration_from_0_3` scenario still uses `key-generate` and `key-info`, and the web's migration test still signs a `prio1:` device in.
+- `ALLOW_ANY_CLIENT` in CI's image smoke test and in prio-core's tests through prio-server.
+- The root README's web lines (**Create new key**) and `docs/self-hosting.md`.
+
+**Deferred from plan 4** (minors from its reviews; details in `.superpowers/sdd/2026-12-11-accounts-4-android/progress.md`, which is excluded from git and exists only on this machine):
+- The e2e harness's new `accounts` group in `.github/workflows/ci.yml` has not run on CI. A Linux runner has no `/dev/tty`, so the CLI's stdin handling should match the local run, but that's unverified.
+- `tool/e2e.sh` has Windows workarounds: `cli login` runs without `--key-stdin` (it hangs on `CONIN$`; stdin lines are read in the same order), and `PRIO_CODE` is base64url-encoded (`cmd.exe` splits the code at `&`; `e2eCode()` decodes it).
+- `copySecret` sets Android's sensitive-content flag on API 33 and newer only; older versions get a plain clip.
+- No bridge test calls `probe_session` directly (the e2e `server_upload_and_switch` scenario does).
+- After sign-out or account deletion, the Account screen pops one frame late (`_leave`), because go_router's refresh would bring the page back. Check it on the emulator for a one-frame flash.
+- A secret shown on Account (words, setup code) survives while a child page (Change password, Create token) covers it. It clears on Hide or when Account closes.
+- A session revoked while a child page of Account is open is noticed on the next notify, not at once.
+- An upgraded install keeps its stale `pendingUpload` SharedPreferences entry. Nothing reads it.
+- Parked from Task 4: `PendingKeyDto`'s `TryFrom` should use `parse_raw`; the test `FakeEngine`'s sync ignores `failNext`; the `clear()` test doesn't assert the task is present first.
+
+**For plan 4 (Android), as written before it was built:**
 - Android needs the same ops as the web: sign-in (the same key rules and steps), pairing by QR, Settings → Account and devices, the statuses above, and key rotation through `prio_core::rotation` (don't re-implement the sequence). Remove `ALLOW_ANY_CLIENT` from `tool/e2e.sh` and from `docs/testing/manual-regression.md` and CONTRIBUTING then.
 - The hidden CLI legacy commands (`key-generate`, `key-set`, `key-info`) stay until `tool/e2e.sh` stops using them.
 - The rejoin guard still counts tasks, not lists (ruling R12, above).

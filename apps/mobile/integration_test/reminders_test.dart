@@ -20,6 +20,7 @@ import 'package:prio/src/reminders/notifier.dart';
 import 'package:prio/src/reminders/reminder_scheduler.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/clock.dart';
+import 'package:prio/src/state/secret_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/ui/task/task_detail_screen.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -31,11 +32,22 @@ import 'support.dart';
 import 'test_log.dart';
 
 class _Rig {
-  _Rig(this.engine, this.settings, this.plugin, this.scheduler);
+  _Rig(this.engine, this.settings, this.plugin, this.scheduler)
+    : secrets = SecretStore(settings);
   final RustEngineApi engine;
   final AppSettings settings;
+  final SecretStore secrets;
   final FlutterLocalNotificationsPlugin plugin;
   final ReminderScheduler scheduler;
+
+  /// Signs in to the CLI's account with the e2e setup code.
+  Future<void> signIn() async {
+    final code = e2eCode();
+    expect(code, isNotNull, reason: 'run through tool/e2e.sh');
+    await signInWithCodeTo(engine, settings, secrets, code!);
+  }
+
+  Future<void> sync() => syncStoredSession(engine, settings, secrets);
 }
 
 Future<_Rig> _boot() async {
@@ -177,9 +189,8 @@ void main() {
   // syncs and the reminder fires at once, marked late.
   loggedTestWidgets('late_after_sync', (tester) async {
     final r = await _boot();
-    final key = e2eKey();
-    expect(key, isNotNull, reason: 'run through tool/e2e.sh');
-    await r.engine.sync(e2eServer()!, key!);
+    await r.signIn();
+    await r.sync();
     await r.scheduler.replan();
     expect(await _activeTitles(r), contains('Late: E2E late'));
   });
@@ -189,7 +200,6 @@ void main() {
   // completes both with the CLI and syncs; after the next phone sync neither
   // may remain, neither pending nor posted.
   loggedTestWidgets('complete_elsewhere_cancels', (tester) async {
-    final key = e2eKey()!;
     // A clean slate: an earlier run on this device may already have posted
     // and recorded "E2E elsewhere shown" (it is due by then, and the app is
     // not always uninstalled between runs), and a recorded reminder is never
@@ -199,7 +209,8 @@ void main() {
     await prefs.remove('armedReminders');
     final r = await _boot();
     await r.plugin.cancelAll();
-    await r.engine.sync(e2eServer()!, key);
+    await r.signIn();
+    await r.sync();
     await r.scheduler.replan();
     expect(await _pendingTitles(r), contains('E2E elsewhere'));
     // Posted as "Late: …" once it is five minutes overdue (a slow runner).
@@ -219,7 +230,7 @@ void main() {
     var gone = false;
     for (var i = 0; i < 40 && !gone; i++) {
       await Future<void>.delayed(const Duration(seconds: 2));
-      await r.engine.sync(e2eServer()!, key);
+      await r.sync();
       await r.scheduler.replan();
       gone =
           !(await _pendingTitles(r)).contains('E2E elsewhere') &&

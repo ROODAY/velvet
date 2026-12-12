@@ -16,13 +16,14 @@ Record each run in the PR description, using the table at the end.
    ```sh
    wsl -e docker build -f deploy/server/Dockerfile -t prio-server:test .
    wsl -e docker run -d --name prio-regress -p 8080:8080 \
-     -e ALLOW_ANY_CLIENT=true -e SIGNUP=open -e RATE_SIGNUP_PER_HOUR=1000 \
+     -e SIGNUP=open -e RATE_SIGNUP_PER_HOUR=1000 \
      -e WEB_URL=http://localhost:5173 \
      -v prio-regress-data:/data prio-server:test
    curl -s http://localhost:8080/    # → "Prio server v…"
    ```
    To clean up afterwards: `wsl -e docker rm -f prio-regress && wsl -e docker volume rm prio-regress-data`.
-   `ALLOW_ANY_CLIENT` is for the Android app only: it syncs over the plain route until plan 4 moves it to accounts. Drop it from this page then. `RATE_SIGNUP_PER_HOUR` is raised because the pass creates several throwaway accounts from one IP.
+   `RATE_SIGNUP_PER_HOUR` is raised because the pass creates several throwaway accounts from one IP.
+   Don't run the web e2e (`npm run e2e`) during the pass. Its tests start their own prio-server on `127.0.0.1:8080`, which takes that address from the container, and the emulator's `10.0.2.2:8080` then reaches the test server. Before starting, check that `netstat -ano | grep 8080` shows no `prio-server.exe`.
 2. **CLI.** Build with `cargo build -p prio-cli`, then use `alias prio="target/debug/prio --data $(mktemp -d)"` for each device you simulate.
 3. **Web.** In `apps/web`, run `npm run wasm` (it needs the LLVM env from CONTRIBUTING), then `npm run dev`. Open `http://localhost:5173` in a new Chrome tab.
 4. **Android.** Start the `Medium_Phone_API_36.0` emulator, then run `flutter run` in `apps/mobile`. The emulator reaches the host at `http://10.0.2.2:8080`.
@@ -38,7 +39,7 @@ Record each run in the PR description, using the table at the end.
 | A5 | Make an edit offline on device 2. On device 1, run `prio key rotate`. Then run `prio sync` on device 2, followed by `prio login` with the new words. | Device 2 is told it is signed out, then that the key was replaced. The offline edit survives ("1 change from this device was added after the key change."). |
 | A6 | `prio devices`, then `prio devices revoke <device 2>`. | Device 2's next sync says "Signed out." |
 | A7 | `prio logout`, then `prio show`. | Tasks are still shown locally. Sync asks you to sign in. |
-| A8 | `prio taskwarrior on`, then `prio taskwarrior off`. | Both succeed. With the switch off, the plain-route Android device is refused. |
+| A8 | `prio taskwarrior on`, then `prio taskwarrior off`. | Both succeed. With the switch off, a plain-route client (Taskwarrior) is refused. |
 
 ## B. Web (Chrome)
 
@@ -65,27 +66,32 @@ The web keeps the default server on the sign-in form, `http://localhost:5173/syn
 
 ## C. Android (emulator)
 
-Always a full pass on the emulator, even when the change is web-only: prio-core sits under the app. Until plan 4, the app uses keys on the plain route (the server's `ALLOW_ANY_CLIENT`).
+Always a full pass on the emulator, even when the change is web-only: prio-core sits under the app. The app signs in to accounts like the web does, so start from an account made in the web (B1) or on the emulator (C2).
 
 | ID | Steps | Expected |
 |---|---|---|
 | C1 | Look at the launcher icon. Long-press for the themed icon with Material You themed icons on, if available. | The new Prio icon, unclipped. The themed version is the plain mark. |
-| C2 | First run. Create a new key with server `http://10.0.2.2:8080`. | Onboarding finishes. Sync shows OK. |
+| C2 | First run. Create an account with server `http://10.0.2.2:8080`, a throwaway email and a password: watch the strength meter while typing. | The 24 words show once, with the save-these note. The meter moves with the password. After confirming the words, the list is empty and Sync shows OK. |
 | C3 | Use the add button's bottom sheet: title, details, date and star. | The task appears at the top of the list. |
 | C4 | Complete a task with its circle, then tap Undo within about 2 seconds (the sync after an edit ends the undo). A sideways swipe switches lists; it doesn't complete. Long-press and drag to reorder. Drag right or left to make or unmake a subtask. | Each works and survives an app restart. |
 | C5 | Open the task detail screen. Edit every field, including repeat and move to another list. | All changes persist. |
 | C6 | Set a timed task 2 minutes ahead and wait. | The notification shows with the new small icon (the white mark). Tapping it opens the task. |
-| C7 | Join a plain-route key shared with a CLI dir (`prio key-generate --server http://10.0.2.2:8080` on a fresh dir (a hidden legacy command), then "Join with existing key" in the app), then edit on both sides. | Changes flow both ways. |
+| C7 | Set up the app with a setup code, on a fresh install, twice. First from the web: Settings → Account and devices → Set up another device, then "Set up with a code" in the app and paste it. Then from the CLI: `prio pair` on a signed-in dir, and paste that code. Edit on both sides each time. On the emulator, a code made in the web or the CLI names `127.0.0.1` or `localhost`, which the emulator can't reach: before pasting, replace its `server=` value with `http%3A%2F%2F10.0.2.2%3A8080`. | The app signs in with no password and no key, then syncs. Changes flow both ways. A used or expired code is refused. |
 | C8 | Turn on dark mode, and dynamic colour if supported. | No unreadable text or broken surfaces. |
 | C9 | Throughout the pass, watch for ANRs, jank, or CPU stuck high (`adb shell top -n 1`). | None. |
+| C10 | On a fresh install, open "Set up with a code" and tap "Scan a QR code". Show the web's setup QR to the emulator's camera: Extended controls → Camera → virtual scene, with an image of the QR on the wall. If the emulator can't show it, record "checked by the widget test only". | The scan signs the app in, as C7 does. |
+| C11 | Settings → Account and devices → Sign out, then Settings → Sign in with the same email and password. | Signed out, the tasks stay. Signing back in asks for no key and syncs. |
+| C12 | Settings → Account and devices: revoke the CLI device from C7, show a setup code (check its QR and countdown), create a token (shown once), then change the password with "sign out other devices" ticked. | The revoked CLI's next `prio sync` says it is signed out. The setup code shows with the warning about sharing it. The token shows once. The password change signs the other devices out. |
+| C13 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). In the web, which is signed in on this account, run a sync. | Show gives the 24 words. Replace shows new words once. The web is signed out, signs in with the new words, and syncs. |
+| C14 | Revoke the app's session from the web (Devices → Revoke), then open the app or tap Sync now. | The app reads "Signed out" and keeps its tasks. Signing in again works. |
 
 ## D. Cross-client
 
-Until plan 4, the web (accounts only) and Android (plain-route keys only) can't share an account: D runs with the web and the CLI on one account. Android joins D in plan 4.
+Put Android and the web on one account. Where a step names two clients, use Android on one side and the web or the CLI on the other.
 
 | ID | Steps | Expected |
 |---|---|---|
-| D1 | Put the web and the CLI on one account. Complete a repeating task offline on both, then sync both. | Exactly one successor exists. |
+| D1 | Put Android and the web (or the CLI) on one account. Complete a repeating task offline on both, then sync both. | Exactly one successor exists. |
 | D2 | Rename a list on one client while adding a task to it offline on another. | The rename holds, and the offline task arrives in an auto-surfaced list with the old name (the v1 spec §7 trade-off). Nothing is lost. |
 
 ## Record
@@ -97,7 +103,7 @@ Manual regression (docs/testing/manual-regression.md), <date>, <commit>
 Server: prio-server <version> in WSL Docker
 A1-A8: pass | fail (<id>: <what happened>)
 B1-B16: …
-C1-C9: …
+C1-C14: …
 D1-D2: …
 Skipped: <id> (<why>)
 ```

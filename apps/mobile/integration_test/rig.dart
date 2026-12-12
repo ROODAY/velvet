@@ -5,10 +5,12 @@ import 'dart:io';
 
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:prio/src/account/account_service.dart';
+import 'package:prio/src/account/signin.dart';
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/clock.dart';
-import 'package:prio/src/state/key_store.dart';
+import 'package:prio/src/state/secret_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -18,14 +20,12 @@ import 'support.dart';
 
 export 'marker.dart';
 
-/// Prints a marker the host script (`tool/e2e.sh`) waits for.
-
 class Rig {
-  Rig(this.engine, this.settings, this.keys, this.sync);
+  Rig(this.engine, this.settings, this.secrets, this.sync);
 
   final RustEngineApi engine;
   final AppSettings settings;
-  final KeyStore keys;
+  final SecretStore secrets;
   final SyncController sync;
 
   String get today => DateTime.now().toIso8601String().substring(0, 10);
@@ -73,23 +73,67 @@ class Rig {
   String idOfOpen(String title) =>
       view().open.firstWhere((n) => n.task.title == title).task.id;
 
-  /// The server of the `tool/e2e.sh` run.
-  String get server => e2eServer()!;
+  /// The server of the `tool/e2e.sh` run, as the emulator reaches it.
+  String get server => e2eServer();
 
-  /// What the Join screen does: check, join (syncing held), keep the key and
-  /// server. Returns the check so a test can assert on what the two sides
-  /// held.
-  Future<JoinCheckDto> join(String key, {JoinModeDto? mode}) async {
-    final check = await engine.checkJoin(server, key, settings.lastClientId);
-    await sync.holdForJoin(() async {
-      await engine.join(server, key, settings.lastClientId, mode);
-      await keys.write(key);
-      settings.serverUrl = server;
-      settings.lastClientId = engine.keyClientId(key);
-    });
-    settings.mode = DeviceMode.synced;
-    return check;
+  /// The app's sign-in machine and account ops over this rig's stores.
+  late final SignIn signIn = SignIn(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    deviceName: () async => e2eDeviceName,
+  );
+  late final AccountService accounts = AccountService(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    sync: sync,
+    signIn: signIn,
+  );
+
+  /// Every step of the last sign-in, its [DoneStep] last.
+  final List<SignInStep> steps = [];
+
+  Future<DoneStep> _signIn(
+    Future<SignInStep> Function() start,
+    SignInChoice? choice,
+  ) {
+    steps.clear();
+    return answerSteps(
+      () => accounts.signInOp(start),
+      (c) => accounts.signInOp(() => signIn.continueWith(c)),
+      choice: choice,
+      seen: steps,
+    );
   }
+
+  /// Signs in with a setup [code] as the Sign in screen does
+  /// (`SignIn.redeemCode`), answering each step: the words are saved,
+  /// [choice] answers a question, an upload step uploads.
+  Future<DoneStep> signInWithCode(String code, {SignInChoice? choice}) =>
+      _signIn(() => signIn.redeemCode(code), choice);
+
+  /// Signs up on [on] (default [server]), likewise.
+  Future<DoneStep> signUp(
+    String email,
+    String password, {
+    String? on,
+    SignInChoice? choice,
+  }) => _signIn(
+    () => signIn.signup(on ?? server, email, password, null),
+    choice,
+  );
+
+  /// Signs in with a password on [server], likewise.
+  Future<DoneStep> logIn(
+    String email,
+    String password, {
+    SignInChoice? choice,
+  }) => _signIn(() => signIn.login(server, email, password), choice);
+
+  /// One sync through the stored session, as the bridge reports it.
+  Future<SyncResultDto> syncSession() =>
+      syncStoredSession(engine, settings, secrets);
 }
 
 /// Opens the engine over the app's own directory, like `main()` does. One
@@ -104,16 +148,17 @@ Future<Rig> bootRig() async {
   final engine = RustEngineApi();
   await engine.open(dir.path, zone);
   final settings = await AppSettings.load();
-  final keys = KeyStore();
+  final secrets = SecretStore(settings);
+  await secrets.legacyKey.refreshFlag();
   final sync = SyncController(
     engine,
     settings,
-    keys,
+    secrets,
     const Clock(),
     debounce: const Duration(milliseconds: 200),
     interval: const Duration(seconds: 3),
   );
-  return Rig(engine, settings, keys, sync);
+  return Rig(engine, settings, secrets, sync);
 }
 
 /// Polls [check] every half second until it holds, for at most [within].

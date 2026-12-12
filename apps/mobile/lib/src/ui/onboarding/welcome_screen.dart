@@ -1,17 +1,44 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../state/settings.dart';
+import '../../core/engine.dart';
+import '../account/sign_in_flow.dart';
 import '../scope.dart';
 import '../theme.dart';
+import '../common/inline_error.dart';
 
-/// The first screen: Create a key, Join with one, or stay on this device.
-class WelcomeScreen extends StatelessWidget {
+/// The first screen: Create account, Sign in, Set up with a code, or stay on
+/// this device. Create account is always offered: there is no server yet
+/// (the form says when a server takes no new accounts).
+class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  State<WelcomeScreen> createState() => _WelcomeScreenState();
+}
+
+class _WelcomeScreenState extends State<WelcomeScreen> {
+  String? _error;
+
+  Future<void> _localOnly() async {
     final scope = PrioScope.of(context);
+    setState(() => _error = null);
+    try {
+      await scope.accounts.chooseLocalOnly();
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(
+        () => _error = e is PrioException
+            ? e.message
+            : "Couldn't switch to this device only. Try again.",
+      );
+      return;
+    }
+    // Leaving Welcome (the mode changed) calls `hooks.onLeftWelcome`.
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     return Scaffold(
       backgroundColor: cardColor(Theme.of(context).colorScheme),
@@ -32,35 +59,56 @@ class WelcomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Your tasks are encrypted with a sync key that only you '
-                    'hold. Start a new one, join with a key from another '
-                    'device, or use Prio on this device only.',
+                    'Sign in to sync your tasks across devices, or use Prio '
+                    'on this device only.',
                     textAlign: TextAlign.center,
                     style: text.bodyLarge,
                   ),
                   const SizedBox(height: 32),
                   FilledButton(
-                    onPressed: () => context.push('/pair/create'),
-                    child: const Text('Create new key'),
+                    onPressed: () => context.push('/signup'),
+                    child: const Text('Create account'),
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton(
-                    onPressed: () => context.push('/pair/join'),
-                    child: const Text('Join with existing key'),
+                    onPressed: () => context.push('/signin'),
+                    child: const Text('Sign in'),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () => context.push('/code'),
+                    child: const Text('Set up with a code'),
                   ),
                   const SizedBox(height: 12),
                   TextButton(
-                    onPressed: () {
-                      scope.settings.mode = DeviceMode.local;
-                      scope.hooks.onLeftWelcome();
-                    },
+                    onPressed: _localOnly,
                     child: const Text('Use on this device only'),
                   ),
+                  if (_error case final e?) InlineError(e),
                 ],
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// [SignInFlow] opened from Welcome: the server field starts at the last used
+/// server; done leaves Welcome for the board.
+class WelcomeSignIn extends StatelessWidget {
+  const WelcomeSignIn(this.start, {super.key});
+
+  final SignInStart start;
+
+  @override
+  Widget build(BuildContext context) {
+    return SignInServer(
+      builder: (context, server) => SignInFlow(
+        start: start,
+        server: server,
+        onDone: (_) => context.go('/'),
       ),
     );
   }

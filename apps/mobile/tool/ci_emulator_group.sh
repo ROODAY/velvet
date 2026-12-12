@@ -21,7 +21,7 @@ run() { local t="$1"; shift; echo "== $* (timeout ${t}s)"; timeout "$t" "$@"; }
 scenario() { run "$1" tool/e2e.sh "$2"; }
 
 case "$GROUP" in
-  integration | smoke-reminders | sync-a | sync-b | workers | perf) ;;
+  integration | smoke-reminders | sync-a | sync-b | accounts | workers | perf) ;;
   *) echo "unknown group: $GROUP" >&2; exit 2 ;;
 esac
 
@@ -42,10 +42,12 @@ tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
       scenario 600 smoke
       scenario 900 reminders
       ;;
-    # The scenarios of `tool/e2e.sh sync`, in two halves of about the same
+    # The scenarios of `tool/e2e.sh sync`, in three parts of about the same
     # length: sync-a is seven `flutter test` runs of short tests, sync-b five
-    # runs with longer waits (a server restart, a force-stop, a zone change).
-    # The first scenario of a group also pays for the Gradle warm-up.
+    # runs with longer waits (a server restart, a force-stop, a zone change),
+    # accounts the sign-in scenarios (a revoked session and a force-stop, a
+    # key rotation, a 0.3.x device). The first scenario of a group also pays
+    # for the Gradle warm-up.
     sync-a)
       scenario 900 create_join_local_modes
       scenario 420 both_directions_with_cli
@@ -56,6 +58,11 @@ tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
       scenario 600 persists_across_force_stop
       scenario 480 offline_then_online
       scenario 420 tz_change_replans
+      ;;
+    accounts)
+      scenario 900 signin_codes_and_signout
+      scenario 600 rotation_with_cli
+      scenario 420 migration_from_0_3
       ;;
     workers)
       for s in worker_syncs worker_foreground action_complete worker_unreachable; do

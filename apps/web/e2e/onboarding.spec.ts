@@ -341,7 +341,6 @@ async function signInFromSettings(b: Page, email: string, words: string) {
 const question = (page: Page) => page.getByRole("dialog", { name: "This account already has tasks. What should happen to the tasks on this device?" });
 
 test("local only makes no sync requests", async ({ freshPage: page }) => {
-  test.setTimeout(150_000);
   await page.addInitScript(noShared);
   await openApp(page, { paired: false });
   await page.getByRole("button", { name: "Use on this device only" }).click();
@@ -354,12 +353,41 @@ test("local only makes no sync requests", async ({ freshPage: page }) => {
   await page.evaluate(() => window.__prio!.call({ op: "poke", reason: "focus" }));
   await page.evaluate(() => window.__prio!.call({ op: "sync" }));
   await add(page, "Another one");
-  await page.waitForTimeout(65_000); // past the worker's 60 s timer
+  // The worker's 60 s timer: page.clock cannot reach it, so the e2e-only `testTick` runs its callback once.
+  await page.evaluate(() => window.__prio!.call({ op: "testTick" }));
   await page.reload();
   await expect(exactTitle(page, "Only here")).toBeVisible();
   expect(requests.filter((u) => u.includes("/sync"))).toEqual([]);
   await expect(page.getByRole("button", { name: /sync/i })).toHaveCount(0);
   expect(await deviceMode(page)).toBe("local");
+});
+
+test("the timer's tick syncs a signed-in page exactly once", async ({ freshPage: page }) => {
+  await page.addInitScript(noShared);
+  await openApp(page, { paired: false });
+  await signUp(page);
+  await expect(board(page)).toBeVisible();
+  expect((await sync(page)).status).toBe("idle");
+  // Worker request events arrive on their own channel, in the order the worker made them. A sync of our own, waited for
+  // by its request event, is a barrier: when it shows, every request made before it (the sign-in's) has shown too.
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(r.url()));
+  const synced = () => requests.filter((u) => u.includes("/sync")).length;
+  const barrier = async () => {
+    const seen = page.waitForRequest((r) => r.url().includes("/sync"));
+    await sync(page);
+    await seen;
+  };
+  await barrier();
+  const before = synced();
+  // The tick resolves after its sync has finished, so the request is already made; its event may still be on the way.
+  const tickRequest = page.waitForRequest((r) => r.url().includes("/sync"));
+  await page.evaluate(() => window.__prio!.call({ op: "testTick" }));
+  await tickRequest;
+  expect(synced()).toBe(before + 1);
+  // Nothing else came from the tick: a second barrier sync adds exactly its own request.
+  await barrier();
+  expect(synced()).toBe(before + 2);
 });
 
 test("join with data on both sides asks, and merge keeps both", async ({ freshPage: a }) => {
