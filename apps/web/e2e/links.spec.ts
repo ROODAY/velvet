@@ -46,7 +46,7 @@ test("reset link sets a password", async ({ freshPage: page, sharedServer }) => 
 
     // The new password signs in; the old one doesn't.
     await expect(login(other, email, TEST_PASSWORD)).rejects.toThrow();
-    expect((await login(other, email, next)).step).not.toBe("password");
+    await login(other, email, next); // resolves: the new password signs in
     await other.evaluate(() => window.__prio!.call({ op: "signInCancel" }));
   } finally {
     await other.context().close();

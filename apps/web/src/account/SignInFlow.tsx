@@ -96,7 +96,6 @@ type Waiting = Exclude<SignInStep, { step: "done" } | { step: "unconfirmed" }>;
 export function SignInFlow({ start, server: initialServer, email: initialEmail, invite: initialInvite, fixedServer = false, onDone, onBack }: Props) {
   const engine = useEngine();
   const snack = useSnack();
-  const [form] = useState<SignInStart>(start);
   const [server, setServer] = useState(initialServer ?? ownSyncUrl(location.origin));
   const [email, setEmail] = useState(initialEmail ?? "");
   const [password, setPassword] = useState("");
@@ -349,7 +348,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     />
   );
 
-  if (form === "create") {
+  if (start === "create") {
     const showInvite = known?.signup === "invite" || (initialInvite ?? null) !== null;
     const submit = () => void run({ op: "signup", server, email, password, invite: invite.trim() === "" ? null : invite.trim() });
     return (
@@ -376,7 +375,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     );
   }
 
-  if (form === "signin") {
+  if (start === "signin") {
     const submit = () => void run({ op: "login", server, email, password });
     return (
       <Box component="form" noValidate onSubmit={(e) => {

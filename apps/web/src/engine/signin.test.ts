@@ -210,7 +210,7 @@ describe("sign-in", () => {
     expect(await f.signIn.signup(SERVER, EMAIL, "pw", null)).toEqual({ step: "words", words: "words of the new key" });
     expect(await f.signIn.continue("words_saved")).toEqual({ step: "unconfirmed" });
     expect(stored(f)).toEqual(["account", "encryptionKey", "server", "session"]);
-    expect(f.log.at(-1)).toBe("put session");
+    expect(f.log.filter((l) => l.startsWith("put ")).at(-1)).toBe("put session");
     expect(f.log).not.toContain("logout");
   });
 
@@ -320,9 +320,12 @@ describe("sign-in", () => {
   // Rule 8: success and failure.
   it("success stores the session last", async () => {
     const f = fakes({ pendingKey: { client_id: OTHER, old_client_id: ID, key: NEW_KEY }, server: SERVER, lastClientId: ID });
+    f.kv.set("syncKey", `prio1:${ID}:${KEY}`);
     // A pending key of another client id that isn't this account's (none was stored) stays.
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
+    // A stale 0.3.x key goes once signed in.
+    expect(f.kv.has("syncKey")).toBe(false);
     const puts = f.log.filter((l) => l.startsWith("put "));
     expect(puts).toEqual(["put encryptionKey", "put account", "put lastClientId", "put server", "put session"]);
     expect(f.kv.has("pendingKey")).toBe(true);

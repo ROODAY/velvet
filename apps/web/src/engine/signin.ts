@@ -9,7 +9,7 @@ import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import { type SignInStep, toErrorBody } from "./rpc";
 import { type SessionConfig, pendingOutcome } from "./session";
-import type { AccountRecord, Settings } from "./settings";
+import { type AccountRecord, type Settings, STALE_03_KEY } from "./settings";
 
 /** A new session, as the core's `signup`, `login` and `redeem` give it. */
 export type Signed = { token: string; client_id: string; key_format: number };
@@ -336,7 +336,7 @@ export function createSignIn(deps: SignInDeps) {
     return { step: "done", applied };
   }
 
-  /** Rule 8: stores the sign-in, the session last; then settles a pending key. */
+  /** Rule 8: stores the sign-in, the session last; then deletes a stale 0.3.x key and settles a pending key. */
   async function store(p: Pending, joined: boolean) {
     // Cancelled while its join ran (cancel doesn't wait): its session is revoked, so nothing may be stored.
     if (pending !== p) throw coreError("invalid_input", CANCELLED);
@@ -350,6 +350,7 @@ export function createSignIn(deps: SignInDeps) {
     await s.put("session", p.signed.token);
     // Signed in from here on: what's left only warns.
     try {
+      await s.del(STALE_03_KEY); // cleanup only: nothing reads it
       const pk = await s.get("pendingKey");
       if (pk !== null) {
         // A pending key is settled by the account's client id; one of another account is never dropped (it may be

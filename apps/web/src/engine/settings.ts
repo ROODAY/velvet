@@ -25,8 +25,8 @@ export type SettingsMap = {
 export type SettingName = keyof SettingsMap;
 
 /**
- * Where Prio 0.3.x kept its `prio1:` sync key. Cleanup only: nothing reads it; forgetting this device's account
- * deletes it.
+ * Where Prio 0.3.x kept its `prio1:` sync key. Cleanup only: nothing reads it; a successful sign-in and forgetting this
+ * device's account delete it.
  */
 export const STALE_03_KEY = "syncKey";
 

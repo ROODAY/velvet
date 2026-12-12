@@ -270,7 +270,7 @@ describe("settleAborted", () => {
 
 describe("local only", () => {
   it("clear removes a stale syncKey", async () => {
-    // Nothing reads a 0.3.x `prio1:` key: the paths that forget this device's account delete it too.
+    // Nothing reads a 0.3.x `prio1:` key: the paths that forget this device's account delete it (a sign-in does too).
     const kv = memoryKv({ lastClientId: ID });
     kv.data.set("syncKey", "prio1:abc");
     const s = createSettings(kv);
