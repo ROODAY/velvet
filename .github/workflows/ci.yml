@@ -612,13 +612,13 @@ jobs:
           channel: stable
           cache: true
       # Open to signups with the rate limits raised: tool/e2e.sh signs up
-      # throwaway accounts. DATA_DIR stays exported for its `prio-server
-      # admin` (migration_from_0_3).
+      # throwaway accounts. Its data dir is exported as E2E_SERVER_DATA_DIR
+      # for e2e.sh's `prio-server admin` (migration_from_0_3).
       - name: Build and start prio-server (the emulator reaches it as 10.0.2.2:8080)
         run: |
           cargo build -p prio-server
           mkdir -p "$RUNNER_TEMP/prio-server"
-          echo "DATA_DIR=$RUNNER_TEMP/prio-server" >> "$GITHUB_ENV"
+          echo "E2E_SERVER_DATA_DIR=$RUNNER_TEMP/prio-server" >> "$GITHUB_ENV"
           LISTEN=127.0.0.1:8080 DATA_DIR="$RUNNER_TEMP/prio-server" WEB_URL=http://web.test LOG_LEVEL=info \
             SIGNUP=open RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 \
             nohup target/debug/prio-server > "$RUNNER_TEMP/prio-server.log" 2>&1 &
@@ -790,7 +790,6 @@ jobs:
         run: |
           cargo build -p prio-server
           mkdir -p "$RUNNER_TEMP/prio-server"
-          echo "DATA_DIR=$RUNNER_TEMP/prio-server" >> "$GITHUB_ENV"
           LISTEN=127.0.0.1:8080 DATA_DIR="$RUNNER_TEMP/prio-server" WEB_URL=http://web.test LOG_LEVEL=info \
             SIGNUP=open RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 \
             nohup target/debug/prio-server > "$RUNNER_TEMP/prio-server.log" 2>&1 &

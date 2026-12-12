@@ -9,8 +9,10 @@
 #   RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 \
 #   RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 \
 #   target/debug/prio-server
-# Export the same DATA_DIR for migration_from_0_3 (it runs `prio-server
-# admin` on it; without it that scenario is skipped). The scenarios that
+# For migration_from_0_3 (it runs `prio-server admin` on it), export that
+# DATA_DIR as E2E_SERVER_DATA_DIR: a dedicated name, so a DATA_DIR set for
+# some other server is never touched. Without it the scenario is skipped,
+# or fails on CI (CI=true). The scenarios that
 # start a second server use target/debug/prio-server (cargo build -p
 # prio-server).
 # Every account is a throwaway one (POST account/api/signup). The CLI, the
@@ -29,7 +31,7 @@ DEVICE="${DEVICE:-emulator-5554}"
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:8080}"
 PHONE_URL="${PHONE_URL:-http://10.0.2.2:8080}"
 # The host server's data dir, for `prio-server admin` (migration_from_0_3).
-SERVER_DATA_DIR="${DATA_DIR:-}"
+SERVER_DATA_DIR="${E2E_SERVER_DATA_DIR:-}"
 APP_ID=app.prio
 ADB="${ADB:-adb}"
 # Git Bash would rewrite /sdcard-style arguments for adb.
@@ -704,8 +706,9 @@ case "$SCENARIO" in
       /^  \{/ { id = ""; name = "" }
       /"id":/ { id = $0; gsub(/[^0-9]/, "", id) }
       /"name":/ { name = $0 }
-      /^  \}/ { if (name ~ /"Prio e2e phone"/) print id }' | tail -1)"
-    [ -n "$PHONE_ID" ] || { cli devices >&2; fail "the phone's session is not in prio devices"; }
+      /^  \}/ { if (name ~ /^ *"name": "Prio e2e phone",?$/) print id }')"
+    [ "$(grep -c . <<< "$PHONE_ID")" = 1 ] ||
+      { cli devices >&2; fail "expected one session of the phone in prio devices"; }
     cli devices revoke "$PHONE_ID" > /dev/null
     host_signal REVOKED
     wait_marker "$LOG" E2E-AT-WORDS
@@ -749,7 +752,8 @@ case "$SCENARIO" in
     # the CLI on the plain route, made an account by the operator (`admin
     # create-user --client-id`) with its password set through the link.
     if [ -z "$SERVER_DATA_DIR" ]; then
-      echo "migration_from_0_3: skipped (export the host server's DATA_DIR to run it)"
+      [ "${CI:-}" != true ] || fail "migration_from_0_3: E2E_SERVER_DATA_DIR is not set"
+      echo "migration_from_0_3: skipped (export the host server's DATA_DIR as E2E_SERVER_DATA_DIR to run it)"
       exit 0
     fi
     prio_server
