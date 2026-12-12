@@ -403,4 +403,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('signin-password')), findsOneWidget);
   });
+
+  testWidgets(
+    "a 0.3.x device's sign-in starts at its key's server, never showing the key",
+    (tester) async {
+      const legacy = 'prio1:not-a-real-key';
+      final engine = _engine()
+        ..answer('legacyKeyServer', 'https://tasks.example.com/sync');
+      final app = await pumpPrio(
+        tester,
+        engine,
+        mode: DeviceMode.synced,
+        syncKey: legacy,
+        withServer: false,
+      );
+      expect(app.settings.serverUrl, isNull);
+      await _openSettings(tester);
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('signin-server')),
+      );
+      expect(field.controller!.text, 'https://tasks.example.com/sync');
+      expect(engine.callsTo('legacyKeyServer').single.args['key'], legacy);
+      expect(find.textContaining('prio1:'), findsNothing);
+    },
+  );
 }

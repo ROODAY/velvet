@@ -837,3 +837,21 @@ class SignIn {
     await _drop();
   }
 }
+
+/// The server a sign-in form starts at: the server setting, else the server
+/// of a 0.3.x device's `prio1:` key (0.3.x had no server setting). Only the
+/// server is read from the key; null when neither gives one.
+Future<String?> signInServer(
+  AppSettings settings,
+  SecretStore secrets,
+  EngineApi engine,
+) async {
+  final server = settings.serverUrl;
+  if (server != null) return server;
+  try {
+    final key = await secrets.legacyKey.read();
+    return key == null ? null : engine.legacyKeyServer(key);
+  } on Object {
+    return null; // an unreadable store or key: an empty field
+  }
+}

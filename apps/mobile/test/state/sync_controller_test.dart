@@ -456,6 +456,8 @@ void legacyTests() {
   );
 }
 
+// A sync that never answers must not block a join, its hold or later syncs
+// for ever, and is being offline, not an error.
 void hangGuardTests() {
   test('sync_timeout_is_offline_not_error', () async {
     final r = await rig(DeviceMode.synced);

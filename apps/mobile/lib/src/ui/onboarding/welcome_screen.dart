@@ -104,11 +104,12 @@ class WelcomeSignIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
-    return SignInFlow(
-      start: start,
-      server: scope.settings.serverUrl,
-      onDone: (_) => context.go('/'),
+    return SignInServer(
+      builder: (context, server) => SignInFlow(
+        start: start,
+        server: server,
+        onDone: (_) => context.go('/'),
+      ),
     );
   }
 }

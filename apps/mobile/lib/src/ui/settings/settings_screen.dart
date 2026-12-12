@@ -587,13 +587,15 @@ class _SettingsSignInState extends State<SettingsSignIn> {
   late final String? _server = _settings.serverUrl;
 
   @override
-  Widget build(BuildContext context) => SignInFlow(
-    start: _account == null ? widget.start : SignInStart.signIn,
-    server: _server,
-    email: _account?.email,
-    fixedServer: _account != null && _server != null,
-    onDone: (_) {
-      if (context.canPop()) context.pop();
-    },
+  Widget build(BuildContext context) => SignInServer(
+    builder: (context, server) => SignInFlow(
+      start: _account == null ? widget.start : SignInStart.signIn,
+      server: server,
+      email: _account?.email,
+      fixedServer: _account != null && _server != null,
+      onDone: (_) {
+        if (context.canPop()) context.pop();
+      },
+    ),
   );
 }

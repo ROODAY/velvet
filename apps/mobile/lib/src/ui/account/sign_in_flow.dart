@@ -132,6 +132,32 @@ class ReplaceServerDialog extends StatelessWidget {
   }
 }
 
+/// Builds [builder] with the server a sign-in form starts at
+/// ([signInServer]), read once; nothing is shown until it is read.
+class SignInServer extends StatefulWidget {
+  const SignInServer({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, String? server) builder;
+
+  @override
+  State<SignInServer> createState() => _SignInServerState();
+}
+
+class _SignInServerState extends State<SignInServer> {
+  late final Future<String?> _server = () {
+    final scope = PrioScope.of(context);
+    return signInServer(scope.settings, scope.secrets, scope.engine);
+  }();
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+    future: _server,
+    builder: (context, snap) => snap.connectionState == ConnectionState.done
+        ? widget.builder(context, snap.data)
+        : const Scaffold(),
+  );
+}
+
 /// The whole flow as a page: the form [start] names, then the steps.
 /// [server] fills the server field (the last used server); [fixedServer]
 /// makes it read-only (signing in again to this device's account). [onDone]

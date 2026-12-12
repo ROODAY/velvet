@@ -115,8 +115,10 @@ Future<TestApp> pumpPrio(
   bool signedIn = true,
   String? lastClientId,
 
-  /// The server setting; synced apps default to [testServer].
+  /// The server setting; synced apps default to [testServer] unless
+  /// [withServer] is false (a 0.3.x install had no server setting).
   String? serverUrl,
+  bool withServer = true,
   DeviceIo io = const PlatformIo(),
   AppHooks hooks = const AppHooks(),
   MemorySecretBackend? backend,
@@ -133,7 +135,9 @@ Future<TestApp> pumpPrio(
     'lastClientId': ?lastClientId,
     'serverUrl':
         ?(serverUrl ??
-        (mode == DeviceMode.synced || account != null ? testServer : null)),
+        (withServer && (mode == DeviceMode.synced || account != null)
+            ? testServer
+            : null)),
     // The daily move check was just done.
     'lastMoveCheck': testNow.millisecondsSinceEpoch,
   });
