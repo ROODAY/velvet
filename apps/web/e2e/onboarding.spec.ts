@@ -368,11 +368,26 @@ test("the timer's tick syncs a signed-in page exactly once", async ({ freshPage:
   await signUp(page);
   await expect(board(page)).toBeVisible();
   expect((await sync(page)).status).toBe("idle");
-  await page.waitForTimeout(3000); // past the sync an edit or the sign-in may have scheduled
+  // Worker request events arrive on their own channel, in the order the worker made them. A sync of our own, waited for
+  // by its request event, is a barrier: when it shows, every request made before it (the sign-in's) has shown too.
   const requests: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
+  const synced = () => requests.filter((u) => u.includes("/sync")).length;
+  const barrier = async () => {
+    const seen = page.waitForRequest((r) => r.url().includes("/sync"));
+    await sync(page);
+    await seen;
+  };
+  await barrier();
+  const before = synced();
+  // The tick resolves after its sync has finished, so the request is already made; its event may still be on the way.
+  const tickRequest = page.waitForRequest((r) => r.url().includes("/sync"));
   await page.evaluate(() => window.__prio!.call({ op: "testTick" }));
-  expect(requests.filter((u) => u.includes("/sync"))).toHaveLength(1);
+  await tickRequest;
+  expect(synced()).toBe(before + 1);
+  // Nothing else came from the tick: a second barrier sync adds exactly its own request.
+  await barrier();
+  expect(synced()).toBe(before + 2);
 });
 
 test("join with data on both sides asks, and merge keeps both", async ({ freshPage: a }) => {
