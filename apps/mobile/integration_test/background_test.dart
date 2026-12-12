@@ -18,7 +18,6 @@ import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/reminders/notifier.dart';
 import 'package:prio/src/rust/api/engine.dart' as rust;
 import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/key_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/ui/task/task_detail_screen.dart';
 import 'package:workmanager/workmanager.dart';
@@ -38,12 +37,12 @@ Future<(RustEngineApi, FlutterLocalNotificationsPlugin)> _boot() async {
   final c = await BackgroundContext.open();
   final key = e2eKey();
   expect(key, isNotNull, reason: 'run through tool/e2e.sh');
-  await KeyStore().write(key!);
+  await c.secrets.legacyKey.write(key!);
   c.settings.mode = DeviceMode.synced;
   // Writes behind: let them reach the platform before another isolate reads.
   await Future<void>.delayed(const Duration(seconds: 1));
   final plugin = FlutterLocalNotificationsPlugin();
-  return (c.engine, plugin);
+  return (c.engine as RustEngineApi, plugin);
 }
 
 List<String> _titles(RustEngineApi e) {

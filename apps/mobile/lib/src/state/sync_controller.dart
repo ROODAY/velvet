@@ -1,27 +1,17 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../account/session_sync.dart';
 import '../core/engine.dart';
 import '../rust/api/types.dart';
 import '../util/bounded.dart';
 import '../util/join_link.dart';
 import 'clock.dart';
-import 'key_store.dart';
+import 'secret_store.dart';
 import 'settings.dart';
 
-enum SyncStatus {
-  local,
-  idle,
-  syncing,
-  offline,
-  rejected,
-  unknownAccount,
-  historyMismatch,
-  uploadPending,
-  error,
-}
+export '../account/session_sync.dart' show SyncStatus, KeySettled;
 
 /// The words for the two statuses, also the web's.
 const unknownAccountText = "This server doesn't have your account";
@@ -34,91 +24,10 @@ String uploadPendingText(String? server) =>
     "This device's upload to ${server == null ? 'another server' : hostOf(server)} "
     "hasn't finished. Retry it, or use the server's tasks.";
 
-/// How often the server is asked whether it moved, besides after a sync
-/// error.
-const moveCheckEvery = Duration(days: 1);
-
-/// Whether the daily move check is due (never done, over a day ago, or in
-/// the future: the clock moved back).
-bool moveCheckDue(AppSettings settings, DateTime now) {
-  final last = settings.lastMoveCheck;
-  if (last == null) return true;
-  final at = DateTime.fromMillisecondsSinceEpoch(last);
-  return at.isAfter(now) || now.difference(at) >= moveCheckEvery;
-}
-
-/// Asks the stored server whether it moved. On a move, saves the new server
-/// and the one-time notice, and returns the new server. A check that threw
-/// is no move, and is not counted as done. (The bridge answers `null`, not an
-/// error, for an unreachable server: [syncWithServer] clears the mark when
-/// the sync that follows fails.)
-Future<String?> followServerMove(
-  EngineApi engine,
-  AppSettings settings,
-  String key,
-  DateTime now,
-) async {
-  final server = settings.serverUrl;
-  if (server == null) return null;
-  final String? found;
-  try {
-    found = await engine.checkMoved(server, engine.keyClientId(key));
-  } on Object {
-    return null;
-  }
-  settings.lastMoveCheck = now.millisecondsSinceEpoch;
-  if (found == null || found == server) return null;
-  settings.serverUrl = found;
-  settings.movedNotice = hostOf(found);
-  return found;
-}
-
-/// Syncs [key] with the stored server: first the move check when it is due,
-/// and again right after a sync error (a move found then is synced to at
-/// once). Returns null without a server. Throws the sync's own error; the
-/// move check's failures never replace it. With an upload pending, retries
-/// only that upload.
-Future<SyncResultDto?> syncWithServer(
-  EngineApi engine,
-  AppSettings settings,
-  String key,
-  DateTime now,
-) async {
-  var server = settings.serverUrl;
-  if (server == null) return null;
-  if (settings.pendingUpload) {
-    // An unfinished upload: retry it, only to the server it was for. The
-    // core refuses if that server now has data; that is the error to show.
-    final out = await engine.uploadToServer(server, key);
-    settings.pendingUpload = false;
-    return out;
-  }
-  if (moveCheckDue(settings, now)) {
-    server = await followServerMove(engine, settings, key, now) ?? server;
-  }
-  try {
-    return await engine.sync(server, key);
-  } on Object {
-    final moved = await followServerMove(engine, settings, key, now);
-    if (moved == null) {
-      // The bridge answers "no move" for an unreachable server, so a check
-      // beside a failed sync isn't counted as done: ask again next time.
-      settings.lastMoveCheck = null;
-      rethrow;
-    }
-    try {
-      return await engine.sync(moved, key);
-    } on Object {
-      settings.lastMoveCheck = null;
-      rethrow;
-    }
-  }
-}
-
 class SyncController extends ChangeNotifier {
   final EngineApi _engine;
   final AppSettings _settings;
-  final KeyStore _keys;
+  final SecretStore _secrets;
   final Clock _clock;
   final Duration debounce;
   final Duration interval;
@@ -138,6 +47,11 @@ class SyncController extends ChangeNotifier {
   /// With `upload_pending`: the server the core's unfinished upload is for.
   String? _unfinishedUpload;
 
+  /// What the last attempt's adopted key added, and how a pending key
+  /// settled: each told once (the snackbar), see [takeApplied].
+  int? _applied;
+  KeySettled? _keySettled;
+
   final StreamController<void> _synced = StreamController<void>.broadcast();
   Timer? _debounceTimer;
   Timer? _intervalTimer;
@@ -150,7 +64,7 @@ class SyncController extends ChangeNotifier {
   SyncController(
     this._engine,
     this._settings,
-    this._keys,
+    this._secrets,
     this._clock, {
     this.debounce = const Duration(seconds: 2),
     this.interval = const Duration(seconds: 60),
@@ -200,21 +114,27 @@ class SyncController extends ChangeNotifier {
     return host;
   }
 
-  static SyncStatus statusFor(String kind) => switch (kind) {
-    // Never an error to the person: offline, last synced unchanged.
-    'sync_unreachable' => SyncStatus.offline,
-    'sync_rejected' => SyncStatus.rejected,
-    'unknown_account' => SyncStatus.unknownAccount,
-    'history_mismatch' => SyncStatus.historyMismatch,
-    'upload_pending' => SyncStatus.uploadPending,
-    _ => SyncStatus.error,
-  };
+  /// How many of this device's changes an adopted key's rejoin added (more
+  /// than none), once: the next call returns null.
+  int? takeApplied() {
+    final n = _applied;
+    _applied = null;
+    return n;
+  }
 
-  /// Reads the key; null when there is none or the store fails. The key
-  /// never leaves this class.
+  /// How this device's pending key settled in the last sync, once: the next
+  /// call returns null.
+  KeySettled? takeKeySettled() {
+    final k = _keySettled;
+    _keySettled = null;
+    return k;
+  }
+
+  /// Reads the legacy `prio1:` key (until Task 10); null when there is none
+  /// or the store fails. The key never leaves this class.
   Future<String?> _key() async {
     try {
-      return await _keys.read();
+      return await _secrets.legacyKey.read();
     } on Object {
       return null;
     }
@@ -327,64 +247,45 @@ class SyncController extends ChangeNotifier {
   bool _current(int token) => token == _runId;
 
   Future<void> _runOnce(int token) async {
+    final Attempt a;
     try {
-      final key = await _keys.read();
-      if (!_current(token)) return;
-      if (key == null) {
-        _setStatus(SyncStatus.error);
-        return;
-      }
-      if (_settings.serverUrl == null) {
-        _setStatus(SyncStatus.error);
-        return;
-      }
-      _setStatus(SyncStatus.syncing);
-      final result = await syncWithServer(
-        _engine,
-        _settings,
-        key,
-        _clock.now(),
+      a = await syncAttempt(
+        SessionDeps(
+          engine: _engine,
+          settings: _settings,
+          secrets: _secrets,
+          clock: _clock,
+          started: () {
+            if (_current(token)) _setStatus(SyncStatus.syncing);
+          },
+        ),
       );
-      if (!_current(token)) return;
-      if (result == null) {
-        _setStatus(SyncStatus.error);
-        return;
-      }
-      lastSynced = _clock.now();
-      try {
-        final id = _engine.keyClientId(key);
-        if (_settings.lastClientId != id) _settings.lastClientId = id;
-      } on Object {
-        // Leave lastClientId as it was.
-      }
-      _setStatus(SyncStatus.idle);
-      if (result.changed && !_synced.isClosed) _synced.add(null);
-    } on PrioException catch (e) {
-      if (!_current(token)) return;
-      final status = statusFor(e.kind);
-      if (status == SyncStatus.uploadPending) {
-        String? to;
-        try {
-          to = await _engine.pendingUpload();
-        } on Object {
-          to = null;
-        }
-        if (!_current(token)) return;
-        _unfinishedUpload = to;
-        // A status that is already uploadPending doesn't notify by itself.
-        if (status == this.status) notifyListeners();
-      }
-      _setStatus(status);
-    } on TimeoutException {
-      if (_current(token)) _setStatus(SyncStatus.offline);
-    } on IOException {
-      // A socket or other connectivity failure.
-      if (_current(token)) _setStatus(SyncStatus.offline);
     } on Object {
-      // Anything else (e.g. a secure-storage platform error). The error text
-      // is dropped on purpose: it could carry the key.
+      // syncAttempt never throws; this only guards a bug. The error text is
+      // dropped on purpose: it could carry a secret.
       if (_current(token)) _setStatus(SyncStatus.error);
+      return;
     }
+    if (!_current(token)) return;
+    if (a.synced) lastSynced = _clock.now();
+    var tell = false;
+    if (a.applied > 0) {
+      _applied = a.applied;
+      tell = true;
+    }
+    if (a.keySettled != null) {
+      _keySettled = a.keySettled;
+      tell = true;
+    }
+    if (a.status == SyncStatus.uploadPending) {
+      _unfinishedUpload = a.pendingUpload;
+      // A status that is already uploadPending doesn't notify by itself.
+      if (a.status == status) tell = true;
+    }
+    final before = status;
+    _setStatus(a.status);
+    if (tell && before == status && !_disposed) notifyListeners();
+    if (a.changed && !_synced.isClosed) _synced.add(null);
   }
 
   /// Call after every local edit. Syncs once the edits stop for [debounce].

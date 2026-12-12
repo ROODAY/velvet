@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/clock.dart';
-import 'package:prio/src/state/key_store.dart';
+import 'package:prio/src/state/secret_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -21,11 +21,11 @@ export 'marker.dart';
 /// Prints a marker the host script (`tool/e2e.sh`) waits for.
 
 class Rig {
-  Rig(this.engine, this.settings, this.keys, this.sync);
+  Rig(this.engine, this.settings, this.secrets, this.sync);
 
   final RustEngineApi engine;
   final AppSettings settings;
-  final KeyStore keys;
+  final SecretStore secrets;
   final SyncController sync;
 
   String get today => DateTime.now().toIso8601String().substring(0, 10);
@@ -83,7 +83,7 @@ class Rig {
     final check = await engine.checkJoin(server, key, settings.lastClientId);
     await sync.holdForJoin(() async {
       await engine.join(server, key, settings.lastClientId, mode);
-      await keys.write(key);
+      await secrets.legacyKey.write(key);
       settings.serverUrl = server;
       settings.lastClientId = engine.keyClientId(key);
     });
@@ -104,16 +104,17 @@ Future<Rig> bootRig() async {
   final engine = RustEngineApi();
   await engine.open(dir.path, zone);
   final settings = await AppSettings.load();
-  final keys = KeyStore();
+  final secrets = SecretStore(settings);
+  await secrets.legacyKey.refreshFlag();
   final sync = SyncController(
     engine,
     settings,
-    keys,
+    secrets,
     const Clock(),
     debounce: const Duration(milliseconds: 200),
     interval: const Duration(seconds: 3),
   );
-  return Rig(engine, settings, keys, sync);
+  return Rig(engine, settings, secrets, sync);
 }
 
 /// Polls [check] every half second until it holds, for at most [within].

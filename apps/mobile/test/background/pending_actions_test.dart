@@ -77,7 +77,12 @@ void main() {
     );
     // Registered at start even in local mode (the replan must keep running).
     expect(applied, ['local:false']);
-    s.mode = DeviceMode.synced;
+    // An account makes the device synced.
+    s.account = const AccountRecord(
+      email: 'a@example.test',
+      clientId: 'uuid-1',
+      keyFormat: 2,
+    );
     await Future<void>.delayed(Duration.zero);
     expect(applied, ['local:false', 'synced:true']);
   });

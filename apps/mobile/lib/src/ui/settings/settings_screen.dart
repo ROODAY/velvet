@@ -11,6 +11,7 @@ import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
+import '../home/sync_indicator.dart' show syncText;
 import '../../util/join_link.dart';
 import '../onboarding/key_display.dart';
 import '../onboarding/mismatch_choices.dart';
@@ -171,16 +172,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final since = last == null
         ? 'Not synced yet'
         : 'Last synced ${relativeTime(last.millisecondsSinceEpoch, scope.clock.now().millisecondsSinceEpoch, tz.local)}';
-    final status = switch (sync.status) {
-      SyncStatus.local || SyncStatus.idle => 'Up to date',
-      SyncStatus.syncing => 'Syncing…',
-      SyncStatus.offline => 'Offline',
-      SyncStatus.rejected => "The sync server rejected this device's key",
-      SyncStatus.unknownAccount => unknownAccountText,
-      SyncStatus.historyMismatch => historyMismatchText,
-      SyncStatus.uploadPending => uploadPendingText(sync.unfinishedUploadTo),
-      SyncStatus.error => "Couldn't sync",
-    };
+    final status = sync.status == SyncStatus.local
+        ? syncText(SyncStatus.idle)
+        : syncText(sync.status, pendingUpload: sync.unfinishedUploadTo);
     final server = scope.settings.serverUrl;
     return [
       SettingsTile(title: status, subtitle: since),
@@ -289,7 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<String?> _readKey(PrioScope scope) async {
     try {
-      return await scope.keys.read();
+      return await scope.secrets.legacyKey.read();
     } on Object {
       // Not the error text: it could reach a key through a platform error.
       return null;
@@ -320,7 +314,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (sure != true || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await scope.keys.clear();
+      await scope.secrets.legacyKey.delete();
     } on Object {
       showNote(messenger, "Couldn't turn off sync");
       return;

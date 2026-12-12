@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/state/key_store.dart';
+import 'package:prio/src/state/secret_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -47,7 +47,7 @@ void main() {
 
   test('values round-trip through a reload', () async {
     final s = await load();
-    s.mode = DeviceMode.synced;
+    s.mode = DeviceMode.local;
     s.theme = ThemeChoice.dark;
     s.lastClientId = 'abc';
     s.askedExactAlarm = true;
@@ -56,7 +56,7 @@ void main() {
     s.reminderMinutes = 8 * 60 + 30;
     await Future<void>.delayed(Duration.zero);
     final again = await AppSettings.load();
-    expect(again.mode, DeviceMode.synced);
+    expect(again.mode, DeviceMode.local);
     expect(again.theme, ThemeChoice.dark);
     expect(again.lastClientId, 'abc');
     expect(
@@ -96,6 +96,72 @@ void main() {
     expect(n, 1);
   });
 
+  group('device mode', () {
+    const record = AccountRecord(
+      email: 'a@example.test',
+      clientId: 'uuid-1',
+      keyFormat: 2,
+    );
+
+    test('an account is synced', () async {
+      final s = await load({'mode': 'local'});
+      s.account = record;
+      expect(s.mode, DeviceMode.synced);
+    });
+
+    test('a legacy key is synced', () async {
+      final s = await load({'mode': 'local'});
+      final secrets = SecretStore(s, MemorySecretBackend());
+      await secrets.legacyKey.write('prio1:k');
+      expect(s.hasLegacyKey, isTrue);
+      expect(s.mode, DeviceMode.synced);
+      await secrets.legacyKey.delete();
+      expect(s.hasLegacyKey, isFalse);
+      expect(s.mode, DeviceMode.local);
+    });
+
+    test('the flag is filled from secure storage', () async {
+      final s = await load();
+      await SecretStore(
+        s,
+        MemorySecretBackend.legacy('prio1:k'),
+      ).legacyKey.refreshFlag();
+      expect(s.mode, DeviceMode.synced);
+      await SecretStore(s, MemorySecretBackend()).legacyKey.refreshFlag();
+      expect(s.mode, DeviceMode.welcome);
+    });
+
+    test('otherwise local is local', () async {
+      expect((await load({'mode': 'local'})).mode, DeviceMode.local);
+    });
+
+    test('otherwise welcome, a stored synced too', () async {
+      expect((await load()).mode, DeviceMode.welcome);
+      expect((await load({'mode': 'synced'})).mode, DeviceMode.welcome);
+    });
+
+    test('the account record round-trips as JSON', () async {
+      final s = await load();
+      expect(s.account, isNull);
+      s.account = record;
+      await Future<void>.delayed(Duration.zero);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('account'), isA<String>());
+      expect(
+        prefs.getString('account'),
+        '{"email":"a@example.test","clientId":"uuid-1","keyFormat":2}',
+      );
+      expect((await AppSettings.load()).account, record);
+      s.account = null;
+      expect(s.account, isNull);
+      expect((await AppSettings.load()).account, isNull);
+    });
+
+    test('an unreadable account record reads as none', () async {
+      expect((await load({'account': 'not json'})).account, isNull);
+    });
+  });
+
   group('backfillLastClientId', () {
     test(
       'a stored key with no lastClientId gets it from keyClientId',
@@ -104,7 +170,7 @@ void main() {
         final engine = FakeEngineApi()..keyClientIdResult = (_) => 'uuid-1';
         await backfillLastClientId(
           s,
-          KeyStore(MemoryKeyBackend('prio1:k')),
+          SecretStore(s, MemorySecretBackend.legacy('prio1:k')),
           engine.keyClientId,
         );
         expect(s.lastClientId, 'uuid-1');
@@ -116,7 +182,7 @@ void main() {
       final engine = FakeEngineApi();
       await backfillLastClientId(
         s,
-        KeyStore(MemoryKeyBackend('prio1:k')),
+        SecretStore(s, MemorySecretBackend.legacy('prio1:k')),
         engine.keyClientId,
       );
       expect(s.lastClientId, 'old');
@@ -127,7 +193,7 @@ void main() {
       final s = await load();
       await backfillLastClientId(
         s,
-        KeyStore(MemoryKeyBackend()),
+        SecretStore(s, MemorySecretBackend()),
         FakeEngineApi().keyClientId,
       );
       expect(s.lastClientId, isNull);
@@ -141,7 +207,11 @@ void main() {
         ..keyInfoResult = const KeyInfoDto(
           url: '  https://tasks.example.com/sync/ ',
         );
-      await backfillServerUrl(s, KeyStore(MemoryKeyBackend('prio1:k')), engine);
+      await backfillServerUrl(
+        s,
+        SecretStore(s, MemorySecretBackend.legacy('prio1:k')),
+        engine,
+      );
       expect(s.serverUrl, 'https://tasks.example.com/sync');
       // Nothing touched the network.
       expect(engine.calls, ['checkKey', 'normalizeServer']);
@@ -150,7 +220,11 @@ void main() {
     test('a set server wins and the key is not read', () async {
       final s = await load({'serverUrl': 'https://new.example.com/sync'});
       final engine = FakeEngineApi();
-      await backfillServerUrl(s, KeyStore(ThrowingKeyBackend()), engine);
+      await backfillServerUrl(
+        s,
+        SecretStore(s, ThrowingSecretBackend()),
+        engine,
+      );
       expect(s.serverUrl, 'https://new.example.com/sync');
       expect(engine.calls, isEmpty);
     });
@@ -158,10 +232,14 @@ void main() {
     test('no key, or a key whose URL is unusable, leaves it unset', () async {
       final s = await load();
       final engine = FakeEngineApi();
-      await backfillServerUrl(s, KeyStore(MemoryKeyBackend()), engine);
+      await backfillServerUrl(s, SecretStore(s, MemorySecretBackend()), engine);
       expect(s.serverUrl, isNull);
       engine.keyInfoResult = const KeyInfoDto(url: 'not a url');
-      await backfillServerUrl(s, KeyStore(MemoryKeyBackend('prio1:k')), engine);
+      await backfillServerUrl(
+        s,
+        SecretStore(s, MemorySecretBackend.legacy('prio1:k')),
+        engine,
+      );
       expect(s.serverUrl, isNull);
     });
   });

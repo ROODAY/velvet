@@ -131,14 +131,14 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(app.settings.mode, DeviceMode.synced);
-    expect(app.backend.value, _secret);
+    expect(app.backend.legacyKey, _secret);
 
     await tester.tap(find.text('Turn off sync on this device'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Turn off sync'));
     await tester.pumpAndSettle();
     expect(app.settings.mode, DeviceMode.local);
-    expect(app.backend.value, isNull);
+    expect(app.backend.legacyKey, isNull);
     expect(app.settings.lastClientId, 'acct-1');
     expect(engine.commands, isEmpty); // no task was touched
     expect(find.text('Turn on sync'), findsOneWidget);
@@ -513,7 +513,7 @@ void main() {
     testWidgets('unknown account has its words', (tester) async {
       await openSynced(tester, _engine(), status: SyncStatus.unknownAccount);
       expect(
-        find.text("This server doesn't have your account"),
+        find.text('This server has no tasks for your account.'),
         findsOneWidget,
       );
     });

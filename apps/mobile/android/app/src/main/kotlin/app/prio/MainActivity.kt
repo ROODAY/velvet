@@ -21,7 +21,27 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        tzChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.prio/tz")
+        tzChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.prio/tz").also {
+            it.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getDeviceModel" -> result.success(deviceModel())
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    /** The model for the session's device name: "Pixel 8", "samsung SM-S918B". */
+    private fun deviceModel(): String {
+        val model = Build.MODEL.orEmpty().trim()
+        val maker = Build.MANUFACTURER.orEmpty().trim()
+        // Google's own phones read best by model alone ("Pixel 8").
+        if (maker.isEmpty() || maker.equals("Google", ignoreCase = true) ||
+            model.startsWith(maker, ignoreCase = true)
+        ) {
+            return model
+        }
+        return "$maker $model".trim()
     }
 
     override fun onStart() {

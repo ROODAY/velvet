@@ -1,19 +1,35 @@
 import 'package:prio/src/state/clock.dart';
-import 'package:prio/src/state/key_store.dart';
+import 'package:prio/src/state/secret_store.dart';
 
-/// An in-memory [KeyBackend], so tests need no platform channel.
-class MemoryKeyBackend implements KeyBackend {
-  String? value;
-  MemoryKeyBackend([this.value]);
+/// An in-memory [SecretBackend], so tests need no platform channel. [log]
+/// records every write and delete as `write:<name>` or `delete:<name>`.
+class MemorySecretBackend implements SecretBackend {
+  final Map<String, String> values;
+  final List<String> log = [];
+
+  MemorySecretBackend([Map<String, String>? initial]) : values = {...?initial};
+
+  /// A backend holding only the legacy `prio1:` key [key] (if any).
+  factory MemorySecretBackend.legacy(String? key) =>
+      MemorySecretBackend({LegacyKeySecret.name: ?key});
+
+  /// The legacy `prio1:` key stored, if any.
+  String? get legacyKey => values[LegacyKeySecret.name];
 
   @override
-  Future<String?> read() async => value;
+  Future<String?> read(String name) async => values[name];
 
   @override
-  Future<void> write(String key) async => value = key;
+  Future<void> write(String name, String value) async {
+    log.add('write:$name');
+    values[name] = value;
+  }
 
   @override
-  Future<void> clear() async => value = null;
+  Future<void> delete(String name) async {
+    log.add('delete:$name');
+    values.remove(name);
+  }
 }
 
 /// A [Clock] the test moves by hand.
@@ -27,14 +43,14 @@ class FakeClock implements Clock {
   DateTime now() => _now;
 }
 
-/// A [KeyBackend] whose reads fail like a broken platform channel.
-class ThrowingKeyBackend implements KeyBackend {
+/// A [SecretBackend] whose reads fail like a broken platform channel.
+class ThrowingSecretBackend implements SecretBackend {
   @override
-  Future<String?> read() async => throw Exception('platform error');
+  Future<String?> read(String name) async => throw Exception('platform error');
 
   @override
-  Future<void> write(String key) async {}
+  Future<void> write(String name, String value) async {}
 
   @override
-  Future<void> clear() async {}
+  Future<void> delete(String name) async {}
 }

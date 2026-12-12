@@ -84,7 +84,8 @@ String checkServerField(EngineApi engine, String text) {
 /// by [finishPairing].
 Future<void> storeKey(PrioScope scope, String key, String server) async {
   final id = scope.engine.keyClientId(key);
-  await scope.keys.write(key);
+  // The flag that makes the device synced is set by [finishPairing].
+  await scope.secrets.legacyKey.write(key, deferFlag: true);
   scope.settings.serverUrl = server;
   scope.settings.pendingUpload = false;
   // The join or first sync just talked to it.
@@ -107,6 +108,7 @@ Future<void> finishPairing(
 ) async {
   final settings = scope.settings;
   if (fromWelcome) {
+    settings.hasLegacyKey = true;
     settings.mode = DeviceMode.synced;
     scope.hooks.onLeftWelcome();
     context.go('/');
@@ -118,6 +120,7 @@ Future<void> finishPairing(
     context.go('/');
   }
   await WidgetsBinding.instance.endOfFrame;
+  settings.hasLegacyKey = true;
   settings.mode = DeviceMode.synced;
 }
 

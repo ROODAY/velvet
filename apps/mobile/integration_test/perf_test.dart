@@ -112,7 +112,7 @@ Future<ViewsController> _pumpPages(
   final sync = SyncController(
     rig.engine,
     rig.settings,
-    rig.keys,
+    rig.secrets,
     const Clock(),
   );
   await tester.pumpWidget(
@@ -124,7 +124,7 @@ Future<ViewsController> _pumpPages(
         views: views,
         sync: sync,
         clock: const Clock(),
-        keys: rig.keys,
+        secrets: rig.secrets,
         child: Scaffold(
           body: ValueListenableBuilder<ListKeyDto>(
             valueListenable: shown,

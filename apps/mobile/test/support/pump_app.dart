@@ -5,7 +5,7 @@ import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:prio/src/reminders/permissions.dart';
 import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/key_store.dart';
+import 'package:prio/src/state/secret_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 import 'package:prio/src/state/views.dart';
@@ -28,7 +28,7 @@ class TestApp {
     this.views,
     this.sync,
     this.clock,
-    this.keys,
+    this.secrets,
     this.backend,
   );
   final FakeEngineApi engine;
@@ -36,8 +36,8 @@ class TestApp {
   final ViewsController views;
   final SyncController sync;
   final FakeClock clock;
-  final KeyStore keys;
-  final MemoryKeyBackend backend;
+  final SecretStore secrets;
+  final MemorySecretBackend backend;
 }
 
 ListSummaryDto summary(String name, {int open = 0, ListKeyDto? key}) =>
@@ -94,7 +94,8 @@ Future<TestApp> pumpPrio(
   SyncStatus? status,
   ThemeChoice theme = ThemeChoice.light,
 
-  /// The stored sync key; without one a synced app never reaches the engine.
+  /// The stored legacy sync key; without one a synced app never reaches the
+  /// engine. A synced app is a legacy-key device (until Task 10).
   String? syncKey,
   String? lastClientId,
 
@@ -102,7 +103,7 @@ Future<TestApp> pumpPrio(
   String? serverUrl,
   DeviceIo io = const PlatformIo(),
   AppHooks hooks = const AppHooks(),
-  MemoryKeyBackend? backend,
+  MemorySecretBackend? backend,
   Permissions? permissions,
   GlobalKey<NavigatorState>? navigatorKey,
 }) async {
@@ -110,6 +111,7 @@ Future<TestApp> pumpPrio(
   tz.setLocalLocation(tz.UTC);
   SharedPreferences.setMockInitialValues({
     'mode': mode.name,
+    if (mode == DeviceMode.synced) 'hasLegacyKey': true,
     'theme': theme.name,
     'lastClientId': ?lastClientId,
     'serverUrl':
@@ -120,9 +122,9 @@ Future<TestApp> pumpPrio(
   final settings = await AppSettings.load();
   final clock = FakeClock(testNow);
   final views = ViewsController(engine, clock);
-  final store = backend ?? MemoryKeyBackend(syncKey);
-  final keys = KeyStore(store);
-  final sync = SyncController(engine, settings, keys, clock);
+  final store = backend ?? MemorySecretBackend.legacy(syncKey);
+  final secrets = SecretStore(settings, store);
+  final sync = SyncController(engine, settings, secrets, clock);
   if (status != null) sync.status = status;
   await tester.pumpWidget(
     _Owner(
@@ -136,7 +138,7 @@ Future<TestApp> pumpPrio(
         views: views,
         sync: sync,
         clock: clock,
-        keys: keys,
+        secrets: secrets,
         io: io,
         hooks: hooks,
         permissions: permissions,
@@ -145,7 +147,7 @@ Future<TestApp> pumpPrio(
     ),
   );
   await tester.pumpAndSettle();
-  return TestApp(engine, settings, views, sync, clock, keys, store);
+  return TestApp(engine, settings, views, sync, clock, secrets, store);
 }
 
 /// Disposes the controllers with the tree: the test binding fails on timers

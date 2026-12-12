@@ -140,7 +140,7 @@ void main() {
     expect(find.textContaining("isn't a valid Prio sync key"), findsOneWidget);
     expect(find.text('Join'), findsNothing);
 
-    expect(app.backend.value, isNull);
+    expect(app.backend.legacyKey, isNull);
     expect(engine.calls, isNot(contains('checkJoin')));
     expect(engine.calls, isNot(contains('sync')));
     expect(engine.calls, isNot(contains('join')));
@@ -184,7 +184,7 @@ void main() {
     expect(engine.checkJoinArgs.single.server, 'https://new.example.com/sync');
     expect(engine.joinArgs.single.server, 'https://new.example.com/sync');
     expect(app.settings.serverUrl, 'https://new.example.com/sync');
-    expect(app.backend.value, _key);
+    expect(app.backend.legacyKey, _key);
   });
 
   testWidgets('join_server_is_required_and_checked', (tester) async {
@@ -264,7 +264,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(engine.joinArgs, hasLength(1));
-    expect(app.backend.value, isNull);
+    expect(app.backend.legacyKey, isNull);
 
     await tester.tap(find.text("Use the server's tasks"));
     await tester.pumpAndSettle();
@@ -275,7 +275,7 @@ void main() {
     expect(engine.joinArgs[1].mode, JoinModeDto.keepRemote);
     expect(engine.joinArgs[1].lastClientId, 'client-of-$_key');
     expect(app.settings.mode, DeviceMode.synced);
-    expect(app.backend.value, _key);
+    expect(app.backend.legacyKey, _key);
   });
 
   testWidgets('join_history_mismatch_merge_runs_at_once', (tester) async {
@@ -320,7 +320,7 @@ void main() {
     );
     expect(find.text('Retry'), findsOneWidget);
     expect(engine.calls, isNot(contains('join')));
-    expect(app.backend.value, isNull);
+    expect(app.backend.legacyKey, isNull);
     expect(app.settings.mode, DeviceMode.welcome);
     expect(app.settings.lastClientId, isNull);
 
@@ -328,7 +328,7 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(engine.checkJoinArgs, hasLength(2));
-    expect(app.backend.value, _key);
+    expect(app.backend.legacyKey, _key);
     expect(app.settings.mode, DeviceMode.synced);
   });
 
@@ -365,7 +365,7 @@ void main() {
       expect(engine.joinArgs, hasLength(1));
       expect(engine.joinArgs.single.mode, c.$2);
       expect(engine.joinArgs.single.lastClientId, 'old-id');
-      expect(app.backend.value, _key);
+      expect(app.backend.legacyKey, _key);
       expect(app.settings.mode, DeviceMode.synced);
       expect(app.settings.lastClientId, 'client-of-$_key');
       expect(app.sync.lastSynced, testNow);
@@ -380,7 +380,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(engine.calls, isNot(contains('join')));
-    expect(app.backend.value, isNull);
+    expect(app.backend.legacyKey, isNull);
     expect(app.settings.mode, DeviceMode.welcome);
     expect(app.settings.lastClientId, isNull);
 
@@ -395,7 +395,7 @@ void main() {
     expect(find.text('Replace the tasks on the server?'), findsNothing);
     expect(find.textContaining('This key already has tasks'), findsOneWidget);
     expect(engine.calls, isNot(contains('join')));
-    expect(app.backend.value, isNull);
+    expect(app.backend.legacyKey, isNull);
   });
 
   testWidgets('join_failure_keeps_previous_mode_no_key', (tester) async {
@@ -427,7 +427,7 @@ void main() {
       findsOneWidget,
     );
     expect(app.settings.mode, DeviceMode.local);
-    expect(app.backend.value, isNull);
+    expect(app.backend.legacyKey, isNull);
     expect(app.settings.lastClientId, 'old-id');
 
     // Retry passes the same mode and lastClientId, without asking again.
@@ -439,7 +439,7 @@ void main() {
     expect(engine.joinArgs[1].key, engine.joinArgs[0].key);
     expect(engine.checkJoinArgs, hasLength(1));
     expect(app.settings.mode, DeviceMode.synced);
-    expect(app.backend.value, _key);
+    expect(app.backend.legacyKey, _key);
     // From Settings, finishing goes back to Settings.
     expect(find.text('Settings'), findsOneWidget);
   });
@@ -456,7 +456,7 @@ void main() {
       final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
       await _joinWith(tester);
       expect(find.text(text), findsOneWidget);
-      expect(app.backend.value, isNull);
+      expect(app.backend.legacyKey, isNull);
     });
 
     testWidgets('create_$kind has its own words', (tester) async {
@@ -471,7 +471,7 @@ void main() {
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(find.text(text), findsOneWidget);
-      expect(app.backend.value, isNull);
+      expect(app.backend.legacyKey, isNull);
     });
   }
 
@@ -505,13 +505,13 @@ void main() {
       find.textContaining("Couldn't reach the sync server"),
       findsOneWidget,
     );
-    expect(app.backend.value, isNull);
+    expect(app.backend.legacyKey, isNull);
     expect(app.settings.mode, DeviceMode.welcome);
     expect(app.settings.lastClientId, isNull);
 
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
-    expect(app.backend.value, 'prio1:generatedkey');
+    expect(app.backend.legacyKey, 'prio1:generatedkey');
     expect(app.settings.serverUrl, 'https://tasks.example.com/sync');
     expect(engine.syncServers.last, 'https://tasks.example.com/sync');
     expect(app.settings.mode, DeviceMode.synced);
@@ -568,7 +568,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('Retry'));
           await tester.pumpAndSettle();
-          expect(app.backend.value, created);
+          expect(app.backend.legacyKey, created);
         },
         zoneSpecification: ZoneSpecification(
           print: (self, parent, zone, line) => lines.add(line),
@@ -648,7 +648,7 @@ void main() {
     engine.gate!.complete();
     await tester.pumpAndSettle();
     expect(app.settings.mode, DeviceMode.synced);
-    expect(app.backend.value, _key);
+    expect(app.backend.legacyKey, _key);
     expect(find.text('My Tasks'), findsWidgets);
   });
 
@@ -670,6 +670,6 @@ void main() {
     engine.gate!.complete();
     await tester.pumpAndSettle();
     expect(app.settings.mode, DeviceMode.synced);
-    expect(app.backend.value, 'prio1:generatedkey');
+    expect(app.backend.legacyKey, 'prio1:generatedkey');
   });
 }

@@ -22,7 +22,7 @@ import 'src/reminders/reschedule.dart';
 import 'src/rust/api/types.dart';
 import 'src/state/clock.dart';
 import 'src/state/device_tz.dart';
-import 'src/state/key_store.dart';
+import 'src/state/secret_store.dart';
 import 'src/state/settings.dart';
 import 'src/state/sync_controller.dart';
 import 'src/state/views.dart';
@@ -94,27 +94,28 @@ Future<void> _start(Directory dir, String deviceZone) async {
   if (const bool.fromEnvironment('PRIO_SEED')) {
     await seedForDebug(engine, settings);
   }
-  final keys = KeyStore();
+  final secrets = SecretStore(settings);
+  try {
+    await bounded('secret store read', () async {
+      // The mode needs to know whether a legacy `prio1:` key is stored.
+      await secrets.legacyKey.refreshFlag();
+      // Until Task 10, for the legacy key only.
+      await Future.wait([
+        backfillLastClientId(settings, secrets, engine.keyClientId),
+        // An install from before the server setting: offline, from the key.
+        backfillServerUrl(settings, secrets, engine),
+      ]);
+    }(), const Duration(seconds: 10));
+  } on Object catch (e) {
+    // The secure store did not answer: start anyway; a later sync reads it.
+    debugPrint('boot: secret store unavailable: ${e.runtimeType}');
+  }
   // The periodic background run (replan, and sync when synced) is registered
   // in both modes; local mode makes no network request.
   await setUpBackgroundSync(settings);
-  try {
-    await bounded(
-      'key store read',
-      Future.wait([
-        backfillLastClientId(settings, keys, engine.keyClientId),
-        // An install from before the server setting: offline, from the key.
-        backfillServerUrl(settings, keys, engine),
-      ]),
-      const Duration(seconds: 10),
-    );
-  } on Object catch (e) {
-    // The secure store did not answer: start anyway; a later sync reads it.
-    debugPrint('boot: key store unavailable: ${e.runtimeType}');
-  }
   const clock = Clock();
   final views = ViewsController(engine, clock);
-  final sync = SyncController(engine, settings, keys, clock);
+  final sync = SyncController(engine, settings, secrets, clock);
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
   // A new zone changes what "today" is; the engine's index may not change, so
   // nothing else would tell the views.
@@ -206,7 +207,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
       views: views,
       sync: sync,
       clock: clock,
-      keys: keys,
+      secrets: secrets,
       permissions: permissions,
       navigatorKey: navKey,
       hooks: AppHooks(
@@ -245,7 +246,7 @@ class PrioApp extends StatefulWidget {
   final ViewsController views;
   final SyncController sync;
   final Clock clock;
-  final KeyStore keys;
+  final SecretStore secrets;
   final DeviceIo io;
   final AppHooks hooks;
   final TaskActions actions;
@@ -259,7 +260,7 @@ class PrioApp extends StatefulWidget {
     required this.views,
     required this.sync,
     this.clock = const Clock(),
-    required this.keys,
+    required this.secrets,
     this.io = const PlatformIo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
@@ -357,7 +358,7 @@ class _PrioAppState extends State<PrioApp> {
             views: widget.views,
             sync: widget.sync,
             clock: widget.clock,
-            keys: widget.keys,
+            secrets: widget.secrets,
             io: widget.io,
             hooks: widget.hooks,
             actions: widget.actions,

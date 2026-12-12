@@ -4,13 +4,69 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/engine.dart';
-import 'key_store.dart';
+import 'secret_store.dart';
 
 enum DeviceMode { welcome, local, synced }
 
 enum ThemeChoice { system, light, dark }
 
 const defaultReminderMinutes = 540;
+
+/// The account this device signs in to: no secret, only who and which key
+/// format. Stored as JSON `{email, clientId, keyFormat}` under `account`.
+@immutable
+class AccountRecord {
+  final String email;
+  final String clientId;
+
+  /// 1 (Taskwarrior's raw secret) or 2 (the derived one).
+  final int keyFormat;
+
+  const AccountRecord({
+    required this.email,
+    required this.clientId,
+    required this.keyFormat,
+  });
+
+  AccountRecord copyWith({String? clientId, int? keyFormat}) => AccountRecord(
+    email: email,
+    clientId: clientId ?? this.clientId,
+    keyFormat: keyFormat ?? this.keyFormat,
+  );
+
+  String encode() => jsonEncode({
+    'email': email,
+    'clientId': clientId,
+    'keyFormat': keyFormat,
+  });
+
+  /// Null when [raw] isn't an account record.
+  static AccountRecord? decode(String raw) {
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return AccountRecord(
+        email: m['email'] as String,
+        clientId: m['clientId'] as String,
+        keyFormat: (m['keyFormat'] as num).toInt() == 1 ? 1 : 2,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AccountRecord &&
+      other.email == email &&
+      other.clientId == clientId &&
+      other.keyFormat == keyFormat;
+
+  @override
+  int get hashCode => Object.hash(email, clientId, keyFormat);
+
+  @override
+  String toString() => 'AccountRecord($clientId, format $keyFormat)';
+}
 
 /// Device-local settings. Setters update memory at once and write behind.
 class AppSettings extends ChangeNotifier {
@@ -51,8 +107,33 @@ class AppSettings extends ChangeNotifier {
     return values.firstWhere((v) => v.name == s, orElse: () => fallback);
   }
 
-  DeviceMode get mode => _enum(DeviceMode.values, 'mode', DeviceMode.welcome);
+  /// The device mode, as the web's `deviceModeOf`: an [account] or a legacy
+  /// `prio1:` key ([hasLegacyKey]) means synced; otherwise a stored `local`
+  /// means local; otherwise nothing is chosen yet (welcome). Setting it
+  /// stores the choice, which only counts with no account and no legacy key.
+  DeviceMode get mode {
+    if (account != null || hasLegacyKey) return DeviceMode.synced;
+    return _prefs.getString('mode') == DeviceMode.local.name
+        ? DeviceMode.local
+        : DeviceMode.welcome;
+  }
+
   set mode(DeviceMode v) => _put('mode', v.name);
+
+  /// The account this device signs in to, or null. Its secrets (the session,
+  /// the key) are in `SecretStore`, never here.
+  AccountRecord? get account {
+    final raw = _prefs.getString('account');
+    return raw == null ? null : AccountRecord.decode(raw);
+  }
+
+  set account(AccountRecord? v) => _put('account', v?.encode());
+
+  /// Whether secure storage holds a legacy `prio1:` key. Kept by
+  /// `SecretStore`'s writes and deletes of it, and filled once at startup
+  /// (secure storage can't be read synchronously).
+  bool get hasLegacyKey => _prefs.getBool('hasLegacyKey') ?? false;
+  set hasLegacyKey(bool v) => _put('hasLegacyKey', v ? true : null);
 
   String? get lastClientId => _prefs.getString('lastClientId');
   set lastClientId(String? v) => _put('lastClientId', v);
@@ -179,13 +260,14 @@ class AppSettings extends ChangeNotifier {
 
 /// An install from before `lastClientId` existed has a stored key but no id.
 /// Derive it so a later join can tell "same account" from "different account".
+/// Only for the legacy `prio1:` key (until Task 10).
 Future<void> backfillLastClientId(
   AppSettings settings,
-  KeyStore keys,
+  SecretStore secrets,
   String Function(String key) keyClientId,
 ) async {
   if (settings.lastClientId != null) return;
-  final key = await keys.read();
+  final key = await secrets.legacyKey.read();
   if (key == null) return;
   try {
     settings.lastClientId = keyClientId(key);
@@ -196,14 +278,14 @@ Future<void> backfillLastClientId(
 
 /// An install from before the server setting existed syncs with the server
 /// named in its key. Fill the setting from the stored key's URL, offline.
-/// A set server wins.
+/// A set server wins. Only for the legacy `prio1:` key (until Task 10).
 Future<void> backfillServerUrl(
   AppSettings settings,
-  KeyStore keys,
+  SecretStore secrets,
   EngineApi engine,
 ) async {
   if (settings.serverUrl != null) return;
-  final key = await keys.read();
+  final key = await secrets.legacyKey.read();
   if (key == null) return;
   try {
     settings.serverUrl = engine.normalizeServer(engine.checkKey(key).url);

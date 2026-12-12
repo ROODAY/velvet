@@ -187,7 +187,7 @@ void main() {
       mode: DeviceMode.synced,
       status: SyncStatus.rejected,
     );
-    expect(find.textContaining('rejected'), findsOneWidget);
+    expect(find.textContaining('refused'), findsOneWidget);
   });
 
   testWidgets('long_and_unicode_titles_wrap', (tester) async {
