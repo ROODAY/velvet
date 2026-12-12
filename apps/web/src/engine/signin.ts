@@ -14,10 +14,8 @@ import type { AccountRecord, Settings } from "./settings";
 /** A new session, as the core's `signup`, `login` and `redeem` give it. */
 export type Signed = { token: string; client_id: string; key_format: number };
 
-/** What `parsePairCode` reads: a pairing code, or a legacy `prio://join` link (no grant: it needs the password). */
-export type PairCode =
-  | { kind: "pair"; server: string; grant: string; key: string }
-  | { kind: "join"; server: string | null; key: string; client_id: string };
+/** What `parsePairCode` reads: a pairing code. */
+export type PairCode = { kind: "pair"; server: string; grant: string; key: string };
 
 export type SignInDeps = {
   settings: Settings;
@@ -30,11 +28,9 @@ export type SignInDeps = {
   redeem(server: string, grant: string, deviceName: string): Promise<Signed>;
   logout(server: string, token: string): Promise<void>;
   me(server: string, token: string): Promise<Me>;
-  /** The raw key of 24 words, a raw key or a `prio1:` key (with its client id). */
-  parseKey(text: string): { key: string; legacy_client_id: string | null };
+  /** The raw key of 24 words or a raw key. */
+  parseKey(text: string): { key: string };
   parsePairCode(text: string): PairCode;
-  /** The server a legacy `prio1:` key names, normalized; null if it can't be read. */
-  legacyKeyServer(syncKey: string): string | null;
   newKey(): string;
   keyWords(raw: string): string;
   probeSession(cfg: SessionConfig): Promise<ServerProbe>;
@@ -54,7 +50,6 @@ export function changesAdded(n: number): string {
 const CONFIRM_OR_PASSWORD = "Couldn't sign in. Check your password, or confirm your email first.";
 const UNREACHABLE = "Couldn't reach that address.";
 const NOT_PRIO = "That address isn't a Prio server.";
-const OTHER_PRIO1 = "This prio1 key belongs to another account.";
 const HAS_TASKS = "This account already has tasks: enter its 24 words or its key.";
 const DISABLED = "This account is disabled. Ask the server's operator.";
 
@@ -68,7 +63,7 @@ class Stay {
   constructor(readonly error: unknown) {}
 }
 
-type KeySource = "given" | "pending" | "legacy" | "stored" | "generated";
+type KeySource = "given" | "pending" | "stored" | "generated";
 
 type Pending = {
   server: string;
@@ -96,8 +91,6 @@ export function createSignIn(deps: SignInDeps) {
   // The sign-in in progress. The SharedWorker serves every tab, so there is one for all of them: a sign-in started in
   // any tab replaces it (and revokes its session).
   let pending: Pending | null = null;
-  // A legacy `prio://join` link's key, kept for the next `login` (rule 1).
-  let kept: { key: string; clientId: string } | null = null;
   // Bumped by every cancel: a sign-in whose session was still being made when a cancel came (from any tab; cancel
   // doesn't wait for it) sees the bump and ends.
   let cancels = 0;
@@ -168,7 +161,7 @@ export function createSignIn(deps: SignInDeps) {
    * Starts a sign-in with the session `get` makes, then picks its key. `email` null: the account's, from `me` (a
    * pairing code).
    */
-  async function start(server: string, email: string | null, signup: boolean, get: () => Promise<Signed>, given: { key: string; clientId: string | null } | null) {
+  async function start(server: string, email: string | null, signup: boolean, get: () => Promise<Signed>, given: string | null) {
     const gen = cancels; // before drop(): a cancel while it revokes the earlier sign-in counts
     await drop();
     let signed: Signed;
@@ -193,28 +186,15 @@ export function createSignIn(deps: SignInDeps) {
       throw coreError("invalid_input", CANCELLED);
     }
     pending = { server, email, signed, signup, confirmation, before, step: null };
-    kept = null;
     return run((p) => pickKey(p, given));
   }
 
   /** Rule 2: the key, first that applies. */
-  async function pickKey(p: Pending, given: { key: string; clientId: string | null } | null): Promise<SignInStep> {
+  async function pickKey(p: Pending, given: string | null): Promise<SignInStep> {
     const id = p.signed.client_id;
-    if (given !== null) {
-      if (given.clientId !== null && given.clientId !== id) throw coreError("invalid_input", OTHER_PRIO1);
-      return withKey(p, given.key, "given");
-    }
+    if (given !== null) return withKey(p, given, "given");
     const pendingKey = await s.get("pendingKey");
     if (pendingKey !== null && pendingKey.client_id === id) return withKey(p, pendingKey.key, "pending");
-    const syncKey = await s.get("syncKey");
-    if (syncKey !== null) {
-      try {
-        const parsed = deps.parseKey(syncKey);
-        if (parsed.legacy_client_id === id) return withKey(p, parsed.key, "legacy");
-      } catch {
-        // A damaged legacy key is no key.
-      }
-    }
     const stored = await s.get("encryptionKey");
     if (stored !== null && p.before?.clientId === id) return withKey(p, stored, "stored");
     if (p.signup) return generated(p);
@@ -305,28 +285,12 @@ export function createSignIn(deps: SignInDeps) {
     return mode(p);
   }
 
-  /**
-   * The account this replica last synced with: `lastClientId`, or, on an install from before that setting (pre-0.3.0,
-   * which never ran 0.3.x's fill-in), its `prio1:` key's client id.
-   */
-  async function lastClientId(): Promise<string | null> {
-    const last = await s.get("lastClientId");
-    if (last !== null) return last;
-    const syncKey = await s.get("syncKey");
-    if (syncKey === null) return null;
-    try {
-      return deps.parseKey(syncKey).legacy_client_id;
-    } catch {
-      return null; // a damaged legacy key is no key
-    }
-  }
+  /** The account this replica last synced with. */
+  const lastClientId = () => s.get("lastClientId");
 
-  /** Whether this device synced this server before (its last account, and the server setting or a legacy key's). */
+  /** Whether this device synced this server before (its last account, and the server setting). */
   async function syncedHere(p: Pending, last: string | null): Promise<boolean> {
-    if (last === null) return false;
-    if ((await s.get("server")) === p.server) return true;
-    const syncKey = await s.get("syncKey");
-    return syncKey !== null && deps.legacyKeyServer(syncKey) === p.server;
+    return last !== null && (await s.get("server")) === p.server;
   }
 
   /** Rule 6: how this device's tasks meet the account's, when nothing was chosen. */
@@ -372,7 +336,7 @@ export function createSignIn(deps: SignInDeps) {
     return { step: "done", applied };
   }
 
-  /** Rule 8: stores the sign-in, the session last; then drops a legacy key and settles a pending key. */
+  /** Rule 8: stores the sign-in, the session last; then settles a pending key. */
   async function store(p: Pending, joined: boolean) {
     // Cancelled while its join ran (cancel doesn't wait): its session is revoked, so nothing may be stored.
     if (pending !== p) throw coreError("invalid_input", CANCELLED);
@@ -386,10 +350,6 @@ export function createSignIn(deps: SignInDeps) {
     await s.put("session", p.signed.token);
     // Signed in from here on: what's left only warns.
     try {
-      // A legacy key is done with once an account is stored: this device's tasks go to the account (by the join, or by
-      // the scheduler's first sync after a confirmation), and a key left behind would keep the device synced after
-      // the account is gone. Its own account's key is in encryptionKey now when it was the one used.
-      if ((await s.get("syncKey")) !== null) await s.del("syncKey");
       const pk = await s.get("pendingKey");
       if (pk !== null) {
         // A pending key is settled by the account's client id; one of another account is never dropped (it may be
@@ -432,33 +392,26 @@ export function createSignIn(deps: SignInDeps) {
 
     login(server: string, email: string, password: string): Promise<SignInStep> {
       const srv = deps.normalizeServer(server);
-      const given = kept === null ? null : { key: kept.key, clientId: kept.clientId };
-      return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName), given);
+      return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName), null);
     },
 
+    /** A pairing code. One the core refuses (a 0.3.x link among them) throws its error as it is. */
     async redeemCode(code: string): Promise<SignInStep> {
       const c = deps.parsePairCode(code);
-      if (c.kind === "join") {
-        // No grant: the link's key waits for a password sign-in.
-        await drop();
-        kept = { key: c.key, clientId: c.client_id };
-        return { step: "password", server: c.server === null ? null : deps.normalizeServer(c.server) };
-      }
       const srv = deps.normalizeServer(c.server);
-      return start(srv, null, false, () => deps.redeem(srv, c.grant, deps.deviceName), { key: c.key, clientId: null });
+      return start(srv, null, false, () => deps.redeem(srv, c.grant, deps.deviceName), c.key);
     },
 
-    /** At the key step: the entered key. A malformed key or another account's `prio1:` key stays on the step. */
+    /** At the key step: the entered key. A key the core refuses (a 0.3.x key among them) stays on the step, with its error. */
     key(text: string): Promise<SignInStep> {
       return run(async (p) => {
         if (p.step?.step !== "key") throw new Stay(coreError("invalid_input", "invalid input: no key is asked for"));
-        let parsed: { key: string; legacy_client_id: string | null };
+        let parsed: { key: string };
         try {
           parsed = deps.parseKey(text);
         } catch (e) {
           throw new Stay(e);
         }
-        if (parsed.legacy_client_id !== null && parsed.legacy_client_id !== p.signed.client_id) throw new Stay(coreError("invalid_input", OTHER_PRIO1));
         return withKey(p, parsed.key, "given");
       });
     },
@@ -467,10 +420,9 @@ export function createSignIn(deps: SignInDeps) {
       return run((p) => next(p, choice));
     },
 
-    /** Drops the sign-in in progress (its session is revoked) and a kept legacy link. */
+    /** Drops the sign-in in progress (its session is revoked). */
     async cancel(): Promise<void> {
       cancels++;
-      kept = null;
       await drop();
     },
   };

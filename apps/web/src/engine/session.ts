@@ -6,7 +6,7 @@ import type { ErrorBody } from "../core/generated/ErrorBody";
 import type { JoinMode } from "../core/generated/JoinMode";
 import type { Me } from "../core/generated/Me";
 import { type DeviceMode, type SyncState, syncStatusFor, toErrorBody } from "./rpc";
-import type { AccountRecord, PendingKey, Settings } from "./settings";
+import { type AccountRecord, type PendingKey, type Settings, STALE_03_KEY } from "./settings";
 
 /** The core's session config: `{server, token, client_id, key, key_format}`. */
 export type SessionConfig = { server: string; token: string; client_id: string; key: string; key_format: 1 | 2 };
@@ -93,8 +93,7 @@ export async function isMoved(server: string): Promise<boolean> {
 export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
   const s = deps.settings;
   const account = await s.get("account");
-  // A 0.3.x device's `prio1:` key syncs only once it signs in (the sign-in uses the key): no request until then.
-  if (account === null) return { status: (await s.get("syncKey")) === null ? "local" : "signed_out" };
+  if (account === null) return { status: "local" };
   let x = await signedSession(s);
   if (x === null) return { status: "signed_out" };
   deps.started();
@@ -195,12 +194,9 @@ async function rejectedWhy(deps: SessionDeps, x: Signed): Promise<Attempt> {
   return { status: "rejected" };
 }
 
-/**
- * The device mode: an account means synced, and so does a 0.3.x device's `prio1:` key (it reads signed out until it
- * signs in, which uses the key); otherwise `mode = "local"` means local; otherwise nothing is chosen yet.
- */
+/** The device mode: an account means synced; otherwise `mode = "local"` means local; otherwise nothing is chosen yet. */
 export async function deviceModeOf(s: Settings): Promise<DeviceMode> {
-  if ((await s.get("account")) !== null || (await s.get("syncKey")) !== null) return "synced";
+  if ((await s.get("account")) !== null) return "synced";
   return (await s.get("mode")) === "local" ? "local" : "welcome";
 }
 
@@ -208,21 +204,21 @@ export async function deviceModeOf(s: Settings): Promise<DeviceMode> {
  * "Use on this device only". A signed-in device is refused (sign out first). A signed-out device with an account
  * forgets it ({@link forgetAccount}): the way out when the account was deleted elsewhere, its new key is lost, or the
  * device was revoked. A pending key stays, this account's too: it may be the only copy of a replacement that went
- * through, and a later sign-in to the account picks it up. A 0.3.x device's `prio1:` key is dropped. Every task
- * stays, local only (the account keeps what it had synced).
+ * through, and a later sign-in to the account picks it up. A stale 0.3.x key is deleted. Every task stays, local only
+ * (the account keeps what it had synced).
  */
 export async function chooseLocalOnly(s: Settings): Promise<void> {
   if ((await s.get("account")) !== null) {
     if ((await s.get("session")) !== null) throw new Error("This device is signed in: sign out before choosing local only");
     return forgetAccount(s, false);
   }
-  await s.del("syncKey");
+  await s.del(STALE_03_KEY);
   await s.put("mode", "local");
 }
 
 /**
  * The device keeps its tasks, local only, and forgets its account: the session, the key, the server, the account's
- * last client id and a legacy key. `dropPending` (the account was deleted) also drops a pending key of this account;
+ * last client id and a stale 0.3.x key. `dropPending` (the account was deleted) also drops a pending key of this account;
  * one of another account always stays (it may be the only copy of that account's new key, and a sign-in to that
  * account picks it up).
  */
@@ -230,6 +226,6 @@ export async function forgetAccount(s: Settings, dropPending: boolean): Promise<
   const [account, pk] = await Promise.all([s.get("account"), s.get("pendingKey")]);
   const ours = pk !== null && account !== null && (pk.client_id === account.clientId || pk.old_client_id === account.clientId);
   if (dropPending && ours) await s.del("pendingKey");
-  for (const name of ["session", "account", "server", "encryptionKey", "syncKey", "lastClientId"] as const) await s.del(name);
+  for (const name of ["session", "account", "server", "encryptionKey", STALE_03_KEY, "lastClientId"] as const) await s.del(name);
   await s.put("mode", "local");
 }

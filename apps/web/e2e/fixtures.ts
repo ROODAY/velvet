@@ -169,12 +169,12 @@ export async function routeSync(page: Page, target: string | (() => string)): Pr
   });
 }
 
-export type Cli = (args: string[], opts?: { key?: string }) => Promise<string>;
+export type Cli = (args: string[]) => Promise<string>;
 
 type Fixtures = {
   /** A new browser context with one page, pointed at the app with the test hook on. */
   freshPage: Page;
-  /** Runs the prio CLI against a temp data dir (one per test); `key` is passed on stdin to `key-set -`. */
+  /** Runs the prio CLI against a temp data dir (one per test). */
   cli: Cli;
 };
 
@@ -219,13 +219,12 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   cli: async ({ syncServer }, use) => {
     void syncServer;
     const data = mkdtempSync(path.join(tmpdir(), "prio-cli-"));
-    const run: Cli = async (args, opts) => {
+    const run: Cli = async (args) => {
       const child = execFileAsync(cliBin(), ["--data", data, ...args], {
         encoding: "utf8",
         env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "PRIO_SYNC_KEY" && k !== "PRIO_DATA")),
       });
-      if (opts?.key !== undefined) child.child.stdin?.end(opts.key);
-      else child.child.stdin?.end();
+      child.child.stdin?.end();
       const { stdout } = await child;
       return stdout;
     };

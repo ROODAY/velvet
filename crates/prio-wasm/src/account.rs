@@ -10,7 +10,7 @@ use prio_core::account::{AccountApi, SignedIn, TokenExpiry};
 use prio_core::key::{EncryptionKey, KeyFormat, parse_key, parse_raw};
 use prio_core::pairing::PairCode;
 use prio_core::rotation::{self, Committed, PendingKey};
-use prio_core::sync::{KeyCheck, ServerUrl, Session, SyncConfig, SyncKey, session_url};
+use prio_core::sync::{KeyCheck, ServerUrl, Session, SyncConfig, session_url};
 use serde::Deserialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -347,42 +347,27 @@ impl PrioWasm {
         Ok(parse_raw(&raw).map_err(js_err)?.to_words())
     }
 
-    /// `{key: raw, legacy_client_id: uuid | null, legacy_server: url | null}`
-    /// from 24 words, the raw key or a `prio1:` key (whose client id and
-    /// normalized server the `legacy_` fields are).
+    /// `{key: raw}` from 24 words or the raw key.
     #[wasm_bindgen(js_name = parseKey)]
     pub fn parse_key(text: String) -> Res<String> {
         let p = parse_key(&text).map_err(js_err)?;
-        let server = p
-            .legacy_client_id
-            .and_then(|_| SyncKey::decode(&text).ok())
-            .and_then(|k| ServerUrl::parse(&k.url).ok())
-            .map(|s| s.as_str().to_string());
-        Ok(json!({
-            "key": p.key.to_raw(),
-            "legacy_client_id": p.legacy_client_id,
-            "legacy_server": server,
-        })
-        .to_string())
+        Ok(json!({"key": p.key.to_raw()}).to_string())
     }
 
-    /// `{"kind": "pair", server, grant, key}` or
-    /// `{"kind": "join", server | null, key, client_id}` (a legacy link).
+    /// `{"kind": "pair", server, grant, key}`. A 0.3.x `prio://join` link is
+    /// refused.
     #[wasm_bindgen(js_name = parsePairCode)]
     pub fn parse_pair_code(text: String) -> Res<String> {
         let v = match PairCode::parse(&text).map_err(js_err)? {
             PairCode::Pair { server, grant, key } => json!({
                 "kind": "pair", "server": server.as_str(), "grant": grant, "key": key.to_raw(),
             }),
-            PairCode::LegacyJoin { server, key } => {
-                // The same 32 bytes in the raw form.
-                let raw = parse_key(&key.encode()).map_err(js_err)?.key.to_raw();
-                json!({
-                    "kind": "join",
-                    "server": server.as_ref().map(|s| s.as_str()),
-                    "key": raw,
-                    "client_id": key.client_id,
-                })
+            // TEMPORARY: prio-core drops `LegacyJoin` and refuses the link
+            // itself, with this message (plan 5, Task 5).
+            PairCode::LegacyJoin { .. } => {
+                return Err(invalid(
+                    "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.",
+                ));
             }
         };
         Ok(v.to_string())
