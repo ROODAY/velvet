@@ -90,6 +90,8 @@ function AccountContent({ onClose }: { onClose(): void }) {
   // Bumped after an action that changes the device list elsewhere (a token made, a setup code gone).
   const [devicesVersion, setDevicesVersion] = useState(0);
   const refreshDevices = useCallback(() => setDevicesVersion((n) => n + 1), []);
+  // Bumped after a password change: it ends a shown setup code (remounting the panel drops it).
+  const [pairKey, setPairKey] = useState(0);
 
   // Bumped after a key replacement: the account's client id, key format and Taskwarrior setting changed.
   const [accountVersion, setAccountVersion] = useState(0);
@@ -205,7 +207,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
           </Box>
         </Section>
         <Section title="Set up another device">
-          <PairPanel onHidden={refreshDevices} disabled={unconfirmed} />
+          <PairPanel key={pairKey} onHidden={refreshDevices} disabled={unconfirmed} />
         </Section>
         <Section title="Encryption key">
           <KeyPanel taskwarrior={me !== null && me !== "unconfirmed" && me.allow_taskwarrior} ready={account !== null && me !== null} confirmed={!unconfirmed} onReplaced={keyReplaced} />
@@ -229,6 +231,8 @@ function AccountContent({ onClose }: { onClose(): void }) {
         onChanged={(n) => {
           setConfirm(null);
           setDone(passwordChangedText(n));
+          refreshDevices();
+          setPairKey((k) => k + 1);
         }}
       />
       <ConfirmDialog
