@@ -116,6 +116,24 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 4. **Android: done** ([plan](plans/2026-12-11-accounts-4-android.md); PR from `feat/accounts-android`). What it built is under "What plan 4 built" below.
 5. Deployment and migration: compose, Caddyfile, `docs/self-hosting.md`, a migration rehearsal on throwaway data, the owner's compose PR, release.
 
+**Release 0.4.0 notes** (plan 5; also in its PR body):
+- **Accounts:** email and password sign in, a separate encryption key decrypts. Devices are set up with a code from a signed-in device. Settings → Account and devices covers password, devices, agent tokens, the key and Taskwarrior.
+- **0.3 keys and links are no longer accepted.** Upgrading a 0.3 server and its devices: [`docs/self-hosting.md#upgrading-from-03`](../self-hosting.md#upgrading-from-03). One device signs in with a CLI built from the `migrate-from-0.3` tag, and the others are set up from it.
+- **prio-push is renamed prio-server** (`ghcr.io/rooday/prio-server`) and now serves sync itself: no separate sync server. Old push registrations are lost; prio-push was never deployed.
+- **`ALLOW_ANY_CLIENT` is gone.** A client id no account owns is refused; `admin orphans` lists such data.
+
+**The owner's runbook** (every step is the owner's, in their own terminal; rehearsed on throwaway data in [`docs/testing/migration-0.3-rehearsal.md`](../testing/migration-0.3-rehearsal.md)):
+1. Sync every device.
+2. On the host, before the deploy: `sudo chown -R 1000:1000 <BASE_DOCKER_VOLUME_PATH>/prio-sync`. Without it, the 05:00 auto-deploy starts prio-server on a folder it can't write, and it exits with "unable to open database file".
+3. Merge the compose PR after v0.4.0's images exist (or run the deploy by hand).
+4. `docker exec prio-server prio-server admin create-user <email> --client-id "$PRIO_CLIENT_ID" --allow-taskwarrior`.
+5. Open the link it prints and set the password.
+6. `cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked`, then `prio login --server https://prio.ts.rooday.com/sync --email <email>`.
+7. Update the Pixel to 0.4.0, then **Set up with a code** from `prio pair`. The web app the same way.
+8. `prio taskwarrior off`.
+9. Install the 0.4.0 CLI (`cargo install --git https://github.com/ROODAY/prio --tag v0.4.0 prio-cli --locked`).
+10. Once every device syncs on 0.4.0: `prio key rotate`. It moves the account to key format 2 and prints the new words in the owner's terminal. The web app and the Pixel are signed out; on each, **Sign in** with the password and the new words.
+
 **What plan 1 built** (`crates/prio-server`, image `ghcr.io/rooday/prio-server`, operator docs in [`deploy/server/README.md`](../../deploy/server/README.md)):
 - The TaskChampion sync protocol in-process (upstream `taskchampion-sync-server-core` 0.7.1) on its own SQLite storage in upstream's schema and file name, so a stock server's data directory opens as is. No separate sync server.
 - Two sync routes behind a gate: the session route `<prefix>/s/<token>/v1/client/*` (the apps), and the plain route `<prefix>/v1/client/*` for Taskwarrior, open per account by the Allow Taskwarrior switch.
