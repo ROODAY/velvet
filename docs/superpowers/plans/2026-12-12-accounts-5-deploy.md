@@ -168,6 +168,10 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
   - Web: serve this branch's web build (`npm run build` plus the Task 1 compose with `prio-web:test`). The old browser profile still holds 0.3.1's IndexedDB with `syncKey`. Choose Set up with a code.
   - Android: install this branch's debug APK over the 0.3.1 app (`adb install -r`; the debug and release signatures differ, so if the install is refused, record that and use the release-signed build path from `apps/mobile/README.md` → "Each release" with the throwaway setup, never the owner's keystore files outside the documented flow), then Set up with a code.
 - [ ] **Step 5: Check every task survived.** Run `prio --json list --all` on the migrated CLI and compare it with `before.json` by uuid, title, list, status, due, star, parent and repeat. Expected: identical. Web and emulator show the same lists and counts, with no duplicates. Each device adds one task and all three see all three. Then `prio taskwarrior off`, after which the 0.3.1 CLI's sync is refused and the post-removal clients keep syncing.
+- [ ] **Step 5b: Key replacement after the migration** (the last step of the owner's runbook).
+  - On the migrated CLI (now built from this branch, not the tag), run `prio key rotate`. Expected: new words, and `prio account` reports key format 2.
+  - The web app and the emulator show signed out. Set each one up again with a fresh `prio pair` code.
+  - Compare against `before.json` again, plus the three tasks added in Step 5. Expected: identical, no duplicates. `admin orphans` lists nothing, so the old client's rows were purged.
 - [ ] **Step 6: The generic named-volume upgrade.**
   - Repeat Steps 1–3 with `deploy/docker-compose.yml` as of `public/main` (stock `sync` service, named volume).
   - Then switch to this branch's compose and run the documented chown one-liner.
@@ -208,7 +212,8 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
   6. `cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked`, then `prio login --server https://prio.ts.rooday.com/sync --email <email>`;
   7. update the Pixel to 0.4.0, then Set up with a code from `prio pair`; the web app the same way;
   8. `prio taskwarrior off`;
-  9. `cargo install` the 0.4.0 CLI (or build it from `v0.4.0`).
+  9. `cargo install` the 0.4.0 CLI (or build it from `v0.4.0`);
+  10. once every device syncs on 0.4.0: `prio key rotate` (owner, 2026-12-12), which moves the account to key format 2 and prints the new words in the owner's terminal. It signs out the web app and the Pixel; set them up again with codes from `prio pair`.
 - [ ] **Step 5: Commit** `chore: release 0.4.0` in this repo (the compose commit is in its own repo). Don't push the compose branch or open its PR until v0.4.0's images are published (Task 11).
 
 ### Task 9: Plan 4's manual-pass follow-ups (owner, 2026-12-12)
@@ -234,6 +239,7 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
   - mark plan 5 done;
   - drop the "Left for plan 5" and "Deferred from plan 4" items that were done or checked (per the owner, 2026-12-12: `PendingKeyDto` uses `parse_raw`, `copySecret` has no fallback, no flash on Account's pop, the `accounts` CI group runs green);
   - record what Task 9 found and fixed;
+  - add a deferred item, **Remove key format 1 and the 0.3 upgrade path, once the owner has replaced their key**: `KeyFormat::Legacy` and its branches in core, server (`key_format` 1 and `admin create-user --client-id`'s format-1 default), wasm and bridge; the two 0.3 error-prefix checks and the `STALE_03` cleanup constants; `docs/self-hosting.md#upgrading-from-03` and the `migrate-from-0.3` tag's mention in the server README. Its precondition: `admin list` on the owner's server shows key format 2 (the owner checks it);
   - keep plan 1's "before public open signup" items (Argon2/sync semaphore, IPv6 /64 rate keys, the sweeper's expired rows, the SMTP log line, purge orphans, the global `sync_writes` lock).
 - [ ] **Step 2: Commit** `docs: handoff after accounts plan 5`.
 
