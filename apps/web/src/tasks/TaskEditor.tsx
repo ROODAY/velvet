@@ -98,8 +98,9 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
     // (e.g. another row opening its editor). Popovers and dialogs opened from the editor render in
     // portals and are not "outside". A press that starts inside and ends elsewhere (a select inside a
     // dialog opens a backdrop under the pointer; the click then lands on a common ancestor) is not outside either.
+    // The time list is an Autocomplete popper in its own portal, outside the picker's popover.
     const isInside = (target: Element | null) =>
-      !target || !!box.current?.contains(target) || !!target.closest(".MuiPopover-root, .MuiModal-root, [data-keep-editor]");
+      !target || !!box.current?.contains(target) || !!target.closest(".MuiPopover-root, .MuiModal-root, .MuiAutocomplete-popper, [data-keep-editor]");
     let pressedInside = false;
     const onDown = (e: PointerEvent) => {
       pressedInside = isInside(e.target as Element | null);

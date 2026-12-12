@@ -107,6 +107,29 @@ test("the date picker steps over spring-forward in New York", async ({ browser, 
   await context.close();
 });
 
+test("a time picked from the list by mouse applies and keeps the editor open", async ({ freshPage: page }) => {
+  await openApp(page);
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await page.getByPlaceholder("Title").fill("By mouse");
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  const picker = page.getByTestId("datetime-picker");
+  await picker.getByRole("combobox", { name: "Set time" }).click();
+  // A real pointer sequence (move, down, up) on the option, which lives in a popper outside the picker.
+  const option = page.getByRole("option", { name: "2:30 AM", exact: true });
+  const box = (await option.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(picker.getByRole("combobox", { name: "Set time" })).toHaveValue("2:30 AM");
+  await picker.getByRole("button", { name: "Done" }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByPlaceholder("Title")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await c.getByTestId("card-title").click();
+  await expect(row(c, "By mouse").getByTestId("chip-label")).toContainText("2:30 AM");
+});
+
 test("time zone change applies without reload", async ({ freshPage: page }) => {
   // The page cannot change its zone mid-test, and its clock cannot reach the worker, so the e2e-only `testNow` and
   // `testTz` requests stand in for time passing and for the machine's zone changing. `testTz` replaces only what the
