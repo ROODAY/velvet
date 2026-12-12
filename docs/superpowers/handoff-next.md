@@ -113,7 +113,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 1. **The server: done** (merged as PR #22). Plan 2 branches from `public/main`.
 2. **Core and CLI: done** ([plan](plans/2026-12-10-accounts-2-core-cli.md); PR from `feat/accounts-core`). What it built is under "What plan 2 built" below.
 3. **Web: done** ([plan](plans/2026-12-11-accounts-3-web.md); PR from `feat/accounts-web`). What it built is under "What plan 3 built" below.
-4. Android: as web, plus QR scanning and `tool/e2e.sh` scenarios.
+4. **Android: in progress** ([plan](plans/2026-12-11-accounts-4-android.md)): as web, plus QR scanning and `tool/e2e.sh` scenarios.
 5. Deployment and migration: compose, Caddyfile, `docs/self-hosting.md`, a migration rehearsal on throwaway data, the owner's compose PR, release.
 
 **What plan 1 built** (`crates/prio-server`, image `ghcr.io/rooday/prio-server`, operator docs in [`deploy/server/README.md`](../../deploy/server/README.md)):
