@@ -234,15 +234,20 @@ make an account that owns it. What changes is the key. 0.4 apps can't read a
 `migrate-from-0.3` tag, and you set up the others from it.
 
 1. **Sync every device**, so the server has everything.
-2. **Swap the server.** In `docker-compose.yml`, replace the `sync` service with
-   the `server` service from the new file, on the same volume. Then give the
-   volume's files to the user prio-server runs as (the volume is named
-   `prio_sync-data` if your folder is `prio`):
+2. **Swap the server.** Stop the old stack first. `down` keeps the volumes:
    ```sh
-   docker compose stop sync
-   docker run --rm -v prio_sync-data:/data alpine chown -R 65532:65532 /data
+   docker compose down
    ```
-   and start the stack with `docker compose up -d`.
+   Then replace `docker-compose.yml` and `Caddyfile` with the new ones (the
+   `sync` service becomes `server`, on the same volume), and set `PRIO_DOMAIN`
+   in `.env` if it isn't there. Give the volume's files to the user
+   prio-server runs as (uid 65532). Find the volume's name with
+   `docker volume ls`: the compose file is named `prio`, so it is normally
+   `prio_sync-data`. Use your own name below if it differs.
+   ```sh
+   docker run --rm -v prio_sync-data:/data alpine chown -R 65532:65532 /data
+   docker compose up -d
+   ```
 3. **Create your account on your old data.** Use your 0.3 account id with
    `--client-id`. It is the stock server's `CLIENT_ID` if you set one, or the
    id `docker compose exec server prio-server admin orphans` prints, or what
@@ -275,7 +280,7 @@ devices are then signed out and set up again.
 ## Taskwarrior
 
 Taskwarrior can sync with your server too. In the app, open **Settings →
-Account → Taskwarrior** and turn it on (CLI: `prio taskwarrior on`). It shows
+Account and devices → Taskwarrior** and turn it on (CLI: `prio taskwarrior on`). It shows
 the three settings to put in Taskwarrior: the server URL, the client id and the
 encryption secret. Turning it off cuts every Taskwarrior at once.
 
@@ -329,31 +334,31 @@ What the devices do:
   tasks are on the server, so nothing is lost.
 - **A device that was offline** until after you turned the old address off
   keeps showing that it's offline: "Offline · last synced …" on Android,
-  "Offline. Changes will sync when you're back online" on the web. Change the
-  address by hand: Settings → Sync → Server on Android and the web,
-  `prio server <url>` on the CLI.
+  "Offline. Changes will sync when you're back online" on the web. Sign out
+  and sign in at the new address (CLI: `prio login --server <url>`); keep the
+  device's tasks when you sign out.
 
 ### Moving to an empty server
 
 If the new server doesn't have your data (you didn't copy the volume), keep
 one device that has your tasks and:
 
-1. On that device, choose **Settings → Sync → Server → Change**, enter the new
-   address and **Check**. It reports "No Prio data for your account at this
-   address." and offers **Upload this device's tasks to this server**. On the
-   CLI: `prio server <url> --upload`. This is allowed only when the server has
-   no data for your account. If the upload stops part way, that device syncs
-   only with the new address until the upload finishes: its next sync there
-   retries it.
-2. On every other device, change the server the same way. Each one's history
-   no longer matches the server's, so it offers **Use the server's tasks** (it
-   asks first, then replaces this device's tasks) or **Merge**.
+1. Create your account on the new server: `admin create-user` (see
+   [Create your account](#create-your-account)), or sign up if it allows that.
+2. On the device with your tasks, sign out (**Settings → Account and devices**,
+   keep the device's tasks) and sign in at the new address with your password and
+   your 24 words. The server has no tasks for the account, so the device offers
+   **Upload this device's tasks**: take it. On the CLI:
+   `prio login --server <new address> --email you@example.com --upload`. If
+   the upload stops part way, that device syncs only with the new address until
+   it finishes: sign in there again to retry.
+3. Set up every other device at the new address, with a setup code or by
+   signing in. Each one's history no longer matches the server's, so it offers
+   **Use the server's tasks** (it asks first, then replaces this device's
+   tasks), **Merge**, or the same tasks under a new history.
 
-The web app can sync only with a server at its own address, so in step 1 use
-the web app served from the new domain.
-
-**Check** sends this device's account id (the client id, not the key) to the
-address you typed, so only check addresses you trust.
+The web app can sync only with a server at its own address, so use the web app
+served from the new domain.
 
 ## Troubleshooting
 
@@ -371,8 +376,8 @@ stack, `docker compose ps` shows `web` and `server` as `healthy`.
 **The web app's sync button says "Offline" or stays on "Not synced yet".**
 The app can't sync with `https://<your domain>/sync`. Check that
 `docker compose ps` shows `server` running and look at
-`docker compose logs server`. Check the device's server address too (web and
-Android: **Settings → Sync → Server**; CLI: `prio server`).
+`docker compose logs server`. Check the device's server address too: the address it
+signed in to (CLI: `prio server` shows it).
 
 **"Signed out. Sign in again to keep syncing."** This device's session was
 ended: from another device, by a password change or reset, or by a key
