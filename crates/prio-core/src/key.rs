@@ -1,13 +1,11 @@
-//! The account encryption key: 32 random bytes with three written forms
-//! (24 words, 43-character raw, legacy `prio1:`) and two secret formats.
+//! The account encryption key: 32 random bytes with two written forms
+//! (24 words, 43-character raw) and two secret formats.
 //!
 //! Error messages never contain any part of the input, only positions.
 
 use crate::error::{PrioError, Result};
-use crate::sync::SyncKey;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use uuid::Uuid;
 
 /// 32 bytes of key material. Debug is redacted and there is no `Display`.
 #[derive(Clone, PartialEq, Eq)]
@@ -22,7 +20,8 @@ impl std::fmt::Debug for EncryptionKey {
 /// How a key becomes the bytes TaskChampion encrypts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyFormat {
-    /// Format 1: the 32 raw bytes (what `prio1:` keys used).
+    /// Format 1: the 32 raw bytes (what Prio 0.3's keys used; migrated
+    /// accounts keep it).
     Legacy = 1,
     /// Format 2: the ASCII bytes of the 43-character raw string.
     ///
@@ -50,12 +49,15 @@ impl KeyFormat {
     }
 }
 
-/// A parsed key, plus the client id when it came from a `prio1:` key.
+/// A parsed key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedKey {
     pub key: EncryptionKey,
-    pub legacy_client_id: Option<Uuid>,
 }
+
+/// What a pasted Prio 0.3 key (`prio1:…`) gets. Only this prefix check is
+/// left of that form.
+pub const KEY_FROM_03: &str = "Keys from Prio 0.3 can't be used. Enter the 24 words, or set this device up with a code from a signed-in device.";
 
 fn bad(msg: &str) -> PrioError {
     PrioError::InvalidInput(format!("invalid key: {msg}"))
@@ -134,7 +136,8 @@ pub fn parse_raw(input: &str) -> Result<EncryptionKey> {
     raw_key(input.trim())?.ok_or_else(|| bad("expected the 43-character key"))
 }
 
-/// Accepts a `prio1:` key, the 43-character raw key, or 24 words.
+/// Accepts the 43-character raw key or 24 words. A Prio 0.3 key gets
+/// [`KEY_FROM_03`].
 pub fn parse_key(input: &str) -> Result<ParsedKey> {
     let t = input.trim();
     if t.get(..7)
@@ -144,18 +147,11 @@ pub fn parse_key(input: &str) -> Result<ParsedKey> {
             "this is a pairing code: use it to set up the device, not as a key",
         ));
     }
-    if t.starts_with("prio1:") {
-        let k = SyncKey::decode(t).map_err(|_| bad("not a valid prio1 key"))?;
-        return Ok(ParsedKey {
-            key: EncryptionKey(k.secret),
-            legacy_client_id: Some(k.client_id),
-        });
+    if t.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("prio1:")) {
+        return Err(PrioError::InvalidInput(KEY_FROM_03.into()));
     }
     if let Some(key) = raw_key(t)? {
-        return Ok(ParsedKey {
-            key,
-            legacy_client_id: None,
-        });
+        return Ok(ParsedKey { key });
     }
     if t.split(|c: char| c.is_whitespace() || c == ',')
         .filter(|w| !w.is_empty())
@@ -164,7 +160,6 @@ pub fn parse_key(input: &str) -> Result<ParsedKey> {
     {
         return Ok(ParsedKey {
             key: parse_words(t)?,
-            legacy_client_id: None,
         });
     }
     Err(bad("not a key: enter the 24 words or the 43-character key"))
@@ -204,19 +199,10 @@ mod tests {
     }
 
     #[test]
-    fn words_raw_and_legacy_round_trip() {
+    fn words_and_raw_round_trip() {
         let k = EncryptionKey::generate();
         assert_eq!(parse_key(&k.to_words()).unwrap().key, k);
-        assert_eq!(parse_key(&k.to_words()).unwrap().legacy_client_id, None);
         assert_eq!(parse_key(&k.to_raw()).unwrap().key, k);
-        let sk = SyncKey {
-            url: "https://a.example".into(),
-            client_id: Uuid::new_v4(),
-            secret: k.0,
-        };
-        let p = parse_key(&sk.encode()).unwrap();
-        assert_eq!(p.key, k);
-        assert_eq!(p.legacy_client_id, Some(sk.client_id));
     }
 
     #[test]
@@ -268,8 +254,8 @@ mod tests {
             let e = err(&input);
             let lower = input.to_lowercase();
             for word in lower.split(|c: char| !c.is_alphanumeric()) {
-                // "prio1" and "pair" are the messages' own words.
-                if word.len() >= 4 && !["prio1", "pair"].contains(&word) {
+                // "pair" is a message's own word.
+                if word.len() >= 4 && word != "pair" {
                     assert!(!e.contains(word), "{e:?} echoes {word:?}");
                 }
             }
@@ -298,10 +284,7 @@ mod tests {
     fn debug_is_redacted() {
         let k = key(0x42);
         assert_eq!(format!("{k:?}"), "EncryptionKey(<redacted>)");
-        let p = ParsedKey {
-            key: k,
-            legacy_client_id: None,
-        };
+        let p = ParsedKey { key: k };
         assert!(!format!("{p:?}").contains(&key(0x42).to_raw()));
     }
 
@@ -313,6 +296,17 @@ mod tests {
             e,
             "invalid key: this is a pairing code: use it to set up the device, not as a key"
         );
+    }
+
+    #[test]
+    fn prio1_key_gets_the_03_message() {
+        for input in ["prio1:abc", " prio1:abc\n", "PRIO1:abc"] {
+            assert_eq!(
+                err(input),
+                "Keys from Prio 0.3 can't be used. Enter the 24 words, or set this device up with a code from a signed-in device."
+            );
+            assert_eq!(err(input), KEY_FROM_03);
+        }
     }
 
     #[test]

@@ -1,18 +1,19 @@
 //! The server URL setting against real sync servers: the probe, servers
 //! without the account, the recovery calls and the move check.
-//! These are the plain route's code paths (`SyncKey`, `probe`,
-//! `check_moved`, `upload_to_server`), so the keys are key format 1
-//! accounts with Allow Taskwarrior on ([`Account::legacy`]), each test on its
-//! own prio-servers. Skipped locally when the binary is missing
+//! The engine's paths here (`probe`, the guard, `upload_to_server`) work the
+//! same on either route; these tests sync the plain route at any URL, so the
+//! accounts are key format 1 ones with Allow Taskwarrior on
+//! ([`Account::format1`]). The move check is the session route's. Each test
+//! has its own prio-servers; skipped locally when the binary is missing
 //! (`cargo build -p prio-server`).
 #![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 
 use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::join::JoinMode;
-use prio_core::sync::{ServerProbe, ServerUrl, SyncConfig, SyncKey, check_moved, probe};
+use prio_core::sync::{ServerProbe, ServerUrl, SyncConfig, check_moved_session, probe};
 use prio_core::test_support::{
-    Account, Fault, FaultProxy, PrioServer, fault_proxy, http_server, redirect_server,
-    redirect_server_with, spawn_prio_server,
+    Account, Fault, FaultProxy, LegacyAccount, PrioServer, fault_proxy, http_server,
+    redirect_server, redirect_server_with, spawn_prio_server,
 };
 use prio_core::{ListKey, NewTask, PrioError, TaskStatus};
 use std::collections::BTreeSet;
@@ -24,25 +25,27 @@ fn url(s: &str) -> ServerUrl {
     ServerUrl::parse(s).unwrap()
 }
 
-fn cfg(key: &SyncKey, server: &str) -> SyncConfig {
-    key.config(&url(server), false)
+/// The plain route's configuration for `key`'s account at `server`.
+fn cfg(key: &Account, server: &str) -> SyncConfig {
+    SyncConfig {
+        url: url(server).as_str().to_string(),
+        ..key.plain_config(false)
+    }
 }
 
-/// A key format 1 account on `srv`: its account and its plain-route key.
-async fn legacy(srv: &PrioServer) -> (Account, SyncKey) {
-    let a = Account::legacy(srv).await;
-    let key = a.legacy_key();
-    (a, key)
+/// A key format 1 account on `srv` (the plain route is on).
+async fn format1(srv: &PrioServer) -> Account {
+    Account::format1(srv).await
 }
 
 /// Two servers; the second holds the first one's account without data (a
 /// server the account moves to, before the upload). Returns the servers and
-/// the key.
-async fn two_servers() -> Option<(PrioServer, PrioServer, SyncKey)> {
-    let a = spawn_prio_server(false)?;
-    let x = spawn_prio_server(false)?;
-    let (acct, key) = legacy(&a).await;
-    acct.legacy_on(&x).await;
+/// the account on the first.
+async fn two_servers() -> Option<(PrioServer, PrioServer, Account)> {
+    let a = spawn_prio_server()?;
+    let x = spawn_prio_server()?;
+    let key = format1(&a).await;
+    key.format1_on(&x).await;
     Some((a, x, key))
 }
 
@@ -87,11 +90,11 @@ fn page(status: &str, content_type: &str, body: &str) -> String {
 
 #[tokio::test]
 async fn probe_has_data_and_no_data() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let base = srv.url.clone();
-    let (_, key) = legacy(&srv).await;
+    let key = format1(&srv).await;
     assert_eq!(probe(&url(&base), key.client_id).await, ServerProbe::NoData);
     let a = device().await;
     add(&a, "one").await;
@@ -141,12 +144,12 @@ async fn probe_refused() {
 
 #[tokio::test]
 async fn same_account_on_a_second_url_keeps_data() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let base = srv.url.clone();
     let other = base.replace("127.0.0.1", "localhost");
-    let (_, key) = legacy(&srv).await;
+    let key = format1(&srv).await;
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &base)).await.unwrap();
@@ -194,10 +197,10 @@ async fn guard_stops_sync_to_a_server_without_the_account() {
 
 #[tokio::test]
 async fn guard_allows_first_sync() {
-    let Some(empty) = spawn_prio_server(false) else {
+    let Some(empty) = spawn_prio_server() else {
         return;
     };
-    let (_, key) = legacy(&empty).await;
+    let key = format1(&empty).await;
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &empty.url)).await.unwrap();
@@ -285,11 +288,11 @@ async fn other_device_after_upload() {
 /// anything is rebuilt: the other device's tasks and this replica survive.
 #[tokio::test]
 async fn upload_refuses_a_server_with_data() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let base = srv.url.clone();
-    let (_, key) = legacy(&srv).await;
+    let key = format1(&srv).await;
     let (a, b) = (device().await, device().await);
     add(&a, "from a").await;
     a.sync(cfg(&key, &base)).await.unwrap();
@@ -323,12 +326,12 @@ async fn upload_refuses_a_server_with_data() {
 /// TaskChampion's `reqwest` follows a `308` and re-sends POST bodies.
 #[tokio::test]
 async fn sync_follows_308() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let base = srv.url.clone();
     let old = redirect_server(&base);
-    let (_, key) = legacy(&srv).await;
+    let key = format1(&srv).await;
     let a = device().await;
     add(&a, "through the redirect").await;
     a.sync(cfg(&key, &old)).await.unwrap();
@@ -340,8 +343,8 @@ async fn sync_follows_308() {
     assert_eq!(titles(&b).len(), 2);
 }
 
-async fn account_with_data(srv: &PrioServer) -> SyncKey {
-    let (_, key) = legacy(srv).await;
+async fn account_with_data(srv: &PrioServer) -> Account {
+    let key = format1(srv).await;
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &srv.url)).await.unwrap();
@@ -350,13 +353,15 @@ async fn account_with_data(srv: &PrioServer) -> SyncKey {
 
 #[tokio::test]
 async fn check_moved_finds_new_base() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let base = srv.url.clone();
     let key = account_with_data(&srv).await;
     let old = redirect_server(&base);
-    let moved = check_moved(&url(&old), key.client_id).await.unwrap();
+    let moved = check_moved_session(&url(&old), &key.session, key.client_id)
+        .await
+        .unwrap();
     assert_eq!(moved, Some(url(&base)));
 }
 
@@ -364,49 +369,58 @@ async fn check_moved_finds_new_base() {
 /// at a base that has the account, counts.
 #[tokio::test]
 async fn check_moved_rejects() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let base = srv.url.clone();
     let key = account_with_data(&srv).await;
     let b = base.trim_end_matches('/').to_string();
+    let moved = |old: String, a: &Account| {
+        let (session, id) = (a.session.clone(), a.client_id);
+        async move { check_moved_session(&url(&old), &session, id).await.unwrap() }
+    };
     let to = b.clone();
     let old = redirect_server_with(302, move |p| format!("{to}{p}"));
-    assert_eq!(check_moved(&url(&old), key.client_id).await.unwrap(), None);
+    assert_eq!(moved(old, &key).await, None);
 
     let to = b.clone();
     let old = redirect_server_with(308, move |_| format!("{to}/login"));
-    assert_eq!(check_moved(&url(&old), key.client_id).await.unwrap(), None);
+    assert_eq!(moved(old, &key).await, None);
 
     let to = b.clone();
-    let old = redirect_server_with(308, move |_| format!("{to}{ROUTE}?next=1"));
-    assert_eq!(check_moved(&url(&old), key.client_id).await.unwrap(), None);
+    let old = redirect_server_with(308, move |p| format!("{to}{p}?next=1"));
+    assert_eq!(moved(old, &key).await, None);
 
-    // The new base doesn't have the account.
+    // The token must move too: the route without it isn't the move.
+    let to = b.clone();
+    let old = redirect_server_with(308, move |_| format!("{to}{ROUTE}"));
+    assert_eq!(moved(old, &key).await, None);
+
+    // The new base doesn't have the account's data.
     let old = redirect_server(&base);
-    let stranger = Uuid::new_v4();
-    assert_eq!(check_moved(&url(&old), stranger).await.unwrap(), None);
+    assert_eq!(moved(old, &Account::new(&srv).await).await, None);
     // (https -> http is unit-tested in `sync.rs`.)
 }
 
 #[tokio::test]
 async fn check_moved_on_a_normal_server_is_none() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let base = srv.url.clone();
     let key = account_with_data(&srv).await;
-    assert_eq!(check_moved(&url(&base), key.client_id).await.unwrap(), None);
+    assert_eq!(
+        check_moved_session(&url(&base), &key.session, key.client_id)
+            .await
+            .unwrap(),
+        None
+    );
 }
 
 #[tokio::test]
 async fn check_moved_unreachable_is_none() {
-    let r = check_moved(&url("http://127.0.0.1:1"), Uuid::new_v4()).await;
-    assert_eq!(r, Ok(None));
     let session = prio_core::sync::Session::new("a".repeat(43)).unwrap();
-    let r =
-        prio_core::sync::check_moved_session(&url("http://127.0.0.1:1"), &session, Uuid::new_v4())
-            .await;
+    let r = check_moved_session(&url("http://127.0.0.1:1"), &session, Uuid::new_v4()).await;
     assert_eq!(r, Ok(None));
 }
 
@@ -437,7 +451,7 @@ async fn delete(e: &Engine, title: &str) {
 async fn failed_upload(
     route: &str,
     fault: Fault,
-) -> Option<(PrioServer, PrioServer, FaultProxy, SyncKey, Engine)> {
+) -> Option<(PrioServer, PrioServer, FaultProxy, Account, Engine)> {
     let (a, x, key) = two_servers().await?;
     let proxy = fault_proxy(&x.url);
     let d = device().await;
@@ -457,7 +471,7 @@ async fn failed_upload(
 }
 
 /// What a fresh device sees on `server`.
-async fn server_titles(key: &SyncKey, server: &str) -> BTreeSet<String> {
+async fn server_titles(key: &Account, server: &str) -> BTreeSet<String> {
     let fresh = device().await;
     fresh.join(cfg(key, server), None, None).await.unwrap();
     titles(&fresh)
@@ -575,16 +589,20 @@ async fn keep_remote_clears_the_pending_upload() {
 /// probe answer keeps its own kind.
 #[tokio::test]
 async fn upload_probe_answers_keep_their_kind() {
-    let key = SyncKey::generate("http://127.0.0.1:1");
+    let key = LegacyAccount::new("http://127.0.0.1:1");
+    let cfg = |server: &str| SyncConfig {
+        url: server.to_string(),
+        ..key.config(false)
+    };
     let d = device().await;
     add(&d, "one").await;
-    let r = d.upload_to_server(cfg(&key, "http://127.0.0.1:1")).await;
+    let r = d.upload_to_server(cfg("http://127.0.0.1:1")).await;
     assert_eq!(kind(&r), "sync_unreachable", "{r:?}");
     let refused = http_server(|_| page("403 Forbidden", "text/plain", "no"));
-    let r = d.upload_to_server(cfg(&key, &refused)).await;
+    let r = d.upload_to_server(cfg(&refused)).await;
     assert_eq!(kind(&r), "sync_rejected", "{r:?}");
     let html = http_server(|_| page("200 OK", "text/html", "<html>hi</html>"));
-    let r = d.upload_to_server(cfg(&key, &html)).await;
+    let r = d.upload_to_server(cfg(&html)).await;
     assert!(
         matches!(&r, Err(PrioError::InvalidInput(m)) if m.contains("not a sync server")),
         "{r:?}"

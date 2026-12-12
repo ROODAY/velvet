@@ -5,13 +5,12 @@
 //! - `account.json`: `{server, email, client_id, key_format}`, no secrets.
 //! - `server.url`: the sync server, then the time of the last move check.
 //! - `last_client_id`: the account this replica last synced with.
-//! - `sync.key`: a legacy `prio1:` key (bare-key sync and migration only).
 //! - `encryption.key.pending`: during `prio key rotate`, from just before
 //!   the commit until its outcome is known, the new key and the client ids
 //!   (secret).
 //!
-//! The first three, `sync.key` and the pending key are written by
-//! [`write_private`].
+//! The first three and the pending key are written by [`write_private`].
+//! Prio 0.3's `sync.key` ([`STALE_03_KEY_FILE`]) is never read, only deleted.
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -20,7 +19,9 @@ use prio_core::sync::{ServerUrl, Session};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub const KEY_FILE: &str = "sync.key";
+/// Prio 0.3's key file. Cleanup only: nothing reads it. A sign-in and
+/// `logout --remove-data` delete it, since it holds an old secret.
+pub const STALE_03_KEY_FILE: &str = "sync.key";
 pub const LAST_CLIENT_FILE: &str = "last_client_id";
 /// The server setting: its URL, then the time of the last move check.
 pub const SERVER_FILE: &str = "server.url";
@@ -29,12 +30,12 @@ pub const ACCOUNT_FILE: &str = "account.json";
 pub const ENCRYPTION_KEY_FILE: &str = "encryption.key";
 pub const PENDING_KEY_FILE: &str = "encryption.key.pending";
 
-/// Every file of the CLI's own in the data dir.
+/// Every file of the CLI's own in the data dir (with 0.3's, to remove it).
 pub const CLI_FILES: [&str; 7] = [
     SESSION_FILE,
     ENCRYPTION_KEY_FILE,
     PENDING_KEY_FILE,
-    KEY_FILE,
+    STALE_03_KEY_FILE,
     ACCOUNT_FILE,
     LAST_CLIENT_FILE,
     SERVER_FILE,
@@ -98,16 +99,6 @@ pub fn write_server(dir: &Path, url: &ServerUrl, checked: Option<DateTime<Utc>>)
         .map_err(|e| anyhow!("cannot write the server setting: {:?}", e.kind()))
 }
 
-pub fn read_key_file(dir: &Path) -> Result<String> {
-    match std::fs::read_to_string(dir.join(KEY_FILE)) {
-        Ok(s) => Ok(s.trim().to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("no sync key: use --key, PRIO_SYNC_KEY, or key-set")
-        }
-        Err(e) => bail!("could not read sync key file: {:?}", e.kind()),
-    }
-}
-
 /// The client id of the account this data dir last synced with, if known.
 pub fn read_last_client(dir: &Path) -> Option<uuid::Uuid> {
     let s = std::fs::read_to_string(dir.join(LAST_CLIENT_FILE)).ok()?;
@@ -131,20 +122,11 @@ pub fn create_data_dir(dir: &Path) -> Result<()> {
 
 /// Writes `contents` to `dir/name`, readable by the owner only (0600 on
 /// unix): a temporary file first, then renamed over the old one, so a crash
-/// never leaves half a file. With `exclusive`, refuses if it exists.
-/// Errors name `what` and the error kind, never the contents.
-pub fn write_private(
-    dir: &Path,
-    name: &str,
-    what: &str,
-    contents: &str,
-    exclusive: bool,
-) -> Result<()> {
+/// never leaves half a file. Errors name `what` and the error kind, never
+/// the contents.
+pub fn write_private(dir: &Path, name: &str, what: &str, contents: &str) -> Result<()> {
     create_data_dir(dir)?;
     let path = dir.join(name);
-    if exclusive && path.exists() {
-        bail!("a {what} already exists; delete {name} in the data dir to replace it");
-    }
     let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
     let cannot = |e: std::io::Error| anyhow!("cannot write the {what}: {:?}", e.kind());
     let mut opts = std::fs::OpenOptions::new();
@@ -165,11 +147,6 @@ pub fn write_private(
     Ok(())
 }
 
-/// Writes the legacy sync key file. With `exclusive`, fails if it exists.
-pub fn write_key(dir: &Path, encoded: &str, exclusive: bool) -> Result<()> {
-    write_private(dir, KEY_FILE, "sync key file", encoded, exclusive)
-}
-
 /// `account.json`: who this device is signed in as. No secrets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountFile {
@@ -186,7 +163,7 @@ pub fn read_account(dir: &Path) -> Option<AccountFile> {
 
 pub fn write_account(dir: &Path, a: &AccountFile) -> Result<()> {
     let text = serde_json::to_string_pretty(a)?;
-    write_private(dir, ACCOUNT_FILE, "account file", &text, false)
+    write_private(dir, ACCOUNT_FILE, "account file", &text)
 }
 
 /// The saved session, if this device is signed in.
@@ -201,7 +178,7 @@ pub fn read_session(dir: &Path) -> Result<Option<Session>> {
 }
 
 pub fn write_session(dir: &Path, s: &Session) -> Result<()> {
-    write_private(dir, SESSION_FILE, "session file", s.as_str(), false)
+    write_private(dir, SESSION_FILE, "session file", s.as_str())
 }
 
 /// The saved encryption key, if any.
@@ -216,13 +193,7 @@ pub fn read_encryption_key(dir: &Path) -> Result<Option<EncryptionKey>> {
 }
 
 pub fn write_encryption_key(dir: &Path, key: &EncryptionKey) -> Result<()> {
-    write_private(
-        dir,
-        ENCRYPTION_KEY_FILE,
-        "encryption key file",
-        &key.to_raw(),
-        false,
-    )
+    write_private(dir, ENCRYPTION_KEY_FILE, "encryption key file", &key.to_raw())
 }
 
 /// Deletes `dir/name`; whether it was there.
@@ -240,7 +211,7 @@ pub use prio_core::rotation::PendingKey;
 
 pub fn write_pending_key(dir: &Path, p: &PendingKey) -> Result<()> {
     let text = serde_json::to_string(p)?;
-    write_private(dir, PENDING_KEY_FILE, "pending key file", &text, false)
+    write_private(dir, PENDING_KEY_FILE, "pending key file", &text)
 }
 
 /// The pending key file exists but isn't a pending key. Never holds its

@@ -28,7 +28,7 @@ fn titles(e: &Engine) -> Vec<String> {
 
 #[tokio::test]
 async fn account_session_sync_and_rotation() {
-    let Some(srv) = prio_core::test_support::spawn_prio_server(false) else {
+    let Some(srv) = prio_core::test_support::spawn_prio_server() else {
         return;
     };
     let server = srv.url.clone();

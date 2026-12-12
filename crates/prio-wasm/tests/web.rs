@@ -39,11 +39,6 @@ async fn sleep(ms: u32) {
     JsFuture::from(p).await.unwrap();
 }
 
-/// A 0.3.x `prio1:` key on `url`.
-fn legacy_key(url: &str) -> String {
-    prio_core::sync::SyncKey::generate(url).encode()
-}
-
 fn err_kind(e: JsError) -> String {
     let v: JsValue = e.into();
     let msg = js_sys::Reflect::get(&v, &"message".into())
@@ -246,8 +241,7 @@ fn pair_code_round_trip() {
     assert_eq!(v["kind"], "pair");
 
     // A 0.3.x join link is refused, and the message says what to do instead.
-    let legacy = legacy_key("https://old.example.com");
-    let join = format!("prio://join?key={legacy}");
+    let join = "prio://join?server=https%3A%2F%2Fold.example.com&key=x".to_string();
     let e = PrioWasm::parse_pair_code(join.clone()).expect_err("join");
     assert_eq!(err_kind(e), "invalid_input");
     let e = PrioWasm::parse_pair_code(join).expect_err("join");

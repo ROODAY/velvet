@@ -55,15 +55,16 @@ fn monthly_nth_weekday() {
 }
 
 #[wasm_bindgen_test]
-fn sync_keys_are_random_and_roundtrip() {
-    use prio_core::sync::SyncKey;
-    let a = SyncKey::generate("https://sync.example.com");
-    let b = SyncKey::generate("https://sync.example.com");
-    assert_ne!(a.secret, b.secret);
-    assert_ne!(a.client_id, b.client_id);
-    assert_ne!(a.secret, [0u8; 32]);
-    assert_eq!(a.secret.len(), 32);
-    assert_eq!(SyncKey::decode(&a.encode()).unwrap(), a);
+fn encryption_keys_are_random_and_roundtrip() {
+    use prio_core::key::{EncryptionKey, KeyFormat, parse_key};
+    let a = EncryptionKey::generate();
+    let b = EncryptionKey::generate();
+    assert_ne!(a, b);
+    let secret = a.secret(KeyFormat::Legacy);
+    assert_eq!(secret.len(), 32);
+    assert_ne!(secret, vec![0u8; 32]);
+    assert_eq!(parse_key(&a.to_raw()).unwrap().key, a);
+    assert_eq!(parse_key(&a.to_words()).unwrap().key, a);
 }
 
 mod engine {

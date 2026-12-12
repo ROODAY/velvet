@@ -222,7 +222,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     const run: Cli = async (args) => {
       const child = execFileAsync(cliBin(), ["--data", data, ...args], {
         encoding: "utf8",
-        env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "PRIO_SYNC_KEY" && k !== "PRIO_DATA")),
+        env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "PRIO_DATA")),
       });
       child.child.stdin?.end();
       const { stdout } = await child;

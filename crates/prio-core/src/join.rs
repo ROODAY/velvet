@@ -403,7 +403,7 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn merge_fixup_is_repeatable_after_a_failed_sync() {
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         let k = crate::test_support::Account::new(&srv).await;

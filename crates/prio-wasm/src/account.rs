@@ -354,21 +354,14 @@ impl PrioWasm {
         Ok(json!({"key": p.key.to_raw()}).to_string())
     }
 
-    /// `{"kind": "pair", server, grant, key}`. A 0.3.x `prio://join` link is
-    /// refused.
+    /// `{"kind": "pair", server, grant, key}`. A 0.3.x `prio://join` link gets
+    /// the core's message.
     #[wasm_bindgen(js_name = parsePairCode)]
     pub fn parse_pair_code(text: String) -> Res<String> {
         let v = match PairCode::parse(&text).map_err(js_err)? {
             PairCode::Pair { server, grant, key } => json!({
                 "kind": "pair", "server": server.as_str(), "grant": grant, "key": key.to_raw(),
             }),
-            // TEMPORARY: prio-core drops `LegacyJoin` and refuses the link
-            // itself, with this message (plan 5, Task 5).
-            PairCode::LegacyJoin { .. } => {
-                return Err(invalid(
-                    "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.",
-                ));
-            }
         };
         Ok(v.to_string())
     }

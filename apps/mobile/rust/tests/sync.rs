@@ -39,14 +39,14 @@ fn cfg_of(a: &Account) -> SessionConfigDto {
 #[tokio::test]
 async fn session_sync_with_a_second_engine() {
     let (Some(srv), Some(empty)) = (
-        prio_core::test_support::spawn_prio_server(false),
-        prio_core::test_support::spawn_prio_server(false),
+        prio_core::test_support::spawn_prio_server(),
+        prio_core::test_support::spawn_prio_server(),
     ) else {
         return;
     };
-    let phone = Account::legacy(&srv).await;
+    let phone = Account::format1(&srv).await;
     // The server the account moves to below holds it without data.
-    let moved = phone.legacy_on(&empty).await;
+    let moved = phone.format1_on(&empty).await;
     let cli = phone.device().await;
     let cfg = cfg_of(&phone);
 

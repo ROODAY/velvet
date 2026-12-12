@@ -254,7 +254,7 @@ pub fn parse_key(text: String) -> BridgeResult<ParsedKeyDto> {
     })
 }
 
-/// A `prio://pair` code. A 0.3.x `prio://join` link is refused.
+/// A `prio://pair` code. A 0.3.x `prio://join` link gets the core's message.
 #[flutter_rust_bridge::frb(sync)]
 pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
     Ok(match PairCode::parse(&text)? {
@@ -263,13 +263,6 @@ pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
             grant,
             key: key.to_raw(),
         },
-        // TEMPORARY: prio-core drops `LegacyJoin` and refuses the link
-        // itself, with this message (plan 5, Task 5).
-        PairCode::LegacyJoin { .. } => {
-            return Err(invalid(
-                "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.",
-            ));
-        }
     })
 }
 
@@ -366,11 +359,7 @@ mod tests {
         assert_eq!(parse_pair_code(upper).unwrap(), want);
         // A 0.3.x join link is refused, and the message says what to do
         // instead.
-        let legacy = prio_core::sync::SyncKey::generate("https://old.example.test");
-        let join = format!(
-            "prio://join?server=https%3A%2F%2Fold.example.test&key={}",
-            legacy.encode()
-        );
+        let join = "prio://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
         let e = parse_pair_code(join).unwrap_err();
         assert_eq!(e.kind, "invalid_input");
         assert_eq!(

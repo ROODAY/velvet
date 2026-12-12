@@ -2115,15 +2115,15 @@ mod tests {
         let e = Engine::from_parts_for_test(tx);
         let stopped: Result<()> = Err(PrioError::Storage("engine stopped".into()));
         let server = crate::sync::ServerUrl::parse("http://127.0.0.1:9").unwrap();
-        let k = crate::sync::SyncKey::generate(server.as_str());
-        assert_eq!(e.sync(k.config(&server, false)).await.map(|_| ()), stopped);
+        let k = crate::test_support::LegacyAccount::new(server.as_str());
+        assert_eq!(e.sync(k.config(false)).await.map(|_| ()), stopped);
         assert_eq!(e.set_tz(chrono_tz::Asia::Tokyo).await, stopped);
     }
 
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn sync_publishes_only_when_it_changed_something() {
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         let k = crate::test_support::Account::new(&srv).await;
@@ -2318,8 +2318,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let e = Engine::open_in_memory(cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("before"))).await.unwrap();
-        let sync_cfg = crate::sync::SyncKey::generate(&url)
-            .config(&crate::sync::ServerUrl::parse(&url).unwrap(), false);
+        let sync_cfg = crate::test_support::LegacyAccount::new(&url).config(false);
         let mut fut = Box::pin(e.sync(sync_cfg));
         assert!(futures::poll!(fut.as_mut()).is_pending());
         // Wait until the owner is really talking to the listener. Generous: on
@@ -2399,7 +2398,7 @@ mod tests {
     #[tokio::test]
     async fn a_bare_engine_only_pulls_and_uploads_what_it_pulled() {
         use crate::test_support::Account;
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         let acct = Account::new(&srv).await;
@@ -2432,7 +2431,7 @@ mod tests {
     #[tokio::test]
     async fn wipe_keep_data_rebuilds_unsynced() {
         use crate::test_support::Account;
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         let e = Engine::open_in_memory(cfg()).await.unwrap();
@@ -2876,7 +2875,7 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn keep_local_retry_after_failure_between_steps_converges() {
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         for sqlite in [false, true] {
@@ -2929,7 +2928,7 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn keep_remote_retry_converges() {
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         for sqlite in [false, true] {
@@ -2976,7 +2975,7 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn merge_retry_after_failed_sync_step_converges() {
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         let (k, s, s_ids) = account(&srv).await;
@@ -3040,7 +3039,7 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn rejoin_after_rotation_keeps_unsynced_edits() {
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         let a = Account::new(&srv).await;
@@ -3101,7 +3100,7 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn rejoin_failure_rolls_back() {
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         for stage in ["after_pull", "after_commit", "after_push"] {
@@ -3174,7 +3173,7 @@ mod tests {
     #[cfg(feature = "native")]
     #[tokio::test]
     async fn rejoin_refuses_an_account_with_other_tasks() {
-        let Some(srv) = crate::test_support::spawn_prio_server(false) else {
+        let Some(srv) = crate::test_support::spawn_prio_server() else {
             return;
         };
         let mine = Account::new(&srv).await;
@@ -3227,10 +3226,10 @@ mod tests {
     #[tokio::test]
     async fn history_mismatch_then_rejoin() {
         use crate::test_support::spawn_prio_server;
-        let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
+        let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
             return;
         };
-        let a = Account::legacy(&s1).await;
+        let a = Account::format1(&s1).await;
         let b = a.device().await;
         let ea = Engine::open_in_memory(cfg()).await.unwrap();
         let (dir, eb) = device(true).await;
@@ -3249,7 +3248,7 @@ mod tests {
         retitle(&ea, by_a, "from A").await; // newer, then A moves
 
         // A's move flow: upload to the same account on server 2.
-        let a2 = a.legacy_on(&s2).await;
+        let a2 = a.format1_on(&s2).await;
         ea.upload_to_server(a2.config(false)).await.unwrap();
 
         let b2 = a2.device().await;
@@ -3277,7 +3276,7 @@ mod tests {
     async fn pending_upload_survives_a_new_session() {
         use crate::sync::ServerUrl;
         use crate::test_support::{Fault, fault_proxy, spawn_prio_server};
-        let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
+        let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
             return;
         };
         let a = Account::new(&s1).await;
@@ -3330,7 +3329,7 @@ mod tests {
     #[tokio::test]
     async fn clear_empties_the_replica_and_the_pending_upload() {
         use crate::test_support::{Fault, fault_proxy, spawn_prio_server};
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         for sqlite in [false, true] {
@@ -3378,7 +3377,7 @@ mod tests {
     #[tokio::test]
     async fn rejoin_refuses_an_empty_account_or_a_pending_upload() {
         use crate::test_support::{Fault, fault_proxy, spawn_prio_server};
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let a = Account::new(&srv).await;
@@ -3437,7 +3436,7 @@ mod tests {
     #[tokio::test]
     async fn rejoin_with_a_pending_upload_leaves_other_devices_edits_alone() {
         use crate::test_support::{Fault, fault_proxy, spawn_prio_server};
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let a = Account::new(&srv).await;

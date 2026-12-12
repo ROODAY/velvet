@@ -1,17 +1,13 @@
-//! Sync configuration, the shareable sync key, and error mapping.
+//! Sync configuration, server checks, and error mapping.
 
 use crate::error::{PrioError, Result};
 use crate::key::{EncryptionKey, KeyFormat};
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use taskchampion::server::{
     AddVersionResult, GetVersionResult, HistorySegment, Snapshot, SnapshotUrgency, VersionId,
 };
 use taskchampion::{Server, ServerConfig};
 use uuid::Uuid;
-
-const PREFIX: &str = "prio1:";
 
 #[derive(Clone, PartialEq)]
 pub struct SyncConfig {
@@ -29,13 +25,6 @@ impl std::fmt::Debug for SyncConfig {
             .field("secret", &"<redacted>")
             .field("avoid_snapshots", &self.avoid_snapshots)
             .finish()
-    }
-}
-
-impl SyncConfig {
-    /// The configuration for syncing `key`'s account with the server at `server`.
-    pub fn new(server: &ServerUrl, key: &SyncKey, avoid_snapshots: bool) -> SyncConfig {
-        key.config(server, avoid_snapshots)
     }
 }
 
@@ -173,95 +162,6 @@ impl std::fmt::Display for ServerUrl {
     }
 }
 
-/// Everything needed to pair a device: client id and encryption secret, plus
-/// the server the key was created on. That URL only fills in the server
-/// setting when a key is entered; syncing uses the device's [`ServerUrl`].
-#[derive(Clone, PartialEq)]
-pub struct SyncKey {
-    pub url: String,
-    pub client_id: Uuid,
-    pub secret: [u8; 32],
-}
-
-impl std::fmt::Debug for SyncKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SyncKey")
-            .field("url", &self.url)
-            .field("client_id", &self.client_id)
-            .field("secret", &"<redacted>")
-            .finish()
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct Wire {
-    u: String,
-    c: Uuid,
-    s: String,
-}
-
-fn bad(msg: &str) -> PrioError {
-    PrioError::InvalidInput(format!("invalid sync key: {msg}"))
-}
-
-impl SyncKey {
-    /// A new key with a random client id and a secret from the OS CSPRNG
-    /// (`crypto.getRandomValues` in the browser).
-    pub fn generate(url: &str) -> SyncKey {
-        let mut secret = [0u8; 32];
-        getrandom::fill(&mut secret).expect("operating system randomness is available");
-        SyncKey {
-            url: url.to_string(),
-            client_id: Uuid::new_v4(),
-            secret,
-        }
-    }
-
-    pub fn encode(&self) -> String {
-        let wire = Wire {
-            u: self.url.clone(),
-            c: self.client_id,
-            s: B64.encode(self.secret),
-        };
-        let json = serde_json::to_vec(&wire).expect("sync key serializes");
-        format!("{PREFIX}{}", B64.encode(json))
-    }
-
-    pub fn decode(s: &str) -> Result<SyncKey> {
-        let body = s.trim().strip_prefix(PREFIX).ok_or_else(|| bad("prefix"))?;
-        let json = B64.decode(body).map_err(|_| bad("not base64"))?;
-        let wire: Wire = serde_json::from_slice(&json).map_err(|_| bad("not valid JSON"))?;
-        if !(wire.u.starts_with("http://") || wire.u.starts_with("https://")) {
-            return Err(bad("server URL must start with http:// or https://"));
-        }
-        let after_scheme = wire.u.split_once("://").map_or("", |(_, r)| r);
-        let host = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-        if host.is_empty() {
-            return Err(bad("server URL has no host"));
-        }
-        let secret = B64.decode(&wire.s).map_err(|_| bad("secret not base64"))?;
-        let secret: [u8; 32] = secret
-            .try_into()
-            .map_err(|_| bad("secret must be 32 bytes"))?;
-        Ok(SyncKey {
-            url: wire.u,
-            client_id: wire.c,
-            secret,
-        })
-    }
-
-    /// The configuration for syncing this key's account with `server`.
-    /// `self.url` is not used.
-    pub fn config(&self, server: &ServerUrl, avoid_snapshots: bool) -> SyncConfig {
-        SyncConfig {
-            url: server.as_str().to_string(),
-            client_id: self.client_id,
-            secret: self.secret.to_vec(),
-            avoid_snapshots,
-        }
-    }
-}
-
 /// What a server answers for an account, without its secret ([`probe`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -338,32 +238,25 @@ fn probe_error(e: &taskchampion::Error) -> ServerProbe {
     }
 }
 
-/// The route [`check_moved`] asks for: the same read as [`probe`].
+/// The route [`check_moved_session`] asks for: the same read as [`probe`].
 #[cfg(feature = "native")]
 const MOVE_ROUTE: &str = "/v1/client/get-child-version/00000000-0000-0000-0000-000000000000";
 
 /// Whether the server at `server` has moved, and where to. A moved server's
 /// old address answers every request with a redirect to the same path on the
-/// new base. This makes one request to [`MOVE_ROUTE`] without following
-/// redirects, and returns the new base only when:
-/// - the answer is a `301` or `308` whose `Location` ends with that route
-///   (the new base is `Location` minus the route);
+/// new base. This makes one request to `<server>/s/<token>` + [`MOVE_ROUTE`]
+/// without following redirects, and returns the new base only when:
+/// - the answer is a `301` or `308` whose `Location` ends with
+///   `/s/<token>` + [`MOVE_ROUTE`] (the token moved with the database; the
+///   new base is `Location` minus that);
 /// - the scheme is kept or upgraded (`https` to `http` is refused);
-/// - [`probe`] at the new base reports [`ServerProbe::HasData`] for
+/// - [`probe`] at the new session URL reports [`ServerProbe::HasData`] for
 ///   `client_id`.
 ///
 /// Any other answer is `Ok(None)`, and so is no answer at all (network, DNS
 /// or TLS failure): an old address that can't be reached has not said it
 /// moved. Callers that must know whether the question was answered, to decide
 /// when to ask again, rely on the sync that follows failing as unreachable.
-#[cfg(feature = "native")]
-pub async fn check_moved(server: &ServerUrl, client_id: Uuid) -> Result<Option<ServerUrl>> {
-    check_moved_at(server, server.as_str(), "", client_id).await
-}
-
-/// [`check_moved`] for a session: asks `<server>/s/<token>` + [`MOVE_ROUTE`].
-/// The `Location` must end with `/s/<token>` + [`MOVE_ROUTE`] (the token
-/// moved with the database); the probe then runs at the new session URL.
 #[cfg(feature = "native")]
 pub async fn check_moved_session(
     server: &ServerUrl,
@@ -406,16 +299,12 @@ async fn check_moved_at(
     let Some(new) = moved_base(server, resp.status().as_u16(), location, suffix) else {
         return Ok(None);
     };
-    let probed = if suffix.is_empty() {
-        new.clone()
-    } else {
-        ServerUrl(format!("{}{suffix}", new.as_str()))
-    };
+    let probed = ServerUrl(format!("{}{suffix}", new.as_str()));
     Ok((probe(&probed, client_id).await == ServerProbe::HasData).then_some(new))
 }
 
-/// The new base a redirect points at, by [`check_moved`]'s rules, before the
-/// probe. `suffix` is `""` or `/s/<token>`: what `Location` must carry
+/// The new base a redirect points at, by [`check_moved_session`]'s rules,
+/// before the probe. `suffix` is `""` or `/s/<token>`: what `Location` must carry
 /// between the new base and [`MOVE_ROUTE`].
 #[cfg(feature = "native")]
 fn moved_base(
@@ -761,85 +650,20 @@ mod tests {
     }
 
     #[test]
-    fn sync_key_roundtrip_and_rejects() {
-        let k = SyncKey::generate("https://sync.example.com");
-        let s = k.encode();
-        assert!(s.starts_with("prio1:"));
-        assert_eq!(SyncKey::decode(&s).unwrap(), k);
-        assert_ne!(SyncKey::generate("x").secret, k.secret);
-        // The server comes from the setting, not the key.
-        let cfg = k.config(&server("https://new.example.com/sync/"), true);
-        assert_eq!(cfg.url, "https://new.example.com/sync");
-        assert_eq!(cfg.client_id, k.client_id);
-        assert_eq!(cfg.secret, k.secret.to_vec());
-        assert!(cfg.avoid_snapshots);
-        assert_eq!(
-            SyncConfig::new(&server("https://new.example.com/sync"), &k, true),
-            cfg
-        );
-
-        let bad = |s: &str| matches!(SyncKey::decode(s), Err(PrioError::InvalidInput(_)));
-        assert!(bad(&s.replace("prio1:", "prio2:")));
-        assert!(bad("prio1:!!!not base64!!!"));
-        assert!(bad("prio1:bm90IGpzb24")); // "not json"
-        // Wrong secret length.
-        let short = format!(
-            r#"{{"u":"http://x","c":"{}","s":"{}"}}"#,
-            uuid::Uuid::new_v4(),
-            B64.encode([1u8; 31])
-        );
-        assert!(bad(&format!("prio1:{}", B64.encode(short))));
-    }
-
-    #[test]
     fn debug_redacts_secret() {
-        let k = SyncKey {
+        use base64::Engine;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+        let cfg = |avoid_snapshots| SyncConfig {
             url: "http://x".into(),
             client_id: Uuid::nil(),
-            secret: [200u8; 32],
+            secret: vec![200u8; 32],
+            avoid_snapshots,
         };
-        let s = server("http://x");
-        let mut out = vec![format!("{k:?}"), format!("{:?}", k.config(&s, false))];
-        out.push(format!("{:#?}", k.config(&s, true)));
-        for d in out {
-            assert!(!d.contains(&B64.encode(k.secret)), "{d}");
+        for d in [format!("{:?}", cfg(false)), format!("{:#?}", cfg(true))] {
+            assert!(!d.contains(&B64.encode([200u8; 32])), "{d}");
             assert!(!d.contains("200"), "{d}");
             assert!(d.contains("<redacted>"), "{d}");
         }
-    }
-
-    #[test]
-    fn decode_validates_url() {
-        let enc = |url: &str| {
-            let mut k = SyncKey::generate("http://ok");
-            k.url = url.into();
-            k.encode()
-        };
-        assert!(SyncKey::decode(&enc("https://a.b")).is_ok());
-        assert!(SyncKey::decode(&enc("http://a.b")).is_ok());
-        for bad in ["", "ftp://a", "example.com", "javascript:x"] {
-            assert!(
-                matches!(SyncKey::decode(&enc(bad)), Err(PrioError::InvalidInput(_))),
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn decode_rejects_url_without_host() {
-        let enc = |url: &str| {
-            let mut k = SyncKey::generate("http://ok");
-            k.url = url.into();
-            k.encode()
-        };
-        for url in ["http://", "https:///x", "http://?q", "https://#f"] {
-            let r = SyncKey::decode(&enc(url));
-            assert!(
-                matches!(&r, Err(PrioError::InvalidInput(m)) if m.starts_with("invalid sync key: ")),
-                "{url}: {r:?}"
-            );
-        }
-        assert!(SyncKey::decode(&enc("http://h/x?y#z")).is_ok());
     }
 
     #[test]
