@@ -1335,7 +1335,7 @@ fn token_name_is_validated() {
     let err = fail(a, &["token", "create", "n", "--expires", "45"]);
     assert!(err.contains("30, 90 or a date"), "{err}");
     let err = fail(a, &["token", "create", "n", "--expires", "2001-01-01"]);
-    assert!(err.contains("future"), "{err}");
+    assert!(err.contains("can't be before today"), "{err}");
     assert_eq!(json(a, &["devices"]).as_array().unwrap().len(), 2);
     // 100 characters after trimming is fine.
     let name = format!("  {}  ", "y".repeat(100));
