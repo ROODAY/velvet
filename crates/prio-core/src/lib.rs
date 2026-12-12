@@ -16,8 +16,8 @@ pub mod record;
 pub mod rejoin;
 pub mod reminders;
 pub mod repeat;
+pub mod rotation;
 pub mod store;
-#[cfg(feature = "strength")]
 pub mod strength;
 pub mod sync;
 #[cfg(feature = "ts")]

@@ -16,12 +16,13 @@ Record each run in the PR description, using the table at the end.
    ```sh
    wsl -e docker build -f deploy/server/Dockerfile -t prio-server:test .
    wsl -e docker run -d --name prio-regress -p 8080:8080 \
-     -e ALLOW_ANY_CLIENT=true -e SIGNUP=open -e WEB_URL=http://localhost:5173 \
+     -e ALLOW_ANY_CLIENT=true -e SIGNUP=open -e RATE_SIGNUP_PER_HOUR=1000 \
+     -e WEB_URL=http://localhost:5173 \
      -v prio-regress-data:/data prio-server:test
    curl -s http://localhost:8080/    # → "Prio server v…"
    ```
    To clean up afterwards: `wsl -e docker rm -f prio-regress && wsl -e docker volume rm prio-regress-data`.
-   `ALLOW_ANY_CLIENT` is there because the web and Android apps sync over the plain route until plans 3 and 4 move them to accounts. Drop it from this page when they do.
+   `ALLOW_ANY_CLIENT` is for the Android app only: it syncs over the plain route until plan 4 moves it to accounts. Drop it from this page then. `RATE_SIGNUP_PER_HOUR` is raised because the pass creates several throwaway accounts from one IP.
 2. **CLI.** Build with `cargo build -p prio-cli`, then use `alias prio="target/debug/prio --data $(mktemp -d)"` for each device you simulate.
 3. **Web.** In `apps/web`, run `npm run wasm` (it needs the LLVM env from CONTRIBUTING), then `npm run dev`. Open `http://localhost:5173` in a new Chrome tab.
 4. **Android.** Start the `Medium_Phone_API_36.0` emulator, then run `flutter run` in `apps/mobile`. The emulator reaches the host at `http://10.0.2.2:8080`.
@@ -30,51 +31,62 @@ Record each run in the PR description, using the table at the end.
 
 | ID | Steps | Expected |
 |---|---|---|
-| A1 | Create a throwaway account. Until plan 3 adds the web signup page, use the account API: `curl -s -X POST http://localhost:8080/account/api/signup -H 'content-type: application/json' -d '{"email":"t1@example.test","password":"<long random>","device_name":"setup"}'`. Then run `prio login --server http://localhost:8080 --email t1@example.test`, give the same password, and press Enter at the key prompt. | The CLI shows 24 words once, then syncs. `prio account` shows the email and this device. |
+| A1 | Create a throwaway account, in the web (B1) or through the account API: `curl -s -X POST http://localhost:8080/account/api/signup -H 'content-type: application/json' -d '{"email":"t1@example.test","password":"<long random>","device_name":"setup"}'`. Then run `prio login --server http://localhost:8080 --email t1@example.test`, give the same password, and press Enter at the key prompt. | The CLI shows 24 words once, then syncs. `prio account` shows the email and this device. |
 | A2 | `prio add "CLI one"`, `prio sync`. Then sign in on a second dir (`prio login`) with the same email and the words from A1. | The second dir shows "CLI one". |
 | A3 | At the key prompt, enter one changed word, then a valid key of the wrong account. | The changed word gives "these words have a typo: the checksum doesn't match". The wrong key gives "This key doesn't unlock this account's tasks." In both cases no session or key file is saved. |
 | A4 | `prio pair` on device 1, then `prio join '<code>'` on a fresh dir. | The code is shown once. The new dir syncs and shows the tasks. |
 | A5 | Make an edit offline on device 2. On device 1, run `prio key rotate`. Then run `prio sync` on device 2, followed by `prio login` with the new words. | Device 2 is told it is signed out, then that the key was replaced. The offline edit survives ("1 change from this device was added after the key change."). |
 | A6 | `prio devices`, then `prio devices revoke <device 2>`. | Device 2's next sync says "Signed out." |
 | A7 | `prio logout`, then `prio show`. | Tasks are still shown locally. Sync asks you to sign in. |
-| A8 | `prio taskwarrior on`, then `prio taskwarrior off`. | Both succeed. With the switch off, the plain-route web or Android device is refused. |
+| A8 | `prio taskwarrior on`, then `prio taskwarrior off`. | Both succeed. With the switch off, the plain-route Android device is refused. |
 
 ## B. Web (Chrome)
 
+The web keeps the default server on the sign-in form, `http://localhost:5173/sync` (the dev server proxies `/sync` to the container). Use a Chrome profile without a password-manager extension: its inline menu on password fields blocks the automation extension. A second origin works as the "second browser": start the dev server with `--host ::`, then open `http://127.0.0.1:<port>` in one tab and `http://[::1]:<port>` in the other. Each origin has its own storage.
+
 | ID | Steps | Expected |
 |---|---|---|
-| B1 | First load. Create a new key with server `http://localhost:8080`. | Onboarding finishes. "My Tasks" is empty. Sync shows OK. |
+| B1 | First load. Create account with a throwaway email and a password: watch the strength meter while typing. | The 24 words show once, with "Save these in your password manager. Without them, nobody can recover your tasks." The meter moves with the password. After confirming the words, "My Tasks" is empty and Sync shows OK. |
 | B2 | Add three tasks with Enter. Edit a title and its details inline. Add a date and time. Star one. | Each change shows at once and survives a reload. |
-| B3 | Indent with Tab to make a subtask, outdent with Shift-Tab. Drag to reorder. | Order and nesting match what you did, and survive a reload. |
-| B4 | Complete a task, then undo it from the snackbar. Delete a task, then undo it. | Both undos restore the task exactly. |
+| B3 | On a focused task row, press Ctrl+] to indent it into a subtask and Ctrl+[ to unindent it. Reorder by dragging or with Ctrl+Shift+Up/Down. | Order and nesting match what you did, and survive a reload. |
+| B4 | Complete a task, then undo it from the snackbar. Delete a task, then undo it. | Both undos restore the task exactly. Press Undo within about 2 s: once the worker's edit has synced, Undo does nothing (known, pre-existing, tracked as a follow-up). |
 | B5 | Create a repeating task (every week, Mon and Wed). Complete it. | The next instance appears on the right date. |
 | B6 | Create a list, rename it, move a task into it, then delete the list (confirm). | The list and its tasks are gone. "My Tasks" is untouched. |
 | B7 | Check the Starred view, the All tasks board, the list sort modes (My order, Date, Starred recently, Deadline, Title), and the Completed section with "Delete all completed tasks". | Each works as named. |
-| B8 | Sync with the CLI. Run `prio key-set` with the web key and `prio server http://localhost:8080`, add in the CLI and sync, then edit on the web. | Changes flow both ways within one sync. |
+| B8 | Set up the CLI with a setup code from Settings → Account and devices → Set up another device: `prio join '<code>'` on a fresh CLI dir. Then add in the CLI and sync, and edit on the web. | The CLI signs in to the account without a password or key. Changes flow both ways within one sync. |
 | B9 | Settings: switch theme light, dark and system; change the reminder default time; export; import a Google Takeout file (a test file, never a real export). | Each works. The export is valid JSON. |
 | B10 | Look at the branding: the browser tab favicon, and the top-bar mark in light and dark themes. | It's the Prio mark: accent top row, faded lower rows, crisp at tab size. |
-| B11 | Watch the console for the whole pass (`read_console_messages`). | No errors, and no warnings beyond known ones. |
+| B11 | Watch the console for the whole pass (`read_console_messages`). | No errors, and no warnings beyond known ones. No token, key, password or setup code in any message. |
+| B12 | Settings → Account and devices → Sign out. Then Sign in again with the same email and password. | Signed out, the tasks stay. Signing back in asks for no key and syncs. |
+| B13 | Settings → Account and devices → Devices: show a setup code (check its QR and countdown), create a token (shown once), then revoke the CLI device from B8. | The setup code and its QR show with the warning about sharing it. The token shows once. The revoked CLI's next `prio sync` says it is signed out. |
+| B14 | Sign in on a second browser. On the first, Change password. | The second browser is signed out ("Signed out. Sign in again to keep syncing."); the first stays signed in. Signing in on the second with the new password works. |
+| B15 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). On the second browser, sign in again with the new words. | Show gives the 24 words. Replace shows new words once; the second browser is signed out, is asked for the key ("This account's encryption key was replaced on another device: enter the new one." when it held the old one), and syncs with the new words. |
+| B16 | `wsl -e docker exec prio-regress prio-server admin reset-link <email>`, open the printed `#/reset` link in Chrome, set a new password. | The page sets the password; signing in with it works on both browsers. |
 
 ## C. Android (emulator)
+
+Always a full pass on the emulator, even when the change is web-only: prio-core sits under the app. Until plan 4, the app uses keys on the plain route (the server's `ALLOW_ANY_CLIENT`).
 
 | ID | Steps | Expected |
 |---|---|---|
 | C1 | Look at the launcher icon. Long-press for the themed icon with Material You themed icons on, if available. | The new Prio icon, unclipped. The themed version is the plain mark. |
 | C2 | First run. Create a new key with server `http://10.0.2.2:8080`. | Onboarding finishes. Sync shows OK. |
 | C3 | Use the add button's bottom sheet: title, details, date and star. | The task appears at the top of the list. |
-| C4 | Swipe to complete, then undo. Drag to reorder. Drag right or left to make or unmake a subtask. | Each works and survives an app restart. |
+| C4 | Complete a task with its circle, then tap Undo within about 2 seconds (the sync after an edit ends the undo). A sideways swipe switches lists; it doesn't complete. Long-press and drag to reorder. Drag right or left to make or unmake a subtask. | Each works and survives an app restart. |
 | C5 | Open the task detail screen. Edit every field, including repeat and move to another list. | All changes persist. |
 | C6 | Set a timed task 2 minutes ahead and wait. | The notification shows with the new small icon (the white mark). Tapping it opens the task. |
-| C7 | Join the CLI's or the web's key (the same server), then edit on both sides. | Changes flow both ways. |
+| C7 | Join a plain-route key shared with a CLI dir (`prio key-generate --server http://10.0.2.2:8080` on a fresh dir (a hidden legacy command), then "Join with existing key" in the app), then edit on both sides. | Changes flow both ways. |
 | C8 | Turn on dark mode, and dynamic colour if supported. | No unreadable text or broken surfaces. |
 | C9 | Throughout the pass, watch for ANRs, jank, or CPU stuck high (`adb shell top -n 1`). | None. |
 
 ## D. Cross-client
 
+Until plan 4, the web (accounts only) and Android (plain-route keys only) can't share an account: D runs with the web and the CLI on one account. Android joins D in plan 4.
+
 | ID | Steps | Expected |
 |---|---|---|
-| D1 | Put the web, Android and CLI on one key. Complete a repeating task offline on two of them, then sync both. | Exactly one successor exists. |
-| D2 | Rename a list on one client while adding a task to it offline on another. | Both changes survive. |
+| D1 | Put the web and the CLI on one account. Complete a repeating task offline on both, then sync both. | Exactly one successor exists. |
+| D2 | Rename a list on one client while adding a task to it offline on another. | The rename holds, and the offline task arrives in an auto-surfaced list with the old name (the v1 spec §7 trade-off). Nothing is lost. |
 
 ## Record
 
@@ -84,7 +96,7 @@ Copy this into the PR:
 Manual regression (docs/testing/manual-regression.md), <date>, <commit>
 Server: prio-server <version> in WSL Docker
 A1-A8: pass | fail (<id>: <what happened>)
-B1-B11: …
+B1-B16: …
 C1-C9: …
 D1-D2: …
 Skipped: <id> (<why>)

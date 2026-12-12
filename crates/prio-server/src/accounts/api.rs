@@ -38,7 +38,9 @@ use uuid::Uuid;
 
 use super::db::{Account, DbError, EmailPurpose, Lookup, Session, SessionKind};
 use super::scopes::Scopes;
-use super::secret::{check_password_rules, hash_password, normalize_email, verify_password};
+use super::secret::{
+    check_name, check_password_rules, hash_password, normalize_email, verify_password,
+};
 use super::{pairing, rotation};
 use crate::config::SignupMode;
 use crate::gate::json_response;
@@ -67,6 +69,7 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         .route("/sessions/{id}", delete(revoke))
         .route("/tokens", post(tokens))
         .route("/password", post(password))
+        .route("/password/check", post(password_check))
         .route("/taskwarrior", post(taskwarrior))
         .route("/verify", post(verify_email))
         .route("/verify/resend", post(resend))
@@ -120,6 +123,7 @@ fn message(code: &str) -> &'static str {
         "invite_invalid" => "The invite code is missing, used or expired.",
         "email_taken" => "An account already has this email address.",
         "email_invalid" => "That isn't an email address.",
+        "name_invalid" => "The name must be 1 to 100 characters.",
         "password_too_short" => "The password is too short.",
         "password_too_long" => "The password is too long.",
         "unknown_scope" => "Unknown scope.",
@@ -159,6 +163,7 @@ impl From<DbError> for ApiError {
         match e {
             DbError::EmailTaken => ApiError::new(StatusCode::CONFLICT, "email_taken"),
             DbError::EmailInvalid => ApiError::new(StatusCode::BAD_REQUEST, "email_invalid"),
+            DbError::InviteInvalid => ApiError::new(StatusCode::FORBIDDEN, "invite_invalid"),
             DbError::Other(e) => {
                 error!(error = %e, "account API: database failed");
                 ApiError::internal()
@@ -424,46 +429,66 @@ async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let body: SignupBody = read_json(body).await?;
     normalize_email(&body.email).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
     password_rules(&state, &body.password)?;
-    if mode == SignupMode::Invite {
-        // Taken before the address is checked, so someone without a valid
-        // invite can't probe which addresses have accounts.
-        let code = body.invite.as_deref().unwrap_or("");
-        let taken = !code.is_empty() && state.db.take_invite(code, state.now_ms()).await?.is_some();
-        if !taken {
+    let device_name = check_name(&body.device_name)?;
+    // In invite mode the invite is used up in the same transaction as the
+    // account (or the decoy), so a refused signup (`409 email_taken`) leaves
+    // it unused. A missing or used one is refused before the address is
+    // looked at, so nobody without a valid invite can probe addresses.
+    let invite = match (mode, body.invite.as_deref().filter(|c| !c.is_empty())) {
+        (SignupMode::Invite, None) => {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "invite_invalid"));
         }
-    }
+        (SignupMode::Invite, code) => code,
+        _ => None,
+    };
     let phc = hash(&state, body.password).await?;
-    let created = state
-        .db
-        .create_account(
-            &body.email,
-            &phc,
-            new_client_id(),
-            KEY_FORMAT,
-            state.now_ms(),
-        )
-        .await;
+    let (id, now) = (new_client_id(), state.now_ms());
+    let created = match invite {
+        Some(code) => {
+            state
+                .db
+                .create_account_with_invite(code, &body.email, &phc, id, KEY_FORMAT, now)
+                .await
+        }
+        None => {
+            state
+                .db
+                .create_account(&body.email, &phc, id, KEY_FORMAT, now)
+                .await
+        }
+    };
     let account = match created {
         Ok(account) => account,
         // The same answer, the same Argon2 work: a decoy session.
         Err(DbError::EmailTaken) if state.confirmation_on() => {
-            return decoy_signup(&state, &body.email, &body.device_name).await;
+            return decoy_signup(&state, &body.email, &device_name, invite).await;
         }
         Err(e) => return Err(e.into()),
     };
     send_verify_mail(&state, &account).await?;
-    device_session(&state, &account, &body.device_name, StatusCode::CREATED).await
+    device_session(&state, &account, &device_name, StatusCode::CREATED).await
 }
 
 /// Signup with a taken address while confirmation is on: a decoy session
 /// shaped like a new account's, and at most once a day a notice to the
 /// address.
-async fn decoy_signup(state: &AppState, email: &str, device_name: &str) -> ApiResult {
-    let (decoy, token) = state
-        .db
-        .create_decoy(new_client_id(), device_name, state.now_ms())
-        .await?;
+async fn decoy_signup(
+    state: &AppState,
+    email: &str,
+    device_name: &str,
+    invite: Option<&str>,
+) -> ApiResult {
+    let (id, now) = (new_client_id(), state.now_ms());
+    // A decoy uses up the invite too: it must look like a real signup.
+    let (decoy, token) = match invite {
+        Some(code) => {
+            state
+                .db
+                .create_decoy_with_invite(code, id, device_name, now)
+                .await?
+        }
+        None => state.db.create_decoy(id, device_name, now).await?,
+    };
     let email =
         normalize_email(email).map_err(|code| ApiError::new(StatusCode::BAD_REQUEST, code))?;
     if state
@@ -506,6 +531,7 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let (parts, body) = req.into_parts();
     let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
     let body: LoginBody = read_json(body).await?;
+    let device_name = check_name(&body.device_name)?;
     let limits = &state.cfg.limits;
     let email = normalize_email(&body.email).unwrap_or_else(|_| body.email.trim().to_lowercase());
     limit(
@@ -533,7 +559,7 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     if account.disabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
     }
-    device_session(&state, &account, &body.device_name, StatusCode::OK).await
+    device_session(&state, &account, &device_name, StatusCode::OK).await
 }
 
 async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
@@ -630,6 +656,7 @@ async fn tokens(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bo
     let caller = caller(&state, &headers).await?;
     caller.need(Scopes::TOKENS_WRITE)?;
     let body: TokenBody = read_json(body).await?;
+    let name = check_name(&body.name)?;
     let scopes = Scopes::parse(&body.scopes)
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "unknown_scope"))?;
     if !caller.session.scopes.contains(scopes) {
@@ -656,7 +683,7 @@ async fn tokens(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bo
         .create_session(
             caller.account.id,
             SessionKind::Token,
-            &body.name,
+            &name,
             scopes,
             expires_ms,
             now,
@@ -690,6 +717,21 @@ async fn password(State(state): State<Arc<AppState>>, req: Request) -> ApiResult
         .db
         .revoke_listed(caller.account.id, &body.revoke, caller.session.id)
         .await?;
+    no_content()
+}
+
+#[derive(Deserialize)]
+struct PasswordCheckBody {
+    password: String,
+}
+
+/// Device + password: `204` if the password is the account's, with no
+/// other effect (the web asks before showing the encryption key).
+async fn password_check(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
+    let (parts, body) = req.into_parts();
+    let caller = device_caller(&state, &parts.headers).await?;
+    let body: PasswordCheckBody = read_json(body).await?;
+    check_password(&state, &parts, &caller.account, body.password).await?;
     no_content()
 }
 

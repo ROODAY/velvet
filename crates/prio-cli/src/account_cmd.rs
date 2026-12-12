@@ -9,11 +9,12 @@ use crate::{host_of, print_json, prompt};
 use anyhow::{Result, anyhow, bail};
 use chrono::Utc;
 use prio_core::PrioError;
-use prio_core::account::{AccountApi, ReqwestHttp, SignedIn, TokenExpiry};
+use prio_core::account::{AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SignedIn, TokenExpiry};
 use prio_core::engine::Engine;
 use prio_core::join::JoinMode;
 use prio_core::key::{EncryptionKey, KeyFormat, parse_key};
 use prio_core::pairing::PairCode;
+use prio_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
 use prio_core::sync::{
     KeyCheck, ServerProbe, ServerUrl, Session, SyncConfig, SyncOutcome, check_key,
     check_moved_session, probe, session_url,
@@ -1392,8 +1393,13 @@ pub fn token_scopes(asked: &[String]) -> Result<Vec<String>> {
     Ok(scopes)
 }
 
-/// `--expires`: 30 or 90 (days), or a date (`YYYY-MM-DD`, from 00:00 UTC).
-pub fn token_expiry(arg: Option<&str>, now: chrono::DateTime<Utc>) -> Result<TokenExpiry> {
+/// `--expires`: 30 or 90 (days), or a date (`YYYY-MM-DD`): the last day the
+/// token works, in `tz` (local time; `TokenExpiry::through_date`, as the web).
+pub fn token_expiry<Tz: chrono::TimeZone>(
+    arg: Option<&str>,
+    tz: &Tz,
+    now: chrono::DateTime<Utc>,
+) -> Result<TokenExpiry> {
     let Some(arg) = arg.map(str::trim) else {
         return Ok(TokenExpiry::Never);
     };
@@ -1402,15 +1408,13 @@ pub fn token_expiry(arg: Option<&str>, now: chrono::DateTime<Utc>) -> Result<Tok
         "90" => return Ok(TokenExpiry::Days(90)),
         _ => {}
     }
-    let date = (arg.len() == 10)
-        .then(|| chrono::NaiveDate::parse_from_str(arg, "%Y-%m-%d").ok())
-        .flatten()
-        .ok_or_else(|| anyhow!("--expires takes 30, 90 or a date (YYYY-MM-DD)."))?;
-    let at = date.and_time(chrono::NaiveTime::MIN).and_utc();
-    if at <= now {
-        bail!("The expiry date must be in the future.");
-    }
-    Ok(TokenExpiry::At(at.timestamp_millis()))
+    TokenExpiry::through_date(arg, tz, now).map_err(|e| match e {
+        PrioError::InvalidInput(m) if m == EXPIRY_DATE_FORMAT => {
+            anyhow!("--expires takes 30, 90 or a date (YYYY-MM-DD).")
+        }
+        PrioError::InvalidInput(m) => anyhow!(m),
+        e => e.into(),
+    })
 }
 
 /// `prio token create <name> [--scope <s>]… [--expires …]`: prints the
@@ -1425,7 +1429,7 @@ pub async fn token_create(
     let s = signed(dir)?;
     let name = token_name(name)?;
     let scopes = token_scopes(scopes)?;
-    let expiry = token_expiry(expires, Utc::now())?;
+    let expiry = token_expiry(expires, &chrono::Local, Utc::now())?;
     if scopes.iter().any(|x| x == "pair") {
         eprintln!("{PAIR_SCOPE}");
     }
@@ -1611,13 +1615,19 @@ impl Signed {
     /// drops it (best effort), so the old key keeps working everywhere.
     async fn not_replaced(&self, password: &str, e: anyhow::Error) -> anyhow::Error {
         let aborted = self.api.rotate_abort(&self.session, password).await.is_ok();
-        let next = if aborted {
-            "Run `prio key rotate` to try again."
-        } else {
-            "Run `prio key rotate` again or `prio key rotate --abort`."
-        };
-        anyhow!("{e:#}. The key wasn't replaced: this device keeps the old key. {next}")
+        not_replaced(aborted, e)
     }
+}
+
+/// The error for a rotation that failed before its commit was sent, after
+/// its abort (`aborted`: whether that went through).
+fn not_replaced(aborted: bool, e: anyhow::Error) -> anyhow::Error {
+    let next = if aborted {
+        "Run `prio key rotate` to try again."
+    } else {
+        "Run `prio key rotate` again or `prio key rotate --abort`."
+    };
+    anyhow!("{e:#}. The key wasn't replaced: this device keeps the old key. {next}")
 }
 
 /// Makes `key` (the account's new client id and format) this device's key:
@@ -1644,37 +1654,6 @@ fn adopt_key(
     write_last_client(dir, client_id);
     files::remove(dir, files::PENDING_KEY_FILE)?;
     Ok(())
-}
-
-/// What to do with a pending key, given the account's client id now (`me`,
-/// `None` when it didn't answer) and whether `rotate/abort` succeeded just
-/// before asking.
-///
-/// The server runs an abort after any commit still in flight (both take the
-/// same lock), so after a successful abort `me` is final. Without one, the
-/// old id may only mean that the commit hasn't landed yet: the key is kept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PendingOutcome {
-    /// The commit went through: the account is under the pending key.
-    Adopt,
-    /// It never will: the old id after an abort, or a third id (another
-    /// rotation replaced this one, so its commit can't land any more).
-    Drop,
-    /// Not known yet.
-    Keep,
-}
-
-pub fn pending_outcome(
-    pending: Uuid,
-    old: Uuid,
-    aborted: bool,
-    now: Option<Uuid>,
-) -> PendingOutcome {
-    match now {
-        Some(id) if id == pending => PendingOutcome::Adopt,
-        Some(id) if aborted || id != old => PendingOutcome::Drop,
-        _ => PendingOutcome::Keep,
-    }
 }
 
 /// What became of a rotation whose outcome this device didn't learn.
@@ -1829,25 +1808,20 @@ fn report_adopted(json: bool, applied: usize) -> Result<()> {
     Ok(())
 }
 
-/// `prio key rotate [--yes]` (the spec's "Key rotation"):
-/// 1. syncs this device under the old key;
-/// 2. reads the account's tasks into a bare copy in memory (a pull: it
-///    never writes to the old history);
-/// 3. `rotate/begin`, which write-blocks the old history; pulls again into
-///    the copy (what other devices wrote before the block), then uploads
-///    the copy under a new key to the pending client id;
-/// 4. saves the new key as `encryption.key.pending`, shows its words, then
-///    `rotate/commit`;
-/// 5. makes the new key this device's and moves this replica to the new
+/// `prio key rotate [--yes]` (the spec's "Key rotation", run by
+/// [`prio_core::rotation`]):
+/// 1. syncs this device under the old key, then [`rotation::prepare`]
+///    uploads the account's tasks under a new key to the pending client id;
+/// 2. saves the new key as `encryption.key.pending`, shows its words, then
+///    [`rotation::commit`];
+/// 3. makes the new key this device's and moves this replica to the new
 ///    history (a rejoin: nothing of this device's is lost).
 ///
 /// This device's own replica isn't touched before the commit, so any
 /// failure before it leaves the old key and the session working; the
-/// pending rotation is dropped (`rotate/abort`). A failed commit may still
-/// be running on the server, so it is aborted first and `me` asked after
-/// ([`pending_outcome`]); if the outcome stays unknown the pending key
-/// stays, and the next `prio sync`, `prio key rotate` or `prio key rotate
-/// --abort` settles it ([`settle_pending_key`]).
+/// pending rotation is dropped (`rotate/abort`). If the commit's outcome
+/// stays unknown the pending key stays, and the next `prio sync`, `prio key
+/// rotate` or `prio key rotate --abort` settles it ([`settle_pending_key`]).
 pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> Result<()> {
     if env("PRIO_KEY").is_some() {
         bail!("Unset PRIO_KEY first: after the rotation it would override the new key.");
@@ -1910,60 +1884,43 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
             avoid_snapshots,
         )
     };
-    let first = |e: PrioError| s.err(dir, e).context("couldn't sync this device first");
-    match engine.sync(old(false)).await {
-        Ok(_) => {}
-        // A rotation left pending (begun here or elsewhere) blocks writes; a
-        // new one would replace it anyway.
-        Err(PrioError::RotationInProgress) => {
-            eprintln!(
-                "Another key replacement was pending (started on this device or another, and never finished): dropping it first."
-            );
-            s.api
-                .rotate_abort(&s.session, &password)
-                .await
-                .map_err(|e| s.err(dir, e))?;
-            engine.sync(old(false)).await.map_err(first)?;
-        }
-        Err(e) => return Err(first(e)),
+    let prepared = rotation::prepare(engine, &s.api, &s.session, &password, &old(false)).await;
+    // A rotation left pending (begun here or elsewhere) blocked the first
+    // sync's writes; a new one would replace it anyway.
+    if matches!(
+        &prepared,
+        Ok(rotation::Prepared {
+            dropped_earlier: true,
+            ..
+        })
+    ) || matches!(&prepared, Err(e) if e.dropped_earlier)
+    {
+        eprintln!(
+            "Another key replacement was pending (started on this device or another, and never finished): dropping it first."
+        );
     }
-    // A bare copy only pulls. Once before the begin, so that a snapshot the
-    // server asks for (a write) can still go in; once after it, to catch
-    // what other devices wrote until the block, with snapshots avoided.
     let read = |e: PrioError| s.err(dir, e).context("couldn't read this account's tasks");
-    let copy = Engine::open_in_memory_bare(prio_core::engine::EngineConfig::local()).await?;
-    copy.sync(old(false)).await.map_err(read)?;
-    let pending = s
-        .api
-        .rotate_begin(&s.session, &password)
-        .await
-        .map_err(|e| s.err(dir, e))?;
-    if let Err(e) = copy.sync(old(true)).await {
-        return Err(s.not_replaced(&password, read(e)).await);
-    }
-    let new_key = EncryptionKey::generate();
-    let up = SyncConfig::session(
-        &s.server,
-        &s.session,
-        pending,
-        &new_key,
-        KeyFormat::Raw,
-        false,
-    );
-    if let Err(e) = copy.upload_to_server(up).await {
-        return Err(s.not_replaced(&password, e.into()).await);
-    }
-    drop(copy);
+    let pending_key = match prepared {
+        Ok(p) => p.pending,
+        Err(e) => {
+            use rotation::PrepareStage as Stage;
+            return Err(match e.stage {
+                Stage::Sync => s
+                    .err(dir, e.error)
+                    .context("couldn't sync this device first"),
+                Stage::DropEarlier | Stage::Begin => s.err(dir, e.error),
+                Stage::Read => read(e.error),
+                // `prepare` aborted it already.
+                Stage::ReadAfterBegin => not_replaced(e.aborted, read(e.error)),
+                Stage::Upload => not_replaced(e.aborted, e.error.into()),
+            });
+        }
+    };
+    let pending = pending_key.client_id;
+    let new_key = pending_key.key.clone();
     // Kept on disk from before the commit until its outcome is known: the
     // server's tasks are under this key once it goes through.
-    let saved = files::write_pending_key(
-        dir,
-        &files::PendingKey {
-            client_id: pending,
-            old_client_id: me.client_id,
-            key: new_key.clone(),
-        },
-    );
+    let saved = files::write_pending_key(dir, &pending_key);
     if let Err(e) = saved {
         let _ = files::remove(dir, files::PENDING_KEY_FILE);
         return Err(s.not_replaced(&password, e).await);
@@ -1979,31 +1936,20 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
         println!("{words}");
         println!();
     }
-    let format = match s.api.rotate_commit(&s.session, &password).await {
-        Ok((id, f)) if id == pending => f,
-        Ok(_) => bail!(
+    let format = match rotation::commit(&s.api, &s.session, &password, &pending_key).await {
+        Committed::Done(f) => f,
+        Committed::Unknown(e) if rotation::is_other_client_id(&e) => bail!(
             "The server moved the account to a client id this device didn't upload to. {ROTATION_UNKNOWN}"
         ),
-        // The commit may have gone through (a lost reply) or still be
-        // running on the server (a timeout): abort first, which the server
-        // runs after it, then ask `me`.
-        Err(e) => {
-            let aborted = s.api.rotate_abort(&s.session, &password).await.is_ok();
-            let now = s.api.me(&s.session).await;
-            let id = now.as_ref().ok().map(|m| m.client_id);
-            match (pending_outcome(pending, me.client_id, aborted, id), now) {
-                (PendingOutcome::Adopt, Ok(m)) => KeyFormat::from_u8(m.key_format)?,
-                (PendingOutcome::Drop, _) => {
-                    files::remove(dir, files::PENDING_KEY_FILE)?;
-                    bail!(
-                        "{e}. The key wasn't replaced: this device keeps the old key (the new words shown above aren't used). Run `prio key rotate` to try again."
-                    );
-                }
-                _ => bail!(
-                    "Couldn't tell whether the key was replaced ({e}). {ROTATION_UNKNOWN} Run `prio sync` to finish it."
-                ),
-            }
+        Committed::Dropped(e) => {
+            files::remove(dir, files::PENDING_KEY_FILE)?;
+            bail!(
+                "{e}. The key wasn't replaced: this device keeps the old key (the new words shown above aren't used). Run `prio key rotate` to try again."
+            );
         }
+        Committed::Unknown(e) => bail!(
+            "Couldn't tell whether the key was replaced ({e}). {ROTATION_UNKNOWN} Run `prio sync` to finish it."
+        ),
     };
     adopt_key(dir, &s.server, &me.email, pending, format, &new_key)?;
     let cfg = SyncConfig::session(&s.server, &s.session, pending, &new_key, format, false);
@@ -2143,23 +2089,37 @@ mod tests {
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-11T12:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        assert_eq!(token_expiry(None, now).unwrap(), TokenExpiry::Never);
+        let la = chrono_tz::America::Los_Angeles;
+        assert_eq!(token_expiry(None, &la, now).unwrap(), TokenExpiry::Never);
         assert_eq!(
-            token_expiry(Some("30"), now).unwrap(),
+            token_expiry(Some("30"), &la, now).unwrap(),
             TokenExpiry::Days(30)
         );
         assert_eq!(
-            token_expiry(Some(" 90 "), now).unwrap(),
+            token_expiry(Some(" 90 "), &la, now).unwrap(),
             TokenExpiry::Days(90)
         );
-        let at = chrono::DateTime::parse_from_rfc3339("2027-01-31T00:00:00Z").unwrap();
+        // A date is the last day it works, in the given zone: it expires as
+        // the next day starts there. Today (in Los Angeles) is allowed.
+        let at = |s: &str| {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .unwrap()
+                .timestamp_millis()
+        };
         assert_eq!(
-            token_expiry(Some("2027-01-31"), now).unwrap(),
-            TokenExpiry::At(at.timestamp_millis())
+            token_expiry(Some("2027-01-31"), &la, now).unwrap(),
+            TokenExpiry::At(at("2027-02-01T08:00:00Z"))
         );
-        for bad in ["45", "2027-1-31", "tomorrow", "2026-12-11"] {
-            assert!(token_expiry(Some(bad), now).is_err(), "{bad}");
+        assert_eq!(
+            token_expiry(Some("2026-12-11"), &la, now).unwrap(),
+            TokenExpiry::At(at("2026-12-12T08:00:00Z"))
+        );
+        for bad in ["45", "2027-1-31", "tomorrow"] {
+            let e = token_expiry(Some(bad), &la, now).unwrap_err().to_string();
+            assert!(e.contains("--expires takes 30, 90 or a date"), "{bad}: {e}");
         }
+        let e = token_expiry(Some("2026-12-10"), &la, now).unwrap_err();
+        assert_eq!(e.to_string(), prio_core::account::EXPIRY_DATE_PAST);
     }
 
     #[test]
@@ -2177,23 +2137,6 @@ mod tests {
         // The login wording is unchanged.
         assert!(join_question(false).contains(": rerun `prio login` with --rejoin"));
         assert!(join_question(true).contains(". Rerun `prio login` with --rejoin"));
-    }
-
-    #[test]
-    fn a_pending_key_is_dropped_only_when_the_old_id_is_final() {
-        let (pending, old, third) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        use PendingOutcome::*;
-        for aborted in [false, true] {
-            assert_eq!(pending_outcome(pending, old, aborted, Some(pending)), Adopt);
-            assert_eq!(pending_outcome(pending, old, aborted, Some(third)), Drop);
-            assert_eq!(pending_outcome(pending, old, aborted, None), Keep);
-        }
-        // The old id before an abort: a commit may still be running (it
-        // waits for the server's lock), so the key stays.
-        assert_eq!(pending_outcome(pending, old, false, Some(old)), Keep);
-        // After an abort, which the server runs after any such commit, the
-        // old id is final.
-        assert_eq!(pending_outcome(pending, old, true, Some(old)), Drop);
     }
 
     #[test]

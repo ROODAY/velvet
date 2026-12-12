@@ -15,7 +15,17 @@ prio-core = { path = "../prio-core", default-features = false, features = ["web"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["console"] }
+web-sys = { version = "0.3", features = [
+    "AbortSignal",
+    "console",
+    "Headers",
+    "Request",
+    "RequestCache",
+    "RequestInit",
+    "RequestRedirect",
+    "Response",
+    "WorkerGlobalScope",
+] }
 serde = "1"
 serde_json = "1"
 uuid = "1"

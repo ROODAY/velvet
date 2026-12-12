@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Box, CssBaseline, ThemeProvider, useMediaQuery } from "@mui/material";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
@@ -8,12 +8,15 @@ import { CreateDialog } from "../dialogs/CreateDialog";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { Reminders } from "../reminders/Reminders";
 import { Welcome } from "../onboarding/Welcome";
+import { LinkPage } from "../account/LinkPage";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { useDeviceMode } from "../state/useDeviceMode";
 import { GlobalShortcuts } from "../keyboard/GlobalShortcuts";
 import { ShortcutsDialog } from "../keyboard/ShortcutsDialog";
 import { localTz } from "../lib/dateLabels";
-import { useEngine, useEngineError, useView } from "../state/EngineProvider";
+import { useEngine, useEngineError, useSyncState, useView } from "../state/EngineProvider";
+import { changesAdded } from "../engine/signin";
+import { KEY_ADOPTED } from "../account/KeyPanel";
 import { usePrefs } from "../state/prefs";
 import { makeTheme } from "../theme";
 import { SnackProvider, useSnack } from "../tasks/Snackbar";
@@ -21,6 +24,7 @@ import { Board } from "./Board";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { useRoute } from "./routes";
+import { type HashRoute, useHashRoute } from "./hashRoute";
 
 const fetchLists = (c: EngineClient) => c.call<ListSummary[]>({ op: "lists" });
 
@@ -42,13 +46,66 @@ export function App() {
   );
 }
 
-/** The board once this device is local or synced; the welcome screen until then. */
+/** An emailed link's page first; then the board once this device is local or synced, the welcome screen until then. */
 function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
   const { mode, error, refresh } = useDeviceMode();
+  const hashLink = useHashRoute();
+  // The link page opened, kept here: a page whose token was used drops the hash (so a reload doesn't send it again)
+  // and stays until Continue.
+  const [link, setLink] = useState<HashRoute | null>(null);
+  const [seen, setSeen] = useState<string | null>(null);
+  const hashKey = hashLink === null ? null : JSON.stringify(hashLink);
+  if (hashKey !== seen) {
+    setSeen(hashKey);
+    if (hashLink !== null) setLink(hashLink);
+  }
   const failure = useEngineError() ?? error;
+  // A sign-in on the welcome screen can store the account before its last step (signup waiting for the address to be
+  // confirmed): the welcome screen stays until the person goes on.
+  const [signingIn, setSigningIn] = useState(false);
+  if (link !== null && failure === null) {
+    return (
+      <LinkPage
+        route={link}
+        mode={mode}
+        onLeave={() => {
+          setLink(null);
+          refresh();
+        }}
+      />
+    );
+  }
+  if (signingIn && mode !== undefined) {
+    return (
+      <Welcome
+        onSigningIn={setSigningIn}
+        onPaired={() => {
+          setSigningIn(false);
+          refresh();
+        }}
+      />
+    );
+  }
   if (mode === undefined) return failure ? <Alert severity="error">{failure.message}</Alert> : null;
-  if (mode === "welcome") return <Welcome onPaired={refresh} />;
+  if (mode === "welcome") return <Welcome onSigningIn={setSigningIn} onPaired={refresh} />;
   return <Shell sidebarOpen={sidebarOpen} onMenu={onMenu} />;
+}
+
+/**
+ * Says how many of this device's changes a sync added onto a replaced key's history (a Rejoin chosen in Settings, or
+ * a key replacement settled in the background), and that a pending key replacement turned out to have gone through
+ * (settled by a sync or by Cancel). The state this page found on opening is old news: it isn't said.
+ */
+function useChangesAddedNotice() {
+  const state = useSyncState();
+  const snack = useSnack();
+  const first = useRef(state);
+  useEffect(() => {
+    if (state === first.current) return;
+    const added = state.applied !== undefined && state.applied > 0 ? changesAdded(state.applied) : null;
+    if (state.keySettled === "adopted") snack(added === null ? KEY_ADOPTED : `${KEY_ADOPTED} ${added}`);
+    else if (added !== null) snack(added);
+  }, [state, snack]);
 }
 
 function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => void }) {
@@ -58,6 +115,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   const failure = engineError ?? error;
   const engine = useEngine();
   const snack = useSnack();
+  useChangesAddedNotice();
   // The moment the create-task dialog was opened (its date and time defaults come from it); null when closed.
   const [createOpenedAt, setCreateOpenedAt] = useState<Date | null>(null);
   const [creatingList, setCreatingList] = useState(false);

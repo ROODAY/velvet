@@ -328,7 +328,8 @@ enum TokenCmd {
         /// devices:write, tokens:write, pair, taskwarrior. Repeatable.
         #[arg(long = "scope", value_name = "SCOPE")]
         scopes: Vec<String>,
-        /// 30 or 90 (days), or a date (YYYY-MM-DD). Default: never.
+        /// 30 or 90 (days), or a date (YYYY-MM-DD): the last day the token
+        /// works, in your local time. Default: never.
         #[arg(long)]
         expires: Option<String>,
     },

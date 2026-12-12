@@ -1,137 +1,495 @@
+// The welcome screen and the sign-in flows, through the UI: create an account, sign in, set up with a code.
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { expect, openApp, test } from "./fixtures";
+import type { Command } from "../src/core/generated/Command";
+import type { AccountState, DeviceMode, SignInStep, SyncState } from "../src/engine/rpc";
+import { TEST_PASSWORD, expect, freePort, openApp, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
 
-const keyInfo = (page: Page) => page.evaluate(() => window.__prio!.call<{ url: string } | null>({ op: "keyInfo" }));
-const generate = (page: Page) => page.evaluate(() => window.__prio!.call<string>({ op: "generateKey" }));
 const welcome = (page: Page) => page.getByRole("heading", { name: "Welcome to Prio" });
+const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
+const deviceMode = (page: Page) => page.evaluate(() => window.__prio!.call<DeviceMode>({ op: "deviceMode" }));
+const board = (page: Page) => page.getByTestId("list-card").first();
+const taskTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: text });
+const newEmail = () => `t-${randomUUID()}@example.test`;
 
-test("no key shows welcome instead of the board", async ({ freshPage: page }) => {
+const add = (page: Page, title: string) => {
+  const command: Command = { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } };
+  return page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
+};
+const sync = (page: Page) => page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }));
+/** The account's 24 words, as Settings shows them after the password. */
+const wordsOf = (page: Page, password: string) =>
+  page.evaluate((p) => window.__prio!.call<{ words: string; raw: string }>({ op: "showKey", password: p }), password).then((k) => k.words);
+const pairCode = (page: Page) => page.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" })).then((r) => r.code);
+
+/** A second browser (its own storage) at the welcome screen. */
+async function secondBrowser(page: Page): Promise<Page> {
+  const b = await (await page.context().browser()!.newContext()).newPage();
+  b.on("pageerror", (e) => console.log("[pageerror]", e.message));
+  await openApp(b, { paired: false });
+  return b;
+}
+
+/** A browser signed up with a synced task "From A"; returns its credentials. */
+async function accountWithTask(page: Page): Promise<{ email: string; password: string }> {
+  await openApp(page, { paired: false });
+  const creds = await signUp(page);
+  await add(page, "From A");
+  expect((await sync(page)).status).toBe("idle");
+  return creds;
+}
+
+async function fillCreate(page: Page, email: string, password: string) {
+  await page.getByRole("textbox", { name: "Email" }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+}
+
+/** Welcome → Create account, filled and submitted; waits for the words. */
+async function createAccount(page: Page, email: string, password = TEST_PASSWORD) {
+  await page.getByRole("button", { name: "Create account" }).click();
+  await fillCreate(page, email, password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("list", { name: "Your 24 words" }).getByRole("listitem")).toHaveCount(24);
+}
+
+/** Welcome → Sign in, filled and submitted. */
+async function signIn(page: Page, email: string, password = TEST_PASSWORD) {
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("textbox", { name: "Email" }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+/** The words step: tick the box and go on. */
+async function confirmWords(page: Page) {
+  await page.getByRole("checkbox", { name: "I've saved them" }).check();
+  await page.getByRole("button", { name: "Continue" }).click();
+}
+
+const shownWords = (page: Page) => page.getByRole("list", { name: "Your 24 words" }).getByRole("listitem").allTextContents();
+
+test("welcome offers create, sign in, code and local only", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
   await expect(welcome(page)).toBeVisible();
+  await expect(page.getByText("Sign in to sync your tasks across devices, or use Prio on this device only.")).toBeVisible();
+  for (const name of ["Create account", "Sign in", "Set up with a code", "Use on this device only"]) {
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  }
   await expect(page.getByTestId("list-card")).toHaveCount(0);
 });
 
-test("create new requires acknowledgement", async ({ freshPage: page }) => {
+test("create account shows the words and needs the checkbox", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
-  await page.getByRole("button", { name: "Create new key" }).click();
-  const field = page.getByRole("textbox", { name: "Sync key" });
-  await expect(field).toHaveValue(/^prio1:/);
-  await expect(page.getByText("Save this key in your password manager. If you lose it and every device, your tasks can't be recovered.")).toBeVisible();
+  const email = newEmail();
+  await createAccount(page, email);
+  await expect(page.getByText("Save these in your password manager. Without them, nobody can recover your tasks.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy" })).toBeVisible();
   const cont = page.getByRole("button", { name: "Continue" });
   await expect(cont).toBeDisabled();
-  // Showing the key stores nothing.
-  expect(await keyInfo(page)).toBeNull();
-  const shown = await field.inputValue();
-  await page.getByRole("checkbox", { name: "I've saved it" }).check();
-  await cont.click();
-  await expect(page.getByTestId("list-card").first()).toBeVisible();
-  const info = await keyInfo(page);
-  expect(info!.url).toBe(new URL("/sync", page.url()).href);
-  // The stored key is the one that was shown.
+  // Showing the words stores nothing.
+  expect(await account(page)).toBeNull();
+  const shown = (await shownWords(page)).map((w) => w.replace(/^\d+\.\s*/, ""));
+  expect(shown).toHaveLength(24);
+  await confirmWords(page);
+  await expect(board(page)).toBeVisible();
+  expect(await account(page)).toMatchObject({ email, signedIn: true });
+  // The stored key is the one shown.
+  expect(await wordsOf(page, TEST_PASSWORD)).toBe(shown.join(" "));
+});
+
+test("the strength meter warns about a weak password and still allows it", async ({ freshPage: page }) => {
+  await openApp(page, { paired: false });
+  await page.getByRole("button", { name: "Create account" }).click();
+  await fillCreate(page, newEmail(), "password1");
+  await expect(page.getByText("Weak", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("strength-warning")).not.toBeEmpty();
+  const submit = page.getByRole("button", { name: "Create account" });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(page.getByRole("list", { name: "Your 24 words" })).toBeVisible();
+});
+
+test("the strength meter loads only on a password screen", async ({ freshPage: page }) => {
+  // Playwright sees a dedicated worker's requests, not a SharedWorker's, so the engine runs as a dedicated worker here
+  // (the strength tests above load the meter in the SharedWorker). The engine's own wasm shows the requests are seen.
+  await page.addInitScript(() => {
+    delete (window as unknown as { SharedWorker?: unknown }).SharedWorker;
+  });
+  const wasm: string[] = [];
+  page.context().on("request", (r) => {
+    if (r.url().endsWith(".wasm")) wasm.push(new URL(r.url()).pathname);
+  });
+  const strength = () => wasm.filter((p) => p.includes("prio_strength"));
+  await openApp(page, { paired: false });
+  await expect(welcome(page)).toBeVisible();
+  await page.getByRole("button", { name: "Use on this device only" }).click();
+  await expect(board(page)).toBeVisible();
+  expect(wasm.filter((p) => p.includes("prio_wasm"))).toHaveLength(1);
+  expect(strength()).toEqual([]);
+
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Show key" }).click();
-  await expect(page.getByRole("textbox", { name: "Sync key" })).toHaveValue(shown);
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Turn on sync" }).click();
+  await dialog.getByRole("button", { name: "Create account" }).click();
+  const password = dialog.getByLabel("Password", { exact: true });
+  await password.fill("password1");
+  await expect(dialog.getByText("Weak", { exact: true })).toBeVisible();
+  await password.fill("vX9#qL2!mZ7$wR4@tK8%");
+  await expect(dialog.getByText(/^(Good|Strong)$/)).toBeVisible();
+  // Loaded once, on the first score.
+  expect(strength()).toHaveLength(1);
 });
 
-test("join rejects bad keys", async ({ freshPage: page }) => {
+test("under 8 characters can't submit", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
-  await page.getByRole("button", { name: "Join with existing key" }).click();
-  const field = page.getByRole("textbox", { name: "Sync key" });
-  const join = page.getByRole("button", { name: "Join", exact: true });
-  const good = await generate(page);
-
-  const rejected = async (value: string) => {
-    await field.fill(value);
-    await join.click();
-    await expect(page.getByRole("alert")).toContainText("That isn't a valid Prio sync key (");
-    // No alert ever shows part of the secret.
-    await expect(page.getByRole("alert").filter({ hasText: good.slice(6, 26) })).toHaveCount(0);
-    expect(await keyInfo(page)).toBeNull();
-    await expect(welcome(page)).toBeVisible();
-  };
-  await rejected(""); // empty
-  await rejected("prio2:" + good.slice("prio1:".length)); // wrong prefix
-  await rejected(good.slice(0, good.length - 12)); // truncated
-
-  // Whitespace around a valid key is fine.
-  await field.fill(`  \n${good}\n  `);
-  await join.click();
-  await expect(page.getByTestId("list-card").first()).toBeVisible();
-  expect(await keyInfo(page)).not.toBeNull();
+  await page.getByRole("button", { name: "Create account" }).click();
+  await fillCreate(page, newEmail(), "abc1234");
+  await expect(page.getByText("At least 8 characters.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create account" })).toBeDisabled();
+  await page.getByLabel("Password", { exact: true }).fill("abc12345");
+  await expect(page.getByText("At least 8 characters.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create account" })).toBeEnabled();
 });
 
-test("join with CLI key syncs existing tasks", async ({ freshPage: page, cli }) => {
+test("sign in on a second browser with the words syncs the tasks", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await secondBrowser(a);
+  try {
+    await signIn(b, email, password);
+    const field = b.getByRole("textbox", { name: "Encryption key" });
+    await expect(b.getByText("Enter your encryption key: the 24 words, or the 43-character key.")).toBeVisible();
+    await field.fill(words);
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(taskTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+    // The join's tasks show before the sign-in stores its session (last).
+    await expect.poll(() => account(b)).toMatchObject({ email, signedIn: true });
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("the key step forgives formatting and explains wrong input", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = (await wordsOf(a, password)).split(" ");
+  const b = await secondBrowser(a);
+  try {
+    await signIn(b, email, password);
+    const field = b.getByRole("textbox", { name: "Encryption key" });
+    const cont = b.getByRole("button", { name: "Continue" });
+    const alert = b.getByRole("alert");
+    await expect(field).toBeVisible();
+
+    // A changed word breaks the checksum (1 in 256 changes keeps it valid: then the key is wrong, so try another).
+    let saidChecksum = false;
+    for (let i = 1; i < words.length && !saidChecksum; i++) {
+      if (words[i] === words[0]) continue;
+      await field.fill([words[i], ...words.slice(1)].join(" "));
+      await cont.click();
+      await expect(alert).toHaveText(/checksum|doesn't unlock/);
+      saidChecksum = /checksum/.test((await alert.textContent()) ?? "");
+    }
+    expect(saidChecksum).toBe(true);
+
+    await field.fill("prio://pair?server=https%3A%2F%2Fexample.test%2Fsync&grant=g&key=k");
+    await cont.click();
+    await expect(alert).toContainText("pairing code");
+
+    // Any other key: 32 random bytes in the 43-character form.
+    await field.fill(randomBytes(32).toString("base64url"));
+    await cont.click();
+    await expect(alert).toHaveText("This key doesn't unlock this account's tasks.");
+    expect(await account(b)).toBeNull();
+
+    // Capitals, commas and a line break between words are the same key.
+    const messy = words.map((w, i) => (i % 3 === 0 ? w.toUpperCase() : w)).join(", ").replace(", ", ",\n");
+    await field.fill(messy);
+    await cont.click();
+    await expect(taskTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("set up with a code from another browser", async ({ freshPage: a }) => {
+  await accountWithTask(a);
+  const code = await pairCode(a);
+  const b = await secondBrowser(a);
+  try {
+    await b.getByRole("button", { name: "Set up with a code" }).click();
+    await expect(b.getByText("Paste the code from Settings → Devices on your other device")).toBeVisible();
+    await b.getByRole("textbox", { name: "Code" }).fill(code);
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(taskTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+    expect(await deviceMode(b)).toBe("synced");
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("a used code is refused", async ({ freshPage: a }) => {
+  await accountWithTask(a);
+  const code = await pairCode(a);
+  const b = await secondBrowser(a);
+  const c = await secondBrowser(a);
+  try {
+    expect((await b.evaluate((k) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: k }), code)).step).toBe("done");
+    await c.getByRole("button", { name: "Set up with a code" }).click();
+    await c.getByRole("textbox", { name: "Code" }).fill(code);
+    await c.getByRole("button", { name: "Continue" }).click();
+    await expect(c.getByRole("alert")).toContainText("used or expired");
+    expect(await account(c)).toBeNull();
+    expect(await deviceMode(c)).toBe("welcome");
+  } finally {
+    await b.context().close();
+    await c.context().close();
+  }
+});
+
+test("sign-in with the server down stores nothing", async ({ freshPage: page }) => {
+  // Its own server, which this test stops (the shared one serves the other tests).
+  let server = await spawnPrioServer(await freePort());
+  let target = server.url;
+  try {
+    await routeSync(page, () => target);
+    await openApp(page, { paired: false });
+    await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
+    await server.stop();
+
+    await signIn(page, newEmail());
+    await expect(page.getByRole("alert")).toHaveText("Couldn't reach that address.");
+    expect(await account(page)).toBeNull();
+    expect(await deviceMode(page)).toBe("welcome");
+
+    // Back up (a new server): a retry works.
+    server = await spawnPrioServer(await freePort());
+    target = server.url;
+    await page.getByRole("button", { name: "Back" }).click();
+    await createAccount(page, newEmail());
+    await confirmWords(page);
+    await expect(board(page)).toBeVisible();
+  } finally {
+    await server.stop();
+  }
+});
+
+test("reload during the words step stores nothing", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
-  const key = await generate(page);
-  await cli(["key-set", "-"], { key });
-  await cli(["add", "Made by the CLI"]);
-  await cli(["sync"]);
+  const email = newEmail();
+  await createAccount(page, email);
+  const first = await shownWords(page);
+  await page.reload();
+  await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
+  await expect(welcome(page)).toBeVisible();
+  expect(await account(page)).toBeNull();
+  expect(await deviceMode(page)).toBe("welcome");
 
-  await page.getByRole("button", { name: "Join with existing key" }).click();
-  await page.getByRole("textbox", { name: "Sync key" }).fill(key);
-  await page.getByRole("button", { name: "Join", exact: true }).click();
-  await expect(page.getByTestId("task-title").filter({ hasText: "Made by the CLI" })).toBeVisible({ timeout: 15_000 });
+  // The account exists and has no data: signing in makes a new key and shows its words.
+  await signIn(page, email);
+  await expect(page.getByRole("list", { name: "Your 24 words" }).getByRole("listitem")).toHaveCount(24);
+  expect(await shownWords(page)).not.toEqual(first);
+  await confirmWords(page);
+  await expect(board(page)).toBeVisible();
+  expect(await account(page)).toMatchObject({ email, signedIn: true });
 });
 
-/** The same key pointed at another server (wire format: URL-safe base64 of JSON {u, c, s}). */
-function withUrl(key: string, url: string): string {
-  const wire = JSON.parse(Buffer.from(key.slice("prio1:".length), "base64url").toString("utf8")) as Record<string, string>;
-  return "prio1:" + Buffer.from(JSON.stringify({ ...wire, u: url })).toString("base64url");
-}
-
-test("a key for another server is accepted with a warning", async ({ freshPage: page }) => {
-  await openApp(page, { paired: false });
-  const foreign = withUrl(await generate(page), "http://127.0.0.1:9/sync");
-  await page.getByRole("button", { name: "Join with existing key" }).click();
-  await page.getByRole("textbox", { name: "Sync key" }).fill(foreign);
-  // The key's URL fills the server field, which still held its default.
-  await expect(page.getByRole("textbox", { name: "Server" })).toHaveValue("http://127.0.0.1:9/sync");
-  const warning = "This site can't reach http://127.0.0.1:9/sync. It can only sync with a server at its own address.";
-  await expect(page.getByText(warning)).toBeVisible();
-  // Joining checks the server first: an unreachable one is reported and nothing is stored.
-  await page.getByRole("button", { name: "Join", exact: true }).click();
-  await expect(page.getByRole("alert")).toBeVisible();
-  expect(await keyInfo(page)).toBeNull();
-  // A key stored some other way (here, setKey) shows the warning in Settings.
-  await page.evaluate((k) => window.__prio!.call({ op: "setKey", key: k }), foreign);
-  await expect(page.getByTestId("list-card").first()).toBeVisible();
-  expect((await keyInfo(page))!.url).toBe("http://127.0.0.1:9/sync");
-  await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByRole("dialog", { name: "Settings" }).getByText(warning)).toBeVisible();
-});
-
-test("a key for this site shows no warning", async ({ freshPage: page }) => {
-  await openApp(page, { paired: false });
-  await page.getByRole("button", { name: "Join with existing key" }).click();
-  await page.getByRole("textbox", { name: "Sync key" }).fill(await generate(page));
-  await expect(page.getByRole("button", { name: "Join", exact: true })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Server" })).toHaveValue(new URL("/sync", page.url()).href);
-  await expect(page.getByText(/This site can't reach/)).toHaveCount(0);
-});
-
-test("a pasted key's URL fills the server field only while it holds its default", async ({ freshPage: page }) => {
-  await openApp(page, { paired: false });
-  const foreign = withUrl(await generate(page), "https://tasks.example.com/sync");
-  await page.getByRole("button", { name: "Join with existing key" }).click();
-  const server = page.getByRole("textbox", { name: "Server" });
-  // A trailing slash and whitespace still count as the default.
-  await server.fill(` ${new URL("/sync", page.url()).href}/ `);
-  await page.getByRole("textbox", { name: "Sync key" }).fill(foreign);
-  await expect(server).toHaveValue("https://tasks.example.com/sync");
-  // A server the person typed stays.
-  await server.fill("https://new.example.com/sync");
-  await page.getByRole("textbox", { name: "Sync key" }).fill("");
-  await page.getByRole("textbox", { name: "Sync key" }).fill(foreign);
-  await expect(server).toHaveValue("https://new.example.com/sync");
-});
-
-test("use on this device only opens the board without a key", async ({ freshPage: page }) => {
+test("use on this device only opens the board", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
   await page.getByRole("button", { name: "Use on this device only" }).click();
-  await expect(page.getByTestId("list-card").first()).toBeVisible();
-  expect(await keyInfo(page)).toBeNull();
-  expect(await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))).toBe("local");
+  await expect(board(page)).toBeVisible();
+  expect(await account(page)).toBeNull();
+  expect(await deviceMode(page)).toBe("local");
   await page.reload();
-  await expect(page.getByTestId("list-card").first()).toBeVisible();
+  await expect(board(page)).toBeVisible();
+});
+
+// ---- a browser with tasks of its own signs in to an account that has tasks (the join question) ----
+
+// Playwright sees the requests of the page and of a dedicated worker, not of a SharedWorker.
+const noShared = () => {
+  delete (window as unknown as { SharedWorker?: unknown }).SharedWorker;
+};
+const exactTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: new RegExp(`^${text}$`) });
+
+/** A second browser, local only, holding one task. */
+async function localBrowser(page: Page, task: string, opts: { noShared?: boolean } = {}): Promise<Page> {
+  const b = await (await page.context().browser()!.newContext()).newPage();
+  b.on("pageerror", (e) => console.log("[pageerror]", e.message));
+  if (opts.noShared) await b.addInitScript(noShared);
+  await openApp(b, { paired: false });
+  await b.getByRole("button", { name: "Use on this device only" }).click();
+  await expect(board(b)).toBeVisible();
+  await add(b, task);
+  await expect(exactTitle(b, task)).toBeVisible();
+  return b;
+}
+
+/** Settings → Turn on sync → Sign in, then the account's words at the key step. Returns the Settings dialog. */
+async function signInFromSettings(b: Page, email: string, words: string) {
+  await b.getByRole("button", { name: "Settings" }).click();
+  const dialog = b.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Turn on sync" }).click();
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await dialog.getByRole("textbox", { name: "Email" }).fill(email);
+  await dialog.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await dialog.getByRole("textbox", { name: "Encryption key" }).fill(words);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  return dialog;
+}
+
+const question = (page: Page) => page.getByRole("dialog", { name: "This account already has tasks. What should happen to the tasks on this device?" });
+
+test("local only makes no sync requests", async ({ freshPage: page }) => {
+  test.setTimeout(150_000);
+  await page.addInitScript(noShared);
+  await openApp(page, { paired: false });
+  await page.getByRole("button", { name: "Use on this device only" }).click();
+  await expect(board(page)).toBeVisible();
+  await add(page, "Only here");
+  // From the choice on (the welcome screen asks the server what it offers before that).
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(r.url()));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.evaluate(() => window.__prio!.call({ op: "poke", reason: "focus" }));
+  await page.evaluate(() => window.__prio!.call({ op: "sync" }));
+  await add(page, "Another one");
+  await page.waitForTimeout(65_000); // past the worker's 60 s timer
+  await page.reload();
+  await expect(exactTitle(page, "Only here")).toBeVisible();
+  expect(requests.filter((u) => u.includes("/sync"))).toEqual([]);
+  await expect(page.getByRole("button", { name: /sync/i })).toHaveCount(0);
+  expect(await deviceMode(page)).toBe("local");
+});
+
+test("join with data on both sides asks, and merge keeps both", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await localBrowser(a, "Task B");
+  try {
+    await signInFromSettings(b, email, words);
+    const q = question(b);
+    await expect(q).toBeVisible();
+    await expect(q.getByText("Keep both. Lists with the same name are combined.")).toBeVisible();
+    await expect(q.getByText("Replace the tasks on the server with this device's. Your other devices will lose their tasks the next time they sync.")).toBeVisible();
+    await expect(q.getByText("Remove this device's tasks and use the ones from the server.")).toBeVisible();
+    // This browser never synced: there are no changes of its own to add onto the account's.
+    await expect(q.getByRole("radio", { name: /^Add this device's changes/ })).toHaveCount(0);
+    await expect(q.getByRole("radio", { name: /^Merge/ })).toBeChecked();
+    await q.getByRole("button", { name: "Continue" }).click();
+    await expect(exactTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+    await expect(exactTitle(b, "Task B")).toBeVisible();
+    expect(await deviceMode(b)).toBe("synced");
+    // And the account has both.
+    await sync(b);
+    await sync(a);
+    await expect(exactTitle(a, "Task B")).toBeVisible();
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("join: keep the server's tasks", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await localBrowser(a, "Task B");
+  try {
+    await signInFromSettings(b, email, words);
+    const q = question(b);
+    await q.getByRole("radio", { name: /^Keep the server's tasks/ }).check();
+    await q.getByRole("button", { name: "Continue" }).click();
+    await expect(exactTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+    await expect(exactTitle(b, "Task B")).toHaveCount(0);
+    // The join's tasks show before the sign-in stores its session (last).
+    await expect.poll(() => account(b)).toMatchObject({ email, signedIn: true });
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("join: keep this device's tasks needs a second confirmation", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await localBrowser(a, "Task B");
+  try {
+    const dialog = await signInFromSettings(b, email, words);
+    const q = question(b);
+    await q.getByRole("radio", { name: /^Keep this device's tasks/ }).check();
+    await q.getByRole("button", { name: "Continue" }).click();
+    const confirm = b.getByRole("dialog", { name: "Replace the tasks on the server?" });
+    await expect(confirm).toBeVisible();
+    // Backing out of the confirmation stores nothing.
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    expect(await deviceMode(b)).toBe("local");
+    expect(await account(b)).toBeNull();
+    await expect(q).toBeVisible();
+    await q.getByRole("button", { name: "Continue" }).click();
+    await confirm.getByRole("button", { name: "Replace server tasks" }).click();
+    await expect(dialog.getByText(`Signed in as ${email}`, { exact: false })).toBeVisible({ timeout: 15_000 });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(exactTitle(b, "Task B")).toBeVisible();
+    await expect(exactTitle(b, "From A")).toHaveCount(0);
+    // A loses its task at its next sync.
+    await sync(a);
+    await expect(exactTitle(a, "From A")).toHaveCount(0);
+    await expect(exactTitle(a, "Task B")).toBeVisible();
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("join: cancel stores nothing and the device stays local", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await localBrowser(a, "Task B");
+  try {
+    const dialog = await signInFromSettings(b, email, words);
+    const q = question(b);
+    await q.getByRole("button", { name: "Cancel" }).click();
+    await expect(q).toBeHidden();
+    expect(await deviceMode(b)).toBe("local");
+    expect(await account(b)).toBeNull();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(exactTitle(b, "Task B")).toBeVisible();
+    await expect(exactTitle(b, "From A")).toHaveCount(0);
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("a failed join shows the error and a retry succeeds", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  // A dedicated engine worker, whose requests Playwright can fail.
+  const b = await localBrowser(a, "Task B", { noShared: true });
+  try {
+    const dialog = await signInFromSettings(b, email, words);
+    const q = question(b);
+    await q.getByRole("radio", { name: /^Keep the server's tasks/ }).check();
+    // The join's first request through the session fails as a lost network does.
+    let failed = false;
+    await b.context().route("**/sync/s/**", async (route) => {
+      if (failed) return route.fallback();
+      failed = true;
+      await route.abort("connectionrefused");
+    });
+    await q.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible({ timeout: 15_000 });
+    expect(failed).toBe(true);
+    expect(await deviceMode(b)).toBe("local");
+    expect(await account(b)).toBeNull();
+    await expect(exactTitle(b, "Task B")).toBeVisible();
+    // Sign in again: the same steps, and this time the join goes through.
+    await dialog.getByRole("button", { name: "Sign in" }).click();
+    await dialog.getByRole("textbox", { name: "Encryption key" }).fill(words);
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await q.getByRole("radio", { name: /^Keep the server's tasks/ }).check();
+    await q.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByText(`Signed in as ${email}`, { exact: false })).toBeVisible({ timeout: 15_000 });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(exactTitle(b, "From A")).toBeVisible();
+    await expect(exactTitle(b, "Task B")).toHaveCount(0);
+  } finally {
+    await b.context().close();
+  }
 });

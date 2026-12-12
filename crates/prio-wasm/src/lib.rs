@@ -8,22 +8,39 @@ use futures::StreamExt;
 use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::join::JoinMode;
 use prio_core::reminders;
-use prio_core::sync::{ServerUrl, SyncConfig, SyncKey};
+use prio_core::sync::ServerUrl;
 use prio_core::views;
 use prio_core::{ListKey, PrioError, TaskId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
+mod account;
+mod http;
+
 type Res<T> = std::result::Result<T, JsError>;
 
-/// The sync configuration for `key`'s account on `server`.
-fn key_config(server: &str, key: &str) -> Result<SyncConfig, PrioError> {
-    Ok(SyncKey::decode(key)?.config(&ServerUrl::parse(server)?, false))
+fn js_err(e: PrioError) -> JsError {
+    JsError::new(&error_body(&e).to_string())
 }
 
-fn js_err(e: PrioError) -> JsError {
-    JsError::new(&serde_json::json!({"kind": e.kind(), "message": e.to_string()}).to_string())
+/// The `{"kind", "message"}` body of an error, plus a `code` the worker
+/// tells refusals apart by: the server's on an `account` error (wrong
+/// credentials, a disabled account, a non-Prio answer), and `other_tasks`,
+/// `no_tasks` or `choose_join` for the core's rejoin and join refusals.
+fn error_body(e: &PrioError) -> serde_json::Value {
+    let mut body = serde_json::json!({"kind": e.kind(), "message": e.to_string()});
+    let code = match e {
+        PrioError::Account { code, .. } => Some(code.as_str()),
+        e if prio_core::rejoin::is_other_tasks(e) => Some("other_tasks"),
+        e if prio_core::rejoin::is_no_tasks(e) => Some("no_tasks"),
+        e if prio_core::engine::is_choose_join(e) => Some("choose_join"),
+        _ => None,
+    };
+    if let Some(code) = code {
+        body["code"] = serde_json::Value::String(code.to_string());
+    }
+    body
 }
 
 fn invalid(msg: impl std::fmt::Display) -> JsError {
@@ -179,52 +196,81 @@ impl PrioWasm {
         });
     }
 
-    /// Syncs with `server`; returns `{"changed": bool}`.
-    pub async fn sync(&self, server: String, key: String) -> Res<String> {
-        let cfg = key_config(&server, &key).map_err(js_err)?;
-        let out = self.engine.sync(cfg).await.map_err(js_err)?;
+    /// Syncs through the session in `cfg_json` (`{server, token, client_id,
+    /// key, key_format}`); returns `{"changed": bool}`.
+    #[wasm_bindgen(js_name = syncSession)]
+    pub async fn sync_session(&self, cfg_json: String) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let out = self.engine.sync(c.sync).await.map_err(js_err)?;
         Ok(serde_json::json!({"changed": out.changed}).to_string())
     }
 
-    /// Whether joining `key` needs a question: a `JoinCheck`. `last_client_id`
-    /// is the uuid of the account this replica last synced with, or null.
-    #[wasm_bindgen(js_name = checkJoin)]
-    pub async fn check_join(
+    /// `checkJoin` through a session: a `JoinCheck`.
+    #[wasm_bindgen(js_name = checkJoinSession)]
+    pub async fn check_join_session(
         &self,
-        server: String,
-        key: String,
+        cfg_json: String,
         last_client_id: Option<String>,
     ) -> Res<String> {
-        let cfg = key_config(&server, &key).map_err(js_err)?;
+        let c = account::session_config(&cfg_json)?;
         let last = last_client(last_client_id)?;
-        let check = self.engine.check_join(cfg, last).await.map_err(js_err)?;
-        to_json(&check)
+        to_json(&self.engine.check_join(c.sync, last).await.map_err(js_err)?)
     }
 
-    /// Joins `key` and syncs; returns `{"changed": bool}`. `mode` is
-    /// "Merge", "KeepLocal", "KeepRemote" or null. Retry with the same
-    /// arguments after a failure.
-    pub async fn join(
+    /// `join` through a session; `mode` also takes "Rejoin". Returns
+    /// `{"changed": bool}`.
+    #[wasm_bindgen(js_name = joinSession)]
+    pub async fn join_session(
         &self,
-        server: String,
-        key: String,
+        cfg_json: String,
         last_client_id: Option<String>,
         mode: Option<String>,
     ) -> Res<String> {
-        let cfg = key_config(&server, &key).map_err(js_err)?;
+        let c = account::session_config(&cfg_json)?;
         let last = last_client(last_client_id)?;
         let mode = join_mode(mode)?;
-        let out = self.engine.join(cfg, last, mode).await.map_err(js_err)?;
+        let out = self.engine.join(c.sync, last, mode).await.map_err(js_err)?;
         Ok(serde_json::json!({"changed": out.changed}).to_string())
     }
 
-    /// Uploads this replica to an empty `server` for `key`'s account; returns
-    /// `{"changed": bool}`. The core refuses unless the server has no data.
-    #[wasm_bindgen(js_name = uploadToServer)]
-    pub async fn upload_to_server(&self, server: String, key: String) -> Res<String> {
-        let cfg = key_config(&server, &key).map_err(js_err)?;
-        let out = self.engine.upload_to_server(cfg).await.map_err(js_err)?;
+    /// Replays this device's unsynced edits onto the account's new history
+    /// (after a key rotation): `{"changed": bool, "applied": n}`.
+    pub async fn rejoin(&self, cfg_json: String) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let out = self.engine.rejoin(c.sync).await.map_err(js_err)?;
+        Ok(serde_json::json!({"changed": out.changed, "applied": out.applied}).to_string())
+    }
+
+    /// `uploadToServer` through a session: `{"changed": bool}`.
+    #[wasm_bindgen(js_name = uploadSession)]
+    pub async fn upload_session(&self, cfg_json: String) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let out = self.engine.upload_to_server(c.sync).await.map_err(js_err)?;
         Ok(serde_json::json!({"changed": out.changed}).to_string())
+    }
+
+    /// Starts a key rotation and uploads the account's tasks under a new key
+    /// (prio-core's `rotation::prepare`): `{"pending": PendingKey,
+    /// "dropped_earlier": bool}`. Keep `pending` until `rotateCommit` says
+    /// what happened.
+    #[wasm_bindgen(js_name = rotatePrepare)]
+    pub async fn rotate_prepare(&self, cfg_json: String, password: String) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let api = account::api(&c.server);
+        let p = prio_core::rotation::prepare(&self.engine, &api, &c.session, &password, &c.sync)
+            .await
+            .map_err(|e| js_err(e.error))?;
+        let pending = serde_json::to_value(&p.pending)
+            .map_err(|e| js_err(PrioError::Corrupt(e.to_string())))?;
+        Ok(
+            serde_json::json!({"pending": pending, "dropped_earlier": p.dropped_earlier})
+                .to_string(),
+        )
+    }
+
+    /// Empties this device's storage (unsynced changes included).
+    pub async fn clear(&self) -> Res<()> {
+        self.engine.clear().await.map_err(js_err)
     }
 
     /// The server an unfinished `uploadToServer` is for, or null. While set,
@@ -240,39 +286,6 @@ impl PrioWasm {
     #[wasm_bindgen(js_name = normalizeServer)]
     pub fn normalize_server(url: String) -> Res<String> {
         Ok(ServerUrl::parse(&url).map_err(js_err)?.as_str().to_string())
-    }
-
-    /// What `server` says about the account `client_id`: one of "has_data",
-    /// "no_data", "refused", "not_a_sync_server", "unreachable".
-    #[wasm_bindgen(js_name = probeServer)]
-    pub async fn probe_server(server: String, client_id: String) -> Res<String> {
-        let server = ServerUrl::parse(&server).map_err(js_err)?;
-        let id = uuid::Uuid::parse_str(&client_id)
-            .map_err(|e| invalid(format!("bad client id {client_id:?}: {e}")))?;
-        let p = prio_core::sync::probe(&server, id).await;
-        match serde_json::to_value(p) {
-            Ok(serde_json::Value::String(s)) => Ok(s),
-            _ => Err(js_err(PrioError::Corrupt("bad probe".into()))),
-        }
-    }
-
-    /// The client id (uuid string) a valid key identifies its account by;
-    /// store it as `lastClientId` after a successful join or sync.
-    #[wasm_bindgen(js_name = keyClientId)]
-    pub fn key_client_id(key: String) -> Res<String> {
-        Ok(SyncKey::decode(&key).map_err(js_err)?.client_id.to_string())
-    }
-
-    #[wasm_bindgen(js_name = generateKey)]
-    pub fn generate_key(url: String) -> String {
-        SyncKey::generate(&url).encode()
-    }
-
-    /// Validates a key and returns `{"url": ...}` only; the secret never leaves.
-    #[wasm_bindgen(js_name = checkKey)]
-    pub fn check_key(key: String) -> Res<String> {
-        let k = SyncKey::decode(&key).map_err(js_err)?;
-        Ok(serde_json::json!({"url": k.url}).to_string())
     }
 
     /// Checks a repeat the way saving the task would (a valid rule, a date, no deadline) without saving anything.
@@ -306,5 +319,32 @@ impl PrioWasm {
     pub fn reminder_key(reminder_json: String) -> Res<String> {
         let r: prio_core::Reminder = parse("reminder", &reminder_json)?;
         Ok(reminders::reminder_key(&r))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test]
+    fn error_bodies_carry_the_codes_the_worker_matches() {
+        let code = |e: PrioError| error_body(&e)["code"].as_str().map(str::to_string);
+        let other = PrioError::HistoryMismatch(prio_core::rejoin::OTHER_TASKS.into());
+        assert_eq!(code(other).as_deref(), Some("other_tasks"));
+        let none = PrioError::InvalidInput(prio_core::rejoin::NO_TASKS.into());
+        assert_eq!(code(none).as_deref(), Some("no_tasks"));
+        let choose = PrioError::InvalidInput(prio_core::engine::CHOOSE_JOIN.into());
+        assert_eq!(code(choose).as_deref(), Some("choose_join"));
+        let account = PrioError::Account {
+            status: 403,
+            code: "account_disabled".into(),
+            message: "disabled".into(),
+        };
+        assert_eq!(code(account).as_deref(), Some("account_disabled"));
+        assert_eq!(code(PrioError::HistoryMismatch("gone".into())), None);
+        assert_eq!(code(PrioError::InvalidInput("other".into())), None);
     }
 }

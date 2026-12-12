@@ -249,6 +249,32 @@ async fn rotation_calls() {
 }
 
 #[tokio::test]
+async fn check_password_accepts_the_right_password() {
+    let Some(server) = spawn_prio_server(false) else {
+        return;
+    };
+    let account = Account::new(&server).await;
+    api(&server)
+        .check_password(&account.session, PASSWORD)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn check_password_wrong_is_an_account_error() {
+    let Some(server) = spawn_prio_server(false) else {
+        return;
+    };
+    let account = Account::new(&server).await;
+    let (status, c, _) = code(
+        api(&server)
+            .check_password(&account.session, "not the password")
+            .await,
+    );
+    assert_eq!((status, c.as_str()), (401, "wrong_password"));
+}
+
+#[tokio::test]
 async fn delete_account_signs_out() {
     let Some(server) = spawn_prio_server(false) else {
         return;

@@ -10,6 +10,11 @@ use ts_rs::TS;
 pub struct ErrorBody {
     pub kind: ErrorKind,
     pub message: String,
+    /// The server's error code on `account` errors (`wrong_credentials`,
+    /// `account_disabled`, `http_502`, ...); `other_tasks` or `no_tasks` on
+    /// a refused rejoin; `choose_join` on a join that needs a mode.
+    #[ts(optional)]
+    pub code: Option<String>,
 }
 
 /// Mirrors [`crate::PrioError::kind`].
@@ -55,15 +60,6 @@ pub enum Weekday {
 #[allow(dead_code)]
 pub struct SyncResult {
     pub changed: bool,
-}
-
-/// The JSON result of `checkKey`; the secret is never included.
-#[derive(TS)]
-#[ts(export)]
-#[allow(dead_code)]
-pub struct KeyInfo {
-    /// The server this key was created on.
-    pub url: String,
 }
 
 #[cfg(test)]
@@ -117,9 +113,13 @@ mod tests {
         ErrorBody::export_all().unwrap();
         Weekday::export_all().unwrap();
         SyncResult::export_all().unwrap();
-        KeyInfo::export_all().unwrap();
         crate::join::JoinMode::export_all().unwrap();
         crate::join::JoinCheck::export_all().unwrap();
         crate::sync::ServerProbe::export_all().unwrap();
+        crate::account::ServerInfo::export_all().unwrap();
+        crate::account::Me::export_all().unwrap();
+        crate::account::SessionInfo::export_all().unwrap();
+        crate::account::Grant::export_all().unwrap();
+        crate::strength::Strength::export_all().unwrap();
     }
 }

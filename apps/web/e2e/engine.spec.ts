@@ -41,27 +41,6 @@ test("two tabs share one engine", async ({ freshPage: a }) => {
   await expectTitles(a, ["From B", "From A"], 2000);
 });
 
-test("syncs with the CLI", async ({ freshPage: page, cli }) => {
-  // Unpaired: a replica that already synced against another key cannot switch to the CLI's.
-  await openApp(page, { paired: false });
-  const key = await page.evaluate(() => window.__prio!.call<string>({ op: "generateKey" }));
-  expect(key).toMatch(/^prio1:/);
-  await page.evaluate((k) => window.__prio!.call({ op: "setKey", key: k }), key);
-  await page.getByTestId("list-card").first().waitFor();
-
-  await cli(["key-set", "-"], { key });
-  await cli(["add", "From CLI"]);
-  await cli(["sync"]);
-  await page.evaluate(() => window.__prio!.call({ op: "sync" }));
-  await expect.poll(() => titles(page), { timeout: 10_000 }).toContain("From CLI");
-
-  await addTask(page, "From page");
-  await page.evaluate(() => window.__prio!.call({ op: "sync" }));
-  await cli(["sync"]);
-  const shown = JSON.parse(await cli(["--json", "show"])) as { open: { task: { title: string } }[] };
-  expect(shown.open.map((n) => n.task.title)).toContain("From page");
-});
-
 test.describe("without SharedWorker", () => {
   test.skip(({ browserName }) => browserName !== "chromium", "forcing the fallback is enough in one browser");
 

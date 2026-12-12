@@ -363,6 +363,38 @@ async fn login_to_an_unconfirmed_account_looks_like_a_wrong_password() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_decoy_signup_uses_up_the_invite() {
+    let mailer = Arc::new(MemoryMailer::default());
+    let clock = Arc::new(ManualClock::default());
+    let (m, c) = (mailer.clone(), clock.clone());
+    let s = TestServer::start_with(
+        |cfg| {
+            cfg.allow_any_client = false;
+            cfg.signup = SignupMode::Invite;
+            cfg.smtp_url = Some("smtp://localhost:2525".into());
+            cfg.smtp_from = Some("Prio <prio@example.com>".into());
+            cfg.limits.require_email_confirmation = true;
+        },
+        move |cfg| PrioServer::with_mailer(cfg, m, c).unwrap(),
+    )
+    .await;
+    let invite = || async {
+        s.db.create_invite(None, now_ms() + 60_000, now_ms())
+            .await
+            .unwrap()
+            .1
+    };
+    let with = |invite: &str| json!({ "email": "ana@example.com", "password": PASSWORD, "invite": invite, "device_name": "phone" });
+    let first = invite().await;
+    assert_eq!(post(&s, "signup", None, with(&first)).await.status, 201);
+    let second = invite().await;
+    let decoy = post(&s, "signup", None, with(&second)).await;
+    assert_eq!(decoy.status, 201, "{}", decoy.body);
+    let again = post(&s, "signup", None, with(&second)).await;
+    assert_eq!((again.status, again.error()), (403, "invite_invalid"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn confirmation_off_or_no_smtp_keeps_409_email_taken() {
     for (smtp, confirm) in [(true, false), (false, true), (false, false)] {
         let m = mailing(smtp, confirm).await;

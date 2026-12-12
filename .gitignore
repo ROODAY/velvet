@@ -38,6 +38,7 @@ target/
 # Web app
 apps/web/node_modules/
 apps/web/pkg/
+apps/web/pkg-strength/
 apps/web/dist/
 apps/web/playwright-report/
 test-results/

@@ -558,6 +558,168 @@ async fn password_change_needs_a_device_and_the_password() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn password_check_answers_204_for_the_right_password_and_401_otherwise() {
+    let s = open().await;
+    let device = token_of(&signup(&s, "ana@example.com").await);
+    let right = post(
+        &s,
+        "password/check",
+        Some(&device),
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(right.status, 204, "{}", right.body);
+    let wrong = post(
+        &s,
+        "password/check",
+        Some(&device),
+        json!({ "password": "nope" }),
+    )
+    .await;
+    assert_eq!((wrong.status, wrong.error()), (401, "wrong_password"));
+    let signed_out = post(&s, "password/check", None, json!({ "password": PASSWORD })).await;
+    assert_eq!((signed_out.status, signed_out.error()), (401, "signed_out"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_check_refuses_an_agent_token() {
+    let s = open().await;
+    let device = token_of(&signup(&s, "ana@example.com").await);
+    let all = [
+        "account:read",
+        "devices:write",
+        "tokens:write",
+        "pair",
+        "sync",
+        "taskwarrior",
+    ];
+    let agent = token(&s, &device, &all).await;
+    let by_token = post(
+        &s,
+        "password/check",
+        Some(&agent),
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(
+        (by_token.status, by_token.error()),
+        (403, "device_required")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_check_is_rate_limited() {
+    let s = open().await;
+    let device = token_of(&signup(&s, "ana@example.com").await);
+    for i in 0..10 {
+        let tried = post(
+            &s,
+            "password/check",
+            Some(&device),
+            json!({ "password": "nope" }),
+        )
+        .await;
+        assert_eq!(tried.status, 401, "try {i}");
+    }
+    let limited = post(
+        &s,
+        "password/check",
+        Some(&device),
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!((limited.status, limited.error()), (429, "rate_limited"));
+    assert!(limited.retry_after.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_survives_a_signup_refused_as_email_taken() {
+    let s = server(|c| c.signup = SignupMode::Invite).await;
+    let invite = || async {
+        s.db.create_invite(None, now_ms() + 60_000, now_ms())
+            .await
+            .unwrap()
+            .1
+    };
+    let with = |email: &str, invite: &str| json!({ "email": email, "password": PASSWORD, "invite": invite, "device_name": "phone" });
+    let first = invite().await;
+    assert_eq!(
+        post(&s, "signup", None, with("ana@example.com", &first))
+            .await
+            .status,
+        201
+    );
+    let second = invite().await;
+    let taken = post(&s, "signup", None, with("ana@example.com", &second)).await;
+    assert_eq!((taken.status, taken.error()), (409, "email_taken"));
+    let fresh = post(&s, "signup", None, with("bo@example.com", &second)).await;
+    assert_eq!(fresh.status, 201, "{}", fresh.body);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn names_are_1_to_100_characters_after_trimming() {
+    let s = open().await;
+    let device = token_of(&signup(&s, "ana@example.com").await);
+    let too_long = "é".repeat(101);
+    let longest = "é".repeat(100);
+    let bad_names = ["", "   ", too_long.as_str()];
+    let signed = |name: &str| json!({ "email": "bo@example.com", "password": PASSWORD, "device_name": name });
+    let logged = |name: &str| json!({ "email": "ana@example.com", "password": PASSWORD, "device_name": name });
+    let grant = post(&s, "pair", Some(&device), json!({})).await.body["grant"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let paired = |name: &str| json!({ "grant": grant, "device_name": name });
+    let agent = |name: &str| json!({ "name": name, "scopes": ["account:read"] });
+    for name in bad_names {
+        for (path, token, body) in [
+            ("signup", None, signed(name)),
+            ("login", None, logged(name)),
+            ("pair/redeem", None, paired(name)),
+            ("tokens", Some(device.as_str()), agent(name)),
+        ] {
+            let a = post(&s, path, token, body).await;
+            assert_eq!(
+                (a.status, a.error()),
+                (400, "name_invalid"),
+                "{path} {name:?}"
+            );
+        }
+    }
+    // The refused redeem left the grant alone; refused signup made no account.
+    assert!(
+        s.db.account_by_email("bo@example.com")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // Trimmed, stored; 100 characters is fine.
+    let trimmed = post(&s, "signup", None, signed("  Pixel 8  ")).await;
+    assert_eq!(trimmed.status, 201, "{}", trimmed.body);
+    let list = get(&s, "sessions", Some(&token_of(&trimmed))).await;
+    let names: Vec<&str> = list
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Pixel 8"]);
+    assert_eq!(post(&s, "login", None, logged(&longest)).await.status, 200);
+    assert_eq!(
+        post(&s, "pair/redeem", None, paired(&longest)).await.status,
+        200
+    );
+    assert_eq!(
+        post(&s, "tokens", Some(&device), agent(&longest))
+            .await
+            .status,
+        201
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn taskwarrior_switch_opens_the_plain_route() {
     let s = open().await;
     let made = signup(&s, "ana@example.com").await;

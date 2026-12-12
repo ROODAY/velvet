@@ -47,7 +47,7 @@ export function TopBar({ onMenu, onShortcuts, onSettings }: { onMenu: () => void
           Keyboard shortcuts
         </MenuItem>
       </Menu>
-      <SyncStatus />
+      <SyncStatus onSettings={onSettings} />
       <IconButton aria-label="Settings" onClick={onSettings}>
         <Icon name="settings" />
       </IconButton>

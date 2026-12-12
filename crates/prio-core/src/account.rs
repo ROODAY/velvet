@@ -9,8 +9,8 @@
 use crate::error::{PrioError, Result};
 use crate::key::KeyFormat;
 use crate::sync::{ServerUrl, Session, redact};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -111,7 +111,8 @@ impl Http for ReqwestHttp {
 }
 
 /// `GET info`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ServerInfo {
     /// `closed`, `invite` or `open`.
     pub signup: String,
@@ -129,7 +130,8 @@ pub struct SignedIn {
 }
 
 /// `GET me`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Me {
     pub email: String,
     pub email_verified: bool,
@@ -139,15 +141,20 @@ pub struct Me {
 }
 
 /// One entry of `GET sessions`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SessionInfo {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub id: i64,
     /// `device` or `token`.
     pub kind: String,
     pub name: String,
     pub scopes: Vec<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_ms: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub last_used_ms: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub expires_ms: Option<i64>,
     /// Whether this is the calling session.
     pub current: bool,
@@ -163,6 +170,50 @@ pub enum TokenExpiry {
     At(i64),
 }
 
+/// `TokenExpiry::through_date`'s refusal of a string that isn't a date.
+pub const EXPIRY_DATE_FORMAT: &str = "The expiry date must be a date (YYYY-MM-DD).";
+/// `TokenExpiry::through_date`'s refusal of a past date.
+pub const EXPIRY_DATE_PAST: &str = "The expiry date can't be before today.";
+
+impl TokenExpiry {
+    /// A token that works through `date` (`YYYY-MM-DD`, the last day it
+    /// works) in `tz`: it expires at 00:00 on the next day there, or, when
+    /// that midnight falls in a DST gap, at the first instant after the gap.
+    /// A midnight that happens twice (a DST fall-back at midnight) is the
+    /// earlier of the two instants. Today is the earliest date; an earlier
+    /// one is refused. The CLI (in local time) and the web (in the
+    /// browser's zone) both use this.
+    pub fn through_date<Tz: chrono::TimeZone>(
+        date: &str,
+        tz: &Tz,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<TokenExpiry> {
+        use chrono::{Duration, LocalResult, NaiveDate, NaiveTime};
+        let date = date.trim();
+        let day = (date.len() == 10)
+            .then(|| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+            .flatten()
+            .ok_or_else(|| PrioError::InvalidInput(EXPIRY_DATE_FORMAT.into()))?;
+        if day < now.with_timezone(tz).date_naive() {
+            return Err(PrioError::InvalidInput(EXPIRY_DATE_PAST.into()));
+        }
+        let next = day
+            .succ_opt()
+            .ok_or_else(|| PrioError::InvalidInput(EXPIRY_DATE_FORMAT.into()))?
+            .and_time(NaiveTime::MIN);
+        // A gap is at most a day long; step through it a minute at a time.
+        for m in 0..=24 * 60 {
+            match tz.from_local_datetime(&(next + Duration::minutes(m))) {
+                LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => {
+                    return Ok(TokenExpiry::At(t.timestamp_millis()));
+                }
+                LocalResult::None => {}
+            }
+        }
+        Err(PrioError::InvalidInput(EXPIRY_DATE_FORMAT.into()))
+    }
+}
+
 /// `POST tokens`: the agent token, shown once, and its session id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewToken {
@@ -171,9 +222,11 @@ pub struct NewToken {
 }
 
 /// `POST pair`: a single-use pairing code.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Grant {
     pub grant: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub expires_ms: i64,
 }
 
@@ -394,6 +447,15 @@ impl<H: Http> AccountApi<H> {
         Ok(())
     }
 
+    /// Checks the password, nothing else. Needs a device session; a wrong
+    /// password is `Account { code: "wrong_password" }`.
+    pub async fn check_password(&self, session: &Session, password: &str) -> Result<()> {
+        let body = json!({ "password": password });
+        self.send("POST", "password/check", Some(session), Some(body))
+            .await?;
+        Ok(())
+    }
+
     /// Turns the plain route (Allow Taskwarrior) on or off; the new setting.
     pub async fn set_taskwarrior(&self, session: &Session, on: bool) -> Result<bool> {
         let resp = self
@@ -526,6 +588,86 @@ impl<H: Http> AccountApi<H> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn through_date_ends_after_the_picked_day_in_the_zone() {
+        use chrono::{DateTime, TimeZone, Utc};
+        let utc = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let ms = |s: &str| utc(s).timestamp_millis();
+        let la = chrono_tz::America::Los_Angeles;
+        // 2026-12-11 12:00 in Los Angeles.
+        let now = utc("2026-12-11T20:00:00Z");
+        let at = |d: &str, tz: &chrono_tz::Tz| TokenExpiry::through_date(d, tz, now);
+        // A later day: 00:00 the day after, in that zone.
+        assert_eq!(
+            at("2027-01-31", &la).unwrap(),
+            TokenExpiry::At(ms("2027-02-01T08:00:00Z"))
+        );
+        assert_eq!(
+            TokenExpiry::through_date("2027-01-31", &Utc, now).unwrap(),
+            TokenExpiry::At(ms("2027-02-01T00:00:00Z"))
+        );
+        // Today is fine, through its end; yesterday is refused.
+        assert_eq!(
+            at(" 2026-12-11 ", &la).unwrap(),
+            TokenExpiry::At(ms("2026-12-12T08:00:00Z"))
+        );
+        let past = at("2026-12-10", &la).unwrap_err();
+        assert!(
+            matches!(&past, PrioError::InvalidInput(m) if m == EXPIRY_DATE_PAST),
+            "{past}"
+        );
+        // "Today" is the zone's: at 20:00Z it is already Dec 12 in Tokyo.
+        assert!(at("2026-12-11", &chrono_tz::Asia::Tokyo).is_err());
+        for bad in [
+            "",
+            "tomorrow",
+            "2027-1-31",
+            "2027-02-30",
+            "31/01/2027",
+            "30",
+        ] {
+            let e = at(bad, &la).unwrap_err();
+            assert!(
+                matches!(&e, PrioError::InvalidInput(m) if m == EXPIRY_DATE_FORMAT),
+                "{bad}: {e}"
+            );
+        }
+        // Santiago starts DST at midnight (00:00 -> 01:00 on 2026-09-06): the
+        // first instant after the gap.
+        let scl = chrono_tz::America::Santiago;
+        let midnight = chrono::NaiveDate::from_ymd_opt(2026, 9, 6)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        assert!(
+            scl.from_local_datetime(&midnight).single().is_none(),
+            "no gap at Santiago's midnight"
+        );
+        let early = utc("2026-01-01T12:00:00Z");
+        assert_eq!(
+            TokenExpiry::through_date("2026-09-05", &scl, early).unwrap(),
+            TokenExpiry::At(ms("2026-09-06T04:00:00Z"))
+        );
+        // Havana ends DST at 01:00 -> 00:00 (2026-11-01): that midnight
+        // happens twice, and the expiry is the earlier one (still CDT, -4).
+        let hav = chrono_tz::America::Havana;
+        let midnight = chrono::NaiveDate::from_ymd_opt(2026, 11, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        assert!(
+            matches!(
+                hav.from_local_datetime(&midnight),
+                chrono::LocalResult::Ambiguous(..)
+            ),
+            "Havana's midnight isn't ambiguous"
+        );
+        assert_eq!(
+            TokenExpiry::through_date("2026-10-31", &hav, early).unwrap(),
+            TokenExpiry::At(ms("2026-11-01T04:00:00Z"))
+        );
+    }
 
     /// Answers every call with one response and records the requests.
     struct Canned {
@@ -686,6 +828,94 @@ mod tests {
         assert_eq!(body(0), json!({ "name": "n", "scopes": ["sync"] }));
         assert_eq!(body(1)["expires_days"], json!(30));
         assert_eq!(body(2)["expires_ms"], json!(99));
+    }
+
+    #[test]
+    fn account_types_serialize_for_the_web() {
+        let me = Me {
+            email: "a@example.test".into(),
+            email_verified: true,
+            client_id: Uuid::nil(),
+            key_format: 2,
+            allow_taskwarrior: false,
+        };
+        let v = serde_json::to_value(&me).unwrap();
+        let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "allow_taskwarrior",
+                "client_id",
+                "email",
+                "email_verified",
+                "key_format"
+            ]
+        );
+        assert_eq!(v["key_format"], json!(2));
+        assert_eq!(v["client_id"], json!(Uuid::nil().to_string()));
+
+        let s = SessionInfo {
+            id: 3,
+            kind: "device".into(),
+            name: "laptop".into(),
+            scopes: vec!["sync".into()],
+            created_ms: 10,
+            last_used_ms: 20,
+            expires_ms: None,
+            current: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&s).unwrap(),
+            json!({
+                "id": 3, "kind": "device", "name": "laptop", "scopes": ["sync"],
+                "created_ms": 10, "last_used_ms": 20, "expires_ms": null, "current": true,
+            })
+        );
+
+        let info = ServerInfo {
+            signup: "open".into(),
+            smtp: false,
+            email_confirmation: true,
+            version: "1".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&info).unwrap(),
+            json!({ "signup": "open", "smtp": false, "email_confirmation": true, "version": "1" })
+        );
+
+        let grant = Grant {
+            grant: "secret-code".into(),
+            expires_ms: 5,
+        };
+        assert_eq!(
+            serde_json::to_value(&grant).unwrap(),
+            json!({ "grant": "secret-code", "expires_ms": 5 })
+        );
+        assert!(!format!("{grant:?}").contains("secret-code"));
+
+        let strength = crate::strength::Strength {
+            score: 1,
+            warning: Some("w".into()),
+            suggestions: vec!["s".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(&strength).unwrap(),
+            json!({ "score": 1, "warning": "w", "suggestions": ["s"] })
+        );
+    }
+
+    #[tokio::test]
+    async fn check_password_posts_the_password() {
+        let api = api(204, "", None);
+        api.check_password(&token(), "pw").await.unwrap();
+        let seen = api.http.seen.borrow();
+        assert_eq!(seen[0].method, "POST");
+        assert_eq!(seen[0].url, "http://h.test/sync/account/api/password/check");
+        assert_eq!(seen[0].bearer.as_deref(), Some(token().as_str()));
+        let body: serde_json::Value =
+            serde_json::from_slice(seen[0].body.as_ref().unwrap()).unwrap();
+        assert_eq!(body, json!({ "password": "pw" }));
     }
 
     #[test]

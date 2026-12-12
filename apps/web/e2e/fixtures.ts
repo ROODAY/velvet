@@ -1,10 +1,13 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { SignInStep } from "../src/engine/rpc";
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
@@ -12,7 +15,7 @@ const repoRoot = path.resolve(import.meta.dirname, "../../..");
 export const syncPort = process.env.PRIO_SYNC_PORT ?? "8080";
 export const syncTarget = process.env.PRIO_SYNC_TARGET ?? `http://127.0.0.1:${syncPort}`;
 
-/** True when `GET <url>/` answers "Prio server v…": the server under test is a prio-server, not a stock one. */
+/** True when `GET <url>/` answers "Prio server vâ€¦": the server under test is a prio-server, not a stock one. */
 async function isPrioServer(url: string): Promise<boolean> {
   try {
     const res = await fetch(`${url}/`, { signal: AbortSignal.timeout(1500) });
@@ -35,10 +38,11 @@ function cliBin(): string {
 }
 
 /**
- * A prio-server on `127.0.0.1:<port>` with a temp data dir; `stop` kills it and removes the dir. It accepts any client
- * id on the plain `/v1/client/*` route (`ALLOW_ANY_CLIENT`), because the web app is still on bare keys.
+ * A prio-server on `127.0.0.1:<port>` with a temp data dir (`dataDir`, for `prio-server admin`); `stop` kills it and
+ * removes the dir. Anyone can sign up, and the rate limits are out of the way (every test makes an account). `env`
+ * adds to or overrides its settings (such as `SIGNUP` or the SMTP ones).
  */
-export async function spawnPrioServer(port: string): Promise<{ url: string; stop(): Promise<void> }> {
+export async function spawnPrioServer(port: string, env: Record<string, string> = {}): Promise<{ url: string; dataDir: string; stop(): Promise<void> }> {
   const url = `http://127.0.0.1:${port}`;
   const bin = prioServerBin();
   if (!existsSync(bin)) throw new Error(`prio-server not found at ${bin}: build it: cargo build -p prio-server`);
@@ -50,8 +54,13 @@ export async function spawnPrioServer(port: string): Promise<{ url: string; stop
       LISTEN: `127.0.0.1:${port}`,
       DATA_DIR: dir,
       WEB_URL: "http://web.test",
-      ALLOW_ANY_CLIENT: "true",
+      SIGNUP: "open",
+      RATE_SIGNUP_PER_HOUR: "100000",
+      RATE_LOGIN_PER_MIN: "100000",
+      RATE_LOGIN_IP_PER_MIN: "100000",
+      RATE_PAIR_PER_MIN: "100000",
       LOG_LEVEL: "info",
+      ...env,
     },
   });
   // Kept only until the server is up, for the start-up error; later output is dropped.
@@ -92,7 +101,7 @@ export async function spawnPrioServer(port: string): Promise<{ url: string; stop
     await stop();
     throw new Error(`prio-server did not start on ${url} (${dead ?? "timeout"}): ${output}`);
   }
-  return { url, stop };
+  return { url, dataDir: dir, stop };
 }
 
 /** A port that was free a moment ago. */
@@ -107,6 +116,59 @@ export function freePort(): Promise<string> {
   });
 }
 
+/**
+ * Runs `prio-server admin <args>` on the databases in `dataDir` and returns what it printed. `env` as the server's
+ * (`spawnPrioServer`'s), for the settings a command reads (such as `SIGNUP` for `invite`).
+ */
+export async function prioAdmin(dataDir: string, args: string[], env: Record<string, string> = {}): Promise<string> {
+  const { stdout } = await execFileAsync(prioServerBin(), ["admin", ...args], {
+    encoding: "utf8",
+    env: { ...process.env, DATA_DIR: dataDir, WEB_URL: "http://web.test", ...env },
+  });
+  return stdout;
+}
+
+/**
+ * Deletes the sync data of `clientId` from the server whose data dir is `dataDir`: the account stays, its tasks are
+ * gone (a server restored without them). It mirrors the server's own `SyncStorage::purge`
+ * (crates/prio-server/src/sync/storage.rs): the `versions` rows and the `clients` row (snapshot included) of the
+ * client id, in one transaction, in `taskchampion-sync-server.sqlite3` (`SYNC_DB_FILE`). The server keeps running;
+ * SQLite's locking orders this against its own writes.
+ */
+export function purgeSyncData(dataDir: string, clientId: string): void {
+  const db = new DatabaseSync(path.join(dataDir, "taskchampion-sync-server.sqlite3"));
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    db.prepare("DELETE FROM versions WHERE client_id = ?").run(clientId);
+    db.prepare("DELETE FROM clients WHERE client_id = ?").run(clientId);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Sends this page's `/sync/...` requests to `target` instead of the shared server (the CSP keeps the app on its own
+ * origin, and the preview's proxy goes to the shared one). Playwright routes only the page's and its dedicated
+ * workers' requests, so the engine runs as a dedicated worker (the app's fallback without SharedWorker). Call before
+ * opening the app. A target that is down answers as a network failure; a function target is read per request.
+ */
+export async function routeSync(page: Page, target: string | (() => string)): Promise<void> {
+  const to = typeof target === "string" ? () => target : target;
+  await page.addInitScript(() => {
+    delete (window as unknown as { SharedWorker?: unknown }).SharedWorker;
+  });
+  await page.route("**/sync/**", async (route) => {
+    const u = new URL(route.request().url());
+    try {
+      const response = await route.fetch({ url: to() + u.pathname.replace(/^\/sync/, "") + u.search, maxRedirects: 0 });
+      await route.fulfill({ response });
+    } catch {
+      await route.abort("connectionrefused").catch(() => {});
+    }
+  });
+}
+
 export type Cli = (args: string[], opts?: { key?: string }) => Promise<string>;
 
 type Fixtures = {
@@ -116,28 +178,34 @@ type Fixtures = {
   cli: Cli;
 };
 
-type WorkerFixtures = { syncServer: string };
+type WorkerFixtures = {
+  /** The shared server: its URL, and its data dir (null for a `PRIO_SYNC_TARGET`, which this run didn't start). */
+  sharedServer: { url: string; dataDir: string | null };
+  syncServer: string;
+};
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
-  syncServer: [
+  sharedServer: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
       if (process.env.PRIO_SYNC_TARGET) {
         if (!(await isPrioServer(syncTarget))) {
           throw new Error(`PRIO_SYNC_TARGET (${syncTarget}) isn't a reachable prio-server`);
         }
-        await use(syncTarget);
+        await use({ url: syncTarget, dataDir: null });
         return;
       }
       const own = await spawnPrioServer(syncPort);
       try {
-        await use(own.url);
+        await use({ url: own.url, dataDir: own.dataDir });
       } finally {
         await own.stop();
       }
     },
     { scope: "worker", auto: true },
   ],
+
+  syncServer: [async ({ sharedServer }, use) => use(sharedServer.url), { scope: "worker" }],
 
   freshPage: async ({ browser, syncServer }, use) => {
     void syncServer;
@@ -169,23 +237,98 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 export { expect };
 
 /**
+ * Sets up the CLI on `page`'s account with a setup code (`pairCode`, then `prio join <code>`). Returns the code, a
+ * secret (for a test's console-leak check).
+ */
+export async function cliJoin(page: Page, cli: Cli): Promise<string> {
+  const code = await page.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  await cli(["join", code]);
+  return code;
+}
+
+/**
  * Opens the app with the test hook and waits for the engine and the board.
- * Unless `paired: false`, a fresh sync key for this test's sync server is stored first (when the browser has none),
- * so the app shows the board and not the welcome screen. Onboarding tests pass `paired: false`.
+ * Unless `paired: false`, a browser still at the welcome screen signs up a new account first (`signUp`), so the app
+ * shows the board. Onboarding tests pass `paired: false`.
  */
 export async function openApp(page: Page, opts: { paired?: boolean } = {}): Promise<void> {
   await page.goto("/?test=1");
   await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
   if (opts.paired === false) return;
-  await page.evaluate(async () => {
-    const prio = window.__prio!;
-    if ((await prio.call({ op: "keyInfo" })) !== null) return;
-    const key = await prio.call<string>({ op: "generateKey" });
-    await prio.call({ op: "setKey", key });
-  });
+  if ((await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))) === "welcome") await signUp(page);
   // The engine can be ready before the app has rendered its lists. Until then the sidebar is still growing (its
   // "Create new list" button moves down when the rows arrive, so a click can miss it) and the board is a placeholder
   // that is replaced by the real one: wait for both.
   await page.getByRole("navigation", { name: "Sidebar" }).getByRole("listitem").first().waitFor();
   await page.getByTestId("list-card").first().waitFor();
+}
+
+/**
+ * Writes `values` into the worker's settings store (IndexedDB `prio-settings`, object store `kv`), creating it as the
+ * worker does. `page` must be on the app's origin; the worker reads the settings at its next request.
+ */
+export async function writeSettings(page: Page, values: Record<string, unknown>): Promise<void> {
+  await page.evaluate(
+    (values) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("prio-settings", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("kv");
+        open.onerror = () => reject(open.error ?? new Error("cannot open settings"));
+        open.onsuccess = () => {
+          const tx = open.result.transaction("kv", "readwrite");
+          for (const [name, value] of Object.entries(values)) tx.objectStore("kv").put(value, name);
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error ?? new Error("settings write failed"));
+        };
+      }),
+    values,
+  );
+}
+
+/** One value of the worker's settings store (undefined when it is missing). */
+export function readSetting(page: Page, name: string): Promise<unknown> {
+  return page.evaluate(
+    (name) =>
+      new Promise<unknown>((resolve, reject) => {
+        const open = indexedDB.open("prio-settings", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("kv");
+        open.onerror = () => reject(open.error ?? new Error("cannot open settings"));
+        open.onsuccess = () => {
+          const r = open.result.transaction("kv").objectStore("kv").get(name);
+          r.onsuccess = () => {
+            open.result.close();
+            resolve(r.result);
+          };
+          r.onerror = () => reject(r.error ?? new Error("settings read failed"));
+        };
+      }),
+    name,
+  );
+}
+
+/** The password of every test account. */
+export const TEST_PASSWORD = "a long test password, not a real one";
+
+/**
+ * Creates an account on the app's own server through the worker (a random `t-<uuid>@example.test`) and signs this
+ * browser in: `signup`, then past the words step until `done`.
+ */
+export async function signUp(page: Page): Promise<{ email: string; password: string }> {
+  const email = `t-${randomUUID()}@example.test`;
+  const password = TEST_PASSWORD;
+  await page.evaluate(
+    async ({ email, password }) => {
+      const prio = window.__prio!;
+      let step = await prio.call<SignInStep>({ op: "signup", server: `${location.origin}/sync`, email, password, invite: null });
+      while (step.step !== "done") {
+        if (step.step !== "words") throw new Error(`signup stopped at the ${step.step} step`);
+        step = await prio.call<SignInStep>({ op: "signInContinue", choice: "words_saved" });
+      }
+    },
+    { email, password },
+  );
+  return { email, password };
 }

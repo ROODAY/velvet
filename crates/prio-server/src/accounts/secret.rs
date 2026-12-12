@@ -52,6 +52,19 @@ fn base64url(bytes: &[u8]) -> String {
     out
 }
 
+/// A device or token name, trimmed: 1 to 100 characters, else
+/// `400 name_invalid`.
+pub(super) fn check_name(name: &str) -> Result<String, super::api::ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(super::api::ApiError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            "name_invalid",
+        ));
+    }
+    Ok(name.to_string())
+}
+
 /// An Argon2id PHC string for `password`, with the cost in `limits`.
 pub fn hash_password(password: &str, limits: &Limits) -> anyhow::Result<String> {
     let params = Params::new(limits.argon2_m_kib, limits.argon2_t, limits.argon2_p, None)

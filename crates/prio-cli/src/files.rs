@@ -234,29 +234,12 @@ pub fn remove(dir: &Path, name: &str) -> Result<bool> {
     }
 }
 
-/// A key rotation's new key, kept until the commit's outcome is known.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingKey {
-    /// The client id the account moves to if the commit went through.
-    pub client_id: uuid::Uuid,
-    /// The client id before the rotation.
-    pub old_client_id: uuid::Uuid,
-    pub key: EncryptionKey,
-}
-
-#[derive(Serialize, Deserialize)]
-struct PendingKeyFile {
-    client_id: uuid::Uuid,
-    old_client_id: uuid::Uuid,
-    key: String,
-}
+/// A key rotation's new key, kept until the commit's outcome is known:
+/// `{client_id, old_client_id, key}`, the key's raw string.
+pub use prio_core::rotation::PendingKey;
 
 pub fn write_pending_key(dir: &Path, p: &PendingKey) -> Result<()> {
-    let text = serde_json::to_string(&PendingKeyFile {
-        client_id: p.client_id,
-        old_client_id: p.old_client_id,
-        key: p.key.to_raw(),
-    })?;
+    let text = serde_json::to_string(p)?;
     write_private(dir, PENDING_KEY_FILE, "pending key file", &text, false)
 }
 
@@ -310,12 +293,45 @@ pub fn read_pending_key(dir: &Path) -> Result<Option<PendingKey>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => bail!("could not read {PENDING_KEY_FILE}: {:?}", e.kind()),
     };
-    let damaged = || anyhow::Error::new(DamagedPendingKey);
-    let f: PendingKeyFile = serde_json::from_str(&text).map_err(|_| damaged())?;
-    let key = parse_key(&f.key).map_err(|_| damaged())?.key;
-    Ok(Some(PendingKey {
-        client_id: f.client_id,
-        old_client_id: f.old_client_id,
-        key,
-    }))
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|_| anyhow::Error::new(DamagedPendingKey))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_key_file_round_trips_and_reads_the_old_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = PendingKey {
+            client_id: uuid::Uuid::new_v4(),
+            old_client_id: uuid::Uuid::new_v4(),
+            key: EncryptionKey::generate(),
+        };
+        write_pending_key(dir.path(), &p).unwrap();
+        assert_eq!(read_pending_key(dir.path()).unwrap(), Some(p.clone()));
+        // The format earlier versions wrote.
+        let old = format!(
+            r#"{{"client_id":"{}","old_client_id":"{}","key":"{}"}}"#,
+            p.client_id,
+            p.old_client_id,
+            p.key.to_raw()
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(PENDING_KEY_FILE)).unwrap(),
+            old
+        );
+        std::fs::write(dir.path().join(PENDING_KEY_FILE), &old).unwrap();
+        assert_eq!(read_pending_key(dir.path()).unwrap(), Some(p.clone()));
+        // A damaged file says so without its contents.
+        std::fs::write(
+            dir.path().join(PENDING_KEY_FILE),
+            old.replace(&p.key.to_raw(), "x"),
+        )
+        .unwrap();
+        let e = read_pending_key(dir.path()).unwrap_err();
+        assert!(is_damaged_pending_key(&e));
+    }
 }

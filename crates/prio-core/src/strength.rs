@@ -1,7 +1,9 @@
-//! Password strength, from `zxcvbn` (feature `strength`, on with `native`).
+//! Password strength. [`check`] uses `zxcvbn` (feature `strength`, on with
+//! `native`); the [`Strength`] type is always there.
 
 /// How guessable a password is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Strength {
     /// 0 (guessed at once) to 4 (very hard to guess).
     pub score: u8,
@@ -13,6 +15,7 @@ pub struct Strength {
 
 /// The strength of `password`. `inputs` are words the password shouldn't
 /// lean on: the account's email and its local part.
+#[cfg(feature = "strength")]
 pub fn check(password: &str, inputs: &[&str]) -> Strength {
     let e = zxcvbn::zxcvbn(password, inputs);
     let feedback = e.feedback();
@@ -25,7 +28,7 @@ pub fn check(password: &str, inputs: &[&str]) -> Strength {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "strength"))]
 mod tests {
     use super::*;
 
