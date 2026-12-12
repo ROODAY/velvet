@@ -23,6 +23,7 @@ Record each run in the PR description, using the table at the end.
    ```
    To clean up afterwards: `wsl -e docker rm -f prio-regress && wsl -e docker volume rm prio-regress-data`.
    `RATE_SIGNUP_PER_HOUR` is raised because the pass creates several throwaway accounts from one IP.
+   Don't run the web e2e (`npm run e2e`) during the pass. Its tests start their own prio-server on `127.0.0.1:8080`, which takes that address from the container, and the emulator's `10.0.2.2:8080` then reaches the test server. Before starting, check that `netstat -ano | grep 8080` shows no `prio-server.exe`.
 2. **CLI.** Build with `cargo build -p prio-cli`, then use `alias prio="target/debug/prio --data $(mktemp -d)"` for each device you simulate.
 3. **Web.** In `apps/web`, run `npm run wasm` (it needs the LLVM env from CONTRIBUTING), then `npm run dev`. Open `http://localhost:5173` in a new Chrome tab.
 4. **Android.** Start the `Medium_Phone_API_36.0` emulator, then run `flutter run` in `apps/mobile`. The emulator reaches the host at `http://10.0.2.2:8080`.
@@ -38,7 +39,7 @@ Record each run in the PR description, using the table at the end.
 | A5 | Make an edit offline on device 2. On device 1, run `prio key rotate`. Then run `prio sync` on device 2, followed by `prio login` with the new words. | Device 2 is told it is signed out, then that the key was replaced. The offline edit survives ("1 change from this device was added after the key change."). |
 | A6 | `prio devices`, then `prio devices revoke <device 2>`. | Device 2's next sync says "Signed out." |
 | A7 | `prio logout`, then `prio show`. | Tasks are still shown locally. Sync asks you to sign in. |
-| A8 | `prio taskwarrior on`, then `prio taskwarrior off`. | Both succeed. With the switch off, the plain-route Android device is refused. |
+| A8 | `prio taskwarrior on`, then `prio taskwarrior off`. | Both succeed. With the switch off, a plain-route client (Taskwarrior) is refused. |
 
 ## B. Web (Chrome)
 
@@ -75,7 +76,7 @@ Always a full pass on the emulator, even when the change is web-only: prio-core 
 | C4 | Complete a task with its circle, then tap Undo within about 2 seconds (the sync after an edit ends the undo). A sideways swipe switches lists; it doesn't complete. Long-press and drag to reorder. Drag right or left to make or unmake a subtask. | Each works and survives an app restart. |
 | C5 | Open the task detail screen. Edit every field, including repeat and move to another list. | All changes persist. |
 | C6 | Set a timed task 2 minutes ahead and wait. | The notification shows with the new small icon (the white mark). Tapping it opens the task. |
-| C7 | Set up the app with a setup code, on a fresh install, twice. First from the web: Settings → Account and devices → Set up another device, then "Set up with a code" in the app and paste it. Then from the CLI: `prio pair` on a signed-in dir, and paste that code. Edit on both sides each time. | The app signs in with no password and no key, then syncs. Changes flow both ways. A used or expired code is refused. |
+| C7 | Set up the app with a setup code, on a fresh install, twice. First from the web: Settings → Account and devices → Set up another device, then "Set up with a code" in the app and paste it. Then from the CLI: `prio pair` on a signed-in dir, and paste that code. Edit on both sides each time. On the emulator, a code made in the web or the CLI names `127.0.0.1` or `localhost`, which the emulator can't reach: before pasting, replace its `server=` value with `http%3A%2F%2F10.0.2.2%3A8080`. | The app signs in with no password and no key, then syncs. Changes flow both ways. A used or expired code is refused. |
 | C8 | Turn on dark mode, and dynamic colour if supported. | No unreadable text or broken surfaces. |
 | C9 | Throughout the pass, watch for ANRs, jank, or CPU stuck high (`adb shell top -n 1`). | None. |
 | C10 | On a fresh install, open "Set up with a code" and tap "Scan a QR code". Show the web's setup QR to the emulator's camera: Extended controls → Camera → virtual scene, with an image of the QR on the wall. If the emulator can't show it, record "checked by the widget test only". | The scan signs the app in, as C7 does. |
