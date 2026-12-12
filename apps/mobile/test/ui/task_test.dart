@@ -82,6 +82,29 @@ List<CommandDto> _updates(FakeEngineApi e) =>
     e.commands.whereType<CommandDto_UpdateTask>().toList();
 
 void main() {
+  testWidgets('the details icon moves the focus to the details field', (
+    tester,
+  ) async {
+    final engine = _setup();
+    await pumpPrio(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    final title = find.widgetWithText(TextField, 'New task');
+    await tester.enterText(title, 'Pay rent');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Add details'));
+    await tester.pumpAndSettle();
+    final details = tester.widget<TextField>(
+      find.widgetWithText(TextField, 'Add details'),
+    );
+    expect(details.focusNode, isNotNull);
+    expect(details.focusNode!.hasFocus, isTrue);
+    final titleEditable = tester.state<EditableTextState>(
+      find.descendant(of: title, matching: find.byType(EditableText)),
+    );
+    expect(titleEditable.widget.focusNode.hasFocus, isFalse);
+  });
+
   testWidgets('add_sheet_creates_task_at_top', (tester) async {
     final engine = _setup();
     await pumpPrio(tester, engine);
