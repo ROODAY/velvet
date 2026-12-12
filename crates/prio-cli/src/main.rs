@@ -374,10 +374,7 @@ async fn run(cli: Cli) -> Result<()> {
     // Commands that set the server again are the way out of a damaged
     // setting. Commands that need the server stop; local ones only warn.
     if files::server_setting_damaged(&dir) {
-        let sets_server = matches!(
-            cli.cmd,
-            Cmd::Login { .. } | Cmd::Logout { .. }
-        );
+        let sets_server = matches!(cli.cmd, Cmd::Login { .. } | Cmd::Logout { .. });
         let needs_server = matches!(
             cli.cmd,
             Cmd::Sync { .. }
@@ -395,9 +392,7 @@ async fn run(cli: Cli) -> Result<()> {
             bail!("the server setting is unreadable: run `prio login --server <url>`");
         }
         if !sets_server {
-            eprintln!(
-                "warning: the server setting is unreadable: run `prio login --server <url>`"
-            );
+            eprintln!("warning: the server setting is unreadable: run `prio login --server <url>`");
         }
     }
     match cli.cmd {

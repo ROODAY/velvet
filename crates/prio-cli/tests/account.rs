@@ -192,7 +192,11 @@ fn login_deletes_a_stale_sync_key() {
     let b = b.path();
     std::fs::create_dir(b.join("sync.key")).unwrap();
     let out = login_ok(b, &srv.url, &acct.email, &[&acct.key.to_words()], &[]);
-    assert!(out.stderr.contains("cannot delete sync.key"), "{}", out.all());
+    assert!(
+        out.stderr.contains("cannot delete sync.key"),
+        "{}",
+        out.all()
+    );
     assert!(out.stdout.contains("Signed in as"), "{}", out.all());
     assert!(b.join("session.token").exists());
 }

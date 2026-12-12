@@ -415,7 +415,11 @@ async fn format1_account_pairs_and_syncs() {
     let api = api(&server);
     let grant = api.pair(&a.session).await.unwrap();
     let link = PairCode::pair_link(&a.server, &grant.grant, &a.key);
-    let PairCode::Pair { server: url, grant, key } = PairCode::parse(&link).unwrap();
+    let PairCode::Pair {
+        server: url,
+        grant,
+        key,
+    } = PairCode::parse(&link).unwrap();
     let paired = AccountApi::new(url.clone(), ReqwestHttp::new().unwrap())
         .redeem(&grant, "phone")
         .await

@@ -193,7 +193,12 @@ pub fn read_encryption_key(dir: &Path) -> Result<Option<EncryptionKey>> {
 }
 
 pub fn write_encryption_key(dir: &Path, key: &EncryptionKey) -> Result<()> {
-    write_private(dir, ENCRYPTION_KEY_FILE, "encryption key file", &key.to_raw())
+    write_private(
+        dir,
+        ENCRYPTION_KEY_FILE,
+        "encryption key file",
+        &key.to_raw(),
+    )
 }
 
 /// Deletes `dir/name`; whether it was there.
