@@ -125,8 +125,8 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 **The owner's runbook** (every step is the owner's, in their own terminal; rehearsed on throwaway data in [`docs/testing/migration-0.3-rehearsal.md`](../testing/migration-0.3-rehearsal.md)):
 1. Sync every device.
 2. On the host, before the deploy: `sudo chown -R 1000:1000 <BASE_DOCKER_VOLUME_PATH>/prio-sync`. Without it, the 05:00 auto-deploy starts prio-server on a folder it can't write, and it exits with "unable to open database file".
-3. Merge the compose PR after v0.4.0's images exist (or run the deploy by hand).
-4. `docker exec prio-server prio-server admin create-user <email> --client-id "$PRIO_CLIENT_ID" --allow-taskwarrior`.
+3. Merge the compose PR after v0.4.0's images exist, then wait for the 05:00 auto-deploy or run `bash intimidator/update-now.sh`. Both run `up -d --remove-orphans`, which removes the old `prio-sync` container.
+4. From the compose repo's root: `docker exec prio-server prio-server admin create-user <email> --client-id "$(sed -n 's/^PRIO_CLIENT_ID=//p' intimidator/.env)" --allow-taskwarrior`. Check that `admin orphans` then lists nothing.
 5. Open the link it prints and set the password.
 6. `cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked`, then `prio login --server https://prio.ts.rooday.com/sync --email <email>`.
 7. Update the Pixel to 0.4.0, then **Set up with a code** from `prio pair`. The web app the same way.
