@@ -360,4 +360,32 @@ void main() {
     expect(find.text('Post parcel'), findsOneWidget);
     expect(find.text('Create new list'), findsNothing);
   });
+
+  testWidgets('pull to refresh syncs', (tester) async {
+    final engine = _twoLists();
+    await pumpPrio(
+      tester,
+      engine,
+      account: _account,
+      lastClientId: _account.clientId,
+    );
+    await tester.pumpAndSettle();
+    final before = engine.callsTo('syncSession').length;
+    await tester.fling(find.text('Buy milk'), const Offset(0, 300), 1000);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(engine.callsTo('syncSession').length, before + 1);
+  });
+
+  testWidgets('pull to refresh is absent on a local-only device', (
+    tester,
+  ) async {
+    final engine = _twoLists();
+    await pumpPrio(tester, engine);
+    expect(find.byType(RefreshIndicator), findsNothing);
+    await tester.fling(find.text('Buy milk'), const Offset(0, 300), 1000);
+    await tester.pumpAndSettle();
+    expect(engine.callsTo('syncSession'), isEmpty);
+  });
 }

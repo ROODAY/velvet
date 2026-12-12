@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/engine.dart';
 import '../../rust/api/types.dart';
+import '../../state/settings.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'completed_section.dart';
@@ -24,7 +25,7 @@ class ListPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final scope = PrioScope.of(context);
     return ListenableBuilder(
-      listenable: scope.views,
+      listenable: Listenable.merge([scope.views, scope.sync]),
       builder: (context, _) {
         final ListViewDto view;
         try {
@@ -33,7 +34,7 @@ class ListPage extends StatelessWidget {
           // The list went away under us (deleted on another device).
           return const SizedBox.shrink();
         }
-        return ReorderableTasks(
+        final tasks = ReorderableTasks(
           listKey: listKey,
           open: view.open,
           enabled: view.list.sort == SortModeDto.myOrder,
@@ -61,6 +62,12 @@ class ListPage extends StatelessWidget {
           completed: view.completed.isEmpty
               ? null
               : CompletedSection(tasks: view.completed),
+        );
+        // Pull down to sync, on a synced device only.
+        if (scope.settings.mode != DeviceMode.synced) return tasks;
+        return RefreshIndicator(
+          onRefresh: () => scope.sync.syncNow(reason: 'pull'),
+          child: tasks,
         );
       },
     );

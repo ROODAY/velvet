@@ -392,6 +392,8 @@ class _ReorderableTasksState extends State<ReorderableTasks>
         children: [
           CustomScrollView(
             controller: _scroll,
+            // A short list still takes the pull that refreshes it.
+            physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(8, 12, 8, 96),
