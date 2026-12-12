@@ -25,8 +25,8 @@ pub const SNAPSHOT: &str = "application/vnd.taskchampion.snapshot";
 /// The test servers' `WEB_URL`.
 pub const WEB_URL: &str = "http://web.test";
 
-/// An in-process prio-server on a random local port, with
-/// `ALLOW_ANY_CLIENT` on and `WEB_URL` set to [`WEB_URL`].
+/// An in-process prio-server on a random local port, with `WEB_URL` set to
+/// [`WEB_URL`].
 pub struct TestServer {
     /// `http://127.0.0.1:<port><prefix>`: the URL devices sync through.
     pub base: String,
@@ -75,7 +75,6 @@ impl TestServer {
     ) -> TestServer {
         let mut cfg = Config::new(data_dir.to_path_buf());
         cfg.web_url = WEB_URL.to_string();
-        cfg.allow_any_client = true;
         cfg.allow_http_endpoints = true; // the fake endpoint is plain http
         cfg.coalesce = Duration::from_millis(300);
         cfg.retry_backoff = Duration::from_millis(50);
@@ -99,6 +98,37 @@ impl TestServer {
             .create_account(&format!("user{n}@example.com"), "x", client_id, 2, now_ms())
             .await
             .unwrap()
+    }
+
+    /// A new client id that an account (made in the database) owns, with
+    /// Allow Taskwarrior on: it syncs on the plain route.
+    pub async fn taskwarrior(&self) -> Uuid {
+        let client = Uuid::new_v4();
+        let account = self.account(client).await;
+        assert!(
+            self.db
+                .set_allow_taskwarrior(account.id, true)
+                .await
+                .unwrap()
+        );
+        client
+    }
+
+    /// Writes a first version for `client` and leaves it with no account,
+    /// as a deleted account or a stock server leaves its data: through the
+    /// plain route under a stand-in account, deleted afterwards.
+    pub async fn orphan(&self, client: Uuid) -> Uuid {
+        let stand_in = self.account(client).await;
+        assert!(
+            self.db
+                .set_allow_taskwarrior(stand_in.id, true)
+                .await
+                .unwrap()
+        );
+        let resp = add_version(&self.base, client, Uuid::nil()).await;
+        assert_eq!(resp.status(), 200);
+        assert!(self.db.delete_account(stand_in.id).await.unwrap());
+        version_id(&resp)
     }
 
     /// A new device session for the account, with its token.

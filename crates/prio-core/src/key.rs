@@ -137,9 +137,12 @@ pub fn parse_raw(input: &str) -> Result<EncryptionKey> {
 }
 
 /// Accepts the 43-character raw key or 24 words. A Prio 0.3 key gets
-/// [`KEY_FROM_03`].
+/// [`KEY_FROM_03`], a Prio 0.3 link [`LINK_FROM_03`](crate::pairing::LINK_FROM_03).
 pub fn parse_key(input: &str) -> Result<ParsedKey> {
     let t = input.trim();
+    if crate::pairing::is_link_from_03(t) {
+        return Err(PrioError::InvalidInput(crate::pairing::LINK_FROM_03.into()));
+    }
     if t.get(..7)
         .is_some_and(|p| p.eq_ignore_ascii_case("prio://"))
     {
@@ -307,6 +310,20 @@ mod tests {
             );
             assert_eq!(err(input), KEY_FROM_03);
         }
+    }
+
+    #[test]
+    fn join_link_gets_the_03_link_message() {
+        for input in ["prio://join?key=x", " Prio://JOIN?key=x\n", "prio://join"] {
+            assert_eq!(
+                err(input),
+                "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.",
+                "{input}"
+            );
+            assert_eq!(err(input), crate::pairing::LINK_FROM_03);
+        }
+        // Any other link is still a pairing code.
+        assert!(err("prio://joinx?key=x").contains("this is a pairing code"));
     }
 
     #[test]

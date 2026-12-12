@@ -75,7 +75,6 @@ async fn start_with(tweak: impl FnOnce(&mut Config)) -> (TestServer, Arc<ManualC
     let c = clock.clone();
     let server = TestServer::start_with(
         |cfg: &mut Config| {
-            cfg.allow_any_client = false;
             cfg.signup = SignupMode::Open;
             tweak(cfg);
         },

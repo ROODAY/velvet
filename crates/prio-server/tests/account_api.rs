@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use common::{Endpoint, TestServer, add_version, now_ms};
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{LegacyAccount as Key, today};
+use prio_core::test_support::{PlainClient, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
 use prio_server::sync::storage::SyncStorage;
@@ -23,19 +23,11 @@ const SETTLE: Duration = Duration::from_millis(600);
 const PASSWORD: &str = "correct horse";
 
 async fn open() -> TestServer {
-    TestServer::start(|c| {
-        c.allow_any_client = false;
-        c.signup = SignupMode::Open;
-    })
-    .await
+    TestServer::start(|c| c.signup = SignupMode::Open).await
 }
 
 async fn server(tweak: impl FnOnce(&mut Config)) -> TestServer {
-    TestServer::start(|c| {
-        c.allow_any_client = false;
-        tweak(c);
-    })
-    .await
+    TestServer::start(tweak).await
 }
 
 /// A response: status, JSON body (`Null` if empty) and `Retry-After`.
@@ -269,7 +261,6 @@ async fn signup_modes_are_supersets() {
 #[tokio::test(flavor = "multi_thread")]
 async fn signup_then_sync_on_the_session_route() {
     let s = TestServer::start(|c| {
-        c.allow_any_client = false;
         c.signup = SignupMode::Open;
         c.prefix = "/sync".into();
     })
@@ -277,7 +268,7 @@ async fn signup_then_sync_on_the_session_route() {
     let made = signup(&s, "ana@example.com").await;
     assert_eq!(made.status, 201, "{}", made.body);
     let client_id = Uuid::parse_str(made.body["client_id"].as_str().unwrap()).unwrap();
-    let mut key = Key::new(&s.s(&token_of(&made)));
+    let mut key = PlainClient::new(&s.s(&token_of(&made)));
     key.client_id = client_id;
 
     let e = Engine::open_in_memory(EngineConfig { tz: chrono_tz::UTC })
@@ -290,7 +281,7 @@ async fn signup_then_sync_on_the_session_route() {
     let second = login(&s, "ana@example.com", PASSWORD).await;
     assert_eq!(second.status, 200, "{}", second.body);
     assert_eq!(second.body["client_id"], json!(client_id.to_string()));
-    let other = Key {
+    let other = PlainClient {
         url: s.s(&token_of(&second)),
         ..key.clone()
     };
@@ -829,11 +820,7 @@ async fn has_versions(dir: &Path, client: Uuid) -> bool {
 }
 
 async fn open_in(dir: &Path) -> TestServer {
-    TestServer::start_in(dir, |c| {
-        c.allow_any_client = false;
-        c.signup = SignupMode::Open;
-    })
-    .await
+    TestServer::start_in(dir, |c| c.signup = SignupMode::Open).await
 }
 
 fn uuid_of(a: &Answer, key: &str) -> Uuid {
@@ -845,9 +832,9 @@ async fn synced_engine(client: Uuid, url: &str) -> Engine {
         .await
         .unwrap();
     e.exec(Command::AddTask(new_task("one"))).await.unwrap();
-    let key = Key {
+    let key = PlainClient {
         client_id: client,
-        ..Key::new(url)
+        ..PlainClient::new(url)
     };
     e.sync(key.config(false)).await.unwrap();
     e
@@ -904,9 +891,9 @@ async fn delete_during_rotation_purges_both() {
     .await;
     assert_eq!(begun.status, 200, "{}", begun.body);
     let pending = uuid_of(&begun, "pending_client_id");
-    let key = Key {
+    let key = PlainClient {
         client_id: pending,
-        ..Key::new(&url)
+        ..PlainClient::new(&url)
     };
     e.upload_to_server(key.config(false)).await.unwrap();
     assert!(has_versions(dir.path(), client).await);

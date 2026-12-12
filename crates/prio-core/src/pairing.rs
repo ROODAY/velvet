@@ -19,6 +19,20 @@ pub enum PairCode {
 pub const LINK_FROM_03: &str =
     "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
 
+/// Whether `link` (already trimmed) is a Prio 0.3 link: `prio://join`, in
+/// any case, then the end, `/` or `?`.
+pub(crate) fn is_link_from_03(link: &str) -> bool {
+    let Some(rest) = link
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("prio://"))
+        .map(|_| &link[7..])
+    else {
+        return false;
+    };
+    let head = rest.split_once('?').map_or(rest, |(head, _)| head);
+    head.trim_end_matches('/').eq_ignore_ascii_case("join")
+}
+
 fn bad(msg: &str) -> PrioError {
     PrioError::InvalidInput(format!("invalid pairing code: {msg}"))
 }
@@ -70,6 +84,9 @@ impl PairCode {
 
     pub fn parse(input: &str) -> Result<PairCode> {
         let t: String = input.split_whitespace().collect();
+        if is_link_from_03(&t) {
+            return Err(PrioError::InvalidInput(LINK_FROM_03.into()));
+        }
         let Some(rest) = t
             .get(..7)
             .filter(|p| p.eq_ignore_ascii_case("prio://"))
@@ -79,9 +96,6 @@ impl PairCode {
         };
         let (head, query) = rest.split_once('?').unwrap_or((rest, ""));
         let kind = head.trim_end_matches('/').to_ascii_lowercase();
-        if kind == "join" {
-            return Err(PrioError::InvalidInput(LINK_FROM_03.into()));
-        }
         let mut server = None;
         let mut grant = None;
         let mut key = None;
@@ -162,7 +176,8 @@ mod tests {
 
     #[test]
     fn join_link_gets_the_03_message() {
-        let msg = "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
+        let msg =
+            "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
         for link in [
             "prio://join?key=x",
             "Prio://JOIN?key=x",

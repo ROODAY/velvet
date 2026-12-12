@@ -14,9 +14,6 @@ pub struct Config {
     pub prefix: String,
     /// Directory holding the SQLite databases (`DATA_DIR`).
     pub data_dir: PathBuf,
-    /// Let any `X-Client-Id` sync on the plain route, without an account
-    /// (`ALLOW_ANY_CLIENT`, tests only).
-    pub allow_any_client: bool,
     /// Accept `http://` push endpoints (`ALLOW_HTTP_ENDPOINTS`, dev only).
     pub allow_http_endpoints: bool,
     /// Push endpoint hosts allowed to register (`ENDPOINT_HOSTS`,
@@ -58,7 +55,6 @@ impl std::fmt::Debug for Config {
             .field("listen", &self.listen)
             .field("prefix", &self.prefix)
             .field("data_dir", &self.data_dir)
-            .field("allow_any_client", &self.allow_any_client)
             .field("allow_http_endpoints", &self.allow_http_endpoints)
             .field("endpoint_hosts", &self.endpoint_hosts)
             .field("coalesce", &self.coalesce)
@@ -243,7 +239,6 @@ impl Config {
             listen: DEFAULT_LISTEN.to_string(),
             prefix: String::new(),
             data_dir,
-            allow_any_client: false,
             allow_http_endpoints: false,
             endpoint_hosts: None,
             coalesce: Duration::from_secs(5),
@@ -275,9 +270,9 @@ impl Config {
         }
     }
 
-    /// Reads `LISTEN`, `PREFIX`, `DATA_DIR`, `ALLOW_ANY_CLIENT`,
-    /// `ALLOW_HTTP_ENDPOINTS`, `ENDPOINT_HOSTS`, `SIGNUP`, `TRUST_FORWARDED`,
-    /// `WEB_URL`, `SMTP_URL`, `SMTP_FROM` and the [`Limits`] variables.
+    /// Reads `LISTEN`, `PREFIX`, `DATA_DIR`, `ALLOW_HTTP_ENDPOINTS`,
+    /// `ENDPOINT_HOSTS`, `SIGNUP`, `TRUST_FORWARDED`, `WEB_URL`, `SMTP_URL`,
+    /// `SMTP_FROM` and the [`Limits`] variables.
     pub fn from_env() -> Result<Config, String> {
         Config::from_lookup(|k| std::env::var(k).ok())
     }
@@ -290,10 +285,6 @@ impl Config {
             cfg.listen = listen.trim().to_string();
         }
         cfg.prefix = normalize_prefix(&get("PREFIX").unwrap_or_default())?;
-        cfg.allow_any_client = match get("ALLOW_ANY_CLIENT") {
-            None => false,
-            Some(v) => parse_bool(&v).ok_or("ALLOW_ANY_CLIENT must be true or false")?,
-        };
         cfg.allow_http_endpoints = match get("ALLOW_HTTP_ENDPOINTS") {
             None => false,
             Some(v) => parse_bool(&v).ok_or("ALLOW_HTTP_ENDPOINTS must be true or false")?,
@@ -426,7 +417,6 @@ mod tests {
         assert_eq!(cfg.listen, "0.0.0.0:8080");
         assert_eq!(cfg.prefix, "");
         assert_eq!(cfg.data_dir, PathBuf::from("/var/lib/prio-server"));
-        assert!(!cfg.allow_any_client);
         assert!(!cfg.allow_http_endpoints);
         assert_eq!(cfg.endpoint_hosts, None);
         assert_eq!(cfg.coalesce, Duration::from_secs(5));
@@ -441,7 +431,6 @@ mod tests {
             ("LISTEN", "127.0.0.1:9000"),
             ("PREFIX", "/sync/"),
             ("DATA_DIR", "/data"),
-            ("ALLOW_ANY_CLIENT", "yes"),
             ("ALLOW_HTTP_ENDPOINTS", "true"),
             ("ENDPOINT_HOSTS", " ntfy.example.com, .Example.org ,"),
             ("SIGNUP", "Invite"),
@@ -457,7 +446,6 @@ mod tests {
         assert_eq!(cfg.listen, "127.0.0.1:9000");
         assert_eq!(cfg.prefix, "/sync");
         assert_eq!(cfg.data_dir, PathBuf::from("/data"));
-        assert!(cfg.allow_any_client);
         assert!(cfg.allow_http_endpoints);
         assert_eq!(
             cfg.endpoint_hosts,
@@ -469,8 +457,18 @@ mod tests {
     }
 
     #[test]
+    fn old_allow_any_client_variable_is_ignored() {
+        // The removed test flag `ALLOW_ANY_CLIENT`: an old `.env` that
+        // still sets it starts the server as if it were absent.
+        let plain = format!("{:?}", from(&[]).unwrap());
+        for v in ["true", "maybe"] {
+            let cfg = from(&[("ALLOW_ANY_CLIENT", v)]).expect(v);
+            assert_eq!(format!("{cfg:?}"), plain, "{v}");
+        }
+    }
+
+    #[test]
     fn rejects_bad_values() {
-        assert!(from(&[("ALLOW_ANY_CLIENT", "maybe")]).is_err());
         assert!(from(&[("ALLOW_HTTP_ENDPOINTS", "maybe")]).is_err());
         assert!(
             from(&[("SIGNUP", "public")])

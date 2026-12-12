@@ -11,7 +11,7 @@ use common::{SNAPSHOT, TestServer, add_version, post_raw, version_id};
 use prio_core::ListKey;
 use prio_core::NewTask;
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{LegacyAccount as Key, today};
+use prio_core::test_support::{PlainClient, today};
 use prio_core::views::list_view;
 use prio_server::accounts::db::{Account, Db, Session, SessionKind};
 use prio_server::accounts::scopes::Scopes;
@@ -40,11 +40,6 @@ async fn fixture(tweak: impl FnOnce(&mut Config)) -> Fixture {
         db,
         _dir: dir,
     }
-}
-
-/// `ALLOW_ANY_CLIENT` off, as in production.
-async fn strict() -> Fixture {
-    fixture(|c| c.allow_any_client = false).await
 }
 
 fn now_ms() -> i64 {
@@ -186,8 +181,8 @@ fn titles(e: &Engine) -> Vec<String> {
 }
 
 /// The key, synced through `url`.
-fn via(key: &Key, url: &str) -> prio_core::sync::SyncConfig {
-    Key {
+fn via(key: &PlainClient, url: &str) -> prio_core::sync::SyncConfig {
+    PlainClient {
         url: url.to_string(),
         ..key.clone()
     }
@@ -196,12 +191,8 @@ fn via(key: &Key, url: &str) -> prio_core::sync::SyncConfig {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn session_route_syncs_for_its_account() {
-    let f = fixture(|c| {
-        c.allow_any_client = false;
-        c.prefix = "/sync".into();
-    })
-    .await;
-    let key = Key::new(&f.server.base);
+    let f = fixture(|c| c.prefix = "/sync".into()).await;
+    let key = PlainClient::new(&f.server.base);
     let account = f.account(key.client_id).await;
     // Each device has its own session; one was last used long ago.
     let (old, token_a) = f.session_at(&account, 0).await;
@@ -226,7 +217,7 @@ async fn session_route_syncs_for_its_account() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_or_revoked_token_is_401_signed_out() {
-    let f = strict().await;
+    let f = fixture(|_| {}).await;
     let client = Uuid::new_v4();
     let account = f.account(client).await;
     let (session, token) = f.session(&account).await;
@@ -274,7 +265,6 @@ async fn unknown_or_revoked_token_is_401_signed_out() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn session_cannot_reach_another_accounts_client() {
-    // Even with the test flag on.
     let f = fixture(|_| {}).await;
     let (one, two) = (Uuid::new_v4(), Uuid::new_v4());
     let first = f.account(one).await;
@@ -296,9 +286,9 @@ async fn session_cannot_reach_another_accounts_client() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn plain_route_needs_the_taskwarrior_switch() {
-    let f = strict().await;
+    let f = fixture(|_| {}).await;
     let base = f.server.base.clone();
-    let key = Key::new(&base);
+    let key = PlainClient::new(&base);
     let account = f.account(key.client_id).await;
     let e = engine().await;
     e.exec(Command::AddTask(new_task("from taskwarrior")))
@@ -308,7 +298,7 @@ async fn plain_route_needs_the_taskwarrior_switch() {
     // Off: refused, and a real sync fails.
     assert_all_refused(&base, key.client_id, 401, "sign_in_required").await;
     assert!(e.sync(via(&key, &base)).await.is_err());
-    // An id no account owns, without the test flag: refused.
+    // An id no account owns: refused.
     assert_all_refused(&base, Uuid::new_v4(), 401, "sign_in_required").await;
 
     // On: a real sync works, and a session sees the same data.
@@ -325,38 +315,18 @@ async fn plain_route_needs_the_taskwarrior_switch() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn allow_any_client_opens_the_plain_route_only() {
-    let f = fixture(|c| c.allow_any_client = true).await;
+async fn plain_route_refuses_unowned_client_id() {
+    let f = fixture(|_| {}).await;
     let base = f.server.base.clone();
-    let client = Uuid::new_v4();
-    assert_eq!(add_version(&base, client, Uuid::nil()).await.status(), 200);
-    assert_eq!(snapshot(&base, client).await.status(), 404);
+    let unowned = child_of(&base, Uuid::new_v4(), Uuid::nil()).await;
+    let unowned = error_of(unowned).await;
+    assert_eq!(unowned, (401, "sign_in_required".to_string()));
 
-    assert_all_refused(&f.s("no-such-token"), client, 401, "signed_out").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn allow_any_client_never_opens_an_accounts_client() {
-    // R13: the flag is for ids no account owns; it never bypasses an
-    // account's Taskwarrior switch.
-    let f = fixture(|c| c.allow_any_client = true).await;
-    let client = Uuid::new_v4();
-    let account = f.account(client).await;
-    assert_all_refused(&f.server.base, client, 401, "sign_in_required").await;
-
-    // Nor a pending rotation's id.
-    let (session, token) = f.session(&account).await;
-    let pending = Uuid::new_v4();
-    f.db.begin_rotation(account.id, pending, session.id, now_ms())
-        .await
-        .unwrap();
-    assert_all_refused(&f.server.base, pending, 401, "sign_in_required").await;
-    assert_eq!(
-        add_version(&f.s(&token), pending, Uuid::nil())
-            .await
-            .status(),
-        200
-    );
+    // The same as an owned id with Taskwarrior off.
+    let owned = Uuid::new_v4();
+    f.account(owned).await;
+    let switch_off = error_of(child_of(&base, owned, Uuid::nil()).await).await;
+    assert_eq!(unowned, switch_off);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -382,7 +352,7 @@ async fn disabled_account_is_403() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn pending_rotation_blocks_writes_to_the_old_id() {
-    let f = strict().await;
+    let f = fixture(|_| {}).await;
     let old = Uuid::new_v4();
     let account = f.account(old).await;
     let (rotating, token) = f.session(&account).await;
@@ -456,12 +426,8 @@ async fn logs_never_contain_the_token() {
         .with(tracing_subscriber::fmt::layer().with_writer(move || writer.clone()))
         .init();
 
-    let f = fixture(|c| {
-        c.allow_any_client = false;
-        c.prefix = "/sync".into();
-    })
-    .await;
-    let key = Key::new(&f.server.base);
+    let f = fixture(|c| c.prefix = "/sync".into()).await;
+    let key = PlainClient::new(&f.server.base);
     let account = f.account(key.client_id).await;
     let (_, token) = f.session(&account).await;
     let e = engine().await;

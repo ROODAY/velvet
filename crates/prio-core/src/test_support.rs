@@ -14,23 +14,25 @@ pub fn today() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(2100, 1, 1).expect("valid date")
 }
 
-/// A client id and secret plus the URL they are used with, without an
-/// account: for prio-server's own tests of its routes (any URL, e.g. a
-/// session's) and for syncs that never reach a server. Tests of Prio's sync
-/// use `Account` on a [`PrioServer`].
+/// A bare client id and secret plus the URL they are used with, without an
+/// account or a session: what a Taskwarrior-style client sends on the plain
+/// route. prio-server refuses an id no account owns there, so its tests give
+/// the id an account (with Allow Taskwarrior on, or a session's URL). Also
+/// for syncs that never reach a server. Tests of Prio's sync use `Account`
+/// on a [`PrioServer`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct LegacyAccount {
+pub struct PlainClient {
     pub url: String,
     pub client_id: uuid::Uuid,
     pub secret: [u8; 32],
 }
 
-impl LegacyAccount {
+impl PlainClient {
     /// A new client id and a random secret, for the server at `url`.
-    pub fn new(url: &str) -> LegacyAccount {
+    pub fn new(url: &str) -> PlainClient {
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).expect("operating system randomness is available");
-        LegacyAccount {
+        PlainClient {
             url: url.to_string(),
             client_id: uuid::Uuid::new_v4(),
             secret,

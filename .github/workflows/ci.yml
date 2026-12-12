@@ -349,7 +349,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run -d --name prio-server -p 8080:8080 -e PREFIX=/sync -e ALLOW_ANY_CLIENT=true -e WEB_URL=http://localhost prio-server:ci
+          docker run -d --name prio-server -p 8080:8080 -e PREFIX=/sync -e WEB_URL=http://localhost prio-server:ci
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1 && break
             sleep 1
@@ -359,8 +359,8 @@ jobs:
           code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           id=00000000-0000-4000-8000-000000000001
           curl -fsS http://127.0.0.1:8080/sync/ | grep -q '^Prio server v'
-          # No snapshot yet: the protocol's 404. Outside the prefix: not served.
-          test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/v1/client/snapshot)" = 404
+          # An id no account owns: refused. Outside the prefix: not served.
+          test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/v1/client/snapshot)" = 401
           test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/v1/client/snapshot)" = 404
           # The operator CLI runs in the container: no accounts yet.
           accounts="$(docker exec prio-server /usr/local/bin/prio-server admin list)"

@@ -304,8 +304,9 @@ async fn check_moved_at(
 }
 
 /// The new base a redirect points at, by [`check_moved_session`]'s rules,
-/// before the probe. `suffix` is `""` or `/s/<token>`: what `Location` must carry
-/// between the new base and [`MOVE_ROUTE`].
+/// before the probe. `suffix` is what `Location` must carry between the new
+/// base and [`MOVE_ROUTE`]: the session's `/s/<token>` (the base-only rules'
+/// tests pass `""`).
 #[cfg(feature = "native")]
 fn moved_base(
     old: &ServerUrl,

@@ -2115,7 +2115,7 @@ mod tests {
         let e = Engine::from_parts_for_test(tx);
         let stopped: Result<()> = Err(PrioError::Storage("engine stopped".into()));
         let server = crate::sync::ServerUrl::parse("http://127.0.0.1:9").unwrap();
-        let k = crate::test_support::LegacyAccount::new(server.as_str());
+        let k = crate::test_support::PlainClient::new(server.as_str());
         assert_eq!(e.sync(k.config(false)).await.map(|_| ()), stopped);
         assert_eq!(e.set_tz(chrono_tz::Asia::Tokyo).await, stopped);
     }
@@ -2318,7 +2318,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let e = Engine::open_in_memory(cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("before"))).await.unwrap();
-        let sync_cfg = crate::test_support::LegacyAccount::new(&url).config(false);
+        let sync_cfg = crate::test_support::PlainClient::new(&url).config(false);
         let mut fut = Box::pin(e.sync(sync_cfg));
         assert!(futures::poll!(fut.as_mut()).is_pending());
         // Wait until the owner is really talking to the listener. Generous: on

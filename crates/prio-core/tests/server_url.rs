@@ -12,8 +12,8 @@ use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::join::JoinMode;
 use prio_core::sync::{ServerProbe, ServerUrl, SyncConfig, check_moved_session, probe};
 use prio_core::test_support::{
-    Account, Fault, FaultProxy, LegacyAccount, PrioServer, fault_proxy, http_server,
-    redirect_server, redirect_server_with, spawn_prio_server,
+    Account, Fault, FaultProxy, PlainClient, PrioServer, fault_proxy, http_server, redirect_server,
+    redirect_server_with, spawn_prio_server,
 };
 use prio_core::{ListKey, NewTask, PrioError, TaskStatus};
 use std::collections::BTreeSet;
@@ -589,7 +589,7 @@ async fn keep_remote_clears_the_pending_upload() {
 /// probe answer keeps its own kind.
 #[tokio::test]
 async fn upload_probe_answers_keep_their_kind() {
-    let key = LegacyAccount::new("http://127.0.0.1:1");
+    let key = PlainClient::new("http://127.0.0.1:1");
     let cfg = |server: &str| SyncConfig {
         url: server.to_string(),
         ..key.config(false)
