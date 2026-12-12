@@ -89,5 +89,10 @@ The emulator reached it with `adb reverse tcp:8080 tcp:8080`.
   `prio account`.
 - The emulator did not receive the host clipboard in this run, so codes and keys
   were typed with `adb shell input text` (quote the code: it contains `&`).
-- Only throwaway values were used. The containers, volumes and data folders were
-  removed afterwards.
+- Part B seeded the 0.3 server from the 0.3.1 CLI only; the web and Android
+  sides were covered in part A. The 65532 owner is shown by the chown working,
+  not by a `stat`.
+- Only throwaway values were used. The containers, volumes, data folders and
+  scratch worktrees were removed afterwards. The browser's `localhost:8080`
+  storage and the emulator's app data were reset at the start of the manual
+  regression pass.

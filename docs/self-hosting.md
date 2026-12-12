@@ -294,8 +294,8 @@ first.
 If the key may have leaked, replace it in **Settings → Account and devices →
 Replace encryption key**, or with `prio key rotate`. The device uploads your
 tasks under a new key, the server deletes the old data, every other device is
-signed out, and Taskwarrior is switched off. Set the others up again with
-a setup code or the new 24 words.
+signed out, and Taskwarrior is switched off. On each of the others, choose
+**Sign in** and enter your password and the new 24 words.
 
 A replacement protects future data only: anyone who had the old key keeps
 what they already copied. In one rare case a device that had unsynced edits
