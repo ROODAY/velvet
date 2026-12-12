@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../account/account_service.dart';
+import '../account/signin.dart';
 import '../core/engine.dart';
 import '../rust/api/types.dart';
 import '../reminders/permissions.dart';
@@ -99,6 +101,8 @@ class PrioScope extends InheritedWidget {
     required this.sync,
     required this.clock,
     required this.secrets,
+    required this.accounts,
+    required this.signIn,
     this.io = const PlatformIo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
@@ -114,6 +118,13 @@ class PrioScope extends InheritedWidget {
 
   /// The device's secrets (session, keys), in secure storage.
   final SecretStore secrets;
+
+  /// The account operations (sign out, devices, key, ...).
+  final AccountService accounts;
+
+  /// The app's one sign-in; run its steps through
+  /// [AccountService.signInOp].
+  final SignIn signIn;
 
   /// Camera, file picker and share sheet; tests replace it.
   final DeviceIo io;
@@ -140,6 +151,8 @@ class PrioScope extends InheritedWidget {
       sync != old.sync ||
       clock != old.clock ||
       secrets != old.secrets ||
+      accounts != old.accounts ||
+      signIn != old.signIn ||
       io != old.io ||
       hooks != old.hooks ||
       actions != old.actions ||

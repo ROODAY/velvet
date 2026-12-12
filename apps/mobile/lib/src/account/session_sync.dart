@@ -140,6 +140,20 @@ Future<void> finishAdopted(
   await secrets.pendingKey.delete();
 }
 
+/// Rejoins the account's history with the adopted session [x] (from
+/// [adoptPending]), then [finishAdopted]. Throws the rejoin's error; the
+/// pending key then stays, so the next settle rejoins again.
+Future<RejoinDto> rejoinAdopted(
+  EngineApi engine,
+  AppSettings s,
+  SecretStore secrets,
+  SignedSession x,
+) async {
+  final r = await engine.rejoin(configOf(x));
+  await finishAdopted(s, secrets, x);
+  return r;
+}
+
 /// The result of one attempt. [synced]: it went through (the last-synced
 /// time moves). [changed]: the engine changed. [applied]: how many of this
 /// device's changes an adopted key's rejoin added. [failure]: the error's
@@ -294,8 +308,7 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
           return const Attempt(SyncStatus.rotationUnfinished);
         }
         run.x = await adoptPending(s, deps.secrets, run.x, pending, me);
-        final r = await engine.rejoin(configOf(run.x));
-        await finishAdopted(s, deps.secrets, run.x);
+        final r = await rejoinAdopted(engine, s, deps.secrets, run.x);
         run.settled = KeySettled.adopted;
         return Attempt(
           SyncStatus.idle,

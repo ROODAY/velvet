@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/main.dart';
+import 'package:prio/src/account/account_service.dart';
+import 'package:prio/src/account/signin.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:prio/src/reminders/permissions.dart';
@@ -30,6 +32,8 @@ class TestApp {
     this.clock,
     this.secrets,
     this.backend,
+    this.accounts,
+    this.signIn,
   );
   final FakeEngineApi engine;
   final AppSettings settings;
@@ -38,6 +42,8 @@ class TestApp {
   final FakeClock clock;
   final SecretStore secrets;
   final MemorySecretBackend backend;
+  final AccountService accounts;
+  final SignIn signIn;
 }
 
 ListSummaryDto summary(String name, {int open = 0, ListKeyDto? key}) =>
@@ -126,6 +132,20 @@ Future<TestApp> pumpPrio(
   final secrets = SecretStore(settings, store);
   final sync = SyncController(engine, settings, secrets, clock);
   if (status != null) sync.status = status;
+  final signIn = SignIn(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    deviceName: 'Prio on test',
+  );
+  final accounts = AccountService(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    sync: sync,
+    signIn: signIn,
+    clock: clock,
+  );
   await tester.pumpWidget(
     _Owner(
       dispose: () {
@@ -139,6 +159,8 @@ Future<TestApp> pumpPrio(
         sync: sync,
         clock: clock,
         secrets: secrets,
+        accounts: accounts,
+        signIn: signIn,
         io: io,
         hooks: hooks,
         permissions: permissions,
@@ -147,7 +169,17 @@ Future<TestApp> pumpPrio(
     ),
   );
   await tester.pumpAndSettle();
-  return TestApp(engine, settings, views, sync, clock, secrets, store);
+  return TestApp(
+    engine,
+    settings,
+    views,
+    sync,
+    clock,
+    secrets,
+    store,
+    accounts,
+    signIn,
+  );
 }
 
 /// Disposes the controllers with the tree: the test binding fails on timers

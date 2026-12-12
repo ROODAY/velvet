@@ -9,6 +9,9 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 
+import 'src/account/account_service.dart';
+import 'src/account/device_name.dart';
+import 'src/account/signin.dart';
 import 'src/background/background.dart';
 import 'src/background/pending_actions.dart';
 import 'src/boot_guard.dart';
@@ -116,6 +119,24 @@ Future<void> _start(Directory dir, String deviceZone) async {
   const clock = Clock();
   final views = ViewsController(engine, clock);
   final sync = SyncController(engine, settings, secrets, clock);
+  final signIn = SignIn(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    deviceName: await bounded(
+      'device name',
+      currentDeviceName(),
+      const Duration(seconds: 5),
+    ).catchError((Object _) => deviceName(null)),
+  );
+  final accounts = AccountService(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    sync: sync,
+    signIn: signIn,
+    clock: clock,
+  );
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
   // A new zone changes what "today" is; the engine's index may not change, so
   // nothing else would tell the views.
@@ -208,6 +229,8 @@ Future<void> _start(Directory dir, String deviceZone) async {
       sync: sync,
       clock: clock,
       secrets: secrets,
+      accounts: accounts,
+      signIn: signIn,
       permissions: permissions,
       navigatorKey: navKey,
       hooks: AppHooks(
@@ -247,6 +270,8 @@ class PrioApp extends StatefulWidget {
   final SyncController sync;
   final Clock clock;
   final SecretStore secrets;
+  final AccountService accounts;
+  final SignIn signIn;
   final DeviceIo io;
   final AppHooks hooks;
   final TaskActions actions;
@@ -261,6 +286,8 @@ class PrioApp extends StatefulWidget {
     required this.sync,
     this.clock = const Clock(),
     required this.secrets,
+    required this.accounts,
+    required this.signIn,
     this.io = const PlatformIo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
@@ -359,6 +386,8 @@ class _PrioAppState extends State<PrioApp> {
             sync: widget.sync,
             clock: widget.clock,
             secrets: widget.secrets,
+            accounts: widget.accounts,
+            signIn: widget.signIn,
             io: widget.io,
             hooks: widget.hooks,
             actions: widget.actions,
