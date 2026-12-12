@@ -463,7 +463,7 @@ void main() {
     });
 
     test(
-      'until Task 10, a legacy key without an account syncs as today',
+      'a legacy key without an account is signed out, without a request',
       () async {
         final r = await rig(
           hasAccount: false,
@@ -471,13 +471,11 @@ void main() {
           encryptionKey: false,
           legacy: 'prio1:k',
         );
-        r.engine.keyClientIdResult = (_) => 'uuid-9';
         final a = await syncAttempt(r.deps);
-        expect(a.status, SyncStatus.idle);
-        expect(a.synced, isTrue);
-        expect(r.engine.syncServers, [server]);
-        expect(r.engine.accountCalls, isEmpty);
-        expect(r.settings.lastClientId, 'uuid-9');
+        expect(a.status, SyncStatus.signedOut);
+        expect(r.engine.calls, isEmpty);
+        expect(r.started, isEmpty);
+        expect(r.backend.legacyKey, 'prio1:k');
       },
     );
   });

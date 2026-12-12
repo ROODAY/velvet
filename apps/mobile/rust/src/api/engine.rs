@@ -7,7 +7,6 @@ use chrono::NaiveTime;
 use futures::StreamExt;
 use once_cell::sync::OnceCell;
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::sync::{ServerUrl, SyncConfig, SyncKey};
 use prio_core::{PrioError, views};
 
 static ENGINE: OnceCell<Engine> = OnceCell::new();
@@ -181,67 +180,6 @@ where
     rx.await.map_err(|_| failed("server thread stopped"))?
 }
 
-/// The sync configuration for `key`'s account on `server` (phones avoid
-/// snapshots). The key's own URL is not used: the device's server setting is
-/// the only one that counts.
-fn key_config(server: &str, key: &str) -> Result<SyncConfig, PrioError> {
-    Ok(SyncKey::decode(key)?.config(&ServerUrl::parse(server)?, true))
-}
-
-/// Syncs `key`'s account with `server`.
-pub async fn sync(server: String, key: String) -> BridgeResult<SyncResultDto> {
-    let cfg = key_config(&server, &key)?;
-    let out = engine()?.sync(cfg).await?;
-    Ok(SyncResultDto {
-        changed: out.changed,
-    })
-}
-
-/// Whether joining `key` on `server` needs a question. `last_client_id` is
-/// the uuid of the account this replica last synced with.
-pub async fn check_join(
-    server: String,
-    key: String,
-    last_client_id: Option<String>,
-) -> BridgeResult<JoinCheckDto> {
-    let cfg = key_config(&server, &key)?;
-    let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
-    Ok(engine()?.check_join(cfg, last).await?.into())
-}
-
-/// Joins `key` on `server` and syncs. Retry with the same arguments after a
-/// failure. With `last_client_id` equal to the key's account and a `mode`,
-/// it runs that mode (the recovery after `history_mismatch`).
-pub async fn join(
-    server: String,
-    key: String,
-    last_client_id: Option<String>,
-    mode: Option<JoinModeDto>,
-) -> BridgeResult<SyncResultDto> {
-    let cfg = key_config(&server, &key)?;
-    let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
-    let out = engine()?.join(cfg, last, mode.map(Into::into)).await?;
-    Ok(SyncResultDto {
-        changed: out.changed,
-    })
-}
-
-/// Uploads this replica to `server`, which must have no data for `key`'s
-/// account (the core probes and refuses otherwise: `invalid_input`, or
-/// `sync_unreachable` / `sync_rejected` for those answers).
-pub async fn upload_to_server(server: String, key: String) -> BridgeResult<SyncResultDto> {
-    let cfg = key_config(&server, &key)?;
-    let e = engine()?;
-    // The core probes the server first, which is not `Send`.
-    on_own_thread(move || async move {
-        let out = e.upload_to_server(cfg).await?;
-        Ok(SyncResultDto {
-            changed: out.changed,
-        })
-    })
-    .await
-}
-
 /// Syncs through the session in `cfg`.
 pub async fn sync_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
     let c = session_config(cfg)?;
@@ -251,7 +189,9 @@ pub async fn sync_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> 
     })
 }
 
-/// [`check_join`] through a session.
+/// Whether joining the session's account needs a question.
+/// `last_client_id` is the uuid of the account this replica last synced
+/// with.
 pub async fn check_join_session(
     cfg: SessionConfigDto,
     last_client_id: Option<String>,
@@ -261,7 +201,10 @@ pub async fn check_join_session(
     Ok(engine()?.check_join(c.sync, last).await?.into())
 }
 
-/// [`join`] through a session; `mode` also takes `Rejoin`.
+/// Joins the session's account and syncs. Retry with the same arguments
+/// after a failure. With `last_client_id` equal to the account's and a
+/// `mode`, it runs that mode (the recovery after `history_mismatch`);
+/// `mode` also takes `Rejoin`.
 pub async fn join_session(
     cfg: SessionConfigDto,
     last_client_id: Option<String>,
@@ -286,7 +229,9 @@ pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
     })
 }
 
-/// [`upload_to_server`] through a session.
+/// Uploads this replica to the session's server, which must have no data
+/// for the account (the core probes and refuses otherwise: `invalid_input`,
+/// or `sync_unreachable` / `sync_rejected` for those answers).
 pub async fn upload_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
     let c = session_config(cfg)?;
     let e = engine()?;
@@ -324,7 +269,7 @@ pub async fn clear() -> BridgeResult<()> {
     Ok(engine()?.clear().await?)
 }
 
-/// The server an unfinished `upload_to_server` is for (normalized), if any.
+/// The server an unfinished `upload_session` is for (normalized), if any.
 /// While there is one, syncs and joins to it retry the upload; to any other
 /// server they fail with `upload_pending`, except a `KeepRemote` join.
 pub async fn pending_upload() -> BridgeResult<Option<String>> {
@@ -424,18 +369,6 @@ mod tests {
         fn send<T: Send>(_: T) {}
         send(open_engine(String::new(), String::new()));
         send(exec(CommandDto::Undo));
-        send(sync(String::new(), String::new()));
-        send(check_join(String::new(), String::new(), None));
-        send(join(String::new(), String::new(), None, None));
-        send(upload_to_server(String::new(), String::new()));
-        send(super::super::keys::probe_server(
-            String::new(),
-            String::new(),
-        ));
-        send(super::super::keys::check_moved(
-            String::new(),
-            String::new(),
-        ));
         send(set_tz(String::new()));
 
         use super::super::account as a;

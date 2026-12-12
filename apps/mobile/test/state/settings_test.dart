@@ -3,9 +3,6 @@ import 'package:prio/src/state/secret_store.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:prio/src/rust/api/types.dart';
-
-import '../support/fake_engine.dart';
 import '../support/fakes.dart';
 
 Future<AppSettings> load([Map<String, Object> initial = const {}]) async {
@@ -181,88 +178,6 @@ void main() {
 
     test('an unreadable account record reads as none', () async {
       expect((await load({'account': 'not json'})).account, isNull);
-    });
-  });
-
-  group('backfillLastClientId', () {
-    test(
-      'a stored key with no lastClientId gets it from keyClientId',
-      () async {
-        final s = await load();
-        final engine = FakeEngineApi()..keyClientIdResult = (_) => 'uuid-1';
-        await backfillLastClientId(
-          s,
-          SecretStore(s, MemorySecretBackend.legacy('prio1:k')),
-          engine.keyClientId,
-        );
-        expect(s.lastClientId, 'uuid-1');
-      },
-    );
-
-    test('keeps an existing lastClientId and does not read the key', () async {
-      final s = await load({'lastClientId': 'old'});
-      final engine = FakeEngineApi();
-      await backfillLastClientId(
-        s,
-        SecretStore(s, MemorySecretBackend.legacy('prio1:k')),
-        engine.keyClientId,
-      );
-      expect(s.lastClientId, 'old');
-      expect(engine.calls, isEmpty);
-    });
-
-    test('no stored key leaves it unset', () async {
-      final s = await load();
-      await backfillLastClientId(
-        s,
-        SecretStore(s, MemorySecretBackend()),
-        FakeEngineApi().keyClientId,
-      );
-      expect(s.lastClientId, isNull);
-    });
-  });
-
-  group('backfillServerUrl', () {
-    test("a stored key with no server gets the key's URL, offline", () async {
-      final s = await load();
-      final engine = FakeEngineApi()
-        ..keyInfoResult = const KeyInfoDto(
-          url: '  https://tasks.example.com/sync/ ',
-        );
-      await backfillServerUrl(
-        s,
-        SecretStore(s, MemorySecretBackend.legacy('prio1:k')),
-        engine,
-      );
-      expect(s.serverUrl, 'https://tasks.example.com/sync');
-      // Nothing touched the network.
-      expect(engine.calls, ['checkKey', 'normalizeServer']);
-    });
-
-    test('a set server wins and the key is not read', () async {
-      final s = await load({'serverUrl': 'https://new.example.com/sync'});
-      final engine = FakeEngineApi();
-      await backfillServerUrl(
-        s,
-        SecretStore(s, ThrowingSecretBackend()),
-        engine,
-      );
-      expect(s.serverUrl, 'https://new.example.com/sync');
-      expect(engine.calls, isEmpty);
-    });
-
-    test('no key, or a key whose URL is unusable, leaves it unset', () async {
-      final s = await load();
-      final engine = FakeEngineApi();
-      await backfillServerUrl(s, SecretStore(s, MemorySecretBackend()), engine);
-      expect(s.serverUrl, isNull);
-      engine.keyInfoResult = const KeyInfoDto(url: 'not a url');
-      await backfillServerUrl(
-        s,
-        SecretStore(s, MemorySecretBackend.legacy('prio1:k')),
-        engine,
-      );
-      expect(s.serverUrl, isNull);
     });
   });
 }

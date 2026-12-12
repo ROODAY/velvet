@@ -37,8 +37,6 @@ import 'src/ui/account/change_password_screen.dart';
 import 'src/ui/account/key_panel.dart' show keyAdoptedText;
 import 'src/ui/account/sign_in_flow.dart' show SignInStart;
 import 'src/ui/account/token_screen.dart';
-import 'src/ui/onboarding/create_key_screen.dart';
-import 'src/ui/onboarding/join_flow.dart';
 import 'src/ui/onboarding/welcome_screen.dart';
 import 'src/ui/settings/permissions_screen.dart';
 import 'src/ui/settings/settings_screen.dart';
@@ -105,16 +103,12 @@ Future<void> _start(Directory dir, String deviceZone) async {
   }
   final secrets = SecretStore(settings);
   try {
-    await bounded('secret store read', () async {
-      // The mode needs to know whether a legacy `prio1:` key is stored.
-      await secrets.legacyKey.refreshFlag();
-      // Until Task 10, for the legacy key only.
-      await Future.wait([
-        backfillLastClientId(settings, secrets, engine.keyClientId),
-        // An install from before the server setting: offline, from the key.
-        backfillServerUrl(settings, secrets, engine),
-      ]);
-    }(), const Duration(seconds: 10));
+    // The mode needs to know whether a legacy `prio1:` key is stored.
+    await bounded(
+      'secret store read',
+      secrets.legacyKey.refreshFlag(),
+      const Duration(seconds: 10),
+    );
   } on Object catch (e) {
     // The secure store did not answer: start anyway; a later sync reads it.
     debugPrint('boot: secret store unavailable: ${e.runtimeType}');
@@ -389,10 +383,7 @@ class _PrioAppState extends State<PrioApp> {
       final at = state.matchedLocation;
       // While no mode is chosen only the welcome page and the sign-in pages
       // it opens are reachable.
-      if (welcome &&
-          at != '/welcome' &&
-          !_signInRoutes.contains(at) &&
-          !at.startsWith('/pair/')) {
+      if (welcome && at != '/welcome' && !_signInRoutes.contains(at)) {
         return '/welcome';
       }
       // A sign-in from Welcome stores the mode before its last step (the
@@ -451,8 +442,6 @@ class _PrioAppState extends State<PrioApp> {
         path: '/code',
         builder: (_, _) => const WelcomeSignIn(SignInStart.code),
       ),
-      GoRoute(path: '/pair/create', builder: (_, _) => const CreateKeyScreen()),
-      GoRoute(path: '/pair/join', builder: (_, _) => const JoinFlow()),
     ],
   );
 

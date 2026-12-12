@@ -457,6 +457,13 @@ mod tests {
         // A pending key converts to the core's and back.
         let core: prio_core::rotation::PendingKey = p.clone().try_into().unwrap();
         assert_eq!(PendingKeyDto::from(core), p);
+        // Only the raw form: a pending key is never typed in.
+        let words = PendingKeyDto {
+            key: key_words(c.key.clone()).unwrap(),
+            ..p.clone()
+        };
+        let refused: BridgeResult<prio_core::rotation::PendingKey> = words.try_into();
+        assert_eq!(refused.unwrap_err().kind, "invalid_input");
     }
 
     #[test]

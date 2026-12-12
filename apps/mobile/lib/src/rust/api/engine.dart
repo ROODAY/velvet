@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `engine`, `forward_changes`, `key_config`, `on_own_thread`, `spawn_watch`
+// These functions are ignored because they are not marked as `pub`: `engine`, `forward_changes`, `on_own_thread`, `spawn_watch`
 
 /// How many times the store was really opened in this process. Counted in
 /// debug builds and tests only; a release build always reports 0.
@@ -57,51 +57,13 @@ BigInt revision() => RustLib.instance.api.crateApiEngineRevision();
 Stream<BigInt> watchChanges() =>
     RustLib.instance.api.crateApiEngineWatchChanges();
 
-/// Syncs `key`'s account with `server`.
-Future<SyncResultDto> sync_({required String server, required String key}) =>
-    RustLib.instance.api.crateApiEngineSync(server: server, key: key);
-
-/// Whether joining `key` on `server` needs a question. `last_client_id` is
-/// the uuid of the account this replica last synced with.
-Future<JoinCheckDto> checkJoin({
-  required String server,
-  required String key,
-  String? lastClientId,
-}) => RustLib.instance.api.crateApiEngineCheckJoin(
-  server: server,
-  key: key,
-  lastClientId: lastClientId,
-);
-
-/// Joins `key` on `server` and syncs. Retry with the same arguments after a
-/// failure. With `last_client_id` equal to the key's account and a `mode`,
-/// it runs that mode (the recovery after `history_mismatch`).
-Future<SyncResultDto> join({
-  required String server,
-  required String key,
-  String? lastClientId,
-  JoinModeDto? mode,
-}) => RustLib.instance.api.crateApiEngineJoin(
-  server: server,
-  key: key,
-  lastClientId: lastClientId,
-  mode: mode,
-);
-
-/// Uploads this replica to `server`, which must have no data for `key`'s
-/// account (the core probes and refuses otherwise: `invalid_input`, or
-/// `sync_unreachable` / `sync_rejected` for those answers).
-Future<SyncResultDto> uploadToServer({
-  required String server,
-  required String key,
-}) =>
-    RustLib.instance.api.crateApiEngineUploadToServer(server: server, key: key);
-
 /// Syncs through the session in `cfg`.
 Future<SyncResultDto> syncSession({required SessionConfigDto cfg}) =>
     RustLib.instance.api.crateApiEngineSyncSession(cfg: cfg);
 
-/// [`check_join`] through a session.
+/// Whether joining the session's account needs a question.
+/// `last_client_id` is the uuid of the account this replica last synced
+/// with.
 Future<JoinCheckDto> checkJoinSession({
   required SessionConfigDto cfg,
   String? lastClientId,
@@ -110,7 +72,10 @@ Future<JoinCheckDto> checkJoinSession({
   lastClientId: lastClientId,
 );
 
-/// [`join`] through a session; `mode` also takes `Rejoin`.
+/// Joins the session's account and syncs. Retry with the same arguments
+/// after a failure. With `last_client_id` equal to the account's and a
+/// `mode`, it runs that mode (the recovery after `history_mismatch`);
+/// `mode` also takes `Rejoin`.
 Future<SyncResultDto> joinSession({
   required SessionConfigDto cfg,
   String? lastClientId,
@@ -126,7 +91,9 @@ Future<SyncResultDto> joinSession({
 Future<RejoinDto> rejoin({required SessionConfigDto cfg}) =>
     RustLib.instance.api.crateApiEngineRejoin(cfg: cfg);
 
-/// [`upload_to_server`] through a session.
+/// Uploads this replica to the session's server, which must have no data
+/// for the account (the core probes and refuses otherwise: `invalid_input`,
+/// or `sync_unreachable` / `sync_rejected` for those answers).
 Future<SyncResultDto> uploadSession({required SessionConfigDto cfg}) =>
     RustLib.instance.api.crateApiEngineUploadSession(cfg: cfg);
 
@@ -144,7 +111,7 @@ Future<PendingKeyDto> rotatePrepare({
 /// Empties this device's storage (unsynced changes included).
 Future<void> clear() => RustLib.instance.api.crateApiEngineClear();
 
-/// The server an unfinished `upload_to_server` is for (normalized), if any.
+/// The server an unfinished `upload_session` is for (normalized), if any.
 /// While there is one, syncs and joins to it retry the upload; to any other
 /// server they fail with `upload_pending`, except a `KeepRemote` join.
 Future<String?> pendingUpload() =>

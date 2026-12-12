@@ -317,7 +317,6 @@ class AccountService {
       settings.lastClientId = null;
       settings.lastMoveCheck = null;
       settings.movedNotice = null;
-      settings.pendingUpload = false;
       settings.mode = DeviceMode.welcome;
     }
   });

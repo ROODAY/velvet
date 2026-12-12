@@ -51,49 +51,11 @@ class FakeEngineApi implements EngineApi {
   SyncResultDto syncResult = const SyncResultDto(changed: false);
   JoinCheckDto? joinCheckResult;
 
-  /// Scripted results for the key helpers.
-  String Function(String key) keyClientIdResult = (key) => 'client-of-$key';
-  String generatedKey = 'prio1:generated';
-  KeyInfoDto keyInfoResult = const KeyInfoDto(url: 'http://127.0.0.1:8080');
-
-  /// Replaces [checkKey]'s answer; throw to reject a key.
-  KeyInfoDto Function(String key)? checkKeyFn;
-
-  /// Arguments of every [checkJoin] and [join] call.
-  final List<({String server, String key, String? lastClientId})>
-  checkJoinArgs = [];
-  final List<
-    ({String server, String key, String? lastClientId, JoinModeDto? mode})
-  >
-  joinArgs = [];
-
-  /// The server of every [sync], [uploadToServer], [probeServer] and
-  /// [checkMoved] call, in order.
-  final List<String> syncServers = [];
-  final List<String> uploadServers = [];
-  final List<String> probedServers = [];
-  final List<String> moveChecked = [];
-
-  /// [probeServer]'s answer for a server (default: has data).
-  ServerProbeDto Function(String server) probeResult = (_) =>
-      ServerProbeDto.hasData;
-
-  /// [checkMoved]'s answer for a server (default: no move). Throw to act as
-  /// "couldn't ask".
-  FutureOr<String?> Function(String server) checkMovedResult = (_) => null;
-
   /// [pendingUpload]'s answer.
   String? pendingUploadResult;
 
-  /// Thrown by the next [uploadToServer] only.
-  PrioException? failUploadNext;
-
-  /// Thrown by the next [join] / [sync] only.
-  PrioException? failJoinNext;
-
-  /// When set, [join] and [sync] wait for it.
+  /// When set, [syncSession], [joinSession] and [uploadSession] wait for it.
   Completer<void>? gate;
-  PrioException? failSyncNext;
 
   /// When set, every [checkRepeat] throws it (the core's refusal).
   PrioException? checkRepeatError;
@@ -249,68 +211,6 @@ class FakeEngineApi implements EngineApi {
   }
 
   @override
-  Future<SyncResultDto> sync(String server, String key) {
-    syncServers.add(server);
-    return _async('sync', () async {
-      await gate?.future;
-      final f = failSyncNext;
-      if (f != null) {
-        failSyncNext = null;
-        throw f;
-      }
-      return syncResult;
-    });
-  }
-
-  @override
-  Future<JoinCheckDto> checkJoin(
-    String server,
-    String key,
-    String? lastClientId,
-  ) {
-    checkJoinArgs.add((server: server, key: key, lastClientId: lastClientId));
-    return _async('checkJoin', () => joinCheckResult!);
-  }
-
-  @override
-  Future<SyncResultDto> join(
-    String server,
-    String key,
-    String? lastClientId,
-    JoinModeDto? mode,
-  ) {
-    joinArgs.add((
-      server: server,
-      key: key,
-      lastClientId: lastClientId,
-      mode: mode,
-    ));
-    return _async('join', () async {
-      await gate?.future;
-      final f = failJoinNext;
-      if (f != null) {
-        failJoinNext = null;
-        throw f;
-      }
-      return syncResult;
-    });
-  }
-
-  @override
-  Future<SyncResultDto> uploadToServer(String server, String key) {
-    uploadServers.add(server);
-    return _async('uploadToServer', () async {
-      await gate?.future;
-      final f = failUploadNext;
-      if (f != null) {
-        failUploadNext = null;
-        throw f;
-      }
-      return syncResult;
-    });
-  }
-
-  @override
   Future<String?> pendingUpload() =>
       _async('pendingUpload', () => pendingUploadResult);
 
@@ -328,36 +228,6 @@ class FakeEngineApi implements EngineApi {
       );
     }
     return u;
-  }
-
-  @override
-  Future<ServerProbeDto> probeServer(String server, String clientId) {
-    probedServers.add(server);
-    return _async('probeServer', () => probeResult(server));
-  }
-
-  @override
-  Future<String?> checkMoved(String server, String clientId) {
-    moveChecked.add(server);
-    return _async('checkMoved', () => checkMovedResult(server));
-  }
-
-  @override
-  String keyClientId(String key) {
-    calls.add('keyClientId');
-    return keyClientIdResult(key);
-  }
-
-  @override
-  String generateKey(String url) {
-    calls.add('generateKey:$url');
-    return generatedKey;
-  }
-
-  @override
-  KeyInfoDto checkKey(String key) {
-    calls.add('checkKey');
-    return checkKeyFn?.call(key) ?? keyInfoResult;
   }
 
   @override

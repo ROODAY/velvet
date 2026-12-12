@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/account/session_sync.dart' show syncWithServer;
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/secret_store.dart';
@@ -67,10 +66,8 @@ class Rig {
     sync = SyncController(engine, settings, secrets, clock, debounce: debounce);
   }
 
-  /// Syncs through the session, or the legacy key's.
-  int get syncs =>
-      engine.callsTo('syncSession').length +
-      engine.calls.where((c) => c == 'sync').length;
+  /// Syncs through the session.
+  int get syncs => engine.callsTo('syncSession').length;
 
   /// The servers of the session syncs, in order.
   List<String?> get sessionServers => [
@@ -100,7 +97,7 @@ Future<Rig> rig(
   return r;
 }
 
-/// A 0.3.x device: a legacy key, no account (until Task 10).
+/// A 0.3.x device: a legacy key, no account.
 Future<Rig> legacyRig({bool moveCheckDue = false}) =>
     rig(DeviceMode.synced, legacy: 'prio1:k', moveCheckDue: moveCheckDue);
 
@@ -445,170 +442,20 @@ void moveTests() {
   });
 }
 
-/// A 0.3.x device's key still syncs as before, until Task 10.
+/// A 0.3.x device's key never syncs by itself: the device signs in.
 void legacyTests() {
-  test('a legacy key syncs with the server setting', () async {
-    final r = await legacyRig();
-    r.engine.keyClientIdResult = (_) => 'uuid-9';
-    await r.sync.syncNow();
-    expect(r.engine.syncServers, [oldServer]);
-    expect(r.engine.accountCalls, isEmpty);
-    expect(r.sync.status, SyncStatus.idle);
-    expect(r.settings.lastClientId, 'uuid-9');
-  });
-
-  test('a legacy key without a server: no sync and no request', () async {
-    final r = Rig();
-    await r.init(
-      mode: DeviceMode.synced,
-      legacy: 'prio1:k',
-      server: null,
-      moveCheckDue: true,
-    );
-    await r.sync.syncNow();
-    expect(r.syncs, 0);
-    expect(r.engine.moveChecked, isEmpty);
-    expect(r.sync.status, SyncStatus.error);
-  });
-
   test(
-    'a legacy sync error runs the check; a move found then syncs there',
+    'a legacy key without an account is signed out and syncs nothing',
     () async {
-      final r = await legacyRig();
-      r.engine.failSyncNext = const PrioException('sync_rejected', 'gone');
-      r.engine.checkMovedResult = (s) => s == oldServer ? newServer : null;
+      final r = await legacyRig(moveCheckDue: true);
       await r.sync.syncNow();
-      expect(r.engine.moveChecked, [oldServer]);
-      expect(r.engine.syncServers, [oldServer, newServer]);
-      expect(r.settings.serverUrl, newServer);
-      expect(r.sync.status, SyncStatus.idle);
-      expect(r.sync.takeMovedNotice(), 'new.example.com');
+      expect(r.sync.status, SyncStatus.signedOut);
+      expect(r.engine.calls, isEmpty);
+      expect(r.backend.legacyKey, 'prio1:k');
     },
   );
-
-  test(
-    'resolveMismatch rejoins the stored key and server with the mode',
-    () async {
-      final r = await legacyRig();
-      r.engine.keyClientIdResult = (_) => 'uuid-1';
-      r.engine.failSyncNext = const PrioException('history_mismatch', 'no');
-      await r.sync.syncNow();
-      r.engine.syncResult = const SyncResultDto(changed: true);
-      var changed = 0;
-      r.sync.synced.listen((_) => changed++);
-      await r.sync.resolveMismatch(JoinModeDto.keepRemote);
-      expect(r.engine.joinArgs.single, (
-        server: oldServer,
-        key: 'prio1:k',
-        lastClientId: 'uuid-1',
-        mode: JoinModeDto.keepRemote,
-      ));
-      expect(r.sync.status, SyncStatus.idle);
-      expect(r.sync.mismatchOffer, isFalse);
-      expect(r.sync.lastSynced, r.clock.now());
-      await Future<void>.delayed(Duration.zero);
-      expect(changed, 1);
-    },
-  );
-
-  test('a failed resolveMismatch throws and keeps the offer', () async {
-    final r = await legacyRig();
-    r.engine.failSyncNext = const PrioException('history_mismatch', 'no');
-    await r.sync.syncNow();
-    r.engine.failJoinNext = const PrioException('sync_unreachable', 'down');
-    await expectLater(
-      r.sync.resolveMismatch(JoinModeDto.merge),
-      throwsA(isA<PrioException>()),
-    );
-    expect(r.sync.mismatchOffer, isTrue);
-  });
-
-  test('probe uses the stored key\'s account', () async {
-    final r = await legacyRig();
-    r.engine.probeResult = (_) => ServerProbeDto.noData;
-    expect(await r.sync.probe(newServer), ServerProbeDto.noData);
-    expect(r.engine.probedServers, [newServer]);
-  });
-
-  // The core rebuilds the replica before it uploads, so an upload that fails
-  // part way must never be followed by a plain sync to the old server.
-  test('a failed upload is retried to the new server, never synced to the '
-      'old one', () async {
-    final r = await legacyRig(moveCheckDue: true);
-    r.engine.failUploadNext = const PrioException('sync_unreachable', 'down');
-    await expectLater(
-      r.sync.uploadTo(newServer),
-      throwsA(isA<PrioException>()),
-    );
-    expect(r.settings.serverUrl, newServer);
-    expect(r.settings.pendingUpload, isTrue);
-    expect(r.sync.pendingUploadTo, newServer);
-
-    // Still failing: the next sync retries the upload only.
-    r.engine.failUploadNext = const PrioException('sync_unreachable', 'down');
-    await r.sync.syncNow();
-    expect(r.sync.status, SyncStatus.offline);
-    expect(r.engine.uploadServers, [newServer, newServer]);
-    expect(r.engine.syncServers, isEmpty);
-    expect(r.engine.moveChecked, isEmpty);
-    expect(r.settings.pendingUpload, isTrue);
-
-    // Then it goes through, and syncing is plain again.
-    await r.sync.syncNow();
-    expect(r.engine.uploadServers, [newServer, newServer, newServer]);
-    expect(r.settings.pendingUpload, isFalse);
-    expect(r.sync.status, SyncStatus.idle);
-    await r.sync.syncNow();
-    expect(r.engine.syncServers, [newServer]);
-  });
-
-  test('the background path retries a pending upload the same way', () async {
-    final r = await legacyRig(moveCheckDue: true);
-    r.settings
-      ..serverUrl = newServer
-      ..pendingUpload = true;
-    // The new server has data by now: the core refuses; that is the error.
-    r.engine.failUploadNext = const PrioException(
-      'invalid_input',
-      'invalid input: this server already has data for your account',
-    );
-    await expectLater(
-      syncWithServer(r.engine, r.settings, 'prio1:k', r.clock.now()),
-      throwsA(
-        isA<PrioException>().having((e) => e.kind, 'kind', 'invalid_input'),
-      ),
-    );
-    expect(r.engine.uploadServers, [newServer]);
-    expect(r.engine.syncServers, isEmpty, reason: 'no fallback to any sync');
-    expect(r.settings.pendingUpload, isTrue);
-  });
-
-  test('a legacy upload_pending names the server', () async {
-    final r = await legacyRig();
-    r.engine.pendingUploadResult = newServer;
-    r.engine.failSyncNext = const PrioException('upload_pending', 'no');
-    await r.sync.syncNow();
-    expect(r.sync.status, SyncStatus.uploadPending);
-    expect(r.sync.unfinishedUploadTo, newServer);
-    expect(
-      uploadPendingText(r.sync.unfinishedUploadTo),
-      "This device's upload to new.example.com hasn't finished. Retry it, or "
-      "use the server's tasks.",
-    );
-  });
-
-  test('setServer ends a pending upload and syncs there', () async {
-    final r = await legacyRig();
-    r.settings.pendingUpload = true;
-    await r.sync.setServer(newServer);
-    expect(r.settings.pendingUpload, isFalse);
-    expect(r.settings.serverUrl, newServer);
-    expect(r.engine.syncServers, [newServer]);
-  });
 }
 
-// A sync that never answers must not block a join, its hold or later syncs
-// for ever, and is being offline, not an error.
 void hangGuardTests() {
   test('sync_timeout_is_offline_not_error', () async {
     final r = await rig(DeviceMode.synced);

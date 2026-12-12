@@ -933,7 +933,17 @@ void main() {
 
   testWidgets('sync_waits_while_undo_snackbar_visible', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine, mode: DeviceMode.synced, syncKey: 'k');
+    const account = AccountRecord(
+      email: 'me@example.com',
+      clientId: 'fake-client',
+      keyFormat: 2,
+    );
+    await pumpPrio(
+      tester,
+      engine,
+      account: account,
+      lastClientId: account.clientId,
+    );
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
@@ -941,14 +951,14 @@ void main() {
     // Past the 2 s edit debounce, snackbar still up: no sync yet.
     await tester.pump(const Duration(seconds: 3));
     expect(find.text('Task completed'), findsOneWidget);
-    expect(engine.calls.where((c) => c == 'sync'), isEmpty);
+    expect(engine.callsTo('syncSession'), isEmpty);
     // It closes by timeout: the held sync runs once.
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(find.text('Task completed'), findsNothing);
-    expect(engine.calls.where((c) => c == 'sync'), hasLength(1));
+    expect(engine.callsTo('syncSession'), hasLength(1));
   });
 
   testWidgets('new_command_dismisses_undo_snackbar', (tester) async {

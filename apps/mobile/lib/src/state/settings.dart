@@ -3,9 +3,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../core/engine.dart';
-import 'secret_store.dart';
-
 enum DeviceMode { welcome, local, synced }
 
 enum ThemeChoice { system, light, dark }
@@ -151,21 +148,13 @@ class AppSettings extends ChangeNotifier {
   String? get lastClientId => _prefs.getString('lastClientId');
   set lastClientId(String? v) => _put('lastClientId', v);
 
-  /// The sync server this device syncs with (normalized), stored next to the
-  /// key. The key's own URL only fills it in.
+  /// The sync server this device's account is on (normalized).
   String? get serverUrl => _prefs.getString('serverUrl');
   set serverUrl(String? v) => _put('serverUrl', v);
 
   /// When the server was last asked whether it moved (ms since epoch).
   int? get lastMoveCheck => _prefs.getInt('lastMoveCheck');
   set lastMoveCheck(int? v) => _put('lastMoveCheck', v);
-
-  /// An upload to [serverUrl] was started and has not finished. The core's
-  /// upload rebuilds this replica before it sends anything, so a rebuilt
-  /// replica must only ever go to that server, by retrying the upload; a
-  /// plain sync anywhere would put its whole state over others' changes.
-  bool get pendingUpload => _prefs.getBool('pendingUpload') ?? false;
-  set pendingUpload(bool v) => _put('pendingUpload', v ? true : null);
 
   /// The host the server moved to, until the notice has been shown once.
   String? get movedNotice => _prefs.getString('movedNotice');
@@ -269,40 +258,4 @@ class AppSettings extends ChangeNotifier {
 
   bool get askedNotifications => _prefs.getBool('askedNotifications') ?? false;
   set askedNotifications(bool v) => _put('askedNotifications', v);
-}
-
-/// An install from before `lastClientId` existed has a stored key but no id.
-/// Derive it so a later join can tell "same account" from "different account".
-/// Only for the legacy `prio1:` key (until Task 10).
-Future<void> backfillLastClientId(
-  AppSettings settings,
-  SecretStore secrets,
-  String Function(String key) keyClientId,
-) async {
-  if (settings.lastClientId != null) return;
-  final key = await secrets.legacyKey.read();
-  if (key == null) return;
-  try {
-    settings.lastClientId = keyClientId(key);
-  } on Object {
-    // A malformed stored key: leave it unset. Never report the key itself.
-  }
-}
-
-/// An install from before the server setting existed syncs with the server
-/// named in its key. Fill the setting from the stored key's URL, offline.
-/// A set server wins. Only for the legacy `prio1:` key (until Task 10).
-Future<void> backfillServerUrl(
-  AppSettings settings,
-  SecretStore secrets,
-  EngineApi engine,
-) async {
-  if (settings.serverUrl != null) return;
-  final key = await secrets.legacyKey.read();
-  if (key == null) return;
-  try {
-    settings.serverUrl = engine.normalizeServer(engine.checkKey(key).url);
-  } on Object {
-    // A malformed key or URL: leave it unset (no sync). Never report the key.
-  }
 }

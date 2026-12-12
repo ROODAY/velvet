@@ -104,8 +104,8 @@ Future<TestApp> pumpPrio(
   SyncStatus? status,
   ThemeChoice theme = ThemeChoice.light,
 
-  /// The stored legacy sync key; without one a synced app never reaches the
-  /// engine. A synced app is a legacy-key device (until Task 10).
+  /// The stored legacy `prio1:` key: a synced app without an [account] is a
+  /// 0.3.x device, signed out until it signs in (it never syncs on the key).
   String? syncKey,
 
   /// The device's account: a synced device signed in to it (its session and

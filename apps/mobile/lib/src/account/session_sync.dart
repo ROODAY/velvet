@@ -13,7 +13,7 @@ import '../rust/api/types.dart';
 import '../state/clock.dart';
 import '../state/secret_store.dart';
 import '../state/settings.dart';
-import '../util/join_link.dart' show hostOf;
+import '../util/host.dart';
 
 enum SyncStatus {
   local,
@@ -228,10 +228,13 @@ Future<Attempt> syncAttempt(SessionDeps deps) async {
   final s = deps.settings;
   try {
     if (s.account == null) {
-      // Until Task 10: a 0.3.x device's `prio1:` key syncs as before.
-      final legacy = await deps.secrets.legacyKey.read();
-      if (legacy == null) return const Attempt(SyncStatus.local);
-      return await _legacyAttempt(deps, legacy);
+      // A 0.3.x device's `prio1:` key never syncs by itself: the device
+      // signs in, and the sign-in uses the key.
+      return Attempt(
+        await deps.secrets.legacyKey.read() == null
+            ? SyncStatus.local
+            : SyncStatus.signedOut,
+      );
     }
     final start = await signedSession(s, deps.secrets);
     if (start == null) return const Attempt(SyncStatus.signedOut);
@@ -269,7 +272,7 @@ Future<Attempt> syncAttempt(SessionDeps deps) async {
       return (await _failed(deps, run.x, e))._withSettled(run.settled);
     }
   } on Object catch (e) {
-    // The secure store failed, or the legacy path threw something else.
+    // The secure store failed.
     return _otherFailure(e);
   }
 }
@@ -535,120 +538,16 @@ Future<String?> followSessionMove(
   AppSettings settings,
   SignedSession x,
   DateTime now,
-) => _followMove(
-  settings,
-  x.server,
-  now,
-  () => engine.checkMovedSession(configOf(x)),
-);
-
-Future<String?> _followMove(
-  AppSettings settings,
-  String server,
-  DateTime now,
-  Future<String?> Function() check,
 ) async {
   final String? found;
   try {
-    found = await check();
+    found = await engine.checkMovedSession(configOf(x));
   } on Object {
     return null;
   }
   settings.lastMoveCheck = now.millisecondsSinceEpoch;
-  if (found == null || found == server) return null;
+  if (found == null || found == x.server) return null;
   settings.serverUrl = found;
   settings.movedNotice = hostOf(found);
   return found;
-}
-
-// ---- the legacy `prio1:` key, until Task 10 ----
-
-Future<Attempt> _legacyAttempt(SessionDeps deps, String key) async {
-  final s = deps.settings;
-  if (s.serverUrl == null) {
-    return const Attempt(SyncStatus.error, failure: 'no server');
-  }
-  deps.started?.call();
-  try {
-    final result = await syncWithServer(deps.engine, s, key, deps.clock.now());
-    if (result == null) {
-      return const Attempt(SyncStatus.error, failure: 'no server');
-    }
-    try {
-      final id = deps.engine.keyClientId(key);
-      if (s.lastClientId != id) s.lastClientId = id;
-    } on Object {
-      // Leave lastClientId as it was.
-    }
-    return Attempt(SyncStatus.idle, synced: true, changed: result.changed);
-  } on PrioException catch (e) {
-    final status = statusFor(e.kind);
-    // The legacy route has no session: these kinds can't come from it.
-    return Attempt(
-      status,
-      pendingUpload: status == SyncStatus.uploadPending
-          ? await _pendingUpload(deps.engine)
-          : null,
-      failure: status == SyncStatus.error ? e.kind : null,
-    );
-  }
-}
-
-/// Asks the stored server whether it moved, for the legacy key [key].
-Future<String?> followServerMove(
-  EngineApi engine,
-  AppSettings settings,
-  String key,
-  DateTime now,
-) async {
-  final server = settings.serverUrl;
-  if (server == null) return null;
-  return _followMove(
-    settings,
-    server,
-    now,
-    () => engine.checkMoved(server, engine.keyClientId(key)),
-  );
-}
-
-/// Syncs the legacy [key] with the stored server: first the move check when
-/// it is due, and again right after a sync error (a move found then is
-/// synced to at once). Returns null without a server. Throws the sync's own
-/// error; the move check's failures never replace it. With an upload
-/// pending, retries only that upload.
-Future<SyncResultDto?> syncWithServer(
-  EngineApi engine,
-  AppSettings settings,
-  String key,
-  DateTime now,
-) async {
-  var server = settings.serverUrl;
-  if (server == null) return null;
-  if (settings.pendingUpload) {
-    // An unfinished upload: retry it, only to the server it was for. The
-    // core refuses if that server now has data; that is the error to show.
-    final out = await engine.uploadToServer(server, key);
-    settings.pendingUpload = false;
-    return out;
-  }
-  if (moveCheckDue(settings, now)) {
-    server = await followServerMove(engine, settings, key, now) ?? server;
-  }
-  try {
-    return await engine.sync(server, key);
-  } on Object {
-    final moved = await followServerMove(engine, settings, key, now);
-    if (moved == null) {
-      // The bridge answers "no move" for an unreachable server, so a check
-      // beside a failed sync isn't counted as done: ask again next time.
-      settings.lastMoveCheck = null;
-      rethrow;
-    }
-    try {
-      return await engine.sync(moved, key);
-    } on Object {
-      settings.lastMoveCheck = null;
-      rethrow;
-    }
-  }
 }

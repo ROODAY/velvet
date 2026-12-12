@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../rust/api/types.dart';
@@ -92,13 +93,12 @@ class LegacyKeySecret {
 
   Future<String?> read() => _backend.read(name);
 
-  /// Only the old onboarding (Create / Join) writes one, until Task 10
-  /// removes it. With [deferFlag] the caller sets
-  /// [AppSettings.hasLegacyKey] itself (which turns the mode synced) once it
-  /// has left its page.
-  Future<void> write(String key, {bool deferFlag = false}) async {
+  /// The app never writes one (0.3.x did); tests do, to stand in for a
+  /// 0.3.x device.
+  @visibleForTesting
+  Future<void> write(String key) async {
     await _backend.write(name, key);
-    if (!deferFlag) _settings.hasLegacyKey = true;
+    _settings.hasLegacyKey = true;
   }
 
   Future<void> delete() async {

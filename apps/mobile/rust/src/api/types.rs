@@ -870,12 +870,6 @@ impl From<prio_core::sync::ServerProbe> for ServerProbeDto {
     }
 }
 
-/// What a key reveals: its server URL, never the secret.
-#[derive(Debug, Clone, PartialEq)]
-pub struct KeyInfoDto {
-    pub url: String,
-}
-
 // ---- reminder plan ----
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1142,7 +1136,7 @@ impl TryFrom<PendingKeyDto> for core::rotation::PendingKey {
         Ok(core::rotation::PendingKey {
             client_id: parse_uuid(&p.client_id)?,
             old_client_id: parse_uuid(&p.old_client_id)?,
-            key: core::key::parse_key(&p.key)?.key,
+            key: core::key::parse_raw(&p.key)?,
         })
     }
 }

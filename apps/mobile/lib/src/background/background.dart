@@ -97,8 +97,6 @@ class BackgroundContext {
   Future<void> syncIfSynced() async {
     if (settings.mode != DeviceMode.synced) return;
     try {
-      // Until Task 10: a legacy key's missing server, from the key.
-      await backfillServerUrl(settings, secrets, engine);
       final a = await syncAttempt(
         SessionDeps(
           engine: engine,

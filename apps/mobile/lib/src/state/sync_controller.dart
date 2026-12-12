@@ -4,9 +4,8 @@ import 'package:flutter/foundation.dart';
 
 import '../account/session_sync.dart';
 import '../core/engine.dart';
-import '../rust/api/types.dart';
 import '../util/bounded.dart';
-import '../util/join_link.dart';
+import '../util/host.dart';
 import 'clock.dart';
 import 'secret_store.dart';
 import 'settings.dart';
@@ -134,76 +133,6 @@ class SyncController extends ChangeNotifier {
     final k = _keySettled;
     _keySettled = null;
     return k;
-  }
-
-  /// Reads the legacy `prio1:` key (until Task 10); null when there is none
-  /// or the store fails. The key never leaves this class.
-  Future<String?> _key() async {
-    try {
-      return await _secrets.legacyKey.read();
-    } on Object {
-      return null;
-    }
-  }
-
-  /// What [server] holds for this device's account (the Change dialog's
-  /// Check).
-  Future<ServerProbeDto> probe(String server) async {
-    final key = await _key();
-    if (key == null) throw const PrioException('storage', 'no sync key');
-    return _engine.probeServer(server, _engine.keyClientId(key));
-  }
-
-  /// The server an unfinished upload is for, if any.
-  String? get pendingUploadTo =>
-      _settings.pendingUpload ? _settings.serverUrl : null;
-
-  /// Saves [server] (normalized, and checked to have the account's data)
-  /// and syncs there.
-  Future<void> setServer(String server) async {
-    _settings.pendingUpload = false;
-    _settings.serverUrl = server;
-    _settings.lastMoveCheck = null;
-    await syncNow(reason: 'server');
-  }
-
-  /// Uploads this device's tasks to [server], which has no data for the
-  /// account. The server and a pending-upload marker are saved first: the
-  /// core rebuilds this replica before it sends anything, so if the upload
-  /// fails, later syncs (here or in the background) retry it to [server]
-  /// and never sync the rebuilt replica to the old one. Throws
-  /// [PrioException].
-  Future<void> uploadTo(String server) => _rejoin((key) {
-    _settings.serverUrl = server;
-    _settings.lastMoveCheck = null;
-    _settings.pendingUpload = true;
-    return _engine.uploadToServer(server, key);
-  }, then: () => _settings.pendingUpload = false);
-
-  /// The history-mismatch recovery: rejoins the stored key's account on the
-  /// stored server with [mode]. Throws [PrioException]; the offer stays.
-  Future<void> resolveMismatch(JoinModeDto mode) async {
-    final server = _settings.serverUrl;
-    if (server == null) throw const PrioException('storage', 'no server');
-    await _rejoin(
-      (key) => _engine.join(server, key, _engine.keyClientId(key), mode),
-    );
-  }
-
-  Future<void> _rejoin(
-    Future<SyncResultDto> Function(String key) run, {
-    void Function()? then,
-  }) async {
-    final key = await _key();
-    if (key == null) throw const PrioException('storage', 'no sync key');
-    late SyncResultDto result;
-    await holdForJoin(() async {
-      result = await run(key);
-      then?.call();
-    });
-    lastSynced = _clock.now();
-    _setStatus(SyncStatus.idle);
-    if (result.changed && !_synced.isClosed) _synced.add(null);
   }
 
   /// Runs one sync now. Returns when it is done. Does nothing in local mode or

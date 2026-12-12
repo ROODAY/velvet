@@ -10,7 +10,7 @@ import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
-import '../../util/join_link.dart' show hostOf;
+import '../../util/host.dart';
 import '../account/account_screen.dart' show ResendEmail, removeDeviceData;
 import '../account/key_panel.dart' show CancelRotation, rotationPending;
 import '../account/password_prompt.dart' show passwordErrorText;

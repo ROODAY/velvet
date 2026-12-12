@@ -76,20 +76,11 @@ class Rig {
   /// The server of the `tool/e2e.sh` run.
   String get server => e2eServer()!;
 
-  /// What the Join screen does: check, join (syncing held), keep the key and
-  /// server. Returns the check so a test can assert on what the two sides
-  /// held.
-  Future<JoinCheckDto> join(String key, {JoinModeDto? mode}) async {
-    final check = await engine.checkJoin(server, key, settings.lastClientId);
-    await sync.holdForJoin(() async {
-      await engine.join(server, key, settings.lastClientId, mode);
-      await secrets.legacyKey.write(key);
-      settings.serverUrl = server;
-      settings.lastClientId = engine.keyClientId(key);
-    });
-    settings.mode = DeviceMode.synced;
-    return check;
-  }
+  /// Task 11: was the Join screen's bare-key join (check, join, keep the
+  /// key and server), whose bridge ops are gone; the harness moves to a
+  /// setup code.
+  Future<JoinCheckDto> join(String key, {JoinModeDto? mode}) =>
+      throw UnimplementedError('Task 11: bare-key join was removed');
 }
 
 /// Opens the engine over the app's own directory, like `main()` does. One
