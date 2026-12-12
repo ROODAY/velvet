@@ -76,7 +76,7 @@ Future<Rig> rig({bool session = true, PendingKeyDto? pending}) async {
     engine: r.engine,
     settings: r.settings,
     secrets: r.secrets,
-    deviceName: 'Prio on test',
+    deviceName: () async => 'Prio on test',
   );
   r.service = AccountService(
     engine: r.engine,

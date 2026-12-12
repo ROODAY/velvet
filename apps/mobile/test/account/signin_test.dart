@@ -275,7 +275,7 @@ Future<Rig> fakes({
     engine: r.engine,
     settings: r.settings,
     secrets: r.secrets,
-    deviceName: 'Prio on Pixel 8',
+    deviceName: () async => 'Prio on Pixel 8',
   );
   return r;
 }

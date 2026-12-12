@@ -7,6 +7,7 @@ import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart'
     show historyMismatchText, unknownAccountText;
+import '../account/sign_in_flow.dart' show ReplaceServerDialog, joinOptions;
 import '../scope.dart';
 import 'mismatch_choices.dart';
 import 'pairing.dart';
@@ -234,7 +235,7 @@ class _JoinFlowState extends State<JoinFlow> {
       if (picked != JoinModeDto.keepLocal) return picked;
       final sure = await showDialog<bool>(
         context: context,
-        builder: (_) => const _ReplaceServerDialog(),
+        builder: (_) => const ReplaceServerDialog(),
       );
       if (sure == true) return picked;
       if (!mounted) return null;
@@ -383,25 +384,6 @@ class _JoinFlowState extends State<JoinFlow> {
   ];
 }
 
-class JoinChoice {
-  const JoinChoice(this.mode, this.label, this.help);
-  final JoinModeDto mode;
-  final String label;
-  final String help;
-}
-
-// The web's texts.
-const joinChoices = [
-  JoinChoice(JoinModeDto.merge, 'Merge', mergeHelp),
-  JoinChoice(
-    JoinModeDto.keepLocal,
-    "Keep this device's tasks",
-    'Replace the tasks on the server with this device\'s. Your other devices '
-        'will lose their tasks the next time they sync.',
-  ),
-  JoinChoice(JoinModeDto.keepRemote, "Keep the server's tasks", keepServerHelp),
-];
-
 class _AskDialog extends StatefulWidget {
   const _AskDialog({required this.initial});
   final JoinModeDto initial;
@@ -427,7 +409,7 @@ class _AskDialogState extends State<_AskDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final c in joinChoices)
+              for (final c in joinOptions)
                 RadioListTile<JoinModeDto>(
                   contentPadding: EdgeInsets.zero,
                   value: c.mode,
@@ -446,37 +428,6 @@ class _AskDialogState extends State<_AskDialog> {
         FilledButton(
           onPressed: () => Navigator.pop(context, _choice),
           child: const Text('Continue'),
-        ),
-      ],
-    );
-  }
-}
-
-class _ReplaceServerDialog extends StatelessWidget {
-  const _ReplaceServerDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: const Text('Replace the tasks on the server?'),
-      content: const Text(
-        "The tasks on the server will be removed and replaced with this "
-        "device's. Your other devices will lose their tasks the next time "
-        'they sync.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: scheme.error,
-            foregroundColor: scheme.onError,
-          ),
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('Replace server tasks'),
         ),
       ],
     );

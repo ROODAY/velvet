@@ -1,0 +1,641 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:prio/src/core/engine.dart';
+import 'package:prio/src/rust/api/types.dart';
+import 'package:prio/src/state/settings.dart';
+import 'package:prio/src/ui/device_io.dart';
+
+import '../support/fake_engine.dart';
+import '../support/fake_io.dart';
+import '../support/pump_app.dart';
+
+const _server = 'https://tasks.example.com/sync';
+
+/// 24 words, as the core gives them.
+final _words = List.generate(24, (i) => 'word${i + 1}').join(' ');
+
+FakeEngineApi _engine() {
+  final mine = summary('My Tasks');
+  return FakeEngineApi()
+    ..listsResult = [mine]
+    ..views[mine.key] = view(mine);
+}
+
+final _server$ = find.byKey(const ValueKey('signin-server'));
+final _email = find.byKey(const ValueKey('signin-email'));
+final _password = find.byKey(const ValueKey('signin-password'));
+final _submit = find.byKey(const ValueKey('signin-submit'));
+final _keyField = find.byKey(const ValueKey('key-field'));
+final _codeField = find.byKey(const ValueKey('code-field'));
+
+Future<void> _tap(WidgetTester tester, Finder f) async {
+  await tester.ensureVisible(f);
+  await tester.pumpAndSettle();
+  await tester.tap(f);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapText(WidgetTester tester, String text) =>
+    _tap(tester, find.text(text).last);
+
+bool _enabled(WidgetTester tester, Finder f) =>
+    tester.widget<ButtonStyleButton>(f).onPressed != null;
+
+String _text(WidgetTester tester, Finder f) =>
+    tester.widget<TextField>(f).controller!.text;
+
+/// Fills the form: the server only when given.
+Future<void> _fill(
+  WidgetTester tester, {
+  String? server = _server,
+  String email = 'me@example.com',
+  String password = 'correct horse battery',
+}) async {
+  if (server != null) await tester.enterText(_server$, server);
+  await tester.enterText(_email, email);
+  await tester.enterText(_password, password);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('welcome offers create, sign in, code and local only', (
+    tester,
+  ) async {
+    var left = 0;
+    final app = await pumpPrio(
+      tester,
+      _engine(),
+      mode: DeviceMode.welcome,
+      hooks: AppHooks(onLeftWelcome: () => left++),
+    );
+    expect(find.text('Welcome to Prio'), findsOneWidget);
+    expect(
+      find.text(
+        'Sign in to sync your tasks across devices, or use Prio on this '
+        'device only.',
+      ),
+      findsOneWidget,
+    );
+    for (final b in [
+      'Create account',
+      'Sign in',
+      'Set up with a code',
+      'Use on this device only',
+    ]) {
+      expect(find.text(b), findsOneWidget);
+    }
+    // Each opens its form; back returns.
+    await _tapText(tester, 'Create account');
+    expect(_password, findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Set up with a code');
+    expect(_codeField, findsOneWidget);
+    await _tapText(tester, 'Back');
+    expect(find.text('Welcome to Prio'), findsOneWidget);
+
+    await _tapText(tester, 'Use on this device only');
+    expect(app.settings.mode, DeviceMode.local);
+    expect(find.text('Welcome to Prio'), findsNothing);
+    expect(left, 1);
+  });
+
+  testWidgets('create account shows the words and needs the checkbox', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..answer('keyWords', _words)
+      // A new account has no data for the new key.
+      ..answer('checkSessionKey', KeyFoundDto.noData);
+    var left = 0;
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      hooks: AppHooks(onLeftWelcome: () => left++),
+    );
+    await _tapText(tester, 'Create account');
+    await _fill(tester);
+    await _tap(tester, _submit);
+
+    final signup = engine.callsTo('signup').single;
+    expect(signup.server, _server);
+    expect(signup.args['email'], 'me@example.com');
+    expect(signup.args['deviceName'], 'Prio on test');
+    expect(signup.args['invite'], isNull);
+
+    expect(find.text('Your encryption key, as 24 words:'), findsOneWidget);
+    expect(find.text('word1'), findsOneWidget);
+    expect(find.text('24.'), findsOneWidget);
+    expect(
+      find.text(
+        'Save these in your password manager. Without them, nobody can '
+        'recover your tasks.',
+      ),
+      findsOneWidget,
+    );
+    final cont = find.widgetWithText(FilledButton, 'Continue');
+    expect(_enabled(tester, cont), isFalse);
+    await _tapText(tester, "I've saved them");
+    expect(_enabled(tester, cont), isTrue);
+    await _tap(tester, cont);
+
+    expect(app.settings.mode, DeviceMode.synced);
+    expect(app.settings.account?.email, 'me@example.com');
+    expect(find.text('My Tasks'), findsWidgets); // the board
+    expect(left, 1);
+  });
+
+  testWidgets('copy puts the words on the clipboard', (tester) async {
+    final engine = _engine()..answer('keyWords', _words);
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Create account');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    await _tapText(tester, 'Copy');
+    expect(copied, _words);
+    expect(find.text('Copied'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Copy'), findsOneWidget);
+  });
+
+  testWidgets('the strength meter warns about a weak password and still '
+      'allows it', (tester) async {
+    final engine = _engine()
+      ..answer(
+        'strength',
+        const StrengthDto(
+          score: 1,
+          warning: 'This is a very common password.',
+          suggestions: ['Add another word or two.'],
+        ),
+      );
+    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Create account');
+    await _fill(tester, password: 'password1');
+
+    expect(find.text('Weak'), findsOneWidget);
+    expect(find.text('This is a very common password.'), findsOneWidget);
+    expect(find.text('Add another word or two.'), findsOneWidget);
+    final strength = engine.callsTo('strength').last;
+    expect(strength.args['password'], 'password1');
+    expect(strength.args['inputs'], ['me@example.com', 'me']);
+    expect(_enabled(tester, _submit), isTrue);
+    await _tap(tester, _submit);
+    expect(engine.callsTo('signup'), hasLength(1));
+  });
+
+  testWidgets("under 8 characters can't submit", (tester) async {
+    final engine = _engine();
+    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Create account');
+    await _fill(tester, password: 'short12');
+    expect(find.text('At least 8 characters.'), findsOneWidget);
+    expect(_enabled(tester, _submit), isFalse);
+    expect(engine.callsTo('strength'), isEmpty);
+    await tester.enterText(_password, 'short123');
+    await tester.pumpAndSettle();
+    expect(find.text('At least 8 characters.'), findsNothing);
+    expect(find.text('Strong'), findsOneWidget);
+    expect(_enabled(tester, _submit), isTrue);
+  });
+
+  testWidgets('create shows the invite field and a closed server', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..answer(
+        'accountInfo',
+        const ServerInfoDto(
+          signup: 'invite',
+          smtp: false,
+          emailConfirmation: false,
+          version: 't',
+        ),
+      )
+      ..answer(
+        'accountInfo',
+        const ServerInfoDto(
+          signup: 'closed',
+          smtp: false,
+          emailConfirmation: false,
+          version: 't',
+        ),
+      );
+    await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      serverUrl: _server,
+    );
+    await _tapText(tester, 'Create account');
+    // Prefilled with the last used server, whose info is asked at once.
+    expect(_text(tester, _server$), _server);
+    expect(find.text('Invite code'), findsOneWidget);
+    await tester.enterText(_server$, 'https://closed.example.com');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('Invite code'), findsNothing);
+    expect(find.text("This server doesn't take new accounts."), findsOneWidget);
+    await _fill(tester, server: null);
+    expect(_enabled(tester, _submit), isFalse);
+  });
+
+  testWidgets('sign in with the words reaches the board', (tester) async {
+    final engine = _engine();
+    var left = 0;
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      hooks: AppHooks(onLeftWelcome: () => left++),
+    );
+    await _tapText(tester, 'Sign in');
+    final server = tester.widget<TextField>(_server$);
+    expect(server.keyboardType, TextInputType.url);
+    expect(server.decoration?.hintText, _server);
+    expect(tester.widget<TextField>(_password).obscureText, isTrue);
+    expect(_enabled(tester, _submit), isFalse);
+    await _fill(tester);
+    await _tap(tester, _submit);
+
+    final login = engine.callsTo('login').single;
+    expect(login.server, _server);
+    expect(login.args['password'], 'correct horse battery');
+    expect(
+      find.text(
+        'Enter your encryption key: the 24 words, or the 43-character key.',
+      ),
+      findsOneWidget,
+    );
+    await tester.enterText(_keyField, _words);
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Continue');
+
+    expect(engine.callsTo('parseKey').single.args['text'], _words);
+    expect(app.settings.mode, DeviceMode.synced);
+    expect(await app.secrets.encryptionKey.read(), _words);
+    expect(find.text('My Tasks'), findsWidgets);
+    expect(left, 1);
+  });
+
+  testWidgets('a rejoin says how many changes it added', (tester) async {
+    final engine = _engine()
+      ..answer(
+        'checkJoinSession',
+        const JoinCheckDto(
+          ask: true,
+          sameAccount: false,
+          remoteTasks: 2,
+          localTasks: 3,
+        ),
+      )
+      ..answer('rejoin', const RejoinDto(changed: true, applied: 3));
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      lastClientId: 'old-client',
+    );
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    await tester.enterText(_keyField, _words);
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Continue');
+
+    expect(find.text("Add this device's changes"), findsOneWidget);
+    expect(find.text('Merge'), findsOneWidget);
+    expect(find.text("Keep this device's tasks"), findsOneWidget);
+    expect(find.text("Keep the server's tasks"), findsOneWidget);
+    // Keep this device's tasks asks first; cancelling keeps the question.
+    await _tapText(tester, "Keep this device's tasks");
+    await _tapText(tester, 'Continue');
+    expect(find.text('Replace the tasks on the server?'), findsOneWidget);
+    await _tapText(tester, 'Cancel');
+    expect(find.text('Replace the tasks on the server?'), findsNothing);
+    expect(engine.callsTo('joinSession'), isEmpty);
+
+    await _tapText(tester, "Add this device's changes");
+    await _tapText(tester, 'Continue');
+    expect(engine.callsTo('rejoin'), hasLength(1));
+    expect(app.settings.mode, DeviceMode.synced);
+    expect(
+      find.text('3 changes from this device were added after the key change.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the key field turns off autocorrect', (tester) async {
+    await pumpPrio(tester, _engine(), mode: DeviceMode.welcome);
+    void secret(Finder f) {
+      final t = tester.widget<TextField>(f);
+      expect(t.autocorrect, isFalse);
+      expect(t.enableSuggestions, isFalse);
+      expect(t.textCapitalization, TextCapitalization.none);
+      expect(t.keyboardType, TextInputType.visiblePassword);
+    }
+
+    await _tapText(tester, 'Set up with a code');
+    expect(
+      find.text('Paste the code from Settings → Devices on your other device'),
+      findsOneWidget,
+    );
+    secret(_codeField);
+    await _tapText(tester, 'Back');
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    secret(_keyField);
+  });
+
+  testWidgets('the key step explains wrong input', (tester) async {
+    final engine = _engine()
+      ..fail(
+        'parseKey',
+        const PrioException(
+          'invalid_input',
+          "invalid input: invalid key: these words have a typo: the checksum "
+              "doesn't match",
+        ),
+      )
+      ..fail(
+        'parseKey',
+        const PrioException(
+          'invalid_input',
+          'invalid input: invalid key: this is a pairing code: use it to set '
+              'up the device, not as a key',
+        ),
+      )
+      ..fail(
+        'checkSessionKey',
+        const PrioException(
+          'wrong_key',
+          "This key doesn't unlock this account's tasks.",
+        ),
+      );
+    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+
+    Future<void> tryKey(String text, String error) async {
+      await tester.enterText(_keyField, text);
+      await tester.pumpAndSettle();
+      await _tapText(tester, 'Continue');
+      expect(find.text(error), findsOneWidget);
+      expect(_keyField, findsOneWidget); // still on the key step
+    }
+
+    await tryKey(
+      'typo words',
+      "That isn't a valid key (these words have a typo: the checksum doesn't "
+          'match).',
+    );
+    await tryKey(
+      'prio://pair?x',
+      "That isn't a valid key (this is a pairing code: use it to set up the "
+          'device, not as a key).',
+    );
+    await tryKey(
+      'other words',
+      "This key doesn't unlock this account's tasks.",
+    );
+    // The session stays for the next try.
+    expect(engine.callsTo('logout'), isEmpty);
+    await tester.enterText(_keyField, _words);
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Continue');
+    expect(app.settings.mode, DeviceMode.synced);
+  });
+
+  testWidgets('a scanned code signs in', (tester) async {
+    final engine = _engine()
+      ..answer(
+        'parsePairCode',
+        const PairCodeDto.pair(server: _server, grant: 'g1', key: 'raw-key'),
+      );
+    final io = FakeDeviceIo()..scanned = 'prio://pair?scanned';
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      io: io,
+    );
+    await _tapText(tester, 'Set up with a code');
+    await _tapText(tester, 'Scan a QR code');
+
+    expect(
+      engine.callsTo('parsePairCode').single.args['text'],
+      'prio://pair?scanned',
+    );
+    final redeem = engine.callsTo('redeem').single;
+    expect(redeem.server, _server);
+    expect(redeem.args['grant'], 'g1');
+    expect(app.settings.mode, DeviceMode.synced);
+    expect(await app.secrets.encryptionKey.read(), 'raw-key');
+    expect(find.text('My Tasks'), findsWidgets);
+  });
+
+  testWidgets('a pasted legacy join link moves to sign in with its server', (
+    tester,
+  ) async {
+    const other = 'https://other.example.com/sync';
+    final engine = _engine()
+      ..answer(
+        'parsePairCode',
+        const PairCodeDto.join(
+          server: other,
+          key: 'legacy-key',
+          clientId: 'fake-client',
+        ),
+      );
+    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Set up with a code');
+    await tester.enterText(_codeField, 'prio://join?legacy');
+    await tester.pumpAndSettle();
+    await _tap(tester, _submit);
+
+    expect(find.text('Sign in'), findsWidgets); // the title and the button
+    expect(_text(tester, _server$), other);
+    expect(engine.callsTo('redeem'), isEmpty);
+    await _fill(tester, server: null);
+    await _tap(tester, _submit);
+    expect(engine.callsTo('login').single.server, other);
+    // The link's key was used: no key step.
+    expect(_keyField, findsNothing);
+    expect(app.settings.mode, DeviceMode.synced);
+    expect(await app.secrets.encryptionKey.read(), 'legacy-key');
+  });
+
+  testWidgets('back after the session exists cancels the sign-in', (
+    tester,
+  ) async {
+    final engine = _engine();
+    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    expect(_keyField, findsOneWidget);
+
+    // Cancel: back to the form, the session revoked.
+    await _tapText(tester, 'Cancel');
+    expect(_keyField, findsNothing);
+    expect(_submit, findsOneWidget);
+    expect(engine.callsTo('logout').single.args['token'], 'fake-token');
+
+    // System back from a step does the same.
+    await _tap(tester, _submit);
+    expect(_keyField, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_keyField, findsNothing);
+    expect(engine.callsTo('logout'), hasLength(2));
+
+    // The app bar's back from a step does the same.
+    await _tap(tester, _submit);
+    expect(_keyField, findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(_keyField, findsNothing);
+    expect(engine.callsTo('logout'), hasLength(3));
+
+    // The page going away with a session cancels it too.
+    await _tap(tester, _submit);
+    expect(_keyField, findsOneWidget);
+    GoRouter.of(tester.element(_keyField)).go('/welcome');
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome to Prio'), findsOneWidget);
+    expect(engine.callsTo('logout'), hasLength(4));
+    expect(app.settings.mode, DeviceMode.welcome);
+    expect(await app.secrets.session.read(), isNull);
+  });
+
+  testWidgets('an unreachable server says so and keeps the form', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..fail(
+        'login',
+        const PrioException('sync_unreachable', 'sync server unreachable: x'),
+      );
+    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    expect(find.text("Couldn't reach that address."), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(_text(tester, _server$), _server);
+    expect(_text(tester, _email), 'me@example.com');
+    expect(_text(tester, _password), 'correct horse battery');
+    expect(_enabled(tester, _submit), isTrue);
+    expect(app.settings.mode, DeviceMode.welcome);
+  });
+
+  testWidgets('forgot password sends the reset link', (tester) async {
+    final engine = _engine()
+      ..serverInfoResult = const ServerInfoDto(
+        signup: 'open',
+        smtp: true,
+        emailConfirmation: false,
+        version: 't',
+      );
+    await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      serverUrl: _server,
+    );
+    await _tapText(tester, 'Sign in');
+    await tester.enterText(_email, 'me@example.com');
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Forgot password?');
+    final reset = engine.callsTo('resetRequest').single;
+    expect(reset.server, _server);
+    expect(reset.args['email'], 'me@example.com');
+    expect(
+      find.text('If that address has an account, we sent it a link.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('signup with confirmation waits for the address', (tester) async {
+    final engine = _engine()
+      ..serverInfoResult = const ServerInfoDto(
+        signup: 'open',
+        smtp: true,
+        emailConfirmation: true,
+        version: 't',
+      )
+      ..answer('keyWords', _words);
+    var left = 0;
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      hooks: AppHooks(onLeftWelcome: () => left++),
+    );
+    await _tapText(tester, 'Create account');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    await _tapText(tester, "I've saved them");
+    await _tapText(tester, 'Continue');
+    expect(
+      find.text(
+        'Confirm your email to start syncing. Your tasks are safe on this '
+        'device.',
+      ),
+      findsOneWidget,
+    );
+    expect(app.settings.mode, DeviceMode.synced);
+    await _tapText(tester, 'Continue');
+    expect(find.text('My Tasks'), findsWidgets);
+    expect(left, 1);
+  });
+
+  testWidgets('an unfinished upload elsewhere asks before replacing', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..pendingUploadResult = 'https://old.example.com:8443/sync';
+    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    await tester.enterText(_keyField, _words);
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Continue');
+    expect(
+      find.text(
+        "This device's upload to old.example.com:8443 hasn't finished.",
+      ),
+      findsOneWidget,
+    );
+    await _tapText(tester, "Use the server's tasks");
+    expect(find.text('Replace the tasks on this device?'), findsOneWidget);
+    await _tapText(tester, "Replace this device's tasks");
+    expect(
+      engine.callsTo('joinSession').single.args['mode'],
+      JoinModeDto.keepRemote,
+    );
+    expect(app.settings.mode, DeviceMode.synced);
+  });
+}

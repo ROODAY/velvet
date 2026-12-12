@@ -32,6 +32,7 @@ import 'src/state/views.dart';
 import 'src/util/bounded.dart';
 import 'src/ui/home/home_screen.dart';
 import 'src/ui/lists/new_list_screen.dart';
+import 'src/ui/account/sign_in_flow.dart' show SignInStart;
 import 'src/ui/onboarding/create_key_screen.dart';
 import 'src/ui/onboarding/join_flow.dart';
 import 'src/ui/onboarding/welcome_screen.dart';
@@ -119,15 +120,18 @@ Future<void> _start(Directory dir, String deviceZone) async {
   const clock = Clock();
   final views = ViewsController(engine, clock);
   final sync = SyncController(engine, settings, secrets, clock);
+  // Asked now, awaited only when a sign-in starts: the channel must never
+  // hold up the first frame.
+  final name = bounded(
+    'device name',
+    currentDeviceName(),
+    const Duration(seconds: 5),
+  ).catchError((Object _) => deviceName(null));
   final signIn = SignIn(
     engine: engine,
     settings: settings,
     secrets: secrets,
-    deviceName: await bounded(
-      'device name',
-      currentDeviceName(),
-      const Duration(seconds: 5),
-    ).catchError((Object _) => deviceName(null)),
+    deviceName: () => name,
   );
   final accounts = AccountService(
     engine: engine,
@@ -323,20 +327,31 @@ class _ModeListenable extends ChangeNotifier {
   }
 }
 
+/// The pages Welcome opens to sign in, create an account or use a code.
+const _signInRoutes = {'/signin', '/signup', '/code'};
+
 class _PrioAppState extends State<PrioApp> {
   late final _ModeListenable _mode = _ModeListenable(widget.settings);
-  late final GoRouter _router = GoRouter(
+
+  /// [_router] once built (its first redirect runs while it is built).
+  GoRouter? _built;
+  late final GoRouter _router = _built = GoRouter(
     navigatorKey: widget.navigatorKey,
     refreshListenable: _mode,
     redirect: (context, state) {
       final welcome = widget.settings.mode == DeviceMode.welcome;
       final at = state.matchedLocation;
-      // While no mode is chosen only the welcome page and the Create / Join
-      // pages it opens are reachable.
-      if (welcome && at != '/welcome' && !at.startsWith('/pair/')) {
+      // While no mode is chosen only the welcome page and the sign-in pages
+      // it opens are reachable.
+      if (welcome &&
+          at != '/welcome' &&
+          !_signInRoutes.contains(at) &&
+          !at.startsWith('/pair/')) {
         return '/welcome';
       }
-      if (!welcome && at == '/welcome') return '/';
+      // A sign-in from Welcome stores the mode before its last step (the
+      // unconfirmed one) and leaves by itself.
+      if (!welcome && at == '/welcome' && !_signingIn()) return '/';
       return null;
     },
     routes: [
@@ -352,10 +367,29 @@ class _PrioAppState extends State<PrioApp> {
         builder: (_, _) => const PermissionsScreen(),
       ),
       GoRoute(path: '/welcome', builder: (_, _) => const WelcomeScreen()),
+      GoRoute(
+        path: '/signin',
+        builder: (_, _) => const WelcomeSignIn(SignInStart.signIn),
+      ),
+      GoRoute(
+        path: '/signup',
+        builder: (_, _) => const WelcomeSignIn(SignInStart.create),
+      ),
+      GoRoute(
+        path: '/code',
+        builder: (_, _) => const WelcomeSignIn(SignInStart.code),
+      ),
       GoRoute(path: '/pair/create', builder: (_, _) => const CreateKeyScreen()),
       GoRoute(path: '/pair/join', builder: (_, _) => const JoinFlow()),
     ],
   );
+
+  /// A sign-in page is open over Welcome.
+  bool _signingIn() =>
+      _built?.routerDelegate.currentConfiguration.matches.any(
+        (m) => _signInRoutes.contains(m.matchedLocation),
+      ) ??
+      false;
 
   @override
   void dispose() {

@@ -278,8 +278,9 @@ class SignIn {
   final AppSettings settings;
   final SecretStore secrets;
 
-  /// This device's name on the account's device list.
-  final String deviceName;
+  /// This device's name on the account's device list, asked for when a
+  /// sign-in starts (the platform channel can be slow at boot).
+  final Future<String> Function() deviceName;
 
   SignIn({
     required this.engine,
@@ -761,7 +762,7 @@ class SignIn {
       srv,
       e,
       true,
-      () => engine.signup(srv, e, password, deviceName, invite),
+      () async => engine.signup(srv, e, password, await deviceName(), invite),
       null,
     );
   }
@@ -774,7 +775,7 @@ class SignIn {
       srv,
       e,
       false,
-      () => engine.login(srv, e, password, deviceName),
+      () async => engine.login(srv, e, password, await deviceName()),
       _kept,
     );
   }
@@ -797,7 +798,7 @@ class SignIn {
           srv,
           null,
           false,
-          () => engine.redeem(srv, grant, deviceName),
+          () async => engine.redeem(srv, grant, await deviceName()),
           (key: key, clientId: null),
         );
     }

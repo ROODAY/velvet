@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-/// Shows the camera and pops with the text of the first QR code it sees. The
-/// caller validates it like pasted text.
+/// Shows the camera and pops with the text of the first QR code it sees,
+/// whatever it is: the caller reads it like pasted text (the sign-in says
+/// when it isn't a setup code).
 class QrScanScreen extends StatefulWidget {
   const QrScanScreen({super.key});
 
@@ -48,8 +49,8 @@ class _QrScanScreenState extends State<QrScanScreen> {
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
-                  "The camera isn't available. Go back and paste the key or "
-                  'join link instead.',
+                  "The camera isn't available. Go back and paste the code "
+                  'instead.',
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -60,8 +61,8 @@ class _QrScanScreenState extends State<QrScanScreen> {
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
-                'Point the camera at the QR code in Prio Settings on your '
-                'other device.',
+                'Point the camera at the QR code in Settings → Devices on '
+                'your other device.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.white),
               ),

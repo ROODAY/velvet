@@ -136,7 +136,7 @@ Future<TestApp> pumpPrio(
     engine: engine,
     settings: settings,
     secrets: secrets,
-    deviceName: 'Prio on test',
+    deviceName: () async => 'Prio on test',
   );
   final accounts = AccountService(
     engine: engine,

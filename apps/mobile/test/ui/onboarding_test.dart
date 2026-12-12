@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/settings.dart';
@@ -37,8 +38,21 @@ const _ask = JoinCheckDto(
 PrioException _unreachable() =>
     const PrioException('sync_unreachable', 'sync server unreachable: nope');
 
+/// The old Create / Join pages, which Welcome no longer links to (until
+/// Task 10 removes them): opened by their routes.
+const _oldPages = {
+  'Create new key': '/pair/create',
+  'Join with existing key': '/pair/join',
+};
+
 Future<void> _open(WidgetTester tester, String choice) async {
-  await tester.tap(find.text(choice));
+  final welcome = find.text('Welcome to Prio');
+  final page = _oldPages[choice];
+  if (page != null && welcome.evaluate().isNotEmpty) {
+    unawaited(GoRouter.of(tester.element(welcome)).push(page));
+  } else {
+    await tester.tap(find.text(choice));
+  }
   await tester.pumpAndSettle();
 }
 
@@ -81,8 +95,9 @@ void main() {
       mode: DeviceMode.welcome,
       hooks: AppHooks(onLeftWelcome: () => left++),
     );
-    expect(find.text('Create new key'), findsOneWidget);
-    expect(find.text('Join with existing key'), findsOneWidget);
+    expect(find.text('Create account'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('Set up with a code'), findsOneWidget);
     expect(find.text('Use on this device only'), findsOneWidget);
     expect(left, 0);
 

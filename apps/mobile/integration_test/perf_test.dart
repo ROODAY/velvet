@@ -121,7 +121,7 @@ Future<ViewsController> _pumpPages(
     engine: rig.engine,
     settings: rig.settings,
     secrets: rig.secrets,
-    deviceName: 'Prio on perf',
+    deviceName: () async => 'Prio on perf',
   );
   final accounts = AccountService(
     engine: rig.engine,
