@@ -131,6 +131,13 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     },
     [],
   );
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // What the server offers (signup mode, SMTP): asked for the server in the field when it is settled.
   const [infoFor, setInfoFor] = useState(server);
@@ -187,8 +194,11 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     try {
       const next = await engine.call<SignInStep>(body);
       if (mine !== generation.current) {
-        // Backed out while it ran: a session it made is dropped.
-        if (next.step !== "done" && next.step !== "unconfirmed") engine.call({ op: "signInCancel" }).catch(() => {});
+        // Backed out while it ran: a session it made is dropped. One that finished first signed this device in: say
+        // so (unless the flow is gone), rather than leave a form up.
+        if (next.step === "done") {
+          if (mounted.current) land(next);
+        } else if (next.step !== "unconfirmed") engine.call({ op: "signInCancel" }).catch(() => {});
         return;
       }
       land(next);

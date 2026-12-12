@@ -115,7 +115,22 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   // True while a sign-in, a join or a key replacement runs: the scheduler stays off the engine until it is done.
   let joining = false;
 
+  // A sync's one-shot notices (a settled pending key, changes added) when its result was voided by a newer state: they
+  // ride on the next state instead of being lost.
+  let carried: Pick<SyncState, "keySettled" | "applied"> = {};
+
   function setSyncState(next: SyncState) {
+    if (carried.keySettled !== undefined || carried.applied !== undefined) {
+      // Not onto a device that left its account: they'd be about a key it no longer has.
+      if (next.status !== "local") {
+        next = {
+          ...next,
+          ...(next.keySettled === undefined && carried.keySettled !== undefined && { keySettled: carried.keySettled }),
+          ...(next.applied === undefined && carried.applied !== undefined && { applied: carried.applied }),
+        };
+      }
+      carried = {};
+    }
     syncState = next;
     broadcast({ type: "sync", state: syncState });
   }
@@ -174,7 +189,11 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       isMoved,
       started,
     });
-    if (epoch !== keyEpoch) return;
+    if (epoch !== keyEpoch) {
+      if (attempt.keySettled !== undefined) carried.keySettled = attempt.keySettled;
+      if (attempt.applied !== undefined) carried.applied = attempt.applied;
+      return;
+    }
     if (attempt.error) console.error("prio worker: sync failed", attempt.error);
     setSyncState({
       status: attempt.status,
@@ -215,11 +234,15 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     syncNow();
   }
 
-  /** Runs `f` with the scheduler off the engine (a sign-in, a join, a key replacement); an in-flight sync is voided. */
-  async function exclusive<T>(f: () => Promise<T>): Promise<T> {
+  /**
+   * Runs `f` with the scheduler off the engine (a sign-in, a join, a key replacement); an in-flight sync is voided. With
+   * `voids` false (an op that only reads the session), the in-flight sync finishes and keeps its result: `f` runs after
+   * it, with the key it may have settled.
+   */
+  async function exclusive<T>(f: () => Promise<T>, voids = true): Promise<T> {
     if (joining) throw new Error("A join is in progress");
     joining = true;
-    keyEpoch++;
+    if (voids) keyEpoch++;
     try {
       if (inflight) await inflight.catch(() => undefined);
       return await f();
@@ -251,7 +274,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     try {
       return await f(x);
     } catch (e) {
-      if (toErrorBody(e).kind === "signed_out") {
+      // Only the session that failed: a sign-in may have stored a newer one meanwhile.
+      if (toErrorBody(e).kind === "signed_out" && (await get("session")) === x.token) {
         await del("session");
         keyEpoch++;
         setSyncState({ status: "signed_out", lastSyncedMs: syncState.lastSyncedMs });
@@ -270,24 +294,27 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     return step;
   }
 
-  /** The new key, after `rotateKey`'s commit (or a pending key's settle) went through: adopts it and rejoins. */
-  async function adopt(x: Signed, p: PendingKey, account: Me): Promise<number> {
+  /**
+   * The new key, after `rotateKey`'s commit (or a pending key's settle) went through: adopts it and rejoins. `retry`: the
+   * rejoin failed, so the caller asks for a sync once its exclusive section ends (inside it the scheduler is off).
+   */
+  async function adopt(x: Signed, p: PendingKey, account: Me): Promise<{ applied: number; retry: boolean }> {
     const adopted = await adoptPending(settings, x, p, account);
     try {
       const { applied } = await rejoin(configOf(adopted));
       await finishAdopted(settings, adopted);
       setSyncState({ status: "idle", lastSyncedMs: Date.now() });
-      return applied;
+      return { applied, retry: false };
     } catch (e) {
-      // The key is this device's now; the pending key stays, so the scheduler's next sync rejoins again.
+      // The key is this device's now; the pending key stays, so the next sync rejoins again.
       console.error("prio worker: the key was replaced, but this device couldn't switch to it yet", toErrorBody(e).kind);
-      syncNow();
-      return 0;
+      return { applied: 0, retry: true };
     }
   }
 
   async function rotateKey(password: string): Promise<RotateOutcome> {
-    return exclusive(() =>
+    let retry = false;
+    const out = await exclusive<RotateOutcome>(() =>
       withSession(async (x) => {
         await PrioWasm.checkPassword(x.server, x.token, password);
         // A replacement this device didn't learn the outcome of: settle it first (abort it if it is still open).
@@ -301,7 +328,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
             outcome = pendingOutcome(earlier.client_id, earlier.old_client_id, true, now.client_id);
           }
           if (outcome === "adopt") {
-            const applied = await adopt(x, earlier, now);
+            const r = await adopt(x, earlier, now);
+            retry = r.retry;
+            const applied = r.applied;
             return { outcome: "done", words: PrioWasm.keyWords(earlier.key), applied, earlier: true };
           }
           await del("pendingKey");
@@ -330,10 +359,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           setSyncState({ status: "rotation_unfinished", lastSyncedMs: syncState.lastSyncedMs });
           return { outcome: "unknown" };
         }
-        const applied = await adopt(x, p, { ...account, client_id: p.client_id, key_format: commit.key_format });
-        return { outcome: "done", words: PrioWasm.keyWords(p.key), applied, earlier: false };
+        const r = await adopt(x, p, { ...account, client_id: p.client_id, key_format: commit.key_format });
+        retry = r.retry;
+        return { outcome: "done", words: PrioWasm.keyWords(p.key), applied: r.applied, earlier: false };
       }),
     );
+    if (retry) syncNow();
+    return out;
   }
 
   function scheduleEditSync() {
@@ -403,9 +435,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "deviceMode":
         return deviceModeOf(settings);
       case "setLocalOnly": {
-        if (joining) throw new Error("A join is in progress");
-        await chooseLocalOnly(settings);
-        keyEpoch++;
+        // A signed-out device with an account forgets it (see chooseLocalOnly); a signed-in one is refused.
+        await exclusive(() => chooseLocalOnly(settings));
         setSyncState({ status: "local", lastSyncedMs: null });
         return null;
       }
@@ -416,10 +447,15 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return null;
       case "showKey": {
         const password = req.password;
-        return withSession(async (x) => {
-          await PrioWasm.checkPassword(x.server, x.token, password);
-          return { words: PrioWasm.keyWords(x.key), raw: x.key };
-        });
+        // Exclusive: a key replacement (in any tab) can't hand out the key it is replacing.
+        return exclusive(
+          () =>
+            withSession(async (x) => {
+              await PrioWasm.checkPassword(x.server, x.token, password);
+              return { words: PrioWasm.keyWords(x.key), raw: x.key };
+            }),
+          false,
+        );
       }
       case "testNow":
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testNow is only available in e2e builds");
@@ -517,10 +553,15 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         await PrioWasm.resetConfirm(ownSyncUrl(self.location.origin), req.token, req.password);
         return null;
       case "pairCode":
-        return withSession(async (x) => {
-          const g = JSON.parse(await PrioWasm.pair(x.server, x.token)) as Grant;
-          return { code: PrioWasm.pairLink(x.server, g.grant, x.key), expiresMs: g.expires_ms };
-        });
+        // Exclusive: a key replacement (in any tab) can't hand out the key it is replacing.
+        return exclusive(
+          () =>
+            withSession(async (x) => {
+              const g = JSON.parse(await PrioWasm.pair(x.server, x.token)) as Grant;
+              return { code: PrioWasm.pairLink(x.server, g.grant, x.key), expiresMs: g.expires_ms };
+            }),
+          false,
+        );
       case "rotateKey":
         return rotateKey(req.password);
       case "rotateAbort": {
@@ -529,7 +570,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         const settled = await exclusive(() =>
           withSession(async (x) => {
             await PrioWasm.rotateAbort(x.server, x.token, password);
-            return settleAborted(settings, x, me, adopt);
+            // (A failed rejoin is retried by the sync below.)
+            return settleAborted(settings, x, me, async (y, p, account) => (await adopt(y, p, account)).applied);
           }),
         );
         const keySettled = settled.outcome === "adopted" ? "adopted" : settled.dropped ? "dropped" : undefined;

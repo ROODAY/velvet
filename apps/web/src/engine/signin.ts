@@ -98,6 +98,9 @@ export function createSignIn(deps: SignInDeps) {
   let pending: Pending | null = null;
   // A legacy `prio://join` link's key, kept for the next `login` (rule 1).
   let kept: { key: string; clientId: string } | null = null;
+  // Bumped by every cancel: a sign-in whose session was still being made when a cancel came (from any tab; cancel
+  // doesn't wait for it) sees the bump and ends.
+  let cancels = 0;
 
   const cfgOf = (p: Pending, key = p.key!): SessionConfig => ({
     server: p.server,
@@ -167,6 +170,7 @@ export function createSignIn(deps: SignInDeps) {
    */
   async function start(server: string, email: string | null, signup: boolean, get: () => Promise<Signed>, given: { key: string; clientId: string | null } | null) {
     await drop();
+    const gen = cancels;
     let signed: Signed;
     let confirmation = false;
     try {
@@ -183,7 +187,12 @@ export function createSignIn(deps: SignInDeps) {
         throw e;
       }
     }
-    pending = { server, email, signed, signup, confirmation, before: await s.get("account"), step: null };
+    const before = await s.get("account");
+    if (cancels !== gen) {
+      await revoke(server, signed.token);
+      throw coreError("invalid_input", CANCELLED);
+    }
+    pending = { server, email, signed, signup, confirmation, before, step: null };
     kept = null;
     return run((p) => pickKey(p, given));
   }
@@ -369,6 +378,7 @@ export function createSignIn(deps: SignInDeps) {
     if (pending !== p) throw coreError("invalid_input", CANCELLED);
     const id = p.signed.client_id;
     const thisAccount = await sameAccount(p); // before the server setting is written
+    if (pending !== p) throw coreError("invalid_input", CANCELLED); // cancelled while that ran
     await s.put("encryptionKey", p.key!);
     await s.put("account", { email: p.email, clientId: id, keyFormat: keyFormat(p.signed.key_format) });
     if (joined) await s.put("lastClientId", id);
@@ -459,6 +469,7 @@ export function createSignIn(deps: SignInDeps) {
 
     /** Drops the sign-in in progress (its session is revoked) and a kept legacy link. */
     async cancel(): Promise<void> {
+      cancels++;
       kept = null;
       await drop();
     },

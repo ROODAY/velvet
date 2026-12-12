@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "../core/generated/Me";
-import { type SessionDeps, chooseLocalOnly, deviceModeOf, pendingOutcome, settleAborted, signedSession, syncAttempt } from "./session";
+import { type SessionDeps, chooseLocalOnly, deviceModeOf, forgetAccount, pendingOutcome, settleAborted, signedSession, syncAttempt } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
 const SERVER = "https://tasks.example.com/sync";
@@ -277,9 +277,31 @@ describe("local only", () => {
     expect(await deviceModeOf(s)).toBe("local");
   });
 
-  it("is refused with an account", async () => {
-    const s = createSettings(memoryKv({ account: { email: "a@example.test", clientId: ID, keyFormat: 2 } }));
+  it("is refused while signed in", async () => {
+    const s = createSettings(memoryKv(signedIn));
     await expect(chooseLocalOnly(s)).rejects.toThrow("sign out before choosing local only");
     expect(await deviceModeOf(s)).toBe("synced");
+    expect(await s.get("session")).not.toBeNull();
+  });
+
+  it("a signed-out device forgets its account and keeps its tasks, local", async () => {
+    const pendingKey = { key: NEW_KEY, client_id: NEW_ID, old_client_id: ID };
+    const kv = memoryKv({ ...signedIn, pendingKey });
+    kv.delete("session");
+    const s = createSettings(kv);
+    await chooseLocalOnly(s);
+    expect(await deviceModeOf(s)).toBe("local");
+    for (const name of ["session", "account", "server", "encryptionKey", "lastClientId", "pendingKey", "syncKey"] as const) expect(await s.get(name)).toBeNull();
+  });
+
+  it("forgetting an account keeps another account's pending key", async () => {
+    const pendingKey = { key: NEW_KEY, client_id: NEW_ID, old_client_id: OTHER };
+    const kv = memoryKv({ ...signedIn, pendingKey });
+    kv.delete("session");
+    const s = createSettings(kv);
+    await forgetAccount(s);
+    expect(await s.get("pendingKey")).toEqual(pendingKey);
+    expect(await s.get("account")).toBeNull();
+    expect(await s.get("lastClientId")).toBeNull();
   });
 });

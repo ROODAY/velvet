@@ -4,10 +4,18 @@ import { EngineError } from "../engine/rpc";
 
 export const WRONG_PASSWORD = "That password isn't right.";
 
-/** A failed account request as a sentence: the server's `wrong_password` in Prio's words, anything else as it came. */
+/**
+ * A failed account request as a sentence: the server's `wrong_password` in Prio's words, invalid input without its
+ * prefix, anything else as it came.
+ */
 export function passwordErrorText(e: unknown): string {
   if (e instanceof EngineError && e.code === "wrong_password") return WRONG_PASSWORD;
-  return e instanceof Error ? e.message : String(e);
+  const m = e instanceof Error ? e.message : String(e);
+  // The core's "invalid input: " prefix is for logs: the person reads the sentence after it.
+  const other = /^invalid input: (.*)$/s.exec(m)?.[1];
+  if (other === undefined) return m;
+  const t = other.charAt(0).toUpperCase() + other.slice(1);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
 }
 
 type Props = {

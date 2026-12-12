@@ -363,6 +363,47 @@ describe("sign-in", () => {
     expect(f.log.filter((l) => l === "logout")).toHaveLength(1);
   });
 
+  it("a cancel while the session is being made ends the sign-in", async () => {
+    let finish = () => {};
+    let asked = false;
+    const signed = { token: TOKEN, client_id: ID, key_format: 2 };
+    const f = fakes({}, {}, {
+      login: () => {
+        asked = true;
+        return new Promise((resolve) => (finish = () => resolve(signed)));
+      },
+    });
+    const step = f.signIn.login(SERVER, EMAIL, "pw");
+    await expect.poll(() => asked).toBe(true);
+    await f.signIn.cancel();
+    finish();
+    await expect(step).rejects.toThrow("the sign-in was cancelled");
+    expect(f.log).toEqual(["logout"]);
+    expect(f.kv.size).toBe(0);
+  });
+
+  it("a cancel while the sign-in is being stored stores no session", async () => {
+    // The device's own account: the stored key, a sync (no question), then the store, whose same-account check reads
+    // the server setting. That read is held until the cancel.
+    const kv = memoryKv({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID });
+    const get = kv.get;
+    let finish = () => {};
+    let held = false;
+    kv.get = (name) => {
+      if (name !== "server" || held) return get(name);
+      held = true;
+      return new Promise((resolve) => (finish = () => void get(name).then(resolve)));
+    };
+    const f = fakes({}, {}, { settings: createSettings(kv) });
+    const step = f.signIn.login(SERVER, EMAIL, "pw");
+    await expect.poll(() => held).toBe(true);
+    await f.signIn.cancel();
+    finish();
+    await expect(step).rejects.toThrow("the sign-in was cancelled");
+    expect(kv.data.has("session")).toBe(false);
+    expect(f.log.filter((l) => l === "logout")).toHaveLength(1);
+  });
+
   it("an unconfirmed or disabled account says so before the key step", async () => {
     const f = fakes({}, {}, {
       probeSession: () => Promise.resolve("refused"),

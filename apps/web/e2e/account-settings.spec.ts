@@ -242,6 +242,63 @@ test("delete account leaves the device local with its tasks", async ({ freshPage
   ).rejects.toThrow();
 });
 
+test("signed out after the account was deleted elsewhere: use on this device only keeps the tasks", async ({ freshPage: a }) => {
+  await signedUpWithTask(a, "Shared");
+  const b = await pairedDevice(a);
+  try {
+    await expect(taskTitle(b, "Shared")).toBeVisible({ timeout: 15_000 });
+    await add(b, "Only on b");
+    await a.evaluate((p) => window.__prio!.call({ op: "deleteAccount", password: p }), TEST_PASSWORD);
+
+    expect((await sync(b)).status).toBe("signed_out");
+    const settings = await openSettings(b);
+    await expect(settings.getByText("Signed out. Sign in again to keep syncing.")).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await settings.getByRole("button", { name: "Use on this device only" }).click();
+    await expect(settings.getByRole("button", { name: "Turn on sync" })).toBeVisible();
+    expect(await deviceMode(b)).toBe("local");
+    expect(await account(b)).toBeNull();
+    await settings.getByRole("button", { name: "Close" }).click();
+    await expect(taskTitle(b, "Shared")).toBeVisible();
+    await expect(taskTitle(b, "Only on b")).toBeVisible();
+    await b.reload();
+    await expect(taskTitle(b, "Only on b")).toBeVisible();
+    expect(await deviceMode(b)).toBe("local");
+  } finally {
+    await b.context().close();
+  }
+});
+
+test("signed out: remove this device's data shows welcome", async ({ freshPage: a }) => {
+  await signedUpWithTask(a, "Shared");
+  const b = await pairedDevice(a);
+  try {
+    const id = (await sessions(b)).find((s) => s.current)!.id;
+    await a.evaluate((sessionId) => window.__prio!.call({ op: "revokeSession", sessionId }), id);
+    expect((await sync(b)).status).toBe("signed_out");
+
+    const settings = await openSettings(b);
+    await settings.getByRole("button", { name: "Remove this device's data" }).click();
+    const confirm = b.getByRole("dialog", { name: "Remove this device's tasks and key?" });
+    await expect(confirm.getByText("Tasks that haven't synced are lost.")).toBeVisible();
+    await expect(confirm.getByRole("button", { name: "Export" })).toBeVisible();
+    // Cancel changes nothing.
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toBeHidden();
+    expect(await account(b)).toMatchObject({ signedIn: false });
+
+    await settings.getByRole("button", { name: "Remove this device's data" }).click();
+    await confirm.getByRole("button", { name: "Remove data" }).click();
+    await expect(b.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+    expect(await account(b)).toBeNull();
+    expect(await deviceMode(b)).toBe("welcome");
+    // The account and a's tasks are untouched.
+    expect((await sync(a)).status).toBe("idle");
+  } finally {
+    await b.context().close();
+  }
+});
+
 test("email unconfirmed shows and resend answers", async ({ freshPage: page }) => {
   test.setTimeout(90_000);
   const sink = await startSmtpSink();

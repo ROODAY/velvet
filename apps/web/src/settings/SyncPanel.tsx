@@ -8,8 +8,7 @@ import { CancelRotation } from "../account/KeyPanel";
 import { syncNeedsAction, syncText, useNow } from "../app/SyncStatus";
 import { ownSyncUrl } from "../lib/server";
 import { useEngine, useSyncState } from "../state/EngineProvider";
-import { changesAdded } from "../engine/signin";
-import { useSnack } from "../tasks/Snackbar";
+import { passwordErrorText } from "../account/PasswordPrompt";
 import { ExportButton } from "./ImportExport";
 
 const help = (mode: "KeepRemote" | "Merge") => CHOICES.find((c) => c.mode === mode)!.help;
@@ -34,7 +33,7 @@ function useOp() {
     try {
       return await engine.call<T>(body);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(passwordErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -52,11 +51,8 @@ function useOp() {
  */
 export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendingUpload?: string | null; rejoin?: boolean }) {
   const { ready, busy, error, run } = useOp();
-  const snack = useSnack();
-  const addChanges = async () => {
-    const r = await run<{ applied: number }>({ op: "resolveSession", mode: "Rejoin" });
-    if (r !== undefined && r.applied > 0) snack(changesAdded(r.applied));
-  };
+  // (How many changes were added is said by the page's notice, from the sync state.)
+  const addChanges = () => run({ op: "resolveSession", mode: "Rejoin" });
   const [confirming, setConfirming] = useState(false);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -157,10 +153,53 @@ function Offer({ state, account }: { state: SyncState; account: AccountState }) 
 }
 
 /**
+ * Signed out of an account, the ways out besides signing in again (the account was deleted elsewhere, its new key is
+ * lost, or this shared device was revoked): use Prio on this device only (the account is forgotten, every task stays),
+ * or remove this device's tasks and key (after a confirmation that offers Export first).
+ */
+function LeaveAccount() {
+  const { ready, busy, error, run } = useOp();
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+        <Button variant="outlined" disabled={!ready || busy} onClick={() => void run({ op: "setLocalOnly" })}>
+          Use on this device only
+        </Button>
+        <Button color="error" disabled={!ready || busy} onClick={() => setConfirming(true)}>
+          Remove this device's data
+        </Button>
+      </Box>
+      <Typography variant="body2" color="text.secondary">
+        Use on this device only: this device forgets the account and keeps every task, stored only here.
+      </Typography>
+      {error && <Alert severity="error">{error}</Alert>}
+      <ConfirmDialog
+        open={confirming}
+        title="Remove this device's tasks and key?"
+        message="Tasks that haven't synced are lost. Export them first if you need them."
+        confirmLabel="Remove data"
+        destructive
+        busy={busy}
+        onConfirm={() => {
+          void run({ op: "signOut", removeData: true }).then(() => setConfirming(false));
+        }}
+        onClose={() => setConfirming(false)}
+      >
+        <Box sx={{ mt: 2 }}>
+          <ExportButton />
+        </Box>
+      </ConfirmDialog>
+    </Box>
+  );
+}
+
+/**
  * Settings → Sync on a device with an account: the status and Sync now; who is signed in and "Account and devices"
- * (or, signed out, Sign in to the same account); and what to do about a status that needs it. A 0.3.x device (a
- * `prio1:` key, no account yet) is signed out: it can sign in to any account (the worker uses the key for its own),
- * create one when the server takes signups, or use Prio on this device only (the key goes, every task stays).
+ * (or, signed out, Sign in to the same account, use Prio on this device only, or remove this device's data); and what
+ * to do about a status that needs it. A 0.3.x device (a `prio1:` key, no account yet) is signed out: it can sign in to
+ * any account (the worker uses the key for its own), create one when the server takes signups, or use Prio on this
+ * device only (the key goes, every task stays).
  */
 export function SyncedPanel() {
   const engine = useEngine();
@@ -251,6 +290,7 @@ export function SyncedPanel() {
           )}
         </Box>
       )}
+      {loaded && account !== null && !account.signedIn && signingIn === null && <LeaveAccount />}
       {account !== null && signingIn !== null && <SignInFlow start="signin" server={account.server} email={account.email} fixedServer onDone={done} onBack={done} />}
       {account === null && signingIn !== null && <SignInFlow start={signingIn} onDone={done} onBack={done} />}
       <AccountDialog open={accountOpen} onClose={() => setAccountOpen(false)} />
