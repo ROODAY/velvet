@@ -189,7 +189,7 @@ String keyWords({required String raw}) =>
 ParsedKeyDto parseKey({required String text}) =>
     RustLib.instance.api.crateApiAccountParseKey(text: text);
 
-/// A `prio://pair` code. A 0.3.x `prio://join` link is refused.
+/// A `prio://pair` code. A 0.3.x `prio://join` link gets the core's message.
 PairCodeDto parsePairCode({required String text}) =>
     RustLib.instance.api.crateApiAccountParsePairCode(text: text);
 
