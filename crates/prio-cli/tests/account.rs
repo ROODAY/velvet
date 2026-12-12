@@ -1053,6 +1053,8 @@ fn links_and_keys_from_03_get_the_core_messages() {
     assert!(err.contains(link_msg), "{err}");
     let err = fail_in(a, &["join"], "prio1:abc\n");
     assert!(err.contains(key_msg), "{err}");
+    let err = fail(a, &["join", "prio1:abc"]);
+    assert!(err.contains(key_msg), "{err}");
     assert!(!a.join("session.token").exists() && !a.join("account.json").exists());
 
     let Some(srv) = spawn_prio_server() else {
@@ -1062,6 +1064,12 @@ fn links_and_keys_from_03_get_the_core_messages() {
     let out = login(a, &srv.url, &acct.email, &["prio1:abc"], &[]);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(out.stderr.contains(key_msg), "{}", out.all());
+    // A 0.3 link at the key prompt: the message alone, no `prio join` hint.
+    let out = login(a, &srv.url, &acct.email, &["prio://join?key=x"], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains(link_msg), "{}", out.all());
+    assert!(!out.stderr.contains("prio join"), "{}", out.all());
+    assert!(!out.stderr.contains(".."), "{}", out.all());
     assert!(!a.join("session.token").exists() && !a.join("account.json").exists());
 }
 

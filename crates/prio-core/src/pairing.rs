@@ -87,6 +87,10 @@ impl PairCode {
         if is_link_from_03(&t) {
             return Err(PrioError::InvalidInput(LINK_FROM_03.into()));
         }
+        // A Prio 0.3 key pasted where the code goes: the key's message.
+        if t.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("prio1:")) {
+            return Err(PrioError::InvalidInput(crate::key::KEY_FROM_03.into()));
+        }
         let Some(rest) = t
             .get(..7)
             .filter(|p| p.eq_ignore_ascii_case("prio://"))
@@ -190,6 +194,18 @@ mod tests {
                     assert_eq!(m, LINK_FROM_03);
                 }
                 other => panic!("{link}: expected InvalidInput, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_03_key_gets_the_key_message() {
+        for input in ["prio1:abc", " PRIO1:abc\n", "prio1:"] {
+            match PairCode::parse(input) {
+                Err(PrioError::InvalidInput(m)) => {
+                    assert_eq!(m, crate::key::KEY_FROM_03, "{input}")
+                }
+                other => panic!("{input}: expected InvalidInput, got {other:?}"),
             }
         }
     }

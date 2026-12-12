@@ -13,7 +13,7 @@ use prio_core::account::{AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SignedIn, 
 use prio_core::engine::Engine;
 use prio_core::join::JoinMode;
 use prio_core::key::{EncryptionKey, KEY_FROM_03, KeyFormat, parse_key};
-use prio_core::pairing::PairCode;
+use prio_core::pairing::{LINK_FROM_03, PairCode};
 use prio_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
 use prio_core::sync::{
     KeyCheck, ServerProbe, ServerUrl, Session, SyncConfig, SyncOutcome, check_key,
@@ -193,7 +193,9 @@ fn pick_key(
                 .trim()
                 .get(..7)
                 .is_some_and(|p| p.eq_ignore_ascii_case("prio://"));
-            if pair {
+            // A 0.3 link is refused by `join` too: its message stands alone.
+            let from_03 = matches!(&e, PrioError::InvalidInput(m) if m == LINK_FROM_03);
+            if pair && !from_03 {
                 anyhow!("{e}. Run `prio join <code>` instead.")
             } else {
                 e.into()
