@@ -179,6 +179,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - The hidden CLI legacy commands (`key-generate`, `key-set`, `key-info`) stay until `tool/e2e.sh` stops using them.
 - The rejoin guard still counts tasks, not lists (ruling R12, above).
 - Until plan 4, the web and Android can't share an account: the manual pass's section D runs with the web and the CLI.
+- Include a task (owner, 2026-12-11): replace `apps/web/e2e/onboarding.spec.ts`'s fixed 65 s wait past the worker's 60 s sync timer with Playwright's `page.clock`.
 
 **Plan 2 checked end to end (2026-12-11)** against the `prio-server` image in WSL (`ALLOW_ANY_CLIENT`, `SIGNUP=open`), following the manual checklist:
 - automated: `cargo test --workspace`, clippy and fmt (native and wasm), web unit tests (117) and Playwright on all browsers (522 passed, 4 skipped), `flutter test` (370 passed, 4 skipped);
@@ -244,6 +245,7 @@ Minor items from plan 3's reviews, left for later (details in `.superpowers/sdd/
 
 ### Smaller loose ends
 - **Web download size pass (owner, 2026-12-11):** plan 3 moved the strength meter into its own lazily loaded wasm. Current sizes (`gzip -9`): main `prio_wasm_bg.wasm` 1,473,026 bytes, `prio_strength_bg.wasm` 976,131 bytes. The strength module costs about +309 KB gzip compared with living inside prio-wasm (it duplicates std, regex and serde_json and keeps its name section). `wasm-opt` has been off since `ec5435e`, with no recorded reason; turning it on needs the Binaryen download, which needs the owner's OK. The pass measures size **and** speed per option (wasm-opt levels, LTO, `opt-level = "s"` / `"z"`, `codegen-units`) on both wasm files, then looks at the React/MUI bundle and whether more screens (Settings, the account dialog, import) can load on demand.
+- **Test suite speed pass (owner asked, 2026-12-11):** Playwright runs with `workers: 1` (since `d9e55b9`, reason unrecorded): about 180 tests × 3 browsers run serially, and each test's signup pays Argon2. `apps/web/e2e/migration.spec.ts`'s 2.5 s sleeps are pure waiting (onboarding.spec.ts's 65 s wait is a plan 4 task, below "For plan 4"). Consider parallel workers (check the shared sync server and fixed ports first), one account per file where the tests don't change it, and running fewer of the older UI specs on Firefox and WebKit.
 - **Recoverable trash (deferred, owner's idea, 2026-12-11):** deleted tasks recoverable for a while before they expire. That needs Prio's own expiry, with its own window, in place of TaskChampion's fixed 180 days.
 - **Licenses (audit 2026-12-11):** nothing blocks a paid hosting-only service. Before distributing:
   - ship third-party notices with the web bundle and the APK (there are none yet; tools like cargo-about need the owner's OK), and add a licenses page in the app;
