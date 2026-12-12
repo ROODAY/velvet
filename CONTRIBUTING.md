@@ -88,4 +88,4 @@ When a release changes what self-hosters run, update the image tags in `deploy/d
 ## Maintenance
 
 - **Image updates in deployments:** the web image's tags are semver, so a deployment that pins `X.Y.Z` can let a tool such as Renovate propose the bumps.
-- **Sync server upgrades:** read the [TaskChampion release notes](https://github.com/GothenburgBitFactory/taskchampion-sync-server/releases) before upgrading the sync server. A change to the sync protocol must reach `prio-core` (and a release of the apps) before the server moves, in `deploy/docker-compose.yml` and in any deployment.
+- **Sync protocol upgrades:** prio-server embeds TaskChampion's sync server crate. Read the [TaskChampion release notes](https://github.com/GothenburgBitFactory/taskchampion-sync-server/releases) before bumping it. A change to the sync protocol must reach `prio-core` (and a release of the apps) before the server moves, in `deploy/docker-compose.yml` and in any deployment.
