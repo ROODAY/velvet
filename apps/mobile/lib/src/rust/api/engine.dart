@@ -97,6 +97,53 @@ Future<SyncResultDto> uploadToServer({
 }) =>
     RustLib.instance.api.crateApiEngineUploadToServer(server: server, key: key);
 
+/// Syncs through the session in `cfg`.
+Future<SyncResultDto> syncSession({required SessionConfigDto cfg}) =>
+    RustLib.instance.api.crateApiEngineSyncSession(cfg: cfg);
+
+/// [`check_join`] through a session.
+Future<JoinCheckDto> checkJoinSession({
+  required SessionConfigDto cfg,
+  String? lastClientId,
+}) => RustLib.instance.api.crateApiEngineCheckJoinSession(
+  cfg: cfg,
+  lastClientId: lastClientId,
+);
+
+/// [`join`] through a session; `mode` also takes `Rejoin`.
+Future<SyncResultDto> joinSession({
+  required SessionConfigDto cfg,
+  String? lastClientId,
+  JoinModeDto? mode,
+}) => RustLib.instance.api.crateApiEngineJoinSession(
+  cfg: cfg,
+  lastClientId: lastClientId,
+  mode: mode,
+);
+
+/// Replays this device's unsynced edits onto the account's new history
+/// (after a key rotation).
+Future<RejoinDto> rejoin({required SessionConfigDto cfg}) =>
+    RustLib.instance.api.crateApiEngineRejoin(cfg: cfg);
+
+/// [`upload_to_server`] through a session.
+Future<SyncResultDto> uploadSession({required SessionConfigDto cfg}) =>
+    RustLib.instance.api.crateApiEngineUploadSession(cfg: cfg);
+
+/// Starts a key rotation and uploads the account's tasks under a new key
+/// (`rotation::prepare`). Keep the pending key until `rotate_commit` says
+/// what happened. A failure changed nothing on this device.
+Future<PendingKeyDto> rotatePrepare({
+  required SessionConfigDto cfg,
+  required String password,
+}) => RustLib.instance.api.crateApiEngineRotatePrepare(
+  cfg: cfg,
+  password: password,
+);
+
+/// Empties this device's storage (unsynced changes included).
+Future<void> clear() => RustLib.instance.api.crateApiEngineClear();
+
 /// The server an unfinished `upload_to_server` is for (normalized), if any.
 /// While there is one, syncs and joins to it retry the upload; to any other
 /// server they fail with `upload_pending`, except a `KeepRemote` join.

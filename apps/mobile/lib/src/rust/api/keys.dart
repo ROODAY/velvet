@@ -46,3 +46,9 @@ Future<String?> checkMoved({
   server: server,
   clientId: clientId,
 );
+
+/// [`check_moved`] for a session: the server's new address (normalized)
+/// when the session's server answers with a move to a server that has the
+/// account's data; `None` otherwise, including when it can't be reached.
+Future<String?> checkMovedSession({required SessionConfigDto cfg}) =>
+    RustLib.instance.api.crateApiKeysCheckMovedSession(cfg: cfg);

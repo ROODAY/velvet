@@ -1,5 +1,6 @@
 //! The engine singleton and everything that reads or drives it.
 
+use super::account::session_config;
 use super::types::*;
 use crate::frb_generated::StreamSink;
 use chrono::NaiveTime;
@@ -241,6 +242,88 @@ pub async fn upload_to_server(server: String, key: String) -> BridgeResult<SyncR
     .await
 }
 
+/// Syncs through the session in `cfg`.
+pub async fn sync_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
+    let c = session_config(cfg)?;
+    let out = engine()?.sync(c.sync).await?;
+    Ok(SyncResultDto {
+        changed: out.changed,
+    })
+}
+
+/// [`check_join`] through a session.
+pub async fn check_join_session(
+    cfg: SessionConfigDto,
+    last_client_id: Option<String>,
+) -> BridgeResult<JoinCheckDto> {
+    let c = session_config(cfg)?;
+    let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
+    Ok(engine()?.check_join(c.sync, last).await?.into())
+}
+
+/// [`join`] through a session; `mode` also takes `Rejoin`.
+pub async fn join_session(
+    cfg: SessionConfigDto,
+    last_client_id: Option<String>,
+    mode: Option<JoinModeDto>,
+) -> BridgeResult<SyncResultDto> {
+    let c = session_config(cfg)?;
+    let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
+    let out = engine()?.join(c.sync, last, mode.map(Into::into)).await?;
+    Ok(SyncResultDto {
+        changed: out.changed,
+    })
+}
+
+/// Replays this device's unsynced edits onto the account's new history
+/// (after a key rotation).
+pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
+    let c = session_config(cfg)?;
+    let out = engine()?.rejoin(c.sync).await?;
+    Ok(RejoinDto {
+        changed: out.changed,
+        applied: u32::try_from(out.applied).unwrap_or(u32::MAX),
+    })
+}
+
+/// [`upload_to_server`] through a session.
+pub async fn upload_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
+    let c = session_config(cfg)?;
+    let e = engine()?;
+    // The core probes the server first, which is not `Send`.
+    on_own_thread(move || async move {
+        let out = e.upload_to_server(c.sync).await?;
+        Ok(SyncResultDto {
+            changed: out.changed,
+        })
+    })
+    .await
+}
+
+/// Starts a key rotation and uploads the account's tasks under a new key
+/// (`rotation::prepare`). Keep the pending key until `rotate_commit` says
+/// what happened. A failure changed nothing on this device.
+pub async fn rotate_prepare(
+    cfg: SessionConfigDto,
+    password: String,
+) -> BridgeResult<PendingKeyDto> {
+    let c = session_config(cfg)?;
+    let e = engine()?;
+    let api = super::account::api(&c.server)?;
+    on_own_thread(move || async move {
+        let p = prio_core::rotation::prepare(&e, &api, &c.session, &password, &c.sync)
+            .await
+            .map_err(PrioError::from)?;
+        Ok(p.pending.into())
+    })
+    .await
+}
+
+/// Empties this device's storage (unsynced changes included).
+pub async fn clear() -> BridgeResult<()> {
+    Ok(engine()?.clear().await?)
+}
+
 /// The server an unfinished `upload_to_server` is for (normalized), if any.
 /// While there is one, syncs and joins to it retry the upload; to any other
 /// server they fail with `upload_pending`, except a `KeepRemote` join.
@@ -354,5 +437,58 @@ mod tests {
             String::new(),
         ));
         send(set_tz(String::new()));
+
+        use super::super::account as a;
+        let cfg = || SessionConfigDto {
+            server: String::new(),
+            token: String::new(),
+            client_id: String::new(),
+            key: String::new(),
+            key_format: 2,
+        };
+        let s = String::new;
+        send(sync_session(cfg()));
+        send(check_join_session(cfg(), None));
+        send(join_session(cfg(), None, None));
+        send(rejoin(cfg()));
+        send(upload_session(cfg()));
+        send(rotate_prepare(cfg(), s()));
+        send(clear());
+        send(super::super::keys::check_moved_session(cfg()));
+        send(a::account_info(s()));
+        send(a::signup(s(), s(), s(), s(), None));
+        send(a::login(s(), s(), s(), s()));
+        send(a::redeem(s(), s(), s()));
+        send(a::logout(s(), s()));
+        send(a::me(s(), s()));
+        send(a::sessions(s(), s()));
+        send(a::revoke_session(s(), s(), 0));
+        send(a::create_token(
+            s(),
+            s(),
+            s(),
+            vec![],
+            TokenExpiryDto::Never,
+        ));
+        send(a::change_password(s(), s(), s(), s(), vec![]));
+        send(a::check_password(s(), s(), s()));
+        send(a::set_taskwarrior(s(), s(), true));
+        send(a::verify_resend(s(), s()));
+        send(a::reset_request(s(), s()));
+        send(a::pair(s(), s()));
+        send(a::rotate_abort(s(), s(), s()));
+        send(a::rotate_commit(
+            s(),
+            s(),
+            s(),
+            PendingKeyDto {
+                client_id: s(),
+                old_client_id: s(),
+                key: s(),
+            },
+        ));
+        send(a::delete_account(s(), s(), s()));
+        send(a::probe_session(cfg()));
+        send(a::check_session_key(cfg()));
     }
 }

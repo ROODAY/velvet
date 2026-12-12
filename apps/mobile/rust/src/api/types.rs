@@ -9,11 +9,15 @@ use prio_core::engine::{Command, CommandOutput};
 use std::str::FromStr;
 
 /// The error every fallible bridge function returns. `kind` is
-/// `PrioError::kind()`.
+/// `PrioError::kind()`. `code` tells refusals apart (as the web's error
+/// body does): the server's code on an `account` error (`wrong_password`,
+/// `account_disabled`, `http_404`, ...), and `other_tasks`, `no_tasks` or
+/// `choose_join` for the core's rejoin and join refusals.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BridgeError {
     pub kind: String,
     pub message: String,
+    pub code: Option<String>,
 }
 
 impl std::fmt::Display for BridgeError {
@@ -26,9 +30,17 @@ impl std::error::Error for BridgeError {}
 
 impl From<PrioError> for BridgeError {
     fn from(e: PrioError) -> Self {
+        let code = match &e {
+            PrioError::Account { code, .. } => Some(code.clone()),
+            e if core::rejoin::is_other_tasks(e) => Some("other_tasks".to_string()),
+            e if core::rejoin::is_no_tasks(e) => Some("no_tasks".to_string()),
+            e if core::engine::is_choose_join(e) => Some("choose_join".to_string()),
+            _ => None,
+        };
         BridgeError {
             kind: e.kind().to_string(),
             message: e.to_string(),
+            code,
         }
     }
 }
@@ -796,6 +808,8 @@ pub enum JoinModeDto {
     Merge,
     KeepLocal,
     KeepRemote,
+    /// Same tasks, new history (after a key rotation): see `JoinMode::Rejoin`.
+    Rejoin,
 }
 
 impl From<JoinModeDto> for core::join::JoinMode {
@@ -804,6 +818,7 @@ impl From<JoinModeDto> for core::join::JoinMode {
             JoinModeDto::Merge => core::join::JoinMode::Merge,
             JoinModeDto::KeepLocal => core::join::JoinMode::KeepLocal,
             JoinModeDto::KeepRemote => core::join::JoinMode::KeepRemote,
+            JoinModeDto::Rejoin => core::join::JoinMode::Rejoin,
         }
     }
 }
@@ -902,6 +917,346 @@ impl From<core::reminders::ReminderPlan> for ReminderPlanDto {
                     in_ms: t.in_ms,
                 })
                 .collect(),
+        }
+    }
+}
+
+// ---- accounts ----
+
+/// A device session and the key it syncs with: what every session op takes.
+/// `key` is the 43-character raw form; `key_format` is 1 or 2. `Debug`
+/// hides the token and the key.
+#[derive(Clone, PartialEq)]
+pub struct SessionConfigDto {
+    pub server: String,
+    pub token: String,
+    pub client_id: String,
+    pub key: String,
+    pub key_format: u8,
+}
+
+impl std::fmt::Debug for SessionConfigDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionConfigDto")
+            .field("server", &self.server)
+            .field("token", &"<redacted>")
+            .field("client_id", &self.client_id)
+            .field("key", &"<redacted>")
+            .field("key_format", &self.key_format)
+            .finish()
+    }
+}
+
+/// A new device session (`signup`, `login`, `redeem`). `Debug` hides the token.
+#[derive(Clone, PartialEq)]
+pub struct SignedInDto {
+    pub token: String,
+    pub client_id: String,
+    pub key_format: u8,
+}
+
+impl std::fmt::Debug for SignedInDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignedInDto")
+            .field("token", &"<redacted>")
+            .field("client_id", &self.client_id)
+            .field("key_format", &self.key_format)
+            .finish()
+    }
+}
+
+impl From<core::account::SignedIn> for SignedInDto {
+    fn from(s: core::account::SignedIn) -> Self {
+        SignedInDto {
+            token: s.session.as_str().to_string(),
+            client_id: s.client_id.to_string(),
+            key_format: s.key_format as u8,
+        }
+    }
+}
+
+/// `GET info`. `signup` is `closed`, `invite` or `open`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerInfoDto {
+    pub signup: String,
+    pub smtp: bool,
+    pub email_confirmation: bool,
+    pub version: String,
+}
+
+impl From<core::account::ServerInfo> for ServerInfoDto {
+    fn from(i: core::account::ServerInfo) -> Self {
+        ServerInfoDto {
+            signup: i.signup,
+            smtp: i.smtp,
+            email_confirmation: i.email_confirmation,
+            version: i.version,
+        }
+    }
+}
+
+/// `GET me`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeDto {
+    pub email: String,
+    pub email_verified: bool,
+    pub client_id: String,
+    pub key_format: u8,
+    pub allow_taskwarrior: bool,
+}
+
+impl From<core::account::Me> for MeDto {
+    fn from(m: core::account::Me) -> Self {
+        MeDto {
+            email: m.email,
+            email_verified: m.email_verified,
+            client_id: m.client_id.to_string(),
+            key_format: m.key_format,
+            allow_taskwarrior: m.allow_taskwarrior,
+        }
+    }
+}
+
+/// One entry of `GET sessions`. `kind` is `device` or `token`; times are ms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionInfoDto {
+    pub id: i64,
+    pub kind: String,
+    pub name: String,
+    pub scopes: Vec<String>,
+    pub created_ms: i64,
+    pub last_used_ms: i64,
+    pub expires_ms: Option<i64>,
+    /// Whether this is the calling session.
+    pub current: bool,
+}
+
+impl From<core::account::SessionInfo> for SessionInfoDto {
+    fn from(s: core::account::SessionInfo) -> Self {
+        SessionInfoDto {
+            id: s.id,
+            kind: s.kind,
+            name: s.name,
+            scopes: s.scopes,
+            created_ms: s.created_ms,
+            last_used_ms: s.last_used_ms,
+            expires_ms: s.expires_ms,
+            current: s.current,
+        }
+    }
+}
+
+/// A new agent token, shown once, and its session id. `Debug` hides the token.
+#[derive(Clone, PartialEq)]
+pub struct NewTokenDto {
+    pub token: String,
+    pub id: i64,
+}
+
+impl std::fmt::Debug for NewTokenDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewTokenDto")
+            .field("token", &"<redacted>")
+            .field("id", &self.id)
+            .finish()
+    }
+}
+
+/// A single-use pairing grant. `Debug` hides the grant.
+#[derive(Clone, PartialEq)]
+pub struct GrantDto {
+    pub grant: String,
+    pub expires_ms: i64,
+}
+
+impl std::fmt::Debug for GrantDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GrantDto")
+            .field("grant", &"<redacted>")
+            .field("expires_ms", &self.expires_ms)
+            .finish()
+    }
+}
+
+impl From<core::account::Grant> for GrantDto {
+    fn from(g: core::account::Grant) -> Self {
+        GrantDto {
+            grant: g.grant,
+            expires_ms: g.expires_ms,
+        }
+    }
+}
+
+/// How guessable a password is: `score` 0 to 4.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StrengthDto {
+    pub score: u8,
+    pub warning: Option<String>,
+    pub suggestions: Vec<String>,
+}
+
+impl From<core::strength::Strength> for StrengthDto {
+    fn from(s: core::strength::Strength) -> Self {
+        StrengthDto {
+            score: s.score,
+            warning: s.warning,
+            suggestions: s.suggestions,
+        }
+    }
+}
+
+/// A key rotation's new key (`rotation::PendingKey`), kept between
+/// `rotate_prepare` and `rotate_commit`. `key` is the raw form; `Debug`
+/// hides it.
+#[derive(Clone, PartialEq)]
+pub struct PendingKeyDto {
+    pub client_id: String,
+    pub old_client_id: String,
+    pub key: String,
+}
+
+impl std::fmt::Debug for PendingKeyDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingKeyDto")
+            .field("client_id", &self.client_id)
+            .field("old_client_id", &self.old_client_id)
+            .field("key", &"<redacted>")
+            .finish()
+    }
+}
+
+impl From<core::rotation::PendingKey> for PendingKeyDto {
+    fn from(p: core::rotation::PendingKey) -> Self {
+        PendingKeyDto {
+            client_id: p.client_id.to_string(),
+            old_client_id: p.old_client_id.to_string(),
+            key: p.key.to_raw(),
+        }
+    }
+}
+
+impl TryFrom<PendingKeyDto> for core::rotation::PendingKey {
+    type Error = BridgeError;
+    /// The error names no part of the key.
+    fn try_from(p: PendingKeyDto) -> BridgeResult<Self> {
+        Ok(core::rotation::PendingKey {
+            client_id: parse_uuid(&p.client_id)?,
+            old_client_id: parse_uuid(&p.old_client_id)?,
+            key: core::key::parse_key(&p.key)?.key,
+        })
+    }
+}
+
+/// A key typed or pasted in any form: `key` is its raw form, and a `prio1:`
+/// key also gives its client id.
+#[derive(Clone, PartialEq)]
+pub struct ParsedKeyDto {
+    pub key: String,
+    pub legacy_client_id: Option<String>,
+}
+
+impl std::fmt::Debug for ParsedKeyDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ParsedKeyDto")
+            .field("key", &"<redacted>")
+            .field("legacy_client_id", &self.legacy_client_id)
+            .finish()
+    }
+}
+
+/// A pairing code: a `prio://pair` grant, or a legacy `prio://join` link
+/// (its key in the raw form, plus its client id). `Debug` hides the grant
+/// and the key, and so does Dart's `toString` (freezed would print them).
+#[derive(Clone, PartialEq)]
+#[flutter_rust_bridge::frb(dart_code = "
+  @override
+  String toString() => 'PairCodeDto(<redacted>)';
+")]
+pub enum PairCodeDto {
+    Pair {
+        server: String,
+        grant: String,
+        key: String,
+    },
+    Join {
+        server: Option<String>,
+        key: String,
+        client_id: String,
+    },
+}
+
+impl std::fmt::Debug for PairCodeDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PairCodeDto::Pair { server, .. } => f
+                .debug_struct("Pair")
+                .field("server", server)
+                .field("grant", &"<redacted>")
+                .field("key", &"<redacted>")
+                .finish(),
+            PairCodeDto::Join {
+                server, client_id, ..
+            } => f
+                .debug_struct("Join")
+                .field("server", server)
+                .field("key", &"<redacted>")
+                .field("client_id", client_id)
+                .finish(),
+        }
+    }
+}
+
+/// When an agent token expires. `Through` is the last day it works
+/// (`YYYY-MM-DD`) in the IANA zone `tz`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TokenExpiryDto {
+    Never,
+    Days(u32),
+    Through { date: String, tz: String },
+}
+
+/// What `rotate_commit` learned: `Done` (the account is under the pending
+/// key, in this format), `Dropped` (it never will be: the old key stays) or
+/// `Unknown` (keep the pending key). The last two hold the commit's error.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CommittedDto {
+    Done { key_format: u8 },
+    Dropped { error: BridgeError },
+    Unknown { error: BridgeError },
+}
+
+impl From<core::rotation::Committed> for CommittedDto {
+    fn from(c: core::rotation::Committed) -> Self {
+        use core::rotation::Committed as C;
+        match c {
+            C::Done(f) => CommittedDto::Done {
+                key_format: f as u8,
+            },
+            C::Dropped(e) => CommittedDto::Dropped { error: e.into() },
+            C::Unknown(e) => CommittedDto::Unknown { error: e.into() },
+        }
+    }
+}
+
+/// What `rejoin` did: `applied` is how many records got this device's edits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RejoinDto {
+    pub changed: bool,
+    pub applied: u32,
+}
+
+/// Whether a session config's key opens the account's data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KeyFoundDto {
+    Unlocks,
+    NoData,
+}
+
+impl From<core::sync::KeyCheck> for KeyFoundDto {
+    fn from(k: core::sync::KeyCheck) -> Self {
+        match k {
+            core::sync::KeyCheck::Unlocks => KeyFoundDto::Unlocks,
+            core::sync::KeyCheck::NoData => KeyFoundDto::NoData,
         }
     }
 }

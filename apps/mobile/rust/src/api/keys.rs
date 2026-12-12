@@ -54,6 +54,21 @@ pub async fn check_moved(server: String, client_id: String) -> BridgeResult<Opti
     .await
 }
 
+/// [`check_moved`] for a session: the server's new address (normalized)
+/// when the session's server answers with a move to a server that has the
+/// account's data; `None` otherwise, including when it can't be reached.
+pub async fn check_moved_session(cfg: SessionConfigDto) -> BridgeResult<Option<String>> {
+    let c = super::account::session_config(cfg)?;
+    on_own_thread(move || async move {
+        Ok(
+            prio_core::sync::check_moved_session(&c.server, &c.session, c.sync.client_id)
+                .await?
+                .map(|u| u.as_str().to_string()),
+        )
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

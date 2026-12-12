@@ -146,4 +146,53 @@ void main() {
     expect(offNotifier.shown, isEmpty);
     expect(offNotifier.pending.map((n) => n.title), ['R later']);
   });
+  test('account_helpers_cross_the_bridge', skip: skip, () async {
+    final raw = api.newKey();
+    expect(raw, hasLength(43));
+    final words = api.keyWords(raw);
+    expect(words.split(' '), hasLength(24));
+    expect(api.parseKey(words.toUpperCase()).key, raw);
+
+    final link = api.pairLink('https://tasks.example.test/', 'g-123', raw);
+    final code = api.parsePairCode(link);
+    expect(
+      code,
+      PairCodeDto.pair(
+        server: 'https://tasks.example.test',
+        grant: 'g-123',
+        key: raw,
+      ),
+    );
+    expect(code.toString(), isNot(contains(raw)));
+    expect(code.toString(), isNot(contains('g-123')));
+    expect(
+      () => api.parseKey(link),
+      throwsA(
+        isA<PrioException>().having((e) => e.kind, 'kind', 'invalid_input'),
+      ),
+    );
+
+    expect(api.strength('password1', const []).score, lessThan(3));
+    expect(api.legacyKeyServer(raw), isNull);
+
+    final bad = SessionConfigDto(
+      server: 'https://tasks.example.test',
+      token: 'not-a-token',
+      clientId: 'not-a-uuid',
+      key: raw,
+      keyFormat: 2,
+    );
+    await expectLater(
+      api.syncSession(bad),
+      throwsA(
+        isA<PrioException>()
+            .having((e) => e.kind, 'kind', 'invalid_input')
+            .having(
+              (e) => e.message,
+              'message',
+              isNot(contains('not-a-token')),
+            ),
+      ),
+    );
+  });
 }
