@@ -4,21 +4,25 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-import '../../core/engine.dart';
+import '../../account/account_service.dart';
+import '../../account/signin.dart' show changesAdded;
 import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
+import '../../util/join_link.dart' show hostOf;
+import '../account/account_screen.dart' show ResendEmail, removeDeviceData;
+import '../account/key_panel.dart' show CancelRotation, rotationPending;
+import '../account/password_prompt.dart' show passwordErrorText;
+import '../account/sign_in_flow.dart';
+import '../common/inline_error.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
-import '../home/sync_indicator.dart' show syncText;
-import '../../util/join_link.dart';
-import '../onboarding/key_display.dart';
+import '../home/sync_indicator.dart' show needsAction, syncText;
 import '../onboarding/mismatch_choices.dart';
-import '../onboarding/pairing.dart'
-    show BadServer, InlineError, checkServerField;
 import '../scope.dart';
 import '../theme.dart';
+import 'export.dart';
 
 String _plural(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 
@@ -76,15 +80,6 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-/// What a Check says about an address (the web's and the CLI's words).
-const probeText = {
-  ServerProbeDto.hasData: "This server has your account's data.",
-  ServerProbeDto.noData: 'No Prio data for your account at this address.',
-  ServerProbeDto.refused: 'This server refuses your account.',
-  ServerProbeDto.notASyncServer: "That address isn't a Prio sync server.",
-  ServerProbeDto.unreachable: "Couldn't reach that address.",
-};
-
 String movedText(String host) =>
     'Your server moved to $host. Prio now syncs there.';
 
@@ -117,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final synced = scope.settings.mode == DeviceMode.synced;
           return ListView(
             children: [
-              if (synced) ..._syncSection(scope) else ..._localSection(scope),
+              if (synced) const SyncSection() else ..._localSection(scope),
               const SizedBox(height: 16),
               ..._reminders(scope),
               ..._theme(scope),
@@ -146,6 +141,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ),
   ];
 
+  /// As on Welcome: create an account, sign in, or use a code.
   Future<void> _turnOn(BuildContext context) async {
     final go = await showDialog<String>(
       context: context,
@@ -153,177 +149,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('Turn on sync'),
         children: [
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, '/pair/create'),
-            child: const Text('Create new key'),
+            onPressed: () => Navigator.pop(context, '/settings/signup'),
+            child: const Text('Create account'),
           ),
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, '/pair/join'),
-            child: const Text('Join with existing key'),
+            onPressed: () => Navigator.pop(context, '/settings/signin'),
+            child: const Text('Sign in'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, '/settings/code'),
+            child: const Text('Set up with a code'),
           ),
         ],
       ),
     );
-    if (go != null && context.mounted) context.push(go);
-  }
-
-  List<Widget> _syncSection(PrioScope scope) {
-    final sync = scope.sync;
-    final last = sync.lastSynced;
-    final since = last == null
-        ? 'Not synced yet'
-        : 'Last synced ${relativeTime(last.millisecondsSinceEpoch, scope.clock.now().millisecondsSinceEpoch, tz.local)}';
-    final status = sync.status == SyncStatus.local
-        ? syncText(SyncStatus.idle)
-        : syncText(sync.status, pendingUpload: sync.unfinishedUploadTo);
-    final server = scope.settings.serverUrl;
-    return [
-      SettingsTile(title: status, subtitle: since),
-      if (sync.mismatchOffer) _MismatchOffer(sync: sync),
-      SettingsTile(
-        icon: Icons.sync,
-        title: 'Sync now',
-        enabled: sync.status != SyncStatus.syncing,
-        onTap: () => sync.syncNow(),
-      ),
-      SettingsTile(
-        icon: Icons.dns_outlined,
-        title: 'Server',
-        subtitle: server ?? 'Not set',
-        trailing: TextButton(
-          onPressed: () => _changeServer(scope),
-          child: const Text('Change'),
-        ),
-        onTap: () => _changeServer(scope),
-      ),
-      SettingsTile(
-        icon: Icons.key,
-        title: 'Show key',
-        onTap: () => _showKey(scope),
-      ),
-      SettingsTile(
-        icon: Icons.sync_disabled,
-        title: 'Turn off sync on this device',
-        onTap: () => _turnOff(scope),
-      ),
-    ];
-  }
-
-  Future<void> _changeServer(PrioScope scope) => showDialog<void>(
-    context: context,
-    builder: (_) => _ServerDialog(
-      engine: scope.engine,
-      sync: scope.sync,
-      current: scope.settings.serverUrl ?? '',
-    ),
-  );
-
-  Future<void> _showKey(PrioScope scope) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final server = scope.settings.serverUrl;
-    final String? key = await _readKey(scope);
-    if (!mounted) return;
-    if (key == null) {
-      showNote(messenger, 'There is no key on this device');
-      return;
-    }
-    await showDialog<void>(
-      context: context,
-      // Not an AlertDialog: its intrinsic sizing can't lay out the QR code.
-      builder: (context) => Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
-                child: Text(
-                  'Sync key',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (server != null) ...[
-                        SelectableText('Server: $server'),
-                        const SizedBox(height: 12),
-                      ],
-                      KeyDisplay(
-                        value: key,
-                        qrData: server == null
-                            ? null
-                            : buildJoinLink(server, key),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Hide key'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<String?> _readKey(PrioScope scope) async {
-    try {
-      return await scope.secrets.legacyKey.read();
-    } on Object {
-      // Not the error text: it could reach a key through a platform error.
-      return null;
-    }
-  }
-
-  Future<void> _turnOff(PrioScope scope) async {
-    final sure = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Turn off sync on this device?'),
-        content: const Text(
-          'Tasks stay on this device and on the server. This device stops '
-          'syncing until you turn sync on again with your key.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Turn off sync'),
-          ),
-        ],
-      ),
-    );
-    if (sure != true || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await scope.secrets.legacyKey.delete();
-    } on Object {
-      showNote(messenger, "Couldn't turn off sync");
-      return;
-    }
-    // The server is stored next to the key, so it goes too. lastClientId
-    // stays: a later join can tell the same account from another.
-    scope.settings.serverUrl = null;
-    scope.settings.pendingUpload = false;
-    scope.settings.mode = DeviceMode.local;
+    if (go != null && context.mounted) unawaited(context.push(go));
   }
 
   // ---- Reminders and theme ----
@@ -453,262 +293,307 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
-      final out = await scope.engine.exec(const CommandDto.exportJson());
-      if (out is! CommandOutputDto_Export) {
-        showNote(messenger, "Couldn't export");
-        return;
-      }
-      final d = scope.clock.now();
-      String two(int n) => n.toString().padLeft(2, '0');
-      final name = 'prio-export-${d.year}-${two(d.month)}-${two(d.day)}.json';
-      await scope.io.shareFile(name, out.field0);
-    } on PrioException {
-      showNote(messenger, "Couldn't export");
-    } on Object {
-      showNote(messenger, "Couldn't export");
+      await exportTasks(scope, messenger);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+}
+
+/// Settings → Sync on a device with an account (or a 0.3.x `prio1:` key):
+/// the status and Sync now, what to do about a status that needs it, and who
+/// is signed in with "Account and devices". Signed out: Sign in again (to the
+/// same account), use Prio on this device only, or remove this device's
+/// data. The port of the web's `SyncedPanel`. Changing server is signing out
+/// and signing in elsewhere.
+class SyncSection extends StatefulWidget {
+  const SyncSection({super.key});
+
+  @override
+  State<SyncSection> createState() => _SyncSectionState();
+}
+
+class _SyncSectionState extends State<SyncSection> {
+  AccountState? _account;
+  bool _loaded = false;
+
+  /// The status an offer is for: kept while a later sync runs (each fails
+  /// the same way until the person chooses), so an open confirmation stays.
+  SyncStatus? _settled;
+  SyncController? _sync;
+  AppSettings? _settings;
+  int _reads = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scope = PrioScope.of(context);
+    if (scope.sync != _sync) {
+      _sync?.removeListener(_changed);
+      _sync = scope.sync..addListener(_changed);
+      _settled = scope.sync.status;
+    }
+    if (scope.settings != _settings) {
+      _settings?.removeListener(_changed);
+      _settings = scope.settings..addListener(_changed);
+    }
+    if (!_loaded) unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    _sync?.removeListener(_changed);
+    _settings?.removeListener(_changed);
+    super.dispose();
+  }
+
+  /// Every change of session comes with a sync status or a setting.
+  void _changed() {
+    final status = _sync?.status;
+    if (status != null && status != SyncStatus.syncing) _settled = status;
+    unawaited(_read());
+  }
+
+  Future<void> _read() async {
+    final n = ++_reads;
+    AccountState? a;
+    try {
+      a = await PrioScope.of(context).accounts.account();
+    } on Object {
+      a = null;
+    }
+    if (!mounted || n != _reads) return;
+    setState(() {
+      _account = a;
+      _loaded = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = PrioScope.of(context);
+    final sync = scope.sync;
+    final last = sync.lastSynced;
+    final since = last == null
+        ? 'Not synced yet'
+        : 'Last synced ${relativeTime(last.millisecondsSinceEpoch, scope.clock.now().millisecondsSinceEpoch, tz.local)}';
+    final status = sync.status == SyncStatus.local
+        ? SyncStatus.idle
+        : sync.status;
+    final account = _account;
+    final signedIn = account != null && account.signedIn;
+    final offer = _offer(account);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsTile(
+          title: syncText(status, pendingUpload: sync.unfinishedUploadTo),
+          subtitle: since,
+        ),
+        if (offer != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
+            child: offer,
+          ),
+        SettingsTile(
+          icon: Icons.sync,
+          title: 'Sync now',
+          enabled: sync.status != SyncStatus.syncing,
+          onTap: () => sync.syncNow(),
+        ),
+        if (signedIn)
+          SettingsTile(
+            icon: Icons.manage_accounts_outlined,
+            title: 'Account and devices',
+            subtitle:
+                'Signed in as ${account.email} on ${hostOf(account.server)}',
+            onTap: () => context.push('/settings/account'),
+          ),
+        if (_loaded && !signedIn) ...[
+          SettingsTile(
+            icon: Icons.login,
+            title: 'Sign in',
+            onTap: () => context.push('/settings/signin'),
+          ),
+          SettingsTile(
+            icon: Icons.phone_android,
+            title: 'Use on this device only',
+            subtitle:
+                'This device forgets the account and keeps every task, '
+                'stored only here.',
+            onTap: _localOnly,
+          ),
+          SettingsTile(
+            icon: Icons.delete_outline,
+            title: "Remove this device's data",
+            onTap: () => removeDeviceData(
+              context,
+              pendingKey: account?.pendingKey ?? false,
+              confirmLabel: 'Remove data',
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _localOnly() async {
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await scope.accounts.chooseLocalOnly();
+    } on Object catch (e) {
+      showNote(
+        messenger,
+        e is StateError
+            ? "Couldn't switch to this device only. Try again."
+            : passwordErrorText(e),
+      );
+    }
+  }
+
+  /// What the person can do about the status (nothing for most).
+  Widget? _offer(AccountState? account) {
+    final sync = _sync!;
+    final settled = _settled;
+    if (sync.mismatchOffer) {
+      final upload = sync.unfinishedUploadTo != null;
+      // Keyed: an open confirmation doesn't carry from one offer to the other.
+      return _MismatchOffer(
+        key: ValueKey(upload),
+        upload: upload,
+        rejoin: account?.syncedBefore ?? false,
+      );
+    }
+    if (settled == null || !needsAction(settled) && !rotationPending(settled)) {
+      return null;
+    }
+    return switch (settled) {
+      SyncStatus.unknownAccount => const _UploadOffer(),
+      SyncStatus.emailUnconfirmed when account != null => ResendEmail(
+        email: account.email,
+      ),
+      SyncStatus.rotationInProgress ||
+      SyncStatus.rotationUnfinished => const CancelRotation(),
+      _ => null,
+    };
+  }
+}
+
+/// Runs one of the offers' account ops with a busy flag, its error inline.
+mixin _Op<T extends StatefulWidget> on State<T> {
+  bool busy = false;
+  String? error;
+
+  Future<R?> run<R>(Future<R> Function() op) async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      return await op();
+    } on Object catch (e) {
+      if (mounted) setState(() => error = passwordErrorText(e));
+      return null;
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 }
 
 /// After a `history_mismatch`: "Use the server's tasks" (asks first: it drops
-/// this device's unsynced changes) or "Merge" (at once). After
-/// `upload_pending`, "Retry the upload" (to its server) instead of "Merge".
-/// Runs on the stored key and server inside the sync controller.
+/// this device's unsynced changes), "Merge" (at once), and on a device that
+/// synced with the account before "Add this device's changes". After
+/// `upload_pending` ([upload]), "Retry the upload" instead of "Merge".
 class _MismatchOffer extends StatefulWidget {
-  const _MismatchOffer({required this.sync});
-  final SyncController sync;
+  const _MismatchOffer({super.key, required this.upload, required this.rejoin});
+  final bool upload;
+  final bool rejoin;
 
   @override
   State<_MismatchOffer> createState() => _MismatchOfferState();
 }
 
-class _MismatchOfferState extends State<_MismatchOffer> {
-  bool _busy = false;
-
-  Future<void> _resolve(JoinModeDto? mode) async {
+class _MismatchOfferState extends State<_MismatchOffer>
+    with _Op<_MismatchOffer> {
+  Future<void> _resolve(JoinModeDto mode) async {
+    final scope = PrioScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final retryTo = widget.sync.unfinishedUploadTo;
-    setState(() => _busy = true);
-    try {
-      if (mode == null) {
-        if (retryTo != null) await widget.sync.uploadTo(retryTo);
-      } else {
-        await widget.sync.resolveMismatch(mode);
-      }
-    } on PrioException catch (e) {
-      showNote(
-        messenger,
-        e.kind == 'sync_unreachable'
-            ? "Couldn't reach the sync server. Check your connection, then "
-                  'try again.'
-            : "Couldn't sync. Try again.",
-      );
-    } on Object {
-      showNote(messenger, "Couldn't sync. Try again.");
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    final n = await run(() => scope.accounts.resolveSession(mode));
+    if (n != null && n > 0) showNote(messenger, changesAdded(n));
   }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
-      child: MismatchChoices(
-        busy: _busy,
-        onChoose: _resolve,
-        onRetryUpload: widget.sync.unfinishedUploadTo == null
-            ? null
-            : () => _resolve(null),
-      ),
-    );
-  }
-}
-
-/// Change → an address, Check (what the server says about this account),
-/// then Save (only when it has the account's data) or, when it has none,
-/// "Upload this device's tasks to this server". Nothing is saved until Save
-/// or the upload starts; a failed upload keeps the address, with the upload
-/// pending (see `SyncController.uploadTo`), and offers only a retry there.
-class _ServerDialog extends StatefulWidget {
-  const _ServerDialog({
-    required this.engine,
-    required this.sync,
-    required this.current,
-  });
-  final EngineApi engine;
-  final SyncController sync;
-  final String current;
-
-  @override
-  State<_ServerDialog> createState() => _ServerDialogState();
-}
-
-class _ServerDialogState extends State<_ServerDialog> {
-  late final _text = TextEditingController(text: widget.current);
-
-  /// The normalized address [_probe] answers for.
-  String? _checked;
-  ServerProbeDto? _probe;
-  String? _error;
-  bool _busy = false;
-
-  /// An upload to [_checked] failed: only retrying it is offered.
-  bool _uploadFailed = false;
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  // A Check answers for the address it checked only.
-  void _edited(String _) => setState(() {
-    _probe = null;
-    _checked = null;
-    _error = null;
-    _uploadFailed = false;
-  });
-
-  Future<void> _check() async {
-    final String server;
-    try {
-      server = checkServerField(widget.engine, _text.text);
-    } on BadServer catch (e) {
-      setState(() => _error = e.message);
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-      _probe = null;
-      _uploadFailed = false;
-    });
-    ServerProbeDto? probe;
-    try {
-      probe = await widget.sync.probe(server);
-    } on Object {
-      probe = null;
-    }
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _checked = server;
-      _probe = probe;
-      if (probe == null) _error = "Couldn't check that address. Try again.";
-    });
-  }
-
-  void _save() {
-    final server = _checked;
-    if (server == null) return;
-    Navigator.pop(context);
-    unawaited(widget.sync.setServer(server));
-  }
-
-  Future<void> _upload() async {
-    final server = _checked;
-    if (server == null) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.sync.uploadTo(server);
-      if (mounted) Navigator.pop(context);
-      return;
-    } on Object {
-      // Say what the server says now rather than the core's message.
-    }
-    ServerProbeDto? now;
-    try {
-      now = await widget.sync.probe(server);
-    } on Object {
-      now = null;
-    }
-    if (!mounted) return;
-    // The server setting is now this address, with the upload pending: later
-    // syncs retry it there. Saving instead is not offered, since this
-    // device's tasks may already be rebuilt for the upload.
-    setState(() {
-      _busy = false;
-      if (now != null) _probe = now;
-      _uploadFailed = true;
-      _error = "Couldn't upload this device's tasks. Try again.";
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final probe = _probe;
-    final good =
-        probe == ServerProbeDto.hasData || probe == ServerProbeDto.noData;
-    return AlertDialog(
-      title: const Text('Server address'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              key: const ValueKey('server-field'),
-              controller: _text,
-              enabled: !_busy,
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              enableSuggestions: false,
-              onChanged: _edited,
-              decoration: const InputDecoration(
-                labelText: 'Server address',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            if (probe != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    probeText[probe]!,
-                    style: good ? null : TextStyle(color: scheme.error),
-                  ),
-                ),
-              ),
-            if (_error != null) InlineError(_error!),
-          ],
+    final accounts = PrioScope.of(context).accounts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MismatchChoices(
+          busy: busy,
+          onChoose: _resolve,
+          rejoin: widget.rejoin,
+          onRetryUpload: widget.upload
+              ? () => run(accounts.uploadSession)
+              : null,
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: _busy ? null : _check,
-          child: const Text('Check'),
-        ),
-        if (probe == ServerProbeDto.noData || _uploadFailed)
-          FilledButton(
-            onPressed: _busy ? null : _upload,
-            child: const Text("Upload this device's tasks to this server"),
-          )
-        else
-          FilledButton(
-            // Not over an unfinished upload to the same address: a plain
-            // sync of the rebuilt replica would overwrite others' changes.
-            onPressed:
-                _busy ||
-                    probe != ServerProbeDto.hasData ||
-                    widget.sync.pendingUploadTo == _checked
-                ? null
-                : _save,
-            child: const Text('Save'),
-          ),
+        if (error case final e?) InlineError(e),
       ],
     );
   }
+}
+
+/// After "This server has no tasks for your account": upload this device's.
+class _UploadOffer extends StatefulWidget {
+  const _UploadOffer();
+
+  @override
+  State<_UploadOffer> createState() => _UploadOfferState();
+}
+
+class _UploadOfferState extends State<_UploadOffer> with _Op<_UploadOffer> {
+  @override
+  Widget build(BuildContext context) {
+    final accounts = PrioScope.of(context).accounts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FilledButton(
+          onPressed: busy ? null : () => run(accounts.uploadSession),
+          child: const Text("Upload this device's tasks"),
+        ),
+        if (error case final e?) InlineError(e),
+      ],
+    );
+  }
+}
+
+/// [SignInFlow] opened from Settings: signing in again to this device's
+/// account (its server fixed, its email filled), or, with no account,
+/// [start] at the last used server. Done goes back to Settings. What it
+/// opens on is read once: the sign-in stores the account before it ends.
+class SettingsSignIn extends StatefulWidget {
+  const SettingsSignIn(this.start, {super.key});
+
+  final SignInStart start;
+
+  @override
+  State<SettingsSignIn> createState() => _SettingsSignInState();
+}
+
+class _SettingsSignInState extends State<SettingsSignIn> {
+  late final AppSettings _settings = PrioScope.of(context).settings;
+  late final AccountRecord? _account = _settings.account;
+  late final String? _server = _settings.serverUrl;
+
+  @override
+  Widget build(BuildContext context) => SignInFlow(
+    start: _account == null ? widget.start : SignInStart.signIn,
+    server: _server,
+    email: _account?.email,
+    fixedServer: _account != null && _server != null,
+    onDone: (_) {
+      if (context.canPop()) context.pop();
+    },
+  );
 }

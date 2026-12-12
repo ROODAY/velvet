@@ -5,7 +5,7 @@ import '../../core/engine.dart';
 import '../account/sign_in_flow.dart';
 import '../scope.dart';
 import '../theme.dart';
-import 'pairing.dart' show InlineError;
+import '../common/inline_error.dart';
 
 /// The first screen: Create account, Sign in, Set up with a code, or stay on
 /// this device. Create account is always offered: there is no server yet
@@ -34,7 +34,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       );
       return;
     }
-    scope.hooks.onLeftWelcome();
+    // Leaving Welcome (the mode changed) calls `hooks.onLeftWelcome`.
   }
 
   @override
@@ -108,10 +108,7 @@ class WelcomeSignIn extends StatelessWidget {
     return SignInFlow(
       start: start,
       server: scope.settings.serverUrl,
-      onDone: (_) {
-        scope.hooks.onLeftWelcome();
-        context.go('/');
-      },
+      onDone: (_) => context.go('/'),
     );
   }
 }

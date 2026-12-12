@@ -171,6 +171,12 @@ class FakeEngineApi implements EngineApi {
   );
   int _keys = 0;
 
+  /// [me]'s default answer; null: the account of [signedInResult].
+  MeDto? meResult;
+
+  /// [sessions]' default answer.
+  List<SessionInfoDto> sessionsResult = const [];
+
   /// Emits a revision to listeners of [changes].
   void emitChange(int revision) => _changes.add(revision);
 
@@ -423,20 +429,22 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<MeDto> me(String server, String token) => _nextAsync(
     FakeCall('me', server: server, args: {'token': token}),
-    () => MeDto(
-      email: 'fake@example.test',
-      emailVerified: true,
-      clientId: signedInResult.clientId,
-      keyFormat: signedInResult.keyFormat,
-      allowTaskwarrior: false,
-    ),
+    () =>
+        meResult ??
+        MeDto(
+          email: 'fake@example.test',
+          emailVerified: true,
+          clientId: signedInResult.clientId,
+          keyFormat: signedInResult.keyFormat,
+          allowTaskwarrior: false,
+        ),
   );
 
   @override
   Future<List<SessionInfoDto>> sessions(String server, String token) =>
       _nextAsync(
         FakeCall('sessions', server: server, args: {'token': token}),
-        () => const [],
+        () => sessionsResult,
       );
 
   @override

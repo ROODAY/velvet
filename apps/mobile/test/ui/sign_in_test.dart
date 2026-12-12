@@ -151,18 +151,19 @@ void main() {
   testWidgets('copy puts the words on the clipboard', (tester) async {
     final engine = _engine()..answer('keyWords', _words);
     String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String?;
-        }
-        return null;
-      },
-    );
+    // Marked sensitive, through MainActivity (see account_test.dart).
+    const tz = MethodChannel('app.prio/tz');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(tz, (
+      call,
+    ) async {
+      if (call.method == 'copySensitive') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
     addTearDown(
       () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
+        tz,
         null,
       ),
     );

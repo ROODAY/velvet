@@ -32,7 +32,10 @@ import 'src/state/views.dart';
 import 'src/util/bounded.dart';
 import 'src/ui/home/home_screen.dart';
 import 'src/ui/lists/new_list_screen.dart';
+import 'src/ui/account/account_screen.dart';
+import 'src/ui/account/change_password_screen.dart';
 import 'src/ui/account/sign_in_flow.dart' show SignInStart;
+import 'src/ui/account/token_screen.dart';
 import 'src/ui/onboarding/create_key_screen.dart';
 import 'src/ui/onboarding/join_flow.dart';
 import 'src/ui/onboarding/welcome_screen.dart';
@@ -332,6 +335,24 @@ const _signInRoutes = {'/signin', '/signup', '/code'};
 
 class _PrioAppState extends State<PrioApp> {
   late final _ModeListenable _mode = _ModeListenable(widget.settings);
+  late DeviceMode _lastMode;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastMode = widget.settings.mode;
+    _mode.addListener(_modeChanged);
+  }
+
+  /// Leaving Welcome is seen here, however it happens (a sign-in may finish
+  /// after its page was popped).
+  void _modeChanged() {
+    final mode = widget.settings.mode;
+    if (_lastMode == DeviceMode.welcome && mode != DeviceMode.welcome) {
+      widget.hooks.onLeftWelcome();
+    }
+    _lastMode = mode;
+  }
 
   /// [_router] once built (its first redirect runs while it is built).
   GoRouter? _built;
@@ -365,6 +386,32 @@ class _PrioAppState extends State<PrioApp> {
       GoRoute(
         path: '/settings/permissions',
         builder: (_, _) => const PermissionsScreen(),
+      ),
+      GoRoute(
+        path: '/settings/account',
+        builder: (_, _) => const AccountScreen(),
+      ),
+      GoRoute(
+        path: '/settings/account/password',
+        builder: (_, s) => ChangePasswordScreen(
+          email: s.extra is String ? s.extra! as String : '',
+        ),
+      ),
+      GoRoute(
+        path: '/settings/account/token',
+        builder: (_, _) => const TokenScreen(),
+      ),
+      GoRoute(
+        path: '/settings/signin',
+        builder: (_, _) => const SettingsSignIn(SignInStart.signIn),
+      ),
+      GoRoute(
+        path: '/settings/signup',
+        builder: (_, _) => const SettingsSignIn(SignInStart.create),
+      ),
+      GoRoute(
+        path: '/settings/code',
+        builder: (_, _) => const SettingsSignIn(SignInStart.code),
       ),
       GoRoute(path: '/welcome', builder: (_, _) => const WelcomeScreen()),
       GoRoute(

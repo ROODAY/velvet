@@ -23,6 +23,10 @@ final testNow = DateTime.utc(2026, 12, 4, 10);
 /// The server setting of a synced test app.
 const testServer = 'https://tasks.example.com/sync';
 
+/// The session token and the key of a test app with an account.
+final testToken = 't' * 43;
+final testKey = 'k' * 43;
+
 class TestApp {
   TestApp(
     this.engine,
@@ -103,6 +107,12 @@ Future<TestApp> pumpPrio(
   /// The stored legacy sync key; without one a synced app never reaches the
   /// engine. A synced app is a legacy-key device (until Task 10).
   String? syncKey,
+
+  /// The device's account: a synced device signed in to it (its session and
+  /// key are [testToken] and [testKey]), or signed out with [signedIn] false.
+  /// Its server is [serverUrl] or [testServer].
+  AccountRecord? account,
+  bool signedIn = true,
   String? lastClientId,
 
   /// The server setting; synced apps default to [testServer].
@@ -116,19 +126,28 @@ Future<TestApp> pumpPrio(
   tzdata.initializeTimeZones();
   tz.setLocalLocation(tz.UTC);
   SharedPreferences.setMockInitialValues({
-    'mode': mode.name,
-    if (mode == DeviceMode.synced) 'hasLegacyKey': true,
+    'mode': (account == null ? mode : DeviceMode.synced).name,
+    if (mode == DeviceMode.synced && account == null) 'hasLegacyKey': true,
+    'account': ?account?.encode(),
     'theme': theme.name,
     'lastClientId': ?lastClientId,
     'serverUrl':
-        ?(serverUrl ?? (mode == DeviceMode.synced ? testServer : null)),
+        ?(serverUrl ??
+        (mode == DeviceMode.synced || account != null ? testServer : null)),
     // The daily move check was just done.
     'lastMoveCheck': testNow.millisecondsSinceEpoch,
   });
   final settings = await AppSettings.load();
   final clock = FakeClock(testNow);
   final views = ViewsController(engine, clock);
-  final store = backend ?? MemorySecretBackend.legacy(syncKey);
+  final store =
+      backend ??
+      (account != null
+          ? MemorySecretBackend({
+              if (signedIn) 'session': testToken,
+              'encryptionKey': testKey,
+            })
+          : MemorySecretBackend.legacy(syncKey));
   final secrets = SecretStore(settings, store);
   final sync = SyncController(engine, settings, secrets, clock);
   if (status != null) sync.status = status;

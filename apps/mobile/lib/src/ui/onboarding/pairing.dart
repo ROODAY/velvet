@@ -6,6 +6,8 @@ import '../../state/settings.dart';
 import '../../util/join_link.dart';
 import '../scope.dart';
 
+export '../common/inline_error.dart';
+
 /// A key that passed [checkPastedKey], and the server for the fill-in: the
 /// link's, else the one the key was created on (null if neither is known).
 class CheckedKey {
@@ -110,7 +112,6 @@ Future<void> finishPairing(
   if (fromWelcome) {
     settings.hasLegacyKey = true;
     settings.mode = DeviceMode.synced;
-    scope.hooks.onLeftWelcome();
     context.go('/');
     return;
   }
@@ -125,19 +126,3 @@ Future<void> finishPairing(
 }
 
 /// An error line under a field or a form: announced, in the error colour.
-class InlineError extends StatelessWidget {
-  const InlineError(this.text, {super.key});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 12),
-    child: Semantics(
-      liveRegion: true,
-      child: Text(
-        text,
-        style: TextStyle(color: Theme.of(context).colorScheme.error),
-      ),
-    ),
-  );
-}

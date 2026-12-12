@@ -56,9 +56,9 @@ class PlatformIo implements DeviceIo {
 class AppHooks {
   const AppHooks({this.onLeftWelcome = _noop, this.onOpenPermissions = _noop});
 
-  /// Called once the person has left the welcome page (they chose this device
-  /// only, or finished Create or Join). The notification-permission ask goes
-  /// here.
+  /// Called when the device mode leaves welcome (the person chose this
+  /// device only, or a sign-in stored its account), however that happened.
+  /// The notification-permission ask goes here.
   final VoidCallback onLeftWelcome;
 
   /// The Settings "Permissions" row was tapped.

@@ -8,7 +8,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../account/account_service.dart'
     show busyText, replacedElsewhereText;
@@ -16,9 +15,15 @@ import '../../account/signin.dart';
 import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../onboarding/mismatch_choices.dart'
-    show ReplaceDeviceDialog, keepServerHelp, mergeHelp;
-import '../onboarding/pairing.dart' show InlineError;
+    show
+        ReplaceDeviceDialog,
+        keepServerHelp,
+        mergeHelp,
+        rejoinHelp,
+        rejoinLabel;
+import '../common/inline_error.dart';
 import '../scope.dart';
+import '../common/copy_secret.dart';
 import '../theme.dart';
 import 'code_entry.dart';
 import 'strength_meter.dart';
@@ -56,12 +61,7 @@ const joinOptions = [
 ];
 
 /// The rejoin choice, the web's `REJOIN`: first, when the sign-in offers it.
-const rejoinOption = JoinOption(
-  JoinModeDto.rejoin,
-  "Add this device's changes",
-  "This device's changes since it last synced are added to the account's "
-      "tasks. Use this when they're the same tasks under a new key.",
-);
+const rejoinOption = JoinOption(JoinModeDto.rejoin, rejoinLabel, rejoinHelp);
 
 String _sentence(String s) {
   if (s.isEmpty) return s;
@@ -825,7 +825,7 @@ class _WordsStepState extends State<_WordsStep> {
 
   Future<void> _copy() async {
     try {
-      await Clipboard.setData(ClipboardData(text: widget.words));
+      await copySecret(widget.words);
     } on Object {
       return; // the words can still be written down
     }

@@ -6,7 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
 import 'package:prio/src/ui/device_io.dart';
 
 import '../support/fake_engine.dart';
@@ -423,12 +422,13 @@ void main() {
       mode: DeviceMode.local,
       lastClientId: 'old-id',
     );
-    // Turn on sync from Settings: the same flow.
-    await tester.tap(find.byIcon(Icons.settings_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Turn on sync'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Join with existing key'));
+    // The join flow from local mode (Settings opens the sign-in now; the
+    // flow goes in Task 10).
+    unawaited(
+      GoRouter.of(
+        tester.element(find.byType(Scaffold).first),
+      ).push('/pair/join'),
+    );
     await tester.pumpAndSettle();
     await _pasteAndContinue(tester, _key);
     await tester.tap(find.text('Join'));
@@ -455,8 +455,6 @@ void main() {
     expect(engine.checkJoinArgs, hasLength(1));
     expect(app.settings.mode, DeviceMode.synced);
     expect(app.backend.legacyKey, _key);
-    // From Settings, finishing goes back to Settings.
-    expect(find.text('Settings'), findsOneWidget);
   });
 
   for (final (kind, text) in [
@@ -559,31 +557,6 @@ void main() {
           await tester.tap(find.text('Retry'));
           await tester.pumpAndSettle();
           expect(app.settings.mode, DeviceMode.synced);
-
-          // Settings: show the key, then turn sync off and create a new key.
-          await tester.tap(find.byIcon(Icons.settings_outlined));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Show key'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Hide key'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Turn off sync on this device'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Turn off sync'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Turn on sync'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Create new key'));
-          await tester.pumpAndSettle();
-          await _createKey(tester);
-          await tester.tap(find.text("I've saved it"));
-          await tester.pump();
-          engine.failSyncNext = _unreachable();
-          await tester.tap(find.text('Continue'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Retry'));
-          await tester.pumpAndSettle();
-          expect(app.backend.legacyKey, created);
         },
         zoneSpecification: ZoneSpecification(
           print: (self, parent, zone, line) => lines.add(line),
@@ -598,48 +571,6 @@ void main() {
       expect(out, isNot(contains('prio1:')));
       expect(out, isNot(contains(_key.substring(6))));
     }
-  });
-
-  Future<void> openSettings(WidgetTester tester) async {
-    await tester.tap(find.byIcon(Icons.settings_outlined));
-    await tester.pumpAndSettle();
-  }
-
-  testWidgets('join_sets_last_synced', (tester) async {
-    final engine = _engine();
-    final app = await pumpPrio(tester, engine, mode: DeviceMode.local);
-    await openSettings(tester);
-    await tester.tap(find.text('Turn on sync'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Join with existing key'));
-    await tester.pumpAndSettle();
-    await _pasteAndContinue(tester, _key);
-    await tester.tap(find.text('Join'));
-    await tester.pumpAndSettle();
-    expect(find.text('Settings'), findsOneWidget);
-    expect(app.sync.status, SyncStatus.idle);
-    expect(find.text('Up to date'), findsOneWidget);
-    expect(find.text('Last synced just now'), findsOneWidget);
-    expect(find.text('Not synced yet'), findsNothing);
-  });
-
-  testWidgets('create_sets_last_synced', (tester) async {
-    final engine = _engine();
-    final app = await pumpPrio(tester, engine, mode: DeviceMode.local);
-    await openSettings(tester);
-    await tester.tap(find.text('Turn on sync'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Create new key'));
-    await tester.pumpAndSettle();
-    await _createKey(tester);
-    await tester.tap(find.text("I've saved it"));
-    await tester.pump();
-    await tester.tap(find.text('Continue'));
-    await tester.pumpAndSettle();
-    expect(find.text('Settings'), findsOneWidget);
-    expect(app.sync.status, SyncStatus.idle);
-    expect(find.text('Last synced just now'), findsOneWidget);
-    expect(find.text('Not synced yet'), findsNothing);
   });
 
   testWidgets('back_while_joining_is_blocked', (tester) async {
