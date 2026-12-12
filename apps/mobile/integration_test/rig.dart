@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:prio/src/account/account_service.dart';
+import 'package:prio/src/account/signin.dart';
 import 'package:prio/src/core/engine.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/clock.dart';
@@ -17,8 +19,6 @@ import 'package:timezone/timezone.dart' as tz;
 import 'support.dart';
 
 export 'marker.dart';
-
-/// Prints a marker the host script (`tool/e2e.sh`) waits for.
 
 class Rig {
   Rig(this.engine, this.settings, this.secrets, this.sync);
@@ -73,14 +73,67 @@ class Rig {
   String idOfOpen(String title) =>
       view().open.firstWhere((n) => n.task.title == title).task.id;
 
-  /// The server of the `tool/e2e.sh` run.
-  String get server => e2eServer()!;
+  /// The server of the `tool/e2e.sh` run, as the emulator reaches it.
+  String get server => e2eServer();
 
-  /// Task 11: was the Join screen's bare-key join (check, join, keep the
-  /// key and server), whose bridge ops are gone; the harness moves to a
-  /// setup code.
-  Future<JoinCheckDto> join(String key, {JoinModeDto? mode}) =>
-      throw UnimplementedError('Task 11: bare-key join was removed');
+  /// The app's sign-in machine and account ops over this rig's stores.
+  late final SignIn signIn = SignIn(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    deviceName: () async => e2eDeviceName,
+  );
+  late final AccountService accounts = AccountService(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    sync: sync,
+    signIn: signIn,
+  );
+
+  /// Every step of the last sign-in, its [DoneStep] last.
+  final List<SignInStep> steps = [];
+
+  Future<DoneStep> _signIn(
+    Future<SignInStep> Function() start,
+    SignInChoice? choice,
+  ) {
+    steps.clear();
+    return answerSteps(
+      () => accounts.signInOp(start),
+      (c) => accounts.signInOp(() => signIn.continueWith(c)),
+      choice: choice,
+      seen: steps,
+    );
+  }
+
+  /// Signs in with a setup [code] as the Sign in screen does
+  /// (`SignIn.redeemCode`), answering each step: the words are saved,
+  /// [choice] answers a question, an upload step uploads.
+  Future<DoneStep> signInWithCode(String code, {SignInChoice? choice}) =>
+      _signIn(() => signIn.redeemCode(code), choice);
+
+  /// Signs up on [on] (default [server]), likewise.
+  Future<DoneStep> signUp(
+    String email,
+    String password, {
+    String? on,
+    SignInChoice? choice,
+  }) => _signIn(
+    () => signIn.signup(on ?? server, email, password, null),
+    choice,
+  );
+
+  /// Signs in with a password on [server], likewise.
+  Future<DoneStep> logIn(
+    String email,
+    String password, {
+    SignInChoice? choice,
+  }) => _signIn(() => signIn.login(server, email, password), choice);
+
+  /// One sync through the stored session, as the bridge reports it.
+  Future<SyncResultDto> syncSession() =>
+      syncStoredSession(engine, settings, secrets);
 }
 
 /// Opens the engine over the app's own directory, like `main()` does. One

@@ -62,12 +62,12 @@ Tests, from `apps/web`:
 
 Prerequisites: Flutter 3.38.6 stable (the version CI uses), the Android SDK with an emulator image, and Rust.
 
-1. Start a sync server on the host: `cargo build -p prio-server`, then `LISTEN=127.0.0.1:8080 DATA_DIR=<tmp> WEB_URL=http://web.test ALLOW_ANY_CLIENT=true target/debug/prio-server`. The emulator reaches the host at `10.0.2.2:8080`, so a key whose server URL is `http://10.0.2.2:8080` works on the emulator.
+1. Start a sync server on the host: `cargo build -p prio-server`, then `LISTEN=127.0.0.1:8080 DATA_DIR=<tmp> WEB_URL=http://web.test SIGNUP=open RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 target/debug/prio-server` (anyone may sign up; the raised limits are for `tool/e2e.sh`, which makes many accounts). The emulator reaches the host at `10.0.2.2:8080`, so sign up on the emulator with the server `http://10.0.2.2:8080`.
 2. Start an emulator (or plug in a device), then from `apps/mobile`: `flutter run`.
-3. Sync, truthfully, because a key embeds its server URL and the debug build allows cleartext HTTP only to `10.0.2.2`:
-   - **Single device on the emulator:** choose "Create new key" in the app and enter the server URL `http://10.0.2.2:8080`. This syncs the emulator with the local server only.
-   - **Cross-device checks against a local server:** run `bash tool/e2e.sh <scenario>` (for example `smoke`). It is a test harness, not a pairing method: it generates its own CLI key and gives the phone `10.0.2.2` through the test-only `SYNC_URL` define.
-   - **Real pairing between devices** ("Join with existing key" in the app and `prio key-set -` on the CLI; until plan 4 the app can't join the web's accounts) needs a server URL every device can reach, such as a [self-hosted](docs/self-hosting.md) `https://tasks.example.com/sync`.
+3. Sync, truthfully, because a setup code carries its server URL and the debug build allows cleartext HTTP only to `10.0.2.2`:
+   - **Single device on the emulator:** choose "Create account" in the app and enter the server `http://10.0.2.2:8080`. This syncs the emulator with the local server only.
+   - **Cross-device checks against a local server:** run `bash tool/e2e.sh <scenario>` (for example `smoke`). It is a test harness, not a pairing method: it signs up its own throwaway accounts, signs the CLI in, and hands the phone a setup code with its server moved to `10.0.2.2`. Export the server's `DATA_DIR` too for `migration_from_0_3` (it runs `prio-server admin`).
+   - **Real pairing between devices** ("Set up with a code" in the app, `prio pair` and `prio join` on the CLI) needs a server URL every device can reach, such as a [self-hosted](docs/self-hosting.md) `https://tasks.example.com/sync`.
 4. Tests, from `apps/mobile`: `flutter analyze` and `flutter test --exclude-tags golden`. The golden screenshots are generated on Windows only (`flutter test --tags golden`; CI excludes them). On-device scenarios run through `bash tool/e2e.sh <scenario>` (for example `smoke`) against a running emulator and a sync server on 8080.
 
 Release builds, signing and installing the APK are in [`apps/mobile/README.md`](apps/mobile/README.md). Where the app deliberately differs from Google Tasks: [`docs/superpowers/phase3-differences.md`](docs/superpowers/phase3-differences.md).

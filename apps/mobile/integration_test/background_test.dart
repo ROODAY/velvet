@@ -26,24 +26,33 @@ import 'marker.dart';
 import 'support.dart';
 import 'test_log.dart';
 
-/// Brings the engine up as the app does and puts the device in synced mode
-/// with the e2e key.
-Future<(RustEngineApi, FlutterLocalNotificationsPlugin)> _boot() async {
+/// Brings the engine up as the app does and signs the device in with the
+/// e2e setup code. [server] replaces the server setting afterwards (a closed
+/// port: the session stays, its server is gone).
+Future<(BackgroundContext, FlutterLocalNotificationsPlugin)> _boot({
+  String? server,
+}) async {
   // The host (tool/e2e.sh) grants this once flutter has installed the app.
   for (var i = 0; i < 40 && !await Permission.notification.isGranted; i++) {
     await Future<void>.delayed(const Duration(seconds: 1));
   }
   // The same factory the background isolates use.
   final c = await BackgroundContext.open();
-  final key = e2eKey();
-  expect(key, isNotNull, reason: 'run through tool/e2e.sh');
-  await c.secrets.legacyKey.write(key!);
-  c.settings.mode = DeviceMode.synced;
+  final code = e2eCode();
+  expect(code, isNotNull, reason: 'run through tool/e2e.sh');
+  await signInWithCodeTo(c.engine, c.settings, c.secrets, code!);
+  expect(c.settings.mode, DeviceMode.synced);
+  if (server != null) c.settings.serverUrl = server;
   // Writes behind: let them reach the platform before another isolate reads.
   await Future<void>.delayed(const Duration(seconds: 1));
   final plugin = FlutterLocalNotificationsPlugin();
-  return (c.engine as RustEngineApi, plugin);
+  return (c, plugin);
 }
+
+RustEngineApi _engine(BackgroundContext c) => c.engine as RustEngineApi;
+
+Future<SyncResultDto> _sync(BackgroundContext c) =>
+    syncStoredSession(c.engine, c.settings, c.secrets);
 
 List<String> _titles(RustEngineApi e) {
   final today = DateTime.now().toIso8601String().substring(0, 10);
@@ -87,7 +96,8 @@ void main() {
   // ago) and synced. Workmanager runs the real task: it syncs, so the tasks
   // appear, and replans, so the late one is in the shade.
   loggedTestWidgets('worker_syncs_and_replans', (tester) async {
-    final (engine, plugin) = await _boot();
+    final (c, plugin) = await _boot();
+    final engine = _engine(c);
     final started = DateTime.now().millisecondsSinceEpoch;
     await Workmanager().initialize(callbackDispatcher);
     await Workmanager().registerOneOffTask(
@@ -110,7 +120,8 @@ void main() {
   // runs; a real UI edit made at that moment succeeds, and the engine was
   // opened once.
   loggedTestWidgets('worker_while_foreground_shares_engine', (tester) async {
-    final (engine, _) = await _boot();
+    final (c, _) = await _boot();
+    final engine = _engine(c);
     unawaited(app.main());
     var up = false;
     for (var i = 0; i < 120 && !up; i++) {
@@ -158,8 +169,9 @@ void main() {
   loggedTestWidgets('action_mark_completed_completes_and_syncs', (
     tester,
   ) async {
-    final (engine, _) = await _boot();
-    await engine.sync(e2eServer()!, e2eKey()!);
+    final (c, _) = await _boot();
+    final engine = _engine(c);
+    await _sync(c);
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final id = engine
         .listView(const ListKeyDto.myTasks(), today)
@@ -177,16 +189,17 @@ void main() {
     );
     expect(engine.task(id)!.completed, isTrue);
     // The handler synced: nothing is left to push.
-    final again = await engine.sync(e2eServer()!, e2eKey()!);
+    final again = await _sync(c);
     expect(again.changed, isFalse);
   });
 
-  // The key's URL is a closed port: the run still succeeds and posts nothing.
+  // The server setting is a closed port (the session stays): the run still
+  // succeeds and posts nothing.
   loggedTestWidgets('unreachable_worker_is_silent', (tester) async {
-    final (engine, plugin) = await _boot();
+    final (c, plugin) = await _boot(server: 'http://10.0.2.2:9');
     await plugin.cancelAll();
     await expectLater(
-      engine.sync(e2eServer()!, e2eKey()!),
+      _sync(c),
       throwsA(
         isA<PrioException>().having((e) => e.kind, 'kind', 'sync_unreachable'),
       ),

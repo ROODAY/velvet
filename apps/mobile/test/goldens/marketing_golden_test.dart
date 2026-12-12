@@ -141,6 +141,10 @@ void main() {
     '$_out/phone-home',
     marketingEngine,
     mode: DeviceMode.synced,
-    syncKey: 'prio1:not-a-real-key',
+    account: const AccountRecord(
+      email: 'me@example.com',
+      clientId: 'fake-client',
+      keyFormat: 2,
+    ),
   );
 }
