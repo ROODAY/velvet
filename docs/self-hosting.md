@@ -233,8 +233,18 @@ make an account that owns it. What changes is the key. 0.4 apps can't read a
 0.3 key, so one device signs in with a command line built from the
 `migrate-from-0.3` tag, and you set up the others from it.
 
-1. **Sync every device**, so the server has everything.
-2. **Swap the server.** Stop the old stack first. `down` keeps the volumes:
+1. **Sync every device**, so the server has everything. If a device has only
+   the 0.3 web or Android app (no 0.3 command line), copy its 0.3 key now: it
+   is shown in that app's Settings, and step 2 replaces the web app. Keep it
+   private, like a password.
+2. **Back up, then swap the server.** In the 0.3 stack the service is `sync`,
+   not `server`. From the folder with the old `docker-compose.yml`:
+   ```sh
+   docker compose stop sync
+   docker run --rm -v prio_sync-data:/data:ro -v "$PWD":/backup alpine \
+     tar czf /backup/prio-sync-backup.tar.gz -C /data .
+   ```
+   Then stop the old stack. `down` keeps the volumes:
    ```sh
    docker compose down
    ```
@@ -263,6 +273,12 @@ make an account that owns it. What changes is the key. 0.4 apps can't read a
    ```sh
    cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked
    prio login --server https://tasks.example.com/sync --email you@example.com
+   ```
+   If you have only the 0.3 web or Android app, save the key you copied in
+   step 1 first. `prio key-set -` reads it from stdin (paste it, then end the
+   input with Ctrl-D on Linux and macOS, or Ctrl-Z and Enter on Windows):
+   ```sh
+   prio key-set -
    ```
 6. **Set up each other device.** On the migration CLI, `prio pair` shows a
    setup code for each. Update the app on that device first, then choose
