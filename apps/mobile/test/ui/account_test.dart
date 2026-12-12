@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -771,6 +773,55 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Sign in'), findsOneWidget);
+  });
+
+  testWidgets('a sync that adopts the key says so app-wide, once', (
+    tester,
+  ) async {
+    final engine = _engine();
+    final app = await _signedIn(tester, engine);
+    // A pending key whose replacement went through.
+    await app.secrets.pendingKey.write(
+      PendingKeyDto(
+        clientId: 'new-client',
+        oldClientId: _clientId,
+        key: 'n' * 43,
+      ),
+    );
+    engine
+      ..answer('me', _me(clientId: 'new-client'))
+      ..answer('rejoin', const RejoinDto(changed: true, applied: 2));
+    await app.sync.syncNow(reason: 'interval');
+    await tester.pumpAndSettle();
+    const text =
+        'Your key replacement went through: this device now uses the new '
+        'key. 2 changes from this device were added after the key change.';
+    expect(find.text('My Tasks'), findsWidgets); // the home screen
+    expect(find.text(text), findsOneWidget);
+    expect(await app.secrets.encryptionKey.read(), 'n' * 43);
+
+    // Said once: it goes, and the next sync says nothing.
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.text(text), findsNothing);
+    await app.sync.syncNow(reason: 'interval');
+    await tester.pumpAndSettle();
+    expect(find.text(text), findsNothing);
+    expect(find.textContaining('key replacement went through'), findsNothing);
+  });
+
+  testWidgets('a sensitive copy with no answer falls back to the clipboard', (
+    tester,
+  ) async {
+    final clip = _Clipboards(tester);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('app.prio/tz'),
+      (c) => Completer<Object?>().future, // never answers
+    );
+    final done = copySecret('a secret');
+    await tester.pump(const Duration(seconds: 3));
+    await done;
+    expect(clip.plain, ['a secret']);
   });
 
   testWidgets('a failed sensitive copy falls back to the clipboard', (

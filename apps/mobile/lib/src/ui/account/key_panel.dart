@@ -134,7 +134,7 @@ class _KeyPanelState extends State<KeyPanel> {
   bool? _unknown;
 
   /// A pending key adopted by a sync while this is open.
-  ({bool taskwarrior, int applied})? _finished;
+  ({bool taskwarrior})? _finished;
 
   SyncController? _sync;
 
@@ -145,6 +145,7 @@ class _KeyPanelState extends State<KeyPanel> {
     if (sync != _sync) {
       _sync?.removeListener(_synced);
       _sync = sync..addListener(_synced);
+      _settles = sync.keySettles;
     }
   }
 
@@ -156,22 +157,23 @@ class _KeyPanelState extends State<KeyPanel> {
     super.dispose();
   }
 
-  /// A sync settled this device's pending key (the web's `keySettled`).
+  /// The settles seen so far: a new one means a sync settled this device's
+  /// pending key (the web's `keySettled`). The app's notice says so and how
+  /// many changes it added; this only updates the panel.
+  int? _settles;
+
   void _synced() {
     final sync = _sync;
     if (sync == null || !mounted) return;
-    final settled = sync.takeKeySettled();
-    if (settled == null) {
+    final seen = _settles;
+    _settles = sync.keySettles;
+    if (seen == null || seen == sync.keySettles) {
       setState(() {}); // the status (Cancel the key replacement)
       return;
     }
-    final applied = sync.takeApplied() ?? 0;
     setState(() {
-      if (settled == KeySettled.adopted) {
-        _finished = (
-          taskwarrior: _unknown ?? widget.taskwarrior,
-          applied: applied,
-        );
+      if (sync.lastKeySettled == KeySettled.adopted) {
+        _finished = (taskwarrior: _unknown ?? widget.taskwarrior);
       }
       _unknown = null;
     });
@@ -260,7 +262,6 @@ class _KeyPanelState extends State<KeyPanel> {
           NoteBox(
             text: [
               _finishedText,
-              if (f.applied > 0) changesAdded(f.applied),
               if (f.taskwarrior) taskwarriorOffText,
             ].join(' '),
           ),

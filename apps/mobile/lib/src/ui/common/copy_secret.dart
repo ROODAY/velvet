@@ -10,10 +10,13 @@ const _channel = MethodChannel('app.prio/tz');
 /// `copySensitive`). If the channel fails, a plain copy. Never logs [text].
 Future<void> copySecret(String text) async {
   try {
-    await _channel.invokeMethod<void>('copySensitive', {'text': text});
+    await _channel
+        .invokeMethod<void>('copySensitive', {'text': text})
+        .timeout(const Duration(seconds: 2));
     return;
   } on Object {
-    // No activity (or an older app): a plain copy is still better than none.
+    // No activity, no answer within 2 s, or an older app: a plain copy is
+    // still better than none.
   }
   await Clipboard.setData(ClipboardData(text: text));
 }

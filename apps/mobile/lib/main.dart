@@ -34,6 +34,7 @@ import 'src/ui/home/home_screen.dart';
 import 'src/ui/lists/new_list_screen.dart';
 import 'src/ui/account/account_screen.dart';
 import 'src/ui/account/change_password_screen.dart';
+import 'src/ui/account/key_panel.dart' show keyAdoptedText;
 import 'src/ui/account/sign_in_flow.dart' show SignInStart;
 import 'src/ui/account/token_screen.dart';
 import 'src/ui/onboarding/create_key_screen.dart';
@@ -41,6 +42,7 @@ import 'src/ui/onboarding/join_flow.dart';
 import 'src/ui/onboarding/welcome_screen.dart';
 import 'src/ui/settings/permissions_screen.dart';
 import 'src/ui/settings/settings_screen.dart';
+import 'src/ui/common/undo_snackbar.dart';
 import 'src/ui/device_io.dart';
 import 'src/ui/scope.dart';
 import 'src/ui/task/task_detail_screen.dart';
@@ -337,11 +339,34 @@ class _PrioAppState extends State<PrioApp> {
   late final _ModeListenable _mode = _ModeListenable(widget.settings);
   late DeviceMode _lastMode;
 
+  /// The app's snackbars outside any one page (the key notice).
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+
   @override
   void initState() {
     super.initState();
     _lastMode = widget.settings.mode;
     _mode.addListener(_modeChanged);
+    widget.sync.addListener(_synced);
+  }
+
+  /// After a sync: that a pending key replacement turned out to have gone
+  /// through (settled by the sync), and how many of this device's changes it
+  /// added, once (the web's `useChangesAddedNotice`).
+  void _synced() {
+    final settled = widget.sync.takeKeySettled();
+    final applied = widget.sync.takeApplied();
+    final added = applied != null && applied > 0 ? changesAdded(applied) : null;
+    final String text;
+    if (settled == KeySettled.adopted) {
+      text = added == null ? keyAdoptedText : '$keyAdoptedText $added';
+    } else if (added != null) {
+      text = added;
+    } else {
+      return;
+    }
+    final m = _messenger.currentState;
+    if (m != null) showNote(m, text);
   }
 
   /// Leaving Welcome is seen here, however it happens (a sign-in may finish
@@ -440,6 +465,7 @@ class _PrioAppState extends State<PrioApp> {
 
   @override
   void dispose() {
+    widget.sync.removeListener(_synced);
     _router.dispose();
     _mode.dispose();
     super.dispose();
@@ -451,6 +477,7 @@ class _PrioAppState extends State<PrioApp> {
       builder: (light, dark) => ListenableBuilder(
         listenable: widget.settings,
         builder: (context, _) => MaterialApp.router(
+          scaffoldMessengerKey: _messenger,
           title: 'Prio',
           theme: buildTheme(Brightness.light, light),
           darkTheme: buildTheme(Brightness.dark, dark),

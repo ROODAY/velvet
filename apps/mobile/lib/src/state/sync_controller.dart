@@ -52,6 +52,12 @@ class SyncController extends ChangeNotifier {
   int? _applied;
   KeySettled? _keySettled;
 
+  /// How many times a sync settled this device's pending key, and how the
+  /// last one did: read without taking, for a screen that only needs to know
+  /// it happened (the app's notice takes [takeKeySettled]).
+  int keySettles = 0;
+  KeySettled? lastKeySettled;
+
   final StreamController<void> _synced = StreamController<void>.broadcast();
   Timer? _debounceTimer;
   Timer? _intervalTimer;
@@ -275,6 +281,8 @@ class SyncController extends ChangeNotifier {
     }
     if (a.keySettled != null) {
       _keySettled = a.keySettled;
+      keySettles++;
+      lastKeySettled = a.keySettled;
       tell = true;
     }
     if (a.status == SyncStatus.uploadPending) {
