@@ -341,7 +341,6 @@ async function signInFromSettings(b: Page, email: string, words: string) {
 const question = (page: Page) => page.getByRole("dialog", { name: "This account already has tasks. What should happen to the tasks on this device?" });
 
 test("local only makes no sync requests", async ({ freshPage: page }) => {
-  test.setTimeout(150_000);
   await page.addInitScript(noShared);
   await openApp(page, { paired: false });
   await page.getByRole("button", { name: "Use on this device only" }).click();
@@ -354,7 +353,8 @@ test("local only makes no sync requests", async ({ freshPage: page }) => {
   await page.evaluate(() => window.__prio!.call({ op: "poke", reason: "focus" }));
   await page.evaluate(() => window.__prio!.call({ op: "sync" }));
   await add(page, "Another one");
-  await page.waitForTimeout(65_000); // past the worker's 60 s timer
+  // The worker's 60 s timer: page.clock cannot reach it, so the e2e-only `testTick` runs its callback once.
+  await page.evaluate(() => window.__prio!.call({ op: "testTick" }));
   await page.reload();
   await expect(exactTitle(page, "Only here")).toBeVisible();
   expect(requests.filter((u) => u.includes("/sync"))).toEqual([]);
