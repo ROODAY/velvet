@@ -332,6 +332,11 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
       case PendingOutcome.keep:
         return const Attempt(SyncStatus.rotationUnfinished);
       case PendingOutcome.drop:
+        // A sign-out or sign-in meanwhile (an attempt the app abandoned):
+        // the pending key may be the only copy of an account's new key.
+        if (!await sessionIsCurrent(deps.secrets, run.x.token)) {
+          return const Attempt(SyncStatus.signedOut);
+        }
         await deps.secrets.pendingKey.delete();
         run.settled = KeySettled.dropped;
       case PendingOutcome.adopt:
@@ -340,8 +345,17 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
         if (deps.background) {
           return const Attempt(SyncStatus.rotationUnfinished);
         }
+        // Nor does an attempt overtaken by a sign-out or sign-in: it would
+        // write this account's key over another's.
+        if (!await sessionIsCurrent(deps.secrets, run.x.token)) {
+          return const Attempt(SyncStatus.signedOut);
+        }
         run.x = await adoptPending(s, deps.secrets, run.x, pending, me);
-        final r = await rejoinAdopted(engine, s, deps.secrets, run.x);
+        final r = await engine.rejoin(configOf(run.x));
+        if (!await sessionIsCurrent(deps.secrets, run.x.token)) {
+          return const Attempt(SyncStatus.signedOut);
+        }
+        await finishAdopted(s, deps.secrets, run.x);
         run.settled = KeySettled.adopted;
         return Attempt(
           SyncStatus.idle,

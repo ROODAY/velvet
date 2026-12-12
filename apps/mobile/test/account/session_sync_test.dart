@@ -503,10 +503,7 @@ void main() {
             .write('session', token2)
             .then<SyncResultDto>((_) => throw err('signed_out')),
       );
-      expect(
-        (await syncAttempt(background(r))).status,
-        SyncStatus.signedOut,
-      );
+      expect((await syncAttempt(background(r))).status, SyncStatus.signedOut);
       expect(r.backend.values['session'], token2);
     });
 
@@ -525,43 +522,43 @@ void main() {
       expect(r.backend.values['session'], token2);
     });
 
-    test('a refusal with another id keeps a session stored meanwhile', () async {
-      final r = await rig();
-      r.engine
-        ..fail('syncSession', err('sync_rejected'))
-        ..answer(
-          'me',
-          (_) => r.backend
-              .write('session', token2)
-              .then<MeDto>((_) => me(other)),
-        );
-      await syncAttempt(background(r));
-      expect(r.backend.values['session'], token2);
-    });
-
     test(
-      "a refusal after this device's own key replacement is "
-      'rotation_unfinished, never a sign-out',
+      'a refusal with another id keeps a session stored meanwhile',
       () async {
         final r = await rig();
-        // The app writes the pending key and commits the rotation while the
-        // background's sync on the old client id is in flight.
         r.engine
+          ..fail('syncSession', err('sync_rejected'))
           ..answer(
-            'syncSession',
-            (_) => r.secrets.pendingKey
-                .write(pendingKey)
-                .then<SyncResultDto>((_) => throw err('sync_rejected')),
-          )
-          ..answer('me', me(newId));
-        expect(
-          (await syncAttempt(background(r))).status,
-          SyncStatus.rotationUnfinished,
-        );
-        expect(r.backend.values['session'], token);
-        expect(await r.secrets.pendingKey.read(), pendingKey);
+            'me',
+            (_) => r.backend
+                .write('session', token2)
+                .then<MeDto>((_) => me(other)),
+          );
+        await syncAttempt(background(r));
+        expect(r.backend.values['session'], token2);
       },
     );
+
+    test("a refusal after this device's own key replacement is "
+        'rotation_unfinished, never a sign-out', () async {
+      final r = await rig();
+      // The app writes the pending key and commits the rotation while the
+      // background's sync on the old client id is in flight.
+      r.engine
+        ..answer(
+          'syncSession',
+          (_) => r.secrets.pendingKey
+              .write(pendingKey)
+              .then<SyncResultDto>((_) => throw err('sync_rejected')),
+        )
+        ..answer('me', me(newId));
+      expect(
+        (await syncAttempt(background(r))).status,
+        SyncStatus.rotationUnfinished,
+      );
+      expect(r.backend.values['session'], token);
+      expect(await r.secrets.pendingKey.read(), pendingKey);
+    });
 
     test('a move found on the old session writes nothing', () async {
       final r = await rig(moveCheckDue: true);
@@ -595,6 +592,54 @@ void main() {
       expect(r.engine.callsTo('syncSession'), hasLength(1));
     });
 
+    test(
+      "an app attempt overtaken before an adopt writes no key or account",
+      () async {
+        final r = await rig(pending: pendingKey);
+        r.engine.answer(
+          'me',
+          (_) =>
+              r.backend.write('session', token2).then<MeDto>((_) => me(newId)),
+        );
+        expect((await syncAttempt(r.deps)).status, SyncStatus.signedOut);
+        expect(r.backend.values['encryptionKey'], key);
+        expect(r.settings.account, account);
+        expect(r.engine.callsTo('rejoin'), isEmpty);
+        expect(await r.secrets.pendingKey.read(), pendingKey);
+        expect(r.backend.values['session'], token2);
+      },
+    );
+
+    test('an app attempt overtaken during the rejoin keeps the pending key '
+        'and the last client id', () async {
+      final r = await rig(pending: pendingKey);
+      r.engine
+        ..answer('me', me(newId))
+        ..answer(
+          'rejoin',
+          (_) => r.backend
+              .write('session', token2)
+              .then<RejoinDto>(
+                (_) => const RejoinDto(changed: true, applied: 1),
+              ),
+        );
+      expect((await syncAttempt(r.deps)).status, SyncStatus.signedOut);
+      expect(r.settings.lastClientId, id);
+      expect(await r.secrets.pendingKey.read(), pendingKey);
+    });
+
+    test('an attempt overtaken before a drop keeps the pending key', () async {
+      final p = PendingKeyDto(clientId: newId, oldClientId: other, key: newKey);
+      final r = await rig(pending: p);
+      r.engine.answer(
+        'me',
+        (_) => r.backend.write('session', token2).then<MeDto>((_) => me(id)),
+      );
+      expect((await syncAttempt(r.deps)).status, SyncStatus.signedOut);
+      expect(await r.secrets.pendingKey.read(), p);
+      expect(r.engine.callsTo('syncSession'), isEmpty);
+    });
+
     test("a join on the old session doesn't record its client id", () async {
       final r = await rig(lastClientId: null);
       r.engine.answer(
@@ -609,24 +654,21 @@ void main() {
     });
   });
 
-  test(
-    "an attempt reads the other isolate's last client id before choosing "
-    'join or sync',
-    () async {
-      final r = await rig(lastClientId: null);
-      // The background joined and recorded the id; this isolate's copy of
-      // the preferences is stale.
-      SharedPreferences.setMockInitialValues({
-        'account': account.encode(),
-        'serverUrl': server,
-        'lastClientId': id,
-        'lastMoveCheck': r.settings.lastMoveCheck!,
-      });
-      expect(r.settings.lastClientId, isNull);
-      expect((await syncAttempt(r.deps)).status, SyncStatus.idle);
-      expect(r.log, ['syncSession $id@$server']);
-    },
-  );
+  test("an attempt reads the other isolate's last client id before choosing "
+      'join or sync', () async {
+    final r = await rig(lastClientId: null);
+    // The background joined and recorded the id; this isolate's copy of
+    // the preferences is stale.
+    SharedPreferences.setMockInitialValues({
+      'account': account.encode(),
+      'serverUrl': server,
+      'lastClientId': id,
+      'lastMoveCheck': r.settings.lastMoveCheck!,
+    });
+    expect(r.settings.lastClientId, isNull);
+    expect((await syncAttempt(r.deps)).status, SyncStatus.idle);
+    expect(r.log, ['syncSession $id@$server']);
+  });
 
   group('background', () {
     BackgroundContext context(Rig r) => BackgroundContext(
