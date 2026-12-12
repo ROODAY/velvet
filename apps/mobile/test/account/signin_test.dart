@@ -976,15 +976,46 @@ void main() {
     });
 
     // Android's own.
-    test('a sign-in that never finishes stores nothing', () async {
+    test(
+      'a cancel while the key is stored leaves no session of the account before',
+      () async {
+        // A device signed in to another account (its session still stored)
+        // signs in to this one; the cancel lands while the new key is
+        // written. The old session must not stay next to the new account.
+        final finish = Completer<void>();
+        var held = false;
+        final f = await fakes(
+          prefs: {
+            'account': accountJson(other),
+            'serverUrl': server,
+            'lastClientId': other,
+          },
+          secrets: {'session': 'old-session', 'encryptionKey': wrong},
+        );
+        expect(await f.signIn.login(server, email, 'pw'), const KeyStep(true));
+        f.backend.hold = (name) {
+          if (name != 'encryptionKey') return Future.value();
+          held = true;
+          return finish.future;
+        };
+        final step = f.signIn.key(key);
+        await until(() => held);
+        await f.signIn.cancel();
+        finish.complete();
+        await expectLater(step, failsWith('the sign-in was cancelled'));
+        expect(f.backend.values.containsKey('session'), isFalse);
+        expect(f.logouts, 1);
+      },
+    );
+
+    // The brief's "a sign-in that never finishes stores nothing": a sign-in
+    // that stops at the words step (no cancel) has stored nothing.
+    test('a sign-in left at the words step stores nothing', () async {
       final f = await fakes(prefs: {'mode': 'local'});
-      SignIn? signIn = f.signIn;
       expect(
-        await signIn.signup(server, email, 'pw', null),
+        await f.signIn.signup(server, email, 'pw', null),
         const WordsStep('words of the new key'),
       );
-      signIn = null; // dropped without a cancel
-      expect(signIn, isNull);
       expect(f.stored, ['mode']);
       expect(f.prefs.getString('mode'), 'local');
       expect(f.log.where((l) => l.startsWith('put ')), isEmpty);

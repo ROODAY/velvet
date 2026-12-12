@@ -673,8 +673,12 @@ class SignIn {
     if (joined) settings.lastClientId = id;
     settings.serverUrl = p.server;
     // Cancelled while the key was written: the session is revoked, so it
-    // isn't stored (the device reads as signed out).
-    if (!identical(_pending, p)) throw _cancelledError();
+    // isn't stored, and a session stored before (another account's) goes
+    // too: the device reads as signed out.
+    if (!identical(_pending, p)) {
+      await secrets.session.delete();
+      throw _cancelledError();
+    }
     await secrets.session.write(p.signed.token);
     settings.mode = DeviceMode.synced;
     // Signed in from here on: what's left only warns.
