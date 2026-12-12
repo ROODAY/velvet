@@ -253,8 +253,7 @@ class AccountService {
     try {
       return await f(x);
     } on PrioException catch (e) {
-      if (e.kind == 'signed_out' && await secrets.session.read() == x.token) {
-        await secrets.session.delete();
+      if (e.kind == 'signed_out' && await deleteSessionIf(secrets, x.token)) {
         unawaited(sync.syncNow(reason: 'signed-out'));
       }
       rethrow;

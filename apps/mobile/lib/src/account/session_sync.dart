@@ -110,6 +110,21 @@ Future<SignedSession?> signedSession(AppSettings s, SecretStore secrets) async {
   );
 }
 
+/// Whether [token] is still the stored session. An attempt runs on the
+/// session it read at its start; a sign-out and sign-in meanwhile (in the
+/// app, while the background runs, or after an attempt the app abandoned)
+/// stores another, and the attempt's outcome is no longer this device's.
+Future<bool> sessionIsCurrent(SecretStore secrets, String token) async =>
+    await secrets.session.read() == token;
+
+/// Deletes the stored session if it is still [token]; one stored meanwhile
+/// stays. Returns whether it deleted.
+Future<bool> deleteSessionIf(SecretStore secrets, String token) async {
+  if (!await sessionIsCurrent(secrets, token)) return false;
+  await secrets.session.delete();
+  return true;
+}
+
 /// Makes a pending key this device's: the key, and the account's client id
 /// and format from [me]. The pending key and `lastClientId` stay until
 /// [finishAdopted]: a failed rejoin is retried by the next settle.
@@ -227,6 +242,9 @@ class SessionDeps {
 Future<Attempt> syncAttempt(SessionDeps deps) async {
   final s = deps.settings;
   try {
+    // The other isolate (the app or the background run) may have joined,
+    // signed in or out since this one last read the preferences.
+    await s.reload();
     if (s.account == null) {
       // A 0.3.x device's `prio1:` key never syncs by itself: the device
       // signs in, and the sign-in uses the key.
@@ -242,7 +260,13 @@ Future<Attempt> syncAttempt(SessionDeps deps) async {
     deps.started?.call();
     final now = deps.clock.now();
     if (moveCheckDue(s, now)) {
-      final moved = await followSessionMove(deps.engine, s, run.x, now);
+      final moved = await followSessionMove(
+        deps.engine,
+        s,
+        deps.secrets,
+        run.x,
+        now,
+      );
       if (moved != null) run.x = run.x.copyWith(server: moved);
     }
     try {
@@ -251,7 +275,13 @@ Future<Attempt> syncAttempt(SessionDeps deps) async {
       // `run.x` is the adopted session when a pending key was adopted: the
       // failure and the move check are judged against it.
       if (e.kind == 'sync_unreachable') {
-        final moved = await followSessionMove(deps.engine, s, run.x, now);
+        final moved = await followSessionMove(
+          deps.engine,
+          s,
+          deps.secrets,
+          run.x,
+          now,
+        );
         if (moved == null) {
           // The bridge answers "no move" for an unreachable server, so a
           // check beside a failed sync isn't counted as done.
@@ -328,7 +358,10 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
     // An account stored without a join (signup with confirmation), or a
     // replica of another account.
     result = await engine.joinSession(configOf(x), s.lastClientId, null);
-    s.lastClientId = x.account.clientId;
+    // A sign-in meanwhile records its own join.
+    if (await sessionIsCurrent(deps.secrets, x.token)) {
+      s.lastClientId = x.account.clientId;
+    }
   } else {
     result = await engine.syncSession(configOf(x));
   }
@@ -345,7 +378,8 @@ Future<Attempt> _failed(SessionDeps deps, SignedSession x, Object e) async {
   if (e is! PrioException) return _otherFailure(e);
   switch (e.kind) {
     case 'signed_out':
-      await deps.secrets.session.delete(); // the key and the tasks stay
+      // The key and the tasks stay; a session stored meanwhile stays too.
+      await deleteSessionIf(deps.secrets, x.token);
       return const Attempt(SyncStatus.signedOut);
     case 'sync_rejected':
       return _rejectedWhy(deps, x);
@@ -380,7 +414,7 @@ Future<Attempt> _rejectedWhy(SessionDeps deps, SignedSession x) async {
       return const Attempt(SyncStatus.disabled);
     }
     if (e.kind == 'signed_out') {
-      await deps.secrets.session.delete();
+      await deleteSessionIf(deps.secrets, x.token);
       return const Attempt(SyncStatus.signedOut);
     }
     return const Attempt(SyncStatus.rejected);
@@ -388,8 +422,14 @@ Future<Attempt> _rejectedWhy(SessionDeps deps, SignedSession x) async {
     return const Attempt(SyncStatus.rejected);
   }
   if (me.clientId != x.account.clientId) {
+    // This device's own replacement, committed while this attempt ran on the
+    // old client id: the next app sync adopts it.
+    final pending = await deps.secrets.pendingKey.read();
+    if (pending != null && pending.clientId == me.clientId) {
+      return const Attempt(SyncStatus.rotationUnfinished);
+    }
     // The key was replaced on another device: sign in again with the new one.
-    await deps.secrets.session.delete();
+    await deleteSessionIf(deps.secrets, x.token);
     return const Attempt(SyncStatus.signedOut);
   }
   return const Attempt(SyncStatus.rejected);
@@ -512,6 +552,8 @@ Future<void> forgetAccount(
   s.account = null;
   s.serverUrl = null;
   s.lastClientId = null;
+  s.lastMoveCheck = null;
+  s.movedNotice = null;
   s.mode = DeviceMode.local;
 }
 
@@ -532,10 +574,13 @@ bool moveCheckDue(AppSettings settings, DateTime now) {
 
 /// Asks the session's server whether it moved. On a move, saves the new
 /// server and the one-time notice, and returns the new server. A check that
-/// threw is no move, and is not counted as done.
+/// threw is no move, and is not counted as done; so is one whose session
+/// was replaced meanwhile (it writes nothing: the server may be another
+/// account's now).
 Future<String?> followSessionMove(
   EngineApi engine,
   AppSettings settings,
+  SecretStore secrets,
   SignedSession x,
   DateTime now,
 ) async {
@@ -545,6 +590,7 @@ Future<String?> followSessionMove(
   } on Object {
     return null;
   }
+  if (!await sessionIsCurrent(secrets, x.token)) return null;
   settings.lastMoveCheck = now.millisecondsSinceEpoch;
   if (found == null || found == x.server) return null;
   settings.serverUrl = found;

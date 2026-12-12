@@ -373,6 +373,47 @@ void main() {
       expect(find.text('Turn on sync'), findsOneWidget);
     });
 
+    testWidgets(
+      "a 0.3.x device's use on this device only asks before forgetting its key",
+      (tester) async {
+        final app = await pumpPrio(
+          tester,
+          _engine(),
+          mode: DeviceMode.synced,
+          syncKey: 'prio1:not-a-real-key',
+          status: SyncStatus.signedOut,
+        );
+        await _openSettings(tester);
+        await tester.tap(find.text('Use on this device only'));
+        await tester.pumpAndSettle();
+        expect(find.text('Stop syncing this device?'), findsOneWidget);
+        expect(
+          find.text(
+            'This device keeps its tasks and stops syncing. It forgets its old '
+            'sync key; you can still sign in to an account later.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(app.settings.mode, DeviceMode.synced);
+        expect(app.settings.hasLegacyKey, isTrue);
+
+        await tester.tap(find.text('Use on this device only'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Use on this device only'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(app.settings.mode, DeviceMode.local);
+        expect(app.settings.hasLegacyKey, isFalse);
+        expect(find.text('Turn on sync'), findsOneWidget);
+      },
+    );
+
     testWidgets('the moved notice shows once, on the next open', (
       tester,
     ) async {

@@ -14,9 +14,15 @@ Future<void> copySecret(String text) async {
         .invokeMethod<void>('copySensitive', {'text': text})
         .timeout(const Duration(seconds: 2));
     return;
-  } on Object {
-    // No activity, no answer within 2 s, or an older app: a plain copy is
-    // still better than none.
+  } on TimeoutException {
+    // No answer within 2 s: the native call is still running and sets the
+    // sensitive clip itself. A plain copy now could land after it and
+    // replace it.
+    return;
+  } on PlatformException {
+    // No activity: a plain copy is still better than none.
+  } on MissingPluginException {
+    // An older app without the channel.
   }
   await Clipboard.setData(ClipboardData(text: text));
 }

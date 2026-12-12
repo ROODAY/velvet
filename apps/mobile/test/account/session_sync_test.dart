@@ -480,6 +480,154 @@ void main() {
     );
   });
 
+  group('an attempt overtaken by a sign-in', () {
+    // The background run (or an app attempt abandoned at the sync limit)
+    // holds the session it read at its start; the person signs out and in
+    // meanwhile, storing another session.
+    const otherServer = 'https://other.example.com/sync';
+    final token2 = 'u' * 43;
+
+    SessionDeps background(Rig r) => SessionDeps(
+      engine: r.engine,
+      settings: r.settings,
+      secrets: r.secrets,
+      clock: r.clock,
+      background: true,
+    );
+
+    test('signed_out keeps a session stored meanwhile', () async {
+      final r = await rig();
+      r.engine.answer(
+        'syncSession',
+        (_) => r.backend
+            .write('session', token2)
+            .then<SyncResultDto>((_) => throw err('signed_out')),
+      );
+      expect(
+        (await syncAttempt(background(r))).status,
+        SyncStatus.signedOut,
+      );
+      expect(r.backend.values['session'], token2);
+    });
+
+    test('a refusal whose me is signed_out keeps a session stored '
+        'meanwhile', () async {
+      final r = await rig();
+      r.engine
+        ..fail('syncSession', err('sync_rejected'))
+        ..answer(
+          'me',
+          (_) => r.backend
+              .write('session', token2)
+              .then<MeDto>((_) => throw err('signed_out')),
+        );
+      await syncAttempt(background(r));
+      expect(r.backend.values['session'], token2);
+    });
+
+    test('a refusal with another id keeps a session stored meanwhile', () async {
+      final r = await rig();
+      r.engine
+        ..fail('syncSession', err('sync_rejected'))
+        ..answer(
+          'me',
+          (_) => r.backend
+              .write('session', token2)
+              .then<MeDto>((_) => me(other)),
+        );
+      await syncAttempt(background(r));
+      expect(r.backend.values['session'], token2);
+    });
+
+    test(
+      "a refusal after this device's own key replacement is "
+      'rotation_unfinished, never a sign-out',
+      () async {
+        final r = await rig();
+        // The app writes the pending key and commits the rotation while the
+        // background's sync on the old client id is in flight.
+        r.engine
+          ..answer(
+            'syncSession',
+            (_) => r.secrets.pendingKey
+                .write(pendingKey)
+                .then<SyncResultDto>((_) => throw err('sync_rejected')),
+          )
+          ..answer('me', me(newId));
+        expect(
+          (await syncAttempt(background(r))).status,
+          SyncStatus.rotationUnfinished,
+        );
+        expect(r.backend.values['session'], token);
+        expect(await r.secrets.pendingKey.read(), pendingKey);
+      },
+    );
+
+    test('a move found on the old session writes nothing', () async {
+      final r = await rig(moveCheckDue: true);
+      r.engine.answer(
+        'checkMovedSession',
+        (_) => r.backend.write('session', token2).then<String?>((_) {
+          r.settings.serverUrl = otherServer; // the new sign-in's server
+          return newServer;
+        }),
+      );
+      await syncAttempt(background(r));
+      expect(r.settings.serverUrl, otherServer);
+      expect(r.settings.movedNotice, isNull);
+    });
+
+    test('a move found after an unreachable sync on the old session writes '
+        'nothing', () async {
+      final r = await rig();
+      r.engine
+        ..fail('syncSession', err('sync_unreachable'))
+        ..answer(
+          'checkMovedSession',
+          (_) => r.backend.write('session', token2).then<String?>((_) {
+            r.settings.serverUrl = otherServer;
+            return newServer;
+          }),
+        );
+      expect((await syncAttempt(background(r))).status, SyncStatus.offline);
+      expect(r.settings.serverUrl, otherServer);
+      expect(r.settings.movedNotice, isNull);
+      expect(r.engine.callsTo('syncSession'), hasLength(1));
+    });
+
+    test("a join on the old session doesn't record its client id", () async {
+      final r = await rig(lastClientId: null);
+      r.engine.answer(
+        'joinSession',
+        (_) => r.backend.write('session', token2).then<SyncResultDto>((_) {
+          r.settings.lastClientId = other; // the new sign-in's join
+          return const SyncResultDto(changed: false);
+        }),
+      );
+      await syncAttempt(background(r));
+      expect(r.settings.lastClientId, other);
+    });
+  });
+
+  test(
+    "an attempt reads the other isolate's last client id before choosing "
+    'join or sync',
+    () async {
+      final r = await rig(lastClientId: null);
+      // The background joined and recorded the id; this isolate's copy of
+      // the preferences is stale.
+      SharedPreferences.setMockInitialValues({
+        'account': account.encode(),
+        'serverUrl': server,
+        'lastClientId': id,
+        'lastMoveCheck': r.settings.lastMoveCheck!,
+      });
+      expect(r.settings.lastClientId, isNull);
+      expect((await syncAttempt(r.deps)).status, SyncStatus.idle);
+      expect(r.log, ['syncSession $id@$server']);
+    },
+  );
+
   group('background', () {
     BackgroundContext context(Rig r) => BackgroundContext(
       r.engine,
@@ -671,6 +819,15 @@ void main() {
       await forgetAccount(r.settings, r.secrets, dropPending: true);
       expect(r.settings.mode, DeviceMode.local);
       expect(r.backend.values, isEmpty);
+    });
+
+    test('forgetting an account clears the move check and notice', () async {
+      final r = await rig();
+      r.settings.movedNotice = 'new.example.com';
+      expect(r.settings.lastMoveCheck, isNotNull);
+      await forgetAccount(r.settings, r.secrets, dropPending: false);
+      expect(r.settings.lastMoveCheck, isNull);
+      expect(r.settings.movedNotice, isNull);
     });
 
     test("forgetting an account keeps another account's pending key", () async {

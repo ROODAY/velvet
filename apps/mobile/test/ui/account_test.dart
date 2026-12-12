@@ -810,17 +810,31 @@ void main() {
     expect(find.textContaining('key replacement went through'), findsNothing);
   });
 
-  testWidgets('a sensitive copy with no answer falls back to the clipboard', (
+  testWidgets(
+    'a sensitive copy with no answer yet is never overwritten by a plain one',
+    (tester) async {
+      // The native call is still running and sets the sensitive clip itself.
+      final clip = _Clipboards(tester);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('app.prio/tz'),
+        (c) => Completer<Object?>().future, // never answers
+      );
+      final done = copySecret('a secret');
+      await tester.pump(const Duration(seconds: 3));
+      await done;
+      expect(clip.plain, isEmpty);
+    },
+  );
+
+  testWidgets('an older app without the channel copies plainly', (
     tester,
   ) async {
     final clip = _Clipboards(tester);
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('app.prio/tz'),
-      (c) => Completer<Object?>().future, // never answers
+      (c) async => throw MissingPluginException(),
     );
-    final done = copySecret('a secret');
-    await tester.pump(const Duration(seconds: 3));
-    await done;
+    await copySecret('a secret');
     expect(clip.plain, ['a secret']);
   });
 

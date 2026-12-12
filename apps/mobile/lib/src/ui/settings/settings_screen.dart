@@ -440,6 +440,30 @@ class _SyncSectionState extends State<SyncSection> {
   Future<void> _localOnly() async {
     final scope = PrioScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    // A 0.3.x device forgets its old key: ask first.
+    if (scope.settings.hasLegacyKey) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Stop syncing this device?'),
+          content: const Text(
+            'This device keeps its tasks and stops syncing. It forgets its '
+            'old sync key; you can still sign in to an account later.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Use on this device only'),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+    }
     try {
       await scope.accounts.chooseLocalOnly();
     } on Object catch (e) {
