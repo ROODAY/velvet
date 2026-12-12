@@ -23,11 +23,11 @@
 - **The stale 0.3.x secret goes with "remove this device's data".** Sign-out with data removal (CLI `logout --remove-data`, the web's clear, Android `SecretStore.deleteAll`) also deletes the old slot by name: the CLI's `sync.key`, the web's `syncKey` setting, Android's `prioKey` secure-storage key. One named constant per client, with a comment saying it's cleanup only. Nothing reads these slots.
 - Release version `0.4.0`: `apps/mobile/pubspec.yaml` `0.4.0+3`, and `version = "0.4.0"` in `crates/prio-server/Cargo.toml` and `crates/prio-cli/Cargo.toml` (this fixes `info`'s and the index page's `0.0.0`).
 - Copy follows the repo's existing voice: short, plain sentences, no em dashes in UI strings.
-- Testing cadence: during each task, run only the tests named in it. The full suites and the manual pass come in Task 10.
+- Testing cadence: during each task, run only the tests named in it. The full suites and the manual pass come in Task 11.
 
 ## Review Focus
 
-1. **An existing sync volume owned by the stock image's user.** The stock image's entrypoint chowns its data to its own uid (1092 in the owner's compose comments; Task 7 confirms it). prio-server runs as `nonroot` (65532). Expected: the documented upgrade opens and *writes* the old data. Owner-style bind mounts use `user: "<stock uid>:<stock gid>"`. A named volume gets a one-time `chown`. Task 7 rehearses both.
+1. **An existing sync volume owned by the stock image's user.** The stock image's entrypoint chowns its data to its own uid (1092 in the owner's compose comments; Task 7 confirms it). prio-server runs as `nonroot` (65532). Expected: the documented upgrade opens and *writes* the old data. prio-server runs as `nonroot` unless `user:` says otherwise. The owner's bind mount runs as `user: 1000:1000`, the convention of their compose repo, after a one-time `sudo chown -R 1000:1000` of the host dir. The generic named volume gets a one-time `chown` to 65532. Task 7 rehearses both, and also what happens if the chown was skipped: the error has to be clear, not silent data loss.
 2. **A migrated format-1 account on post-removal clients.** A web app or phone set up with a `prio pair` code from the migrated CLI decrypts and syncs the existing tasks, with no format-2 assumption anywhere. Pinned by the core test `format1_account_pairs_and_syncs` (Task 5) and by the rehearsal (Task 7).
 3. **An upgraded 0.3.x device with local tasks, a stale legacy secret and no account.** It opens to Welcome: no crash, no "signed out" loop, and its local tasks are kept. Pairing it to the same account gives no duplicates and loses nothing. Pinned by the web unit test `stale syncKey reads as welcome` (Task 3), the Dart test `stale prioKey reads as welcome` (Task 4), and the rehearsal.
 4. **A pasted `prio1:` key or `prio://join` link** gets the clear message above in every client, not a checksum or "typo" error and not a crash. Pinned in the core (Task 5), plus a client test each (Tasks 3, 4) that shows the core's message unchanged.
@@ -76,7 +76,7 @@
 ### Task 2b: Mark the migration build
 
 - [ ] **Step 1:** Check that the branch's tip still builds the CLI with the legacy login: `cargo build -p prio-cli`, then `cargo test -p prio-cli --test account legacy` (the existing tests that sign a `sync.key` device in). Expected: PASS.
-- [ ] **Step 2:** Make a signed annotated tag: `git tag -s migrate-from-0.3 -m "Last commit whose CLI signs in with a Prio 0.3 key (docs/self-hosting.md#upgrading-from-03)"`. It doesn't match `v*.*.*`, so CI's release jobs ignore it. Push it with the branch at PR time (Task 10). Record the SHA in the progress file.
+- [ ] **Step 2:** Make a signed annotated tag: `git tag -s migrate-from-0.3 -m "Last commit whose CLI signs in with a Prio 0.3 key (docs/self-hosting.md#upgrading-from-03)"`. It doesn't match `v*.*.*`, so CI's release jobs ignore it. Push it with the branch at PR time (Task 11). Record the SHA in the progress file.
 
 ### Task 3: Web and prio-wasm drop the legacy paths
 
@@ -159,7 +159,7 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
   - The 0.3.1 web (served by its image on another port, with the Caddyfile routing `/sync`) and the 0.3.1 APK on the emulator join with the same `prio://join` link. Each adds one task. Every device syncs.
   - Record `prio --json list --all` (or the 0.3.1 equivalent) as `before.json`.
   - Run `stat -c '%u:%g'` on the data dir. That's the stock uid/gid.
-- [ ] **Step 3: Swap the server, owner-style.** Stop the stock server. Start `prio-server:test` (Task 6's build) on the same host dir with `user: "<uid>:<gid>"`, `WEB_URL`, `SIGNUP=closed` and `TRUST_FORWARDED`. Run `admin create-user t@example.test --client-id <CLIENT_ID> --allow-taskwarrior`. Expected: it starts, `admin list` shows the account, and a 0.3.1 CLI `sync` still works on the plain route.
+- [ ] **Step 3: Swap the server, owner-style.** Stop the stock server. Run `sudo chown -R 1000:1000` on the host dir, then start `prio-server:test` (Task 6's build) on it with `user: 1000:1000`, `WEB_URL`, `SIGNUP=closed` and `TRUST_FORWARDED`. Run `admin create-user t@example.test --client-id <CLIENT_ID> --allow-taskwarrior`. Expected: it starts, `admin list` shows the account, and a 0.3.1 CLI `sync` still works on the plain route.
 - [ ] **Step 4: Migrate the devices.**
   - Open the set-password link in Chrome and set a password. Fill the fields with a page script, because 1Password blocks the tool.
   - Build the CLI from `migrate-from-0.3` and run `prio login` on a copy of the 0.3.1 CLI's data dir. Feed the password on stdin as `tool/e2e.sh` does. If it waits for a terminal, run it under WSL.
@@ -183,7 +183,7 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
 - Owner's repo, a separate worktree `Code/worktrees/docker-compose-prio-server` from `origin/main` of ROODAY/docker-compose (fetch over HTTPS with `gh`, since SSH signing may be locked): `intimidator/prio.yaml`
 
 **Interfaces:**
-- Consumes: Task 7's uid/gid.
+- Consumes: Task 7's confirmed chown step.
 
 - [ ] **Step 1:** Bump the versions. Then run `cargo test -p prio-server info` (the `info` and index tests must read `0.4.0` from `CARGO_PKG_VERSION`, not a literal). Expected: PASS.
 - [ ] **Step 2: Release notes** go in the handoff and the PR body. They cover:
@@ -193,7 +193,7 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
   - `ALLOW_ANY_CLIENT` is gone.
 - [ ] **Step 3: The owner's compose change**, committed on branch `prio-server` in the docker-compose worktree:
   - `prio-sync` becomes `prio-server`, image `ghcr.io/rooday/prio-server:0.4.0`, `container_name: prio-server`.
-  - Same host dir `${BASE_DOCKER_VOLUME_PATH}/prio-sync` mounted at `/data`, with `user: "<uid>:<gid>"` from Task 7.
+  - Same host dir `${BASE_DOCKER_VOLUME_PATH}/prio-sync` mounted at `/data`, with `user: 1000:1000` (the repo's convention).
   - Environment: `WEB_URL=https://prio.ts.rooday.com`, `SIGNUP=closed`, `TRUST_FORWARDED=true`, `LOG_LEVEL=info`. `CLIENT_ID` is dropped, but its comment says `PRIO_CLIENT_ID` in `.env` is the id for `admin create-user`.
   - Healthcheck `["CMD", "/usr/local/bin/prio-server", "healthcheck"]`.
   - The Traefik labels are renamed `prio-server`; the strip middleware stays and `PREFIX` stays empty.
@@ -201,25 +201,43 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
   - Check: `docker compose -f intimidator/docker-compose.yaml config` with a scratch `.env` holding placeholder values for every variable that file needs. Expected: exit 0. Then `grep -n PRIO_ ` lists only variables with values or defaults.
 - [ ] **Step 4: The owner's runbook**, in the compose PR body and the handoff. Every step is the owner's, run in their own terminal:
   1. sync every device;
-  2. merge the compose PR after v0.4.0's images exist (or run the deploy by hand);
-  3. `docker exec prio-server prio-server admin create-user <email> --client-id "$PRIO_CLIENT_ID" --allow-taskwarrior`;
-  4. open the link and set the password;
-  5. `cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked`, then `prio login --server https://prio.ts.rooday.com/sync --email <email>`;
-  6. update the Pixel to 0.4.0, then Set up with a code from `prio pair`; the web app the same way;
-  7. `prio taskwarrior off`;
-  8. `cargo install` the 0.4.0 CLI (or build it from `v0.4.0`).
-- [ ] **Step 5: Commit** `chore: release 0.4.0` in this repo (the compose commit is in its own repo). Don't push the compose branch or open its PR until v0.4.0's images are published (Task 10).
+  2. on the host, before the deploy, run `sudo chown -R 1000:1000 <BASE_DOCKER_VOLUME_PATH>/prio-sync` (otherwise the 05:00 auto-deploy would start prio-server on a folder it can't write);
+  3. merge the compose PR after v0.4.0's images exist (or run the deploy by hand);
+  4. `docker exec prio-server prio-server admin create-user <email> --client-id "$PRIO_CLIENT_ID" --allow-taskwarrior`;
+  5. open the link and set the password;
+  6. `cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked`, then `prio login --server https://prio.ts.rooday.com/sync --email <email>`;
+  7. update the Pixel to 0.4.0, then Set up with a code from `prio pair`; the web app the same way;
+  8. `prio taskwarrior off`;
+  9. `cargo install` the 0.4.0 CLI (or build it from `v0.4.0`).
+- [ ] **Step 5: Commit** `chore: release 0.4.0` in this repo (the compose commit is in its own repo). Don't push the compose branch or open its PR until v0.4.0's images are published (Task 11).
 
-### Task 9: Handoff follow-ups
+### Task 9: Plan 4's manual-pass follow-ups (owner, 2026-12-12)
+
+**Files:**
+- Modify: `crates/prio-core/src/views.rs` (`hidden`, line ~147), the Android task list screen under `apps/mobile/lib/src/ui/` (find the file that builds the list), and `apps/web/src/dialogs/DateTimePicker.tsx` only if Step 5 reproduces the bug
+- Test: `views.rs` tests, a widget test next to the task list's existing tests, and the web e2e spec that covers the time picker if Step 5 reproduces it
+
+**Interfaces:**
+- Consumes: `SyncController.syncNow({String reason})` (`apps/mobile/lib/src/state/sync_controller.dart:140`).
+
+- [ ] **Step 1: Write the failing tests** in `views.rs`: `successor_of_deleted_predecessor_stays_hidden`, `successor_of_missing_predecessor_stays_hidden` (the predecessor expired out of the index), and `successor_of_open_predecessor_shows`, all with the successor dated after `today`. The existing completed-predecessor test stays.
+- [ ] **Step 2:** Run `cargo test -p prio-core --lib views`. Expected: the deleted and missing cases FAIL.
+- [ ] **Step 3:** `hidden` holds when `t.prev` is set and the predecessor is not `Open` (`Completed`, `Deleted`, or absent from the index), and the date is after today. Before changing the rule, check what un-completing a predecessor does to its successor (`repeat.rs`), so that the `Open` case still shows the successor.
+- [ ] **Step 4:** Run `cargo test -p prio-core`. Expected: PASS.
+- [ ] **Step 5: Web time list.** Reproduce with Playwright's `page.mouse.click` on the option's box (a real pointer sequence) and, in the manual pass, with the Chrome tool's click (a CDP mouse event). If either fails to apply the time, debug it with superpowers:systematic-debugging, then fix it, with an e2e test that picks a time by mouse. If both work, the earlier miss was the synthetic `element.click()`. Record that and change nothing.
+- [ ] **Step 6: Android pull-to-refresh.** Wrap the task list in a `RefreshIndicator` whose `onRefresh` awaits `syncNow(reason: 'pull')`. Show it only on a synced device, not local-only. The widget test is `pull to refresh syncs` (a drag down calls the fake controller's `syncNow` once; local-only shows no indicator). Then run `flutter test` on that test file.
+- [ ] **Step 7: Commit** each fix on its own: `fix(core): a repeat's successor stays hidden after its predecessor is deleted`, `feat(mobile): pull to refresh syncs`, and, if needed, `fix(web): picking a time from the list by mouse`.
+
+### Task 10: Handoff follow-ups
 
 - [ ] **Step 1:** In `handoff-next.md`:
   - mark plan 5 done;
   - drop the "Left for plan 5" and "Deferred from plan 4" items that were done or checked (per the owner, 2026-12-12: `PendingKeyDto` uses `parse_raw`, `copySecret` has no fallback, no flash on Account's pop, the `accounts` CI group runs green);
-  - add plan 4's manual-pass follow-ups: the `views.rs` `hidden()` successor after "Delete all completed" (the predecessor is Deleted, not Completed), the web time list with a real mouse, and no pull-to-refresh;
+  - record what Task 9 found and fixed;
   - keep plan 1's "before public open signup" items (Argon2/sync semaphore, IPv6 /64 rate keys, the sweeper's expired rows, the SMTP log line, purge orphans, the global `sync_writes` lock).
 - [ ] **Step 2: Commit** `docs: handoff after accounts plan 5`.
 
-### Task 10: Wrap-up
+### Task 11: Wrap-up
 
 - [ ] **Step 1: Full suites:**
   - `cargo test --workspace`; fmt and clippy, native and wasm;
