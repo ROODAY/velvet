@@ -135,9 +135,31 @@ void main() {
       expect((await load({'mode': 'local'})).mode, DeviceMode.local);
     });
 
-    test('otherwise welcome, a stored synced too', () async {
+    test('otherwise welcome', () async {
       expect((await load()).mode, DeviceMode.welcome);
-      expect((await load({'mode': 'synced'})).mode, DeviceMode.welcome);
+    });
+
+    test('a stored synced stays synced until secure storage is read', () async {
+      // A 0.3.x device upgraded: its secure storage didn't answer at start.
+      final s = await load({'mode': 'synced'});
+      expect(s.mode, DeviceMode.synced);
+      await expectLater(
+        SecretStore(s, ThrowingSecretBackend()).legacyKey.refreshFlag(),
+        throwsException,
+      );
+      expect(s.legacyKeyChecked, isFalse);
+      expect(s.mode, DeviceMode.synced);
+      // Read with its key: synced through the flag from then on.
+      await SecretStore(
+        s,
+        MemorySecretBackend.legacy('prio1:k'),
+      ).legacyKey.refreshFlag();
+      expect(s.legacyKeyChecked, isTrue);
+      expect(s.mode, DeviceMode.synced);
+      // Read without a key (it was turned off elsewhere): welcome.
+      final t = await load({'mode': 'synced'});
+      await SecretStore(t, MemorySecretBackend()).legacyKey.refreshFlag();
+      expect(t.mode, DeviceMode.welcome);
     });
 
     test('the account record round-trips as JSON', () async {

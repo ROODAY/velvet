@@ -180,6 +180,20 @@ void main() {
     expect(find.byType(Dialog), findsNothing);
   });
 
+  testWidgets('an account status shows its words verbatim', (tester) async {
+    await pumpPrio(
+      tester,
+      _twoLists(),
+      mode: DeviceMode.synced,
+      status: SyncStatus.signedOut,
+    );
+    expect(
+      find.text('Signed out. Sign in again to keep syncing.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Check Settings'), findsNothing);
+  });
+
   testWidgets('rejected_shows_an_error_state', (tester) async {
     await pumpPrio(
       tester,

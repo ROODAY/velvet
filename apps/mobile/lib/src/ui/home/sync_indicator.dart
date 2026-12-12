@@ -82,7 +82,15 @@ class SyncIndicator extends StatelessWidget {
           SyncStatus.syncing ||
           SyncStatus.rotationInProgress => syncText(status),
           SyncStatus.error => "Couldn't sync. Check Settings.",
-          _ =>
+          // The account statuses: the web's words, verbatim.
+          SyncStatus.signedOut ||
+          SyncStatus.emailUnconfirmed ||
+          SyncStatus.rotationUnfinished ||
+          SyncStatus.disabled => syncText(status),
+          SyncStatus.rejected ||
+          SyncStatus.unknownAccount ||
+          SyncStatus.historyMismatch ||
+          SyncStatus.uploadPending =>
             '${syncText(status, pendingUpload: sync.unfinishedUploadTo)} '
                 'Check Settings.',
         };

@@ -111,6 +111,7 @@ class LegacyKeySecret {
   Future<void> refreshFlag() async {
     final has = await _backend.read(name) != null;
     if (_settings.hasLegacyKey != has) _settings.hasLegacyKey = has;
+    if (!_settings.legacyKeyChecked) _settings.legacyKeyChecked = true;
   }
 }
 

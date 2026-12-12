@@ -192,18 +192,24 @@ class SessionDeps {
   /// Called once, before the first request.
   final void Function()? started;
 
+  /// The WorkManager task: it never adopts a pending key (an adopt reads
+  /// `rotationUnfinished`, and the app's next sync adopts).
+  final bool background;
+
   const SessionDeps({
     required this.engine,
     required this.settings,
     required this.secrets,
     this.clock = const Clock(),
     this.started,
+    this.background = false,
   });
 }
 
 /// One sync attempt. Never throws: every failure becomes a status. Makes no
 /// request without a stored session, and never writes a session (it only
-/// deletes one the server signed out).
+/// deletes one the server signed out). In the background
+/// ([SessionDeps.background]) it never adopts a pending key either.
 Future<Attempt> syncAttempt(SessionDeps deps) async {
   final s = deps.settings;
   try {
@@ -213,41 +219,40 @@ Future<Attempt> syncAttempt(SessionDeps deps) async {
       if (legacy == null) return const Attempt(SyncStatus.local);
       return await _legacyAttempt(deps, legacy);
     }
-    var x = await signedSession(s, deps.secrets);
-    if (x == null) return const Attempt(SyncStatus.signedOut);
+    final start = await signedSession(s, deps.secrets);
+    if (start == null) return const Attempt(SyncStatus.signedOut);
+    final run = _Run(start);
     deps.started?.call();
     final now = deps.clock.now();
     if (moveCheckDue(s, now)) {
-      final moved = await followSessionMove(deps.engine, s, x, now);
-      if (moved != null) x = x.copyWith(server: moved);
+      final moved = await followSessionMove(deps.engine, s, run.x, now);
+      if (moved != null) run.x = run.x.copyWith(server: moved);
     }
-    KeySettled? settled;
     try {
-      return await _sessionSync(deps, x, (k) => settled = k);
+      return await _sessionSync(deps, run);
     } on PrioException catch (e) {
+      // `run.x` is the adopted session when a pending key was adopted: the
+      // failure and the move check are judged against it.
       if (e.kind == 'sync_unreachable') {
-        final moved = await followSessionMove(deps.engine, s, x, now);
+        final moved = await followSessionMove(deps.engine, s, run.x, now);
         if (moved == null) {
           // The bridge answers "no move" for an unreachable server, so a
           // check beside a failed sync isn't counted as done.
           s.lastMoveCheck = null;
         } else {
           // Once: the new server is synced to now.
+          run.x = run.x.copyWith(server: moved);
           try {
-            return await _sessionSync(
-              deps,
-              x.copyWith(server: moved),
-              (k) => settled = k,
-            );
+            return await _sessionSync(deps, run);
           } on Object catch (e2) {
-            final a = await _failed(deps, x.copyWith(server: moved), e2);
-            return a._withSettled(settled);
+            s.lastMoveCheck = null;
+            return (await _failed(deps, run.x, e2))._withSettled(run.settled);
           }
         }
       }
-      return (await _failed(deps, x, e))._withSettled(settled);
+      return (await _failed(deps, run.x, e))._withSettled(run.settled);
     } on Object catch (e) {
-      return (await _failed(deps, x, e))._withSettled(settled);
+      return (await _failed(deps, run.x, e))._withSettled(run.settled);
     }
   } on Object catch (e) {
     // The secure store failed, or the legacy path threw something else.
@@ -255,19 +260,22 @@ Future<Attempt> syncAttempt(SessionDeps deps) async {
   }
 }
 
+/// One attempt's session (the adopted one once a pending key is adopted)
+/// and how its pending key settled.
+class _Run {
+  SignedSession x;
+  KeySettled? settled;
+  _Run(this.x);
+}
+
 /// The attempt's requests: the pending key's settle, then the join or the
-/// sync. Throws the request's error.
-Future<Attempt> _sessionSync(
-  SessionDeps deps,
-  SignedSession x,
-  void Function(KeySettled) settled,
-) async {
+/// sync. Throws the request's error; [run] keeps the adopted session.
+Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
   final s = deps.settings;
   final engine = deps.engine;
-  var dropped = false;
   final pending = await deps.secrets.pendingKey.read();
   if (pending != null) {
-    final me = await engine.me(x.server, x.token);
+    final me = await engine.me(run.x.server, run.x.token);
     switch (pendingOutcome(
       pending.clientId,
       pending.oldClientId,
@@ -278,12 +286,17 @@ Future<Attempt> _sessionSync(
         return const Attempt(SyncStatus.rotationUnfinished);
       case PendingOutcome.drop:
         await deps.secrets.pendingKey.delete();
-        dropped = true;
-        settled(KeySettled.dropped);
+        run.settled = KeySettled.dropped;
       case PendingOutcome.adopt:
-        final adopted = await adoptPending(s, deps.secrets, x, pending, me);
-        final r = await engine.rejoin(configOf(adopted));
-        await finishAdopted(s, deps.secrets, adopted);
+        // The background never adopts: it would write the key and account
+        // while the app may be signing in or out. The app's next sync does.
+        if (deps.background) {
+          return const Attempt(SyncStatus.rotationUnfinished);
+        }
+        run.x = await adoptPending(s, deps.secrets, run.x, pending, me);
+        final r = await engine.rejoin(configOf(run.x));
+        await finishAdopted(s, deps.secrets, run.x);
+        run.settled = KeySettled.adopted;
         return Attempt(
           SyncStatus.idle,
           synced: true,
@@ -293,6 +306,7 @@ Future<Attempt> _sessionSync(
         );
     }
   }
+  final x = run.x;
   final SyncResultDto result;
   if (s.lastClientId != x.account.clientId) {
     // An account stored without a join (signup with confirmation), or a
@@ -306,7 +320,7 @@ Future<Attempt> _sessionSync(
     SyncStatus.idle,
     synced: true,
     changed: result.changed,
-    keySettled: dropped ? KeySettled.dropped : null,
+    keySettled: run.settled,
   );
 }
 

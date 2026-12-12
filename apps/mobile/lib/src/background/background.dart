@@ -89,7 +89,8 @@ class BackgroundContext {
 
   /// One sync attempt when the device is in synced mode: the app's own
   /// (`syncAttempt`), with its move check. It reads every secret fresh,
-  /// makes no request without a stored session, and never writes a session.
+  /// makes no request without a stored session, never writes a session, and
+  /// never adopts a pending key.
   /// Never throws: an unreachable server (or any other failure) is normal
   /// here, the next run tries again. Only the status and the error's kind or
   /// type are logged, never its text.
@@ -99,7 +100,12 @@ class BackgroundContext {
       // Until Task 10: a legacy key's missing server, from the key.
       await backfillServerUrl(settings, secrets, engine);
       final a = await syncAttempt(
-        SessionDeps(engine: engine, settings: settings, secrets: secrets),
+        SessionDeps(
+          engine: engine,
+          settings: settings,
+          secrets: secrets,
+          background: true,
+        ),
       );
       if (a.status != SyncStatus.idle) {
         debugPrint(

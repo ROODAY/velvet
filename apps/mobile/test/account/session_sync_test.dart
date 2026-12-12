@@ -260,6 +260,34 @@ void main() {
     });
 
     test(
+      'a rejoin refused after an adopt is judged against the adopted account',
+      () async {
+        final r = await rig(pending: pendingKey);
+        r.engine
+          ..answer('me', me(newId))
+          ..fail('rejoin', err('sync_rejected'))
+          ..answer('me', me(newId));
+        expect((await syncAttempt(r.deps)).status, SyncStatus.rejected);
+        expect(r.backend.values['session'], token);
+        expect(r.settings.account?.clientId, newId);
+      },
+    );
+
+    test(
+      'an unreachable rejoin after an adopt checks the move with the new key',
+      () async {
+        final r = await rig(pending: pendingKey);
+        r.engine
+          ..answer('me', me(newId))
+          ..fail('rejoin', err('sync_unreachable'));
+        expect((await syncAttempt(r.deps)).status, SyncStatus.offline);
+        final check = r.engine.callsTo('checkMovedSession').single;
+        expect(check.clientId, newId);
+        expect((check.args['cfg'] as SessionConfigDto).key, newKey);
+      },
+    );
+
+    test(
       'a pending key whose rejoin failed is kept for the next try',
       () async {
         final r = await rig(pending: pendingKey);
@@ -430,6 +458,8 @@ void main() {
       expect(r2.engine.callsTo('checkMovedSession'), hasLength(1));
       expect(r2.engine.callsTo('syncSession'), hasLength(2));
       expect(r2.settings.serverUrl, newServer);
+      // Not counted as done: the next attempt asks again.
+      expect(r2.settings.lastMoveCheck, isNull);
     });
 
     test(
@@ -474,6 +504,25 @@ void main() {
       expect(r.log, ['syncSession $id@$server']);
     });
 
+    test('background never adopts a pending key', () async {
+      final r = await rig(pending: pendingKey);
+      r.engine.answer('me', me(newId));
+      await context(r).syncIfSynced();
+      expect(
+        r.backend.log,
+        isEmpty,
+        reason: 'no key, session or pending write',
+      );
+      expect(r.settings.account, account);
+      expect(r.settings.lastClientId, id);
+      expect(r.engine.callsTo('rejoin'), isEmpty);
+      expect(await r.secrets.pendingKey.read(), pendingKey);
+      // The app's next sync adopts it.
+      r.engine.answer('me', me(newId));
+      final a = await syncAttempt(r.deps);
+      expect(a.keySettled, KeySettled.adopted);
+    });
+
     test('background never stores a session', () async {
       // Every outcome of an attempt, as the background task runs it.
       final scripts = <String, void Function(FakeEngineApi)>{
@@ -507,28 +556,23 @@ void main() {
       for (final MapEntry(key: name, value: script) in scripts.entries) {
         final r = await rig();
         script(r.engine);
-        await syncAttempt(r.deps);
+        await context(r).syncIfSynced();
         seen.addAll(r.backend.log);
         expect(r.backend.log, everyElement('delete:session'), reason: name);
       }
-      // The pending key's settles: adopt writes the key, both drop it.
+      // The pending key's settles: the background never adopts (no write),
+      // keeps it while the old id stands, and drops it for another id.
       for (final now in [newId, id, other]) {
         final r = await rig(
           pending: PendingKeyDto(clientId: newId, oldClientId: id, key: newKey),
         );
         r.engine.answer('me', me(now));
-        await syncAttempt(r.deps);
+        await context(r).syncIfSynced();
         seen.addAll(r.backend.log);
       }
       expect(seen, isNot(contains('write:session')));
-      expect(
-        seen.difference({
-          'delete:session',
-          'write:encryptionKey',
-          'delete:pendingKey',
-        }),
-        isEmpty,
-      );
+      expect(seen, isNot(contains('write:encryptionKey')));
+      expect(seen.difference({'delete:session', 'delete:pendingKey'}), isEmpty);
     });
   });
 
