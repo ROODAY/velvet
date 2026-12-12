@@ -473,6 +473,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "testTick":
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testTick is only available in e2e builds");
         checkDayAndSyncIfVisible();
+        // The timer does not wait for its sync; the test does, so a request it made is over before the test looks.
+        if (inflight) await inflight.catch(() => undefined);
         return null;
       case "testTz":
         if (import.meta.env.VITE_E2E !== "1") throw new Error("testTz is only available in e2e builds");

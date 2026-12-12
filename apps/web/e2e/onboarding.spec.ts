@@ -362,6 +362,19 @@ test("local only makes no sync requests", async ({ freshPage: page }) => {
   expect(await deviceMode(page)).toBe("local");
 });
 
+test("the timer's tick syncs a signed-in page exactly once", async ({ freshPage: page }) => {
+  await page.addInitScript(noShared);
+  await openApp(page, { paired: false });
+  await signUp(page);
+  await expect(board(page)).toBeVisible();
+  expect((await sync(page)).status).toBe("idle");
+  await page.waitForTimeout(3000); // past the sync an edit or the sign-in may have scheduled
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(r.url()));
+  await page.evaluate(() => window.__prio!.call({ op: "testTick" }));
+  expect(requests.filter((u) => u.includes("/sync"))).toHaveLength(1);
+});
+
 test("join with data on both sides asks, and merge keeps both", async ({ freshPage: a }) => {
   const { email, password } = await accountWithTask(a);
   const words = await wordsOf(a, password);
