@@ -9,13 +9,6 @@ class MemorySecretBackend implements SecretBackend {
 
   MemorySecretBackend([Map<String, String>? initial]) : values = {...?initial};
 
-  /// A backend holding only the legacy `prio1:` key [key] (if any).
-  factory MemorySecretBackend.legacy(String? key) =>
-      MemorySecretBackend({LegacyKeySecret.name: ?key});
-
-  /// The legacy `prio1:` key stored, if any.
-  String? get legacyKey => values[LegacyKeySecret.name];
-
   @override
   Future<String?> read(String name) async => values[name];
 

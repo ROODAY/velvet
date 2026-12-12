@@ -245,15 +245,7 @@ Future<Attempt> syncAttempt(SessionDeps deps) async {
     // The other isolate (the app or the background run) may have joined,
     // signed in or out since this one last read the preferences.
     await s.reload();
-    if (s.account == null) {
-      // A 0.3.x device's `prio1:` key never syncs by itself: the device
-      // signs in, and the sign-in uses the key.
-      return Attempt(
-        await deps.secrets.legacyKey.read() == null
-            ? SyncStatus.local
-            : SyncStatus.signedOut,
-      );
-    }
+    if (s.account == null) return const Attempt(SyncStatus.local);
     final start = await signedSession(s, deps.secrets);
     if (start == null) return const Attempt(SyncStatus.signedOut);
     final run = _Run(start);
@@ -528,8 +520,8 @@ Future<AbortSettled> settleAborted(
 
 /// "Use on this device only". A signed-in device is refused (sign out
 /// first: throws [StateError]). A signed-out device with an account forgets
-/// it ([forgetAccount]); its pending key stays. A legacy `prio1:` key is
-/// dropped. Every task stays, local only.
+/// it ([forgetAccount]); its pending key stays. A stale 0.3.x key is
+/// deleted. Every task stays, local only.
 Future<void> chooseLocalOnly(AppSettings s, SecretStore secrets) async {
   if (s.account != null) {
     if (await secrets.session.read() != null) {
@@ -539,15 +531,15 @@ Future<void> chooseLocalOnly(AppSettings s, SecretStore secrets) async {
     }
     return forgetAccount(s, secrets, dropPending: false);
   }
-  await secrets.legacyKey.delete();
+  await secrets.deleteStale03Key();
   s.mode = DeviceMode.local;
 }
 
 /// The device keeps its tasks, local only, and forgets its account: the
-/// session, the key, the server, the account's last client id and a legacy
-/// key. [dropPending] (the account was deleted) also drops a pending key of
-/// this account; one of another account always stays (it may be the only
-/// copy of that account's new key, and a sign-in to it picks it up).
+/// session, the key, the server, the account's last client id and a stale
+/// 0.3.x key. [dropPending] (the account was deleted) also drops a pending
+/// key of this account; one of another account always stays (it may be the
+/// only copy of that account's new key, and a sign-in to it picks it up).
 Future<void> forgetAccount(
   AppSettings s,
   SecretStore secrets, {
@@ -562,7 +554,7 @@ Future<void> forgetAccount(
   if (dropPending && ours) await secrets.pendingKey.delete();
   await secrets.session.delete();
   await secrets.encryptionKey.delete();
-  await secrets.legacyKey.delete();
+  await secrets.deleteStale03Key();
   s.account = null;
   s.serverUrl = null;
   s.lastClientId = null;

@@ -33,7 +33,7 @@ import 'test_log.dart';
 
 class _Rig {
   _Rig(this.engine, this.settings, this.plugin, this.scheduler)
-    : secrets = SecretStore(settings);
+    : secrets = SecretStore();
   final RustEngineApi engine;
   final AppSettings settings;
   final SecretStore secrets;

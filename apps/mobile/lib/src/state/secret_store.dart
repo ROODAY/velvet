@@ -1,10 +1,8 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../rust/api/types.dart';
-import 'settings.dart';
 
 /// Where the secrets are kept, by name. Injectable so unit tests need no
 /// platform channel.
@@ -82,65 +80,40 @@ class PendingKeySecret {
   Future<void> delete() => _backend.delete(name);
 }
 
-/// A 0.3.x device's `prio1:` key (`prioKey`). Read for the migration, then
-/// deleted. Every write and delete keeps [AppSettings.hasLegacyKey] right.
-class LegacyKeySecret {
-  final SecretBackend _backend;
-  final AppSettings _settings;
-  static const name = 'prioKey';
-
-  const LegacyKeySecret._(this._backend, this._settings);
-
-  Future<String?> read() => _backend.read(name);
-
-  /// The app never writes one (0.3.x did); tests do, to stand in for a
-  /// 0.3.x device.
-  @visibleForTesting
-  Future<void> write(String key) async {
-    await _backend.write(name, key);
-    _settings.hasLegacyKey = true;
-  }
-
-  Future<void> delete() async {
-    await _backend.delete(name);
-    _settings.hasLegacyKey = false;
-  }
-
-  /// Fills [AppSettings.hasLegacyKey] from what secure storage holds (once at
-  /// startup, in the app and in a background run).
-  Future<void> refreshFlag() async {
-    final has = await _backend.read(name) != null;
-    if (_settings.hasLegacyKey != has) _settings.hasLegacyKey = has;
-    if (!_settings.legacyKeyChecked) _settings.legacyKeyChecked = true;
-  }
-}
+/// Where Prio 0.3.x kept its `prio1:` sync key. Cleanup only: nothing reads
+/// it; a successful sign-in and forgetting or removing this device's account
+/// delete it.
+const _stale03Key = 'prioKey';
 
 /// The only code that touches the device's secrets: the session token, the
-/// encryption key, a pending key and a legacy `prio1:` key. They live only in
-/// secure storage, never in [AppSettings]. Never log or print them.
+/// encryption key and a pending key. They live only in secure storage, never
+/// in `AppSettings`. Never log or print them.
 class SecretStore {
+  final SecretBackend _backend;
+
   /// The account session's bearer token.
   final Secret session;
 
   /// The account's encryption key (the 43-character raw form).
   final Secret encryptionKey;
   final PendingKeySecret pendingKey;
-  final LegacyKeySecret legacyKey;
 
-  SecretStore(AppSettings settings, [SecretBackend? backend])
-    : this._(backend ?? const SecureSecretBackend(), settings);
+  SecretStore([SecretBackend? backend])
+    : this._(backend ?? const SecureSecretBackend());
 
-  SecretStore._(SecretBackend b, AppSettings settings)
-    : session = Secret._(b, 'session'),
-      encryptionKey = Secret._(b, 'encryptionKey'),
-      pendingKey = PendingKeySecret._(b),
-      legacyKey = LegacyKeySecret._(b, settings);
+  SecretStore._(this._backend)
+    : session = Secret._(_backend, 'session'),
+      encryptionKey = Secret._(_backend, 'encryptionKey'),
+      pendingKey = PendingKeySecret._(_backend);
 
-  /// Deletes every secret, the pending key and the legacy key included.
+  /// Deletes a stale 0.3.x `prio1:` key, if there is one.
+  Future<void> deleteStale03Key() => _backend.delete(_stale03Key);
+
+  /// Deletes every secret, the pending key and a stale 0.3.x key included.
   Future<void> clearAll() async {
     await session.delete();
     await encryptionKey.delete();
     await pendingKey.delete();
-    await legacyKey.delete();
+    await deleteStale03Key();
   }
 }

@@ -5,9 +5,9 @@
 // succeeds; nothing is stored before, and on cancel or failure the session is
 // revoked.
 //
-// Android differences: the legacy key is `SecretStore.legacyKey` (the web's
-// `syncKey`); `store` writes the secrets to `SecretStore` and the account,
-// the server and `lastClientId` to `AppSettings`, then sets the mode synced.
+// Android differences: `store` writes the secrets to `SecretStore` and the
+// account, the server and `lastClientId` to `AppSettings`, then sets the mode
+// synced; the stale 0.3.x key it deletes is `prioKey` (the web's `syncKey`).
 
 import 'package:flutter/foundation.dart';
 
@@ -21,23 +21,6 @@ import 'session_sync.dart' show PendingOutcome, pendingOutcome;
 @immutable
 sealed class SignInStep {
   const SignInStep();
-}
-
-/// A legacy `prio://join` link was read: sign in with a password on [server]
-/// (its key is kept).
-final class PasswordStep extends SignInStep {
-  final String? server;
-  const PasswordStep(this.server);
-
-  @override
-  bool operator ==(Object other) =>
-      other is PasswordStep && other.server == server;
-
-  @override
-  int get hashCode => Object.hash(PasswordStep, server);
-
-  @override
-  String toString() => 'PasswordStep($server)';
 }
 
 /// The account has tasks: enter its 24 words or its key. [rotated]: its key
@@ -211,7 +194,6 @@ const _confirmOrPassword =
     "Couldn't sign in. Check your password, or confirm your email first.";
 const _unreachable = "Couldn't reach that address.";
 const _notPrio = "That address isn't a Prio server.";
-const _otherPrio1 = 'This prio1 key belongs to another account.';
 const _hasTasks =
     'This account already has tasks: enter its 24 words or its key.';
 const _disabled = "This account is disabled. Ask the server's operator.";
@@ -228,10 +210,7 @@ class _Stay {
   const _Stay(this.error);
 }
 
-enum _KeySource { given, pending, legacy, stored, generated }
-
-/// A key from a code or link, with the client id a `prio1:` key names.
-typedef _Given = ({String key, String? clientId});
+enum _KeySource { given, pending, stored, generated }
 
 /// The sign-in in progress. Holds secrets: never log it.
 class _Pending {
@@ -290,9 +269,6 @@ class SignIn {
   });
 
   _Pending? _pending;
-
-  /// A legacy `prio://join` link's key, kept for the next [login] (rule 1).
-  _Given? _kept;
 
   /// Bumped by every cancel: a sign-in whose session was still being made
   /// when a cancel came (cancel doesn't wait for it) sees the bump and ends.
@@ -388,7 +364,7 @@ class SignIn {
     String? email,
     bool signup,
     Future<SignedInDto> Function() get,
-    _Given? given,
+    String? given,
   ) async {
     final gen = _cancels; // before _drop: a cancel while it revokes counts
     await _drop();
@@ -423,33 +399,16 @@ class SignIn {
       confirmation: confirmation,
       before: before,
     );
-    _kept = null;
     return _run((p) => _pickKey(p, given));
   }
 
   /// Rule 2: the key, first that applies.
-  Future<SignInStep> _pickKey(_Pending p, _Given? given) async {
+  Future<SignInStep> _pickKey(_Pending p, String? given) async {
     final id = p.signed.clientId;
-    if (given != null) {
-      if (given.clientId != null && given.clientId != id) {
-        throw const PrioException('invalid_input', _otherPrio1);
-      }
-      return _withKey(p, given.key, _KeySource.given);
-    }
+    if (given != null) return _withKey(p, given, _KeySource.given);
     final pendingKey = await secrets.pendingKey.read();
     if (pendingKey != null && pendingKey.clientId == id) {
       return _withKey(p, pendingKey.key, _KeySource.pending);
-    }
-    final syncKey = await secrets.legacyKey.read();
-    if (syncKey != null) {
-      try {
-        final parsed = engine.parseKey(syncKey);
-        if (parsed.legacyClientId == id) {
-          return _withKey(p, parsed.key, _KeySource.legacy);
-        }
-      } on Object {
-        // A damaged legacy key is no key.
-      }
     }
     final stored = await secrets.encryptionKey.read();
     if (stored != null && p.before?.clientId == id) {
@@ -561,35 +520,17 @@ class SignIn {
     return _mode(p);
   }
 
-  /// The account this replica last synced with: `lastClientId`, or, on an
-  /// install from before that setting (pre-0.3.0), its `prio1:` key's client
-  /// id.
-  Future<String?> _lastClientId() async {
-    final last = settings.lastClientId;
-    if (last != null) return last;
-    final syncKey = await secrets.legacyKey.read();
-    if (syncKey == null) return null;
-    try {
-      return engine.parseKey(syncKey).legacyClientId;
-    } on Object {
-      return null; // a damaged legacy key is no key
-    }
-  }
-
   /// Whether this device synced this server before (its last account, and
-  /// the server setting or a legacy key's).
-  Future<bool> _syncedHere(_Pending p, String? last) async {
-    if (last == null) return false;
-    if (settings.serverUrl == p.server) return true;
-    final syncKey = await secrets.legacyKey.read();
-    return syncKey != null && engine.legacyKeyServer(syncKey) == p.server;
-  }
+  /// the server setting).
+  bool _syncedHere(_Pending p, String? last) =>
+      last != null && settings.serverUrl == p.server;
 
   /// Rule 6: how this device's tasks meet the account's, when nothing was
   /// chosen.
   Future<SignInStep> _mode(_Pending p) async {
     final id = p.signed.clientId;
-    final last = await _lastClientId();
+    // The account this replica last synced with.
+    final last = settings.lastClientId;
     if (last == id) {
       // This replica synced this account before: a server without its data
       // needs the upload, not a sync.
@@ -599,7 +540,7 @@ class SignIn {
     final before = p.before;
     final rotated = before != null && before.clientId != id && _sameAccount(p);
     if (rotated) return _join(p, JoinModeDto.rejoin);
-    final here = await _syncedHere(p, last);
+    final here = _syncedHere(p, last);
     final replaced =
         here && last != null && last != id && p.found == KeyFoundDto.unlocks;
     // Rejoin adds the changes since this replica last synced: a replica that
@@ -618,7 +559,7 @@ class SignIn {
     bool upload = false,
   }) async {
     final cfg = _cfgOf(p);
-    final last = await _lastClientId();
+    final last = settings.lastClientId;
     var applied = 0;
     try {
       if (upload) {
@@ -640,7 +581,7 @@ class SignIn {
       }
       if (e.code == 'choose_join') {
         return QuestionStep(
-          recommendRejoin: await _syncedHere(p, last),
+          recommendRejoin: _syncedHere(p, last),
           rejoin: last != null,
         );
       }
@@ -656,8 +597,8 @@ class SignIn {
     return DoneStep(applied);
   }
 
-  /// Rule 8: stores the sign-in, the session last, then the mode; then drops
-  /// a legacy key and settles a pending key.
+  /// Rule 8: stores the sign-in, the session last, then the mode; then
+  /// deletes a stale 0.3.x key and settles a pending key.
   Future<void> _store(_Pending p, bool joined) async {
     // Cancelled while its join ran (cancel doesn't wait): its session is
     // revoked, so nothing may be stored.
@@ -684,14 +625,7 @@ class SignIn {
     settings.mode = DeviceMode.synced;
     // Signed in from here on: what's left only warns.
     try {
-      // A legacy key is done with once an account is stored: this device's
-      // tasks go to the account (by the join, or by the first sync after a
-      // confirmation), and a key left behind would keep the device synced
-      // after the account is gone. Its own account's key is in
-      // encryptionKey now when it was the one used.
-      if (await secrets.legacyKey.read() != null) {
-        await secrets.legacyKey.delete();
-      }
+      await secrets.deleteStale03Key(); // cleanup only: nothing reads it
       final pk = await secrets.pendingKey.read();
       if (pk != null) {
         // A pending key is settled by the account's client id; one of
@@ -767,7 +701,7 @@ class SignIn {
     );
   }
 
-  /// Signs in on [server] with a password; a kept legacy link's key is used.
+  /// Signs in on [server] with a password.
   Future<SignInStep> login(String server, String email, String password) async {
     final srv = engine.normalizeServer(server);
     final e = email.trim();
@@ -776,22 +710,16 @@ class SignIn {
       e,
       false,
       () async => engine.login(srv, e, password, await deviceName()),
-      _kept,
+      null,
     );
   }
 
   /// Signs in with a pairing code (from Settings → Devices on another
-  /// device). A legacy `prio://join` link has no grant: its key waits for a
-  /// password sign-in ([PasswordStep]).
+  /// device). One the core refuses (a 0.3.x link among them) throws its
+  /// error as it is.
   Future<SignInStep> redeemCode(String code) async {
     final c = engine.parsePairCode(code);
     switch (c) {
-      case PairCodeDto_Join(:final server, :final key, :final clientId):
-        await _drop();
-        _kept = (key: key, clientId: clientId);
-        return PasswordStep(
-          server == null ? null : engine.normalizeServer(server),
-        );
       case PairCodeDto_Pair(:final server, :final grant, :final key):
         final srv = engine.normalizeServer(server);
         return _start(
@@ -799,13 +727,13 @@ class SignIn {
           null,
           false,
           () async => engine.redeem(srv, grant, await deviceName()),
-          (key: key, clientId: null),
+          key,
         );
     }
   }
 
-  /// At the key step: the entered key. A malformed key or another account's
-  /// `prio1:` key stays on the step.
+  /// At the key step: the entered key. A key the core refuses (a 0.3.x key
+  /// among them) stays on the step, with its error.
   Future<SignInStep> key(String text) => _run((p) async {
     if (p.step is! KeyStep) {
       throw const _Stay(
@@ -818,10 +746,6 @@ class SignIn {
     } on Object catch (e) {
       throw _Stay(e);
     }
-    if (parsed.legacyClientId != null &&
-        parsed.legacyClientId != p.signed.clientId) {
-      throw const _Stay(PrioException('invalid_input', _otherPrio1));
-    }
     return _withKey(p, parsed.key, _KeySource.given);
   });
 
@@ -829,29 +753,9 @@ class SignIn {
   Future<SignInStep> continueWith(SignInChoice choice) =>
       _run((p) => _next(p, choice));
 
-  /// Drops the sign-in in progress (its session is revoked) and a kept
-  /// legacy link.
+  /// Drops the sign-in in progress (its session is revoked).
   Future<void> cancel() async {
     _cancels++;
-    _kept = null;
     await _drop();
-  }
-}
-
-/// The server a sign-in form starts at: the server setting, else the server
-/// of a 0.3.x device's `prio1:` key (0.3.x had no server setting). Only the
-/// server is read from the key; null when neither gives one.
-Future<String?> signInServer(
-  AppSettings settings,
-  SecretStore secrets,
-  EngineApi engine,
-) async {
-  final server = settings.serverUrl;
-  if (server != null) return server;
-  try {
-    final key = await secrets.legacyKey.read();
-    return key == null ? null : engine.legacyKeyServer(key);
-  } on Object {
-    return null; // an unreadable store or key: an empty field
   }
 }

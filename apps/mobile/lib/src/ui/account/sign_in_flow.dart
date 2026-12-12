@@ -132,32 +132,6 @@ class ReplaceServerDialog extends StatelessWidget {
   }
 }
 
-/// Builds [builder] with the server a sign-in form starts at
-/// ([signInServer]), read once; nothing is shown until it is read.
-class SignInServer extends StatefulWidget {
-  const SignInServer({super.key, required this.builder});
-
-  final Widget Function(BuildContext context, String? server) builder;
-
-  @override
-  State<SignInServer> createState() => _SignInServerState();
-}
-
-class _SignInServerState extends State<SignInServer> {
-  late final Future<String?> _server = () {
-    final scope = PrioScope.of(context);
-    return signInServer(scope.settings, scope.secrets, scope.engine);
-  }();
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<String?>(
-    future: _server,
-    builder: (context, snap) => snap.connectionState == ConnectionState.done
-        ? widget.builder(context, snap.data)
-        : const Scaffold(),
-  );
-}
-
 /// The whole flow as a page: the form [start] names, then the steps.
 /// [server] fills the server field (the last used server); [fixedServer]
 /// makes it read-only (signing in again to this device's account). [onDone]
@@ -186,7 +160,7 @@ class SignInFlow extends StatefulWidget {
 }
 
 class _SignInFlowState extends State<SignInFlow> {
-  late SignInStart _form = widget.start;
+  late final SignInStart _form = widget.start;
   late final _server = TextEditingController(text: widget.server ?? '');
   late final _email = TextEditingController(text: widget.email ?? '');
   final _password = TextEditingController();
@@ -208,8 +182,7 @@ class _SignInFlowState extends State<SignInFlow> {
   /// is dropped.
   int _gen = 0;
 
-  /// The machine holds a sign-in for this flow (a session, or a legacy
-  /// link's key).
+  /// The machine holds a sign-in for this flow (a session).
   bool _active = false;
 
   late final PrioScope _scope;
@@ -286,16 +259,6 @@ class _SignInFlowState extends State<SignInFlow> {
       case UnconfirmedStep():
         _active = false;
         setState(() => _step = next);
-      case PasswordStep(:final server):
-        // A legacy `prio://join` link: sign in with a password on its
-        // server; the machine keeps its key.
-        _active = true;
-        setState(() {
-          _step = null;
-          _form = SignInStart.signIn;
-          if (server != null) _server.text = server;
-        });
-        _loadInfo();
       default:
         _active = true;
         setState(() => _step = next);
@@ -737,7 +700,7 @@ class _SignInFlowState extends State<SignInFlow> {
       ),
     ],
     // Never waited at: the flow lands these elsewhere.
-    PasswordStep() || DoneStep() => const [],
+    DoneStep() => const [],
   };
 }
 

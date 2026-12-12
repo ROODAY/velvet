@@ -456,17 +456,16 @@ void main() {
     expect(find.text('My Tasks'), findsWidgets);
   });
 
-  testWidgets('a pasted legacy join link moves to sign in with its server', (
+  testWidgets("a pasted 0.3 join link shows the core's message", (
     tester,
   ) async {
-    const other = 'https://other.example.com/sync';
     final engine = _engine()
-      ..answer(
+      ..fail(
         'parsePairCode',
-        const PairCodeDto.join(
-          server: other,
-          key: 'legacy-key',
-          clientId: 'fake-client',
+        const PrioException(
+          'invalid_input',
+          "invalid input: Links from Prio 0.3 can't be used. Get a new setup "
+              'code from a signed-in device.',
         ),
       );
     final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
@@ -475,16 +474,17 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, _submit);
 
-    expect(find.text('Sign in'), findsWidgets); // the title and the button
-    expect(_text(tester, _server$), other);
+    expect(
+      find.text(
+        "Links from Prio 0.3 can't be used. Get a new setup code from a "
+        'signed-in device.',
+      ),
+      findsOneWidget,
+    );
+    expect(_codeField, findsOneWidget); // still on the code form
     expect(engine.callsTo('redeem'), isEmpty);
-    await _fill(tester, server: null);
-    await _tap(tester, _submit);
-    expect(engine.callsTo('login').single.server, other);
-    // The link's key was used: no key step.
-    expect(_keyField, findsNothing);
-    expect(app.settings.mode, DeviceMode.synced);
-    expect(await app.secrets.encryptionKey.read(), 'legacy-key');
+    expect(engine.callsTo('login'), isEmpty);
+    expect(app.settings.mode, DeviceMode.welcome);
   });
 
   testWidgets('back after the session exists cancels the sign-in', (

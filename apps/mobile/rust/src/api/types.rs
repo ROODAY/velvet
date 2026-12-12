@@ -1141,26 +1141,22 @@ impl TryFrom<PendingKeyDto> for core::rotation::PendingKey {
     }
 }
 
-/// A key typed or pasted in any form: `key` is its raw form, and a `prio1:`
-/// key also gives its client id.
+/// A key typed or pasted: `key` is its raw form.
 #[derive(Clone, PartialEq)]
 pub struct ParsedKeyDto {
     pub key: String,
-    pub legacy_client_id: Option<String>,
 }
 
 impl std::fmt::Debug for ParsedKeyDto {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ParsedKeyDto")
             .field("key", &"<redacted>")
-            .field("legacy_client_id", &self.legacy_client_id)
             .finish()
     }
 }
 
-/// A pairing code: a `prio://pair` grant, or a legacy `prio://join` link
-/// (its key in the raw form, plus its client id). `Debug` hides the grant
-/// and the key, and so does Dart's `toString` (freezed would print them).
+/// A pairing code: a `prio://pair` grant. `Debug` hides the grant and the
+/// key, and so does Dart's `toString` (freezed would print them).
 #[derive(Clone, PartialEq)]
 #[flutter_rust_bridge::frb(dart_code = "
   @override
@@ -1172,11 +1168,6 @@ pub enum PairCodeDto {
         grant: String,
         key: String,
     },
-    Join {
-        server: Option<String>,
-        key: String,
-        client_id: String,
-    },
 }
 
 impl std::fmt::Debug for PairCodeDto {
@@ -1187,14 +1178,6 @@ impl std::fmt::Debug for PairCodeDto {
                 .field("server", server)
                 .field("grant", &"<redacted>")
                 .field("key", &"<redacted>")
-                .finish(),
-            PairCodeDto::Join {
-                server, client_id, ..
-            } => f
-                .debug_struct("Join")
-                .field("server", server)
-                .field("key", &"<redacted>")
-                .field("client_id", client_id)
                 .finish(),
         }
     }

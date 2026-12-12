@@ -68,13 +68,7 @@ class BackgroundContext {
       debugPrint('background setTz failed: ${e.runtimeType}');
     }
     final settings = await bounded('load settings', AppSettings.load(), step);
-    final secrets = SecretStore(settings);
-    try {
-      // The mode needs to know whether a legacy `prio1:` key is stored.
-      await bounded('secret store read', secrets.legacyKey.refreshFlag(), step);
-    } on Object catch (e) {
-      debugPrint('background secret store unavailable: ${e.runtimeType}');
-    }
+    final secrets = SecretStore();
     final notifier = LocalNotifier(FlutterLocalNotificationsPlugin());
     // Taps are handled by the app, not here.
     await bounded('notifier init', notifier.init((_) {}), step);

@@ -68,7 +68,7 @@ Future<Rig> rig({
   bool encryptionKey = true,
   String? lastClientId = id,
   PendingKeyDto? pending,
-  String? legacy,
+  String? stale03,
   bool moveCheckDue = false,
 }) async {
   final r = Rig();
@@ -76,7 +76,6 @@ Future<Rig> rig({
     if (hasAccount) 'account': account.encode(),
     'serverUrl': server,
     'lastClientId': ?lastClientId,
-    if (legacy != null) 'hasLegacyKey': true,
     if (!moveCheckDue)
       'lastMoveCheck': r.clock
           .now()
@@ -87,9 +86,9 @@ Future<Rig> rig({
   r.backend = MemorySecretBackend({
     if (session) 'session': token,
     if (encryptionKey) 'encryptionKey': key,
-    'prioKey': ?legacy,
+    'prioKey': ?stale03,
   });
-  r.secrets = SecretStore(r.settings, r.backend);
+  r.secrets = SecretStore(r.backend);
   if (pending != null) {
     await r.secrets.pendingKey.write(pending);
     r.backend.log.clear();
@@ -109,7 +108,7 @@ void main() {
       expect(r.started, isEmpty);
     });
 
-    test('no account and no prio1 key is local', () async {
+    test('no account is local', () async {
       final r = await rig(hasAccount: false, session: false);
       expect((await syncAttempt(r.deps)).status, SyncStatus.local);
       expect(r.engine.calls, isEmpty);
@@ -463,19 +462,18 @@ void main() {
     });
 
     test(
-      'a legacy key without an account is signed out, without a request',
+      'a stale 0.3.x prioKey without an account is local, without a request',
       () async {
         final r = await rig(
           hasAccount: false,
           session: false,
           encryptionKey: false,
-          legacy: 'prio1:k',
+          stale03: 'prio1:k',
         );
         final a = await syncAttempt(r.deps);
-        expect(a.status, SyncStatus.signedOut);
+        expect(a.status, SyncStatus.local);
         expect(r.engine.calls, isEmpty);
         expect(r.started, isEmpty);
-        expect(r.backend.legacyKey, 'prio1:k');
       },
     );
   });
@@ -819,21 +817,25 @@ void main() {
   });
 
   group('local only', () {
-    test(
-      'a legacy device drops its prio1 key and keeps its tasks, local',
-      () async {
-        final r = await rig(
-          hasAccount: false,
-          session: false,
-          encryptionKey: false,
-          legacy: 'prio1:abc',
-        );
-        expect(r.settings.mode, DeviceMode.synced);
-        await chooseLocalOnly(r.settings, r.secrets);
-        expect(r.backend.legacyKey, isNull);
-        expect(r.settings.mode, DeviceMode.local);
-      },
-    );
+    test('clear removes a stale prioKey', () async {
+      // Nothing reads a 0.3.x `prio1:` key: the paths that forget this
+      // device's account delete it too (a sign-in does too).
+      final r = await rig(
+        hasAccount: false,
+        session: false,
+        encryptionKey: false,
+        stale03: 'prio1:abc',
+      );
+      expect(r.settings.mode, DeviceMode.welcome);
+      await chooseLocalOnly(r.settings, r.secrets);
+      expect(r.backend.values.containsKey('prioKey'), isFalse);
+      expect(r.settings.mode, DeviceMode.local);
+
+      final s = await rig(session: false, stale03: 'prio1:abc');
+      await forgetAccount(s.settings, s.secrets, dropPending: true);
+      expect(s.backend.values.containsKey('prioKey'), isFalse);
+      expect(s.settings.account, isNull);
+    });
 
     test('is refused while signed in', () async {
       final r = await rig();

@@ -68,7 +68,7 @@ Future<Rig> rig({bool session = true, PendingKeyDto? pending}) async {
     if (session) 'session': token,
     'encryptionKey': key,
   });
-  r.secrets = SecretStore(r.settings, r.backend);
+  r.secrets = SecretStore(r.backend);
   if (pending != null) await r.secrets.pendingKey.write(pending);
   r.backend.log.clear();
   r.sync = SyncController(r.engine, r.settings, r.secrets, r.clock);

@@ -185,12 +185,11 @@ String newKey() => RustLib.instance.api.crateApiAccountNewKey();
 String keyWords({required String raw}) =>
     RustLib.instance.api.crateApiAccountKeyWords(raw: raw);
 
-/// A key in any form: 24 words, the raw key or a `prio1:` key (which also
-/// gives its client id).
+/// A key typed or pasted: 24 words or the raw key.
 ParsedKeyDto parseKey({required String text}) =>
     RustLib.instance.api.crateApiAccountParseKey(text: text);
 
-/// A `prio://pair` code, or a legacy `prio://join` link.
+/// A `prio://pair` code. A 0.3.x `prio://join` link is refused.
 PairCodeDto parsePairCode({required String text}) =>
     RustLib.instance.api.crateApiAccountParsePairCode(text: text);
 
@@ -214,10 +213,6 @@ StrengthDto strength({
   password: password,
   inputs: inputs,
 );
-
-/// The server of a `prio1:` key, normalized; `None` if it is unreadable.
-String? legacyKeyServer({required String key}) =>
-    RustLib.instance.api.crateApiAccountLegacyKeyServer(key: key);
 
 /// What the server holds for the session's account, through the session.
 Future<ServerProbeDto> probeSession({required SessionConfigDto cfg}) =>

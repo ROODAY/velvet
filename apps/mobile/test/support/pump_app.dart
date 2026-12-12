@@ -104,10 +104,6 @@ Future<TestApp> pumpPrio(
   SyncStatus? status,
   ThemeChoice theme = ThemeChoice.light,
 
-  /// The stored legacy `prio1:` key: a synced app without an [account] is a
-  /// 0.3.x device, signed out until it signs in (it never syncs on the key).
-  String? syncKey,
-
   /// The device's account: a synced device signed in to it (its session and
   /// key are [testToken] and [testKey]), or signed out with [signedIn] false.
   /// Its server is [serverUrl] or [testServer].
@@ -116,7 +112,7 @@ Future<TestApp> pumpPrio(
   String? lastClientId,
 
   /// The server setting; synced apps default to [testServer] unless
-  /// [withServer] is false (a 0.3.x install had no server setting).
+  /// [withServer] is false.
   String? serverUrl,
   bool withServer = true,
   DeviceIo io = const PlatformIo(),
@@ -129,7 +125,6 @@ Future<TestApp> pumpPrio(
   tz.setLocalLocation(tz.UTC);
   SharedPreferences.setMockInitialValues({
     'mode': (account == null ? mode : DeviceMode.synced).name,
-    if (mode == DeviceMode.synced && account == null) 'hasLegacyKey': true,
     'account': ?account?.encode(),
     'theme': theme.name,
     'lastClientId': ?lastClientId,
@@ -151,8 +146,8 @@ Future<TestApp> pumpPrio(
               if (signedIn) 'session': testToken,
               'encryptionKey': testKey,
             })
-          : MemorySecretBackend.legacy(syncKey));
-  final secrets = SecretStore(settings, store);
+          : MemorySecretBackend());
+  final secrets = SecretStore(store);
   final sync = SyncController(engine, settings, secrets, clock);
   if (status != null) sync.status = status;
   final signIn = SignIn(

@@ -148,8 +148,7 @@ Future<Rig> bootRig() async {
   final engine = RustEngineApi();
   await engine.open(dir.path, zone);
   final settings = await AppSettings.load();
-  final secrets = SecretStore(settings);
-  await secrets.legacyKey.refreshFlag();
+  final secrets = SecretStore();
   final sync = SyncController(
     engine,
     settings,

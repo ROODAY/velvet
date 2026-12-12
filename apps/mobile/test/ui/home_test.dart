@@ -9,6 +9,13 @@ import 'package:prio/src/ui/theme.dart';
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
 
+/// A synced device's account (signed in).
+const _account = AccountRecord(
+  email: 'a@example.test',
+  clientId: '11111111-1111-4111-8111-111111111111',
+  keyFormat: 2,
+);
+
 const _daily = RepeatRuleDto(
   freq: FreqDto.daily,
   interval: 1,
@@ -164,7 +171,7 @@ void main() {
     final app = await pumpPrio(
       tester,
       _twoLists(),
-      mode: DeviceMode.synced,
+      account: _account,
       status: SyncStatus.offline,
     );
     expect(find.text('Offline'), findsOneWidget);
@@ -184,7 +191,7 @@ void main() {
     await pumpPrio(
       tester,
       _twoLists(),
-      mode: DeviceMode.synced,
+      account: _account,
       status: SyncStatus.signedOut,
     );
     expect(
@@ -198,7 +205,7 @@ void main() {
     await pumpPrio(
       tester,
       _twoLists(),
-      mode: DeviceMode.synced,
+      account: _account,
       status: SyncStatus.rejected,
     );
     expect(find.textContaining('refused'), findsOneWidget);

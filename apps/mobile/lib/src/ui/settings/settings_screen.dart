@@ -300,7 +300,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-/// Settings → Sync on a device with an account (or a 0.3.x `prio1:` key):
+/// Settings → Sync on a device with an account:
 /// the status and Sync now, what to do about a status that needs it, and who
 /// is signed in with "Account and devices". Signed out: Sign in again (to the
 /// same account), use Prio on this device only, or remove this device's
@@ -440,30 +440,6 @@ class _SyncSectionState extends State<SyncSection> {
   Future<void> _localOnly() async {
     final scope = PrioScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    // A 0.3.x device forgets its old key: ask first.
-    if (scope.settings.hasLegacyKey) {
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Stop syncing this device?'),
-          content: const Text(
-            'This device keeps its tasks and stops syncing. It forgets its '
-            'old sync key; you can still sign in to an account later.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Use on this device only'),
-            ),
-          ],
-        ),
-      );
-      if (go != true || !mounted) return;
-    }
     try {
       await scope.accounts.chooseLocalOnly();
     } on Object catch (e) {
@@ -611,15 +587,13 @@ class _SettingsSignInState extends State<SettingsSignIn> {
   late final String? _server = _settings.serverUrl;
 
   @override
-  Widget build(BuildContext context) => SignInServer(
-    builder: (context, server) => SignInFlow(
-      start: _account == null ? widget.start : SignInStart.signIn,
-      server: server,
-      email: _account?.email,
-      fixedServer: _account != null && _server != null,
-      onDone: (_) {
-        if (context.canPop()) context.pop();
-      },
-    ),
+  Widget build(BuildContext context) => SignInFlow(
+    start: _account == null ? widget.start : SignInStart.signIn,
+    server: _server,
+    email: _account?.email,
+    fixedServer: _account != null && _server != null,
+    onDone: (_) {
+      if (context.canPop()) context.pop();
+    },
   );
 }
