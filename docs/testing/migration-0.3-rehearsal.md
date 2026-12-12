@@ -93,6 +93,7 @@ The emulator reached it with `adb reverse tcp:8080 tcp:8080`.
   sides were covered in part A. The 65532 owner is shown by the chown working,
   not by a `stat`.
 - Only throwaway values were used. The containers, volumes, data folders and
-  scratch worktrees were removed afterwards. The browser's `localhost:8080`
-  storage and the emulator's app data were reset at the start of the manual
-  regression pass.
+  scratch worktrees were removed afterwards. The emulator app was uninstalled
+  before the manual regression pass. The browser storage for
+  `localhost:8080` was left in place: nothing serves that origin any more, and
+  the manual pass used other origins.
