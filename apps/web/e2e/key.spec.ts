@@ -86,8 +86,10 @@ async function openAccount(page: Page): Promise<Locator> {
 }
 
 /**
- * The words a list shows, in order ("1. word" items). Read in the page: Playwright's `allTextContents` on these items
- * reported "Page crashed" in Firefox here (not in onboarding.spec.ts), while the page itself kept working.
+ * The words a list shows, in order ("1. word" items). Read in the page: in Firefox (Playwright 1.65, Firefox 159),
+ * Playwright's multi-element calls on these items (`allTextContents`, `allInnerTexts`, even `evaluateAll(els =>
+ * els.length)`) crash the tab's content process ("Target crashed") every time, here but not in onboarding.spec.ts;
+ * single-element calls and an `evaluate` on the list work. A browser or driver bug: page code can't crash a tab.
  */
 async function shownWords(list: Locator): Promise<string> {
   const items = await list.evaluate((el) => Array.from(el.querySelectorAll("li"), (li) => li.textContent ?? ""));
