@@ -162,7 +162,8 @@ test("sign in on a second browser with the words syncs the tasks", async ({ fres
     await field.fill(words);
     await b.getByRole("button", { name: "Continue" }).click();
     await expect(taskTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
-    expect(await account(b)).toMatchObject({ email, signedIn: true });
+    // The join's tasks show before the sign-in stores its session (last).
+    await expect.poll(() => account(b)).toMatchObject({ email, signedIn: true });
   } finally {
     await b.context().close();
   }
@@ -399,7 +400,8 @@ test("join: keep the server's tasks", async ({ freshPage: a }) => {
     await q.getByRole("button", { name: "Continue" }).click();
     await expect(exactTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
     await expect(exactTitle(b, "Task B")).toHaveCount(0);
-    expect(await account(b)).toMatchObject({ email, signedIn: true });
+    // The join's tasks show before the sign-in stores its session (last).
+    await expect.poll(() => account(b)).toMatchObject({ email, signedIn: true });
   } finally {
     await b.context().close();
   }
