@@ -213,7 +213,7 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
   7. update the Pixel to 0.4.0, then Set up with a code from `prio pair`; the web app the same way;
   8. `prio taskwarrior off`;
   9. `cargo install` the 0.4.0 CLI (or build it from `v0.4.0`);
-  10. once every device syncs on 0.4.0: `prio key rotate` (owner, 2026-12-12), which moves the account to key format 2 and prints the new words in the owner's terminal. It signs out the web app and the Pixel; set them up again with codes from `prio pair`.
+  10. once every device syncs on 0.4.0: `prio key rotate` (owner, 2026-12-12), which moves the account to key format 2 and prints the new words in the owner's terminal. It signs out the web app and the Pixel; on each, Sign in with the password and the new words (a signed-out device offers Sign in, not a setup code; rehearsed 2026-12-12).
 - [ ] **Step 5: Commit** `chore: release 0.4.0` in this repo (the compose commit is in its own repo). Don't push the compose branch or open its PR until v0.4.0's images are published (Task 11).
 
 ### Task 9: Plan 4's manual-pass follow-ups (owner, 2026-12-12)
@@ -239,7 +239,7 @@ Nothing here touches the owner's systems. Everything runs in WSL Docker, a temp 
   - mark plan 5 done;
   - drop the "Left for plan 5" and "Deferred from plan 4" items that were done or checked (per the owner, 2026-12-12: `PendingKeyDto` uses `parse_raw`, `copySecret` has no fallback, no flash on Account's pop, the `accounts` CI group runs green);
   - record what Task 9 found and fixed;
-  - add a deferred item, **Remove key format 1 and the 0.3 upgrade path, once the owner has replaced their key**: `KeyFormat::Legacy` and its branches in core, server (`key_format` 1 and `admin create-user --client-id`'s format-1 default), wasm and bridge; the two 0.3 error-prefix checks and the `STALE_03` cleanup constants; `docs/self-hosting.md#upgrading-from-03` and the `migrate-from-0.3` tag's mention in the server README. Its precondition: `admin list` on the owner's server shows key format 2 (the owner checks it);
+  - add a deferred item, **Remove key format 1 and the 0.3 upgrade path, once the owner has replaced their key**: `KeyFormat::Legacy` and its branches in core, server (`key_format` 1 and `admin create-user --client-id`'s format-1 default), wasm and bridge; the two 0.3 error-prefix checks and the `STALE_03` cleanup constants; `docs/self-hosting.md#upgrading-from-03` and the `migrate-from-0.3` tag's mention in the server README. Its precondition: `prio account` on the owner's CLI shows `key format: 2` (`admin list` has no key-format column; the owner checks it);
   - keep plan 1's "before public open signup" items (Argon2/sync semaphore, IPv6 /64 rate keys, the sweeper's expired rows, the SMTP log line, purge orphans, the global `sync_writes` lock).
 - [ ] **Step 2: Commit** `docs: handoff after accounts plan 5`.
 

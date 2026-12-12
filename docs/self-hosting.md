@@ -275,7 +275,8 @@ make an account that owns it. What changes is the key. 0.4 apps can't read a
 Optional last step: replace the encryption key afterwards (`prio key rotate`,
 or **Settings → Account and devices → Replace encryption key**). It moves a
 migrated account to the new key format, which Taskwarrior needs. Your other
-devices are then signed out and set up again.
+devices are then signed out: on each, choose **Sign in** and enter your
+password and the new 24 words.
 
 ## Taskwarrior
 
