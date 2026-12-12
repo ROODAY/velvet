@@ -7,6 +7,7 @@ import { ownSyncUrl } from "../lib/server";
 import {
   type AccountState,
   type AbortOutcome,
+  BUSY_TEXT,
   type Event,
   type FromWorker,
   type JoinCheck,
@@ -76,7 +77,7 @@ function loadStrength(): Promise<StrengthModule> {
 }
 
 /** An error the page reads as the core's (`kind`, `message`). */
-const coreError = (kind: string, message: string) => new Error(J({ kind, message }));
+const coreError = (kind: string, message: string, code?: string) => new Error(J({ kind, message, ...(code !== undefined && { code }) }));
 
 const SIGNED_OUT = "Signed out. Sign in again to keep syncing.";
 
@@ -240,7 +241,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
    * it, with the key it may have settled.
    */
   async function exclusive<T>(f: () => Promise<T>, voids = true): Promise<T> {
-    if (joining) throw new Error("A join is in progress");
+    if (joining) throw coreError("invalid_input", BUSY_TEXT, "busy");
     joining = true;
     if (voids) keyEpoch++;
     try {
@@ -470,9 +471,17 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         await checkDay();
         return null;
       case "account": {
-        const [account, server, session, last] = await Promise.all([get("account"), get("server"), get("session"), get("lastClientId")]);
+        const [account, server, session, last, pending] = await Promise.all([get("account"), get("server"), get("session"), get("lastClientId"), get("pendingKey")]);
         if (account === null || server === null) return null;
-        const state: AccountState = { server, email: account.email, clientId: account.clientId, keyFormat: account.keyFormat, signedIn: session !== null, syncedBefore: last !== null };
+        const state: AccountState = {
+          server,
+          email: account.email,
+          clientId: account.clientId,
+          keyFormat: account.keyFormat,
+          signedIn: session !== null,
+          syncedBefore: last !== null,
+          pendingKey: pending !== null,
+        };
         return state;
       }
       case "signup":
@@ -590,8 +599,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         await exclusive(() =>
           withSession(async (x) => {
             await PrioWasm.deleteAccount(x.server, x.token, password);
-            // Local data stays on the device: it is local only now.
-            await forgetAccount(settings);
+            // Local data stays on the device: it is local only now. A pending key of this account goes with it.
+            await forgetAccount(settings, true);
           }),
         );
         setSyncState({ status: "local", lastSyncedMs: null });

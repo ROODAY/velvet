@@ -19,7 +19,7 @@ import {
   Typography,
 } from "@mui/material";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
-import { EngineError, type JoinMode, type RequestBody, type ServerInfo, type SignInStep } from "../engine/rpc";
+import { BUSY_TEXT, EngineError, type JoinMode, type RequestBody, type ServerInfo, type SignInStep } from "../engine/rpc";
 import { changesAdded } from "../engine/signin";
 import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
@@ -51,6 +51,7 @@ const sentence = (s: string) => {
  * pairing code likewise; other invalid input loses its prefix; anything else keeps its message.
  */
 export function signInErrorText(e: unknown): string {
+  if (e instanceof EngineError && e.code === "busy") return BUSY_TEXT;
   const m = e instanceof Error ? e.message : String(e);
   const key = /^invalid input: invalid key: (.*)$/s.exec(m)?.[1];
   if (key !== undefined) return `That isn't a valid key (${key}).`;

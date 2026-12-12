@@ -180,8 +180,9 @@ impl TokenExpiry {
     /// works) in `tz`: it expires at 00:00 on the next day there, or, when
     /// that midnight falls in a DST gap, at the first instant after the gap.
     /// A midnight that happens twice (a DST fall-back at midnight) is the
-    /// earlier of the two instants. Today is the earliest date; an earlier one is refused. The CLI (in
-    /// local time) and the web (in the browser's zone) both use this.
+    /// earlier of the two instants. Today is the earliest date; an earlier
+    /// one is refused. The CLI (in local time) and the web (in the
+    /// browser's zone) both use this.
     pub fn through_date<Tz: chrono::TimeZone>(
         date: &str,
         tz: &Tz,

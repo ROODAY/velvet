@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import { type SignInDeps, changesAdded, createSignIn } from "./signin";
-import { deviceModeOf, forgetAccount } from "./session";
+import { chooseLocalOnly, deviceModeOf, forgetAccount } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
 const SERVER = "https://tasks.example.com/sync";
@@ -163,7 +163,7 @@ describe("sign-in", () => {
     expect(await f.signIn.signup(SERVER, EMAIL, "pw", null)).toEqual({ step: "words", words: "words of the new key" });
     expect(await f.signIn.continue("words_saved")).toEqual({ step: "done", applied: 0 });
     expect(f.kv.has("syncKey")).toBe(false);
-    await forgetAccount(f.settings);
+    await forgetAccount(f.settings, true);
     expect(await deviceModeOf(f.settings)).toBe("local");
   });
 
@@ -177,6 +177,19 @@ describe("sign-in", () => {
     const f = fakes({ pendingKey: { client_id: ID, old_client_id: OTHER, key: KEY } });
     expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
     expect(f.kv.has("pendingKey")).toBe(false);
+  });
+
+  it("a pending key kept by going local is used by a later sign-in to its account", async () => {
+    // A rotation (OTHER → ID) whose commit came back unknown, a sign-out, then "Use on this device only".
+    const pendingKey = { client_id: ID, old_client_id: OTHER, key: NEW_KEY };
+    const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: OTHER, pendingKey }, { rightKey: NEW_KEY });
+    await chooseLocalOnly(f.settings);
+    expect(await deviceModeOf(f.settings)).toBe("local");
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+    expect(f.log).toContain("check new"); // the pending key, checked against the account
+    expect(f.kv.get("encryptionKey")).toBe(NEW_KEY);
+    expect(f.kv.has("pendingKey")).toBe(false);
+    expect(await deviceModeOf(f.settings)).toBe("synced");
   });
 
   it("a stored key of the same client id is used", async () => {
@@ -379,6 +392,25 @@ describe("sign-in", () => {
     finish();
     await expect(step).rejects.toThrow("the sign-in was cancelled");
     expect(f.log).toEqual(["logout"]);
+    expect(f.kv.size).toBe(0);
+  });
+
+  it("a cancel while a new sign-in revokes the one before ends the new one", async () => {
+    let release = () => {};
+    let holding = false;
+    const f = fakes({}, {}, {
+      logout: () => {
+        if (holding) return Promise.resolve();
+        holding = true;
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+    });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "key", rotated: false });
+    const step = f.signIn.login(SERVER, EMAIL, "pw"); // revokes the first sign-in's session: held
+    await expect.poll(() => holding).toBe(true);
+    await f.signIn.cancel();
+    release();
+    await expect(step).rejects.toThrow("the sign-in was cancelled");
     expect(f.kv.size).toBe(0);
   });
 

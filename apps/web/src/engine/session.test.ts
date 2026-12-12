@@ -284,14 +284,24 @@ describe("local only", () => {
     expect(await s.get("session")).not.toBeNull();
   });
 
-  it("a signed-out device forgets its account and keeps its tasks, local", async () => {
+  it("a signed-out device forgets its account and keeps its tasks and its pending key, local", async () => {
+    // A rotation's commit came back unknown, then a sign-out: the pending key may be the only copy of the new key.
     const pendingKey = { key: NEW_KEY, client_id: NEW_ID, old_client_id: ID };
     const kv = memoryKv({ ...signedIn, pendingKey });
     kv.delete("session");
     const s = createSettings(kv);
     await chooseLocalOnly(s);
     expect(await deviceModeOf(s)).toBe("local");
-    for (const name of ["session", "account", "server", "encryptionKey", "lastClientId", "pendingKey", "syncKey"] as const) expect(await s.get(name)).toBeNull();
+    for (const name of ["session", "account", "server", "encryptionKey", "lastClientId", "syncKey"] as const) expect(await s.get(name)).toBeNull();
+    expect(await s.get("pendingKey")).toEqual(pendingKey);
+  });
+
+  it("a deleted account's pending key goes with it", async () => {
+    const pendingKey = { key: NEW_KEY, client_id: NEW_ID, old_client_id: ID };
+    const s = createSettings(memoryKv({ ...signedIn, pendingKey }));
+    await forgetAccount(s, true);
+    expect(await deviceModeOf(s)).toBe("local");
+    for (const name of ["session", "account", "server", "encryptionKey", "lastClientId", "pendingKey"] as const) expect(await s.get(name)).toBeNull();
   });
 
   it("forgetting an account keeps another account's pending key", async () => {
@@ -299,7 +309,7 @@ describe("local only", () => {
     const kv = memoryKv({ ...signedIn, pendingKey });
     kv.delete("session");
     const s = createSettings(kv);
-    await forgetAccount(s);
+    await forgetAccount(s, true);
     expect(await s.get("pendingKey")).toEqual(pendingKey);
     expect(await s.get("account")).toBeNull();
     expect(await s.get("lastClientId")).toBeNull();

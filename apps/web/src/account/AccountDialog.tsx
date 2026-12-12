@@ -56,6 +56,12 @@ export function ResendEmail({ email, label = "Resend the email" }: { email: stri
 
 type Confirm = "signOut" | "remove" | "delete" | "password" | "token" | null;
 
+/** The confirmation of removing this device's data; `pendingKey`: the device holds an unfinished replacement's key. */
+export function removeDataMessage(pendingKey: boolean): string {
+  const tasks = "Tasks that haven't synced are lost. Export them first if you need them.";
+  return pendingKey ? `${tasks} This device also holds the new key of an unfinished key replacement: removing the data loses it.` : tasks;
+}
+
 /**
  * Settings → Account and devices. Account: the email (and whether it is confirmed), Change password, Sign out, Sign
  * out and remove this device's data, Delete account. Devices: the account's devices and tokens, Create token, and a
@@ -237,7 +243,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
       <ConfirmDialog
         open={confirm === "remove"}
         title="Remove this device's tasks and key?"
-        message="Tasks that haven't synced are lost. Export them first if you need them."
+        message={removeDataMessage(account?.pendingKey ?? false)}
         confirmLabel="Sign out and remove data"
         destructive
         busy={signingOut}

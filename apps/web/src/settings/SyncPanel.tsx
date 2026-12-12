@@ -3,7 +3,7 @@ import { Alert, Box, Button, CircularProgress, Typography } from "@mui/material"
 import type { AccountState, RequestBody, ServerInfo, SyncState } from "../engine/rpc";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { CHOICES, REJOIN, SignInFlow, type SignInStart } from "../account/SignInFlow";
-import { AccountDialog, ResendEmail } from "../account/AccountDialog";
+import { AccountDialog, removeDataMessage, ResendEmail } from "../account/AccountDialog";
 import { CancelRotation } from "../account/KeyPanel";
 import { syncNeedsAction, syncText, useNow } from "../app/SyncStatus";
 import { ownSyncUrl } from "../lib/server";
@@ -155,9 +155,10 @@ function Offer({ state, account }: { state: SyncState; account: AccountState }) 
 /**
  * Signed out of an account, the ways out besides signing in again (the account was deleted elsewhere, its new key is
  * lost, or this shared device was revoked): use Prio on this device only (the account is forgotten, every task stays),
- * or remove this device's tasks and key (after a confirmation that offers Export first).
+ * or remove this device's tasks and key (after a confirmation that offers Export first, and warns when the device
+ * holds an unfinished key replacement's new key).
  */
-function LeaveAccount() {
+function LeaveAccount({ pendingKey }: { pendingKey: boolean }) {
   const { ready, busy, error, run } = useOp();
   const [confirming, setConfirming] = useState(false);
   return (
@@ -177,7 +178,7 @@ function LeaveAccount() {
       <ConfirmDialog
         open={confirming}
         title="Remove this device's tasks and key?"
-        message="Tasks that haven't synced are lost. Export them first if you need them."
+        message={removeDataMessage(pendingKey)}
         confirmLabel="Remove data"
         destructive
         busy={busy}
@@ -290,7 +291,7 @@ export function SyncedPanel() {
           )}
         </Box>
       )}
-      {loaded && account !== null && !account.signedIn && signingIn === null && <LeaveAccount />}
+      {loaded && account !== null && !account.signedIn && signingIn === null && <LeaveAccount pendingKey={account.pendingKey} />}
       {account !== null && signingIn !== null && <SignInFlow start="signin" server={account.server} email={account.email} fixedServer onDone={done} onBack={done} />}
       {account === null && signingIn !== null && <SignInFlow start={signingIn} onDone={done} onBack={done} />}
       <AccountDialog open={accountOpen} onClose={() => setAccountOpen(false)} />

@@ -169,8 +169,8 @@ export function createSignIn(deps: SignInDeps) {
    * pairing code).
    */
   async function start(server: string, email: string | null, signup: boolean, get: () => Promise<Signed>, given: { key: string; clientId: string | null } | null) {
+    const gen = cancels; // before drop(): a cancel while it revokes the earlier sign-in counts
     await drop();
-    const gen = cancels;
     let signed: Signed;
     let confirmation = false;
     try {

@@ -54,9 +54,18 @@ export type SyncState = {
 
 /**
  * The account this device signs in to; never the token or the key. `syncedBefore`: this device's tasks have synced
- * with an account before (so "Add this device's changes" can apply to a mismatch).
+ * with an account before (so "Add this device's changes" can apply to a mismatch). `pendingKey`: this device holds an
+ * unfinished key replacement's new key (removing this device's data would lose it).
  */
-export type AccountState = { server: string; email: string; clientId: string; keyFormat: 1 | 2; signedIn: boolean; syncedBefore: boolean } | null;
+export type AccountState = {
+  server: string;
+  email: string;
+  clientId: string;
+  keyFormat: 1 | 2;
+  signedIn: boolean;
+  syncedBefore: boolean;
+  pendingKey: boolean;
+} | null;
 
 /** Where a sign-in stands: every sign-in op resolves with the next step. */
 export type SignInStep =
@@ -199,6 +208,9 @@ export class EngineBusyError extends Error {
 }
 
 /** The error a failed call rejects with. */
+/** An op refused because another one that changes this device's sync runs (code `busy`; any tab's: one worker). */
+export const BUSY_TEXT = "Something else is changing this device's sync, maybe in another tab. Try again in a moment.";
+
 export class EngineError extends Error {
   readonly kind: ErrorBody["kind"];
   /** The server's error code, on `account` errors. */
