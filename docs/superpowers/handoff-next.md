@@ -243,6 +243,14 @@ Minor items from plan 3's reviews, left for later (details in `.superpowers/sdd/
 - Docs: the root `README.md` (Self-host, Android) and `docs/self-hosting.md` still tell people to choose **Create new key** in the web and scan the web's key QR; plan 5 rewrites them for the release.
 - Firefox e2e: Playwright's multi-element calls (`allTextContents`, `evaluateAll`) on the Show key words list crash the tab's content process every time (Playwright 1.65, Firefox 159; not on the onboarding words list); `apps/web/e2e/key.spec.ts` reads the words with one `evaluate`. A browser or driver bug, not the app's; recheck after a Playwright update.
 
+**From plan 3's manual pass** (none caused by plan 3):
+- Undo does nothing once the sync after an edit has run, about 2 seconds after it (`EDIT_SYNC_DELAY_MS` in `apps/web/src/engine/core.ts`; Android behaves the same). The snackbar still offers it.
+- Web: "Delete all completed" shows a repeating task's hidden successor before its time.
+- Web: typing straight after Enter in the add row can drop the next task's title (seen with zero-delay synthetic typing).
+- Android: in the add sheet, the details icon shows the field but leaves the focus in the title.
+- CLI: a bad key reads "invalid input: invalid key: …", one prefix too many.
+- Web tests: no provider-level test that `EngineProvider` folds a one-shot `keySettled`/`applied` onto a state it hasn't rendered yet (`apps/web/src/engine/EngineProvider.tsx`).
+
 ### Smaller loose ends
 - **Web download size pass (owner, 2026-12-11):** plan 3 moved the strength meter into its own lazily loaded wasm. Current sizes (`gzip -9`): main `prio_wasm_bg.wasm` 1,473,026 bytes, `prio_strength_bg.wasm` 976,131 bytes. The strength module costs about +309 KB gzip compared with living inside prio-wasm (it duplicates std, regex and serde_json and keeps its name section). `wasm-opt` has been off since `ec5435e`, with no recorded reason; turning it on needs the Binaryen download, which needs the owner's OK. The pass measures size **and** speed per option (wasm-opt levels, LTO, `opt-level = "s"` / `"z"`, `codegen-units`) on both wasm files, then looks at the React/MUI bundle and whether more screens (Settings, the account dialog, import) can load on demand.
 - **Test suite speed pass (owner asked, 2026-12-11):** Playwright runs with `workers: 1` (since `d9e55b9`, reason unrecorded): about 180 tests × 3 browsers run serially, and each test's signup pays Argon2. `apps/web/e2e/migration.spec.ts`'s 2.5 s sleeps are pure waiting (onboarding.spec.ts's 65 s wait is a plan 4 task, below "For plan 4"). Consider parallel workers (check the shared sync server and fixed ports first), one account per file where the tests don't change it, and running fewer of the older UI specs on Firefox and WebKit.

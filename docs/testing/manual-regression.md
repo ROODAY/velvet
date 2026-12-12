@@ -72,7 +72,7 @@ Always a full pass on the emulator, even when the change is web-only: prio-core 
 | C1 | Look at the launcher icon. Long-press for the themed icon with Material You themed icons on, if available. | The new Prio icon, unclipped. The themed version is the plain mark. |
 | C2 | First run. Create a new key with server `http://10.0.2.2:8080`. | Onboarding finishes. Sync shows OK. |
 | C3 | Use the add button's bottom sheet: title, details, date and star. | The task appears at the top of the list. |
-| C4 | Swipe to complete, then undo. Drag to reorder. Drag right or left to make or unmake a subtask. | Each works and survives an app restart. |
+| C4 | Complete a task with its circle, then tap Undo within about 2 seconds (the sync after an edit ends the undo). A sideways swipe switches lists; it doesn't complete. Long-press and drag to reorder. Drag right or left to make or unmake a subtask. | Each works and survives an app restart. |
 | C5 | Open the task detail screen. Edit every field, including repeat and move to another list. | All changes persist. |
 | C6 | Set a timed task 2 minutes ahead and wait. | The notification shows with the new small icon (the white mark). Tapping it opens the task. |
 | C7 | Join a plain-route key shared with a CLI dir (`prio key-generate --server http://10.0.2.2:8080` on a fresh dir (a hidden legacy command), then "Join with existing key" in the app), then edit on both sides. | Changes flow both ways. |
@@ -86,7 +86,7 @@ Until plan 4, the web (accounts only) and Android (plain-route keys only) can't 
 | ID | Steps | Expected |
 |---|---|---|
 | D1 | Put the web and the CLI on one account. Complete a repeating task offline on both, then sync both. | Exactly one successor exists. |
-| D2 | Rename a list on one client while adding a task to it offline on another. | The rename holds, and the offline task arrives in an auto-surfaced list with the old name (the v1 spec ง7 trade-off). Nothing is lost. |
+| D2 | Rename a list on one client while adding a task to it offline on another. | The rename holds, and the offline task arrives in an auto-surfaced list with the old name (the v1 spec ยง7 trade-off). Nothing is lost. |
 
 ## Record
 
