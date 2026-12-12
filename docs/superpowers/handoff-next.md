@@ -124,8 +124,14 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 
 **The owner's runbook** (every step is the owner's, in their own terminal; rehearsed on throwaway data in [`docs/testing/migration-0.3-rehearsal.md`](../testing/migration-0.3-rehearsal.md)):
 1. Sync every device.
-2. On the host, before the deploy: `sudo chown -R 1000:1000 <BASE_DOCKER_VOLUME_PATH>/prio-sync`. Without it, the 05:00 auto-deploy starts prio-server on a folder it can't write, and it exits with "unable to open database file".
-3. Merge the compose PR after v0.4.0's images exist, then wait for the 05:00 auto-deploy or run `bash intimidator/update-now.sh`. Both run `up -d --remove-orphans`, which removes the old `prio-sync` container.
+2. Merge the compose PR after v0.4.0's images exist.
+3. Right away, on the host, from the compose repo's root (pulled to the merge):
+   ```sh
+   docker stop prio-sync
+   sudo chown -R 1000:1000 <BASE_DOCKER_VOLUME_PATH>/prio-sync
+   bash intimidator/update-now.sh
+   ```
+   Stop prio-sync first: its entrypoint chowns the folder back to its own uid (1092) whenever it starts. `update-now.sh` runs `up -d --remove-orphans`, which removes the old container. If the 05:00 auto-deploy runs before the chown, prio-server restart-loops with "unable to open database file" and changes nothing; this step then fixes it.
 4. From the compose repo's root: `docker exec prio-server prio-server admin create-user <email> --client-id "$(sed -n 's/^PRIO_CLIENT_ID=//p' intimidator/.env)" --allow-taskwarrior`. Check that `admin orphans` then lists nothing.
 5. Open the link it prints and set the password.
 6. `cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked`, then `prio login --server https://prio.ts.rooday.com/sync --email <email>`.
