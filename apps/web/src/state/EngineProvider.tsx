@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getEngine, type EngineClient } from "../engine/client";
 import { foldSyncState, type SyncState } from "../engine/rpc";
 
@@ -13,7 +13,8 @@ export function EngineProvider({ children }: { children: ReactNode }) {
   // The last state rendered: a state that arrives on top of one never rendered (two in one batch, as a Cancel's settled
   // state and the "syncing" of the sync it starts) keeps that one's one-shot fields.
   const rendered = useRef(syncState);
-  useEffect(() => {
+  // A layout effect: it runs in the commit, so no worker message can land between the commit and this.
+  useLayoutEffect(() => {
     rendered.current = syncState;
   }, [syncState]);
 
