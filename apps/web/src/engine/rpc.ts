@@ -207,10 +207,24 @@ export class EngineBusyError extends Error {
   }
 }
 
-/** The error a failed call rejects with. */
+/**
+ * The sync state to show after `prev` when `prev` was never rendered (two states arrived in one batch): `prev`'s
+ * one-shot `keySettled` and `applied` move onto `next` (whose own values win), so they aren't lost; not onto a `local`
+ * state (a device that left its account). Otherwise `next`.
+ */
+export function foldSyncState(prev: SyncState, next: SyncState, prevRendered: boolean): SyncState {
+  if (prevRendered || next.status === "local" || (prev.keySettled === undefined && prev.applied === undefined)) return next;
+  return {
+    ...next,
+    ...(next.keySettled === undefined && prev.keySettled !== undefined && { keySettled: prev.keySettled }),
+    ...(next.applied === undefined && prev.applied !== undefined && { applied: prev.applied }),
+  };
+}
+
 /** An op refused because another one that changes this device's sync runs (code `busy`; any tab's: one worker). */
 export const BUSY_TEXT = "Something else is changing this device's sync, maybe in another tab. Try again in a moment.";
 
+/** The error a failed call rejects with. */
 export class EngineError extends Error {
   readonly kind: ErrorBody["kind"];
   /** The server's error code, on `account` errors. */
