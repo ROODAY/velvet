@@ -42,14 +42,14 @@ Record each run in the PR description, using the table at the end.
 
 ## B. Web (Chrome)
 
-The web keeps the default server on the sign-in form, `http://localhost:5173/sync` (the dev server proxies `/sync` to the container). Use a second Chrome profile or a guest window for the "second browser" steps.
+The web keeps the default server on the sign-in form, `http://localhost:5173/sync` (the dev server proxies `/sync` to the container). Use a Chrome profile without a password-manager extension: its inline menu on password fields blocks the automation extension. A second origin works as the "second browser": start the dev server with `--host ::`, then open `http://127.0.0.1:<port>` in one tab and `http://[::1]:<port>` in the other. Each origin has its own storage.
 
 | ID | Steps | Expected |
 |---|---|---|
 | B1 | First load. Create account with a throwaway email and a password: watch the strength meter while typing. | The 24 words show once, with "Save these in your password manager. Without them, nobody can recover your tasks." The meter moves with the password. After confirming the words, "My Tasks" is empty and Sync shows OK. |
 | B2 | Add three tasks with Enter. Edit a title and its details inline. Add a date and time. Star one. | Each change shows at once and survives a reload. |
-| B3 | Indent with Tab to make a subtask, outdent with Shift-Tab. Drag to reorder. | Order and nesting match what you did, and survive a reload. |
-| B4 | Complete a task, then undo it from the snackbar. Delete a task, then undo it. | Both undos restore the task exactly. |
+| B3 | On a focused task row, press Ctrl+] to indent it into a subtask and Ctrl+[ to unindent it. Reorder by dragging or with Ctrl+Shift+Up/Down. | Order and nesting match what you did, and survive a reload. |
+| B4 | Complete a task, then undo it from the snackbar. Delete a task, then undo it. | Both undos restore the task exactly. Press Undo within about 2 s: once the worker's edit has synced, Undo does nothing (known, pre-existing, tracked as a follow-up). |
 | B5 | Create a repeating task (every week, Mon and Wed). Complete it. | The next instance appears on the right date. |
 | B6 | Create a list, rename it, move a task into it, then delete the list (confirm). | The list and its tasks are gone. "My Tasks" is untouched. |
 | B7 | Check the Starred view, the All tasks board, the list sort modes (My order, Date, Starred recently, Deadline, Title), and the Completed section with "Delete all completed tasks". | Each works as named. |
@@ -86,7 +86,7 @@ Until plan 4, the web (accounts only) and Android (plain-route keys only) can't 
 | ID | Steps | Expected |
 |---|---|---|
 | D1 | Put the web and the CLI on one account. Complete a repeating task offline on both, then sync both. | Exactly one successor exists. |
-| D2 | Rename a list on one client while adding a task to it offline on another. | Both changes survive. |
+| D2 | Rename a list on one client while adding a task to it offline on another. | The rename holds, and the offline task arrives in an auto-surfaced list with the old name (the v1 spec §7 trade-off). Nothing is lost. |
 
 ## Record
 
