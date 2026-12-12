@@ -57,7 +57,7 @@ Then open `https://tasks.example.com` and choose **Create new key**. The [self-h
 
 ### Android
 
-Download `prio-<version>-arm64-v8a.apk` from the [latest release](https://github.com/ROODAY/prio/releases/latest) and install it (other APKs in the release are for older phones). Choose **Join with existing key** and scan the QR code from the web app's **Settings → Show key**. The QR code carries the server address and the key. To change the server later, use **Settings → Sync → Server**.
+Download `prio-<version>-arm64-v8a.apk` from the [latest release](https://github.com/ROODAY/prio/releases/latest) and install it (other APKs in the release are for older phones). Choose **Create account**, **Sign in**, or **Set up with a code** (paste a setup code, or scan its QR code, from **Settings → Account and devices → Set up another device** on a signed-in device). To use another server later, sign out in **Settings → Account and devices** and sign in there.
 
 ### Command line
 
