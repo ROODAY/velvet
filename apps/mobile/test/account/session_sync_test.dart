@@ -669,12 +669,21 @@ void main() {
   });
 
   group('background', () {
-    BackgroundContext context(Rig r) => BackgroundContext(
-      r.engine,
-      r.settings,
-      r.secrets,
-      ReminderScheduler(r.engine, r.settings, FakeNotifier(), r.clock),
-    );
+    BackgroundContext context(Rig r) {
+      // The background path reads the real clock, not the rig's pinned one,
+      // so a check done an hour ago must be an hour before the real now.
+      if (r.settings.lastMoveCheck != null) {
+        r.settings.lastMoveCheck = DateTime.now()
+            .subtract(const Duration(hours: 1))
+            .millisecondsSinceEpoch;
+      }
+      return BackgroundContext(
+        r.engine,
+        r.settings,
+        r.secrets,
+        ReminderScheduler(r.engine, r.settings, FakeNotifier(), r.clock),
+      );
+    }
 
     test('background sync with no session makes no request', () async {
       final r = await rig(session: false, moveCheckDue: true);
