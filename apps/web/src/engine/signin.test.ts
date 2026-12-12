@@ -79,6 +79,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     },
     parsePairCode: (text) => {
       if (text.startsWith("prio://join")) throw err("invalid_input", OLD_LINK);
+      if (text.startsWith("prio1:")) throw err("invalid_input", OLD_KEY);
       return { kind: "pair", server: SERVER, grant: "g", key: KEY };
     },
     newKey: () => NEW_KEY,
@@ -130,6 +131,13 @@ describe("sign-in", () => {
   it("a 0.3 join link is refused with the core's message, before any request", async () => {
     const f = fakes({});
     await expect(f.signIn.redeemCode("prio://join?key=x")).rejects.toThrow(OLD_LINK);
+    expect(f.log).toEqual([]);
+    expect(f.kv.size).toBe(0);
+  });
+
+  it("a 0.3 key pasted as a code is refused with the core's key message, before any request", async () => {
+    const f = fakes({});
+    await expect(f.signIn.redeemCode("prio1:abc")).rejects.toThrow(OLD_KEY);
     expect(f.log).toEqual([]);
     expect(f.kv.size).toBe(0);
   });

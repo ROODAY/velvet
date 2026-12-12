@@ -136,6 +136,7 @@ class SignInEngine extends FakeEngineApi {
   PairCodeDto parsePairCode(String text) {
     accountCalls.add(FakeCall('parsePairCode', args: {'text': text}));
     if (text.startsWith('prio://join')) throw err('invalid_input', oldLink);
+    if (text.startsWith('prio1:')) throw err('invalid_input', oldKey);
     return PairCodeDto.pair(server: server, grant: 'g', key: key);
   }
 
@@ -342,6 +343,20 @@ void main() {
         await expectLater(
           f.signIn.redeemCode('prio://join?key=x'),
           failsWith(oldLink),
+        );
+        expect(f.log, isEmpty);
+        expect(f.stored, isEmpty);
+      },
+    );
+
+    test(
+      "a 0.3 key pasted as a code is refused with the core's key message, "
+      'before any request',
+      () async {
+        final f = await fakes();
+        await expectLater(
+          f.signIn.redeemCode('prio1:abc'),
+          failsWith(oldKey),
         );
         expect(f.log, isEmpty);
         expect(f.stored, isEmpty);
