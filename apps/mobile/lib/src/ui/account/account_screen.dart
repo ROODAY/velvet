@@ -393,7 +393,10 @@ class _AccountScreenState extends State<AccountScreen> {
           ..._accountSection(context),
           ..._devicesSection(context),
           _Header('Encryption key'),
+          // Keyed: the device rows above come and go (a replacement revokes
+          // tokens), and KeyPanel holds the new words in its state.
           KeyPanel(
+            key: const ValueKey('key-panel'),
             ready: _account != null && (_me != null || _meUnconfirmed),
             confirmed: !_unconfirmed,
             onReplaced: _keyReplaced,

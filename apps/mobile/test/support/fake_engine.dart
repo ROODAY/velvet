@@ -142,6 +142,10 @@ class FakeEngineApi implements EngineApi {
   /// [sessions]' default answer.
   List<SessionInfoDto> sessionsResult = const [];
 
+  /// When set, [sessionsResult] becomes this once a key replacement commits
+  /// (the server revokes the tokens).
+  List<SessionInfoDto>? sessionsAfterRotate;
+
   /// Emits a revision to listeners of [changes].
   void emitChange(int revision) => _changes.add(revision);
 
@@ -419,7 +423,10 @@ class FakeEngineApi implements EngineApi {
       clientId: pending.clientId,
       args: {'token': token, 'password': password, 'pending': pending},
     ),
-    () => const CommittedDto.done(keyFormat: 2),
+    () {
+      if (sessionsAfterRotate case final after?) sessionsResult = after;
+      return const CommittedDto.done(keyFormat: 2);
+    },
   );
 
   @override

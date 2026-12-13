@@ -721,6 +721,26 @@ void main() {
     );
   });
 
+  testWidgets('the new words stay when the revoked token rows drop out', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..sessionsResult = [
+        ..._sessions,
+        _session(4, 'Taskwarrior', kind: 'token', scopes: const []),
+      ]
+      ..sessionsAfterRotate = _sessions
+      ..answer('keyWords', _words);
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    await _tapText(tester, 'Replace encryption key');
+    await _confirmPassword(tester, 'Replace key');
+
+    expect(find.text('Your new encryption key, as 24 words:'), findsOneWidget);
+    expect(find.text('word24'), findsOneWidget);
+    expect(find.textContaining('Taskwarrior was signed out'), findsOneWidget);
+  });
+
   testWidgets('a key replacement without Taskwarrior says nothing of it', (
     tester,
   ) async {
