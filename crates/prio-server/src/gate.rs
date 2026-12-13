@@ -151,8 +151,8 @@ pub(crate) async fn session(
 /// `account`'s id with no live rotation pending (else `423
 /// rotation_in_progress`), or the pending id of a live rotation `sender`
 /// began. Otherwise `403 wrong_client`, as the gate would answer now.
-/// Returns the account as it is now. Call it holding
-/// `AppState::sync_writes` shared, until the write is done.
+/// Returns the account as it is now. Call it holding `client`'s lock
+/// (`AppState::sync_writes.write_for(client)`) until the write is done.
 pub(crate) async fn recheck_write(
     state: &AppState,
     account: i64,

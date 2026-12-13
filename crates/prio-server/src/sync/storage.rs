@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Context;
 use chrono::{TimeZone, Utc};
@@ -51,6 +52,8 @@ impl ToSql for StoredUuid {
 #[derive(Clone)]
 pub struct SyncStorage {
     db_file: Arc<PathBuf>,
+    /// Test hook: how many more `purge` calls fail (`fail_purges`).
+    purge_faults: Arc<AtomicUsize>,
 }
 
 impl SyncStorage {
@@ -86,12 +89,20 @@ impl SyncStorage {
         }
         Ok(SyncStorage {
             db_file: Arc::new(db_file),
+            purge_faults: Arc::default(),
         })
     }
 
     /// Deletes the client's versions and its client row (snapshot included),
     /// in one transaction. Blocking: call from `spawn_blocking` in async code.
     pub fn purge(&self, client_id: Uuid) -> anyhow::Result<()> {
+        if self
+            .purge_faults
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            anyhow::bail!("injected purge failure");
+        }
         let mut con = Self::new_connection(&self.db_file)?;
         let tx = con.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
@@ -106,6 +117,13 @@ impl SyncStorage {
         .context("Error purging client")?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Test hook: the next `n` calls to `purge` fail without touching the
+    /// database.
+    #[doc(hidden)]
+    pub fn fail_purges(&self, n: usize) {
+        self.purge_faults.store(n, Ordering::SeqCst);
     }
 
     /// Whether the client has a row whose latest version is not nil, that is,

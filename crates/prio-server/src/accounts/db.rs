@@ -1329,6 +1329,51 @@ impl Db {
         .await
     }
 
+    // Purges that failed and are retried by the sweeper.
+
+    /// Notes that `client`'s sync rows still have to be deleted (`reason`:
+    /// `delete`, `rotation` or `unconfirmed`). Noting it twice keeps the
+    /// first.
+    pub async fn add_pending_purge(
+        &self,
+        client: Uuid,
+        reason: &'static str,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.run(move |conn| {
+            conn.execute(
+                "INSERT INTO pending_purges (client_id, reason, created_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (client_id) DO NOTHING",
+                params![client.to_string(), reason, now_ms],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The client ids whose purge is pending, oldest first.
+    pub async fn pending_purges(&self) -> Result<Vec<Uuid>> {
+        self.run(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT client_id FROM pending_purges ORDER BY created_ms, client_id")?;
+            let rows = stmt.query_map([], |r| uuid_at(r, 0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    /// Forgets a pending purge once it has been done.
+    pub async fn remove_pending_purge(&self, client: Uuid) -> Result<()> {
+        self.run(move |conn| {
+            conn.execute(
+                "DELETE FROM pending_purges WHERE client_id = ?1",
+                [client.to_string()],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     // The operator CLI.
 
     /// Every account with its sessions, by email address.

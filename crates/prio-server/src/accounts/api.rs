@@ -796,6 +796,18 @@ fn token_invalid() -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "token_invalid")
 }
 
+/// Marks the account's address confirmed, holding its client id's lock
+/// shared (not across Argon2), so the sweeper's exclusive section can't
+/// interleave.
+async fn confirm_address(state: &AppState, account_id: i64) -> Result<(), ApiError> {
+    let _writes = match state.db.account_by_id(account_id).await? {
+        Some(account) => Some(state.sync_writes.write_for(account.client_id).await),
+        None => None,
+    };
+    state.db.set_verified(account_id, true).await?;
+    Ok(())
+}
+
 /// `POST verify {token}`: the verification link confirms the address.
 async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
     let body: TokenOnly = read_json(body).await?;
@@ -804,11 +816,7 @@ async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResu
         .take_email_token(&body.token, EmailPurpose::Verify, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
-    {
-        // Shared, so the sweeper's exclusive section can't interleave.
-        let _writes = state.sync_writes.read().await;
-        state.db.set_verified(taken.account_id, true).await?;
-    }
+    confirm_address(&state, taken.account_id).await?;
     no_content()
 }
 
@@ -890,11 +898,7 @@ async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiRes
         .ok_or_else(token_invalid)?;
     let phc = hash(&state, body.new_password).await?;
     state.db.set_password(taken.account_id, &phc).await?;
-    {
-        // Shared (not across Argon2), so the sweeper can't interleave.
-        let _writes = state.sync_writes.read().await;
-        state.db.set_verified(taken.account_id, true).await?;
-    }
+    confirm_address(&state, taken.account_id).await?;
     state.db.revoke_sessions(taken.account_id, None).await?;
     state
         .db

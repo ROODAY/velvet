@@ -11,8 +11,9 @@
 //! the gate (`crate::gate`) in front of them decides which ids get that far,
 //! and marks writes it refuses with [`WriteBlocked`]. Writes for an account
 //! re-check that decision once the body is in (`gate::recheck_write`),
-//! holding `AppState::sync_writes` shared until they are written, since key
-//! rotation may have changed it meanwhile.
+//! holding their client id's lock (`AppState::sync_writes`) shared until they
+//! are written, since key rotation may have changed it meanwhile. The memory
+//! budget is taken before that lock, never after.
 //!
 //! The core's storage transactions are `!Send`, so its calls can't be awaited
 //! in an axum handler. Each runs on a blocking thread, driven there by
@@ -138,7 +139,7 @@ async fn add_version(
     if body.is_empty() {
         return bad_request("Empty body");
     }
-    let _writes = state.sync_writes.read().await;
+    let _writes = state.sync_writes.write_for(client_id).await;
     // Pushed after the upload: the account's other sessions, unless this is
     // a rotation's pending id, which only the rotating device uses.
     let push = match recheck_write(&state, account, sender, client_id).await {
@@ -278,7 +279,7 @@ async fn add_snapshot(
     if body.is_empty() {
         return bad_request("No snapshot supplied");
     }
-    let _writes = state.sync_writes.read().await;
+    let _writes = state.sync_writes.write_for(client_id).await;
     if let Err(resp) = recheck_write(&state, account, sender, client_id).await {
         return resp;
     }

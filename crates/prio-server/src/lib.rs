@@ -25,6 +25,7 @@ pub mod sync;
 
 mod config;
 mod gate;
+mod locks;
 mod push;
 mod push_store;
 mod ratelimit;
@@ -106,12 +107,14 @@ pub(crate) struct AppState {
     pub(crate) sync: Server,
     /// The sync core's storage (the same one; it is shared via an `Arc`).
     pub(crate) sync_storage: SyncStorage,
-    /// Orders sync writes against key rotation. An add-version or
-    /// add-snapshot holds it shared while it re-checks that its client id
-    /// still takes writes and writes; `rotate/*` hold it exclusively while
-    /// they change the rotation and purge, so no write that passed the gate
-    /// earlier lands on an id after it was blocked or purged.
-    pub(crate) sync_writes: tokio::sync::RwLock<()>,
+    /// Orders sync writes against key rotation, purges and deletion, per
+    /// client id. An add-version or add-snapshot holds its id shared while it
+    /// re-checks that the id still takes writes and writes; `rotate/*`,
+    /// delete and the sweeper hold the account's ids (its client id and any
+    /// pending rotation id) exclusively while they change the rotation and
+    /// purge, so no write that passed the gate earlier lands on an id after
+    /// it was blocked or purged. Taken after the write budget, never before.
+    pub(crate) sync_writes: locks::ClientLocks,
     /// The account API's rate limits.
     pub(crate) limiter: ratelimit::RateLimiter,
     /// Verified against when signing in to an unknown address
@@ -232,7 +235,7 @@ impl PrioServer {
                 mailer,
                 dummy_hash,
                 limiter: ratelimit::RateLimiter::new(),
-                sync_writes: tokio::sync::RwLock::new(()),
+                sync_writes: locks::ClientLocks::default(),
                 db,
                 store,
                 pusher,
@@ -240,6 +243,12 @@ impl PrioServer {
                 sync_storage,
             }),
         })
+    }
+
+    /// Test hook: the next `n` sync purges fail.
+    #[doc(hidden)]
+    pub fn fail_next_purges(&self, n: usize) {
+        self.state.sync_storage.fail_purges(n);
     }
 
     /// Test hook: takes every hashing permit, holds them for `hold`, and
@@ -341,6 +350,7 @@ impl PrioServer {
             }
             Err(e) => warn!(error = %e, "removing expired sessions and links failed"),
         }
+        self.retry_purges().await;
         if !state.confirmation_on() {
             return;
         }
@@ -355,10 +365,40 @@ impl PrioServer {
         }
     }
 
-    /// Like the account API's `delete`: under the write lock, with the
-    /// account read again under it, its client id and pending rotation id
-    /// are purged (both attempted, each failure logged), and only then is
-    /// the account deleted, so a failed purge is retried at the next sweep.
+    /// Purges every client id in `pending_purges` (a purge that failed when
+    /// an account was deleted or a rotation ended), each under its own
+    /// exclusive lock, and forgets the ones that worked.
+    async fn retry_purges(&self) {
+        let state = &self.state;
+        let pending = match state.db.pending_purges().await {
+            Ok(p) => p,
+            Err(e) => return warn!(error = %e, "listing pending purges failed"),
+        };
+        for client in pending {
+            let _guard = state.sync_writes.exclusive(&[client]).await;
+            let storage = state.sync_storage.clone();
+            let purged = match tokio::task::spawn_blocking(move || storage.purge(client)).await {
+                Ok(r) => r,
+                Err(e) => Err(e.into()),
+            };
+            match purged {
+                Ok(()) => match state.db.remove_pending_purge(client).await {
+                    Ok(()) => info!(client = %short(&client), "pending purge done"),
+                    Err(e) => warn!(error = %e, "forgetting a pending purge failed"),
+                },
+                Err(e) => warn!(
+                    client = %short(&client),
+                    error = %format!("{e:#}"),
+                    "pending purge failed again"
+                ),
+            }
+        }
+    }
+
+    /// Like the account API's `delete`: under the account's locks, with the
+    /// account read again under them, its client id and pending rotation id
+    /// are purged (both attempted; a failure is noted in `pending_purges` and
+    /// retried by every sweep), and then the account is deleted.
     async fn sweep_unconfirmed(&self, account: &accounts::db::Account) -> anyhow::Result<()> {
         let state = &self.state;
         // Accounts with data are kept, so look before pausing every write.
@@ -367,7 +407,9 @@ impl PrioServer {
         if tokio::task::spawn_blocking(move || storage.has_versions(client)).await?? {
             return Ok(());
         }
-        let _writes = state.sync_writes.write().await;
+        let _writes = accounts::rotation::lock_account(state, account.id)
+            .await
+            .map_err(|_| anyhow::anyhow!("reading the account failed"))?;
         let Some(account) = state
             .db
             .account_by_id(account.id)
@@ -382,11 +424,11 @@ impl PrioServer {
         if has_data {
             return Ok(());
         }
-        if accounts::rotation::purge_account_data(state, &account)
+        if accounts::rotation::purge_account_data(state, &account, "unconfirmed")
             .await
             .is_err()
         {
-            anyhow::bail!("purging its sync data failed");
+            anyhow::bail!("noting its sync data for purging failed");
         }
         if state.db.delete_unverified_account(account.id).await? {
             info!(account = account.id, "unconfirmed account removed");

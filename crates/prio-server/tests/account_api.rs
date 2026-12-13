@@ -934,3 +934,28 @@ async fn delete_during_rotation_purges_both() {
     assert!(!has_versions(dir.path(), pending).await);
     assert!(s.db.account_by_client_id(client).await.unwrap().is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_purge_is_retried_by_the_sweeper() {
+    let dir = TempDir::new().unwrap();
+    let s = open_in(dir.path()).await;
+    let made = signup(&s, "ana@example.com").await;
+    let device = token_of(&made);
+    let client = uuid_of(&made, "client_id");
+    let resp = add_version(&s.s(&device), client, Uuid::nil()).await;
+    assert_eq!(resp.status(), 200);
+    assert!(has_versions(dir.path(), client).await);
+
+    // The purge fails once: the delete still answers 204 and the account is
+    // gone, with the client id noted for the sweeper.
+    s.service.fail_next_purges(1);
+    let gone = post(&s, "delete", Some(&device), json!({ "password": PASSWORD })).await;
+    assert_eq!(gone.status, 204, "{}", gone.body);
+    assert!(s.db.account_by_client_id(client).await.unwrap().is_none());
+    assert!(has_versions(dir.path(), client).await);
+    assert_eq!(s.db.pending_purges().await.unwrap(), vec![client]);
+
+    s.service.sweep().await;
+    assert!(!has_versions(dir.path(), client).await);
+    assert!(s.db.pending_purges().await.unwrap().is_empty());
+}
