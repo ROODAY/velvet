@@ -8,8 +8,9 @@
 //! - The device uploads everything under the pending id.
 //! - `POST rotate/commit {password}` → `{client_id, key_format}`, by the
 //!   session that began it: the account takes the pending id, every other
-//!   session is revoked, and the old id's rows are purged. `409 no_rotation` if this session has no pending
-//!   rotation, `409 rotation_incomplete` if nothing was uploaded.
+//!   session is revoked, and the old id's rows are purged. `409 no_rotation`
+//!   if this session has no pending rotation, `409 rotation_incomplete` if
+//!   nothing was uploaded.
 //! - `POST rotate/abort {password}` → `204`, from any device of the
 //!   account: purges the pending id's rows and forgets the rotation.
 //!

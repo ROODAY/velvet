@@ -49,6 +49,8 @@ use crate::{AppState, mail, ms};
 /// Most bytes in a request body.
 pub const MAX_BODY: usize = 16 * 1024;
 
+/// The key format every account is on; re-exported so the handlers (and
+/// `rotation`) answer with it without reaching into `db`.
 pub(crate) use super::db::KEY_FORMAT;
 
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
@@ -364,7 +366,7 @@ pub(super) async fn check_password(
     Ok(())
 }
 
-/// `{token, client_id, key_format}` for a new device session.
+/// `{token, uid, client_id, key_format}` for a new device session.
 pub(super) async fn device_session(
     state: &AppState,
     account: &Account,
@@ -386,6 +388,7 @@ pub(super) async fn device_session(
         status,
         json!({
             "token": token,
+            "uid": account.uid,
             "client_id": account.client_id,
             "key_format": account.key_format,
         }),
@@ -493,7 +496,13 @@ async fn decoy_signup(
     }
     json(
         StatusCode::CREATED,
-        json!({ "token": token, "client_id": decoy.client_id, "key_format": KEY_FORMAT }),
+        json!({
+            "token": token,
+            // Random per answer and not stored: a decoy has no account.
+            "uid": new_client_id(),
+            "client_id": decoy.client_id,
+            "key_format": KEY_FORMAT,
+        }),
     )
 }
 
@@ -573,6 +582,7 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
         json!({
             "email": a.email,
             "email_verified": a.email_verified,
+            "uid": a.uid,
             "client_id": a.client_id,
             "key_format": a.key_format,
             // 0.4 clients require this field; remove at 1.0.

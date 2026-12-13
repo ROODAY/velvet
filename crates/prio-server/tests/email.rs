@@ -275,6 +275,25 @@ async fn unconfirmed_sessions_cannot_sync_until_the_link_is_opened() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn decoy_signups_answer_a_random_uid() {
+    let m = mailing(true, true).await;
+    let s = &m.server;
+    let real = signup(s, "ana@example.com").await;
+    assert_eq!(real.status, 201, "{}", real.body);
+    let uid = |a: &Answer| Uuid::parse_str(a.body["uid"].as_str().unwrap()).unwrap();
+    let (one, two) = (
+        signup(s, "ana@example.com").await,
+        signup(s, "ana@example.com").await,
+    );
+    assert_eq!((one.status, two.status), (201, 201));
+    let all = [uid(&real), uid(&one), uid(&two)];
+    assert!(
+        all[0] != all[1] && all[0] != all[2] && all[1] != all[2],
+        "{all:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn signup_for_a_taken_address_looks_identical() {
     let m = mailing(true, true).await;
     let s = &m.server;

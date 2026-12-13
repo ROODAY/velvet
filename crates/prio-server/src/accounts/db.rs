@@ -22,7 +22,7 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Version 1. `registrations` is prio-push's table, kept as it was (and kept
 /// with its rows when an older database is opened); version 2 rekeys it to
@@ -131,6 +131,27 @@ const SCHEMA_V3: &str = "
     ALTER TABLE accounts DROP COLUMN allow_taskwarrior;
 ";
 
+/// Version 4 (hosted): every account gets a `uid`, a random UUID that stays
+/// the same across key rotations (unlike `client_id`); existing rows are
+/// filled with a fresh version 4 UUID each. `sessions_decoy` goes (no lookup
+/// uses it). `pending_purges` lists client ids whose rows still have to be
+/// deleted.
+const SCHEMA_V4: &str = "
+    ALTER TABLE accounts ADD COLUMN uid TEXT;
+    UPDATE accounts SET uid =
+        lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
+        substr(lower(hex(randomblob(2))), 2) || '-' ||
+        substr('89ab', abs(random()) % 4 + 1, 1) ||
+        substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)));
+    CREATE UNIQUE INDEX accounts_uid ON accounts (uid);
+    DROP INDEX sessions_decoy;
+    CREATE TABLE pending_purges (
+        client_id TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        created_ms INTEGER NOT NULL
+    );
+";
+
 /// The key format every account is on (the only one since 0.5).
 pub const KEY_FORMAT: u8 = 2;
 
@@ -147,6 +168,8 @@ pub struct Account {
     pub email_verified: bool,
     /// Argon2id PHC string.
     pub password_hash: String,
+    /// Stable for the account's life; `client_id` changes on key rotation.
+    pub uid: Uuid,
     pub client_id: Uuid,
     /// How TaskChampion gets the key: always [`KEY_FORMAT`].
     pub key_format: u8,
@@ -161,6 +184,7 @@ impl std::fmt::Debug for Account {
             .field("email", &self.email)
             .field("email_verified", &self.email_verified)
             .field("password_hash", &"<redacted>")
+            .field("uid", &self.uid)
             .field("client_id", &self.client_id)
             .field("key_format", &self.key_format)
             .field("disabled", &self.disabled)
@@ -330,7 +354,7 @@ pub struct Db {
 }
 
 const ACCOUNT: &str = "a.id, a.email, a.email_verified, a.password_hash, a.client_id, \
-                       a.key_format, a.disabled, a.created_ms";
+                       a.key_format, a.disabled, a.created_ms, a.uid";
 const SESSION: &str = "s.id, s.account_id, s.kind, s.name, s.scopes, s.expires_ms, \
                        s.created_ms, s.last_used_ms";
 /// Columns read by [`session_row`].
@@ -356,6 +380,7 @@ fn account_row(r: &Row<'_>, at: usize) -> rusqlite::Result<Account> {
         key_format: r.get(at + 5)?,
         disabled: r.get(at + 6)?,
         created_ms: r.get(at + 7)?,
+        uid: uuid_at(r, at + 8)?,
     })
 }
 
@@ -393,15 +418,17 @@ fn insert_account(
     client_id: Uuid,
     now_ms: i64,
 ) -> Result<Account> {
+    let uid = super::api::new_client_id();
     let inserted = conn.execute(
-        "INSERT INTO accounts (email, password_hash, client_id, key_format, created_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO accounts (email, password_hash, client_id, key_format, created_ms, uid)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             email,
             password_hash,
             client_id.to_string(),
             KEY_FORMAT,
-            now_ms
+            now_ms,
+            uid.to_string()
         ],
     );
     match inserted {
@@ -416,6 +443,7 @@ fn insert_account(
             key_format: KEY_FORMAT,
             disabled: false,
             created_ms: now_ms,
+            uid,
         }),
     }
 }
@@ -513,6 +541,9 @@ impl Db {
             if version < 3 {
                 tx.execute_batch(SCHEMA_V3)?;
                 drop_taskwarrior_scope(&tx)?;
+            }
+            if version < 4 {
+                tx.execute_batch(SCHEMA_V4)?;
             }
             tx.execute("DELETE FROM schema_version", [])?;
             tx.execute(
@@ -1954,7 +1985,7 @@ mod tests {
         let conn = db.conn.clone();
         tokio::task::spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), 3);
+            assert_eq!(schema_version(&conn), SCHEMA_VERSION);
             let columns = account_columns(&conn);
             assert!(
                 !columns.iter().any(|c| c == "allow_taskwarrior"),
@@ -2006,6 +2037,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upgrade_from_3_gives_every_account_a_distinct_uid() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "{SCHEMA_V1}{SCHEMA_V2}{SCHEMA_V3}
+                 CREATE TABLE schema_version (version INTEGER NOT NULL);
+                 INSERT INTO schema_version (version) VALUES (3);
+                 INSERT INTO accounts (id, email, password_hash, client_id, key_format, created_ms)
+                     VALUES (1, 'ana@example.com', 'h', '{}', 2, 0),
+                            (2, 'bo@example.com', 'h', '{}', 2, 0);",
+                client(1),
+                client(2),
+            ))
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let a = db.account_by_id(1).await.unwrap().expect("ana");
+        let b = db.account_by_id(2).await.unwrap().expect("bo");
+        assert_ne!(a.uid, b.uid);
+        assert_eq!(a.uid.get_version_num(), 4);
+        let conn = db.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            assert_eq!(schema_version(&conn), 4);
+            let names = |kind: &str| -> Vec<String> {
+                let mut stmt = conn
+                    .prepare("SELECT name FROM sqlite_master WHERE type = ?1")
+                    .unwrap();
+                stmt.query_map([kind], |r| r.get::<_, String>(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap()
+            };
+            assert!(!names("index").contains(&"sessions_decoy".to_string()));
+            assert!(names("index").contains(&"accounts_uid".to_string()));
+            assert!(names("table").contains(&"pending_purges".to_string()));
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn new_accounts_get_a_uid() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let b = account(&db, "bo@example.com", 2).await;
+        assert_ne!(a.uid, b.uid);
+        assert_ne!(a.uid, a.client_id);
+        let again = db.account_by_id(a.id).await.unwrap().unwrap();
+        assert_eq!(again.uid, a.uid);
+    }
+
+    #[tokio::test]
     async fn v1_database_climbs_to_v3() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prio-server.sqlite3");
@@ -2038,7 +2124,7 @@ mod tests {
         let conn = db.conn.clone();
         tokio::task::spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), 3);
+            assert_eq!(schema_version(&conn), SCHEMA_VERSION);
             assert!(
                 !account_columns(&conn)
                     .iter()
