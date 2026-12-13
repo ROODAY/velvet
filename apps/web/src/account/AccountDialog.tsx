@@ -4,11 +4,12 @@ import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { type AccountState, EngineError, type Me, type ServerInfo } from "../engine/rpc";
 import { ExportButton } from "../settings/ImportExport";
 import { useEngine, useSyncState } from "../state/EngineProvider";
-import { ChangePassword, passwordChangedText } from "./ChangePassword";
+import { ChangePassword, TASKWARRIOR_SIGNED_OUT_BY_PASSWORD, passwordChangedText } from "./ChangePassword";
 import { DevicesPanel } from "./DevicesPanel";
 import { KeyPanel } from "./KeyPanel";
 import { PairPanel } from "./PairPanel";
 import { PasswordPrompt, passwordErrorText } from "./PasswordPrompt";
+import { TaskwarriorPanel } from "./TaskwarriorPanel";
 import { TokenDialog } from "./TokenDialog";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -64,7 +65,8 @@ export function removeDataMessage(pendingKey: boolean): string {
 /**
  * Settings → Account and devices. Account: the email (and whether it is confirmed), Change password, Sign out, Sign
  * out and remove this device's data, Delete account. Devices: the account's devices and tokens, Create token, and a
- * setup code for another device. Encryption key: show, replace, cancel a pending replacement.
+ * setup code for another device. Encryption key: show, replace, cancel a pending replacement. Taskwarrior: Set up
+ * Taskwarrior.
  */
 export function AccountDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   // The content is mounted while the dialog is open: each opening reads the account afresh.
@@ -90,6 +92,8 @@ function AccountContent({ onClose }: { onClose(): void }) {
   const refreshDevices = useCallback(() => setDevicesVersion((n) => n + 1), []);
   // Bumped after a password change: it ends a shown setup code (remounting the panel drops it).
   const [pairKey, setPairKey] = useState(0);
+  // A password change signed Taskwarrior out.
+  const [taskwarriorOut, setTaskwarriorOut] = useState(false);
 
   // Bumped after a key replacement: the account's client id changed.
   const [accountVersion, setAccountVersion] = useState(0);
@@ -210,6 +214,19 @@ function AccountContent({ onClose }: { onClose(): void }) {
         <Section title="Encryption key">
           <KeyPanel ready={account !== null && me !== null} confirmed={!unconfirmed} onReplaced={keyReplaced} />
         </Section>
+        <Section title="Taskwarrior">
+          {/* A key replacement or a password change can sign the shown token out: remounting drops its settings. */}
+          <TaskwarriorPanel
+            key={`${accountVersion}-${pairKey}`}
+            ready={account !== null && me !== null}
+            confirmed={!unconfirmed}
+            notice={taskwarriorOut ? TASKWARRIOR_SIGNED_OUT_BY_PASSWORD : null}
+            onSetUp={() => {
+              setTaskwarriorOut(false);
+              refreshDevices();
+            }}
+          />
+        </Section>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
@@ -219,9 +236,10 @@ function AccountContent({ onClose }: { onClose(): void }) {
         open={confirm === "password"}
         email={email}
         onClose={() => setConfirm(null)}
-        onChanged={(n) => {
+        onChanged={(n, taskwarrior) => {
           setConfirm(null);
           setDone(passwordChangedText(n));
+          setTaskwarriorOut(taskwarrior);
           refreshDevices();
           setPairKey((k) => k + 1);
         }}

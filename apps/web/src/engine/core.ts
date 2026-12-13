@@ -19,7 +19,10 @@ import {
   type ServerProbe,
   type SignInStep,
   type SyncState,
+  TASKWARRIOR_TOKEN,
+  type TaskwarriorSetup,
   type ToWorker,
+  type TokenExpiry,
   toErrorBody,
 } from "./rpc";
 import {
@@ -453,6 +456,20 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
             withSession(async (x) => {
               await PrioWasm.checkPassword(x.server, x.token, password);
               return { words: PrioWasm.keyWords(x.key), raw: x.key };
+            }),
+          false,
+        );
+      }
+      case "setUpTaskwarrior": {
+        const password = req.password;
+        // As showKey: exclusive, so a key replacement can't hand out the key it is replacing.
+        return exclusive(
+          () =>
+            withSession(async (x): Promise<TaskwarriorSetup> => {
+              await PrioWasm.checkPassword(x.server, x.token, password);
+              const t = JSON.parse(await PrioWasm.createToken(x.server, x.token, TASKWARRIOR_TOKEN, J([]), J("never" satisfies TokenExpiry))) as { token: string; id: number };
+              const settings = JSON.parse(PrioWasm.taskwarriorSettings(x.server, t.token, x.account.clientId, x.key)) as TaskwarriorSetup["settings"];
+              return { settings, tokenId: t.id };
             }),
           false,
         );
