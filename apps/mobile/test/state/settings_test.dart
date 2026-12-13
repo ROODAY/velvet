@@ -106,21 +106,6 @@ void main() {
       expect(s.mode, DeviceMode.synced);
     });
 
-    test('stale prioKey reads as welcome', () async {
-      // A 0.3.x device: its `prio1:` key in secure storage and the old
-      // flags in the preferences, no account. Nothing reads any of them.
-      final s = await load({
-        'mode': 'synced',
-        'hasLegacyKey': true,
-        'legacyKeyChecked': true,
-      });
-      final backend = MemorySecretBackend({'prioKey': 'prio1:k'});
-      SecretStore(backend);
-      expect(s.mode, DeviceMode.welcome);
-      expect(backend.values, {'prioKey': 'prio1:k'});
-      expect(backend.log, isEmpty);
-    });
-
     test('otherwise local is local', () async {
       expect((await load({'mode': 'local'})).mode, DeviceMode.local);
     });
@@ -149,22 +134,24 @@ void main() {
     test('an unreadable account record reads as none', () async {
       expect((await load({'account': 'not json'})).account, isNull);
     });
+
+    test('a stored account with keyFormat 1 reads as none', () async {
+      const one =
+          '{"email":"a@example.test","clientId":"uuid-1","keyFormat":1}';
+      expect((await load({'account': one})).account, isNull);
+    });
   });
 
   group('secret store', () {
-    test('clearAll removes a stale prioKey', () async {
-      // Nothing reads a 0.3.x `prio1:` key: removing this device's data
-      // deletes it by name with every other secret.
+    test("clearAll removes the device's secrets", () async {
       final backend = MemorySecretBackend({
         'session': 's',
         'encryptionKey': 'k',
         'pendingKey': '{}',
-        'prioKey': 'prio1:k',
         'unrelated': 'x',
       });
       await SecretStore(backend).clearAll();
       expect(backend.values, {'unrelated': 'x'});
-      expect(backend.log, contains('delete:prioKey'));
     });
   });
 }

@@ -1,13 +1,12 @@
 //! Syncing through sessions on a real prio-server (`target/debug/prio-server`,
 //! or `PRIO_SERVER_BIN`): devices, the key check, signed-out and rotation
-//! errors, and the plain route behind the Taskwarrior switch. Skipped locally
-//! when the binary is missing.
+//! errors. Skipped locally when the binary is missing.
 #![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 
 use prio_core::account::{AccountApi, ReqwestHttp};
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::key::{EncryptionKey, KeyFormat};
-use prio_core::sync::{KeyCheck, ServerProbe, ServerUrl, SyncConfig, check_key, probe};
+use prio_core::key::EncryptionKey;
+use prio_core::sync::{KeyCheck, SyncConfig, check_key};
 use prio_core::test_support::{Account, spawn_prio_server};
 use prio_core::{ListKey, NewTask, PrioError, TaskStatus};
 use std::collections::BTreeSet;
@@ -219,39 +218,6 @@ async fn writes_during_a_rotation_are_paused() {
     eb.sync(b.config(true)).await.unwrap();
     ea.sync(a.config(true)).await.unwrap();
     assert_eq!(titles(&ea), titles(&eb));
-}
-
-#[tokio::test]
-async fn plain_route_still_works_with_the_taskwarrior_switch() {
-    let Some(srv) = spawn_prio_server() else {
-        return;
-    };
-    let a = Account::format1(&srv).await.with_taskwarrior().await;
-    assert_eq!(a.format, KeyFormat::Legacy);
-    let plain = a.plain_config(false);
-    let server = ServerUrl::parse(&plain.url).unwrap();
-    assert_eq!(server, a.server);
-    assert_eq!(probe(&server, a.client_id).await, ServerProbe::NoData);
-    let (e1, e2) = (device().await, device().await);
-    add(&e1, "over the plain route").await;
-    e1.sync(plain.clone()).await.unwrap();
-    assert_eq!(probe(&server, a.client_id).await, ServerProbe::HasData);
-    e2.sync(plain.clone()).await.unwrap();
-    assert_eq!(titles(&e2), titles(&e1));
-    // The same tasks through the account's session: one key, both routes.
-    let e3 = device().await;
-    e3.sync(a.config(false)).await.unwrap();
-    assert_eq!(titles(&e3), titles(&e1));
-    assert_eq!(
-        check_key(&a.config(false)).await.unwrap(),
-        KeyCheck::Unlocks
-    );
-    // Switched off, the plain route refuses the client id.
-    assert!(!api(&a).set_taskwarrior(&a.session, false).await.unwrap());
-    assert_eq!(probe(&server, a.client_id).await, ServerProbe::Refused);
-    add(&e1, "after the switch").await;
-    let err = e1.sync(plain).await.unwrap_err();
-    assert!(matches!(err, PrioError::SyncRejected(_)), "{err:?}");
 }
 
 /// Under accounts, the empty target of an upload is an account without

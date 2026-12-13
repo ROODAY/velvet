@@ -171,7 +171,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
 
   const renderTask = (item: TaskItem, depth: 0 | 1, subtaskCount: number, isFirst: boolean) => {
     if (editing?.kind === "edit" && editing.id === item.id)
-      return <TaskEditor key={`edit-${item.id}`} initial={item} isSubtask={depth === 1} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => setEditing(null)} />;
+      return <TaskEditor key={`edit-${item.id}`} initial={item} isSubtask={depth === 1} hasSubtasks={subtaskCount > 0 || completed.some((c) => c.parent === item.id)} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => setEditing(null)} />;
     const row = (
       <TaskRow
         key={item.id}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, TextField, Typography } from "@mui/material";
-import type { SessionInfo } from "../engine/rpc";
+import { type SessionInfo, hasTaskwarrior } from "../engine/rpc";
 import { useNow } from "../app/SyncStatus";
 import { localTz, relativeTime } from "../lib/dateLabels";
 import { useEngine } from "../state/EngineProvider";
@@ -14,11 +14,15 @@ export function passwordChangedText(n: number): string {
   return `Password changed. ${n} other devices and tokens were signed out.`;
 }
 
+/** After a password change that signed a Taskwarrior token out (shown in the Taskwarrior section). */
+export const TASKWARRIOR_SIGNED_OUT_BY_PASSWORD = "Taskwarrior was signed out. Set it up again here.";
+
 /**
  * Change password: the current one, the new one with the strength meter, and the account's other sessions, each
- * ticked (a ticked one is signed out). `onChanged` gets how many were signed out.
+ * ticked (a ticked one is signed out). `onChanged` gets how many were signed out, and whether a Taskwarrior token was
+ * among them.
  */
-export function ChangePassword({ open, email, onClose, onChanged }: { open: boolean; email: string; onClose(): void; onChanged(signedOut: number): void }) {
+export function ChangePassword({ open, email, onClose, onChanged }: { open: boolean; email: string; onClose(): void; onChanged(signedOut: number, taskwarrior: boolean): void }) {
   // The form is mounted while the dialog is open: each opening starts empty, with a fresh session list.
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="change-password-title">
@@ -27,7 +31,7 @@ export function ChangePassword({ open, email, onClose, onChanged }: { open: bool
   );
 }
 
-function ChangePasswordForm({ email, onClose, onChanged }: { email: string; onClose(): void; onChanged(signedOut: number): void }) {
+function ChangePasswordForm({ email, onClose, onChanged }: { email: string; onClose(): void; onChanged(signedOut: number, taskwarrior: boolean): void }) {
   const engine = useEngine();
   const now = useNow();
   const [current, setCurrent] = useState("");
@@ -63,12 +67,13 @@ function ChangePasswordForm({ email, onClose, onChanged }: { email: string; onCl
 
   const submit = async () => {
     if (!engine || others === null) return;
-    const revoke = others.map((s) => s.id).filter((id) => !kept.has(id));
+    const revoked = others.filter((s) => !kept.has(s.id));
+    const revoke = revoked.map((s) => s.id);
     setBusy(true);
     setError(null);
     try {
       await engine.call({ op: "changePassword", current, next, revoke });
-      onChanged(revoke.length);
+      onChanged(revoke.length, hasTaskwarrior(revoked));
     } catch (e) {
       setError(passwordErrorText(e));
     } finally {

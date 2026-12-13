@@ -171,10 +171,10 @@ void main() {
     await pumpPrio(tester, engine);
     engine.failNext = const PrioException(
       'invalid_input',
-      'A repeating task can\'t have subtasks',
+      'a repeating task can\'t have subtasks',
     );
     await _drag(tester, find.text('Call mum'), dx: 50);
-    expect(find.text('A repeating task can\'t have subtasks'), findsOneWidget);
+    expect(find.text('A repeating task can\'t have subtasks.'), findsOneWidget);
   });
 
   testWidgets('rename_list_duplicate_shows_error', (tester) async {

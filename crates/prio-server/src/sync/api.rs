@@ -56,13 +56,13 @@ const MAX_SIZE: usize = 100 * 1024 * 1024;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SyncClient(pub(crate) Uuid);
 
-/// The account that owns the request's client id, if one does. Its other
-/// sessions are pushed after an upload.
+/// The account that owns the request's client id. Its other sessions are
+/// pushed after an upload.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SyncAccount(pub(crate) i64);
 
-/// The session row that sent a request, when it came through a session.
-/// Its device isn't pushed about its own upload.
+/// The session row that sent a request. Its device isn't pushed about its
+/// own upload.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SenderSession(pub(crate) i64);
 
@@ -114,8 +114,8 @@ pub(crate) async fn no_store(mut resp: Response) -> Response {
 async fn add_version(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
-    account: Option<Extension<SyncAccount>>,
-    sender: Option<Extension<SenderSession>>,
+    Extension(SyncAccount(account)): Extension<SyncAccount>,
+    Extension(SenderSession(sender)): Extension<SenderSession>,
     blocked: Option<Extension<WriteBlocked>>,
     Path(ParentVersion { parent_version_id }): Path<ParentVersion>,
     headers: HeaderMap,
@@ -134,17 +134,12 @@ async fn add_version(
     if body.is_empty() {
         return bad_request("Empty body");
     }
-    let sender = sender.map(|Extension(SenderSession(id))| id);
-    let account = account.map(|Extension(SyncAccount(id))| id);
     let _writes = state.sync_writes.read().await;
     // Pushed after the upload: the account's other sessions, unless this is
     // a rotation's pending id, which only the rotating device uses.
-    let push = match account {
-        Some(account) => match recheck_write(&state, account, sender, client_id).await {
-            Ok(owner) => (owner.client_id == client_id).then_some(account),
-            Err(resp) => return resp,
-        },
-        None => None,
+    let push = match recheck_write(&state, account, sender, client_id).await {
+        Ok(owner) => owner.client_id == client_id,
+        Err(resp) => return resp,
     };
 
     let core = state.clone();
@@ -171,7 +166,7 @@ async fn add_version(
     match result {
         Ok((AddVersionResult::Ok(version_id), urgency)) => {
             // A rotation's pending id has nobody to push.
-            if let Some(account) = push {
+            if push {
                 state.pusher.upload(account, sender);
             }
             let mut resp = StatusCode::OK.into_response();
@@ -254,8 +249,8 @@ async fn get_child_version(
 async fn add_snapshot(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
-    account: Option<Extension<SyncAccount>>,
-    sender: Option<Extension<SenderSession>>,
+    Extension(SyncAccount(account)): Extension<SyncAccount>,
+    Extension(SenderSession(sender)): Extension<SenderSession>,
     blocked: Option<Extension<WriteBlocked>>,
     Path(SnapshotVersion { version_id }): Path<SnapshotVersion>,
     headers: HeaderMap,
@@ -275,11 +270,8 @@ async fn add_snapshot(
         return bad_request("No snapshot supplied");
     }
     let _writes = state.sync_writes.read().await;
-    if let Some(Extension(SyncAccount(account))) = account {
-        let sender = sender.map(|Extension(SenderSession(id))| id);
-        if let Err(resp) = recheck_write(&state, account, sender, client_id).await {
-            return resp;
-        }
+    if let Err(resp) = recheck_write(&state, account, sender, client_id).await {
+        return resp;
     }
     let core = state.clone();
     let result = on_core(move || async move {

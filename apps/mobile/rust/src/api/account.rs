@@ -177,13 +177,6 @@ pub async fn check_password(server: String, token: String, password: String) -> 
     on_own_thread(move || async move { Ok(api.check_password(&s, &password).await?) }).await
 }
 
-/// Turns Allow Taskwarrior on or off; returns the new setting.
-pub async fn set_taskwarrior(server: String, token: String, on: bool) -> BridgeResult<bool> {
-    let api = server_api(&server)?;
-    let s = session(token)?;
-    on_own_thread(move || async move { Ok(api.set_taskwarrior(&s, on).await?) }).await
-}
-
 pub async fn verify_resend(server: String, token: String) -> BridgeResult<()> {
     let api = server_api(&server)?;
     let s = session(token)?;
@@ -254,7 +247,7 @@ pub fn parse_key(text: String) -> BridgeResult<ParsedKeyDto> {
     })
 }
 
-/// A `prio://pair` code. A 0.3.x `prio://join` link gets the core's message.
+/// A `prio://pair` code.
 #[flutter_rust_bridge::frb(sync)]
 pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
     Ok(match PairCode::parse(&text)? {
@@ -272,6 +265,19 @@ pub fn pair_link(server: String, grant: String, key: String) -> BridgeResult<Str
     let server = ServerUrl::parse(&server)?;
     let key = parse_raw(&key)?;
     Ok(PairCode::pair_link(&server, &grant, &key))
+}
+
+/// Taskwarrior's settings for the agent token `token` and the raw key `key`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn taskwarrior_settings(
+    server: String,
+    token: String,
+    client_id: String,
+    key: String,
+) -> BridgeResult<TaskwarriorSettingsDto> {
+    let server = ServerUrl::parse(&server)?;
+    let key = parse_raw(&key)?;
+    Ok(prio_core::taskwarrior::settings(&server, &session(token)?, &client_id, &key).into())
 }
 
 /// How guessable `password` is; `inputs` are words it shouldn't lean on
@@ -357,19 +363,46 @@ mod tests {
         assert_eq!(parse_pair_code(link.clone()).unwrap(), want);
         let upper = link.replacen("prio://pair", "PRIO://PAIR", 1);
         assert_eq!(parse_pair_code(upper).unwrap(), want);
-        // A 0.3.x join link is refused, and the message says what to do
-        // instead.
+        // Any other kind of link is an invalid code.
         let join = "prio://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
         let e = parse_pair_code(join).unwrap_err();
         assert_eq!(e.kind, "invalid_input");
-        assert_eq!(
-            e.message,
-            "invalid input: Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device."
-        );
+        assert_eq!(e.message, "invalid pairing code: unknown kind of link");
         assert_eq!(
             parse_pair_code("nope".into()).unwrap_err().kind,
             "invalid_input"
         );
+    }
+
+    #[test]
+    fn taskwarrior_settings_are_the_cores() {
+        let key = new_key();
+        let token = "t0kAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let s = taskwarrior_settings(
+            "https://x.test/sync".into(),
+            token.into(),
+            "c1".into(),
+            key.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            s,
+            TaskwarriorSettingsDto {
+                server_url: format!("https://x.test/sync/s/{token}/"),
+                client_id: "c1".into(),
+                encryption_secret: key.clone(),
+            }
+        );
+        let dbg = format!("{s:?}");
+        assert!(!dbg.contains(token) && !dbg.contains(&key), "{dbg}");
+        let e = taskwarrior_settings(
+            "https://x.test/sync".into(),
+            "short".into(),
+            "c1".into(),
+            key,
+        )
+        .unwrap_err();
+        assert_eq!(e.kind, "invalid_input");
     }
 
     #[test]

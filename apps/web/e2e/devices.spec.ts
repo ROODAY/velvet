@@ -229,7 +229,7 @@ test("a token is shown once with its settings", async ({ freshPage: page }) => {
   const syncBox = create.getByRole("checkbox", { name: /^sync\b/ });
   await expect(syncBox).toBeChecked();
   await expect(syncBox).toBeDisabled();
-  for (const scope of ["account:read", "devices:write", "tokens:write", "pair", "taskwarrior"]) {
+  for (const scope of ["account:read", "devices:write", "tokens:write", "pair"]) {
     await expect(create.getByRole("checkbox", { name: new RegExp(`^${scope}\\b`) })).not.toBeChecked();
   }
   await expect(create.getByText(PAIR_SCOPE)).toBeVisible();

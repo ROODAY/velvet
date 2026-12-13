@@ -99,7 +99,17 @@ pub fn confirm(question: &str, yes: bool) -> Result<bool> {
 /// of stdin): for a choice that isn't destructive, such as keeping a weak
 /// password. Anything but `y` or `yes` is no.
 pub fn ask(question: &str) -> Result<bool> {
-    label(&format!("{question} [y/N] "));
+    ask_labelled(&format!("{question} [y/N] "))
+}
+
+/// [`ask`], with `shown` (a line to add somewhere) on a line of its own
+/// between the question and `[y/N]`.
+pub fn ask_about(question: &str, shown: &str) -> Result<bool> {
+    ask_labelled(&format!("{question}\n{shown}\n[y/N] "))
+}
+
+fn ask_labelled(text: &str) -> Result<bool> {
+    label(text);
     let answer = read_line()?.trim().to_lowercase();
     if !std::io::stdin().is_terminal() {
         eprintln!();

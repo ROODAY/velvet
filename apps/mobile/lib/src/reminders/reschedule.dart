@@ -6,6 +6,7 @@ import '../ui/common/run_command.dart';
 import '../ui/common/undo_snackbar.dart';
 import '../ui/scope.dart';
 import '../ui/task/date_time_picker.dart';
+import '../ui/task/repeat_blocked.dart';
 import '../util/date_labels.dart';
 import '../util/when_parts.dart';
 
@@ -42,6 +43,22 @@ WhenDto rescheduledWhen(
 WhenDto _shifted(WhenDto? current, String ymd, DateTime now, tz.Location loc) {
   final p = whenToParts(current, now, loc);
   return partsToWhen(WhenParts(ymd, p.hour, p.minute), loc);
+}
+
+/// Why [task] can't be given a repeat (null when it can), for the date picker.
+String? _repeatBlockedFor(PrioScope scope, TaskItemDto task) {
+  var hasSubtasks = false;
+  try {
+    hasSubtasks = taskHasSubtasks(scope.views.viewOf(task.list), task.id);
+  } on Object {
+    // The list's view isn't available; judge by the task alone.
+  }
+  return repeatBlocked(
+    isSubtask: task.parent != null,
+    hasSubtasks: hasSubtasks,
+    deadline: task.deadline,
+    repeating: task.repeat != null,
+  );
 }
 
 /// The sheet a notification's Reschedule action opens. Sends `UpdateTask`
@@ -89,6 +106,8 @@ Future<void> showRescheduleSheet(BuildContext context, String taskId) async {
       context,
       when: task?.when,
       repeat: task?.repeat,
+      repeatBlocked: task == null ? null : _repeatBlockedFor(scope, task),
+      deadline: task?.deadline,
     );
     if (pick == null) return;
     when = pick.when;

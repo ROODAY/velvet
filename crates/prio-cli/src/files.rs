@@ -8,9 +8,12 @@
 //! - `encryption.key.pending`: during `prio key rotate`, from just before
 //!   the commit until its outcome is known, the new key and the client ids
 //!   (secret).
+//! - `taskwarrior.rc`: Taskwarrior's sync settings from `prio taskwarrior`,
+//!   its token and the key (secret).
+//! - `taskwarrior.json`: `{token_id}`, the id of Taskwarrior's token.
 //!
-//! The first three and the pending key are written by [`write_private`].
-//! Prio 0.3's `sync.key` ([`STALE_03_KEY_FILE`]) is never read, only deleted.
+//! The first three, the pending key and `taskwarrior.rc` are written by
+//! [`write_private`].
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -19,9 +22,6 @@ use prio_core::sync::{ServerUrl, Session};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// Prio 0.3's key file. Cleanup only: nothing reads it. A sign-in and
-/// `logout --remove-data` delete it, since it holds an old secret.
-pub const STALE_03_KEY_FILE: &str = "sync.key";
 pub const LAST_CLIENT_FILE: &str = "last_client_id";
 /// The server setting: its URL, then the time of the last move check.
 pub const SERVER_FILE: &str = "server.url";
@@ -29,16 +29,21 @@ pub const SESSION_FILE: &str = "session.token";
 pub const ACCOUNT_FILE: &str = "account.json";
 pub const ENCRYPTION_KEY_FILE: &str = "encryption.key";
 pub const PENDING_KEY_FILE: &str = "encryption.key.pending";
+/// Taskwarrior's sync settings, which a taskrc includes (secret).
+pub const TASKWARRIOR_RC_FILE: &str = "taskwarrior.rc";
+/// `{"token_id": i64}`: the token `prio taskwarrior` made last.
+pub const TASKWARRIOR_FILE: &str = "taskwarrior.json";
 
-/// Every file of the CLI's own in the data dir (with 0.3's, to remove it).
-pub const CLI_FILES: [&str; 7] = [
+/// Every file of the CLI's own in the data dir.
+pub const CLI_FILES: [&str; 8] = [
     SESSION_FILE,
     ENCRYPTION_KEY_FILE,
     PENDING_KEY_FILE,
-    STALE_03_KEY_FILE,
     ACCOUNT_FILE,
     LAST_CLIENT_FILE,
     SERVER_FILE,
+    TASKWARRIOR_RC_FILE,
+    TASKWARRIOR_FILE,
 ];
 
 /// Whether `name` is a leftover the CLI made beside its files: a pending key
@@ -199,6 +204,23 @@ pub fn write_encryption_key(dir: &Path, key: &EncryptionKey) -> Result<()> {
         "encryption key file",
         &key.to_raw(),
     )
+}
+
+/// `taskwarrior.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskwarriorFile {
+    pub token_id: i64,
+}
+
+/// The token `prio taskwarrior` made last, if known.
+pub fn read_taskwarrior(dir: &Path) -> Option<TaskwarriorFile> {
+    let text = std::fs::read_to_string(dir.join(TASKWARRIOR_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn write_taskwarrior(dir: &Path, t: &TaskwarriorFile) -> Result<()> {
+    let text = serde_json::to_string(t)?;
+    write_private(dir, TASKWARRIOR_FILE, "Taskwarrior file", &text)
 }
 
 /// Deletes `dir/name`; whether it was there.

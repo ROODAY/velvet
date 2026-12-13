@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, CircularProgress, FormHelperText, TextField, Typography } from "@mui/material";
 import { leaveHashRoute, type HashRoute } from "../app/hashRoute";
 import { EngineError, type DeviceMode } from "../engine/rpc";
+import { errorText } from "../lib/errorText";
 import { OnboardingCard } from "../onboarding/Welcome";
 import { useEngine } from "../state/EngineProvider";
 import { SignInFlow } from "./SignInFlow";
@@ -9,7 +10,7 @@ import { StrengthMeter, longEnough } from "./StrengthMeter";
 
 const INVALID = "This link is invalid or has expired.";
 
-const failure = (e: unknown) => (e instanceof EngineError && e.code === "token_invalid" ? INVALID : e instanceof Error ? e.message : String(e));
+const failure = (e: unknown) => (e instanceof EngineError && e.code === "token_invalid" ? INVALID : errorText(e));
 
 /**
  * The page an emailed link opens (`#/verify`, `#/reset`, `#/signup`), outside the board and the welcome screen.

@@ -1,6 +1,5 @@
-//! The gate: every sync request passes a session check, or the account's
-//! Taskwarrior switch on the plain route. Accounts are made directly in the
-//! database; the account API comes later.
+//! The gate: every sync request passes a session check. Accounts are made
+//! directly in the database; the account API comes later.
 
 mod common;
 
@@ -53,7 +52,7 @@ impl Fixture {
     async fn account(&self, client_id: Uuid) -> Account {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.db
-            .create_account(&format!("user{n}@example.com"), "x", client_id, 2, now_ms())
+            .create_account(&format!("user{n}@example.com"), "x", client_id, now_ms())
             .await
             .unwrap()
     }
@@ -285,48 +284,43 @@ async fn session_cannot_reach_another_accounts_client() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn plain_route_needs_the_taskwarrior_switch() {
-    let f = fixture(|_| {}).await;
-    let base = f.server.base.clone();
-    let key = PlainClient::new(&base);
-    let account = f.account(key.client_id).await;
-    let e = engine().await;
-    e.exec(Command::AddTask(new_task("from taskwarrior")))
-        .await
-        .unwrap();
-
-    // Off: refused, and a real sync fails.
-    assert_all_refused(&base, key.client_id, 401, "sign_in_required").await;
-    assert!(e.sync(via(&key, &base)).await.is_err());
-    // An id no account owns: refused.
-    assert_all_refused(&base, Uuid::new_v4(), 401, "sign_in_required").await;
-
-    // On: a real sync works, and a session sees the same data.
-    assert!(f.db.set_allow_taskwarrior(account.id, true).await.unwrap());
-    e.sync(via(&key, &base)).await.unwrap();
-    let (_, token) = f.session(&account).await;
-    let phone = engine().await;
-    phone.sync(via(&key, &f.s(&token))).await.unwrap();
-    assert_eq!(titles(&phone), ["from taskwarrior"]);
-
-    // Off again: refused again.
-    assert!(f.db.set_allow_taskwarrior(account.id, false).await.unwrap());
-    assert_all_refused(&base, key.client_id, 401, "sign_in_required").await;
+async fn plain_route_answers_401() {
+    // 0.4's plain route is gone. It answers as a signed-out sync would, not
+    // `404`, which Taskwarrior 3.4 reads as "no new versions".
+    for prefix in ["", "/sync"] {
+        let f = fixture(|c| c.prefix = prefix.into()).await;
+        let client = Uuid::new_v4();
+        let account = f.account(client).await;
+        let (_, token) = f.session(&account).await;
+        assert_eq!(
+            add_version(&f.s(&token), client, Uuid::nil())
+                .await
+                .status(),
+            200
+        );
+        // The account's own client id, without a session.
+        assert_all_refused(&f.server.base, client, 401, "sign_in_required").await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn plain_route_refuses_unowned_client_id() {
-    let f = fixture(|_| {}).await;
-    let base = f.server.base.clone();
-    let unowned = child_of(&base, Uuid::new_v4(), Uuid::nil()).await;
-    let unowned = error_of(unowned).await;
-    assert_eq!(unowned, (401, "sign_in_required".to_string()));
-
-    // The same as an owned id with Taskwarrior off.
-    let owned = Uuid::new_v4();
-    f.account(owned).await;
-    let switch_off = error_of(child_of(&base, owned, Uuid::nil()).await).await;
-    assert_eq!(unowned, switch_off);
+async fn missing_token_answers_401() {
+    // A session URL whose token was dropped, as Taskwarrior does with a
+    // `sync.server.url` that lacks its trailing slash.
+    let f = fixture(|c| c.prefix = "/sync".into()).await;
+    let client = Uuid::new_v4();
+    let account = f.account(client).await;
+    let (_, token) = f.session(&account).await;
+    let dropped = format!("{}/s", f.server.base);
+    assert!(dropped.ends_with("/sync/s"), "{dropped}");
+    assert_all_refused(&dropped, client, 401, "sign_in_required").await;
+    // The session's own URL still syncs.
+    assert_eq!(
+        add_version(&f.s(&token), client, Uuid::nil())
+            .await
+            .status(),
+        200
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -335,11 +329,9 @@ async fn disabled_account_is_403() {
     let client = Uuid::new_v4();
     let account = f.account(client).await;
     let (_, token) = f.session(&account).await;
-    f.db.set_allow_taskwarrior(account.id, true).await.unwrap();
     assert!(f.db.set_disabled(account.id, true).await.unwrap());
 
     assert_all_refused(&f.s(&token), client, 403, "account_disabled").await;
-    assert_all_refused(&f.server.base, client, 403, "account_disabled").await;
 
     f.db.set_disabled(account.id, false).await.unwrap();
     assert_eq!(
@@ -365,9 +357,8 @@ async fn pending_rotation_blocks_writes_to_the_old_id() {
         .await
         .unwrap();
 
-    // Writes to the old id are blocked, from every session and the plain route.
-    f.db.set_allow_taskwarrior(account.id, true).await.unwrap();
-    for base in [s.clone(), f.s(&other_token), f.server.base.clone()] {
+    // Writes to the old id are blocked, from every session.
+    for base in [s.clone(), f.s(&other_token)] {
         let added = add_version(&base, old, v).await;
         assert_eq!(error_of(added).await, (423, "rotation_in_progress".into()));
         let snap = add_snapshot(&base, old, v).await;
@@ -383,7 +374,6 @@ async fn pending_rotation_blocks_writes_to_the_old_id() {
     assert_eq!(add_snapshot(&s, pending, p).await.status(), 200);
     assert_eq!(snapshot(&s, pending).await.status(), 200);
     assert_all_refused(&f.s(&other_token), pending, 403, "wrong_client").await;
-    assert_all_refused(&f.server.base, pending, 401, "sign_in_required").await;
 
     // A rotation begun by another account's session is not this one's.
     let stranger = f.account(Uuid::new_v4()).await;

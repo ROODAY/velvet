@@ -39,7 +39,7 @@ Record each run in the PR description, using the table at the end.
 | A5 | Make an edit offline on device 2. On device 1, run `prio key rotate`. Then run `prio sync` on device 2, followed by `prio login` with the new words. | Device 2 is told it is signed out, then that the key was replaced. The offline edit survives ("1 change from this device was added after the key change."). |
 | A6 | `prio devices`, then `prio devices revoke <device 2>`. | Device 2's next sync says "Signed out." |
 | A7 | `prio logout`, then `prio show`. | Tasks are still shown locally. Sync asks you to sign in. |
-| A8 | `prio taskwarrior on`, then `prio taskwarrior off`. | Both succeed. With the switch off, a plain-route client (Taskwarrior) is refused. |
+| A8 | Taskwarrior. In WSL, run `tool/taskwarrior/check.sh` against the branch's server image ([taskwarrior-3.4.md](taskwarrior-3.4.md)). Then, on Windows, with `TASKRC` set to a temp file (never your own taskrc): `prio taskwarrior`, decline the prompt; `prio taskwarrior --print`; `prio devices`. | `check.sh` ends with `PASS`. The prompt shows the `include` line, and declining says "<taskrc> wasn't changed. Add the line above to it, then run `task sync`." `--print` prints `sync.server.url=…/s/<token>/` (ending in `/`), `sync.server.client_id=…` and `sync.encryption_secret=…`. `prio devices` lists one token named Taskwarrior, scope `sync`: the earlier one is gone. |
 
 ## B. Web (Chrome)
 
@@ -63,6 +63,7 @@ The web keeps the default server on the sign-in form, `http://localhost:5173/syn
 | B14 | Sign in on a second browser. On the first, Change password. | The second browser is signed out ("Signed out. Sign in again to keep syncing."); the first stays signed in. Signing in on the second with the new password works. |
 | B15 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). On the second browser, sign in again with the new words. | Show gives the 24 words. Replace shows new words once; the second browser is signed out, is asked for the key ("This account's encryption key was replaced on another device: enter the new one." when it held the old one), and syncs with the new words. |
 | B16 | `wsl -e docker exec prio-regress prio-server admin reset-link <email>`, open the printed `#/reset` link in Chrome, set a new password. | The page sets the password; signing in with it works on both browsers. |
+| B17 | Settings → Account and devices → Taskwarrior → Set up Taskwarrior (before B14 and B15), then Hide. Look at the panel again after B14 and after B15. | The password prompt, then the three settings, each with Copy; the URL ends in `/`. Devices lists a token named Taskwarrior. After B14: "Taskwarrior was signed out. Set it up again here." After B15: "Taskwarrior was signed out. To set it up again: sync it first if you can, then move ~/.task/taskchampion.sqlite3 aside, set it up here again, and run task sync." |
 
 ## C. Android (emulator)
 
@@ -84,6 +85,7 @@ Always a full pass on the emulator, even when the change is web-only: prio-core 
 | C12 | Settings → Account and devices: revoke the CLI device from C7, show a setup code (check its QR and countdown), create a token (shown once), then change the password with "sign out other devices" ticked. | The revoked CLI's next `prio sync` says it is signed out. The setup code shows with the warning about sharing it. The token shows once. The password change signs the other devices out. |
 | C13 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). In the web, which is signed in on this account, run a sync. | Show gives the 24 words. Replace shows new words once. The web is signed out, signs in with the new words, and syncs. |
 | C14 | Revoke the app's session from the web (Devices → Revoke), then open the app or tap Sync now. | The app reads "Signed out" and keeps its tasks. Signing in again works. |
+| C15 | Settings → Account and devices → Taskwarrior → Set up Taskwarrior (before C12 and C13). Look at the section again after C12 and after C13. | As B17: the password prompt, the three settings with Copy, a token named Taskwarrior in the devices list, and the same two notices after the password change and the key replacement. |
 
 ## D. Cross-client
 

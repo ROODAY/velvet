@@ -915,21 +915,19 @@ mod tests {
     fn session_config_uses_the_format() {
         let key = EncryptionKey::generate();
         let id = Uuid::new_v4();
-        for format in [KeyFormat::Legacy, KeyFormat::Raw] {
-            let cfg = SyncConfig::session(
-                &server("https://h/sync"),
-                &session(),
-                id,
-                &key,
-                format,
-                false,
-            );
-            assert_eq!(cfg.secret, key.secret(format));
-            assert_eq!(cfg.url, format!("https://h/sync/s/{TOKEN}"));
-            assert_eq!(cfg.client_id, id);
-            let dbg = format!("{cfg:?}");
-            assert!(!dbg.contains(TOKEN) && dbg.contains("/s/<token>"), "{dbg}");
-        }
+        let cfg = SyncConfig::session(
+            &server("https://h/sync"),
+            &session(),
+            id,
+            &key,
+            KeyFormat::Raw,
+            false,
+        );
+        assert_eq!(cfg.secret, key.secret(KeyFormat::Raw));
+        assert_eq!(cfg.url, format!("https://h/sync/s/{TOKEN}"));
+        assert_eq!(cfg.client_id, id);
+        let dbg = format!("{cfg:?}");
+        assert!(!dbg.contains(TOKEN) && dbg.contains("/s/<token>"), "{dbg}");
     }
 
     #[test]

@@ -221,97 +221,114 @@ docker compose up -d
 
 - **prio-web and prio-server:** pick the newest version from
   [Releases](https://github.com/ROODAY/prio/releases), and take a backup first.
-  Use the same version for both.
+  Use the same version for both. From 0.4, read
+  [Upgrading from 0.4](#upgrading-from-04) first.
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
 
-## Upgrading from 0.3
+## Upgrading from 0.4
 
-Prio 0.3 synced through TaskChampion's own sync server and had no accounts.
-Your tasks stay where they are: prio-server reads the old data as is, and you
-make an account that owns it. What changes is the key. 0.4 apps can't read a
-0.3 key, so one device signs in with a command line built from the
-`migrate-from-0.3` tag, and you set up the others from it.
+0.5.0 drops what 0.4 kept for the move from 0.3. Before you upgrade:
 
-1. **Sync every device**, so the server has everything. If a device has only
-   the 0.3 web or Android app (no 0.3 command line), copy its 0.3 key now: it
-   is shown in that app's Settings, and step 2 replaces the web app. Keep it
-   private, like a password.
-2. **Back up, then swap the server.** In the 0.3 stack the service is `sync`,
-   not `server`. From the folder with the old `docker-compose.yml`:
-   ```sh
-   docker compose stop sync
-   docker run --rm -v prio_sync-data:/data:ro -v "$PWD":/backup alpine \
-     tar czf /backup/prio-sync-backup.tar.gz -C /data .
-   ```
-   Then stop the old stack. `down` keeps the volumes:
-   ```sh
-   docker compose down
-   ```
-   Then replace `docker-compose.yml` and `Caddyfile` with the new ones (the
-   `sync` service becomes `server`, on the same volume), and set `PRIO_DOMAIN`
-   in `.env` if it isn't there. Give the volume's files to the user
-   prio-server runs as (uid 65532). Find the volume's name with
-   `docker volume ls`: the compose file is named `prio`, so it is normally
-   `prio_sync-data`. Use your own name below if it differs.
-   ```sh
-   docker run --rm -v prio_sync-data:/data alpine chown -R 65532:65532 /data
-   docker compose up -d
-   ```
-3. **Create your account on your old data.** Use your 0.3 account id with
-   `--client-id`. It is the stock server's `CLIENT_ID` if you set one, or the
-   id `docker compose exec server prio-server admin orphans` prints, or what
-   `prio key-info` shows on a device that has the 0.3 CLI:
-   ```sh
-   docker compose exec server prio-server admin create-user you@example.com \
-     --client-id <id> --allow-taskwarrior
-   ```
-   `--allow-taskwarrior` keeps devices that still run 0.3 syncing for now.
-4. **Set your password** from the link it prints.
-5. **Sign in on one device with the migration CLI.** It still reads the 0.3
-   key that the device has stored:
-   ```sh
-   cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked
-   prio login --server https://tasks.example.com/sync --email you@example.com
-   ```
-   If you have only the 0.3 web or Android app, save the key you copied in
-   step 1 first. `prio key-set -` reads it from stdin (paste it, then end the
-   input with Ctrl-D on Linux and macOS, or Ctrl-Z and Enter on Windows):
-   ```sh
-   prio key-set -
-   ```
-6. **Set up each other device.** On the migration CLI, `prio pair` shows a
-   setup code for each. Update the app on that device first, then choose
-   **Set up with a code** and scan or paste it.
-7. **Turn the old route off:** `prio taskwarrior off`. Skip this if you want
-   Taskwarrior (see [Taskwarrior](#taskwarrior)).
-8. **Reinstall the 0.4.0 CLI** over the migration one: build it from the
-   [README](../README.md#command-line).
+- **Every account must be on the current key format.** An account migrated
+  from 0.3 whose key was never replaced is still on the old one, and 0.5.0
+  refuses to start ("the database has accounts on key format 1; upgrade
+  through prio-server 0.4.x and run `prio key rotate` on each, then start
+  0.5"). It changes nothing then: stay on 0.4, [replace the
+  key](#replace-the-encryption-key) of each such account, then upgrade. An
+  account created on 0.4 is already on the current format.
+- **Allow Taskwarrior is gone,** and so is the route it opened. A Taskwarrior
+  set up that way stops syncing after the upgrade: `task sync` fails (the
+  server answers `401`). Set it up again as a device (see
+  [Taskwarrior](#taskwarrior)).
+- **0.3 keys and setup links are no longer read.** Upgrading from 0.3 goes
+  through 0.4.x first, as in
+  [the v0.4.0 guide](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
 
-Optional last step: replace the encryption key afterwards (`prio key rotate`,
-or **Settings → Account and devices → Replace encryption key**). It moves a
-migrated account to the new key format, which Taskwarrior needs. Your other
-devices are then signed out: on each, choose **Sign in** and enter your
-password and the new 24 words.
+Then:
+
+1. **Back up the `sync-data` volume** (see [Backups](#backups)). This is the
+   way back: 0.5.0 moves the account database to a new version on its first
+   start, and 0.4.0 then refuses to open it ("the database has schema version
+   3; this build knows up to 2"). To roll back, restore the backup and run 0.4.0
+   again. Changes made after the upgrade are lost then.
+2. **Change both image tags** in `docker-compose.yml` to `0.5.0`, then
+   `docker compose pull` and `docker compose up -d`.
+3. **Check:** `docker compose logs server` shows `prio-server listening` and no
+   error, `docker compose exec server prio-server admin list` shows your
+   accounts, and your devices sync. Devices that still run 0.4 keep syncing;
+   update them when you like.
+4. **Set Taskwarrior up again** if you had it on (see [Taskwarrior](#taskwarrior)).
 
 ## Taskwarrior
 
-Taskwarrior can sync with your server too. In the app, open **Settings →
-Account and devices → Taskwarrior** and turn it on (CLI: `prio taskwarrior on`). It shows
-the three settings to put in Taskwarrior: the server URL, the client id and the
-encryption secret. Turning it off cuts every Taskwarrior at once.
+Taskwarrior 3 can sync with your account as one more device. Setting it up
+makes a token named **Taskwarrior** that can only sync, and gives Taskwarrior
+three settings: the server URL (with the token in it), the account's client id
+and the encryption key. Keep them private, like your password.
 
-A migrated account's key is in the old format, which can't be typed into
-Taskwarrior. The screen says so and you [replace the key](#replace-the-encryption-key)
-first.
+**On the command line**, on the machine where Taskwarrior runs:
+
+```sh
+prio taskwarrior
+```
+
+It writes the settings to `taskwarrior.rc` in the CLI's data folder and offers
+to add an `include` line for that file to your taskrc (`$TASKRC`, else
+`~/.taskrc`, else `~/.config/task/taskrc`). `--yes` adds it without asking.
+Then run `task sync`.
+
+`prio taskwarrior --print` prints the three settings instead, for a
+Taskwarrior on another machine. Use it in WSL too: a Windows `prio` writes a
+Windows path in the `include` line, which a Taskwarrior in WSL can't read. A
+`taskwarrior.rc` already in the CLI's data folder is updated too, so the local
+Taskwarrior keeps working. Every run, `--print` included, makes a new token and
+removes the previous run's, which signs out the Taskwarrior that used it.
+
+**In the app**, open **Settings → Account and devices → Taskwarrior** and choose
+**Set up Taskwarrior**. After your password, it shows the three settings with
+Copy buttons. Add them to your taskrc, then run `task sync`.
+
+Copy the settings as they are. **The server URL must end in `/`**
+(`https://tasks.example.com/sync/s/<token>/`). Without it, Taskwarrior 3.4
+leaves the token out; prio-server refuses that with `401`.
+
+Taskwarrior prints the whole URL, token included, every time it syncs and in
+its errors. Treat its output as secret too: don't paste it in a bug report as
+it is.
+
+**Running it again** makes a new token. The CLI removes the token it made
+before; a token made in the app stays in the devices list until you sign it
+out there.
+
+**Signing Taskwarrior out:** it is the device named Taskwarrior in
+**Settings → Account and devices** (CLI: `prio devices`, then
+`prio devices revoke <id>`). Its next `task sync` fails with
+`401 Unauthorized`.
+
+**After a password change**, every other device and token is signed out
+unless you keep it, Taskwarrior included. Set it up again.
+
+**After a key replacement**, Taskwarrior is signed out, and its own task
+database no longer matches the account (its next sync fails with `410 Gone`).
+To set it up again:
+
+1. Sync Taskwarrior **before** you replace the key, if you can, so its changes
+   reach the account.
+2. Afterwards, move Taskwarrior's database aside:
+   `mv ~/.task/taskchampion.sqlite3 ~/.task/taskchampion.sqlite3.old`.
+3. Run `prio taskwarrior` (or **Set up Taskwarrior** in the app).
+4. Run `task sync`. It downloads every task fresh. Changes Taskwarrior had not
+   synced stay only in the `.old` file.
 
 ## Replace the encryption key
 
 If the key may have leaked, replace it in **Settings → Account and devices →
 Replace encryption key**, or with `prio key rotate`. The device uploads your
-tasks under a new key, the server deletes the old data, every other device is
-signed out, and Taskwarrior is switched off. On each of the others, choose
-**Sign in** and enter your password and the new 24 words.
+tasks under a new key, the server deletes the old data, and every other device
+and token is signed out, Taskwarrior's too. On each of the others, choose
+**Sign in** and enter your password and the new 24 words. Taskwarrior needs
+the steps in [Taskwarrior](#taskwarrior).
 
 A replacement protects future data only: anyone who had the old key keeps
 what they already copied. In one rare case a device that had unsynced edits

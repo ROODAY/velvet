@@ -1,23 +1,28 @@
 mod common;
 
 use common::*;
-use prio_core::test_support::{Account, PrioServer, redirect_server, spawn_prio_server};
+use prio_core::test_support::{
+    Account, PrioServer, redirect_server, spawn_prio_server, spawn_prio_server_with_accounts_of,
+};
 use std::path::Path;
 
 // The sync tests sign in (`prio login`) and sync the session route. Those
-// that need one account on two servers use key format 1 accounts, made with
-// the same client id on each. Each test has its own prio-server; they are
-// skipped locally when the binary is missing (`cargo build -p prio-server`).
+// that need one account on two servers start the second from a copy of the
+// first one's account database, as a server move does. Each test has its own
+// prio-server; they are skipped locally when the binary is missing
+// (`cargo build -p prio-server`).
 
-/// A key format 1 account on `srv` ([`Account::format1`]).
-fn format1(srv: &PrioServer) -> Account {
-    block_on(Account::format1(srv))
+/// A new account on `srv`.
+fn account(srv: &PrioServer) -> Account {
+    block_on(Account::new(srv))
 }
 
-/// `a`'s client id and key, as a new account on `srv` without data there
-/// (a server it moves to).
-fn format1_on(a: &Account, srv: &PrioServer) -> Account {
-    block_on(a.format1_on(srv))
+/// A second server with `from`'s accounts and none of their data (a server
+/// they move to), and `a` on it.
+fn moved_to(a: &Account, from: &PrioServer) -> (PrioServer, Account) {
+    let to = spawn_prio_server_with_accounts_of(from).expect("prio-server starts");
+    let moved = a.moved_to(&to);
+    (to, moved)
 }
 
 fn prio(data: &Path, args: &[&str]) -> String {
@@ -195,23 +200,6 @@ fn huge_or_negative_reminder_hours_error_without_panic() {
     }
 }
 
-/// Prio 0.3's `sync.key` is never read: without a sign-in there's nothing
-/// to sync with.
-#[test]
-fn a_stale_sync_key_is_not_read() {
-    let a = tempfile::tempdir().unwrap();
-    let a = a.path();
-    std::fs::write(a.join("sync.key"), "an old key").unwrap();
-    prio(a, &["add", "local"]);
-    let err = fail(a, &["sync"]);
-    assert!(
-        err.contains("This device isn't signed in. Run `prio login`."),
-        "{err}"
-    );
-    assert!(fail(a, &["server"]).contains("no server set"));
-    assert!(!a.join("last_client_id").exists());
-}
-
 /// `prio join` takes pairing codes, not keys: a bare key changes nothing.
 #[test]
 fn join_with_a_bare_key_stores_nothing() {
@@ -369,14 +357,14 @@ fn login_unreachable_leaves_setting() {
 
 #[test]
 fn login_no_data_needs_upload() {
-    let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
+    let Some(s1) = spawn_prio_server() else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
     prio(a, &["add", "from a"]);
-    let acct = format1(&s1);
-    let moved = format1_on(&acct, &s2);
+    let acct = account(&s1);
+    let (s2, moved) = moved_to(&acct, &s1);
     login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
     prio(a, &["sync"]);
     let out = login(a, &s2.url, &moved.email, &[], &[]);
@@ -398,15 +386,15 @@ fn login_no_data_needs_upload() {
 
 #[test]
 fn upload_then_other_device_keep_server() {
-    let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
+    let Some(s1) = spawn_prio_server() else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let (a, b) = (a.path(), b.path());
     prio(a, &["add", "from a"]);
-    let acct = format1(&s1);
-    let moved = format1_on(&acct, &s2);
+    let acct = account(&s1);
+    let (s2, moved) = moved_to(&acct, &s1);
     let words = acct.key.to_words();
     login_ok(a, &s1.url, &acct.email, &[&words], &[]);
     login_ok(b, &s1.url, &acct.email, &[&words], &[]);
@@ -552,15 +540,15 @@ fn commands_from_03_are_gone() {
 #[test]
 fn sync_after_a_failed_upload_is_refused() {
     use prio_core::test_support::{Fault, fault_proxy};
-    let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
+    let Some(s1) = spawn_prio_server() else {
         return;
     };
-    let proxy = fault_proxy(&s2.url);
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
     prio(a, &["add", "from a"]);
-    let acct = format1(&s1);
-    let moved = format1_on(&acct, &s2);
+    let acct = account(&s1);
+    let (s2, moved) = moved_to(&acct, &s1);
+    let proxy = fault_proxy(&s2.url);
     login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
     proxy.fail("add-version", Fault::Refuse);
     let out = login(a, &proxy.url, &moved.email, &[], &["--upload"]);

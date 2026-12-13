@@ -1,8 +1,7 @@
 // The port of apps/web/src/engine/signin.test.ts: the same names, the same
 // fixtures. Android stores the account, the server and lastClientId in
-// AppSettings (`serverUrl` for the web's `server`), the secrets in SecretStore
-// (the stale `prioKey` for the web's `syncKey`), and sets `mode` after the
-// session.
+// AppSettings (`serverUrl` for the web's `server`), the secrets in
+// SecretStore, and sets `mode` after the session.
 
 import 'dart:async';
 import 'dart:convert';
@@ -50,15 +49,6 @@ Matcher failsWith(String message) => throwsA(
 );
 
 final fails = throwsA(isA<PrioException>());
-
-// The core's 0.3 messages (Task 5 moves them into prio-core); the client
-// shows them as they come.
-const oldKey =
-    "invalid input: Keys from Prio 0.3 can't be used. Enter the 24 words, or "
-    'set this device up with a code from a signed-in device.';
-const oldLink =
-    "invalid input: Links from Prio 0.3 can't be used. Get a new setup code "
-    'from a signed-in device.';
 
 /// The web's fake core: every request is logged in [log], in order, with the
 /// rig's settings and secret writes.
@@ -126,17 +116,14 @@ class SignInEngine extends FakeEngineApi {
   ParsedKeyDto parseKey(String text) {
     super.parseKey(text);
     final t = text.trim();
-    if (t.startsWith('prio1:')) throw err('invalid_input', oldKey);
     if (t.startsWith('words ')) return ParsedKeyDto(key: t.substring(6));
-    if (t.length != 43) throw err('invalid_input', 'invalid input: not a key');
+    if (t.length != 43) throw err('invalid_input', 'not a key');
     return ParsedKeyDto(key: t);
   }
 
   @override
   PairCodeDto parsePairCode(String text) {
     accountCalls.add(FakeCall('parsePairCode', args: {'text': text}));
-    if (text.startsWith('prio://join')) throw err('invalid_input', oldLink);
-    if (text.startsWith('prio1:')) throw err('invalid_input', oldKey);
     return PairCodeDto.pair(server: server, grant: 'g', key: key);
   }
 
@@ -336,33 +323,6 @@ void main() {
       );
     });
 
-    test(
-      "a 0.3 join link is refused with the core's message, before any request",
-      () async {
-        final f = await fakes();
-        await expectLater(
-          f.signIn.redeemCode('prio://join?key=x'),
-          failsWith(oldLink),
-        );
-        expect(f.log, isEmpty);
-        expect(f.stored, isEmpty);
-      },
-    );
-
-    test(
-      "a 0.3 key pasted as a code is refused with the core's key message, "
-      'before any request',
-      () async {
-        final f = await fakes();
-        await expectLater(
-          f.signIn.redeemCode('prio1:abc'),
-          failsWith(oldKey),
-        );
-        expect(f.log, isEmpty);
-        expect(f.stored, isEmpty);
-      },
-    );
-
     test('a pairing code signs in with its key', () async {
       final f = await fakes();
       expect(await f.signIn.redeemCode('prio://pair?x'), done0);
@@ -370,27 +330,17 @@ void main() {
     });
 
     // Rule 2: the key.
-    test('a stale prioKey is not used by a sign-in', () async {
-      final f = await fakes(
-        prefs: {'lastClientId': id, 'serverUrl': server},
-        secrets: {'prioKey': 'prio1:$id:$key'},
-      );
-      expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
-      expect(f.log, ['login']);
-      expect(f.engine.callsTo('parseKey'), isEmpty);
-    });
-
     test(
       'invalid input from parseKey stays on the key step with its message',
       () async {
         final f = await fakes();
         expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
         await expectLater(
-          f.signIn.key('prio1:$id:$key'),
+          f.signIn.key('not a key'),
           throwsA(
             isA<PrioException>()
                 .having((e) => e.kind, 'kind', 'invalid_input')
-                .having((e) => e.message, 'message', oldKey),
+                .having((e) => e.message, 'message', 'not a key'),
           ),
         );
         expect(f.log, isNot(contains('logout')));
@@ -680,10 +630,7 @@ void main() {
         },
         secrets: {'encryptionKey': wrong},
       );
-      f.engine.fail(
-        'rejoin',
-        err('invalid_input', 'invalid input: no tasks', 'no_tasks'),
-      );
+      f.engine.fail('rejoin', err('invalid_input', 'no tasks', 'no_tasks'));
       await f.signIn.login(server, email, 'pw');
       expect(await f.signIn.key(key), const UploadStep());
     });
@@ -692,10 +639,7 @@ void main() {
       'a join that needs a mode asks (rejoin only for a device that synced before)',
       () async {
         final f = await fakes();
-        f.engine.fail(
-          'joinSession',
-          err('invalid_input', 'invalid input: x', 'choose_join'),
-        );
+        f.engine.fail('joinSession', err('invalid_input', 'x', 'choose_join'));
         await f.signIn.login(server, email, 'pw');
         expect(
           await f.signIn.key(key),
@@ -731,10 +675,7 @@ void main() {
     test('success stores the session last', () async {
       final f = await fakes(
         prefs: {'serverUrl': server, 'lastClientId': id},
-        secrets: {
-          'prioKey': 'prio1:$id:$key',
-          PendingKeySecret.name: pendingJson(other, id, newRaw),
-        },
+        secrets: {PendingKeySecret.name: pendingJson(other, id, newRaw)},
       );
       // When the session is written, everything else is in place; the mode is
       // set after it.
@@ -750,7 +691,7 @@ void main() {
         };
       };
       // A pending key of another client id that isn't this account's (none
-      // was stored) stays. The stale 0.3.x key isn't read: the key step asks.
+      // was stored) stays.
       expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
       expect(await f.signIn.key(key), done0);
       expect(atSession, {
@@ -774,12 +715,6 @@ void main() {
         'put mode',
       ]);
       expect(f.backend.values.containsKey(PendingKeySecret.name), isTrue);
-      // A stale 0.3.x key goes once signed in, after the session.
-      expect(f.backend.values.containsKey('prioKey'), isFalse);
-      expect(
-        f.log.indexOf('del prioKey'),
-        greaterThan(f.log.indexOf('put session')),
-      );
     });
 
     test(

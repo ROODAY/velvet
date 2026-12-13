@@ -125,20 +125,16 @@ Future<bool> deleteSessionIf(SecretStore secrets, String token) async {
   return true;
 }
 
-/// Makes a pending key this device's: the key, and the account's client id
-/// and format from [me]. The pending key and `lastClientId` stay until
-/// [finishAdopted]: a failed rejoin is retried by the next settle.
+/// Makes a pending key this device's: the key and its client id. The pending
+/// key and `lastClientId` stay until [finishAdopted]: a failed rejoin is
+/// retried by the next settle.
 Future<SignedSession> adoptPending(
   AppSettings s,
   SecretStore secrets,
   SignedSession x,
   PendingKeyDto p,
-  MeDto me,
 ) async {
-  final account = x.account.copyWith(
-    clientId: p.clientId,
-    keyFormat: me.keyFormat == 1 ? 1 : 2,
-  );
+  final account = x.account.copyWith(clientId: p.clientId, keyFormat: 2);
   await secrets.encryptionKey.write(p.key);
   s.account = account;
   return x.copyWith(account: account, key: p.key);
@@ -342,7 +338,7 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
         if (!await sessionIsCurrent(deps.secrets, run.x.token)) {
           return const Attempt(SyncStatus.signedOut);
         }
-        run.x = await adoptPending(s, deps.secrets, run.x, pending, me);
+        run.x = await adoptPending(s, deps.secrets, run.x, pending);
         final r = await engine.rejoin(configOf(run.x));
         if (!await sessionIsCurrent(deps.secrets, run.x.token)) {
           return const Attempt(SyncStatus.signedOut);
@@ -504,15 +500,14 @@ Future<AbortSettled> settleAborted(
   SecretStore secrets,
   SignedSession x, {
   required Future<MeDto> Function(String server, String token) me,
-  required Future<int> Function(SignedSession x, PendingKeyDto p, MeDto me)
-  adopt,
+  required Future<int> Function(SignedSession x, PendingKeyDto p) adopt,
 }) async {
   final p = await secrets.pendingKey.read();
   if (p == null) return const AbortCancelled(dropped: false);
   final now = await me(x.server, x.token);
   if (pendingOutcome(p.clientId, p.oldClientId, true, now.clientId) ==
       PendingOutcome.adopt) {
-    return AbortAdopted(applied: await adopt(x, p, now));
+    return AbortAdopted(applied: await adopt(x, p));
   }
   await secrets.pendingKey.delete();
   return const AbortCancelled(dropped: true);
@@ -520,8 +515,8 @@ Future<AbortSettled> settleAborted(
 
 /// "Use on this device only". A signed-in device is refused (sign out
 /// first: throws [StateError]). A signed-out device with an account forgets
-/// it ([forgetAccount]); its pending key stays. A stale 0.3.x key is
-/// deleted. Every task stays, local only.
+/// it ([forgetAccount]); its pending key stays. Every task stays, local
+/// only.
 Future<void> chooseLocalOnly(AppSettings s, SecretStore secrets) async {
   if (s.account != null) {
     if (await secrets.session.read() != null) {
@@ -531,15 +526,14 @@ Future<void> chooseLocalOnly(AppSettings s, SecretStore secrets) async {
     }
     return forgetAccount(s, secrets, dropPending: false);
   }
-  await secrets.deleteStale03Key();
   s.mode = DeviceMode.local;
 }
 
 /// The device keeps its tasks, local only, and forgets its account: the
-/// session, the key, the server, the account's last client id and a stale
-/// 0.3.x key. [dropPending] (the account was deleted) also drops a pending
-/// key of this account; one of another account always stays (it may be the
-/// only copy of that account's new key, and a sign-in to it picks it up).
+/// session, the key, the server and the account's last client id.
+/// [dropPending] (the account was deleted) also drops a pending key of this
+/// account; one of another account always stays (it may be the only copy of
+/// that account's new key, and a sign-in to it picks it up).
 Future<void> forgetAccount(
   AppSettings s,
   SecretStore secrets, {
@@ -554,7 +548,6 @@ Future<void> forgetAccount(
   if (dropPending && ours) await secrets.pendingKey.delete();
   await secrets.session.delete();
   await secrets.encryptionKey.delete();
-  await secrets.deleteStale03Key();
   s.account = null;
   s.serverUrl = null;
   s.lastClientId = null;

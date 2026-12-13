@@ -52,10 +52,9 @@ impl Pusher {
     }
 
     /// Queues "sync now" for every session registered under the account
-    /// but `sender`, the uploading session (`None`: the plain route, every
-    /// session is pushed). Returns at once; the pushes go out in the
-    /// background.
-    pub(crate) fn upload(&self, account_id: i64, sender: Option<i64>) {
+    /// but `sender`, the uploading session. Returns at once; the pushes go
+    /// out in the background.
+    pub(crate) fn upload(&self, account_id: i64, sender: i64) {
         let this = self.clone();
         tokio::spawn(async move {
             let since = now_ms() - this.inner.ttl_ms;
@@ -69,11 +68,11 @@ impl Pusher {
             let targets: Vec<i64> = regs
                 .into_iter()
                 .map(|r| r.session_id)
-                .filter(|&s| Some(s) != sender)
+                .filter(|&s| s != sender)
                 .collect();
             debug!(
                 account = account_id,
-                sender = %sender.map(|s| s.to_string()).unwrap_or_else(|| "none".into()),
+                sender,
                 devices = targets.len(),
                 "upload"
             );

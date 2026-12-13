@@ -95,37 +95,27 @@ impl TestServer {
     pub async fn account(&self, client_id: Uuid) -> Account {
         let n = NEXT_EMAIL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.db
-            .create_account(&format!("user{n}@example.com"), "x", client_id, 2, now_ms())
+            .create_account(&format!("user{n}@example.com"), "x", client_id, now_ms())
             .await
             .unwrap()
     }
 
-    /// A new client id that an account (made in the database) owns, with
-    /// Allow Taskwarrior on: it syncs on the plain route.
-    pub async fn taskwarrior(&self) -> Uuid {
+    /// A new account (made in the database) with a device session: the
+    /// session route's base URL and the account's client id.
+    pub async fn syncing(&self) -> (String, Uuid) {
         let client = Uuid::new_v4();
         let account = self.account(client).await;
-        assert!(
-            self.db
-                .set_allow_taskwarrior(account.id, true)
-                .await
-                .unwrap()
-        );
-        client
+        let (_, token) = self.session(&account).await;
+        (self.s(&token), client)
     }
 
     /// Writes a first version for `client` and leaves it with no account,
-    /// as a deleted account or a stock server leaves its data: through the
-    /// plain route under a stand-in account, deleted afterwards.
+    /// as a deleted account or a stock server leaves its data: through a
+    /// stand-in account's session, the account deleted afterwards.
     pub async fn orphan(&self, client: Uuid) -> Uuid {
         let stand_in = self.account(client).await;
-        assert!(
-            self.db
-                .set_allow_taskwarrior(stand_in.id, true)
-                .await
-                .unwrap()
-        );
-        let resp = add_version(&self.base, client, Uuid::nil()).await;
+        let (_, token) = self.session(&stand_in).await;
+        let resp = add_version(&self.s(&token), client, Uuid::nil()).await;
         assert_eq!(resp.status(), 200);
         assert!(self.db.delete_account(stand_in.id).await.unwrap());
         version_id(&resp)

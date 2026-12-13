@@ -1,0 +1,2 @@
+# check.sh runs in WSL from a Windows checkout (core.autocrlf=true): keep it LF.
+tool/taskwarrior/*.sh text eol=lf

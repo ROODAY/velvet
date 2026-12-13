@@ -61,7 +61,7 @@ export type AccountState = {
   server: string;
   email: string;
   clientId: string;
-  keyFormat: 1 | 2;
+  keyFormat: 2;
   signedIn: boolean;
   syncedBefore: boolean;
   pendingKey: boolean;
@@ -102,6 +102,15 @@ export type AbortOutcome = { outcome: "cancelled" } | { outcome: "adopted"; appl
 
 export type { JoinCheck, JoinMode, Me, ServerInfo, ServerProbe, SessionInfo, Strength };
 
+/** The name of the token Set up Taskwarrior makes (prio-core's `taskwarrior::TOKEN_NAME`, which the CLI uses too). */
+export const TASKWARRIOR_TOKEN = "Taskwarrior";
+
+/** A session list holds a Taskwarrior token. */
+export const hasTaskwarrior = (sessions: SessionInfo[]) => sessions.some((s) => s.kind === "token" && s.name === TASKWARRIOR_TOKEN);
+
+/** `setUpTaskwarrior`'s answer: prio-core's `TaskwarriorSettings` and the new token's id. */
+export type TaskwarriorSetup = { settings: { server_url: string; client_id: string; encryption_secret: string }; tokenId: number };
+
 export type Request = { id: number } & (
   | { op: "exec"; command: Command }
   | { op: "lists" }
@@ -141,8 +150,6 @@ export type Request = { id: number } & (
   | { op: "createToken"; name: string; scopes: string[]; expiry: TokenExpiry }
   /** `revoke`: the ids of sessions to sign out. */
   | { op: "changePassword"; current: string; next: string; revoke: number[] }
-  /** Resolves to the new setting. */
-  | { op: "setTaskwarrior"; on: boolean }
   | { op: "verifyResend" }
   | { op: "verifyEmail"; token: string }
   | { op: "resetRequest"; server: string; email: string }
@@ -166,6 +173,11 @@ export type Request = { id: number } & (
   | { op: "checkRepeat"; rule: RepeatRule; when: When | null; deadline: string | null }
   /** The account's encryption key after the password (resolves to `{words, raw}`). */
   | { op: "showKey"; password: string }
+  /**
+   * After the password, creates a token named Taskwarrior (sync only, no expiry) and resolves to a `TaskwarriorSetup`:
+   * Taskwarrior's settings for it (the key among them) and the token's id.
+   */
+  | { op: "setUpTaskwarrior"; password: string }
   | { op: "poke"; reason: "focus" | "edit" }
   /** Test-only (reached through the `?test=1` hook): shifts the worker's notion of now; null restores the real clock. */
   | { op: "testNow"; ms: number | null }

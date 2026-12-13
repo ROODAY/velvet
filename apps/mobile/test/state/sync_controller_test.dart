@@ -198,7 +198,6 @@ void main() {
         emailVerified: true,
         clientId: accountId,
         keyFormat: 2,
-        allowTaskwarrior: false,
       ),
     );
     expect(
@@ -304,7 +303,6 @@ void main() {
           emailVerified: true,
           clientId: 'uuid-2',
           keyFormat: 2,
-          allowTaskwarrior: false,
         ),
       )
       ..answer('rejoin', const RejoinDto(changed: true, applied: 3));

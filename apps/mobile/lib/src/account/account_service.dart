@@ -24,6 +24,14 @@ import 'session_sync.dart';
 import 'session_sync.dart' as session_sync show chooseLocalOnly;
 import 'signin.dart';
 
+/// The name of the token Set up Taskwarrior makes (prio-core's
+/// `taskwarrior::TOKEN_NAME`, which the CLI and the web use too).
+const taskwarriorTokenName = 'Taskwarrior';
+
+/// A session list holds a Taskwarrior token.
+bool hasTaskwarrior(Iterable<SessionInfoDto> sessions) =>
+    sessions.any((s) => s.kind == 'token' && s.name == taskwarriorTokenName);
+
 /// The words of a `signed_out` refusal (also the sync status's).
 const signedOutText = 'Signed out. Sign in again to keep syncing.';
 
@@ -350,10 +358,6 @@ class AccountService {
         (x) => engine.changePassword(x.server, x.token, current, next, revoke),
       );
 
-  /// Turns Allow Taskwarrior on or off; returns the new setting.
-  Future<bool> setTaskwarrior(bool on) =>
-      _withSession((x) => engine.setTaskwarrior(x.server, x.token, on));
-
   Future<void> verifyResend() =>
       _withSession((x) => engine.verifyResend(x.server, x.token));
 
@@ -385,11 +389,38 @@ class AccountService {
     syncIf: _never,
   );
 
+  /// After the password, creates a token named Taskwarrior (sync only, no
+  /// expiry) and returns Taskwarrior's settings for it (the key among them)
+  /// and the token's id. Held, as [showKey]: a key replacement can't hand out
+  /// the key it is replacing.
+  Future<({TaskwarriorSettingsDto settings, int tokenId})> setUpTaskwarrior(
+    String password,
+  ) => _held(
+    () => _withSession((x) async {
+      await engine.checkPassword(x.server, x.token, password);
+      final t = await engine.createToken(
+        x.server,
+        x.token,
+        taskwarriorTokenName,
+        const [],
+        const TokenExpiryDto.never(),
+      );
+      final settings = engine.taskwarriorSettings(
+        x.server,
+        t.token,
+        x.account.clientId,
+        x.key,
+      );
+      return (settings: settings, tokenId: t.id.toInt());
+    }),
+    syncIf: _never,
+  );
+
   /// The new key, after a commit (or a pending key's settle) went through:
   /// adopts it and rejoins. A failed rejoin leaves the pending key, so the
   /// sync that follows the op rejoins again; it adds nothing yet (0).
-  Future<int> _adopt(SignedSession x, PendingKeyDto p, MeDto account) async {
-    final adopted = await adoptPending(settings, secrets, x, p, account);
+  Future<int> _adopt(SignedSession x, PendingKeyDto p) async {
+    final adopted = await adoptPending(settings, secrets, x, p);
     try {
       return (await rejoinAdopted(engine, settings, secrets, adopted)).applied;
     } on Object catch (e) {
@@ -428,7 +459,7 @@ class AccountService {
           );
         }
         if (outcome == PendingOutcome.adopt) {
-          final applied = await _adopt(x, earlier, now);
+          final applied = await _adopt(x, earlier);
           return RotateDone(
             words: engine.keyWords(earlier.key),
             applied: applied,
@@ -446,7 +477,7 @@ class AccountService {
         token: x.token,
         clientId: x.account.clientId,
         key: x.key,
-        keyFormat: account.keyFormat == 1 ? 1 : 2,
+        keyFormat: 2,
       );
       // Any failure here leaves the old key in use.
       final p = await engine.rotatePrepare(cfg, password);
@@ -469,18 +500,8 @@ class AccountService {
         case CommittedDto_Unknown():
           // The sync after the op reads rotationUnfinished by itself.
           return const RotateUnknown();
-        case CommittedDto_Done(:final keyFormat):
-          final applied = await _adopt(
-            x,
-            p,
-            MeDto(
-              email: account.email,
-              emailVerified: account.emailVerified,
-              clientId: p.clientId,
-              keyFormat: keyFormat,
-              allowTaskwarrior: account.allowTaskwarrior,
-            ),
-          );
+        case CommittedDto_Done():
+          final applied = await _adopt(x, p);
           return RotateDone(words: engine.keyWords(p.key), applied: applied);
       }
     }),

@@ -15,11 +15,8 @@ pub fn today() -> chrono::NaiveDate {
 }
 
 /// A bare client id and secret plus the URL they are used with, without an
-/// account or a session: what a Taskwarrior-style client sends on the plain
-/// route. prio-server refuses an id no account owns there, so its tests give
-/// the id an account (with Allow Taskwarrior on, or a session's URL). Also
-/// for syncs that never reach a server. Tests of Prio's sync use `Account`
-/// on a [`PrioServer`].
+/// account or a session: for syncs that never reach a prio-server. Tests of
+/// Prio's sync use `Account` on a [`PrioServer`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlainClient {
     pub url: String,
@@ -158,6 +155,25 @@ impl Drop for DirGuard {
 /// in parallel can take it first. A server that exits early, or a port
 /// answered by another process, is retried on a new port (three tries).
 pub fn spawn_prio_server() -> Option<PrioServer> {
+    spawn_seeded(None)
+}
+
+/// The account database's file name in a prio-server's `DATA_DIR`
+/// (`prio_server::DB_FILE`). The sync data is in another file.
+const ACCOUNT_DB: &str = "prio-server.sqlite3";
+
+/// [`spawn_prio_server`], with `DATA_DIR` holding a copy of `from`'s
+/// account database and no sync data: a server the accounts moved to,
+/// before any upload. `from`'s accounts are there with the same client ids,
+/// sessions and tokens ([`Account::moved_to`]). Make the accounts before
+/// this call: later changes on `from` aren't copied.
+pub fn spawn_prio_server_with_accounts_of(from: &PrioServer) -> Option<PrioServer> {
+    spawn_seeded(Some(&from.dir))
+}
+
+/// [`spawn_prio_server`], with the account database copied from `seed` (a
+/// `DATA_DIR`) when given.
+fn spawn_seeded(seed: Option<&std::path::Path>) -> Option<PrioServer> {
     let bin = prio_server_bin();
     if !bin.is_file() {
         if is_set(std::env::var_os("CI")) {
@@ -174,7 +190,7 @@ pub fn spawn_prio_server() -> Option<PrioServer> {
     }
     let mut why = Vec::new();
     for _ in 0..3 {
-        match try_spawn_prio_server(&bin) {
+        match try_spawn_prio_server(&bin, seed) {
             Ok(server) => return Some(server),
             Err(e) => why.push(e),
         }
@@ -184,7 +200,10 @@ pub fn spawn_prio_server() -> Option<PrioServer> {
 
 /// One try of [`spawn_prio_server`] on a fresh port. On `Err` the child is
 /// stopped and its directory removed (by dropping the [`PrioServer`]).
-fn try_spawn_prio_server(bin: &std::path::Path) -> Result<PrioServer, String> {
+fn try_spawn_prio_server(
+    bin: &std::path::Path,
+    seed: Option<&std::path::Path>,
+) -> Result<PrioServer, String> {
     use std::process::{Command, Stdio};
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
@@ -193,6 +212,17 @@ fn try_spawn_prio_server(bin: &std::path::Path) -> Result<PrioServer, String> {
     let dir = std::env::temp_dir().join(format!("prio-server-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("create the server's data dir");
     let guard = DirGuard(Some(dir.clone()));
+    if let Some(seed) = seed {
+        // The database is in WAL mode: recent commits may be in `-wal` only.
+        for suffix in ["", "-wal"] {
+            let name = format!("{ACCOUNT_DB}{suffix}");
+            let from = seed.join(&name);
+            if suffix.is_empty() || from.exists() {
+                std::fs::copy(&from, dir.join(&name))
+                    .unwrap_or_else(|e| panic!("copy {}: {e}", from.display()));
+            }
+        }
+    }
     let unlimited = || "100000".to_string();
     let env: Vec<(&'static str, String)> = vec![
         ("LISTEN", format!("127.0.0.1:{port}")),
@@ -303,63 +333,23 @@ impl Account {
         }
     }
 
-    /// A key format 1 account, as a migrated one is: made by `prio-server
-    /// admin create-user --client-id <new id> --allow-taskwarrior` (so its
-    /// address is confirmed and the plain route is on), its password set
-    /// through the printed link, then signed in.
-    pub async fn format1(server: &PrioServer) -> Account {
-        Account::format1_with(
-            server,
-            uuid::Uuid::new_v4(),
-            crate::key::EncryptionKey::generate(),
-        )
-        .await
-    }
-
-    /// The same key format 1 account (client id and key, a new address) made
-    /// on `server`, where it has no data yet: what a server the account moves
-    /// to holds before the upload.
-    pub async fn format1_on(&self, server: &PrioServer) -> Account {
-        Account::format1_with(server, self.client_id, self.key.clone()).await
-    }
-
-    async fn format1_with(
-        server: &PrioServer,
-        client_id: uuid::Uuid,
-        key: crate::key::EncryptionKey,
-    ) -> Account {
-        let url = crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid");
-        let email = Account::email();
-        let printed = server.admin(&[
-            "create-user",
-            &email,
-            "--client-id",
-            &client_id.to_string(),
-            "--allow-taskwarrior",
-        ]);
-        let token = printed
-            .split("token=")
-            .nth(1)
-            .and_then(|rest| rest.split_whitespace().next())
-            .expect("create-user prints a set-password link");
-        let api = Account::api(&url);
-        api.reset_confirm(token, TEST_PASSWORD)
-            .await
-            .expect("set the password through the link");
-        let signed = api
-            .login(&email, TEST_PASSWORD, "test device")
-            .await
-            .expect("sign in to the format 1 account");
-        assert_eq!(signed.client_id, client_id);
-        assert_eq!(signed.key_format, crate::key::KeyFormat::Legacy);
+    /// A new account on `server` with this account's key (and its own
+    /// client id and session): what a server the account moves to holds
+    /// before the upload.
+    pub async fn on(&self, server: &PrioServer) -> Account {
         Account {
-            server: url,
-            email,
-            password: TEST_PASSWORD.to_string(),
-            session: signed.session,
-            client_id,
-            key,
-            format: signed.key_format,
+            key: self.key.clone(),
+            ..Account::new(server).await
+        }
+    }
+
+    /// This account on `server`, started with
+    /// [`spawn_prio_server_with_accounts_of`] this account's server: the same
+    /// account, client id, session and key, without data there yet.
+    pub fn moved_to(&self, server: &PrioServer) -> Account {
+        Account {
+            server: crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid"),
+            ..self.clone()
         }
     }
 
@@ -384,29 +374,6 @@ impl Account {
         Account {
             session: signed.session,
             ..self.clone()
-        }
-    }
-
-    /// Turns Allow Taskwarrior (the plain route) on.
-    pub async fn with_taskwarrior(self) -> Account {
-        let on = Account::api(&self.server)
-            .set_taskwarrior(&self.session, true)
-            .await
-            .expect("turn Allow Taskwarrior on");
-        assert!(on);
-        self
-    }
-
-    /// The plain route's configuration for this account (Taskwarrior's
-    /// route: `<server>`, the client id and the key in the account's format).
-    /// The route answers only with Allow Taskwarrior on
-    /// ([`Account::with_taskwarrior`], or [`Account::format1`]).
-    pub fn plain_config(&self, avoid_snapshots: bool) -> crate::sync::SyncConfig {
-        crate::sync::SyncConfig {
-            url: self.server.as_str().to_string(),
-            client_id: self.client_id,
-            secret: self.key.secret(self.format),
-            avoid_snapshots,
         }
     }
 }

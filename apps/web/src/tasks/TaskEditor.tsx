@@ -9,6 +9,7 @@ import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
 import { checkRepeat } from "../dialogs/checkRepeat";
 import { useEngine } from "../state/EngineProvider";
+import { repeatBlocked } from "./repeatBlocked";
 import { DateChip, DeadlineChip } from "./DateChip";
 
 /** How a save ends: close the editor, open a new one below (Enter while adding), or open a subtask editor (Ctrl+Alt+Enter). */
@@ -20,6 +21,8 @@ type Props = {
   /** The task being edited; absent when adding. */
   initial?: TaskItem;
   isSubtask: boolean;
+  /** The task has subtasks (open or completed), which stops it repeating. */
+  hasSubtasks?: boolean;
   now: Date;
   tz: string;
   /**
@@ -46,7 +49,7 @@ const quickChipSx = (selected: boolean) =>
   }) as const;
 
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
-export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Props) {
+export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
   const [base] = useState<EditorValues>(() => ({
     title: initial?.title ?? "",
@@ -129,6 +132,7 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
     set({ when: sameWhen(values.when, w) ? null : w });
     titleInput.current?.focus(); // so Enter still saves
   };
+  const blocked = repeatBlocked({ isSubtask, hasSubtasks, deadline: values.deadline, repeating: base.repeat !== null }); // the saved repeat, not the draft
   const customWhen = values.when !== null && !sameWhen(values.when, todayWhen) && !sameWhen(values.when, tomorrowWhen);
 
   return (
@@ -196,9 +200,12 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
           {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
           <Box sx={{ flex: 1 }} />
           {!isSubtask && (
-            <IconButton size="small" aria-label="Repeat" onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
-              <Icon name="repeat" size={18} />
-            </IconButton>
+            // A disabled button gets no pointer events, so the span shows the reason (MUI's pattern).
+            <span title={blocked ?? undefined} style={{ display: "inline-flex" }}>
+              <IconButton size="small" aria-label="Repeat" disabled={blocked !== null} onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
+                <Icon name="repeat" size={18} />
+              </IconButton>
+            </span>
           )}
         </Box>
       </Box>
@@ -206,7 +213,7 @@ export function TaskEditor({ initial, isSubtask, now, tz, onSave, onCancel }: Pr
         anchorEl={pickerAt}
         when={values.when}
         rule={values.repeat}
-        canRepeat={!isSubtask}
+        repeatBlocked={blocked}
         checkRepeat={(rule, when) => checkRepeat(engine, rule, when, values.deadline)}
         now={now}
         tz={tz}

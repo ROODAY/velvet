@@ -5,21 +5,24 @@
 //! `PRIO_KEY`), and every sync error the core returns is already redacted.
 
 use crate::files::{self, AccountFile, read_last_client, read_server, write_last_client};
-use crate::{host_of, print_json, prompt};
+use crate::{host_of, print_json, prompt, taskrc};
 use anyhow::{Result, anyhow, bail};
 use chrono::Utc;
 use prio_core::PrioError;
-use prio_core::account::{AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SignedIn, TokenExpiry};
+use prio_core::account::{
+    AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SessionInfo, SignedIn, TokenExpiry,
+};
 use prio_core::engine::Engine;
 use prio_core::join::JoinMode;
-use prio_core::key::{EncryptionKey, KEY_FROM_03, KeyFormat, parse_key};
-use prio_core::pairing::{LINK_FROM_03, PairCode};
+use prio_core::key::{EncryptionKey, KeyFormat, parse_key};
+use prio_core::pairing::PairCode;
 use prio_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
 use prio_core::sync::{
     KeyCheck, ServerProbe, ServerUrl, Session, SyncConfig, SyncOutcome, check_key,
     check_moved_session, probe, session_url,
 };
-use std::path::Path;
+use prio_core::taskwarrior::{self, TOKEN_NAME};
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 const SAVE_THESE: &str =
@@ -27,8 +30,7 @@ const SAVE_THESE: &str =
 const CONFIRM_OR_PASSWORD: &str =
     "Couldn't sign in. Check your password, or confirm your email first.";
 const SIGNED_OUT: &str = "Signed out. Sign in again to keep syncing. Run `prio login`.";
-const NO_ACCOUNT_READ: &str =
-    "set PRIO_CLIENT_ID and PRIO_KEY_FORMAT, or give the token the account:read scope";
+const NO_ACCOUNT_READ: &str = "set PRIO_CLIENT_ID, or give the token the account:read scope";
 fn api(server: &ServerUrl) -> Result<AccountApi<ReqwestHttp>> {
     Ok(AccountApi::new(server.clone(), ReqwestHttp::new()?))
 }
@@ -193,9 +195,7 @@ fn pick_key(
                 .trim()
                 .get(..7)
                 .is_some_and(|p| p.eq_ignore_ascii_case("prio://"));
-            // A 0.3 link is refused by `join` too: its message stands alone.
-            let from_03 = matches!(&e, PrioError::InvalidInput(m) if m == LINK_FROM_03);
-            if pair && !from_03 {
+            if pair {
                 anyhow!("{e}. Run `prio join <code>` instead.")
             } else {
                 e.into()
@@ -420,10 +420,6 @@ async fn signed_in(
     if let Err(e) = files::write_server(dir, server, Some(Utc::now())) {
         eprintln!("warning: {e}");
     }
-    // Prio 0.3's key file holds an old secret; nothing reads it.
-    if let Err(e) = files::remove(dir, files::STALE_03_KEY_FILE) {
-        eprintln!("warning: {e}");
-    }
     if json {
         let mut v = serde_json::json!({
             "email": email,
@@ -468,6 +464,17 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// `PRIO_KEY_FORMAT`, which is optional: 2, the only format, when unset.
+fn env_key_format() -> Result<KeyFormat> {
+    match env("PRIO_KEY_FORMAT").as_deref().map(str::trim) {
+        None | Some("2") => Ok(KeyFormat::Raw),
+        Some("1") => {
+            bail!("PRIO_KEY_FORMAT 1 is no longer supported (Prio 0.5); use 2 or leave it unset")
+        }
+        Some(_) => bail!("PRIO_KEY_FORMAT must be 2"),
+    }
+}
+
 /// What a session sync needs.
 pub struct SessionSync {
     server: ServerUrl,
@@ -486,7 +493,7 @@ pub struct SessionSync {
 
 /// The session to sync with, if there is one: `PRIO_TOKEN`, else
 /// `session.token`. With `PRIO_TOKEN` the server is `PRIO_SERVER` and the
-/// account `PRIO_CLIENT_ID` and `PRIO_KEY_FORMAT`, else the files, else
+/// account `PRIO_CLIENT_ID` (and `PRIO_KEY_FORMAT`), else the files, else
 /// `me`. The key is `PRIO_KEY`, else `encryption.key`.
 pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
     let (session, from_env) = match env("PRIO_TOKEN") {
@@ -514,19 +521,13 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
     let finish_rotation = !from_env && settle_for_sync(dir, &server, &session).await?;
     let account = files::read_account(dir);
     let from_vars = if from_env {
-        match (env("PRIO_CLIENT_ID"), env("PRIO_KEY_FORMAT")) {
-            (Some(id), Some(f)) => {
+        match env("PRIO_CLIENT_ID") {
+            Some(id) => {
                 let id = Uuid::parse_str(id.trim())
                     .map_err(|_| anyhow!("PRIO_CLIENT_ID isn't a client id"))?;
-                let f = f
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-                    .and_then(|n| KeyFormat::from_u8(n).ok())
-                    .ok_or_else(|| anyhow!("PRIO_KEY_FORMAT must be 1 or 2"))?;
-                Some((id, f))
+                Some((id, env_key_format()?))
             }
-            _ => None,
+            None => None,
         }
     } else {
         None
@@ -912,13 +913,12 @@ const EXPORT_FIRST: &str = "Export your tasks first: `prio export > tasks.json`.
 const PAIR_SCOPE: &str = "A token with `pair` can set up devices, which is as strong as a device.";
 const ROTATE_EXPLAIN: &str = "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
 /// The scopes a token can have (`deploy/server/README.md`).
-pub const SCOPES: [&str; 6] = [
+pub const SCOPES: [&str; 5] = [
     "sync",
     "account:read",
     "devices:write",
     "tokens:write",
     "pair",
-    "taskwarrior",
 ];
 
 /// This device's session, for the account API: `PRIO_TOKEN` (its server is
@@ -992,7 +992,7 @@ impl Signed {
     }
 
     /// The account's client id and key format: `me`, else `account.json`.
-    /// With `PRIO_TOKEN`: `me`, else `PRIO_CLIENT_ID` and `PRIO_KEY_FORMAT`.
+    /// With `PRIO_TOKEN`: `me`, else `PRIO_CLIENT_ID` (and `PRIO_KEY_FORMAT`).
     async fn client(&self, dir: &Path) -> Result<(Uuid, u8)> {
         let e = match self.api.me(&self.session).await {
             Ok(me) => return Ok((me.client_id, me.key_format)),
@@ -1002,16 +1002,10 @@ impl Signed {
             return Err(self.err(dir, e));
         }
         if self.from_env {
-            if let (Some(id), Some(f)) = (env("PRIO_CLIENT_ID"), env("PRIO_KEY_FORMAT")) {
+            if let Some(id) = env("PRIO_CLIENT_ID") {
                 let id = Uuid::parse_str(id.trim())
                     .map_err(|_| anyhow!("PRIO_CLIENT_ID isn't a client id"))?;
-                let f = f
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|n| KeyFormat::from_u8(*n).is_ok())
-                    .ok_or_else(|| anyhow!("PRIO_KEY_FORMAT must be 1 or 2"))?;
-                return Ok((id, f));
+                return Ok((id, env_key_format()? as u8));
             }
             if matches!(&e, PrioError::Account { code, .. } if code == "missing_scope") {
                 bail!("{e}: {NO_ACCOUNT_READ}");
@@ -1049,11 +1043,9 @@ pub async fn join(
     };
     let parsed = match PairCode::parse(&text) {
         Ok(p) => p,
-        // A key where the code goes: a current one is pointed to login, a
-        // Prio 0.3 one gets the core's message.
+        // A key where the code goes is pointed to login.
         Err(e) => match parse_key(&text) {
             Ok(_) => bail!(BARE_KEY),
-            Err(PrioError::InvalidInput(m)) if m == KEY_FROM_03 => bail!(m),
             Err(_) => return Err(e.into()),
         },
     };
@@ -1121,10 +1113,6 @@ fn yes_no(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
 
-fn on_off(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
-}
-
 /// `prio account`: who this device is signed in as. Never the key.
 pub async fn account(dir: &Path, json: bool) -> Result<()> {
     let s = signed(dir)?;
@@ -1136,7 +1124,6 @@ pub async fn account(dir: &Path, json: bool) -> Result<()> {
             "email_verified": me.email_verified,
             "client_id": me.client_id,
             "key_format": me.key_format,
-            "allow_taskwarrior": me.allow_taskwarrior,
         }));
     }
     println!("server: {}", s.server);
@@ -1144,7 +1131,6 @@ pub async fn account(dir: &Path, json: bool) -> Result<()> {
     println!("verified: {}", yes_no(me.email_verified));
     println!("client id: {}", me.client_id);
     println!("key format: {}", me.key_format);
-    println!("Taskwarrior: {}", on_off(me.allow_taskwarrior));
     Ok(())
 }
 
@@ -1229,11 +1215,20 @@ pub async fn password(dir: &Path, json: bool, keep: &[i64]) -> Result<()> {
         .change_password(&s.session, &current, &new, &revoke)
         .await
         .map_err(|e| s.err(dir, e))?;
+    let taskwarrior_out = sessions
+        .iter()
+        .any(|x| is_taskwarrior(x) && revoke.contains(&x.id));
     if json {
+        if taskwarrior_out {
+            eprintln!("{TASKWARRIOR_PASSWORD}");
+        }
         return print_json(&serde_json::json!({ "changed": true, "signed_out": revoke.len() }));
     }
     println!("Password changed.");
     println!("Signed out {} other devices and tokens.", revoke.len());
+    if taskwarrior_out {
+        println!("{TASKWARRIOR_PASSWORD}");
+    }
     Ok(())
 }
 
@@ -1464,47 +1459,146 @@ pub fn key_show(dir: &Path, json: bool, yes_show_key: bool, raw: bool) -> Result
     Ok(())
 }
 
-/// `prio taskwarrior on|off`: on shows Taskwarrior's three settings, but
-/// never the key itself.
-pub async fn taskwarrior(dir: &Path, json: bool, on: bool) -> Result<()> {
+const TASKWARRIOR_RC_FIRST_LINE: &str =
+    "# Written by prio taskwarrior. Run it again to replace this file.";
+const TASKWARRIOR_DONE: &str = "Taskwarrior is set up. Run `task sync`.";
+const TASKWARRIOR_ROTATED: &str = "Taskwarrior was signed out. To set it up again: sync it first if you can, then move ~/.task/taskchampion.sqlite3 aside, run `prio taskwarrior`, and run `task sync`.";
+const TASKWARRIOR_PASSWORD: &str =
+    "Taskwarrior was signed out. Run `prio taskwarrior` to set it up again.";
+
+/// Whether `x` is a token `prio taskwarrior` (or the web, or Android) made.
+fn is_taskwarrior(x: &SessionInfo) -> bool {
+    x.kind == "token" && x.name == TOKEN_NAME
+}
+
+/// The home Taskwarrior reads `~/.taskrc` from: `HOME`, else `USERPROFILE`,
+/// else the platform's.
+fn home_dir() -> Option<PathBuf> {
+    env("HOME")
+        .or_else(|| env("USERPROFILE"))
+        .map(PathBuf::from)
+        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()))
+}
+
+/// `prio taskwarrior [--print] [--yes]`: sets Taskwarrior up as a device.
+/// A new agent token (`sync`, never expiring), its settings in
+/// `taskwarrior.rc` (printed instead with `--print`, which conflicts with
+/// `--json` and `--yes`), the earlier token
+/// removed, and an `include` line for `taskwarrior.rc` in the taskrc.
+pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Result<()> {
     let s = signed(dir)?;
-    // Read before anything changes: a token may lack account:read.
-    let client = if on { Some(s.client(dir).await?) } else { None };
-    let now = s
+    s.device_only()?;
+    let key = local_key(dir)?;
+    let (client_id, _) = s.client(dir).await?;
+    let t = s
         .api
-        .set_taskwarrior(&s.session, on)
+        .create_token(&s.session, TOKEN_NAME, &[], TokenExpiry::Never)
         .await
         .map_err(|e| s.err(dir, e))?;
-    if !now {
-        if json {
-            return print_json(&serde_json::json!({ "allow_taskwarrior": false }));
+    let settings = taskwarrior::settings(&s.server, &t.token, &client_id.to_string(), &key);
+    let path = dir.join(files::TASKWARRIOR_RC_FILE);
+    // With `--print`, a `taskwarrior.rc` already here gets the new token
+    // too (one token per CLI), so the local Taskwarrior keeps working.
+    if !print || path.exists() {
+        let text = format!("{TASKWARRIOR_RC_FIRST_LINE}\n{}", settings.taskrc());
+        let written = files::write_private(
+            dir,
+            files::TASKWARRIOR_RC_FILE,
+            "Taskwarrior settings file",
+            &text,
+        );
+        if let Err(e) = written {
+            // Nothing uses the new token yet.
+            let _ = s.api.revoke(&s.session, t.id).await;
+            return Err(e);
         }
-        println!("Allow Taskwarrior is off: no Taskwarrior can sync with this account.");
+    }
+    // After the new settings are written, so Taskwarrior always has a
+    // token that works.
+    replace_taskwarrior_token(dir, &s, t.id).await?;
+    if print {
+        // `--print` conflicts with `--json`.
+        print!("{}", settings.taskrc());
         return Ok(());
     }
-    let (client_id, format) = match client {
-        Some(c) => c,
-        None => s.client(dir).await?,
-    };
+    let rc_file = std::path::absolute(&path).unwrap_or(path);
+    let line = taskrc::include_line(&rc_file);
+    let found = taskrc::find_taskrc(&env, home_dir().as_deref());
+    let mut changed = false;
+    let mut included = false;
+    if let Some(p) = &found {
+        let text = std::fs::read_to_string(p)
+            .map_err(|e| anyhow!("cannot read {}: {:?}", p.display(), e.kind()))?;
+        if taskrc::has_include(&text, &line) {
+            included = true;
+        } else if yes
+            || (!json
+                && prompt::ask_about(&format!("Add this line to {}?", p.display()), &line)
+                    .unwrap_or(false))
+        {
+            taskrc::replace(p, &taskrc::with_include(&text, &line))?;
+            changed = true;
+            included = true;
+        }
+    }
     if json {
         return print_json(&serde_json::json!({
-            "allow_taskwarrior": true,
-            "server": s.server.as_str(),
-            "client_id": client_id,
-            "key_format": format,
+            "rc_file": rc_file,
+            "token_id": t.id,
+            "token_name": TOKEN_NAME,
+            "taskrc": found,
+            "taskrc_changed": changed,
         }));
     }
-    println!("Allow Taskwarrior is on. Taskwarrior's settings:");
-    println!("sync.server.url={}", s.server);
-    println!("sync.server.client_id={client_id}");
-    if format == KeyFormat::Raw as u8 {
-        println!("sync.encryption_secret: run `prio key show --raw --yes-show-key`");
-    } else {
-        println!(
-            "This account's key can't be typed into Taskwarrior: run `prio key rotate` first."
-        );
+    match found {
+        None => {
+            println!(
+                "No taskrc found (looked at $TASKRC, ~/.taskrc and $XDG_CONFIG_HOME/task/taskrc)."
+            );
+            println!(
+                "Add this line to your taskrc, or run `prio taskwarrior --print` to see the settings:"
+            );
+            println!("{line}");
+        }
+        Some(_) if included => println!("{TASKWARRIOR_DONE}"),
+        Some(p) => println!(
+            "{} wasn't changed. Add the line above to it, then run `task sync`.",
+            p.display()
+        ),
     }
     Ok(())
+}
+
+/// Records `id` as Taskwarrior's token in `taskwarrior.json`, after
+/// removing the one recorded before. An earlier token that is gone already
+/// counts as removed; an id that is no longer a Taskwarrior token is left
+/// alone.
+async fn replace_taskwarrior_token(dir: &Path, s: &Signed, id: i64) -> Result<()> {
+    if let Some(old) = files::read_taskwarrior(dir).filter(|o| o.token_id != id) {
+        let old = old.token_id;
+        let listed = s
+            .api
+            .sessions(&s.session)
+            .await
+            .map(|l| l.into_iter().find(|x| x.id == old));
+        let removed = match listed {
+            Ok(None) => Ok(()),
+            Ok(Some(x)) if !is_taskwarrior(&x) => Ok(()),
+            Ok(Some(_)) => match s.api.revoke(&s.session, old).await {
+                Err(PrioError::Account { status: 404, .. }) => Ok(()),
+                r => r,
+            },
+            Err(e) => Err(e),
+        };
+        match removed {
+            Ok(()) => {}
+            Err(e @ PrioError::SignedOut) => return Err(s.err(dir, e)),
+            Err(e) => eprintln!(
+                "warning: couldn't remove the earlier Taskwarrior token {old} ({e}): run `prio token rm {old}`"
+            ),
+        }
+    }
+    files::write_taskwarrior(dir, &files::TaskwarriorFile { token_id: id })
 }
 
 /// `prio key rotate --abort`: drops a pending rotation (this device's or
@@ -1830,6 +1924,12 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
         Some(p) => p,
         None => prompt::secret("Password: ")?,
     };
+    // The rotation revokes every token, Taskwarrior's too.
+    let taskwarrior_out = s
+        .api
+        .sessions(&s.session)
+        .await
+        .is_ok_and(|l| l.iter().any(is_taskwarrior));
     let old = |avoid_snapshots| {
         SyncConfig::session(
             &s.server,
@@ -1908,6 +2008,10 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
         ),
     };
     adopt_key(dir, &s.server, &me.email, pending, format, &new_key)?;
+    // Its token is gone.
+    if let Err(e) = files::remove(dir, files::TASKWARRIOR_FILE) {
+        eprintln!("warning: {e}");
+    }
     let cfg = SyncConfig::session(&s.server, &s.session, pending, &new_key, format, false);
     let moved = engine.rejoin(cfg).await.map_err(|e| {
         anyhow!(
@@ -1915,6 +2019,9 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
         )
     })?;
     if json {
+        if taskwarrior_out {
+            eprintln!("{TASKWARRIOR_ROTATED}");
+        }
         return print_json(&serde_json::json!({
             "client_id": pending,
             "key_format": format as u8,
@@ -1928,10 +2035,8 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
     println!(
         "Replaced the encryption key. Your other devices are signed out: sign in on each with the new words."
     );
-    if me.allow_taskwarrior {
-        println!(
-            "Allow Taskwarrior was turned off: `prio taskwarrior on` turns it on with the new settings."
-        );
+    if taskwarrior_out {
+        println!("{TASKWARRIOR_ROTATED}");
     }
     Ok(())
 }
@@ -1971,7 +2076,7 @@ mod tests {
         let url = prio_core::test_support::http_server(move |path| {
             let body = if path.ends_with("/me") {
                 format!(
-                    r#"{{"email":"e@example.test","email_verified":false,"client_id":"{id}","key_format":2,"allow_taskwarrior":false}}"#
+                    r#"{{"email":"e@example.test","email_verified":false,"client_id":"{id}","key_format":2}}"#
                 )
             } else if path.ends_with("/info") {
                 format!(

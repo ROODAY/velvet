@@ -2,7 +2,7 @@
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum PrioError {
-    #[error("invalid input: {0}")]
+    #[error("{0}")]
     InvalidInput(String),
     #[error("not found: {0}")]
     NotFound(String),
@@ -83,6 +83,14 @@ impl PrioError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_input_displays_the_message_alone() {
+        assert_eq!(
+            PrioError::InvalidInput("a subtask can't repeat".into()).to_string(),
+            "a subtask can't repeat"
+        );
+    }
 
     #[test]
     fn taskchampion_errors_never_carry_a_session_token() {

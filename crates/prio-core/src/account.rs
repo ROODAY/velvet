@@ -137,7 +137,6 @@ pub struct Me {
     pub email_verified: bool,
     pub client_id: Uuid,
     pub key_format: u8,
-    pub allow_taskwarrior: bool,
 }
 
 /// One entry of `GET sessions`.
@@ -454,23 +453,6 @@ impl<H: Http> AccountApi<H> {
         self.send("POST", "password/check", Some(session), Some(body))
             .await?;
         Ok(())
-    }
-
-    /// Turns the plain route (Allow Taskwarrior) on or off; the new setting.
-    pub async fn set_taskwarrior(&self, session: &Session, on: bool) -> Result<bool> {
-        let resp = self
-            .send(
-                "POST",
-                "taskwarrior",
-                Some(session),
-                Some(json!({ "on": on })),
-            )
-            .await?;
-        #[derive(Deserialize)]
-        struct Body {
-            allow_taskwarrior: bool,
-        }
-        Ok(parse::<Body>(&resp)?.allow_taskwarrior)
     }
 
     /// Confirms the address with the token from a verification link.
@@ -837,21 +819,11 @@ mod tests {
             email_verified: true,
             client_id: Uuid::nil(),
             key_format: 2,
-            allow_taskwarrior: false,
         };
         let v = serde_json::to_value(&me).unwrap();
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(
-            keys,
-            [
-                "allow_taskwarrior",
-                "client_id",
-                "email",
-                "email_verified",
-                "key_format"
-            ]
-        );
+        assert_eq!(keys, ["client_id", "email", "email_verified", "key_format"]);
         assert_eq!(v["key_format"], json!(2));
         assert_eq!(v["client_id"], json!(Uuid::nil().to_string()));
 

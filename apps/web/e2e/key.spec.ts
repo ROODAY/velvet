@@ -1,8 +1,8 @@
 // Settings → Account and devices → Encryption key (show it behind the password, replace it, cancel an unfinished
-// replacement) and Taskwarrior.
+// replacement) and Set up Taskwarrior.
 import type { Browser, Locator, Page, Route } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
-import type { AccountState, Me, SignInStep, SyncState } from "../src/engine/rpc";
+import type { AccountState, SignInStep, SyncState } from "../src/engine/rpc";
 import { TEST_PASSWORD, expect, openApp, signUp, test } from "./fixtures";
 
 const WRONG_PASSWORD = "not the password at all";
@@ -10,7 +10,6 @@ const SAVE_WORDS = "Save these in your password manager. Without them, nobody ca
 const ROTATION =
   "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
 const ROTATED = "This account's encryption key was replaced on another device: enter the new one.";
-const TASKWARRIOR_OFF = "Allow Taskwarrior was turned off. Turn it on again for the new settings.";
 const PAUSED = "Sync paused: your encryption key is being replaced.";
 
 // Every console line of every page of the current test (page and engine worker), checked after each test: none may
@@ -61,7 +60,6 @@ const exec = (page: Page, command: Command) => page.evaluate((c) => window.__pri
 const add = (page: Page, title: string) => exec(page, { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } });
 const sync = (page: Page) => page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }));
 const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
-const me = (page: Page) => page.evaluate(() => window.__prio!.call<Me>({ op: "me" }));
 const showKey = (page: Page) => page.evaluate((password) => window.__prio!.call<{ words: string; raw: string }>({ op: "showKey", password }), TEST_PASSWORD);
 const taskTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: new RegExp(`^${text}$`) });
 const tasks = (page: Page) =>
@@ -160,7 +158,6 @@ test("replace key: the other browser is signed out, signs in with the new words,
     await expect(taskTitle(b, "Shared")).toBeVisible({ timeout: 15_000 });
     const old = await account(a);
     secrets.push((await showKey(a)).raw);
-    await a.evaluate(() => window.__prio!.call({ op: "setTaskwarrior", on: true }));
 
     // B edits while offline: the edit is only on B when the key is replaced.
     await b.context().setOffline(true);
@@ -181,8 +178,6 @@ test("replace key: the other browser is signed out, signs in with the new words,
     secrets.push(next.raw, next.words);
     expect(await shownWords(words)).toBe(next.words);
     await expect(section.getByText(SAVE_WORDS)).toBeVisible();
-    await expect(section.getByText(TASKWARRIOR_OFF)).toBeVisible();
-    expect((await me(a)).allow_taskwarrior).toBe(false);
     expect((await account(a))!.clientId).not.toBe(old!.clientId);
     const done = section.getByRole("button", { name: "Done" });
     await expect(done).toBeDisabled();
@@ -198,7 +193,7 @@ test("replace key: the other browser is signed out, signs in with the new words,
     await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
     await settings.getByRole("button", { name: "Sign in" }).click();
     await expect(settings.getByText(ROTATED)).toBeVisible({ timeout: 15_000 });
-    await settings.getByRole("textbox", { name: "Encryption key" }).fill(next.words);
+    await settings.locator("input, textarea").and(settings.getByLabel("Encryption key")).fill(next.words);
     await settings.getByRole("button", { name: "Continue" }).click();
     await expect(b.getByTestId("snackbar")).toHaveText("1 change from this device was added after the key change.", { timeout: 15_000 });
     await expect(settings.getByText(`Signed in as ${email} on`)).toBeVisible();
@@ -312,7 +307,6 @@ test("an unknown replacement that went through settles on the next sync and says
   await signedUpWithTask(page, "Mine");
   const old = (await account(page))!;
   secrets.push((await showKey(page)).raw);
-  await page.evaluate(() => window.__prio!.call({ op: "setTaskwarrior", on: true }));
   const dialog = await openAccount(page);
   const section = dialog.getByRole("region", { name: "Encryption key" });
 
@@ -323,16 +317,10 @@ test("an unknown replacement that went through settles on the next sync and says
 
   expect((await sync(page)).status).toBe("idle");
   await expect(section.getByText(UNKNOWN)).toHaveCount(0);
-  await expect(
-    section.getByText(
-      `${WENT_THROUGH} ${TASKWARRIOR_OFF}`,
-    ),
-  ).toBeVisible();
+  await expect(section.getByText(WENT_THROUGH)).toBeVisible();
   const next = await showKey(page);
   secrets.push(next.raw, next.words);
   expect((await account(page))!.clientId).not.toBe(old.clientId);
-  // The dialog read the account again: Taskwarrior is off.
-  await expect(dialog.getByRole("region", { name: "Taskwarrior" }).getByRole("switch", { name: "Allow Taskwarrior" })).not.toBeChecked();
 });
 
 test("an unfinished rotation is cancelled from Settings", async ({ freshPage: a }) => {
@@ -382,30 +370,119 @@ test("an unfinished rotation is cancelled from Settings", async ({ freshPage: a 
   }
 });
 
-test("taskwarrior on shows the settings and off hides them", async ({ freshPage: page }) => {
-  await openApp(page, { paired: false });
-  await signUp(page);
-  await page.getByTestId("list-card").first().waitFor();
-  const acct = (await account(page))!;
+const TW_SIGNED_OUT_BY_KEY =
+  "Taskwarrior was signed out. To set it up again: sync it first if you can, then move ~/.task/taskchampion.sqlite3 aside, set it up here again, and run task sync.";
+const TW_SIGNED_OUT_BY_PASSWORD = "Taskwarrior was signed out. Set it up again here.";
 
+/** Set up Taskwarrior in the open Account dialog; resolves to the shown settings (pushed to `secrets`). */
+async function setUpTaskwarrior(page: Page, dialog: Locator): Promise<{ url: string; clientId: string; secret: string }> {
+  const section = dialog.getByRole("region", { name: "Taskwarrior" });
+  await section.getByRole("button", { name: "Set up Taskwarrior" }).click();
+  const prompt = page.getByRole("dialog", { name: "Set up Taskwarrior" });
+  await prompt.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await prompt.getByRole("button", { name: "Set up", exact: true }).click();
+  await expect(prompt).toBeHidden();
+  await expect(section.getByText("Add these lines to your taskrc, then run task sync:")).toBeVisible();
+  const value = (name: string) => section.getByRole("listitem").filter({ hasText: name }).locator("p").nth(1).innerText();
+  const shown = { url: await value("sync.server.url"), clientId: await value("sync.server.client_id"), secret: await value("sync.encryption_secret") };
+  secrets.push(shown.url, shown.secret);
+  return shown;
+}
+
+const taskwarriorRows = (dialog: Locator) =>
+  dialog.getByRole("list", { name: "Devices and tokens" }).getByRole("listitem").filter({ hasText: /^Taskwarrior/ });
+
+test("set up Taskwarrior adds a device and shows the settings", async ({ freshPage: page }) => {
+  await signedUpWithTask(page, "Mine");
+  const acct = (await account(page))!;
+  const key = await showKey(page);
+  secrets.push(key.raw, key.words);
   const dialog = await openAccount(page);
   const section = dialog.getByRole("region", { name: "Taskwarrior" });
-  const toggle = section.getByRole("switch", { name: "Allow Taskwarrior" });
-  await expect(toggle).not.toBeChecked();
-  await expect(section.getByText("Turning it off cuts every Taskwarrior at once.")).toBeVisible();
-  await expect(section.getByText("sync.server.url")).toHaveCount(0);
+  await expect(
+    section.getByText("Use Taskwarrior 3 with this account. Setting it up adds a device named Taskwarrior, which you can sign out from the devices list."),
+  ).toBeVisible();
+  await expect(taskwarriorRows(dialog)).toHaveCount(0);
 
-  await toggle.click();
-  await expect(toggle).toBeChecked();
-  await expect(section.getByText("sync.server.url")).toBeVisible();
-  await expect(section.getByText(acct.server, { exact: true })).toBeVisible();
-  await expect(section.getByText("sync.server.client_id")).toBeVisible();
-  await expect(section.getByText(acct.clientId, { exact: true })).toBeVisible();
-  await expect(section.getByText("sync.encryption_secret: your encryption key's 43-character form (Show encryption key above)")).toBeVisible();
-  expect((await me(page)).allow_taskwarrior).toBe(true);
+  const shown = await setUpTaskwarrior(page, dialog);
+  for (const name of ["sync.server.url", "sync.server.client_id", "sync.encryption_secret"]) await expect(section.getByText(name, { exact: true })).toBeVisible();
+  expect(shown.url).toMatch(/\/s\/[A-Za-z0-9_-]+\/$/);
+  expect(shown.url.startsWith(acct.server)).toBe(true);
+  expect(shown.clientId).toBe(acct.clientId);
+  expect(shown.secret).toBe(key.raw);
+  await expect(taskwarriorRows(dialog)).toHaveCount(1);
 
-  await toggle.click();
-  await expect(toggle).not.toBeChecked();
+  await section.getByRole("button", { name: "Hide" }).click();
   await expect(section.getByText("sync.server.url")).toHaveCount(0);
-  expect((await me(page)).allow_taskwarrior).toBe(false);
+  await expect(section.getByText(shown.secret)).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Set up Taskwarrior" })).toBeVisible();
+});
+
+test("set up Taskwarrior again keeps the old token listed", async ({ freshPage: page }) => {
+  await signedUpWithTask(page, "Mine");
+  secrets.push((await showKey(page)).raw);
+  const dialog = await openAccount(page);
+  const first = await setUpTaskwarrior(page, dialog);
+  await dialog.getByRole("region", { name: "Taskwarrior" }).getByRole("button", { name: "Hide" }).click();
+  const second = await setUpTaskwarrior(page, dialog);
+  expect(second.url).not.toBe(first.url);
+  await expect(taskwarriorRows(dialog)).toHaveCount(2);
+});
+
+test("a key replacement says Taskwarrior was signed out", async ({ freshPage: page }) => {
+  test.setTimeout(120_000);
+  await signedUpWithTask(page, "Mine");
+  secrets.push((await showKey(page)).raw);
+  const dialog = await openAccount(page);
+  await setUpTaskwarrior(page, dialog);
+  // Closing the dialog drops the shown settings (Settings stays open under it).
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Account and devices" }).click();
+  const again = page.getByRole("dialog", { name: "Account and devices" });
+  await expect(again.getByRole("region", { name: "Taskwarrior" }).getByText("sync.server.url")).toHaveCount(0);
+
+  const section = again.getByRole("region", { name: "Encryption key" });
+  await section.getByRole("button", { name: "Replace encryption key" }).click();
+  const prompt = page.getByRole("dialog", { name: "Replace encryption key?" });
+  await prompt.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+  await prompt.getByRole("button", { name: "Replace key" }).click();
+  await expect(section.getByRole("list", { name: "Your 24 words" }).getByRole("listitem")).toHaveCount(24, { timeout: 60_000 });
+  const next = await showKey(page);
+  secrets.push(next.raw, next.words);
+  await expect(section.getByText(TW_SIGNED_OUT_BY_KEY)).toBeVisible();
+  await expect(taskwarriorRows(again)).toHaveCount(0);
+});
+
+test("a key replacement without Taskwarrior says nothing of it, and a password change that signs it out says so", async ({ freshPage: page }) => {
+  test.setTimeout(120_000);
+  await signedUpWithTask(page, "Mine");
+  secrets.push((await showKey(page)).raw);
+  const dialog = await openAccount(page);
+  await setUpTaskwarrior(page, dialog);
+
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  const change = page.getByRole("dialog", { name: "Change password" });
+  const next = "a new password that is long enough";
+  secrets.push(next);
+  await change.getByLabel("Current password").fill(TEST_PASSWORD);
+  await change.getByLabel("New password").fill(next);
+  await expect(change.getByRole("checkbox", { name: /^Taskwarrior \(token\)/ })).toBeChecked();
+  await change.getByRole("button", { name: "Change" }).click();
+  await expect(change).toBeHidden();
+  const section = dialog.getByRole("region", { name: "Taskwarrior" });
+  await expect(section.getByText(TW_SIGNED_OUT_BY_PASSWORD)).toBeVisible();
+  await expect(section.getByText("sync.server.url")).toHaveCount(0);
+  await expect(taskwarriorRows(dialog)).toHaveCount(0);
+
+  // No Taskwarrior token left: a key replacement doesn't mention it.
+  const keySection = dialog.getByRole("region", { name: "Encryption key" });
+  await keySection.getByRole("button", { name: "Replace encryption key" }).click();
+  const prompt = page.getByRole("dialog", { name: "Replace encryption key?" });
+  await prompt.getByLabel("Password", { exact: true }).fill(next);
+  await prompt.getByRole("button", { name: "Replace key" }).click();
+  await expect(keySection.getByRole("list", { name: "Your 24 words" }).getByRole("listitem")).toHaveCount(24, { timeout: 60_000 });
+  const k = await page.evaluate((password) => window.__prio!.call<{ words: string; raw: string }>({ op: "showKey", password }), next);
+  secrets.push(k.raw, k.words);
+  await expect(keySection.getByText(TW_SIGNED_OUT_BY_KEY)).toHaveCount(0);
 });

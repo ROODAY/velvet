@@ -1,5 +1,5 @@
 //! The account encryption key: 32 random bytes with two written forms
-//! (24 words, 43-character raw) and two secret formats.
+//! (24 words, 43-character raw) and one secret format.
 //!
 //! Error messages never contain any part of the input, only positions.
 
@@ -20,9 +20,6 @@ impl std::fmt::Debug for EncryptionKey {
 /// How a key becomes the bytes TaskChampion encrypts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyFormat {
-    /// Format 1: the 32 raw bytes (what Prio 0.3's keys used; migrated
-    /// accounts keep it).
-    Legacy = 1,
     /// Format 2: the ASCII bytes of the 43-character raw string.
     ///
     /// This matches Taskwarrior 3, so `task` can sync the same account with
@@ -42,7 +39,6 @@ pub enum KeyFormat {
 impl KeyFormat {
     pub fn from_u8(n: u8) -> Result<KeyFormat> {
         match n {
-            1 => Ok(KeyFormat::Legacy),
             2 => Ok(KeyFormat::Raw),
             _ => Err(PrioError::InvalidInput("unknown key format".into())),
         }
@@ -54,10 +50,6 @@ impl KeyFormat {
 pub struct ParsedKey {
     pub key: EncryptionKey,
 }
-
-/// What a pasted Prio 0.3 key (`prio1:…`) gets. Only this prefix check is
-/// left of that form.
-pub const KEY_FROM_03: &str = "Keys from Prio 0.3 can't be used. Enter the 24 words, or set this device up with a code from a signed-in device.";
 
 fn bad(msg: &str) -> PrioError {
     PrioError::InvalidInput(format!("invalid key: {msg}"))
@@ -86,7 +78,6 @@ impl EncryptionKey {
 
     pub fn secret(&self, format: KeyFormat) -> Vec<u8> {
         match format {
-            KeyFormat::Legacy => self.0.to_vec(),
             KeyFormat::Raw => self.to_raw().into_bytes(),
         }
     }
@@ -136,22 +127,15 @@ pub fn parse_raw(input: &str) -> Result<EncryptionKey> {
     raw_key(input.trim())?.ok_or_else(|| bad("expected the 43-character key"))
 }
 
-/// Accepts the 43-character raw key or 24 words. A Prio 0.3 key gets
-/// [`KEY_FROM_03`], a Prio 0.3 link [`LINK_FROM_03`](crate::pairing::LINK_FROM_03).
+/// Accepts the 43-character raw key or 24 words.
 pub fn parse_key(input: &str) -> Result<ParsedKey> {
     let t = input.trim();
-    if crate::pairing::is_link_from_03(t) {
-        return Err(PrioError::InvalidInput(crate::pairing::LINK_FROM_03.into()));
-    }
     if t.get(..7)
         .is_some_and(|p| p.eq_ignore_ascii_case("prio://"))
     {
         return Err(bad(
             "this is a pairing code: use it to set up the device, not as a key",
         ));
-    }
-    if t.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("prio1:")) {
-        return Err(PrioError::InvalidInput(KEY_FROM_03.into()));
     }
     if let Some(key) = raw_key(t)? {
         return Ok(ParsedKey { key });
@@ -275,10 +259,8 @@ mod tests {
     #[test]
     fn formats() {
         let k = key(0x11);
-        assert_eq!(k.secret(KeyFormat::Legacy), vec![0x11; 32]);
         assert_eq!(k.secret(KeyFormat::Raw), k.to_raw().as_bytes());
         assert_eq!(k.secret(KeyFormat::Raw).len(), 43);
-        assert_eq!(KeyFormat::from_u8(1).unwrap(), KeyFormat::Legacy);
         assert_eq!(KeyFormat::from_u8(2).unwrap(), KeyFormat::Raw);
         assert!(KeyFormat::from_u8(3).is_err());
     }
@@ -302,28 +284,32 @@ mod tests {
     }
 
     #[test]
-    fn prio1_key_gets_the_03_message() {
+    fn from_u8_refuses_1() {
+        assert!(matches!(
+            KeyFormat::from_u8(1),
+            Err(PrioError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn a_prio1_key_is_just_not_a_key() {
         for input in ["prio1:abc", " prio1:abc\n", "PRIO1:abc"] {
+            let e = err(input);
+            assert!(!e.contains("0.3"), "{input}: {e}");
             assert_eq!(
-                err(input),
-                "Keys from Prio 0.3 can't be used. Enter the 24 words, or set this device up with a code from a signed-in device."
+                e, "invalid key: not a key: enter the 24 words or the 43-character key",
+                "{input}"
             );
-            assert_eq!(err(input), KEY_FROM_03);
         }
     }
 
     #[test]
-    fn join_link_gets_the_03_link_message() {
+    fn a_join_link_is_just_a_link() {
         for input in ["prio://join?key=x", " Prio://JOIN?key=x\n", "prio://join"] {
-            assert_eq!(
-                err(input),
-                "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.",
-                "{input}"
-            );
-            assert_eq!(err(input), crate::pairing::LINK_FROM_03);
+            let e = err(input);
+            assert!(!e.contains("0.3"), "{input}: {e}");
+            assert!(e.contains("this is a pairing code"), "{input}: {e}");
         }
-        // Any other link is still a pairing code.
-        assert!(err("prio://joinx?key=x").contains("this is a pairing code"));
     }
 
     #[test]

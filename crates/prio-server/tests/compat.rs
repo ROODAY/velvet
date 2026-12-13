@@ -1,15 +1,17 @@
 //! prio-server opens a data directory a stock `taskchampion-sync-server`
-//! 0.7.1 wrote, and syncs on from it. Skipped locally when the stock binary
+//! 0.7.1 wrote, as is: its client ids are orphans (no account owns them),
+//! and their data is intact. Skipped locally when the stock binary
 //! isn't installed (`$TASKCHAMPION_SYNC_SERVER`, `PATH` or `~/.cargo/bin`);
 //! required under `CI`.
 
 mod common;
 
-use common::{StockServer, TestServer};
+use common::{StockServer, TestServer, WEB_URL};
 use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::test_support::{PlainClient, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
+use prio_server::Config;
 use tempfile::TempDir;
 
 fn new_task(title: &str) -> NewTask {
@@ -58,13 +60,29 @@ async fn opens_a_stock_0_7_1_data_directory() {
     a.sync(account.config(false)).await.unwrap();
     drop(stock);
 
-    // 2. prio-server takes it over, the client id an account's with Allow
-    // Taskwarrior on (as `admin create-user --client-id` makes it).
+    // 2. prio-server opens it. No account owns the stock client id: the
+    // operator's `orphans` lists it.
     let prio = TestServer::start_in(dir.path(), |_| {}).await;
+    let mut cfg = Config::new(dir.path().to_path_buf());
+    cfg.web_url = WEB_URL.to_string();
+    let orphans = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        prio_server::admin::run(&["orphans".to_string()], &cfg, &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        orphans,
+        format!("{}\n1 orphaned client id\n", account.client_id)
+    );
+
+    // Its data is intact: given to an account here in the database (no
+    // command does that since 0.5), a session syncs on from it.
     let owner = prio.account(account.client_id).await;
-    assert!(prio.db.set_allow_taskwarrior(owner.id, true).await.unwrap());
+    let (_, token) = prio.session(&owner).await;
     let mut cfg = account.config(false);
-    cfg.url = prio.base.clone();
+    cfg.url = prio.s(&token);
 
     // 3. A second device joins through prio-server and sees the stock data;
     // its change reaches the first device.

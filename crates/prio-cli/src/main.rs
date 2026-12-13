@@ -3,12 +3,13 @@
 mod account_cmd;
 mod files;
 mod prompt;
+mod taskrc;
 
 use account_cmd::{LoginArgs, LoginMode, SyncMode};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use files::create_data_dir;
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use prio_core::index::Index;
@@ -242,10 +243,20 @@ enum Cmd {
         #[command(subcommand)]
         cmd: KeyCmd,
     },
-    /// Turn Allow Taskwarrior on (shows Taskwarrior's settings) or off.
+    /// Set up Taskwarrior as a device: makes it an agent token (`sync`
+    /// only, never expiring), writes its settings to `taskwarrior.rc` in the
+    /// data dir, and offers to add an `include` line for it to your taskrc.
+    /// Run it again to replace the token; the earlier one is removed.
     Taskwarrior {
-        #[arg(value_enum)]
-        state: OnOff,
+        /// Print the three settings instead of writing `taskwarrior.rc` (for
+        /// a Taskwarrior on another machine, or in WSL). They hold the
+        /// token and the key. A `taskwarrior.rc` already here is updated
+        /// too, so it keeps working.
+        #[arg(long, conflicts_with = "yes")]
+        print: bool,
+        /// Add the include line to the taskrc without asking.
+        #[arg(long)]
+        yes: bool,
     },
     /// Show the sync server. To use another one, run `prio login --server <url>`.
     Server {
@@ -288,7 +299,7 @@ enum TokenCmd {
         /// What the token is for (1 to 100 characters).
         name: String,
         /// A scope besides `sync` (always included): account:read,
-        /// devices:write, tokens:write, pair, taskwarrior. Repeatable.
+        /// devices:write, tokens:write, pair. Repeatable.
         #[arg(long = "scope", value_name = "SCOPE")]
         scopes: Vec<String>,
         /// 30 or 90 (days), or a date (YYYY-MM-DD): the last day the token
@@ -324,14 +335,21 @@ enum KeyCmd {
     },
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
-enum OnOff {
-    On,
-    Off,
+/// The command line. `--json` is global, which clap's `conflicts_with` on a
+/// subcommand's argument doesn't see, so `--print` checks it here.
+fn parse() -> Result<Cli, clap::Error> {
+    let cli = Cli::try_parse()?;
+    if cli.json && matches!(cli.cmd, Cmd::Taskwarrior { print: true, .. }) {
+        return Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "the argument '--print' cannot be used with '--json'",
+        ));
+    }
+    Ok(cli)
 }
 
 fn main() {
-    let cli = match Cli::try_parse() {
+    let cli = match parse() {
         Ok(c) => c,
         Err(e) => {
             let code = i32::from(e.use_stderr());
@@ -431,9 +449,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Key {
             cmd: KeyCmd::Show { yes_show_key, raw },
         } => account_cmd::key_show(&dir, json, yes_show_key, raw),
-        Cmd::Taskwarrior { state } => {
-            account_cmd::taskwarrior(&dir, json, matches!(state, OnOff::On)).await
-        }
+        Cmd::Taskwarrior { print, yes } => account_cmd::taskwarrior(&dir, json, print, yes).await,
         cmd => {
             create_data_dir(&dir)?;
             let cfg = EngineConfig::local();

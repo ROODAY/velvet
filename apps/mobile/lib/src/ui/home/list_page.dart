@@ -82,10 +82,10 @@ class StarredPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final scope = PrioScope.of(context);
     return ListenableBuilder(
-      listenable: scope.views,
+      listenable: Listenable.merge([scope.views, scope.sync]),
       builder: (context, _) {
         final tasks = scope.views.starred;
-        return _PageScroll(
+        final page = _PageScroll(
           card: _ListCard(
             title: 'Starred',
             // The engine has one fixed order for starred tasks and no command
@@ -101,6 +101,12 @@ class StarredPage extends StatelessWidget {
                   ]
                 : [for (final t in tasks) TaskRow(t, key: ValueKey(t.id))],
           ),
+        );
+        // Pull down to sync, on a synced device only.
+        if (scope.settings.mode != DeviceMode.synced) return page;
+        return RefreshIndicator(
+          onRefresh: () => scope.sync.syncNow(reason: 'pull'),
+          child: page,
         );
       },
     );

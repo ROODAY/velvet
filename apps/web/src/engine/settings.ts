@@ -2,7 +2,8 @@
 // reads it: the session token and the encryption key never leave the worker this way.
 
 /** The account this device signs in to (never the token or the key). */
-export type AccountRecord = { email: string; clientId: string; keyFormat: 1 | 2 };
+/** `keyFormat` is always 2: a record with another (Prio 0.4 and older kept 1 too) reads as no account. */
+export type AccountRecord = { email: string; clientId: string; keyFormat: 2 };
 
 /** The core's `PendingKey` JSON: a key rotation's new key, kept until its commit's outcome is known. */
 export type PendingKey = { client_id: string; old_client_id: string; key: string };
@@ -24,17 +25,11 @@ export type SettingsMap = {
 
 export type SettingName = keyof SettingsMap;
 
-/**
- * Where Prio 0.3.x kept its `prio1:` sync key. Cleanup only: nothing reads it; a successful sign-in and forgetting this
- * device's account delete it.
- */
-export const STALE_03_KEY = "syncKey";
-
 export interface Settings {
   /** The value, or null when it is missing or not of its type. */
   get<K extends SettingName>(name: K): Promise<SettingsMap[K] | null>;
   put<K extends SettingName>(name: K, value: SettingsMap[K]): Promise<void>;
-  del(name: SettingName | typeof STALE_03_KEY): Promise<void>;
+  del(name: SettingName): Promise<void>;
   /** Removes every setting. */
   clearAll(): Promise<void>;
 }
@@ -57,7 +52,7 @@ const valid: { [K in SettingName]: (v: unknown) => v is SettingsMap[K] } = {
   lastClientId: isString,
   mode: (v): v is "local" => v === "local",
   account: (v): v is AccountRecord =>
-    isObject(v) && isString(v.email) && isString(v.clientId) && (v.keyFormat === 1 || v.keyFormat === 2),
+    isObject(v) && isString(v.email) && isString(v.clientId) && v.keyFormat === 2,
   pendingKey: (v): v is PendingKey => isObject(v) && isString(v.client_id) && isString(v.old_client_id) && isString(v.key),
 };
 

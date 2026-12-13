@@ -7,6 +7,7 @@ import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/settings.dart';
 import 'package:prio/src/state/sync_controller.dart';
 
+import '../support/fake_engine.dart';
 import 'golden_support.dart';
 
 void main() {
@@ -83,26 +84,54 @@ void main() {
     },
   );
 
+  FakeEngineApi accountEngine() => emptyEngine()
+    ..meResult = const MeDto(
+      email: 'me@example.com',
+      emailVerified: true,
+      clientId: 'fake-client',
+      keyFormat: 2,
+    )
+    ..sessionsResult = [
+      _session(1, 'Prio on Pixel 8', current: true),
+      _session(2, 'Prio on samsung SM-S918B'),
+      _session(3, 'laptop agent', kind: 'token', scopes: ['sync']),
+    ];
+
   goldenTest(
     'account_screen',
-    () => emptyEngine()
-      ..meResult = const MeDto(
-        email: 'me@example.com',
-        emailVerified: true,
-        clientId: 'fake-client',
-        keyFormat: 2,
-        allowTaskwarrior: false,
-      )
-      ..sessionsResult = [
-        _session(1, 'Prio on Pixel 8', current: true),
-        _session(2, 'Prio on samsung SM-S918B'),
-        _session(3, 'laptop agent', kind: 'token', scopes: ['sync']),
-      ],
+    accountEngine,
     account: _account,
     drive: (t) async {
       await t.tap(find.byIcon(Icons.settings_outlined));
       await t.pumpAndSettle();
       await tapText(t, 'Account and devices');
+    },
+  );
+
+  goldenTest(
+    'account_taskwarrior',
+    accountEngine,
+    account: _account,
+    drive: (t) async {
+      await t.tap(find.byIcon(Icons.settings_outlined));
+      await t.pumpAndSettle();
+      await tapText(t, 'Account and devices');
+      final list = find
+          .ancestor(of: find.text('Devices'), matching: find.byType(Scrollable))
+          .first;
+      final setUp = find.text('Set up Taskwarrior');
+      await t.scrollUntilVisible(setUp, 200, scrollable: list);
+      await t.pumpAndSettle();
+      await tapText(t, 'Set up Taskwarrior');
+      await t.enterText(
+        find.byKey(const ValueKey('password-field')),
+        'correct horse battery',
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Set up'));
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(find.text('Hide'), 200, scrollable: list);
+      await t.pumpAndSettle();
     },
   );
 }

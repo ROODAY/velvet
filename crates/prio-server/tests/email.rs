@@ -212,7 +212,7 @@ async fn reset_confirm(server: &TestServer, token: &str, new_password: &str) -> 
 async fn account(server: &TestServer, email: &str, verified: bool) -> i64 {
     let a = server
         .db
-        .create_account(email, "x", Uuid::new_v4(), 2, now_ms())
+        .create_account(email, "x", Uuid::new_v4(), now_ms())
         .await
         .unwrap();
     server.db.set_verified(a.id, verified).await.unwrap();
@@ -714,27 +714,6 @@ async fn missing_web_url_or_half_smtp_config_fails_start() {
     cfg.smtp_from = Some("not an address".into());
     assert!(err(cfg).contains("SMTP_FROM"));
     assert!(PrioServer::new(base()).is_ok());
-}
-
-/// The plain (Taskwarrior) route's answer for `client`: status and body.
-async fn plain(server: &TestServer, client: Uuid) -> (u16, Value) {
-    let a = answer(add_version(&server.base, client, Uuid::nil()).await).await;
-    (a.status, a.body)
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_plain_route_cannot_tell_a_decoy_from_an_unconfirmed_account() {
-    let m = mailing(true, true).await;
-    let s = &m.server;
-    let real = signup(s, "ana@example.com").await;
-    assert_eq!(real.status, 201);
-    let decoy = signup(s, "ana@example.com").await;
-    assert_eq!(decoy.status, 201);
-    let real = plain(s, client_of(&real)).await;
-    let decoy = plain(s, client_of(&decoy)).await;
-    assert_eq!(real.0, 403, "{}", real.1);
-    assert_eq!(real.1["error"], json!("email_unconfirmed"));
-    assert_eq!(decoy, real);
 }
 
 #[tokio::test(flavor = "multi_thread")]

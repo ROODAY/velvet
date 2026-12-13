@@ -7,7 +7,7 @@
 //
 // Android differences: `store` writes the secrets to `SecretStore` and the
 // account, the server and `lastClientId` to `AppSettings`, then sets the mode
-// synced; the stale 0.3.x key it deletes is `prioKey` (the web's `syncKey`).
+// synced.
 
 import 'package:flutter/foundation.dart';
 
@@ -198,7 +198,7 @@ const _hasTasks =
     'This account already has tasks: enter its 24 words or its key.';
 const _disabled = "This account is disabled. Ask the server's operator.";
 
-const _cancelled = 'invalid input: the sign-in was cancelled';
+const _cancelled = 'the sign-in was cancelled';
 
 PrioException _cancelledError() =>
     const PrioException('invalid_input', _cancelled);
@@ -244,7 +244,7 @@ class _Pending {
 }
 
 int _keyFormat(int n) {
-  if (n == 1 || n == 2) return n;
+  if (n == 2) return n;
   throw PrioException('corrupt', 'corrupt data: unknown key format $n');
 }
 
@@ -311,10 +311,7 @@ class SignIn {
   Future<SignInStep> _run(Future<SignInStep> Function(_Pending p) f) async {
     final p = _pending;
     if (p == null) {
-      throw const PrioException(
-        'invalid_input',
-        'invalid input: no sign-in is in progress',
-      );
+      throw const PrioException('invalid_input', 'no sign-in is in progress');
     }
     try {
       final step = await f(p);
@@ -598,7 +595,7 @@ class SignIn {
   }
 
   /// Rule 8: stores the sign-in, the session last, then the mode; then
-  /// deletes a stale 0.3.x key and settles a pending key.
+  /// settles a pending key.
   Future<void> _store(_Pending p, bool joined) async {
     // Cancelled while its join ran (cancel doesn't wait): its session is
     // revoked, so nothing may be stored.
@@ -625,7 +622,6 @@ class SignIn {
     settings.mode = DeviceMode.synced;
     // Signed in from here on: what's left only warns.
     try {
-      await secrets.deleteStale03Key(); // cleanup only: nothing reads it
       final pk = await secrets.pendingKey.read();
       if (pk != null) {
         // A pending key is settled by the account's client id; one of
@@ -647,10 +643,7 @@ class SignIn {
   /// What each step accepts.
   Future<SignInStep> _next(_Pending p, SignInChoice choice) async {
     _Stay refuse() => _Stay(
-      PrioException(
-        'invalid_input',
-        "invalid input: $choice doesn't answer this step",
-      ),
+      PrioException('invalid_input', "$choice doesn't answer this step"),
     );
     final step = p.step;
     switch (step) {
@@ -715,8 +708,7 @@ class SignIn {
   }
 
   /// Signs in with a pairing code (from Settings → Devices on another
-  /// device). One the core refuses (a 0.3.x link among them) throws its
-  /// error as it is.
+  /// device). One the core refuses throws its error as it is.
   Future<SignInStep> redeemCode(String code) async {
     final c = engine.parsePairCode(code);
     switch (c) {
@@ -732,13 +724,11 @@ class SignIn {
     }
   }
 
-  /// At the key step: the entered key. A key the core refuses (a 0.3.x key
-  /// among them) stays on the step, with its error.
+  /// At the key step: the entered key. A key the core refuses stays on the
+  /// step, with its error.
   Future<SignInStep> key(String text) => _run((p) async {
     if (p.step is! KeyStep) {
-      throw const _Stay(
-        PrioException('invalid_input', 'invalid input: no key is asked for'),
-      );
+      throw const _Stay(PrioException('invalid_input', 'no key is asked for'));
     }
     ParsedKeyDto parsed;
     try {

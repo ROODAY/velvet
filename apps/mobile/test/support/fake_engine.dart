@@ -63,6 +63,9 @@ class FakeEngineApi implements EngineApi {
   /// When set, the next call to a Future method throws it.
   PrioException? failNext;
 
+  /// When set and it returns an exception for a command, [exec] throws it.
+  PrioException? Function(CommandDto cmd)? refuseCommand;
+
   /// Like [failNext] but any object, for non-PrioException failures.
   Object? failNextRaw;
 
@@ -139,6 +142,10 @@ class FakeEngineApi implements EngineApi {
   /// [sessions]' default answer.
   List<SessionInfoDto> sessionsResult = const [];
 
+  /// When set, [sessionsResult] becomes this once a key replacement commits
+  /// (the server revokes the tokens).
+  List<SessionInfoDto>? sessionsAfterRotate;
+
   /// Emits a revision to listeners of [changes].
   void emitChange(int revision) => _changes.add(revision);
 
@@ -166,7 +173,11 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<CommandOutputDto> exec(CommandDto cmd) {
     commands.add(cmd);
-    return _async('exec', () => execResult);
+    return _async('exec', () {
+      final refusal = refuseCommand?.call(cmd);
+      if (refusal != null) throw refusal;
+      return execResult;
+    });
   }
 
   @override
@@ -223,7 +234,7 @@ class FakeEngineApi implements EngineApi {
     if (m == null) {
       throw const PrioException(
         'invalid_input',
-        'invalid input: invalid server URL: must start with http:// or '
+        'invalid server URL: must start with http:// or '
             'https://',
       );
     }
@@ -306,7 +317,6 @@ class FakeEngineApi implements EngineApi {
           emailVerified: true,
           clientId: signedInResult.clientId,
           keyFormat: signedInResult.keyFormat,
-          allowTaskwarrior: false,
         ),
   );
 
@@ -372,17 +382,6 @@ class FakeEngineApi implements EngineApi {
       );
 
   @override
-  Future<bool> setTaskwarrior(String server, String token, bool on) =>
-      _nextAsync(
-        FakeCall(
-          'setTaskwarrior',
-          server: server,
-          args: {'token': token, 'on': on},
-        ),
-        () => on,
-      );
-
-  @override
   Future<void> verifyResend(String server, String token) => _nextAsync(
     FakeCall('verifyResend', server: server, args: {'token': token}),
     () {},
@@ -424,7 +423,10 @@ class FakeEngineApi implements EngineApi {
       clientId: pending.clientId,
       args: {'token': token, 'password': password, 'pending': pending},
     ),
-    () => const CommittedDto.done(keyFormat: 2),
+    () {
+      if (sessionsAfterRotate case final after?) sessionsResult = after;
+      return const CommittedDto.done(keyFormat: 2);
+    },
   );
 
   @override
@@ -461,7 +463,7 @@ class FakeEngineApi implements EngineApi {
     FakeCall('parsePairCode', args: {'text': text}),
     () => throw const PrioException(
       'invalid_input',
-      'invalid input: invalid pairing code: expected a prio:// link',
+      'invalid pairing code: expected a prio:// link',
     ),
   );
 
@@ -469,6 +471,27 @@ class FakeEngineApi implements EngineApi {
   String pairLink(String server, String grant, String key) => _next(
     FakeCall('pairLink', server: server, args: {'grant': grant, 'key': key}),
     () => 'prio://pair?server=$server&grant=$grant&key=$key',
+  );
+
+  /// Default: the core's shape, the token in the url's path.
+  @override
+  TaskwarriorSettingsDto taskwarriorSettings(
+    String server,
+    String token,
+    String clientId,
+    String key,
+  ) => _next(
+    FakeCall(
+      'taskwarriorSettings',
+      server: server,
+      clientId: clientId,
+      args: {'token': token, 'key': key},
+    ),
+    () => TaskwarriorSettingsDto(
+      serverUrl: '$server/s/$token/',
+      clientId: clientId,
+      encryptionSecret: key,
+    ),
   );
 
   /// Default: strong (4), no warning.

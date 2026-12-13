@@ -17,6 +17,17 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+/// 0.4's `prio_core::account::Me`, whose `allow_taskwarrior` has no default.
+#[derive(serde::Deserialize)]
+#[allow(dead_code)]
+struct Me04 {
+    email: String,
+    email_verified: bool,
+    client_id: Uuid,
+    key_format: u8,
+    allow_taskwarrior: bool,
+}
+
 /// Longer than the tests' 300 ms coalescing window.
 const SETTLE: Duration = Duration::from_millis(600);
 
@@ -352,8 +363,6 @@ async fn token_scopes_are_enforced() {
     assert_eq!(refused.body["scope"], json!("account:read"));
     let refused = get(&s, "sessions", Some(&sync_only)).await;
     assert_eq!(refused.body["scope"], json!("account:read"));
-    let refused = post(&s, "taskwarrior", Some(&sync_only), json!({ "on": true })).await;
-    assert_eq!(refused.body["scope"], json!("taskwarrior"));
     let refused = post(
         &s,
         "tokens",
@@ -369,7 +378,33 @@ async fn token_scopes_are_enforced() {
     assert_eq!(me.body["email"], json!("ana@example.com"));
     assert_eq!(me.body["email_verified"], json!(false));
     assert_eq!(me.body["key_format"], json!(2));
+    let mut fields: Vec<&str> = me
+        .body
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        [
+            "allow_taskwarrior",
+            "client_id",
+            "email",
+            "email_verified",
+            "key_format"
+        ]
+    );
+    // 0.4 clients require `allow_taskwarrior`; it stays `false` until 1.0.
     assert_eq!(me.body["allow_taskwarrior"], json!(false));
+    let old: Me04 = serde_json::from_value(me.body.clone()).unwrap();
+    assert!(!old.allow_taskwarrior);
+    assert_eq!(old.key_format, 2);
+    // And 0.5's `Me` ignores it.
+    let new: prio_core::account::Me = serde_json::from_value(me.body.clone()).unwrap();
+    assert_eq!(new.email, "ana@example.com");
+    assert_eq!(new.key_format, 2);
     // The session list shows the token's scopes and marks the caller.
     let list = get(&s, "sessions", Some(&reader)).await;
     let list = list.body.as_array().unwrap();
@@ -410,6 +445,15 @@ async fn token_scopes_are_enforced() {
     )
     .await;
     assert_eq!((unknown.status, unknown.error()), (400, "unknown_scope"));
+    // Removed in 0.5.
+    let removed = post(
+        &s,
+        "tokens",
+        Some(&device),
+        json!({ "name": "x", "scopes": ["sync", "taskwarrior"] }),
+    )
+    .await;
+    assert_eq!((removed.status, removed.error()), (400, "unknown_scope"));
     let days = post(
         &s,
         "tokens",
@@ -582,7 +626,6 @@ async fn password_check_refuses_an_agent_token() {
         "tokens:write",
         "pair",
         "sync",
-        "taskwarrior",
     ];
     let agent = token(&s, &device, &all).await;
     let by_token = post(
@@ -711,30 +754,15 @@ async fn names_are_1_to_100_characters_after_trimming() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn taskwarrior_switch_opens_the_plain_route() {
+async fn taskwarrior_switch_is_gone() {
     let s = open().await;
     let made = signup(&s, "ana@example.com").await;
     let device = token_of(&made);
     let client = Uuid::parse_str(made.body["client_id"].as_str().unwrap()).unwrap();
 
-    assert_eq!(
-        add_version(&s.base, client, Uuid::nil()).await.status(),
-        401
-    );
     let on = post(&s, "taskwarrior", Some(&device), json!({ "on": true })).await;
-    assert_eq!(on.status, 200, "{}", on.body);
-    assert_eq!(on.body["allow_taskwarrior"], json!(true));
-    assert_eq!(
-        get(&s, "me", Some(&device)).await.body["allow_taskwarrior"],
-        json!(true)
-    );
-    assert_eq!(
-        add_version(&s.base, client, Uuid::nil()).await.status(),
-        200
-    );
-
-    let off = post(&s, "taskwarrior", Some(&device), json!({ "on": false })).await;
-    assert_eq!(off.body["allow_taskwarrior"], json!(false));
+    assert_eq!(on.status, 404, "{}", on.body);
+    // Nor is there a plain route to open: it answers as a signed-out sync.
     assert_eq!(
         add_version(&s.base, client, Uuid::nil()).await.status(),
         401

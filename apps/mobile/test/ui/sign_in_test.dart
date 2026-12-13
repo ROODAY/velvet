@@ -368,13 +368,61 @@ void main() {
     secret(_keyField);
   });
 
+  testWidgets('a key pasted one word per line keeps its word breaks', (
+    tester,
+  ) async {
+    final engine = _engine();
+    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    var clip = '';
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+      if (c.method == 'Clipboard.getData') return {'text': clip};
+      if (c.method == 'Clipboard.hasStrings') return {'value': true};
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    Future<void> paste(String text) async {
+      clip = text;
+      await tester.longPress(_keyField);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Paste'));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await paste('a\nb');
+    expect(tester.widget<TextField>(_keyField).controller!.text, 'a b');
+    await tester.enterText(_keyField, '');
+    await paste(_words.replaceAll(' ', '\n'));
+    await _tapText(tester, 'Continue');
+    expect(engine.callsTo('parseKey').single.args['text'], _words);
+  });
+
+  testWidgets('key_field_is_obscured_with_toggle', (tester) async {
+    await pumpPrio(tester, _engine(), mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    expect(tester.widget<TextField>(_keyField).obscureText, isTrue);
+    await tester.tap(find.byTooltip('Show key'));
+    await tester.pump();
+    expect(tester.widget<TextField>(_keyField).obscureText, isFalse);
+    await tester.tap(find.byTooltip('Hide key'));
+    await tester.pump();
+    expect(tester.widget<TextField>(_keyField).obscureText, isTrue);
+  });
+
   testWidgets('the key step explains wrong input', (tester) async {
     final engine = _engine()
       ..fail(
         'parseKey',
         const PrioException(
           'invalid_input',
-          "invalid input: invalid key: these words have a typo: the checksum "
+          "invalid key: these words have a typo: the checksum "
               "doesn't match",
         ),
       )
@@ -382,7 +430,7 @@ void main() {
         'parseKey',
         const PrioException(
           'invalid_input',
-          'invalid input: invalid key: this is a pairing code: use it to set '
+          'invalid key: this is a pairing code: use it to set '
               'up the device, not as a key',
         ),
       )
@@ -456,7 +504,7 @@ void main() {
     expect(find.text('My Tasks'), findsWidgets);
   });
 
-  testWidgets("a pasted 0.3 join link shows the core's message", (
+  testWidgets("a refused pairing code shows the core's message", (
     tester,
   ) async {
     final engine = _engine()
@@ -464,8 +512,7 @@ void main() {
         'parsePairCode',
         const PrioException(
           'invalid_input',
-          "invalid input: Links from Prio 0.3 can't be used. Get a new setup "
-              'code from a signed-in device.',
+          'invalid pairing code: not a Prio pairing code',
         ),
       );
     final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
@@ -475,10 +522,7 @@ void main() {
     await _tap(tester, _submit);
 
     expect(
-      find.text(
-        "Links from Prio 0.3 can't be used. Get a new setup code from a "
-        'signed-in device.',
-      ),
+      find.text("That isn't a valid pairing code (not a Prio pairing code)."),
       findsOneWidget,
     );
     expect(_codeField, findsOneWidget); // still on the code form

@@ -10,6 +10,7 @@ import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
+import '../error_text.dart';
 import '../home/chips.dart' show deadlineIcon;
 import '../home/task_row.dart';
 import '../scope.dart';
@@ -17,6 +18,7 @@ import 'add_task_sheet.dart';
 import 'date_fields.dart';
 import 'date_time_picker.dart';
 import 'move_to_list_sheet.dart';
+import 'repeat_blocked.dart';
 import '../theme.dart';
 
 /// One task, edited as a draft: title, details, deadline, date/time, repeat,
@@ -46,6 +48,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   /// The draft as it was when a save failed; the next leave discards it only
   /// if it is still exactly that (an edit since means try saving again).
   int? _failedDraft;
+
+  /// The core's message when that failure was a refusal and the draft had a
+  /// repeat change: the next leave then saves the other edits without it.
+  String? _refusedRepeat;
 
   /// The values the screen opened with, to send only what the user changed.
   TaskItemDto? _base;
@@ -132,6 +138,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 
   bool get _isSubtask => _task?.parent != null;
 
+  /// Whether the task has any subtask that isn't deleted, completed ones too:
+  /// that is what the core refuses a repeat for.
+  bool _hasSubtasks(PrioScope scope) {
+    final task = _task;
+    if (task == null) return false;
+    try {
+      return taskHasSubtasks(scope.views.viewOf(task.list), task.id);
+    } on PrioException {
+      return false; // The list is gone.
+    }
+  }
+
   TaskPatchDto? _patch() {
     final b = _base;
     if (b == null) return null;
@@ -190,10 +208,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       CommandDto.updateTask(id: widget.id, patch: patch),
       failed: (f) {
         _failedDraft = _draftHash();
+        final refused = f.kind == 'invalid_input';
+        final withRepeat = patch.repeat is! PatchRepeat_Keep;
+        _refusedRepeat = refused && withRepeat ? f.message : null;
         showNote(
           messenger,
-          f.kind == 'invalid_input'
-              ? "${f.message} Go back again to discard your changes."
+          refused
+              ? '${failureSentence(f)} Go back again to ${withRepeat ? 'save your other changes' : 'discard your changes'}.'
               : "Couldn't save changes. Go back again to discard your changes.",
         );
       },
@@ -201,12 +222,65 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     return out != null;
   }
 
+  /// The second leave after a refused save: sends the draft again without its
+  /// repeat. Every way out of here leaves the screen, and says what happened.
+  Future<void> _saveWithoutRepeat(String refusal) async {
+    final scope = PrioScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final patch = _patch();
+    var saved = false;
+    if (patch != null) {
+      final rest = TaskPatchDto(
+        title: patch.title,
+        details: patch.details,
+        when: patch.when,
+        deadline: patch.deadline,
+        starred: patch.starred,
+        repeat: const PatchRepeat.keep(),
+      );
+      final others =
+          rest.title != null ||
+          rest.details != null ||
+          rest.starred != null ||
+          rest.when is! PatchWhen_Keep ||
+          rest.deadline is! PatchDate_Keep;
+      if (others) {
+        saved =
+            await runCommand(
+              scope,
+              CommandDto.updateTask(id: widget.id, patch: rest),
+              failed: (_) {},
+            ) !=
+            null;
+      }
+    }
+    showNote(
+      messenger,
+      saved
+          ? "Saved your other changes. The repeat wasn't saved: $refusal"
+          : "Your changes weren't saved.",
+    );
+  }
+
   Future<void> _leave() async {
     if (_leaving) return;
     _leaving = true;
-    // After a failed save the next leave discards the draft, so the screen
-    // can never trap the user.
-    final ok = _draftUnchangedSinceFailure || await _save();
+    // After a failed save the next leave gives up on what failed (saving the
+    // rest if only the repeat was refused), so the screen can never trap the
+    // user.
+    final failedBefore = _draftUnchangedSinceFailure;
+    final refusal = _refusedRepeat;
+    if (failedBefore) {
+      if (refusal != null) {
+        await _saveWithoutRepeat(refusal);
+      } else {
+        showNote(ScaffoldMessenger.of(context), "Your changes weren't saved.");
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      return;
+    }
+    final ok = await _save();
     if (!mounted) return;
     if (!ok) {
       _leaving = false;
@@ -282,7 +356,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       context,
       when: _when,
       repeat: _repeat,
-      canRepeat: !_isSubtask,
+      repeatBlocked: repeatBlocked(
+        isSubtask: _isSubtask,
+        hasSubtasks: _hasSubtasks(PrioScope.of(context)),
+        deadline: _deadline,
+        // The repeat as saved, not the draft: adding one here doesn't block it.
+        repeating: _task?.repeat != null,
+      ),
       deadline: _deadline,
     );
     if (pick == null || !mounted) return;

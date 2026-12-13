@@ -561,7 +561,7 @@ void main() {
     // The page stays open with the core's message inline.
     expect(find.text('Repeats'), findsOneWidget);
     expect(
-      find.text('a repeating task can\'t have a deadline'),
+      find.text('A repeating task can\'t have a deadline.'),
       findsOneWidget,
     );
     expect(engine.calls.where((c) => c == 'checkRepeat'), hasLength(1));
@@ -825,6 +825,33 @@ void main() {
     );
   });
 
+  testWidgets('date_dialog_says_why_repeat_is_blocked', (tester) async {
+    final engine = _setup(
+      extra: [item('Pay rent', id: 'd', deadline: '2026-12-20')],
+    );
+    await pumpPrio(tester, engine);
+    Future<void> check(String task, String reason) async {
+      await _openDetail(tester, task);
+      await tester.tap(
+        find.byTooltip('Set date/time').evaluate().isNotEmpty
+            ? find.byTooltip('Set date/time')
+            : find.text('Add date/time'),
+      );
+      await tester.pumpAndSettle();
+      final tile = find.widgetWithText(ListTile, 'Repeat');
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      expect(find.text(reason), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await _back(tester);
+    }
+
+    // A task with an open subtask.
+    await check('Buy milk', 'Tasks with subtasks can\'t repeat.');
+    // A task with a deadline.
+    await check('Pay rent', 'Remove the deadline to repeat this task.');
+  });
+
   testWidgets('move_to_list_sends_move_task', (tester) async {
     final engine = _setup();
     await pumpPrio(tester, engine);
@@ -994,10 +1021,15 @@ void main() {
     await pumpPrio(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(find.widgetWithText(TextField, 'Add details'), 'x');
-    engine.failNext = const PrioException('invalid_input', 'bad thing.');
+    engine.failNext = const PrioException(
+      'invalid_input',
+      "a task with subtasks can't repeat",
+    );
     await _back(tester);
     expect(
-      find.textContaining('bad thing. Go back again to discard'),
+      find.text(
+        "A task with subtasks can't repeat. Go back again to discard your changes.",
+      ),
       findsOneWidget,
     );
     expect(find.byTooltip('Create new task'), findsNothing);
@@ -1006,6 +1038,73 @@ void main() {
     final ups = _updates(engine);
     expect(ups, hasLength(2));
     expect((ups.last as CommandDto_UpdateTask).patch.details, 'xy');
+    expect(find.byTooltip('Create new task'), findsOneWidget);
+  });
+
+  Future<void> setRepeat(WidgetTester tester) async {
+    await tester.tap(find.text('Add date/time'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Repeat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('second_back_saves_without_the_repeat', (tester) async {
+    final engine = _setup()
+      ..refuseCommand = (c) =>
+          c is CommandDto_UpdateTask && c.patch.repeat is! PatchRepeat_Keep
+          ? const PrioException(
+              'invalid_input',
+              "a task with subtasks can't repeat",
+            )
+          : null;
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(find.widgetWithText(TextField, 'Call mum'), 'Ring');
+    await setRepeat(tester);
+    await _back(tester);
+    expect(
+      find.text(
+        "A task with subtasks can't repeat. Go back again to save your other changes.",
+      ),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Create new task'), findsNothing);
+    await _back(tester);
+    final ups = _updates(engine);
+    expect(ups, hasLength(2));
+    final last = (ups.last as CommandDto_UpdateTask).patch;
+    expect(last.title, 'Ring');
+    expect(last.repeat, isA<PatchRepeat_Keep>());
+    expect(
+      find.text(
+        "Saved your other changes. The repeat wasn't saved: a task with subtasks can't repeat",
+      ),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Create new task'), findsOneWidget);
+  });
+
+  testWidgets('second_back_discards_when_nothing_else_saves', (tester) async {
+    final engine = _setup()
+      ..refuseCommand = (c) => c is CommandDto_UpdateTask
+          ? const PrioException(
+              'invalid_input',
+              "a task with subtasks can't repeat",
+            )
+          : null;
+    await pumpPrio(tester, engine);
+    await _openDetail(tester, 'Call mum');
+    await tester.enterText(find.widgetWithText(TextField, 'Call mum'), 'Ring');
+    await setRepeat(tester);
+    await _back(tester);
+    expect(find.byTooltip('Create new task'), findsNothing);
+    await _back(tester);
+    expect(_updates(engine), hasLength(2));
+    expect(find.text("Your changes weren't saved."), findsOneWidget);
     expect(find.byTooltip('Create new task'), findsOneWidget);
   });
 
@@ -1019,7 +1118,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(TextButton, 'Save'));
     await tester.pumpAndSettle();
-    expect(find.text('nope, not valid'), findsOneWidget);
+    expect(find.text('Nope, not valid.'), findsOneWidget);
   });
 
   test('next_whole_hour_clamps_at_23', () {

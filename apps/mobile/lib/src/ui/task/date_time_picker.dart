@@ -21,14 +21,15 @@ class DateTimePick {
 
 /// The "Date and time" dialog: a month calendar (today, or [when]), a "Set
 /// time" row (the next whole hour to start from), a "Repeat" row (the Repeats
-/// page; [canRepeat] false disables it, for subtasks) and Cancel / Done.
+/// page; a non-null [repeatBlocked] disables it and shows that reason) and
+/// Cancel / Done.
 /// Returns null on Cancel. Callable from anywhere (the detail screen, the add
 /// sheet, a notification's Reschedule).
 Future<DateTimePick?> showDateTimePicker(
   BuildContext context, {
   WhenDto? when,
   RepeatRuleDto? repeat,
-  bool canRepeat = true,
+  String? repeatBlocked,
   String? deadline,
 }) {
   return showDialog<DateTimePick>(
@@ -36,7 +37,7 @@ Future<DateTimePick?> showDateTimePicker(
     builder: (_) => _DateTimeDialog(
       when: when,
       repeat: repeat,
-      canRepeat: canRepeat,
+      repeatBlocked: repeatBlocked,
       deadline: deadline,
     ),
   );
@@ -46,13 +47,13 @@ class _DateTimeDialog extends StatefulWidget {
   const _DateTimeDialog({
     this.when,
     this.repeat,
-    required this.canRepeat,
+    this.repeatBlocked,
     this.deadline,
   });
 
   final WhenDto? when;
   final RepeatRuleDto? repeat;
-  final bool canRepeat;
+  final String? repeatBlocked;
   final String? deadline;
 
   @override
@@ -118,7 +119,8 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
   @override
   Widget build(BuildContext context) {
     final loc = MaterialLocalizations.of(context);
-    final canRepeat = widget.canRepeat;
+    final blocked = widget.repeatBlocked;
+    final canRepeat = blocked == null;
     final divider = Divider(
       height: 1,
       thickness: 1,
@@ -177,9 +179,7 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                         ),
                       )
                     : const Text('Repeat'),
-                subtitle: canRepeat
-                    ? null
-                    : const Text('Subtasks can\'t repeat'),
+                subtitle: blocked == null ? null : Text(blocked),
                 onTap: canRepeat ? _openRepeat : null,
               ),
               divider,

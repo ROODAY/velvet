@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from "@mui/material";
 import { EngineError } from "../engine/rpc";
+import { errorText } from "../lib/errorText";
 
 type Props = {
   open: boolean;
@@ -33,7 +34,7 @@ function Body({ title, initialName = "", onSubmit, onClose }: Props) {
       await onSubmit(trimmed);
     } catch (e) {
       if (e instanceof EngineError && e.kind === "duplicate_list_name") setError("A list with that name already exists");
-      else setError(e instanceof Error ? e.message : String(e));
+      else setError(errorText(e));
     } finally {
       setBusy(false);
     }

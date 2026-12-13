@@ -3,4 +3,4 @@
 /**
  * `GET me`.
  */
-export type Me = { email: string, email_verified: boolean, client_id: string, key_format: number, allow_taskwarrior: boolean, };
+export type Me = { email: string, email_verified: boolean, client_id: string, key_format: number, };

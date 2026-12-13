@@ -53,7 +53,7 @@ echo "PRIO_DOMAIN=tasks.example.com" > .env
 docker compose up -d
 ```
 
-Create your account with `docker compose exec server prio-server admin create-user you@example.com`, open the link it prints to set a password, then open `https://tasks.example.com` and choose **Sign in**. On other devices choose **Sign in** or **Set up with a code** (from **Settings → Account and devices → Set up another device**). The [self-hosting guide](docs/self-hosting.md) covers signup modes, email, adding devices, backups, upgrades and [upgrading from 0.3](docs/self-hosting.md#upgrading-from-03).
+Create your account with `docker compose exec server prio-server admin create-user you@example.com`, open the link it prints to set a password, then open `https://tasks.example.com` and choose **Sign in**. On other devices choose **Sign in** or **Set up with a code** (from **Settings → Account and devices → Set up another device**). The [self-hosting guide](docs/self-hosting.md) covers signup modes, email, adding devices, backups, upgrades, [upgrading from 0.4](docs/self-hosting.md#upgrading-from-04) and [Taskwarrior](docs/self-hosting.md#taskwarrior).
 
 ### Android
 
@@ -83,16 +83,16 @@ Or skip the typing: run `prio pair` on a signed-in device, then `prio join` on t
 | `prio login [--server <url>] [--email <email>]` | Signs in. `--key-stdin` reads the key from a pipe; `--upload` sends this device's tasks to an account that has none on this server. |
 | `prio logout [--remove-data]` | Signs this device out. Its tasks and key stay unless you add `--remove-data`. |
 | `prio pair` / `prio join` | Shows a pairing code for another device / sets this device up with one. |
-| `prio account` | Shows the server, email, client id, key format and Taskwarrior setting. Never the key. |
+| `prio account` | Shows the server, email, client id and key format. Never the key. |
 | `prio account delete` | Deletes the account and its tasks on the server, after your password. This device keeps its copy; export first with `prio export > tasks.json`. |
 | `prio password [--keep <id>]` | Changes the password and signs out every other device and token, except those you keep. |
 | `prio devices` / `prio devices revoke <id>` | Lists the account's devices and tokens / signs one out. |
-| `prio token create <name> [--scope <scope>] [--expires 30\|90\|YYYY-MM-DD]` / `prio token rm <id>` | Creates an agent token, printed once with the settings an agent needs / removes it. Every token can sync; other scopes are `account:read`, `devices:write`, `tokens:write`, `pair` and `taskwarrior`. |
+| `prio token create <name> [--scope <scope>] [--expires 30\|90\|YYYY-MM-DD]` / `prio token rm <id>` | Creates an agent token, printed once with the settings an agent needs / removes it. Every token can sync; other scopes are `account:read`, `devices:write`, `tokens:write` and `pair`. |
 | `prio key show --yes-show-key [--raw]` | Prints the encryption key: the 24 words, or the 43-character form. |
-| `prio key rotate` | Replaces the encryption key and shows the new words. Your other devices are signed out; sign in on each with the new words. Anyone who already synced with the old key keeps what they had, so a new key protects only what comes after. `--abort` cancels a replacement that didn't finish. |
-| `prio taskwarrior on\|off` | Lets Taskwarrior sync with the account, and shows its `sync.server.url` and `sync.server.client_id` (the secret comes from `prio key show --raw --yes-show-key`), or cuts it off. |
+| `prio key rotate` | Replaces the encryption key and shows the new words. Your other devices and tokens are signed out, Taskwarrior too; sign in on each with the new words. Anyone who already synced with the old key keeps what they had, so a new key protects only what comes after. `--abort` cancels a replacement that didn't finish. |
+| `prio taskwarrior [--print] [--yes]` | Sets Taskwarrior up as a device: a token that can only sync, its three settings in `taskwarrior.rc` in the data directory, and an `include` line for it in your taskrc (`--yes` adds it without asking). `--print` prints the settings instead, for a Taskwarrior elsewhere (or in WSL, when this `prio` runs on Windows); a `taskwarrior.rc` already in the data directory is updated too, so it keeps working. Every run, `--print` included, makes a new token and removes the previous run's, which signs out the Taskwarrior that used it. See [Taskwarrior](docs/self-hosting.md#taskwarrior). |
 
-For scripts and containers, set `PRIO_TOKEN` (an agent token from `prio token create`), `PRIO_KEY` (the key, in either form) and `PRIO_SERVER`; a token without `account:read` also needs the `PRIO_CLIENT_ID` and `PRIO_KEY_FORMAT` that `prio token create` prints. Then only the tasks (and the id of the account they sync with) are saved in the data directory. `prio server` shows the server, and `prio --help` lists every command.
+For scripts and containers, set `PRIO_TOKEN` (an agent token from `prio token create`), `PRIO_KEY` (the key, in either form) and `PRIO_SERVER`; a token without `account:read` also needs the `PRIO_CLIENT_ID` that `prio token create` prints. `PRIO_KEY_FORMAT` is optional: `2` is the only format. It is read only when the account comes from `PRIO_CLIENT_ID`, and a value other than `2` is refused then. Then only the tasks (and the id of the account they sync with) are saved in the data directory. `prio server` shows the server, and `prio --help` lists every command.
 
 ## How it works
 

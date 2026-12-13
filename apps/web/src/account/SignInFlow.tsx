@@ -12,6 +12,8 @@ import {
   FormControl,
   FormControlLabel,
   FormHelperText,
+  IconButton,
+  InputAdornment,
   Link,
   Radio,
   RadioGroup,
@@ -24,7 +26,9 @@ import { changesAdded } from "../engine/signin";
 import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
+import { Icon } from "../app/Icon";
 import { StrengthMeter, longEnough } from "./StrengthMeter";
+import { errorText } from "../lib/errorText";
 
 export const SAVE_WORDS = "Save these in your password manager. Without them, nobody can recover your tasks.";
 const ROTATED = "This account's encryption key was replaced on another device: enter the new one.";
@@ -41,24 +45,18 @@ export const REJOIN = {
   help: "This device's changes since it last synced are added to the account's tasks. Use this when they're the same tasks under a new key.",
 };
 
-const sentence = (s: string) => {
-  const t = s.charAt(0).toUpperCase() + s.slice(1);
-  return /[.!?]$/.test(t) ? t : `${t}.`;
-};
-
 /**
- * A failed sign-in op as a sentence: "invalid input: invalid key: …" becomes "That isn't a valid key (…).", a bad
- * pairing code likewise; other invalid input loses its prefix; anything else keeps its message.
+ * A failed sign-in op as a sentence: "invalid key: …" becomes "That isn't a valid key (…).", a bad
+ * pairing code likewise; other invalid input reads as a sentence; anything else keeps its message.
  */
 export function signInErrorText(e: unknown): string {
   if (e instanceof EngineError && e.code === "busy") return BUSY_TEXT;
   const m = e instanceof Error ? e.message : String(e);
-  const key = /^invalid input: invalid key: (.*)$/s.exec(m)?.[1];
+  const key = /^invalid key: (.*)$/s.exec(m)?.[1];
   if (key !== undefined) return `That isn't a valid key (${key}).`;
-  const code = /^invalid input: invalid pairing code: (.*)$/s.exec(m)?.[1];
+  const code = /^invalid pairing code: (.*)$/s.exec(m)?.[1];
   if (code !== undefined) return `That isn't a valid pairing code (${code}).`;
-  const other = /^invalid input: (.*)$/s.exec(m)?.[1];
-  return other !== undefined ? sentence(other) : m;
+  return errorText(e);
 }
 
 const hostOf = (server: string) => {
@@ -457,6 +455,7 @@ type StepProps = {
 
 function KeyStep({ rotated, busy, status, error, buttons, onSubmit }: StepProps & { rotated: boolean; onSubmit(key: string): void }) {
   const [key, setKey] = useState("");
+  const [shown, setShown] = useState(false);
   return (
     <Box component="form" noValidate onSubmit={(e) => {
         e.preventDefault();
@@ -468,15 +467,34 @@ function KeyStep({ rotated, busy, status, error, buttons, onSubmit }: StepProps 
         label="Encryption key"
         value={key}
         onChange={(e) => setKey(e.target.value)}
-        multiline
-        minRows={3}
+        onPaste={(e) => {
+          // A single-line input drops newlines from a paste, gluing words written one per line.
+          const text = e.clipboardData.getData("text");
+          if (!/\s/.test(text.trim())) return;
+          e.preventDefault();
+          const el = e.target as HTMLInputElement;
+          const [from, to] = [el.selectionStart ?? key.length, el.selectionEnd ?? key.length];
+          const pasted = text.trim().replace(/\s+/g, " ");
+          setKey(key.slice(0, from) + pasted + key.slice(to));
+        }}
+        type={shown ? "text" : "password"}
         fullWidth
         size="small"
         autoFocus
         disabled={busy}
         spellCheck={false}
         autoComplete="off"
-        slotProps={{ htmlInput: { "aria-describedby": "key-help", autoCapitalize: "none" }, input: { sx: { fontFamily: "monospace", fontSize: 13, overflowWrap: "anywhere" } } }}
+        slotProps={{ htmlInput: { "aria-describedby": "key-help", autoCapitalize: "none" }, input: {
+            sx: { fontFamily: "monospace", fontSize: 13 },
+            endAdornment: (
+              <InputAdornment position="end">
+                <IconButton edge="end" size="small" aria-label={shown ? "Hide key" : "Show key"} onClick={() => setShown((v) => !v)}>
+                  <Icon name={shown ? "visibility_off" : "visibility"} size={20} />
+                </IconButton>
+              </InputAdornment>
+            ),
+          },
+        }}
       />
       {status}
       {error}

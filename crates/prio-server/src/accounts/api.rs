@@ -49,8 +49,7 @@ use crate::{AppState, mail, ms};
 /// Most bytes in a request body.
 pub const MAX_BODY: usize = 16 * 1024;
 
-/// The key format of new accounts.
-pub(crate) const KEY_FORMAT: u8 = 2;
+pub(crate) use super::db::KEY_FORMAT;
 
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -70,7 +69,6 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         .route("/tokens", post(tokens))
         .route("/password", post(password))
         .route("/password/check", post(password_check))
-        .route("/taskwarrior", post(taskwarrior))
         .route("/verify", post(verify_email))
         .route("/verify/resend", post(resend))
         .route("/reset/request", post(reset_request))
@@ -447,15 +445,10 @@ async fn signup(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
         Some(code) => {
             state
                 .db
-                .create_account_with_invite(code, &body.email, &phc, id, KEY_FORMAT, now)
+                .create_account_with_invite(code, &body.email, &phc, id, now)
                 .await
         }
-        None => {
-            state
-                .db
-                .create_account(&body.email, &phc, id, KEY_FORMAT, now)
-                .await
-        }
+        None => state.db.create_account(&body.email, &phc, id, now).await,
     };
     let account = match created {
         Ok(account) => account,
@@ -582,7 +575,8 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
             "email_verified": a.email_verified,
             "client_id": a.client_id,
             "key_format": a.key_format,
-            "allow_taskwarrior": a.allow_taskwarrior,
+            // 0.4 clients require this field; remove at 1.0.
+            "allow_taskwarrior": false,
         }),
     )
 }
@@ -733,26 +727,6 @@ async fn password_check(State(state): State<Arc<AppState>>, req: Request) -> Api
     let body: PasswordCheckBody = read_json(body).await?;
     check_password(&state, &parts, &caller.account, body.password).await?;
     no_content()
-}
-
-#[derive(Deserialize)]
-struct TaskwarriorBody {
-    on: bool,
-}
-
-async fn taskwarrior(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Body,
-) -> ApiResult {
-    let caller = caller(&state, &headers).await?;
-    caller.need(Scopes::TASKWARRIOR)?;
-    let body: TaskwarriorBody = read_json(body).await?;
-    state
-        .db
-        .set_allow_taskwarrior(caller.account.id, body.on)
-        .await?;
-    json(StatusCode::OK, json!({ "allow_taskwarrior": body.on }))
 }
 
 #[derive(Deserialize)]

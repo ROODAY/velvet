@@ -8,11 +8,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../account/account_service.dart'
     show busyText, replacedElsewhereText;
 import '../../account/signin.dart';
 import '../../core/engine.dart';
+import '../error_text.dart';
 import '../../rust/api/types.dart';
 import '../onboarding/mismatch_choices.dart'
     show
@@ -63,35 +65,25 @@ const joinOptions = [
 /// The rejoin choice, the web's `REJOIN`: first, when the sign-in offers it.
 const rejoinOption = JoinOption(JoinModeDto.rejoin, rejoinLabel, rejoinHelp);
 
-String _sentence(String s) {
-  if (s.isEmpty) return s;
-  final t = s[0].toUpperCase() + s.substring(1);
-  return RegExp(r'[.!?]$').hasMatch(t) ? t : '$t.';
-}
-
 /// A failed sign-in op as a sentence (the web's `signInErrorText`): "invalid
-/// input: invalid key: …" becomes "That isn't a valid key (…).", a bad
-/// pairing code likewise; other invalid input loses its prefix; anything
-/// else keeps its message. Only ever the exception's message.
+/// key: …" becomes "That isn't a valid key (…).", a bad pairing code
+/// likewise; other invalid input reads as a sentence; anything else keeps
+/// its message. Only ever the exception's message.
 String signInErrorText(Object e) {
   if (e is! PrioException) return "Couldn't sign in. Try again.";
   if (e.code == 'busy') return busyText;
   final m = e.message;
   final key = RegExp(
-    r'^invalid input: invalid key: (.*)$',
+    r'^invalid key: (.*)$',
     dotAll: true,
   ).firstMatch(m)?.group(1);
   if (key != null) return "That isn't a valid key ($key).";
   final code = RegExp(
-    r'^invalid input: invalid pairing code: (.*)$',
+    r'^invalid pairing code: (.*)$',
     dotAll: true,
   ).firstMatch(m)?.group(1);
   if (code != null) return "That isn't a valid pairing code ($code).";
-  final other = RegExp(
-    r'^invalid input: (.*)$',
-    dotAll: true,
-  ).firstMatch(m)?.group(1);
-  return other != null ? _sentence(other) : m;
+  return errorSentence(e);
 }
 
 String _hostOf(String server) {
@@ -729,11 +721,32 @@ class _KeyStep extends StatefulWidget {
 
 class _KeyStepState extends State<_KeyStep> {
   final _key = TextEditingController();
+  bool _shown = false;
 
   @override
   void dispose() {
     _key.dispose();
     super.dispose();
+  }
+
+  /// Pastes the clipboard at the selection with each run of whitespace as one
+  /// space, so a key written one word per line stays words.
+  Future<void> _pasteKey() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = data?.text?.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (text == null || text.isEmpty) return;
+    final v = _key.value;
+    final sel = v.selection.isValid
+        ? v.selection
+        : TextSelection.collapsed(offset: v.text.length);
+    final next = v.text.replaceRange(sel.start, sel.end, text);
+    setState(() {
+      _key.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: sel.start + text.length),
+      );
+    });
   }
 
   @override
@@ -754,17 +767,42 @@ class _KeyStepState extends State<_KeyStep> {
           controller: _key,
           enabled: !widget.busy,
           autofocus: true,
-          minLines: 3,
-          maxLines: 6,
+          obscureText: !_shown,
+          // An obscured field is single-line, and Flutter drops newlines from
+          // what is pasted into one (its single-line formatter runs before any
+          // of ours), which would glue words pasted one per line. Paste from
+          // the menu turns them into spaces instead.
+          contextMenuBuilder: (context, editable) =>
+              AdaptiveTextSelectionToolbar.buttonItems(
+                anchors: editable.contextMenuAnchors,
+                buttonItems: [
+                  for (final item in editable.contextMenuButtonItems)
+                    if (item.type == ContextMenuButtonType.paste)
+                      ContextMenuButtonItem(
+                        type: item.type,
+                        onPressed: () {
+                          editable.hideToolbar();
+                          _pasteKey();
+                        },
+                      )
+                    else
+                      item,
+                ],
+              ),
           keyboardType: secretFieldKeyboard,
           autocorrect: false,
           enableSuggestions: false,
           textCapitalization: TextCapitalization.none,
           onChanged: (_) => setState(() {}),
           style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Encryption key',
-            border: OutlineInputBorder(),
+            border: const OutlineInputBorder(),
+            suffixIcon: IconButton(
+              tooltip: _shown ? 'Hide key' : 'Show key',
+              icon: Icon(_shown ? Icons.visibility_off : Icons.visibility),
+              onPressed: () => setState(() => _shown = !_shown),
+            ),
           ),
         ),
         ...widget.feedback,

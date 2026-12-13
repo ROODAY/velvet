@@ -8,6 +8,7 @@ import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
+import '../error_text.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'date_fields.dart';
@@ -124,7 +125,7 @@ class _RepeatPageState extends State<_RepeatPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = e.message;
+        _error = errorSentence(e);
       });
       return;
     } on Object {

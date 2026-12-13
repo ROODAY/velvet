@@ -16,7 +16,8 @@ class AccountRecord {
   final String email;
   final String clientId;
 
-  /// 1 (Taskwarrior's raw secret) or 2 (the derived one).
+  /// Always 2, the only key format: a stored record with another (Prio 0.4
+  /// and older kept 1 too) reads as no account.
   final int keyFormat;
 
   const AccountRecord({
@@ -41,10 +42,11 @@ class AccountRecord {
   static AccountRecord? decode(String raw) {
     try {
       final m = jsonDecode(raw) as Map<String, dynamic>;
+      if ((m['keyFormat'] as num).toInt() != 2) return null;
       return AccountRecord(
         email: m['email'] as String,
         clientId: m['clientId'] as String,
-        keyFormat: (m['keyFormat'] as num).toInt() == 1 ? 1 : 2,
+        keyFormat: 2,
       );
     } on Object {
       return null;

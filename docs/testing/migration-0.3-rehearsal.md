@@ -2,7 +2,7 @@
 
 Run on 2026-12-12 (accounts plan 5, Task 7), on throwaway data only: a throwaway
 key, a throwaway account, WSL Docker, temporary CLI data dirs, a fresh Chrome
-origin and the emulator. It follows [Upgrading from 0.3](../self-hosting.md#upgrading-from-03)
+origin and the emulator. It follows [Upgrading from 0.3](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03) (as of v0.4.0)
 and the owner's runbook in the plan, and records what happened.
 
 ## Builds

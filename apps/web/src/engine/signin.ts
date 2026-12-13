@@ -9,7 +9,7 @@ import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import { type SignInStep, toErrorBody } from "./rpc";
 import { type SessionConfig, pendingOutcome } from "./session";
-import { type AccountRecord, type Settings, STALE_03_KEY } from "./settings";
+import type { AccountRecord, Settings } from "./settings";
 
 /** A new session, as the core's `signup`, `login` and `redeem` give it. */
 export type Signed = { token: string; client_id: string; key_format: number };
@@ -53,7 +53,7 @@ const NOT_PRIO = "That address isn't a Prio server.";
 const HAS_TASKS = "This account already has tasks: enter its 24 words or its key.";
 const DISABLED = "This account is disabled. Ask the server's operator.";
 
-const CANCELLED = "invalid input: the sign-in was cancelled";
+const CANCELLED = "the sign-in was cancelled";
 
 /** An error carrying a core error body as its message, so `toErrorBody` reads the kind (and code) back. */
 const coreError = (kind: string, message: string, code?: string) => new Error(JSON.stringify({ kind, message, ...(code !== undefined && { code }) }));
@@ -81,8 +81,8 @@ type Pending = {
   step: SignInStep | null;
 };
 
-const keyFormat = (n: number): 1 | 2 => {
-  if (n === 1 || n === 2) return n;
+const keyFormat = (n: number): 2 => {
+  if (n === 2) return n;
   throw coreError("corrupt", `corrupt data: unknown key format ${n}`);
 };
 
@@ -129,7 +129,7 @@ export function createSignIn(deps: SignInDeps) {
    */
   async function run(f: (p: Pending) => Promise<SignInStep>): Promise<SignInStep> {
     const p = pending;
-    if (p === null) throw coreError("invalid_input", "invalid input: no sign-in is in progress");
+    if (p === null) throw coreError("invalid_input", "no sign-in is in progress");
     try {
       const step = await f(p);
       if (step.step === "done" || step.step === "unconfirmed") pending = null;
@@ -350,7 +350,6 @@ export function createSignIn(deps: SignInDeps) {
     await s.put("session", p.signed.token);
     // Signed in from here on: what's left only warns.
     try {
-      await s.del(STALE_03_KEY); // cleanup only: nothing reads it
       const pk = await s.get("pendingKey");
       if (pk !== null) {
         // A pending key is settled by the account's client id; one of another account is never dropped (it may be
@@ -365,7 +364,7 @@ export function createSignIn(deps: SignInDeps) {
 
   /** `signInContinue`: what each step accepts. */
   async function next(p: Pending, choice: "words_saved" | "upload" | JoinMode): Promise<SignInStep> {
-    const refuse = () => new Stay(coreError("invalid_input", `invalid input: ${choice} doesn't answer this step`));
+    const refuse = () => new Stay(coreError("invalid_input", `${choice} doesn't answer this step`));
     const step = p.step;
     switch (step?.step) {
       case "words":
@@ -406,7 +405,7 @@ export function createSignIn(deps: SignInDeps) {
     /** At the key step: the entered key. A key the core refuses (a 0.3.x key among them) stays on the step, with its error. */
     key(text: string): Promise<SignInStep> {
       return run(async (p) => {
-        if (p.step?.step !== "key") throw new Stay(coreError("invalid_input", "invalid input: no key is asked for"));
+        if (p.step?.step !== "key") throw new Stay(coreError("invalid_input", "no key is asked for"));
         let parsed: { key: string };
         try {
           parsed = deps.parseKey(text);

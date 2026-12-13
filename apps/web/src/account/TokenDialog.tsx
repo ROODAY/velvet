@@ -22,7 +22,7 @@ import { CopyButton } from "./CopyButton";
 import { type ExpiryChoice, SCOPES, agentEnv, tokenExpiry, tokenName, ymd } from "./devices";
 import { passwordErrorText } from "./PasswordPrompt";
 
-type Created = { token: string; id: number; server: string; clientId: string; keyFormat: 1 | 2 };
+type Created = { token: string; id: number; server: string; clientId: string; keyFormat: 2 };
 
 /**
  * Create token: a name, scopes (`sync` always), an expiry; then the token, shown once, with the settings an agent needs

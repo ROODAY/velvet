@@ -109,8 +109,6 @@ abstract class EngineApi {
   /// Throws `account` with the code `wrong_password` for a wrong password.
   Future<void> checkPassword(String server, String token, String password);
 
-  /// Turns Allow Taskwarrior on or off; returns the new setting.
-  Future<bool> setTaskwarrior(String server, String token, bool on);
   Future<void> verifyResend(String server, String token);
   Future<void> resetRequest(String server, String email);
 
@@ -138,11 +136,21 @@ abstract class EngineApi {
   /// A key typed or pasted (24 words or raw), as its raw form.
   ParsedKeyDto parseKey(String text);
 
-  /// A `prio://pair` code. A 0.3.x `prio://join` link is refused.
+  /// A `prio://pair` code.
   PairCodeDto parsePairCode(String text);
 
   /// A `prio://pair` code for [grant] and the raw key [key].
   String pairLink(String server, String grant, String key);
+
+  /// Taskwarrior's three sync settings for the agent token [token], the
+  /// account's [clientId] and the raw key [key]. Holds the token and the key:
+  /// never log them.
+  TaskwarriorSettingsDto taskwarriorSettings(
+    String server,
+    String token,
+    String clientId,
+    String key,
+  );
 
   /// How guessable [password] is; [inputs] are words it shouldn't lean on.
   StrengthDto strength(String password, List<String> inputs);
@@ -423,12 +431,6 @@ class RustEngineApi implements EngineApi {
       );
 
   @override
-  Future<bool> setTaskwarrior(String server, String token, bool on) =>
-      _guardAsync(
-        () => account.setTaskwarrior(server: server, token: token, on_: on),
-      );
-
-  @override
   Future<void> verifyResend(String server, String token) =>
       _guardAsync(() => account.verifyResend(server: server, token: token));
 
@@ -492,6 +494,21 @@ class RustEngineApi implements EngineApi {
   @override
   String pairLink(String server, String grant, String key) =>
       _guard(() => account.pairLink(server: server, grant: grant, key: key));
+
+  @override
+  TaskwarriorSettingsDto taskwarriorSettings(
+    String server,
+    String token,
+    String clientId,
+    String key,
+  ) => _guard(
+    () => account.taskwarriorSettings(
+      server: server,
+      token: token,
+      clientId: clientId,
+      key: key,
+    ),
+  );
 
   @override
   StrengthDto strength(String password, List<String> inputs) =>

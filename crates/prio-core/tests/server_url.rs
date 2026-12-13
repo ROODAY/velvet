@@ -1,19 +1,19 @@
 //! The server URL setting against real sync servers: the probe, servers
 //! without the account, the recovery calls and the move check.
-//! The engine's paths here (`probe`, the guard, `upload_to_server`) work the
-//! same on either route; these tests sync the plain route at any URL, so the
-//! accounts are key format 1 ones with Allow Taskwarrior on
-//! ([`Account::format1`]). The move check is the session route's. Each test
-//! has its own prio-servers; skipped locally when the binary is missing
-//! (`cargo build -p prio-server`).
+//! These tests sync each account's session route at any base URL (the
+//! account's server, another name for it, or a proxy or redirect in front of
+//! it). Each test has its own prio-servers; skipped locally when the binary
+//! is missing (`cargo build -p prio-server`).
 #![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 
 use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::join::JoinMode;
-use prio_core::sync::{ServerProbe, ServerUrl, SyncConfig, check_moved_session, probe};
+use prio_core::sync::{
+    ServerProbe, ServerUrl, SyncConfig, check_moved_session, probe, session_url,
+};
 use prio_core::test_support::{
     Account, Fault, FaultProxy, PlainClient, PrioServer, fault_proxy, http_server, redirect_server,
-    redirect_server_with, spawn_prio_server,
+    redirect_server_with, spawn_prio_server, spawn_prio_server_with_accounts_of,
 };
 use prio_core::{ListKey, NewTask, PrioError, TaskStatus};
 use std::collections::BTreeSet;
@@ -25,28 +25,32 @@ fn url(s: &str) -> ServerUrl {
     ServerUrl::parse(s).unwrap()
 }
 
-/// The plain route's configuration for `key`'s account at `server`.
+/// `key`'s session configuration with `server` as the base.
 fn cfg(key: &Account, server: &str) -> SyncConfig {
-    SyncConfig {
-        url: url(server).as_str().to_string(),
-        ..key.plain_config(false)
-    }
+    SyncConfig::session(
+        &url(server),
+        &key.session,
+        key.client_id,
+        &key.key,
+        key.format,
+        false,
+    )
 }
 
-/// A key format 1 account on `srv` (the plain route is on).
-async fn format1(srv: &PrioServer) -> Account {
-    Account::format1(srv).await
+/// [`probe`] of `key`'s session route with `server` as the base.
+async fn probe_at(key: &Account, server: &str) -> ServerProbe {
+    probe(&session_url(&url(server), &key.session), key.client_id).await
 }
 
-/// Two servers; the second holds the first one's account without data (a
-/// server the account moves to, before the upload). Returns the servers and
-/// the account on the first.
-async fn two_servers() -> Option<(PrioServer, PrioServer, Account)> {
+/// Two servers; the second holds the first one's account without its data
+/// (a server the account moves to, before the upload). Returns the servers,
+/// the account on the first and the same account on the second.
+async fn two_servers() -> Option<(PrioServer, PrioServer, Account, Account)> {
     let a = spawn_prio_server()?;
-    let x = spawn_prio_server()?;
-    let key = format1(&a).await;
-    key.format1_on(&x).await;
-    Some((a, x, key))
+    let key = Account::new(&a).await;
+    let x = spawn_prio_server_with_accounts_of(&a)?;
+    let moved = key.moved_to(&x);
+    Some((a, x, key, moved))
 }
 
 async fn device() -> Engine {
@@ -94,15 +98,12 @@ async fn probe_has_data_and_no_data() {
         return;
     };
     let base = srv.url.clone();
-    let key = format1(&srv).await;
-    assert_eq!(probe(&url(&base), key.client_id).await, ServerProbe::NoData);
+    let key = Account::new(&srv).await;
+    assert_eq!(probe_at(&key, &base).await, ServerProbe::NoData);
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &base)).await.unwrap();
-    assert_eq!(
-        probe(&url(&base), key.client_id).await,
-        ServerProbe::HasData
-    );
+    assert_eq!(probe_at(&key, &base).await, ServerProbe::HasData);
 }
 
 #[tokio::test]
@@ -149,14 +150,11 @@ async fn same_account_on_a_second_url_keeps_data() {
     };
     let base = srv.url.clone();
     let other = base.replace("127.0.0.1", "localhost");
-    let key = format1(&srv).await;
+    let key = Account::new(&srv).await;
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &base)).await.unwrap();
-    assert_eq!(
-        probe(&url(&other), key.client_id).await,
-        ServerProbe::HasData
-    );
+    assert_eq!(probe_at(&key, &other).await, ServerProbe::HasData);
     add(&a, "two").await;
     a.sync(cfg(&key, &other)).await.unwrap();
     let b = device().await;
@@ -173,7 +171,7 @@ async fn same_account_on_a_second_url_keeps_data() {
 /// (`410` for the nil parent). The guard stops it before anything uploads.
 #[tokio::test]
 async fn guard_stops_sync_to_a_server_without_the_account() {
-    let Some((srv, empty, key)) = two_servers().await else {
+    let Some((srv, empty, key, moved)) = two_servers().await else {
         return;
     };
     let base = srv.url.clone();
@@ -181,12 +179,9 @@ async fn guard_stops_sync_to_a_server_without_the_account() {
     add(&a, "one").await;
     a.sync(cfg(&key, &base)).await.unwrap();
     add(&a, "two").await;
-    let err = a.sync(cfg(&key, &empty.url)).await.unwrap_err();
+    let err = a.sync(cfg(&moved, &empty.url)).await.unwrap_err();
     assert!(matches!(&err, PrioError::UnknownAccount(_)), "{err:?}");
-    assert_eq!(
-        probe(&url(&empty.url), key.client_id).await,
-        ServerProbe::NoData
-    );
+    assert_eq!(probe_at(&moved, &empty.url).await, ServerProbe::NoData);
     // The device keeps its data, and the edit still reaches its own server.
     assert_eq!(titles(&a).len(), 2);
     a.sync(cfg(&key, &base)).await.unwrap();
@@ -200,7 +195,7 @@ async fn guard_allows_first_sync() {
     let Some(empty) = spawn_prio_server() else {
         return;
     };
-    let key = format1(&empty).await;
+    let key = Account::new(&empty).await;
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &empty.url)).await.unwrap();
@@ -217,24 +212,21 @@ async fn guard_allows_first_sync() {
 /// [`Engine::upload_to_server`] exists.
 #[tokio::test]
 async fn sync_without_local_changes_uploads_nothing() {
-    let Some((srv, empty, key)) = two_servers().await else {
+    let Some((srv, empty, key, moved)) = two_servers().await else {
         return;
     };
     let base = srv.url.clone();
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &base)).await.unwrap();
-    a.sync(cfg(&key, &empty.url)).await.unwrap();
-    assert_eq!(
-        probe(&url(&empty.url), key.client_id).await,
-        ServerProbe::NoData
-    );
+    a.sync(cfg(&moved, &empty.url)).await.unwrap();
+    assert_eq!(probe_at(&moved, &empty.url).await, ServerProbe::NoData);
     assert_eq!(titles(&a).len(), 1);
 }
 
 #[tokio::test]
 async fn upload_to_empty_server() {
-    let Some((srv, empty, key)) = two_servers().await else {
+    let Some((srv, empty, key, moved)) = two_servers().await else {
         return;
     };
     let base = srv.url.clone();
@@ -243,34 +235,32 @@ async fn upload_to_empty_server() {
     add(&a, "two").await;
     a.sync(cfg(&key, &base)).await.unwrap();
     // No local changes: everything is uploaded all the same.
-    a.upload_to_server(cfg(&key, &empty.url)).await.unwrap();
-    assert_eq!(
-        probe(&url(&empty.url), key.client_id).await,
-        ServerProbe::HasData
-    );
+    a.upload_to_server(cfg(&moved, &empty.url)).await.unwrap();
+    assert_eq!(probe_at(&moved, &empty.url).await, ServerProbe::HasData);
     assert_eq!(titles(&a).len(), 2);
     let b = device().await;
-    b.sync(cfg(&key, &empty.url)).await.unwrap();
+    b.sync(cfg(&moved, &empty.url)).await.unwrap();
     assert_eq!(titles(&b), titles(&a));
 }
 
 #[tokio::test]
 async fn other_device_after_upload() {
-    let Some((srv, empty, key)) = two_servers().await else {
+    let Some((srv, empty, key, moved)) = two_servers().await else {
         return;
     };
+    assert_eq!(moved.client_id, key.client_id, "the same account");
     let base = srv.url.clone();
     let (a, b) = (device().await, device().await);
     add(&a, "one").await;
     a.sync(cfg(&key, &base)).await.unwrap();
     b.sync(cfg(&key, &base)).await.unwrap();
     add(&a, "only on the new server").await;
-    a.upload_to_server(cfg(&key, &empty.url)).await.unwrap();
+    a.upload_to_server(cfg(&moved, &empty.url)).await.unwrap();
 
-    let err = b.sync(cfg(&key, &empty.url)).await.unwrap_err();
+    let err = b.sync(cfg(&moved, &empty.url)).await.unwrap_err();
     assert!(matches!(&err, PrioError::HistoryMismatch(_)), "{err:?}");
     b.join(
-        cfg(&key, &empty.url),
+        cfg(&moved, &empty.url),
         Some(key.client_id),
         Some(JoinMode::KeepRemote),
     )
@@ -279,8 +269,8 @@ async fn other_device_after_upload() {
     assert_eq!(titles(&b), titles(&a));
     // And it keeps syncing there.
     add(&b, "from b").await;
-    b.sync(cfg(&key, &empty.url)).await.unwrap();
-    a.sync(cfg(&key, &empty.url)).await.unwrap();
+    b.sync(cfg(&moved, &empty.url)).await.unwrap();
+    a.sync(cfg(&moved, &empty.url)).await.unwrap();
     assert!(titles(&a).contains("from b"));
 }
 
@@ -292,7 +282,7 @@ async fn upload_refuses_a_server_with_data() {
         return;
     };
     let base = srv.url.clone();
-    let key = format1(&srv).await;
+    let key = Account::new(&srv).await;
     let (a, b) = (device().await, device().await);
     add(&a, "from a").await;
     a.sync(cfg(&key, &base)).await.unwrap();
@@ -331,7 +321,7 @@ async fn sync_follows_308() {
     };
     let base = srv.url.clone();
     let old = redirect_server(&base);
-    let key = format1(&srv).await;
+    let key = Account::new(&srv).await;
     let a = device().await;
     add(&a, "through the redirect").await;
     a.sync(cfg(&key, &old)).await.unwrap();
@@ -344,7 +334,7 @@ async fn sync_follows_308() {
 }
 
 async fn account_with_data(srv: &PrioServer) -> Account {
-    let key = format1(srv).await;
+    let key = Account::new(srv).await;
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &srv.url)).await.unwrap();
@@ -447,12 +437,13 @@ async fn delete(e: &Engine, title: &str) {
 /// Old server A with tasks "one" and "two" from device `d`; a second device
 /// deleted "two" there after `d` last synced. Then `d`'s upload to a new,
 /// empty server (behind a proxy failing as `fault` says) fails after the
-/// rebuild. Returns (A, the new server, its proxy, key, d).
+/// rebuild. Returns (A, the new server, its proxy, the account on A, the
+/// one on the new server, d).
 async fn failed_upload(
     route: &str,
     fault: Fault,
-) -> Option<(PrioServer, PrioServer, FaultProxy, Account, Engine)> {
-    let (a, x, key) = two_servers().await?;
+) -> Option<(PrioServer, PrioServer, FaultProxy, Account, Account, Engine)> {
+    let (a, x, key, moved) = two_servers().await?;
     let proxy = fault_proxy(&x.url);
     let d = device().await;
     add(&d, "one").await;
@@ -464,10 +455,10 @@ async fn failed_upload(
     other.sync(cfg(&key, &a.url)).await.unwrap();
 
     proxy.fail(route, fault);
-    let r = d.upload_to_server(cfg(&key, &proxy.url)).await;
+    let r = d.upload_to_server(cfg(&moved, &proxy.url)).await;
     assert!(r.is_err(), "the upload must fail: {r:?}");
     proxy.heal();
-    Some((a, x, proxy, key, d))
+    Some((a, x, proxy, key, moved, d))
 }
 
 /// What a fresh device sees on `server`.
@@ -479,7 +470,8 @@ async fn server_titles(key: &Account, server: &str) -> BTreeSet<String> {
 
 #[tokio::test]
 async fn after_a_failed_upload_the_old_server_is_refused() {
-    let Some((a, _x, proxy, key, d)) = failed_upload("add-version", Fault::Refuse).await else {
+    let Some((a, _x, proxy, key, _moved, d)) = failed_upload("add-version", Fault::Refuse).await
+    else {
         return;
     };
     assert_eq!(d.pending_upload().await.unwrap(), Some(proxy.url.clone()));
@@ -511,32 +503,31 @@ async fn after_a_failed_upload_the_old_server_is_refused() {
 
 #[tokio::test]
 async fn after_a_failed_upload_syncing_the_new_server_retries_it() {
-    let Some((_a, _x, proxy, key, d)) = failed_upload("add-version", Fault::Refuse).await else {
+    let Some((_a, _x, proxy, _key, moved, d)) = failed_upload("add-version", Fault::Refuse).await
+    else {
         return;
     };
     // Trailing slash and spaces: the same server.
-    let r = d.sync(cfg(&key, &format!(" {}/ ", proxy.url))).await;
+    let r = d.sync(cfg(&moved, &format!(" {}/ ", proxy.url))).await;
     assert_eq!(kind(&r), "ok", "{r:?}");
     assert_eq!(d.pending_upload().await.unwrap(), None);
     assert_eq!(titles(&d), BTreeSet::from(["one".into(), "two".into()]));
-    assert_eq!(server_titles(&key, &proxy.url).await, titles(&d));
+    assert_eq!(server_titles(&moved, &proxy.url).await, titles(&d));
 }
 
 /// The new server got the upload but the sync failed after it (here, the
 /// snapshot): the retry finds this device's own history there and syncs.
 #[tokio::test]
 async fn retry_after_a_partly_finished_upload() {
-    let Some((_a, _x, proxy, key, d)) = failed_upload("add-snapshot", Fault::Refuse).await else {
+    let Some((_a, _x, proxy, _key, moved, d)) = failed_upload("add-snapshot", Fault::Refuse).await
+    else {
         return;
     };
-    assert_eq!(
-        probe(&url(&proxy.url), key.client_id).await,
-        ServerProbe::HasData
-    );
-    let r = d.sync(cfg(&key, &proxy.url)).await;
+    assert_eq!(probe_at(&moved, &proxy.url).await, ServerProbe::HasData);
+    let r = d.sync(cfg(&moved, &proxy.url)).await;
     assert_eq!(kind(&r), "ok", "{r:?}");
     assert_eq!(d.pending_upload().await.unwrap(), None);
-    assert_eq!(server_titles(&key, &proxy.url).await, titles(&d));
+    assert_eq!(server_titles(&moved, &proxy.url).await, titles(&d));
     assert_eq!(titles(&d).len(), 2);
 }
 
@@ -545,13 +536,15 @@ async fn retry_after_a_partly_finished_upload() {
 /// the server's tasks" gets the uploaded tasks back.
 #[tokio::test]
 async fn lost_upload_reply_is_refused_then_keep_remote_recovers() {
-    let Some((_a, _x, proxy, key, d)) = failed_upload("add-version", Fault::LoseReply).await else {
+    let Some((_a, _x, proxy, key, moved, d)) = failed_upload("add-version", Fault::LoseReply).await
+    else {
         return;
     };
-    let r = d.sync(cfg(&key, &proxy.url)).await;
+    assert_eq!(moved.client_id, key.client_id, "the same account");
+    let r = d.sync(cfg(&moved, &proxy.url)).await;
     assert_eq!(kind(&r), "invalid_input", "{r:?}");
     d.join(
-        cfg(&key, &proxy.url),
+        cfg(&moved, &proxy.url),
         Some(key.client_id),
         Some(JoinMode::KeepRemote),
     )
@@ -559,14 +552,15 @@ async fn lost_upload_reply_is_refused_then_keep_remote_recovers() {
     .unwrap();
     assert_eq!(d.pending_upload().await.unwrap(), None);
     assert_eq!(titles(&d), BTreeSet::from(["one".into(), "two".into()]));
-    d.sync(cfg(&key, &proxy.url)).await.unwrap();
+    d.sync(cfg(&moved, &proxy.url)).await.unwrap();
 }
 
 /// "Use the server's tasks" on the old server drops the rebuilt replica and
 /// clears the marker.
 #[tokio::test]
 async fn keep_remote_clears_the_pending_upload() {
-    let Some((a, _x, _proxy, key, d)) = failed_upload("add-version", Fault::Refuse).await else {
+    let Some((a, _x, _proxy, key, _moved, d)) = failed_upload("add-version", Fault::Refuse).await
+    else {
         return;
     };
     d.join(
@@ -615,7 +609,7 @@ async fn upload_probe_answers_keep_their_kind() {
 /// beside the database).
 #[tokio::test]
 async fn pending_upload_survives_reopening() {
-    let Some((a, x, key)) = two_servers().await else {
+    let Some((a, x, key, moved)) = two_servers().await else {
         return;
     };
     let proxy = fault_proxy(&x.url);
@@ -630,7 +624,7 @@ async fn pending_upload_survives_reopening() {
     add(&d, "one").await;
     d.sync(cfg(&key, &a.url)).await.unwrap();
     proxy.fail("add-version", Fault::Refuse);
-    assert!(d.upload_to_server(cfg(&key, &proxy.url)).await.is_err());
+    assert!(d.upload_to_server(cfg(&moved, &proxy.url)).await.is_err());
     drop(d);
     // The engine thread closes the database shortly after the last handle.
     let d = loop {
@@ -643,6 +637,6 @@ async fn pending_upload_survives_reopening() {
     let r = d.sync(cfg(&key, &a.url)).await;
     assert_eq!(kind(&r), "upload_pending", "{r:?}");
     proxy.heal();
-    d.sync(cfg(&key, &proxy.url)).await.unwrap();
+    d.sync(cfg(&moved, &proxy.url)).await.unwrap();
     assert_eq!(d.pending_upload().await.unwrap(), None);
 }

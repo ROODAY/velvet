@@ -131,5 +131,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Set time'), findsOneWidget);
     });
+
+    testWidgets('custom_picker_says_why_repeat_is_blocked', (tester) async {
+      await open(
+        tester,
+        task: item('Pay rent', id: 'x', deadline: '2026-12-20'),
+      );
+      await tester.tap(find.text('Custom'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ListTile>(find.widgetWithText(ListTile, 'Repeat'))
+            .enabled,
+        isFalse,
+      );
+      expect(
+        find.text('Remove the deadline to repeat this task.'),
+        findsOneWidget,
+      );
+    });
   });
 }
