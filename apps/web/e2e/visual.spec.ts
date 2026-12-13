@@ -301,7 +301,7 @@ visual("join question", { paired: false }, async ({ page, shotOf }) => {
   await dialog.getByRole("textbox", { name: "Email" }).fill(email);
   await dialog.getByLabel("Password", { exact: true }).fill(password);
   await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  await dialog.getByRole("textbox", { name: "Encryption key" }).fill(words);
+  await dialog.locator("input, textarea").and(dialog.getByLabel("Encryption key")).fill(words);
   await dialog.getByRole("button", { name: "Continue" }).click();
   // Only the question: the account and the key behind it are random.
   const question = page.getByRole("dialog", { name: /This account already has tasks/ });

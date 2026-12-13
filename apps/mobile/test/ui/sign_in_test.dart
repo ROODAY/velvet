@@ -368,6 +368,20 @@ void main() {
     secret(_keyField);
   });
 
+  testWidgets('key_field_is_obscured_with_toggle', (tester) async {
+    await pumpPrio(tester, _engine(), mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    expect(tester.widget<TextField>(_keyField).obscureText, isTrue);
+    await tester.tap(find.byTooltip('Show key'));
+    await tester.pump();
+    expect(tester.widget<TextField>(_keyField).obscureText, isFalse);
+    await tester.tap(find.byTooltip('Hide key'));
+    await tester.pump();
+    expect(tester.widget<TextField>(_keyField).obscureText, isTrue);
+  });
+
   testWidgets('the key step explains wrong input', (tester) async {
     final engine = _engine()
       ..fail(

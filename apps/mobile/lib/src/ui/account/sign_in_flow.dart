@@ -720,6 +720,7 @@ class _KeyStep extends StatefulWidget {
 
 class _KeyStepState extends State<_KeyStep> {
   final _key = TextEditingController();
+  bool _shown = false;
 
   @override
   void dispose() {
@@ -745,17 +746,21 @@ class _KeyStepState extends State<_KeyStep> {
           controller: _key,
           enabled: !widget.busy,
           autofocus: true,
-          minLines: 3,
-          maxLines: 6,
+          obscureText: !_shown,
           keyboardType: secretFieldKeyboard,
           autocorrect: false,
           enableSuggestions: false,
           textCapitalization: TextCapitalization.none,
           onChanged: (_) => setState(() {}),
           style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Encryption key',
-            border: OutlineInputBorder(),
+            border: const OutlineInputBorder(),
+            suffixIcon: IconButton(
+              tooltip: _shown ? 'Hide key' : 'Show key',
+              icon: Icon(_shown ? Icons.visibility_off : Icons.visibility),
+              onPressed: () => setState(() => _shown = !_shown),
+            ),
           ),
         ),
         ...widget.feedback,

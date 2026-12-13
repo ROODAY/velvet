@@ -151,13 +151,33 @@ test("under 8 characters can't submit", async ({ freshPage: page }) => {
   await expect(page.getByRole("button", { name: "Create account" })).toBeEnabled();
 });
 
+test("key field is masked until Show key", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await secondBrowser(a);
+  try {
+    await signIn(b, email, password);
+    const field = b.locator("input, textarea").and(b.getByLabel("Encryption key"));
+    await expect(field).toHaveAttribute("type", "password");
+    await b.getByRole("button", { name: "Show key" }).click();
+    await expect(field).toHaveAttribute("type", "text");
+    await b.getByRole("button", { name: "Hide key" }).click();
+    await expect(field).toHaveAttribute("type", "password");
+    await field.fill(words);
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(taskTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await b.context().close();
+  }
+});
+
 test("sign in on a second browser with the words syncs the tasks", async ({ freshPage: a }) => {
   const { email, password } = await accountWithTask(a);
   const words = await wordsOf(a, password);
   const b = await secondBrowser(a);
   try {
     await signIn(b, email, password);
-    const field = b.getByRole("textbox", { name: "Encryption key" });
+    const field = b.locator("input, textarea").and(b.getByLabel("Encryption key"));
     await expect(b.getByText("Enter your encryption key: the 24 words, or the 43-character key.")).toBeVisible();
     await field.fill(words);
     await b.getByRole("button", { name: "Continue" }).click();
@@ -175,7 +195,7 @@ test("the key step forgives formatting and explains wrong input", async ({ fresh
   const b = await secondBrowser(a);
   try {
     await signIn(b, email, password);
-    const field = b.getByRole("textbox", { name: "Encryption key" });
+    const field = b.locator("input, textarea").and(b.getByLabel("Encryption key"));
     const cont = b.getByRole("button", { name: "Continue" });
     const alert = b.getByRole("alert");
     await expect(field).toBeVisible();
@@ -333,7 +353,7 @@ async function signInFromSettings(b: Page, email: string, words: string) {
   await dialog.getByRole("textbox", { name: "Email" }).fill(email);
   await dialog.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
   await dialog.getByRole("button", { name: "Sign in" }).click();
-  await dialog.getByRole("textbox", { name: "Encryption key" }).fill(words);
+  await dialog.locator("input, textarea").and(dialog.getByLabel("Encryption key")).fill(words);
   await dialog.getByRole("button", { name: "Continue" }).click();
   return dialog;
 }
@@ -509,7 +529,7 @@ test("a failed join shows the error and a retry succeeds", async ({ freshPage: a
     await expect(exactTitle(b, "Task B")).toBeVisible();
     // Sign in again: the same steps, and this time the join goes through.
     await dialog.getByRole("button", { name: "Sign in" }).click();
-    await dialog.getByRole("textbox", { name: "Encryption key" }).fill(words);
+    await dialog.locator("input, textarea").and(dialog.getByLabel("Encryption key")).fill(words);
     await dialog.getByRole("button", { name: "Continue" }).click();
     await q.getByRole("radio", { name: /^Keep the server's tasks/ }).check();
     await q.getByRole("button", { name: "Continue" }).click();

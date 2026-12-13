@@ -12,6 +12,8 @@ import {
   FormControl,
   FormControlLabel,
   FormHelperText,
+  IconButton,
+  InputAdornment,
   Link,
   Radio,
   RadioGroup,
@@ -24,6 +26,7 @@ import { changesAdded } from "../engine/signin";
 import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
+import { Icon } from "../app/Icon";
 import { StrengthMeter, longEnough } from "./StrengthMeter";
 import { errorText } from "../lib/errorText";
 
@@ -452,6 +455,7 @@ type StepProps = {
 
 function KeyStep({ rotated, busy, status, error, buttons, onSubmit }: StepProps & { rotated: boolean; onSubmit(key: string): void }) {
   const [key, setKey] = useState("");
+  const [shown, setShown] = useState(false);
   return (
     <Box component="form" noValidate onSubmit={(e) => {
         e.preventDefault();
@@ -463,15 +467,24 @@ function KeyStep({ rotated, busy, status, error, buttons, onSubmit }: StepProps 
         label="Encryption key"
         value={key}
         onChange={(e) => setKey(e.target.value)}
-        multiline
-        minRows={3}
+        type={shown ? "text" : "password"}
         fullWidth
         size="small"
         autoFocus
         disabled={busy}
         spellCheck={false}
         autoComplete="off"
-        slotProps={{ htmlInput: { "aria-describedby": "key-help", autoCapitalize: "none" }, input: { sx: { fontFamily: "monospace", fontSize: 13, overflowWrap: "anywhere" } } }}
+        slotProps={{ htmlInput: { "aria-describedby": "key-help", autoCapitalize: "none" }, input: {
+            sx: { fontFamily: "monospace", fontSize: 13 },
+            endAdornment: (
+              <InputAdornment position="end">
+                <IconButton edge="end" size="small" aria-label={shown ? "Hide key" : "Show key"} onClick={() => setShown((v) => !v)}>
+                  <Icon name={shown ? "visibility_off" : "visibility"} size={20} />
+                </IconButton>
+              </InputAdornment>
+            ),
+          },
+        }}
       />
       {status}
       {error}

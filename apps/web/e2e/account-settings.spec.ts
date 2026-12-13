@@ -167,7 +167,7 @@ test("a revoked session signs this device out and signing in needs no key", asyn
     await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
     await settings.getByRole("button", { name: "Sign in" }).click();
     await expect(settings.getByText(`Signed in as ${email} on ${hostOf(b)}`)).toBeVisible({ timeout: 15_000 });
-    await expect(settings.getByRole("textbox", { name: "Encryption key" })).toHaveCount(0);
+    await expect(settings.locator("input, textarea").and(settings.getByLabel("Encryption key"))).toHaveCount(0);
     expect(await account(b)).toMatchObject({ email, signedIn: true });
 
     await add(a, "After");

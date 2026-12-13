@@ -193,7 +193,7 @@ test("replace key: the other browser is signed out, signs in with the new words,
     await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
     await settings.getByRole("button", { name: "Sign in" }).click();
     await expect(settings.getByText(ROTATED)).toBeVisible({ timeout: 15_000 });
-    await settings.getByRole("textbox", { name: "Encryption key" }).fill(next.words);
+    await settings.locator("input, textarea").and(settings.getByLabel("Encryption key")).fill(next.words);
     await settings.getByRole("button", { name: "Continue" }).click();
     await expect(b.getByTestId("snackbar")).toHaveText("1 change from this device was added after the key change.", { timeout: 15_000 });
     await expect(settings.getByText(`Signed in as ${email} on`)).toBeVisible();
