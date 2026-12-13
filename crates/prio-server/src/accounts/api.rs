@@ -17,7 +17,7 @@
 //! email_unconfirmed` everywhere but `logout` and `verify/resend`, and
 //! signing in to an unconfirmed account answers as a wrong password.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -254,7 +254,9 @@ pub(super) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiE
 }
 
 /// The client's IP for rate limits: the rightmost `X-Forwarded-For` entry
-/// with `TRUST_FORWARDED`, else the socket peer.
+/// with `TRUST_FORWARDED`, else the socket peer. IPv6 addresses are keyed by
+/// their /64 (`2001:db8:1:2::/64`), IPv4-mapped ones as IPv4; a forwarded
+/// value that isn't an IP is kept as it is.
 pub(super) fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extensions) -> String {
     if trust_forwarded {
         let forwarded = headers
@@ -266,12 +268,28 @@ pub(super) fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extens
             .map(str::trim)
             .filter(|ip| !ip.is_empty());
         if let Some(ip) = forwarded {
-            return ip.to_string();
+            return ip
+                .parse::<IpAddr>()
+                .map_or_else(|_| ip.to_string(), rate_limit_key);
         }
     }
     ext.get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(addr)| addr.ip().to_string())
+        .map(|ConnectInfo(addr)| rate_limit_key(addr.ip()))
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// IPv4 as is; IPv4-mapped IPv6 as its IPv4; other IPv6 as its /64.
+fn rate_limit_key(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let masked = Ipv6Addr::from(u128::from(v6) & (!0u128 << 64));
+                format!("{masked}/64")
+            }
+        },
+    }
 }
 
 /// Counts a try against `key`: `429 rate_limited` past `limit` per `window`.
@@ -912,10 +930,54 @@ mod tests {
         let h = forwarded(&["1.1.1.1", "3.3.3.3 "]);
         assert_eq!(client_ip(true, &h, &peer("10.0.0.1")), "3.3.3.3");
         // Trusted but missing: the peer.
-        assert_eq!(client_ip(true, &HeaderMap::new(), &peer("::1")), "::1");
+        assert_eq!(client_ip(true, &HeaderMap::new(), &peer("::1")), "::/64");
         assert_eq!(
             client_ip(false, &HeaderMap::new(), &Extensions::new()),
             "unknown"
+        );
+    }
+
+    #[test]
+    fn ipv6_peers_share_a_key_per_64() {
+        let a = client_ip(false, &HeaderMap::new(), &peer("2001:db8:1:2::1"));
+        assert_eq!(a, "2001:db8:1:2::/64");
+        assert_eq!(
+            client_ip(false, &HeaderMap::new(), &peer("2001:db8:1:2:ffff::9")),
+            a
+        );
+        assert_ne!(
+            client_ip(false, &HeaderMap::new(), &peer("2001:db8:1:3::1")),
+            a
+        );
+        let none = Extensions::new();
+        assert_eq!(
+            client_ip(true, &forwarded(&["2001:db8:1:2::1"]), &none),
+            "2001:db8:1:2::/64"
+        );
+        assert_eq!(
+            client_ip(true, &forwarded(&["1.1.1.1, 2001:db8:1:2:ffff::9"]), &none),
+            "2001:db8:1:2::/64"
+        );
+        assert_eq!(
+            client_ip(true, &forwarded(&["2001:db8:1:3::1"]), &none),
+            "2001:db8:1:3::/64"
+        );
+        // Unparseable forwarded values are kept as they are.
+        assert_eq!(
+            client_ip(true, &forwarded(&["not-an-ip"]), &none),
+            "not-an-ip"
+        );
+    }
+
+    #[test]
+    fn ipv4_mapped_peers_are_keyed_as_ipv4() {
+        assert_eq!(
+            client_ip(false, &HeaderMap::new(), &peer("::ffff:192.0.2.1")),
+            "192.0.2.1"
+        );
+        assert_eq!(
+            client_ip(true, &forwarded(&["::ffff:192.0.2.1"]), &Extensions::new()),
+            "192.0.2.1"
         );
     }
 
