@@ -181,7 +181,7 @@ enum Cmd {
         add_local_tasks: bool,
         /// Another account than this device's last: remove this device's tasks
         /// first, without asking.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["upload", "merge", "keep_local", "rejoin"])]
         remove_local_tasks: bool,
     },
     /// Sign out: revokes this device's session. The tasks and the key stay,
@@ -223,7 +223,7 @@ enum Cmd {
         add_local_tasks: bool,
         /// Another account than this device's last: remove this device's tasks
         /// first, without asking.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["merge", "keep_local", "rejoin"])]
         remove_local_tasks: bool,
     },
     /// Show a pairing code for setting up another device (`prio join`

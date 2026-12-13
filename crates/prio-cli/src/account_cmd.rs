@@ -104,14 +104,17 @@ pub struct LoginArgs {
 /// local task or list, it stored a previous account (`last_uid`, or on a
 /// device upgraded from 0.5 its `last_client`), and the new account differs:
 /// its `uid` differs from `last_uid`, or, when either uid is unknown, its
-/// `client_id` differs from `last_client`. A device that never synced
-/// never asks.
+/// `client_id` differs from `last_client`, unless `same_email_and_server`
+/// (the stored account's email, ignoring case, and server are the ones being
+/// signed in to: a key replacement on another device changed the client id,
+/// not the account). A device that never synced never asks.
 pub fn asks_about_other_account(
     has_local: bool,
     last_uid: Option<Uuid>,
     last_client: Option<Uuid>,
     uid: Option<Uuid>,
     client_id: Uuid,
+    same_email_and_server: bool,
 ) -> bool {
     if !has_local {
         return false;
@@ -120,8 +123,9 @@ pub fn asks_about_other_account(
         (Some(l), Some(u)) => l != u,
         // A 0.5 server sends no uid, and a device upgraded from 0.5 stored
         // none: only the client id can tell. A key replacement changes it
-        // within one account, so a missing uid alone never asks.
-        _ => last_client.is_some_and(|l| l != client_id),
+        // within one account, so a missing uid alone never asks, nor does
+        // the same email on the same server.
+        _ => !same_email_and_server && last_client.is_some_and(|l| l != client_id),
     }
 }
 
@@ -143,17 +147,23 @@ fn other_account_answer(
     engine: &Engine,
     dir: &Path,
     args: &LoginArgs,
+    server: &ServerUrl,
     email: &str,
     signed: &SignedIn,
 ) -> Result<Option<LocalTasks>> {
     let last_account = read_last_account(dir);
     let last_uid = last_account.as_ref().and_then(|a| a.uid);
+    let same_email_and_server = last_account
+        .as_ref()
+        .is_some_and(|a| a.email.trim().eq_ignore_ascii_case(email.trim()))
+        && read_server(dir).is_some_and(|s| s.url == *server);
     if !asks_about_other_account(
         has_local_data(engine),
         last_uid,
         read_last_client(dir),
         signed.uid,
         signed.client_id,
+        same_email_and_server,
     ) {
         return Ok(None);
     }
@@ -354,7 +364,7 @@ async fn signed_in(
     signed: SignedIn,
 ) -> Result<()> {
     let client_id = signed.client_id;
-    let local = other_account_answer(engine, dir, args, email, &signed)?;
+    let local = other_account_answer(engine, dir, args, server, email, &signed)?;
     let (key, source) = pick_key(dir, args, server, email, &signed)?;
     let cfg = SyncConfig::session(
         server,
@@ -389,9 +399,6 @@ async fn signed_in(
 
     // Chosen above, applied only now that the key is known to be right.
     let removed = local == Some(LocalTasks::Remove);
-    if removed {
-        engine.clear().await?;
-    }
     // A cleared replica has no earlier account to rejoin or compare with.
     let last = if removed { None } else { read_last_client(dir) };
     let account = files::read_account(dir);
@@ -425,6 +432,11 @@ async fn signed_in(
             &format!("prio login --server {here} --keep-server"),
         )
         .await?;
+    }
+    // Only now, past the pending-upload check: an unfinished upload to
+    // another server means these tasks are the only copy.
+    if removed {
+        engine.clear().await?;
     }
     // A sign-in after another device replaced the key: same account, new id.
     let rotated = !removed
@@ -2343,16 +2355,23 @@ mod other_account_rule_tests {
             Uuid::new_v4(),
         );
         // Nothing local, or never synced: never.
-        assert!(!asks(false, Some(u1), Some(c1), Some(u2), c2));
-        assert!(!asks(true, None, None, Some(u2), c2));
+        assert!(!asks(false, Some(u1), Some(c1), Some(u2), c2, false));
+        assert!(!asks(true, None, None, Some(u2), c2, false));
         // Uids known on both sides decide, whatever the client ids.
-        assert!(asks(true, Some(u1), Some(c1), Some(u2), c1));
-        assert!(!asks(true, Some(u1), Some(c1), Some(u1), c2));
+        assert!(asks(true, Some(u1), Some(c1), Some(u2), c1, false));
+        assert!(!asks(true, Some(u1), Some(c1), Some(u1), c2, false));
         // No uid from the server, or none stored: the client id decides.
-        assert!(!asks(true, Some(u1), Some(c1), None, c1));
-        assert!(asks(true, Some(u1), Some(c1), None, c2));
-        assert!(!asks(true, None, Some(c1), Some(u2), c1));
-        assert!(asks(true, None, Some(c1), Some(u2), c2));
-        assert!(asks(true, None, Some(c1), None, c2));
+        assert!(!asks(true, Some(u1), Some(c1), None, c1, false));
+        assert!(asks(true, Some(u1), Some(c1), None, c2, false));
+        assert!(!asks(true, None, Some(c1), Some(u2), c1, false));
+        assert!(asks(true, None, Some(c1), Some(u2), c2, false));
+        assert!(asks(true, None, Some(c1), None, c2, false));
+        // Same email on the same server, no uid to compare: a key replacement
+        // elsewhere changed the client id, not the account.
+        assert!(!asks(true, None, Some(c1), None, c2, true));
+        assert!(!asks(true, Some(u1), Some(c1), None, c2, true));
+        assert!(!asks(true, None, Some(c1), Some(u2), c2, true));
+        // Uids known on both sides still decide.
+        assert!(asks(true, Some(u1), Some(c1), Some(u2), c2, true));
     }
 }

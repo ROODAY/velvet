@@ -2055,6 +2055,59 @@ fn remove_local_tasks_flag_clears_then_signs_in() {
 }
 
 #[test]
+fn remove_local_tasks_keeps_them_when_an_upload_is_pending_elsewhere() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let (a, _) = signed_out_device_with_task(&srv, "mine");
+    let a = a.path();
+    // An unfinished upload to another server: the local tasks are the only copy.
+    std::fs::write(
+        a.join("upload-pending.json"),
+        r#"{"url":"http://other.example.com/"}"#,
+    )
+    .unwrap();
+    let b = new_account(&srv);
+    let out = login(a, &srv.url, &b.email, &[""], &[REMOVE_FLAG]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert_eq!(cli_titles(a), ["mine"], "{}", out.all());
+    assert!(!a.join("session.token").exists());
+}
+
+#[test]
+fn remove_local_tasks_excludes_the_flags_that_keep_them() {
+    let d = tempfile::tempdir().unwrap();
+    for other in ["--upload", "--merge", "--keep-local", "--rejoin"] {
+        let out = run(
+            d.path(),
+            &[
+                "login",
+                "--server",
+                "http://127.0.0.1:1",
+                REMOVE_FLAG,
+                other,
+            ],
+            "",
+        );
+        assert_ne!(out.code, 0, "{other}");
+        assert!(
+            out.stderr.contains("cannot be used with"),
+            "{other}: {}",
+            out.all()
+        );
+    }
+    for other in ["--merge", "--keep-local", "--rejoin"] {
+        let out = run(d.path(), &["join", "x", REMOVE_FLAG, other], "");
+        assert_ne!(out.code, 0, "{other}");
+        assert!(
+            out.stderr.contains("cannot be used with"),
+            "{other}: {}",
+            out.all()
+        );
+    }
+}
+
+#[test]
 fn the_two_local_task_flags_exclude_each_other() {
     let d = tempfile::tempdir().unwrap();
     let out = run(
