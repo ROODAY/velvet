@@ -9,7 +9,6 @@ import { DevicesPanel } from "./DevicesPanel";
 import { KeyPanel } from "./KeyPanel";
 import { PairPanel } from "./PairPanel";
 import { PasswordPrompt, passwordErrorText } from "./PasswordPrompt";
-import { TaskwarriorPanel } from "./TaskwarriorPanel";
 import { TokenDialog } from "./TokenDialog";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -65,8 +64,7 @@ export function removeDataMessage(pendingKey: boolean): string {
 /**
  * Settings → Account and devices. Account: the email (and whether it is confirmed), Change password, Sign out, Sign
  * out and remove this device's data, Delete account. Devices: the account's devices and tokens, Create token, and a
- * setup code for another device. Encryption key: show, replace, cancel a pending replacement. Taskwarrior: its switch
- * and settings.
+ * setup code for another device. Encryption key: show, replace, cancel a pending replacement.
  */
 export function AccountDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   // The content is mounted while the dialog is open: each opening reads the account afresh.
@@ -93,7 +91,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
   // Bumped after a password change: it ends a shown setup code (remounting the panel drops it).
   const [pairKey, setPairKey] = useState(0);
 
-  // Bumped after a key replacement: the account's client id, key format and Taskwarrior setting changed.
+  // Bumped after a key replacement: the account's client id changed.
   const [accountVersion, setAccountVersion] = useState(0);
   const keyReplaced = useCallback(() => {
     setAccountVersion((n) => n + 1);
@@ -210,14 +208,7 @@ function AccountContent({ onClose }: { onClose(): void }) {
           <PairPanel key={pairKey} onHidden={refreshDevices} disabled={unconfirmed} />
         </Section>
         <Section title="Encryption key">
-          <KeyPanel taskwarrior={me !== null && me !== "unconfirmed" && me.allow_taskwarrior} ready={account !== null && me !== null} confirmed={!unconfirmed} onReplaced={keyReplaced} />
-        </Section>
-        <Section title="Taskwarrior">
-          <TaskwarriorPanel
-            server={account?.server ?? null}
-            me={me !== null && me !== "unconfirmed" ? me : null}
-            onChange={(on) => setMe((m) => (m !== null && m !== "unconfirmed" ? { ...m, allow_taskwarrior: on } : m))}
-          />
+          <KeyPanel ready={account !== null && me !== null} confirmed={!unconfirmed} onReplaced={keyReplaced} />
         </Section>
       </DialogContent>
       <DialogActions>

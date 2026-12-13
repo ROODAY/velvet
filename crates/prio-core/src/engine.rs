@@ -3247,7 +3247,7 @@ mod tests {
         tick().await;
         retitle(&ea, by_a, "from A").await; // newer, then A moves
 
-        // A's move flow: upload to the same account on server 2.
+        // A's move flow: upload to an account with the same key on server 2.
         let a2 = a.on(&s2).await;
         ea.upload_to_server(a2.config(false)).await.unwrap();
 

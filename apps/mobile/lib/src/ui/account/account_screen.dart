@@ -2,9 +2,8 @@
 // confirmed), Change password, Sign out, Sign out and remove this device's
 // data, Delete account. Devices: the account's devices and tokens, Create
 // token, and a setup code for another device. Encryption key: show,
-// replace, cancel a pending replacement. Taskwarrior: its switch and
-// settings. The port of the web's `AccountDialog.tsx`, `DevicesPanel.tsx`
-// and `TaskwarriorPanel.tsx`, copy included.
+// replace, cancel a pending replacement. The port of the web's
+// `AccountDialog.tsx` and `DevicesPanel.tsx`, copy included.
 
 import 'dart:async';
 
@@ -18,9 +17,7 @@ import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
-import '../common/copy_secret.dart';
 import '../common/inline_error.dart';
-import '../common/note_box.dart';
 import '../common/undo_snackbar.dart';
 import '../scope.dart';
 import '../settings/export.dart';
@@ -255,8 +252,7 @@ class _AccountScreenState extends State<AccountScreen> {
     }
   }
 
-  /// After a key replacement: the client id, the key format, Taskwarrior and
-  /// the devices changed.
+  /// After a key replacement: the client id and the devices changed.
   void _keyReplaced() => unawaited(_load());
 
   Future<void> _changePassword() async {
@@ -362,27 +358,6 @@ class _AccountScreenState extends State<AccountScreen> {
     if (made == true) await _loadDevices();
   }
 
-  Future<void> _setTaskwarrior(bool on) async {
-    final accounts = PrioScope.of(context).accounts;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final now = await accounts.setTaskwarrior(on);
-      final m = _me;
-      if (!mounted || m == null) return;
-      setState(
-        () => _me = MeDto(
-          email: m.email,
-          emailVerified: m.emailVerified,
-          clientId: m.clientId,
-          keyFormat: m.keyFormat,
-          allowTaskwarrior: now,
-        ),
-      );
-    } on Object catch (e) {
-      showNote(messenger, passwordErrorText(e));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -400,12 +375,10 @@ class _AccountScreenState extends State<AccountScreen> {
           ..._devicesSection(context),
           _Header('Encryption key'),
           KeyPanel(
-            taskwarrior: _me?.allowTaskwarrior ?? false,
             ready: _account != null && (_me != null || _meUnconfirmed),
             confirmed: !_unconfirmed,
             onReplaced: _keyReplaced,
           ),
-          ..._taskwarriorSection(context),
         ],
       ),
     );
@@ -525,42 +498,6 @@ class _AccountScreenState extends State<AccountScreen> {
       ),
     ];
   }
-
-  List<Widget> _taskwarriorSection(BuildContext context) {
-    final me = _me;
-    final server = _account?.server;
-    final on = me?.allowTaskwarrior ?? false;
-    return [
-      _Header('Taskwarrior'),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: on,
-        onChanged: me == null ? null : _setTaskwarrior,
-        title: const Text('Allow Taskwarrior'),
-        subtitle: const Text(
-          'Taskwarrior syncs this account with its client id, without '
-          'signing in. Turning it off cuts every Taskwarrior at once.',
-        ),
-      ),
-      if (on && me != null && server != null) ...[
-        const SizedBox(height: 8),
-        const Text("Taskwarrior's settings for this account:"),
-        _Setting(name: 'sync.server.url', value: server),
-        _Setting(name: 'sync.server.client_id', value: me.clientId),
-        if (me.keyFormat == 2)
-          const Text(
-            "sync.encryption_secret: your encryption key's 43-character form "
-            '(Show encryption key above)',
-          )
-        else
-          const NoteBox(
-            text:
-                "This account's key is from an older Prio, which Taskwarrior "
-                "can't use. Replace the encryption key first.",
-          ),
-      ],
-    ];
-  }
 }
 
 class _Header extends StatelessWidget {
@@ -578,32 +515,6 @@ class _Header extends StatelessWidget {
           color: Theme.of(context).colorScheme.primary,
         ),
       ),
-    ),
-  );
-}
-
-/// One Taskwarrior setting, with Copy (not a secret: the plain clipboard).
-class _Setting extends StatelessWidget {
-  const _Setting({required this.name, required this.value});
-  final String name;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 4),
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name, style: Theme.of(context).textTheme.labelLarge),
-              SelectableText(value),
-            ],
-          ),
-        ),
-        CopyButton(key: ValueKey('copy-$name'), text: value),
-      ],
     ),
   );
 }

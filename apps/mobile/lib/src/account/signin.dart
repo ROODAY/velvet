@@ -7,7 +7,7 @@
 //
 // Android differences: `store` writes the secrets to `SecretStore` and the
 // account, the server and `lastClientId` to `AppSettings`, then sets the mode
-// synced; the stale 0.3.x key it deletes is `prioKey` (the web's `syncKey`).
+// synced.
 
 import 'package:flutter/foundation.dart';
 
@@ -244,7 +244,7 @@ class _Pending {
 }
 
 int _keyFormat(int n) {
-  if (n == 1 || n == 2) return n;
+  if (n == 2) return n;
   throw PrioException('corrupt', 'corrupt data: unknown key format $n');
 }
 
@@ -598,7 +598,7 @@ class SignIn {
   }
 
   /// Rule 8: stores the sign-in, the session last, then the mode; then
-  /// deletes a stale 0.3.x key and settles a pending key.
+  /// settles a pending key.
   Future<void> _store(_Pending p, bool joined) async {
     // Cancelled while its join ran (cancel doesn't wait): its session is
     // revoked, so nothing may be stored.
@@ -625,7 +625,6 @@ class SignIn {
     settings.mode = DeviceMode.synced;
     // Signed in from here on: what's left only warns.
     try {
-      await secrets.deleteStale03Key(); // cleanup only: nothing reads it
       final pk = await secrets.pendingKey.read();
       if (pk != null) {
         // A pending key is settled by the account's client id; one of
@@ -715,8 +714,7 @@ class SignIn {
   }
 
   /// Signs in with a pairing code (from Settings → Devices on another
-  /// device). One the core refuses (a 0.3.x link among them) throws its
-  /// error as it is.
+  /// device). One the core refuses throws its error as it is.
   Future<SignInStep> redeemCode(String code) async {
     final c = engine.parsePairCode(code);
     switch (c) {
@@ -732,8 +730,8 @@ class SignIn {
     }
   }
 
-  /// At the key step: the entered key. A key the core refuses (a 0.3.x key
-  /// among them) stays on the step, with its error.
+  /// At the key step: the entered key. A key the core refuses stays on the
+  /// step, with its error.
   Future<SignInStep> key(String text) => _run((p) async {
     if (p.step is! KeyStep) {
       throw const _Stay(

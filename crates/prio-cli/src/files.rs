@@ -10,7 +10,6 @@
 //!   (secret).
 //!
 //! The first three and the pending key are written by [`write_private`].
-//! Prio 0.3's `sync.key` ([`STALE_03_KEY_FILE`]) is never read, only deleted.
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -19,9 +18,6 @@ use prio_core::sync::{ServerUrl, Session};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// Prio 0.3's key file. Cleanup only: nothing reads it. A sign-in and
-/// `logout --remove-data` delete it, since it holds an old secret.
-pub const STALE_03_KEY_FILE: &str = "sync.key";
 pub const LAST_CLIENT_FILE: &str = "last_client_id";
 /// The server setting: its URL, then the time of the last move check.
 pub const SERVER_FILE: &str = "server.url";
@@ -30,12 +26,11 @@ pub const ACCOUNT_FILE: &str = "account.json";
 pub const ENCRYPTION_KEY_FILE: &str = "encryption.key";
 pub const PENDING_KEY_FILE: &str = "encryption.key.pending";
 
-/// Every file of the CLI's own in the data dir (with 0.3's, to remove it).
-pub const CLI_FILES: [&str; 7] = [
+/// Every file of the CLI's own in the data dir.
+pub const CLI_FILES: [&str; 6] = [
     SESSION_FILE,
     ENCRYPTION_KEY_FILE,
     PENDING_KEY_FILE,
-    STALE_03_KEY_FILE,
     ACCOUNT_FILE,
     LAST_CLIENT_FILE,
     SERVER_FILE,

@@ -9,7 +9,7 @@ import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import { type SignInStep, toErrorBody } from "./rpc";
 import { type SessionConfig, pendingOutcome } from "./session";
-import { type AccountRecord, type Settings, STALE_03_KEY } from "./settings";
+import type { AccountRecord, Settings } from "./settings";
 
 /** A new session, as the core's `signup`, `login` and `redeem` give it. */
 export type Signed = { token: string; client_id: string; key_format: number };
@@ -81,8 +81,8 @@ type Pending = {
   step: SignInStep | null;
 };
 
-const keyFormat = (n: number): 1 | 2 => {
-  if (n === 1 || n === 2) return n;
+const keyFormat = (n: number): 2 => {
+  if (n === 2) return n;
   throw coreError("corrupt", `corrupt data: unknown key format ${n}`);
 };
 
@@ -350,7 +350,6 @@ export function createSignIn(deps: SignInDeps) {
     await s.put("session", p.signed.token);
     // Signed in from here on: what's left only warns.
     try {
-      await s.del(STALE_03_KEY); // cleanup only: nothing reads it
       const pk = await s.get("pendingKey");
       if (pk !== null) {
         // A pending key is settled by the account's client id; one of another account is never dropped (it may be

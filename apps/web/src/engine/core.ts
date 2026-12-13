@@ -298,8 +298,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
    * The new key, after `rotateKey`'s commit (or a pending key's settle) went through: adopts it and rejoins. `retry`: the
    * rejoin failed, so the caller asks for a sync once its exclusive section ends (inside it the scheduler is off).
    */
-  async function adopt(x: Signed, p: PendingKey, account: Me): Promise<{ applied: number; retry: boolean }> {
-    const adopted = await adoptPending(settings, x, p, account);
+  async function adopt(x: Signed, p: PendingKey): Promise<{ applied: number; retry: boolean }> {
+    const adopted = await adoptPending(settings, x, p);
     try {
       const { applied } = await rejoin(configOf(adopted));
       await finishAdopted(settings, adopted);
@@ -328,7 +328,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
             outcome = pendingOutcome(earlier.client_id, earlier.old_client_id, true, now.client_id);
           }
           if (outcome === "adopt") {
-            const r = await adopt(x, earlier, now);
+            const r = await adopt(x, earlier);
             retry = r.retry;
             const applied = r.applied;
             return { outcome: "done", words: PrioWasm.keyWords(earlier.key), applied, earlier: true };
@@ -339,7 +339,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         if (account.client_id !== x.account.clientId) {
           throw coreError("invalid_input", "This account's encryption key was replaced on another device: enter the new one.");
         }
-        const cfg = { ...configOf(x), key_format: account.key_format === 1 ? 1 : 2 } as const;
+        const cfg = configOf(x);
         // Any failure here leaves the old key in use.
         const prepared = JSON.parse(await prio.rotatePrepare(J(cfg), password)) as { pending: PendingKey; dropped_earlier: boolean };
         const p = prepared.pending;
@@ -359,7 +359,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           setSyncState({ status: "rotation_unfinished", lastSyncedMs: syncState.lastSyncedMs });
           return { outcome: "unknown" };
         }
-        const r = await adopt(x, p, { ...account, client_id: p.client_id, key_format: commit.key_format });
+        const r = await adopt(x, p);
         retry = r.retry;
         return { outcome: "done", words: PrioWasm.keyWords(p.key), applied: r.applied, earlier: false };
       }),
@@ -548,10 +548,6 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         await withSession((x) => PrioWasm.changePassword(x.server, x.token, current, next, J(revoke)));
         return null;
       }
-      case "setTaskwarrior": {
-        const on = req.on;
-        return withSession((x) => PrioWasm.setTaskwarrior(x.server, x.token, on));
-      }
       case "verifyResend":
         await withSession((x) => PrioWasm.verifyResend(x.server, x.token));
         return null;
@@ -585,7 +581,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           withSession(async (x) => {
             await PrioWasm.rotateAbort(x.server, x.token, password);
             // (A failed rejoin is retried by the sync below.)
-            return settleAborted(settings, x, me, async (y, p, account) => (await adopt(y, p, account)).applied);
+            return settleAborted(settings, x, me, async (y, p) => (await adopt(y, p)).applied);
           }),
         );
         const keySettled = settled.outcome === "adopted" ? "adopted" : settled.dropped ? "dropped" : undefined;

@@ -91,7 +91,6 @@ void main() {
         emailVerified: true,
         clientId: 'fake-client',
         keyFormat: 2,
-        allowTaskwarrior: false,
       )
       ..sessionsResult = [
         _session(1, 'Prio on Pixel 8', current: true),

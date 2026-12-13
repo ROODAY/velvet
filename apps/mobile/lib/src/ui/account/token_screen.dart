@@ -31,7 +31,6 @@ const tokenScopes = [
     line: "Create tokens, with at most this token's own scopes.",
   ),
   (scope: 'pair', line: pairScopeText),
-  (scope: 'taskwarrior', line: 'Turn Allow Taskwarrior on or off.'),
 ];
 
 /// A token's scopes in [tokenScopes]' order (any other last),

@@ -456,7 +456,7 @@ void main() {
     expect(find.text('My Tasks'), findsWidgets);
   });
 
-  testWidgets("a pasted 0.3 join link shows the core's message", (
+  testWidgets("a refused pairing code shows the core's message", (
     tester,
   ) async {
     final engine = _engine()
@@ -464,8 +464,7 @@ void main() {
         'parsePairCode',
         const PrioException(
           'invalid_input',
-          "invalid input: Links from Prio 0.3 can't be used. Get a new setup "
-              'code from a signed-in device.',
+          'invalid input: invalid pairing code: not a Prio pairing code',
         ),
       );
     final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
@@ -475,10 +474,7 @@ void main() {
     await _tap(tester, _submit);
 
     expect(
-      find.text(
-        "Links from Prio 0.3 can't be used. Get a new setup code from a "
-        'signed-in device.',
-      ),
+      find.text("That isn't a valid pairing code (not a Prio pairing code)."),
       findsOneWidget,
     );
     expect(_codeField, findsOneWidget); // still on the code form

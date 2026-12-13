@@ -80,17 +80,10 @@ class PendingKeySecret {
   Future<void> delete() => _backend.delete(name);
 }
 
-/// Where Prio 0.3.x kept its `prio1:` sync key. Cleanup only: nothing reads
-/// it; a successful sign-in and forgetting or removing this device's account
-/// delete it.
-const _stale03Key = 'prioKey';
-
 /// The only code that touches the device's secrets: the session token, the
 /// encryption key and a pending key. They live only in secure storage, never
 /// in `AppSettings`. Never log or print them.
 class SecretStore {
-  final SecretBackend _backend;
-
   /// The account session's bearer token.
   final Secret session;
 
@@ -101,19 +94,15 @@ class SecretStore {
   SecretStore([SecretBackend? backend])
     : this._(backend ?? const SecureSecretBackend());
 
-  SecretStore._(this._backend)
-    : session = Secret._(_backend, 'session'),
-      encryptionKey = Secret._(_backend, 'encryptionKey'),
-      pendingKey = PendingKeySecret._(_backend);
+  SecretStore._(SecretBackend backend)
+    : session = Secret._(backend, 'session'),
+      encryptionKey = Secret._(backend, 'encryptionKey'),
+      pendingKey = PendingKeySecret._(backend);
 
-  /// Deletes a stale 0.3.x `prio1:` key, if there is one.
-  Future<void> deleteStale03Key() => _backend.delete(_stale03Key);
-
-  /// Deletes every secret, the pending key and a stale 0.3.x key included.
+  /// Deletes every secret, the pending key included.
   Future<void> clearAll() async {
     await session.delete();
     await encryptionKey.delete();
     await pendingKey.delete();
-    await deleteStale03Key();
   }
 }

@@ -12,7 +12,7 @@ const NEW_KEY = "n".repeat(43);
 
 const err = (kind: string, message = kind, code?: string) => new Error(JSON.stringify({ kind, message, ...(code && { code }) }));
 
-const me = (client_id: string): Me => ({ email: "a@example.test", email_verified: true, client_id, key_format: 2, allow_taskwarrior: false });
+const me = (client_id: string): Me => ({ email: "a@example.test", email_verified: true, client_id, key_format: 2 });
 
 const signedIn: Partial<SettingsMap> = {
   server: SERVER,
@@ -65,13 +65,6 @@ describe("syncAttempt", () => {
 
   it("no account is local", async () => {
     const f = fakes({});
-    expect(await syncAttempt(f.deps)).toEqual({ status: "local" });
-    expect(f.log).toEqual([]);
-  });
-
-  it("a stale 0.3.x syncKey without an account is local, without a request", async () => {
-    const f = fakes({ lastClientId: ID });
-    f.kv.set("syncKey", "prio1:abc");
     expect(await syncAttempt(f.deps)).toEqual({ status: "local" });
     expect(f.log).toEqual([]);
   });
@@ -269,22 +262,18 @@ describe("settleAborted", () => {
 });
 
 describe("local only", () => {
-  it("clear removes a stale syncKey", async () => {
-    // Nothing reads a 0.3.x `prio1:` key: the paths that forget this device's account delete it (a sign-in does too).
+  it("choosing it, or forgetting a signed-out account, makes the device local", async () => {
     const kv = memoryKv({ lastClientId: ID });
-    kv.data.set("syncKey", "prio1:abc");
     const s = createSettings(kv);
     expect(await deviceModeOf(s)).toBe("welcome");
     await chooseLocalOnly(s);
-    expect(kv.data.has("syncKey")).toBe(false);
     expect(await deviceModeOf(s)).toBe("local");
 
     const signedOut = memoryKv(signedIn);
     signedOut.data.delete("session");
-    signedOut.data.set("syncKey", "prio1:abc");
     await forgetAccount(createSettings(signedOut), true);
-    expect(signedOut.data.has("syncKey")).toBe(false);
     expect(signedOut.data.has("account")).toBe(false);
+    expect(await deviceModeOf(createSettings(signedOut))).toBe("local");
   });
 
   it("is refused while signed in", async () => {

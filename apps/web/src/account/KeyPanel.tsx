@@ -11,7 +11,6 @@ export const ROTATION_WARNING =
   "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
 const REPLACING = "Replacing the key… This can take a minute for a large account.";
 const UNKNOWN = "Couldn't tell whether the key was replaced. Prio keeps the new key on this device and finishes when the server answers.";
-const TASKWARRIOR_OFF = "Allow Taskwarrior was turned off. Turn it on again for the new settings.";
 /** An adopted pending key, short (the app's notice): the panel adds where to find the words. */
 export const KEY_ADOPTED = "Your key replacement went through: this device now uses the new key.";
 const FINISHED = "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them.";
@@ -46,39 +45,38 @@ export function CancelRotation() {
   );
 }
 
-type Shown = { kind: "key"; words: string; raw: string } | { kind: "replaced"; words: string; applied: number; earlier: boolean; taskwarrior: boolean };
+type Shown = { kind: "key"; words: string; raw: string } | { kind: "replaced"; words: string; applied: number; earlier: boolean };
 
 /**
  * Settings → Account and devices → Encryption key: Show encryption key (behind the password: its 24 words and its
  * 43-character form, each with Copy; Hide), Replace encryption key (the warning, the password, then the new words),
  * and, while a replacement is pending, Cancel the key replacement. The key and the words live only in this
  * component's state while shown: Hide, Done and closing the dialog (which unmounts this) drop them.
- * `taskwarrior`: Allow Taskwarrior is on (a replacement turns it off, and says so). `onReplaced` runs after a
- * replacement went through (the account's client id, its key format and its devices changed). `ready`: the account
- * and `me` are known (so `taskwarrior` is right); `confirmed`: the address is confirmed (the server refuses the
- * password check until it is).
+ * `onReplaced` runs after a replacement went through (the account's client id and its devices changed). `ready`: the
+ * account and `me` are known; `confirmed`: the address is confirmed (the server refuses the password check until it
+ * is).
  *
  * After an unknown outcome the warning stays until the worker says this device's pending key settled (the sync state's
  * one-shot `keySettled`: adopted by a sync or by Cancel, or dropped); then `onReplaced` runs, and an adopted key
  * says so (also when it settles while the panel is open without having seen the unknown outcome).
  */
-export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwarrior: boolean; ready: boolean; confirmed: boolean; onReplaced(): void }) {
+export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; confirmed: boolean; onReplaced(): void }) {
   const engine = useEngine();
   const syncState = useSyncState();
   const [asking, setAsking] = useState<"show" | "replace" | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const [saved, setSaved] = useState(false);
-  // An unknown outcome: whether Taskwarrior was on before it.
-  const [unknown, setUnknown] = useState<{ taskwarrior: boolean } | null>(null);
-  const [finished, setFinished] = useState<{ taskwarrior: boolean; applied: number } | null>(null);
+  // A replacement's outcome is unknown.
+  const [unknown, setUnknown] = useState(false);
+  const [finished, setFinished] = useState<{ applied: number } | null>(null);
   // Bumped when the pending key settled: the account is read again.
   const [settles, setSettles] = useState(0);
   const [seen, setSeen] = useState(syncState);
   if (syncState !== seen) {
     setSeen(syncState);
     if (syncState.keySettled !== undefined) {
-      if (syncState.keySettled === "adopted") setFinished({ taskwarrior: unknown?.taskwarrior ?? taskwarrior, applied: syncState.applied ?? 0 });
-      setUnknown(null);
+      if (syncState.keySettled === "adopted") setFinished({ applied: syncState.applied ?? 0 });
+      setUnknown(false);
       setSettles((n) => n + 1);
     }
   }
@@ -95,16 +93,16 @@ export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwa
 
   const replace = async (password: string) => {
     if (!engine) return;
-    setUnknown(null);
+    setUnknown(false);
     setFinished(null);
     const r = await engine.call<RotateOutcome>({ op: "rotateKey", password });
     setAsking(null);
     if (r.outcome === "unknown") {
-      setUnknown({ taskwarrior });
+      setUnknown(true);
       return;
     }
     setSaved(false);
-    setShown({ kind: "replaced", words: r.words, applied: r.applied, earlier: r.earlier, taskwarrior });
+    setShown({ kind: "replaced", words: r.words, applied: r.applied, earlier: r.earlier });
     onReplaced();
   };
 
@@ -125,12 +123,11 @@ export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwa
           </Button>
         </Box>
       )}
-      {unknown !== null && shown === null && <Alert severity="warning">{UNKNOWN}</Alert>}
+      {unknown && shown === null && <Alert severity="warning">{UNKNOWN}</Alert>}
       {finished !== null && shown === null && (
         <Alert severity="info" onClose={() => setFinished(null)}>
           {FINISHED}
           {finished.applied > 0 && ` ${changesAdded(finished.applied)}`}
-          {finished.taskwarrior && ` ${TASKWARRIOR_OFF}`}
         </Alert>
       )}
       {rotationPending(syncState) && <CancelRotation />}
@@ -170,7 +167,6 @@ export function KeyPanel({ taskwarrior, ready, confirmed, onReplaced }: { taskwa
           </Box>
           <Alert severity="warning">{SAVE_WORDS}</Alert>
           {shown.applied > 0 && <Typography>{changesAdded(shown.applied)}</Typography>}
-          {shown.taskwarrior && <Typography>{TASKWARRIOR_OFF}</Typography>}
           <FormControlLabel control={<Checkbox checked={saved} onChange={(e) => setSaved(e.target.checked)} />} label="I've saved them" />
           <Box>
             <Button variant="contained" disabled={!saved} onClick={hide}>

@@ -350,10 +350,6 @@ class AccountService {
         (x) => engine.changePassword(x.server, x.token, current, next, revoke),
       );
 
-  /// Turns Allow Taskwarrior on or off; returns the new setting.
-  Future<bool> setTaskwarrior(bool on) =>
-      _withSession((x) => engine.setTaskwarrior(x.server, x.token, on));
-
   Future<void> verifyResend() =>
       _withSession((x) => engine.verifyResend(x.server, x.token));
 
@@ -388,8 +384,8 @@ class AccountService {
   /// The new key, after a commit (or a pending key's settle) went through:
   /// adopts it and rejoins. A failed rejoin leaves the pending key, so the
   /// sync that follows the op rejoins again; it adds nothing yet (0).
-  Future<int> _adopt(SignedSession x, PendingKeyDto p, MeDto account) async {
-    final adopted = await adoptPending(settings, secrets, x, p, account);
+  Future<int> _adopt(SignedSession x, PendingKeyDto p) async {
+    final adopted = await adoptPending(settings, secrets, x, p);
     try {
       return (await rejoinAdopted(engine, settings, secrets, adopted)).applied;
     } on Object catch (e) {
@@ -428,7 +424,7 @@ class AccountService {
           );
         }
         if (outcome == PendingOutcome.adopt) {
-          final applied = await _adopt(x, earlier, now);
+          final applied = await _adopt(x, earlier);
           return RotateDone(
             words: engine.keyWords(earlier.key),
             applied: applied,
@@ -446,7 +442,7 @@ class AccountService {
         token: x.token,
         clientId: x.account.clientId,
         key: x.key,
-        keyFormat: account.keyFormat == 1 ? 1 : 2,
+        keyFormat: 2,
       );
       // Any failure here leaves the old key in use.
       final p = await engine.rotatePrepare(cfg, password);
@@ -469,18 +465,8 @@ class AccountService {
         case CommittedDto_Unknown():
           // The sync after the op reads rotationUnfinished by itself.
           return const RotateUnknown();
-        case CommittedDto_Done(:final keyFormat):
-          final applied = await _adopt(
-            x,
-            p,
-            MeDto(
-              email: account.email,
-              emailVerified: account.emailVerified,
-              clientId: p.clientId,
-              keyFormat: keyFormat,
-              allowTaskwarrior: account.allowTaskwarrior,
-            ),
-          );
+        case CommittedDto_Done():
+          final applied = await _adopt(x, p);
           return RotateDone(words: engine.keyWords(p.key), applied: applied);
       }
     }),

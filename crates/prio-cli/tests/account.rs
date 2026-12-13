@@ -10,7 +10,9 @@ use prio_core::account::{AccountApi, ReqwestHttp, TokenExpiry};
 use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::key::{EncryptionKey, KeyFormat, parse_key};
 use prio_core::sync::{KeyCheck, SyncConfig, check_key};
-use prio_core::test_support::{Account, PrioServer, spawn_prio_server};
+use prio_core::test_support::{
+    Account, PrioServer, spawn_prio_server, spawn_prio_server_with_accounts_of,
+};
 use prio_core::{ListKey, NewTask, TaskStatus};
 use std::path::Path;
 
@@ -169,58 +171,6 @@ fn login_with_a_wrong_key_saves_nothing() {
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(!out.stdout.contains(SAVE_THESE));
     assert!(!a.join("session.token").exists());
-}
-
-/// Prio 0.3's `sync.key` is never read: a sign-in asks for the key as if
-/// it weren't there, then deletes it. A delete that fails only warns.
-#[test]
-fn login_deletes_a_stale_sync_key() {
-    let Some(srv) = spawn_prio_server() else {
-        return;
-    };
-    let acct = new_account(&srv);
-    let a = tempfile::tempdir().unwrap();
-    let a = a.path();
-    std::fs::write(a.join("sync.key"), "an old key").unwrap();
-    let out = login_ok(a, &srv.url, &acct.email, &[&acct.key.to_words()], &[]);
-    assert!(out.stderr.contains("Encryption key"), "{}", out.all());
-    assert!(!a.join("sync.key").exists());
-    assert!(a.join("session.token").exists());
-
-    // A `sync.key` that can't be deleted (here a directory).
-    let b = tempfile::tempdir().unwrap();
-    let b = b.path();
-    std::fs::create_dir(b.join("sync.key")).unwrap();
-    let out = login_ok(b, &srv.url, &acct.email, &[&acct.key.to_words()], &[]);
-    assert!(
-        out.stderr.contains("cannot delete sync.key"),
-        "{}",
-        out.all()
-    );
-    assert!(out.stdout.contains("Signed in as"), "{}", out.all());
-    assert!(b.join("session.token").exists());
-}
-
-#[test]
-fn logout_remove_data_removes_stale_sync_key() {
-    let Some(srv) = spawn_prio_server() else {
-        return;
-    };
-    let acct = new_account(&srv);
-    let a = tempfile::tempdir().unwrap();
-    let a = a.path();
-    login_ok(a, &srv.url, &acct.email, &[""], &[]);
-    // As a data dir upgraded from 0.3 holds it (a sign-in deletes it too).
-    std::fs::write(a.join("sync.key"), "an old key").unwrap();
-    let out = ok(a, &["logout", "--remove-data", "--yes"]);
-    assert!(!a.join("sync.key").exists());
-    assert!(out.contains("sync.key"), "{out}");
-    // Without a sign-in at all.
-    let b = tempfile::tempdir().unwrap();
-    let b = b.path();
-    std::fs::write(b.join("sync.key"), "an old key").unwrap();
-    ok(b, &["logout", "--remove-data", "--yes"]);
-    assert!(!b.join("sync.key").exists());
 }
 
 #[test]
@@ -664,9 +614,8 @@ fn prio_token_env_syncs_without_files() {
     let out = run_env(b.path(), &["sync"], "", &env);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
-        out.stderr.contains(
-            "set PRIO_CLIENT_ID and PRIO_KEY_FORMAT, or give the token the account:read scope"
-        ),
+        out.stderr
+            .contains("set PRIO_CLIENT_ID, or give the token the account:read scope"),
         "{}",
         out.all()
     );
@@ -679,14 +628,82 @@ fn prio_token_env_syncs_without_files() {
     assert_eq!(cli_titles(b.path()), ["for the agent"]);
 }
 
+/// An agent token without `account:read`, the account's key and the
+/// environment for `prio sync`, without `PRIO_KEY_FORMAT`.
+fn sync_only_env(srv: &PrioServer) -> (Account, String, String) {
+    let acct = new_account(srv);
+    let e = engine();
+    add(&e, "for the agent");
+    block_on(e.sync(acct.config(false))).unwrap();
+    let scopes = vec!["sync".to_string()];
+    let token =
+        block_on(api(&acct).create_token(&acct.session, "agent", &scopes, TokenExpiry::Never))
+            .unwrap()
+            .token
+            .as_str()
+            .to_string();
+    let words = acct.key.to_words();
+    (acct, token, words)
+}
+
 #[test]
-fn sync_history_mismatch_offers_rejoin() {
-    let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
+fn key_format_env_defaults_to_2() {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
-    // An account on each server, with the same key.
+    let (acct, token, words) = sync_only_env(&srv);
+    let id = acct.client_id.to_string();
+    let a = tempfile::tempdir().unwrap();
+    let env = [
+        ("PRIO_TOKEN", token.as_str()),
+        ("PRIO_KEY", words.as_str()),
+        ("PRIO_SERVER", srv.url.as_str()),
+        ("PRIO_CLIENT_ID", id.as_str()),
+    ];
+    let out = run_env(a.path(), &["sync"], "", &env);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(cli_titles(a.path()), ["for the agent"]);
+}
+
+#[test]
+fn key_format_env_1_is_refused() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let (acct, token, words) = sync_only_env(&srv);
+    let id = acct.client_id.to_string();
+    let a = tempfile::tempdir().unwrap();
+    for (format, msg) in [
+        (
+            "1",
+            "PRIO_KEY_FORMAT 1 is no longer supported (Prio 0.5); use 2 or leave it unset",
+        ),
+        ("3", "PRIO_KEY_FORMAT must be 2"),
+    ] {
+        let env = [
+            ("PRIO_TOKEN", token.as_str()),
+            ("PRIO_KEY", words.as_str()),
+            ("PRIO_SERVER", srv.url.as_str()),
+            ("PRIO_CLIENT_ID", id.as_str()),
+            ("PRIO_KEY_FORMAT", format),
+        ];
+        let out = run_env(a.path(), &["sync"], "", &env);
+        assert_eq!(out.code, 1, "{format}: {}", out.all());
+        assert!(out.stderr.contains(msg), "{format}: {}", out.all());
+        assert!(cli_titles(a.path()).is_empty(), "{format}");
+    }
+}
+
+#[test]
+fn sync_history_mismatch_offers_rejoin() {
+    let Some(s1) = spawn_prio_server() else {
+        return;
+    };
+    // The account, and a second server holding it without its data (a
+    // server it moves to).
     let acct = block_on(Account::new(&s1));
-    let moved = block_on(acct.on(&s2));
+    let s2 = spawn_prio_server_with_accounts_of(&s1).expect("prio-server starts");
+    let moved = acct.moved_to(&s2);
     let words = acct.key.to_words();
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
@@ -1037,40 +1054,6 @@ fn pair_code_sets_up_a_second_cli_device() {
         "{err}"
     );
     assert!(!err.contains(&words));
-}
-
-/// Prio 0.3's links and keys get the core's messages, and nothing is saved.
-#[test]
-fn links_and_keys_from_03_get_the_core_messages() {
-    let link_msg =
-        "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
-    let key_msg = "Keys from Prio 0.3 can't be used. Enter the 24 words, or set this device up with a code from a signed-in device.";
-    let a = tempfile::tempdir().unwrap();
-    let a = a.path();
-    let err = fail_in(a, &["join"], "prio://join?key=prio1:abc\n");
-    assert!(err.contains(link_msg), "{err}");
-    let err = fail(a, &["join", "Prio://JOIN?server=https%3A%2F%2Fa.b&key=x"]);
-    assert!(err.contains(link_msg), "{err}");
-    let err = fail_in(a, &["join"], "prio1:abc\n");
-    assert!(err.contains(key_msg), "{err}");
-    let err = fail(a, &["join", "prio1:abc"]);
-    assert!(err.contains(key_msg), "{err}");
-    assert!(!a.join("session.token").exists() && !a.join("account.json").exists());
-
-    let Some(srv) = spawn_prio_server() else {
-        return;
-    };
-    let acct = new_account(&srv);
-    let out = login(a, &srv.url, &acct.email, &["prio1:abc"], &[]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(out.stderr.contains(key_msg), "{}", out.all());
-    // A 0.3 link at the key prompt: the message alone, no `prio join` hint.
-    let out = login(a, &srv.url, &acct.email, &["prio://join?key=x"], &[]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(out.stderr.contains(link_msg), "{}", out.all());
-    assert!(!out.stderr.contains("prio join"), "{}", out.all());
-    assert!(!out.stderr.contains(".."), "{}", out.all());
-    assert!(!a.join("session.token").exists() && !a.join("account.json").exists());
 }
 
 #[test]

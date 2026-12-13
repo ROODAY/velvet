@@ -155,6 +155,25 @@ impl Drop for DirGuard {
 /// in parallel can take it first. A server that exits early, or a port
 /// answered by another process, is retried on a new port (three tries).
 pub fn spawn_prio_server() -> Option<PrioServer> {
+    spawn_seeded(None)
+}
+
+/// The account database's file name in a prio-server's `DATA_DIR`
+/// (`prio_server::DB_FILE`). The sync data is in another file.
+const ACCOUNT_DB: &str = "prio-server.sqlite3";
+
+/// [`spawn_prio_server`], with `DATA_DIR` holding a copy of `from`'s
+/// account database and no sync data: a server the accounts moved to,
+/// before any upload. `from`'s accounts are there with the same client ids,
+/// sessions and tokens ([`Account::moved_to`]). Make the accounts before
+/// this call: later changes on `from` aren't copied.
+pub fn spawn_prio_server_with_accounts_of(from: &PrioServer) -> Option<PrioServer> {
+    spawn_seeded(Some(&from.dir))
+}
+
+/// [`spawn_prio_server`], with the account database copied from `seed` (a
+/// `DATA_DIR`) when given.
+fn spawn_seeded(seed: Option<&std::path::Path>) -> Option<PrioServer> {
     let bin = prio_server_bin();
     if !bin.is_file() {
         if is_set(std::env::var_os("CI")) {
@@ -171,7 +190,7 @@ pub fn spawn_prio_server() -> Option<PrioServer> {
     }
     let mut why = Vec::new();
     for _ in 0..3 {
-        match try_spawn_prio_server(&bin) {
+        match try_spawn_prio_server(&bin, seed) {
             Ok(server) => return Some(server),
             Err(e) => why.push(e),
         }
@@ -181,7 +200,10 @@ pub fn spawn_prio_server() -> Option<PrioServer> {
 
 /// One try of [`spawn_prio_server`] on a fresh port. On `Err` the child is
 /// stopped and its directory removed (by dropping the [`PrioServer`]).
-fn try_spawn_prio_server(bin: &std::path::Path) -> Result<PrioServer, String> {
+fn try_spawn_prio_server(
+    bin: &std::path::Path,
+    seed: Option<&std::path::Path>,
+) -> Result<PrioServer, String> {
     use std::process::{Command, Stdio};
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
@@ -190,6 +212,17 @@ fn try_spawn_prio_server(bin: &std::path::Path) -> Result<PrioServer, String> {
     let dir = std::env::temp_dir().join(format!("prio-server-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("create the server's data dir");
     let guard = DirGuard(Some(dir.clone()));
+    if let Some(seed) = seed {
+        // The database is in WAL mode: recent commits may be in `-wal` only.
+        for suffix in ["", "-wal"] {
+            let name = format!("{ACCOUNT_DB}{suffix}");
+            let from = seed.join(&name);
+            if suffix.is_empty() || from.exists() {
+                std::fs::copy(&from, dir.join(&name))
+                    .unwrap_or_else(|e| panic!("copy {}: {e}", from.display()));
+            }
+        }
+    }
     let unlimited = || "100000".to_string();
     let env: Vec<(&'static str, String)> = vec![
         ("LISTEN", format!("127.0.0.1:{port}")),
@@ -307,6 +340,16 @@ impl Account {
         Account {
             key: self.key.clone(),
             ..Account::new(server).await
+        }
+    }
+
+    /// This account on `server`, started with
+    /// [`spawn_prio_server_with_accounts_of`] this account's server: the same
+    /// account, client id, session and key, without data there yet.
+    pub fn moved_to(&self, server: &PrioServer) -> Account {
+        Account {
+            server: crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid"),
+            ..self.clone()
         }
     }
 

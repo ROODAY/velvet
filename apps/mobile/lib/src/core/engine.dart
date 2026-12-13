@@ -109,8 +109,6 @@ abstract class EngineApi {
   /// Throws `account` with the code `wrong_password` for a wrong password.
   Future<void> checkPassword(String server, String token, String password);
 
-  /// Turns Allow Taskwarrior on or off; returns the new setting.
-  Future<bool> setTaskwarrior(String server, String token, bool on);
   Future<void> verifyResend(String server, String token);
   Future<void> resetRequest(String server, String email);
 
@@ -138,7 +136,7 @@ abstract class EngineApi {
   /// A key typed or pasted (24 words or raw), as its raw form.
   ParsedKeyDto parseKey(String text);
 
-  /// A `prio://pair` code. A 0.3.x `prio://join` link is refused.
+  /// A `prio://pair` code.
   PairCodeDto parsePairCode(String text);
 
   /// A `prio://pair` code for [grant] and the raw key [key].
@@ -420,12 +418,6 @@ class RustEngineApi implements EngineApi {
           token: token,
           password: password,
         ),
-      );
-
-  @override
-  Future<bool> setTaskwarrior(String server, String token, bool on) =>
-      _guardAsync(
-        () => account.setTaskwarrior(server: server, token: token, on_: on),
       );
 
   @override

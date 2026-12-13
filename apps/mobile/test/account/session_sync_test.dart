@@ -29,7 +29,6 @@ MeDto me(String clientId, {int keyFormat = 2}) => MeDto(
   emailVerified: true,
   clientId: clientId,
   keyFormat: keyFormat,
-  allowTaskwarrior: false,
 );
 
 const account = AccountRecord(
@@ -68,7 +67,6 @@ Future<Rig> rig({
   bool encryptionKey = true,
   String? lastClientId = id,
   PendingKeyDto? pending,
-  String? stale03,
   bool moveCheckDue = false,
 }) async {
   final r = Rig();
@@ -86,7 +84,6 @@ Future<Rig> rig({
   r.backend = MemorySecretBackend({
     if (session) 'session': token,
     if (encryptionKey) 'encryptionKey': key,
-    'prioKey': ?stale03,
   });
   r.secrets = SecretStore(r.backend);
   if (pending != null) {
@@ -460,22 +457,6 @@ void main() {
       // Not counted as done: the next attempt asks again.
       expect(r2.settings.lastMoveCheck, isNull);
     });
-
-    test(
-      'a stale 0.3.x prioKey without an account is local, without a request',
-      () async {
-        final r = await rig(
-          hasAccount: false,
-          session: false,
-          encryptionKey: false,
-          stale03: 'prio1:k',
-        );
-        final a = await syncAttempt(r.deps);
-        expect(a.status, SyncStatus.local);
-        expect(r.engine.calls, isEmpty);
-        expect(r.started, isEmpty);
-      },
-    );
   });
 
   group('an attempt overtaken by a sign-in', () {
@@ -792,7 +773,7 @@ void main() {
         r.secrets,
         x,
         me: (_, _) async => me(now),
-        adopt: (_, p, _) async {
+        adopt: (_, p) async {
           adopted.add(p.clientId);
           return 3;
         },
@@ -826,24 +807,21 @@ void main() {
   });
 
   group('local only', () {
-    test('clear removes a stale prioKey', () async {
-      // Nothing reads a 0.3.x `prio1:` key: the paths that forget this
-      // device's account delete it too (a sign-in does too).
+    test('choosing it, or forgetting a signed-out account, makes the device '
+        'local', () async {
       final r = await rig(
         hasAccount: false,
         session: false,
         encryptionKey: false,
-        stale03: 'prio1:abc',
       );
       expect(r.settings.mode, DeviceMode.welcome);
       await chooseLocalOnly(r.settings, r.secrets);
-      expect(r.backend.values.containsKey('prioKey'), isFalse);
       expect(r.settings.mode, DeviceMode.local);
 
-      final s = await rig(session: false, stale03: 'prio1:abc');
+      final s = await rig(session: false);
       await forgetAccount(s.settings, s.secrets, dropPending: true);
-      expect(s.backend.values.containsKey('prioKey'), isFalse);
       expect(s.settings.account, isNull);
+      expect(s.settings.mode, DeviceMode.local);
     });
 
     test('is refused while signed in', () async {

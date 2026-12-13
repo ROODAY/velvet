@@ -61,7 +61,7 @@ export type AccountState = {
   server: string;
   email: string;
   clientId: string;
-  keyFormat: 1 | 2;
+  keyFormat: 2;
   signedIn: boolean;
   syncedBefore: boolean;
   pendingKey: boolean;
@@ -141,8 +141,6 @@ export type Request = { id: number } & (
   | { op: "createToken"; name: string; scopes: string[]; expiry: TokenExpiry }
   /** `revoke`: the ids of sessions to sign out. */
   | { op: "changePassword"; current: string; next: string; revoke: number[] }
-  /** Resolves to the new setting. */
-  | { op: "setTaskwarrior"; on: boolean }
   | { op: "verifyResend" }
   | { op: "verifyEmail"; token: string }
   | { op: "resetRequest"; server: string; email: string }

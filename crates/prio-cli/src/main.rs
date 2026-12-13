@@ -288,7 +288,7 @@ enum TokenCmd {
         /// What the token is for (1 to 100 characters).
         name: String,
         /// A scope besides `sync` (always included): account:read,
-        /// devices:write, tokens:write, pair, taskwarrior. Repeatable.
+        /// devices:write, tokens:write, pair. Repeatable.
         #[arg(long = "scope", value_name = "SCOPE")]
         scopes: Vec<String>,
         /// 30 or 90 (days), or a date (YYYY-MM-DD): the last day the token

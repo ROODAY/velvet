@@ -13,7 +13,7 @@ use prio_core::sync::{
 };
 use prio_core::test_support::{
     Account, Fault, FaultProxy, PlainClient, PrioServer, fault_proxy, http_server, redirect_server,
-    redirect_server_with, spawn_prio_server,
+    redirect_server_with, spawn_prio_server, spawn_prio_server_with_accounts_of,
 };
 use prio_core::{ListKey, NewTask, PrioError, TaskStatus};
 use std::collections::BTreeSet;
@@ -42,14 +42,14 @@ async fn probe_at(key: &Account, server: &str) -> ServerProbe {
     probe(&session_url(&url(server), &key.session), key.client_id).await
 }
 
-/// Two servers; the second holds an account with the first one's key and
-/// no data (a server the account moves to, before the upload). Returns the
-/// servers, the account on the first and the one on the second.
+/// Two servers; the second holds the first one's account without its data
+/// (a server the account moves to, before the upload). Returns the servers,
+/// the account on the first and the same account on the second.
 async fn two_servers() -> Option<(PrioServer, PrioServer, Account, Account)> {
     let a = spawn_prio_server()?;
-    let x = spawn_prio_server()?;
     let key = Account::new(&a).await;
-    let moved = key.on(&x).await;
+    let x = spawn_prio_server_with_accounts_of(&a)?;
+    let moved = key.moved_to(&x);
     Some((a, x, key, moved))
 }
 
@@ -248,6 +248,7 @@ async fn other_device_after_upload() {
     let Some((srv, empty, key, moved)) = two_servers().await else {
         return;
     };
+    assert_eq!(moved.client_id, key.client_id, "the same account");
     let base = srv.url.clone();
     let (a, b) = (device().await, device().await);
     add(&a, "one").await;
@@ -539,6 +540,7 @@ async fn lost_upload_reply_is_refused_then_keep_remote_recovers() {
     else {
         return;
     };
+    assert_eq!(moved.client_id, key.client_id, "the same account");
     let r = d.sync(cfg(&moved, &proxy.url)).await;
     assert_eq!(kind(&r), "invalid_input", "{r:?}");
     d.join(

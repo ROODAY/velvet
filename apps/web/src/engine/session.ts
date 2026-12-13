@@ -6,10 +6,10 @@ import type { ErrorBody } from "../core/generated/ErrorBody";
 import type { JoinMode } from "../core/generated/JoinMode";
 import type { Me } from "../core/generated/Me";
 import { type DeviceMode, type SyncState, syncStatusFor, toErrorBody } from "./rpc";
-import { type AccountRecord, type PendingKey, type Settings, STALE_03_KEY } from "./settings";
+import type { AccountRecord, PendingKey, Settings } from "./settings";
 
 /** The core's session config: `{server, token, client_id, key, key_format}`. */
-export type SessionConfig = { server: string; token: string; client_id: string; key: string; key_format: 1 | 2 };
+export type SessionConfig = { server: string; token: string; client_id: string; key: string; key_format: 2 };
 
 /** prio-core's `rotation::pending_outcome`: what becomes of a pending key once the account's client id is known. */
 export function pendingOutcome(pending: string, old: string, aborted: boolean, now: string | null): "adopt" | "drop" | "keep" {
@@ -62,12 +62,11 @@ export const configOf = (x: Signed): SessionConfig => ({
 });
 
 /**
- * Makes a pending key this device's: the key, and the account's client id and format from `me`. The pending key and
+ * Makes a pending key this device's: the key and its client id. The pending key and
  * `lastClientId` stay until {@link finishAdopted}: a failed rejoin is retried by the next settle.
  */
-export async function adoptPending(s: Settings, x: Signed, p: PendingKey, me: Me): Promise<Signed> {
-  const keyFormat = me.key_format === 1 ? 1 : 2;
-  const account: AccountRecord = { ...x.account, clientId: p.client_id, keyFormat };
+export async function adoptPending(s: Settings, x: Signed, p: PendingKey): Promise<Signed> {
+  const account: AccountRecord = { ...x.account, clientId: p.client_id, keyFormat: 2 };
   await s.put("encryptionKey", p.key);
   await s.put("account", account);
   return { ...x, account, key: p.key };
@@ -108,7 +107,7 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
         await s.del("pendingKey");
         dropped = true;
       } else {
-        x = await adoptPending(s, x, pending, me);
+        x = await adoptPending(s, x, pending);
         const { applied } = await deps.rejoin(configOf(x));
         await finishAdopted(s, x);
         return { status: "idle", synced: true, keySettled: "adopted", ...(applied > 0 && { applied }) };
@@ -135,12 +134,12 @@ export async function settleAborted(
   s: Settings,
   x: Signed,
   me: (server: string, token: string) => Promise<Me>,
-  adopt: (x: Signed, p: PendingKey, account: Me) => Promise<number>,
+  adopt: (x: Signed, p: PendingKey) => Promise<number>,
 ): Promise<{ outcome: "cancelled"; dropped: boolean } | { outcome: "adopted"; applied: number }> {
   const p = await s.get("pendingKey");
   if (p === null) return { outcome: "cancelled", dropped: false };
   const now = await me(x.server, x.token);
-  if (pendingOutcome(p.client_id, p.old_client_id, true, now.client_id) === "adopt") return { outcome: "adopted", applied: await adopt(x, p, now) };
+  if (pendingOutcome(p.client_id, p.old_client_id, true, now.client_id) === "adopt") return { outcome: "adopted", applied: await adopt(x, p) };
   await s.del("pendingKey");
   return { outcome: "cancelled", dropped: true };
 }
@@ -204,7 +203,7 @@ export async function deviceModeOf(s: Settings): Promise<DeviceMode> {
  * "Use on this device only". A signed-in device is refused (sign out first). A signed-out device with an account
  * forgets it ({@link forgetAccount}): the way out when the account was deleted elsewhere, its new key is lost, or the
  * device was revoked. A pending key stays, this account's too: it may be the only copy of a replacement that went
- * through, and a later sign-in to the account picks it up. A stale 0.3.x key is deleted. Every task stays, local only
+ * through, and a later sign-in to the account picks it up. Every task stays, local only
  * (the account keeps what it had synced).
  */
 export async function chooseLocalOnly(s: Settings): Promise<void> {
@@ -212,13 +211,12 @@ export async function chooseLocalOnly(s: Settings): Promise<void> {
     if ((await s.get("session")) !== null) throw new Error("This device is signed in: sign out before choosing local only");
     return forgetAccount(s, false);
   }
-  await s.del(STALE_03_KEY);
   await s.put("mode", "local");
 }
 
 /**
  * The device keeps its tasks, local only, and forgets its account: the session, the key, the server, the account's
- * last client id and a stale 0.3.x key. `dropPending` (the account was deleted) also drops a pending key of this account;
+ * last client id. `dropPending` (the account was deleted) also drops a pending key of this account;
  * one of another account always stays (it may be the only copy of that account's new key, and a sign-in to that
  * account picks it up).
  */
@@ -226,6 +224,6 @@ export async function forgetAccount(s: Settings, dropPending: boolean): Promise<
   const [account, pk] = await Promise.all([s.get("account"), s.get("pendingKey")]);
   const ours = pk !== null && account !== null && (pk.client_id === account.clientId || pk.old_client_id === account.clientId);
   if (dropPending && ours) await s.del("pendingKey");
-  for (const name of ["session", "account", "server", "encryptionKey", STALE_03_KEY, "lastClientId"] as const) await s.del(name);
+  for (const name of ["session", "account", "server", "encryptionKey", "lastClientId"] as const) await s.del(name);
   await s.put("mode", "local");
 }

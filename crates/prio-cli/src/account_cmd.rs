@@ -27,8 +27,7 @@ const SAVE_THESE: &str =
 const CONFIRM_OR_PASSWORD: &str =
     "Couldn't sign in. Check your password, or confirm your email first.";
 const SIGNED_OUT: &str = "Signed out. Sign in again to keep syncing. Run `prio login`.";
-const NO_ACCOUNT_READ: &str =
-    "set PRIO_CLIENT_ID and PRIO_KEY_FORMAT, or give the token the account:read scope";
+const NO_ACCOUNT_READ: &str = "set PRIO_CLIENT_ID, or give the token the account:read scope";
 fn api(server: &ServerUrl) -> Result<AccountApi<ReqwestHttp>> {
     Ok(AccountApi::new(server.clone(), ReqwestHttp::new()?))
 }
@@ -418,10 +417,6 @@ async fn signed_in(
     if let Err(e) = files::write_server(dir, server, Some(Utc::now())) {
         eprintln!("warning: {e}");
     }
-    // Prio 0.3's key file holds an old secret; nothing reads it.
-    if let Err(e) = files::remove(dir, files::STALE_03_KEY_FILE) {
-        eprintln!("warning: {e}");
-    }
     if json {
         let mut v = serde_json::json!({
             "email": email,
@@ -466,6 +461,17 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// `PRIO_KEY_FORMAT`, which is optional: 2, the only format, when unset.
+fn env_key_format() -> Result<KeyFormat> {
+    match env("PRIO_KEY_FORMAT").as_deref().map(str::trim) {
+        None | Some("2") => Ok(KeyFormat::Raw),
+        Some("1") => {
+            bail!("PRIO_KEY_FORMAT 1 is no longer supported (Prio 0.5); use 2 or leave it unset")
+        }
+        Some(_) => bail!("PRIO_KEY_FORMAT must be 2"),
+    }
+}
+
 /// What a session sync needs.
 pub struct SessionSync {
     server: ServerUrl,
@@ -484,7 +490,7 @@ pub struct SessionSync {
 
 /// The session to sync with, if there is one: `PRIO_TOKEN`, else
 /// `session.token`. With `PRIO_TOKEN` the server is `PRIO_SERVER` and the
-/// account `PRIO_CLIENT_ID` and `PRIO_KEY_FORMAT`, else the files, else
+/// account `PRIO_CLIENT_ID` (and `PRIO_KEY_FORMAT`), else the files, else
 /// `me`. The key is `PRIO_KEY`, else `encryption.key`.
 pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
     let (session, from_env) = match env("PRIO_TOKEN") {
@@ -512,19 +518,13 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
     let finish_rotation = !from_env && settle_for_sync(dir, &server, &session).await?;
     let account = files::read_account(dir);
     let from_vars = if from_env {
-        match (env("PRIO_CLIENT_ID"), env("PRIO_KEY_FORMAT")) {
-            (Some(id), Some(f)) => {
+        match env("PRIO_CLIENT_ID") {
+            Some(id) => {
                 let id = Uuid::parse_str(id.trim())
                     .map_err(|_| anyhow!("PRIO_CLIENT_ID isn't a client id"))?;
-                let f = f
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-                    .and_then(|n| KeyFormat::from_u8(n).ok())
-                    .ok_or_else(|| anyhow!("PRIO_KEY_FORMAT must be 1 or 2"))?;
-                Some((id, f))
+                Some((id, env_key_format()?))
             }
-            _ => None,
+            None => None,
         }
     } else {
         None
@@ -910,13 +910,12 @@ const EXPORT_FIRST: &str = "Export your tasks first: `prio export > tasks.json`.
 const PAIR_SCOPE: &str = "A token with `pair` can set up devices, which is as strong as a device.";
 const ROTATE_EXPLAIN: &str = "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
 /// The scopes a token can have (`deploy/server/README.md`).
-pub const SCOPES: [&str; 6] = [
+pub const SCOPES: [&str; 5] = [
     "sync",
     "account:read",
     "devices:write",
     "tokens:write",
     "pair",
-    "taskwarrior",
 ];
 
 /// This device's session, for the account API: `PRIO_TOKEN` (its server is
@@ -990,7 +989,7 @@ impl Signed {
     }
 
     /// The account's client id and key format: `me`, else `account.json`.
-    /// With `PRIO_TOKEN`: `me`, else `PRIO_CLIENT_ID` and `PRIO_KEY_FORMAT`.
+    /// With `PRIO_TOKEN`: `me`, else `PRIO_CLIENT_ID` (and `PRIO_KEY_FORMAT`).
     async fn client(&self, dir: &Path) -> Result<(Uuid, u8)> {
         let e = match self.api.me(&self.session).await {
             Ok(me) => return Ok((me.client_id, me.key_format)),
@@ -1000,16 +999,10 @@ impl Signed {
             return Err(self.err(dir, e));
         }
         if self.from_env {
-            if let (Some(id), Some(f)) = (env("PRIO_CLIENT_ID"), env("PRIO_KEY_FORMAT")) {
+            if let Some(id) = env("PRIO_CLIENT_ID") {
                 let id = Uuid::parse_str(id.trim())
                     .map_err(|_| anyhow!("PRIO_CLIENT_ID isn't a client id"))?;
-                let f = f
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|n| KeyFormat::from_u8(*n).is_ok())
-                    .ok_or_else(|| anyhow!("PRIO_KEY_FORMAT must be 1 or 2"))?;
-                return Ok((id, f));
+                return Ok((id, env_key_format()? as u8));
             }
             if matches!(&e, PrioError::Account { code, .. } if code == "missing_scope") {
                 bail!("{e}: {NO_ACCOUNT_READ}");

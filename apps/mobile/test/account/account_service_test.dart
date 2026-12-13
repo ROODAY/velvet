@@ -28,7 +28,6 @@ MeDto me(String clientId, {int keyFormat = 2}) => MeDto(
   emailVerified: true,
   clientId: clientId,
   keyFormat: keyFormat,
-  allowTaskwarrior: false,
 );
 
 const account = AccountRecord(

@@ -12,7 +12,6 @@ export const SCOPES: { scope: string; line: string }[] = [
   { scope: "devices:write", line: "Sign out other devices and tokens." },
   { scope: "tokens:write", line: "Create tokens, with at most this token's own scopes." },
   { scope: "pair", line: PAIR_SCOPE },
-  { scope: "taskwarrior", line: "Turn Allow Taskwarrior on or off." },
 ];
 
 /** A token's scopes in `SCOPES`' order (any the web doesn't know last), comma-separated. */

@@ -29,17 +29,11 @@ const _password = 'correct horse battery';
 /// 24 words, as the core gives them.
 final _words = List.generate(24, (i) => 'word${i + 1}').join(' ');
 
-MeDto _me({
-  bool verified = true,
-  bool taskwarrior = false,
-  int keyFormat = 2,
-  String clientId = _clientId,
-}) => MeDto(
+MeDto _me({bool verified = true, String clientId = _clientId}) => MeDto(
   email: _email,
   emailVerified: verified,
   clientId: clientId,
-  keyFormat: keyFormat,
-  allowTaskwarrior: taskwarrior,
+  keyFormat: 2,
 );
 
 SessionInfoDto _session(
@@ -594,7 +588,7 @@ void main() {
   testWidgets('replace key shows the new words and the applied count', (
     tester,
   ) async {
-    final engine = _engine(me: _me(taskwarrior: true))
+    final engine = _engine()
       ..answer('keyWords', _words)
       ..answer('rejoin', const RejoinDto(changed: true, applied: 3));
     await _signedIn(tester, engine);
@@ -616,13 +610,6 @@ void main() {
     expect(find.text('word24'), findsOneWidget);
     expect(
       find.text('3 changes from this device were added after the key change.'),
-      findsOneWidget,
-    );
-    expect(
-      find.text(
-        'Allow Taskwarrior was turned off. Turn it on again for the new '
-        'settings.',
-      ),
       findsOneWidget,
     );
     final done = find.widgetWithText(FilledButton, 'Done');
@@ -684,56 +671,6 @@ void main() {
     await _openAccount(tester);
     expect(find.text('Cancel the key replacement'), findsOneWidget);
   });
-
-  testWidgets(
-    'taskwarrior on shows the settings for format 2 and the rotate sentence '
-    'for format 1',
-    (tester) async {
-      final clip = _Clipboards(tester);
-      final engine = _engine(me: _me(taskwarrior: true));
-      await _signedIn(tester, engine);
-      await _openAccount(tester);
-      final toggle = find.widgetWithText(SwitchListTile, 'Allow Taskwarrior');
-      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
-      expect(find.text('sync.server.url'), findsOneWidget);
-      expect(find.text(testServer), findsOneWidget);
-      expect(find.text('sync.server.client_id'), findsOneWidget);
-      expect(find.text(_clientId), findsOneWidget);
-      expect(
-        find.text(
-          "sync.encryption_secret: your encryption key's 43-character form "
-          '(Show encryption key above)',
-        ),
-        findsOneWidget,
-      );
-      // Not secrets: the plain clipboard.
-      await _tap(tester, find.byKey(const ValueKey('copy-sync.server.url')));
-      expect(clip.plain, [testServer]);
-      expect(clip.sensitive, isEmpty);
-
-      await _tap(tester, toggle);
-      expect(engine.callsTo('setTaskwarrior').single.args['on'], isFalse);
-      expect(find.text('sync.server.url'), findsNothing);
-
-      // A format-1 key: Taskwarrior can't use it. (A new app, not the old
-      // one's state.)
-      await tester.pumpWidget(const SizedBox());
-      await _signedIn(
-        tester,
-        _engine(me: _me(taskwarrior: true, keyFormat: 1)),
-      );
-      await _openAccount(tester);
-      expect(find.text('sync.server.url'), findsOneWidget);
-      expect(
-        find.text(
-          "This account's key is from an older Prio, which Taskwarrior can't "
-          'use. Replace the encryption key first.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.textContaining('sync.encryption_secret'), findsNothing);
-    },
-  );
 
   testWidgets('the words step copies them as a secret', (tester) async {
     final clip = _Clipboards(tester);

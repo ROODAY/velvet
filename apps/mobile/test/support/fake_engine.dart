@@ -306,7 +306,6 @@ class FakeEngineApi implements EngineApi {
           emailVerified: true,
           clientId: signedInResult.clientId,
           keyFormat: signedInResult.keyFormat,
-          allowTaskwarrior: false,
         ),
   );
 
@@ -369,17 +368,6 @@ class FakeEngineApi implements EngineApi {
           args: {'token': token, 'password': password},
         ),
         () {},
-      );
-
-  @override
-  Future<bool> setTaskwarrior(String server, String token, bool on) =>
-      _nextAsync(
-        FakeCall(
-          'setTaskwarrior',
-          server: server,
-          args: {'token': token, 'on': on},
-        ),
-        () => on,
       );
 
   @override

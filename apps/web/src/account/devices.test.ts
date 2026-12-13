@@ -57,7 +57,7 @@ describe("agentEnv", () => {
 describe("scopesText", () => {
   it("lists sync first, in the form's order, unknown ones last", () => {
     expect(scopesText(["account:read", "pair", "sync"])).toBe("sync, account:read, pair");
-    expect(scopesText(["future", "taskwarrior", "sync"])).toBe("sync, taskwarrior, future");
+    expect(scopesText(["future", "tokens:write", "sync"])).toBe("sync, tokens:write, future");
   });
 });
 
