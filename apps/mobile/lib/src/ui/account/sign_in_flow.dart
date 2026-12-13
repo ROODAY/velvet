@@ -617,6 +617,45 @@ class _SignInFlowState extends State<SignInFlow> {
         onSubmit: (key) => _run((s) => s.key(key)),
       ),
     ],
+    OtherAccountStep(:final other, :final email) => [
+      Text(
+        'This device has tasks from another account',
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      const SizedBox(height: 8),
+      Text(
+        'The tasks on this device last synced with '
+        '${other ?? 'another account'}. What should happen to them before '
+        'you sign in to $email?',
+      ),
+      ..._feedback('Signing in…'),
+      Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            TextButton(
+              onPressed: _canBack ? _back : null,
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => _run((s) => s.continueWith(SignInChoice.removeLocal)),
+              child: const Text('Remove them from this device'),
+            ),
+            FilledButton(
+              onPressed: _busy
+                  ? null
+                  : () => _run((s) => s.continueWith(SignInChoice.addLocal)),
+              child: Text('Add them to $email'),
+            ),
+          ],
+        ),
+      ),
+    ],
     WordsStep(:final words) => [
       _WordsStep(
         words: words,

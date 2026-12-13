@@ -61,8 +61,18 @@ class SignInEngine extends FakeEngineApi {
   /// What the account holds for the right key.
   final KeyFoundDto data;
 
-  SignInEngine(this.log, {required this.rightKey, required this.data}) {
-    signedInResult = SignedInDto(token: token, clientId: id, keyFormat: 2);
+  SignInEngine(
+    this.log, {
+    required this.rightKey,
+    required this.data,
+    String? uid,
+  }) {
+    signedInResult = SignedInDto(
+      token: token,
+      uid: uid,
+      clientId: id,
+      keyFormat: 2,
+    );
   }
 
   @override
@@ -169,6 +179,12 @@ class SignInEngine extends FakeEngineApi {
     log.add('upload');
     return super.uploadSession(cfg);
   }
+
+  @override
+  Future<void> clear() {
+    log.add('clear');
+    return super.clear();
+  }
 }
 
 /// Secrets in memory: every write and delete goes to the shared log as
@@ -222,6 +238,8 @@ Future<Rig> fakes({
   String? rightKey,
   bool ask = false,
   String? pendingUpload,
+  bool local = false,
+  String? uid,
 }) async {
   final r = Rig();
   SharedPreferences.setMockInitialValues(prefs);
@@ -241,7 +259,12 @@ Future<Rig> fakes({
   });
   r.backend = LogBackend(r.log, secrets);
   r.secrets = SecretStore(r.backend);
-  r.engine = SignInEngine(r.log, rightKey: rightKey ?? key, data: data);
+  r.engine = SignInEngine(
+    r.log,
+    rightKey: rightKey ?? key,
+    data: data,
+    uid: uid,
+  );
   r.engine.serverInfoResult = ServerInfoDto(
     signup: 'open',
     smtp: false,
@@ -255,6 +278,7 @@ Future<Rig> fakes({
     localTasks: 1,
   );
   r.engine.pendingUploadResult = pendingUpload;
+  r.engine.hasLocalDataResult = local;
   r.signIn = SignIn(
     engine: r.engine,
     settings: r.settings,
@@ -438,6 +462,7 @@ void main() {
         expect(f.stored, [
           'account',
           'encryptionKey',
+          'lastEmail',
           'mode',
           'serverUrl',
           'session',
@@ -711,6 +736,7 @@ void main() {
       expect(puts, [
         'put encryptionKey',
         'put account',
+        'put lastEmail',
         'put session',
         'put mode',
       ]);
@@ -728,6 +754,7 @@ void main() {
           'put encryptionKey',
           'put account',
           'put lastClientId',
+          'put lastEmail',
           'put serverUrl',
           'put session',
           'put mode',
@@ -987,6 +1014,180 @@ void main() {
       );
       expect(f.stored, isEmpty);
     });
+  });
+
+  // The cross-account question (the CLI's asks_about_other_account).
+  group('other account', () {
+    const uidA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const uidB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    Map<String, Object> synced([Map<String, Object> over = const {}]) => {
+      'lastUid': uidA,
+      'lastEmail': 'first@example.test',
+      'lastClientId': other,
+      ...over,
+    };
+    const asked = OtherAccountStep(other: 'first@example.test', email: email);
+
+    test('asks_when_local_tasks_last_synced_another_account', () async {
+      final f = await fakes(prefs: synced(), local: true, uid: uidB);
+      expect(await f.signIn.login(server, email, 'pw'), asked);
+      // Nothing was probed, checked, uploaded or cleared, and nothing is stored.
+      expect(f.log, ['login']);
+      expect(f.settings.lastUid, uidA);
+    });
+
+    test('says another account when no email is stored', () async {
+      final f = await fakes(prefs: {'lastUid': uidA}, local: true, uid: uidB);
+      expect(
+        await f.signIn.login(server, email, 'pw'),
+        const OtherAccountStep(other: null, email: email),
+      );
+    });
+
+    test('add_local_continues_the_usual_path', () async {
+      final f = await fakes(prefs: synced(), local: true, uid: uidB, ask: true);
+      await f.signIn.login(server, email, 'pw');
+      expect(
+        await f.signIn.continueWith(SignInChoice.addLocal),
+        const KeyStep(false),
+      );
+      expect(
+        await f.signIn.key(key),
+        const QuestionStep(recommendRejoin: false, rejoin: true),
+      );
+      expect(f.log, isNot(contains('clear')));
+    });
+
+    test('remove_local_clears_before_joining', () async {
+      final f = await fakes(prefs: synced(), local: true, uid: uidB);
+      await f.signIn.login(server, email, 'pw');
+      expect(
+        await f.signIn.continueWith(SignInChoice.removeLocal),
+        const KeyStep(false),
+      );
+      expect(f.log, isNot(contains('clear'))); // not before the key is verified
+      expect(await f.signIn.key(key), done0);
+      expect(f.log.indexOf('clear'), greaterThan(f.log.indexOf('check right')));
+      expect(
+        f.log.indexOf('clear'),
+        lessThan(f.log.indexWhere((l) => l.startsWith('join'))),
+      );
+      expect(f.log, contains('join last=null mode=null'));
+      expect(f.settings.lastUid, uidB);
+      expect(f.settings.lastEmail, email);
+    });
+
+    test(
+      'remove_local does not clear while an upload to another server is pending',
+      () async {
+        const elsewhere = 'https://elsewhere.example.com/sync';
+        final f = await fakes(
+          prefs: synced(),
+          local: true,
+          uid: uidB,
+          pendingUpload: elsewhere,
+        );
+        await f.signIn.login(server, email, 'pw');
+        await f.signIn.continueWith(SignInChoice.removeLocal);
+        expect(await f.signIn.key(key), const UploadPendingStep(elsewhere));
+        expect(f.log, isNot(contains('clear')));
+      },
+    );
+
+    test('cancel_stores_nothing', () async {
+      final f = await fakes(prefs: synced(), local: true, uid: uidB);
+      await f.signIn.login(server, email, 'pw');
+      await f.signIn.cancel();
+      expect(f.log, contains('logout'));
+      expect(f.log, isNot(contains('clear')));
+      expect(f.stored, ['lastClientId', 'lastEmail', 'lastUid']);
+    });
+
+    test('no_question_after_a_key_replacement', () async {
+      // Same account (uid), new client id.
+      final f = await fakes(
+        prefs: synced({'lastUid': uidA}),
+        local: true,
+        uid: uidA,
+      );
+      expect(
+        await f.signIn.login(server, email, 'pw'),
+        isNot(isA<OtherAccountStep>()),
+      );
+    });
+
+    test('no_question_for_a_never_synced_device', () async {
+      final f = await fakes(local: true, uid: uidB);
+      expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
+    });
+
+    test('no_question_without_local_data', () async {
+      final f = await fakes(prefs: synced(), uid: uidB);
+      expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
+    });
+
+    test('missing_uid_falls_back_to_last_client_id', () async {
+      // A 0.5 server sends no uid: a different last client id asks, the same
+      // one does not.
+      final asks = await fakes(prefs: {'lastClientId': other}, local: true);
+      expect(
+        await asks.signIn.login(server, email, 'pw'),
+        isA<OtherAccountStep>(),
+      );
+      final same = await fakes(prefs: {'lastClientId': id}, local: true);
+      expect(
+        await same.signIn.login(server, email, 'pw'),
+        isNot(isA<OtherAccountStep>()),
+      );
+      // A stored uid with no uid from the server falls back the same way.
+      final half = await fakes(
+        prefs: {'lastUid': uidA, 'lastClientId': other},
+        local: true,
+      );
+      expect(
+        await half.signIn.login(server, email, 'pw'),
+        isA<OtherAccountStep>(),
+      );
+    });
+
+    test("a pairing code's key survives the question", () async {
+      final f = await fakes(prefs: synced(), local: true, uid: uidB, ask: true);
+      expect(
+        await f.signIn.redeemCode('prio://pair?x'),
+        isA<OtherAccountStep>(),
+      );
+      expect(
+        await f.signIn.continueWith(SignInChoice.addLocal),
+        const QuestionStep(recommendRejoin: false, rejoin: true),
+      );
+    });
+
+    test(
+      'a pairing code takes the uid from me when the session has none',
+      () async {
+        final f = await fakes(prefs: synced(), local: true);
+        f.engine.meResult = const MeDto(
+          email: email,
+          emailVerified: true,
+          uid: uidB,
+          clientId: id,
+          keyFormat: 2,
+        );
+        expect(await f.signIn.redeemCode('prio://pair?x'), asked);
+      },
+    );
+
+    test(
+      'stores lastUid and lastEmail only when the sign-in completes',
+      () async {
+        final f = await fakes(uid: uidB);
+        await f.signIn.login(server, email, 'pw');
+        expect(f.stored, isEmpty);
+        await f.signIn.key(key);
+        expect(f.settings.lastUid, uidB);
+        expect(f.settings.lastEmail, email);
+      },
+    );
   });
 
   group('changesAdded', () {

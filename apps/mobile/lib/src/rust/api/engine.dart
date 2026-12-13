@@ -111,6 +111,10 @@ Future<PendingKeyDto> rotatePrepare({
 /// Empties this device's storage (unsynced changes included).
 Future<void> clear() => RustLib.instance.api.crateApiEngineClear();
 
+/// Whether this replica holds a live task or list (the cross-account
+/// question's "has local data").
+bool hasLocalData() => RustLib.instance.api.crateApiEngineHasLocalData();
+
 /// The server an unfinished `upload_session` is for (normalized), if any.
 /// While there is one, syncs and joins to it retry the upload; to any other
 /// server they fail with `upload_pending`, except a `KeepRemote` join.

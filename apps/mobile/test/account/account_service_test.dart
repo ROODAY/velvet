@@ -110,13 +110,18 @@ void main() {
   test('sign out survives a failed logout', () async {
     final r = await rig();
     r.engine.fail('logout', const PrioException('sync_unreachable', 'x'));
+    r.settings.lastUid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     await r.service.signOut(removeData: false);
     expect(r.backend.values.containsKey('session'), isFalse);
+    // Plain sign-out keeps the tasks, so it keeps whose they are.
+    expect(r.settings.lastUid, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   });
 
   test('sign out and remove data clears everything', () async {
     final r = await rig(pending: pendingKey);
     r.settings.movedNotice = 'new.example.com';
+    r.settings.lastUid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    r.settings.lastEmail = 'a@example.test';
     await r.service.signOut(removeData: true);
     await settle();
     expect(r.engine.callsTo('logout'), hasLength(1));
@@ -125,6 +130,8 @@ void main() {
     expect(r.settings.account, isNull);
     expect(r.settings.serverUrl, isNull);
     expect(r.settings.lastClientId, isNull);
+    expect(r.settings.lastUid, isNull);
+    expect(r.settings.lastEmail, isNull);
     expect(r.settings.lastMoveCheck, isNull);
     expect(r.settings.movedNotice, isNull);
     expect(r.settings.mode, DeviceMode.welcome);

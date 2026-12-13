@@ -322,6 +322,8 @@ class AccountService {
       settings.account = null;
       settings.serverUrl = null;
       settings.lastClientId = null;
+      settings.lastUid = null;
+      settings.lastEmail = null;
       settings.lastMoveCheck = null;
       settings.movedNotice = null;
       settings.mode = DeviceMode.welcome;

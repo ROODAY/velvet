@@ -423,6 +423,7 @@ mod tests {
         );
         let s = SignedInDto {
             token: c.token.clone(),
+            uid: None,
             client_id: c.client_id.clone(),
             key_format: 2,
         };
