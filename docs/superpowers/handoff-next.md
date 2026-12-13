@@ -1,11 +1,11 @@
 # Handoff: next session
 
-Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, and 2026-12-12 when plan 5 (deployment and migration) was done, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **all five plans are done.** What's left of D is the owner's move to 0.4.0 (the runbook in D), then billing is next. Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
+Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, 2026-12-12 when plan 5 (deployment and migration) was done, and 2026-12-13 after v0.4.0 shipped and the owner migrated, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **all five plans are done, v0.4.0 is released, and the owner runs it** (migrated 2026-12-13, key format 2). **Next is plan 6, the cleanup after 0.4.0** (below, "Next: plan 6"), then billing. Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
 ## State of the world
 
-- **v0.4.0 is prepared** (plan 5's PR from `feat/accounts-deploy`): it's tagged only after the owner's OK, once the PR is merged. The tag `migrate-from-0.3` (signed) marks the last commit whose CLI signs in with a 0.3 key; the owner's runbook installs from it.
-- **Released: v0.3.1.** It's tagged on `main`, at the merge of #9.
+- **Released: v0.4.0** (2026-12-13), the signed tag on `main` at the merge of #26 (`404359a`). CI published `ghcr.io/rooday/prio-server` and `ghcr.io/rooday/prio-web` as `0.4.0`, `0.4` and `latest`, and the GitHub release has the signed APKs. The signed tag `migrate-from-0.3` marks the last commit whose CLI signs in with a 0.3 key (only the owner's migration needed it).
+- **Previous release: v0.3.1.** It's tagged on `main`, at the merge of #9.
   - The GitHub release has signed APKs for arm64-v8a, armeabi-v7a and x86_64. They're signed with the same key as the owner's installed app, so they install as updates.
   - CI published `ghcr.io/rooday/prio-web` and `ghcr.io/rooday/prio-push` as `0.3.1`, `0.3` and `latest`.
   - The release process is in `apps/mobile/README.md` → "Each release" and the root README → Deployment:
@@ -16,9 +16,9 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts pl
   - **Sync server:** `https://prio.ts.rooday.com/sync`, moved there from `prio.rooday.com` this session with its data intact. `prio.rooday.com` is reserved for the public website. That site is a separate private repo, which another agent is building from its own handoff. It isn't this agent's job.
   - **Web app:** `https://prio.ts.rooday.com`.
   - **Compose PR ROODAY/docker-compose#110** (prio-web 0.3.1) is merged.
-  - **The compose change for 0.4.0** is on branch `prio-server` of ROODAY/docker-compose (local until v0.4.0's images exist, then pushed and opened as a PR with the owner's OK). Until the owner runs the runbook, the deployment still runs 0.3.1 with the stock sync server.
+  - **Compose PR ROODAY/docker-compose#111** (prio-server and prio-web 0.4.0) is merged and deployed: prio-server runs as `1000:1000` on the old `prio-sync` folder, and the stock sync server is gone. The host is `ssh intimidator` (compose repo `~/docker-compose`); `sudo` there needs the owner, including `intimidator/update-now.sh`. The 0.3 backups and `PRIO_CLIENT_ID` in `intimidator/.env` were removed after the migration. The `prio.yaml` comment that names `PRIO_CLIENT_ID` is now stale (a one-line compose follow-up).
 - **The owner's data is in Prio.** The Takeout cut-over is done. The import carries lists, subtasks, stars, times and deadlines. Claude re-created the repeats with the CLI and checked the result against Google read-only in Chrome. The default list carries Google's name ("Inbox"; #10).
-  - Devices: the CLI on this machine (`%APPDATA%\prio-cli`, already on the new URL), the web app, and the Pixel (signed 0.3.1).
+  - The owner's account is on key format 2, Allow Taskwarrior off. Devices: the CLI on this machine (`prio 0.4.0` in `~/.cargo/bin`, data in `%APPDATA%\prio-cli`), the web app, and the Pixel 10a (signed 0.4.0). Its exact alarms are allowed, so reminders fire on time there.
   - **Never handle the sync key.** Don't print it, ask for it, or type it anywhere. The owner runs anything that prints it in their own terminal, not through `!`.
 - **CI is green and faster (#6, #17):**
   - Emulator groups run in parallel and take about 9–16 min each.
@@ -46,6 +46,16 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts pl
 - **Local wasm build:** LLVM is installed (winget). In Git Bash: `export PATH="/c/Program Files/LLVM/bin:$PATH" CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar`, then `npm run wasm` in `apps/web`.
 - **Checkout:** the owner's main checkout is `C:\Users\<you>\Code\Prio-Client`, on `main` tracking `public` (since 2026-12-10; the `prio-main` worktree is gone). Do branch work in a worktree per branch under `C:\Users\<you>\Code\worktrees\`, made from it, and remove it once merged.
 - **Keystore:** `C:\Users\<you>\.prio\release.jks`. The signing config is the worktree's git-ignored `apps/mobile/android/key.properties`. If it's missing, ask the owner.
+
+## Next: plan 6, the cleanup after 0.4.0
+
+Not planned yet: brainstorm and confirm the scope with the owner, then write the plan (`docs/superpowers/plans/`). The items, each detailed under D's "Deferred from plan 5":
+1. **Remove key format 1 and the 0.3 upgrade path.** Ready: the owner's account is on format 2.
+2. **Taskwarrior as a device**, in place of the Allow Taskwarrior switch and the plain route (the owner wants no switch). First step: a real Taskwarrior 3.4 syncing with a session URL against a local prio-server.
+3. **The migration's follow-ups:** sign-out reaching other devices faster (the Pixel looked signed in until a later sync), and the encryption key field masked with a show/hide toggle.
+4. **Small ones, if the owner agrees:** the "invalid input:" prefix in UI errors, pull to refresh on Android's Starred tab, and keeping the task detail's draft after a refused save.
+
+Items 1 and 2 touch the same server, core and CLI code; together they change the server's API and the account database, so it's a release (0.5.0) and the owner's server needs a deploy. Nothing in it needs the owner's data migrated: the owner is already on format 2 and doesn't use Taskwarrior.
 
 ## Next items
 
@@ -277,7 +287,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
   - All clients: prio-core's validation errors reach the UI with the `InvalidInput` Display prefix, e.g. "invalid input: a task with subtasks can't repeat" or "…can't have a deadline" (`crates/prio-core/src/error.rs:5`). Show the message without the prefix (same cause as plan 3's CLI "invalid input: invalid key: …" below).
   - Android: the task detail screen discards the draft on a second Back after a failed save (by design), so a refused repeat loses the other edits made in that visit. Consider keeping the draft, or saying it will be discarded.
   - Android: pull to refresh on the Starred tab (`StarredPage` in `apps/mobile/lib/src/ui/home/list_page.dart`; only list tabs have it). Cheap: the same `RefreshIndicator`, a scrollable empty state, one widget test.
-  - Unchecked in the pass: the themed launcher icon (C1), dynamic colour (C8), and scanning a setup code with a real camera (C10, widget test only). Check them on the Pixel after the upgrade.
+  - Checked on the owner's Pixel after the upgrade (2026-12-13): dynamic colour follows the wallpaper; a timed reminder on the release build fired on the minute (exact alarm) and its Mark completed completed the task and synced; the owner set up the Pixel by scanning a setup code's QR (C10). Still unchecked: the themed icon (the owner's launcher has themed icons off).
   - The server ran natively in the pass, not in WSL Docker; the images are covered by CI's image jobs and the rehearsal.
   - WebKit e2e: `onboarding.spec.ts`'s "second browser with the words" and "set up with a code from another browser" hit the 30 s test timeout under local load (CI passed them). Mark them `test.slow()` if CI ever fails them.
   - CI: the Android Gradle build can fail on Maven Central's `429 Too Many Requests`; a rerun passes (the jobs already use `cache: gradle`; a cold cache still downloads).
@@ -326,7 +336,7 @@ Minor items from plan 3's reviews, left for later (details in `.superpowers/sdd/
   - `mobile_scanner` bundles Google's proprietary ML Kit into the APK (Google's terms, no F-Droid). Consider its unbundled variant or a ZXing-based scanner;
   - published images carry GPL base-image parts (glibc, busybox): link to the upstream sources.
 - **Reminders on a fresh Android 14+ install fire late** (about 2 minutes on the emulator): the app falls back to `inexactAllowWhileIdle` when exact alarms aren't granted, and Android denies `SCHEDULE_EXACT_ALARM` by default. This predates plan 2. Consider asking for the exact-alarm permission from the reminder UI.
-- **Release-build check:** the emulator suite runs debug builds. Before a release, install the signed APK on the Pixel and check that a timed reminder fires and that Mark completed works. A release-build `tool/e2e.sh` scenario would automate this.
+- **Release-build check:** the emulator suite runs debug builds. Before a release, install the signed APK on the Pixel and check that a timed reminder fires and that Mark completed works (done for 0.4.0: create the task with `prio add --date` from the CLI, so nothing on the phone is tapped but the notification). A release-build `tool/e2e.sh` scenario would automate this.
 - **`tool/e2e.sh` on a real phone:** `pm clear` and `pm list` need `--user 0`, and the perf scenario uninstalls a release install.
 - **Unchecked on a real device:** importing a Takeout file through the system file picker.
 - **Cleanup:** the `prio-ci-34` AVD and the API 34 image take disk space. Ask before deleting them, since they're the CI reproduction setup.
