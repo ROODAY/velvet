@@ -132,7 +132,7 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
     set({ when: sameWhen(values.when, w) ? null : w });
     titleInput.current?.focus(); // so Enter still saves
   };
-  const blocked = repeatBlocked({ isSubtask, hasSubtasks, deadline: values.deadline });
+  const blocked = repeatBlocked({ isSubtask, hasSubtasks, deadline: values.deadline, repeating: base.repeat !== null }); // the saved repeat, not the draft
   const customWhen = values.when !== null && !sameWhen(values.when, todayWhen) && !sameWhen(values.when, tomorrowWhen);
 
   return (

@@ -140,11 +140,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     final task = _task;
     if (task == null) return false;
     try {
-      final view = scope.views.viewOf(task.list);
-      return view.open.any(
-            (n) => n.task.id == task.id && n.subtasks.isNotEmpty,
-          ) ||
-          view.completed.any((t) => t.parent == task.id);
+      return taskHasSubtasks(scope.views.viewOf(task.list), task.id);
     } on PrioException {
       return false; // The list is gone.
     }
@@ -304,6 +300,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         isSubtask: _isSubtask,
         hasSubtasks: _hasSubtasks(PrioScope.of(context)),
         deadline: _deadline,
+        // The repeat as saved, not the draft: adding one here doesn't block it.
+        repeating: _task?.repeat != null,
       ),
       deadline: _deadline,
     );

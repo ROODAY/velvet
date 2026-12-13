@@ -6,10 +6,12 @@ void main() {
     bool isSubtask = false,
     bool hasSubtasks = false,
     String? deadline,
+    bool repeating = false,
   }) => repeatBlocked(
     isSubtask: isSubtask,
     hasSubtasks: hasSubtasks,
     deadline: deadline,
+    repeating: repeating,
   );
 
   test('a plain task can repeat', () => expect(blocked(), isNull));
@@ -37,6 +39,18 @@ void main() {
     expect(
       blocked(hasSubtasks: true, deadline: '2026-12-20'),
       'Tasks with subtasks can\'t repeat.',
+    );
+  });
+
+  test('a task that already repeats is never blocked', () {
+    expect(
+      blocked(
+        isSubtask: true,
+        hasSubtasks: true,
+        deadline: '2026-12-20',
+        repeating: true,
+      ),
+      isNull,
     );
   });
 }

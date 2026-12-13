@@ -85,6 +85,7 @@ class _AddSheetState extends State<_AddSheet> {
         isSubtask: widget.parent != null,
         hasSubtasks: false,
         deadline: null,
+        repeating: false,
       ),
     );
     if (pick == null || !mounted) return;
