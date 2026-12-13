@@ -60,9 +60,9 @@ fn encryption_keys_are_random_and_roundtrip() {
     let a = EncryptionKey::generate();
     let b = EncryptionKey::generate();
     assert_ne!(a, b);
-    let secret = a.secret(KeyFormat::Legacy);
-    assert_eq!(secret.len(), 32);
-    assert_ne!(secret, vec![0u8; 32]);
+    let secret = a.secret(KeyFormat::Raw);
+    assert_eq!(secret.len(), 43);
+    assert_eq!(secret, a.to_raw().into_bytes());
     assert_eq!(parse_key(&a.to_raw()).unwrap().key, a);
     assert_eq!(parse_key(&a.to_words()).unwrap().key, a);
 }

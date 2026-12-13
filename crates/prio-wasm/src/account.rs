@@ -35,9 +35,7 @@ struct SessionConfigJson {
 /// no value: serde's would quote a bad one.
 pub(crate) fn session_config(json: &str) -> Res<SessionConfig> {
     let c: SessionConfigJson = serde_json::from_str(json).map_err(|_| {
-        invalid(
-            "bad session config: expected server, token, client_id, key and key_format (1 or 2)",
-        )
+        invalid("bad session config: expected server, token, client_id, key and key_format (2)")
     })?;
     let server = ServerUrl::parse(&c.server).map_err(js_err)?;
     let session = Session::new(c.token).map_err(js_err)?;
@@ -246,13 +244,23 @@ impl PrioWasm {
             .map_err(js_err)
     }
 
-    /// The new setting.
-    #[wasm_bindgen(js_name = setTaskwarrior)]
-    pub async fn set_taskwarrior(server: String, token: String, on: bool) -> Res<bool> {
-        server_api(&server)?
-            .set_taskwarrior(&session(token)?, on)
-            .await
-            .map_err(js_err)
+    /// Taskwarrior's settings for the agent token `token`:
+    /// `{server_url, client_id, encryption_secret}`.
+    #[wasm_bindgen(js_name = taskwarriorSettings)]
+    pub fn taskwarrior_settings(
+        server: String,
+        token: String,
+        client_id: String,
+        key: String,
+    ) -> Res<String> {
+        let server = ServerUrl::parse(&server).map_err(js_err)?;
+        let key = parse_raw(&key).map_err(js_err)?;
+        to_json(&prio_core::taskwarrior::settings(
+            &server,
+            &session(token)?,
+            &client_id,
+            &key,
+        ))
     }
 
     #[wasm_bindgen(js_name = verifyEmail)]
@@ -354,8 +362,7 @@ impl PrioWasm {
         Ok(json!({"key": p.key.to_raw()}).to_string())
     }
 
-    /// `{"kind": "pair", server, grant, key}`. A 0.3.x `prio://join` link gets
-    /// the core's message.
+    /// `{"kind": "pair", server, grant, key}`.
     #[wasm_bindgen(js_name = parsePairCode)]
     pub fn parse_pair_code(text: String) -> Res<String> {
         let v = match PairCode::parse(&text).map_err(js_err)? {

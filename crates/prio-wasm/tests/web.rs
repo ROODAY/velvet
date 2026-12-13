@@ -240,19 +240,50 @@ fn pair_code_round_trip() {
     let v = json(&PrioWasm::parse_pair_code(upper).expect("upper"));
     assert_eq!(v["kind"], "pair");
 
-    // A 0.3.x join link is refused, and the message says what to do instead.
+    // Any other kind of link is an invalid code.
     let join = "prio://join?server=https%3A%2F%2Fold.example.com&key=x".to_string();
     let e = PrioWasm::parse_pair_code(join.clone()).expect_err("join");
     assert_eq!(err_kind(e), "invalid_input");
     let e = PrioWasm::parse_pair_code(join).expect_err("join");
     assert_eq!(
         err_message(e),
-        "invalid input: Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device."
+        "invalid input: invalid pairing code: unknown kind of link"
     );
 
     let e = PrioWasm::parse_pair_code("nope".into()).expect_err("bad");
     assert_eq!(err_kind(e), "invalid_input");
     let e = PrioWasm::pair_link("nope".into(), "g".into(), raw).expect_err("bad server");
+    assert_eq!(err_kind(e), "invalid_input");
+}
+
+#[wasm_bindgen_test]
+fn taskwarrior_settings_are_the_cores() {
+    let key = PrioWasm::new_key();
+    let token = "t0kAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let v = json(
+        &PrioWasm::taskwarrior_settings(
+            "https://x.test/sync".into(),
+            token.into(),
+            "c1".into(),
+            key.clone(),
+        )
+        .expect("settings"),
+    );
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "server_url": format!("https://x.test/sync/s/{token}/"),
+            "client_id": "c1",
+            "encryption_secret": key,
+        })
+    );
+    let e = PrioWasm::taskwarrior_settings(
+        "https://x.test/sync".into(),
+        "short".into(),
+        "c1".into(),
+        key,
+    )
+    .expect_err("bad token");
     assert_eq!(err_kind(e), "invalid_input");
 }
 

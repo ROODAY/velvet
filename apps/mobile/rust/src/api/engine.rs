@@ -405,7 +405,6 @@ mod tests {
         ));
         send(a::change_password(s(), s(), s(), s(), vec![]));
         send(a::check_password(s(), s(), s()));
-        send(a::set_taskwarrior(s(), s(), true));
         send(a::verify_resend(s(), s()));
         send(a::reset_request(s(), s()));
         send(a::pair(s(), s()));

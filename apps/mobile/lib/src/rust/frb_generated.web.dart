@@ -295,6 +295,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TaskPatchDto dco_decode_task_patch_dto(dynamic raw);
 
   @protected
+  TaskwarriorSettingsDto dco_decode_taskwarrior_settings_dto(dynamic raw);
+
+  @protected
   TimerDto dco_decode_timer_dto(dynamic raw);
 
   @protected
@@ -625,6 +628,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskPatchDto sse_decode_task_patch_dto(SseDeserializer deserializer);
+
+  @protected
+  TaskwarriorSettingsDto sse_decode_taskwarrior_settings_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TimerDto sse_decode_timer_dto(SseDeserializer deserializer);
@@ -1048,6 +1056,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_task_patch_dto(TaskPatchDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_taskwarrior_settings_dto(
+    TaskwarriorSettingsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_timer_dto(TimerDto self, SseSerializer serializer);

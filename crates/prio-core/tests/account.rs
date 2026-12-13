@@ -53,7 +53,6 @@ async fn info_signup_login_me() {
     assert_eq!(me.email, email);
     assert_eq!(me.client_id, up.client_id);
     assert_eq!(me.key_format, 2);
-    assert!(!me.allow_taskwarrior);
 
     let in_ = api.login(&email, PASSWORD, "phone").await.unwrap();
     assert_eq!(in_.client_id, up.client_id);
@@ -219,21 +218,6 @@ async fn password_change_revokes_listed_sessions() {
 }
 
 #[tokio::test]
-async fn taskwarrior_switch_round_trips() {
-    let Some(server) = spawn_prio_server() else {
-        return;
-    };
-    let account = Account::new(&server).await;
-    let api = api(&server);
-    assert!(api.set_taskwarrior(&account.session, true).await.unwrap());
-    assert!(api.me(&account.session).await.unwrap().allow_taskwarrior);
-    assert!(!api.set_taskwarrior(&account.session, false).await.unwrap());
-    assert!(!api.me(&account.session).await.unwrap().allow_taskwarrior);
-    let account = account.with_taskwarrior().await;
-    assert!(api.me(&account.session).await.unwrap().allow_taskwarrior);
-}
-
-#[tokio::test]
 async fn rotation_calls() {
     let Some(server) = spawn_prio_server() else {
         return;
@@ -334,7 +318,6 @@ async fn test_accounts_are_seeded() {
     let Some(server) = spawn_prio_server() else {
         return;
     };
-    let api = api(&server);
     let account = Account::new(&server).await;
     assert!(account.email.starts_with("t-") && account.email.ends_with("@example.test"));
     assert_eq!(account.password, PASSWORD);
@@ -353,20 +336,6 @@ async fn test_accounts_are_seeded() {
     assert_ne!(device.session, account.session);
     assert_eq!(device.client_id, account.client_id);
     assert_eq!(device.key, account.key);
-
-    let format1 = Account::format1(&server).await;
-    assert_eq!(format1.format, KeyFormat::Legacy);
-    let me = api.me(&format1.session).await.unwrap();
-    assert_eq!(me.key_format, 1);
-    assert!(me.email_verified);
-    assert!(me.allow_taskwarrior);
-    assert_eq!(me.client_id, format1.client_id);
-    let plain = format1.plain_config(true);
-    assert_eq!(plain.url, server.url);
-    assert_eq!(plain.client_id, format1.client_id);
-    assert_eq!(plain.secret, format1.key.secret(KeyFormat::Legacy));
-    assert_eq!(plain.secret.len(), 32);
-    assert!(plain.avoid_snapshots);
 }
 
 async fn device() -> Engine {
@@ -399,15 +368,14 @@ fn titles(e: &Engine) -> BTreeSet<String> {
         .collect()
 }
 
-/// A migrated account (key format 1) sets up a new device with a pairing
-/// code, as a format 2 one does: the code's key decrypts A's tasks on B.
+/// A new device set up with a pairing code syncs: the code's key decrypts
+/// A's tasks on B.
 #[tokio::test]
-async fn format1_account_pairs_and_syncs() {
+async fn a_paired_device_syncs() {
     let Some(server) = spawn_prio_server() else {
         return;
     };
-    let a = Account::format1(&server).await;
-    assert_eq!(a.format, KeyFormat::Legacy);
+    let a = Account::new(&server).await;
     let ea = device().await;
     add(&ea, "from a").await;
     assert!(ea.sync(a.config(false)).await.unwrap().sent);
@@ -425,7 +393,7 @@ async fn format1_account_pairs_and_syncs() {
         .await
         .unwrap();
     assert_eq!(paired.client_id, a.client_id);
-    assert_eq!(paired.key_format, KeyFormat::Legacy);
+    assert_eq!(paired.key_format, KeyFormat::Raw);
     let b = Account {
         server: url,
         session: paired.session,

@@ -117,17 +117,6 @@ Future<void> checkPassword({
   password: password,
 );
 
-/// Turns Allow Taskwarrior on or off; returns the new setting.
-Future<bool> setTaskwarrior({
-  required String server,
-  required String token,
-  required bool on_,
-}) => RustLib.instance.api.crateApiAccountSetTaskwarrior(
-  server: server,
-  token: token,
-  on_: on_,
-);
-
 Future<void> verifyResend({required String server, required String token}) =>
     RustLib.instance.api.crateApiAccountVerifyResend(
       server: server,
@@ -189,7 +178,7 @@ String keyWords({required String raw}) =>
 ParsedKeyDto parseKey({required String text}) =>
     RustLib.instance.api.crateApiAccountParseKey(text: text);
 
-/// A `prio://pair` code. A 0.3.x `prio://join` link gets the core's message.
+/// A `prio://pair` code.
 PairCodeDto parsePairCode({required String text}) =>
     RustLib.instance.api.crateApiAccountParsePairCode(text: text);
 
@@ -201,6 +190,19 @@ String pairLink({
 }) => RustLib.instance.api.crateApiAccountPairLink(
   server: server,
   grant: grant,
+  key: key,
+);
+
+/// Taskwarrior's settings for the agent token `token` and the raw key `key`.
+TaskwarriorSettingsDto taskwarriorSettings({
+  required String server,
+  required String token,
+  required String clientId,
+  required String key,
+}) => RustLib.instance.api.crateApiAccountTaskwarriorSettings(
+  server: server,
+  token: token,
+  clientId: clientId,
   key: key,
 );
 

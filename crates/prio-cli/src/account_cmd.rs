@@ -12,8 +12,8 @@ use prio_core::PrioError;
 use prio_core::account::{AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SignedIn, TokenExpiry};
 use prio_core::engine::Engine;
 use prio_core::join::JoinMode;
-use prio_core::key::{EncryptionKey, KEY_FROM_03, KeyFormat, parse_key};
-use prio_core::pairing::{LINK_FROM_03, PairCode};
+use prio_core::key::{EncryptionKey, KeyFormat, parse_key};
+use prio_core::pairing::PairCode;
 use prio_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
 use prio_core::sync::{
     KeyCheck, ServerProbe, ServerUrl, Session, SyncConfig, SyncOutcome, check_key,
@@ -193,9 +193,7 @@ fn pick_key(
                 .trim()
                 .get(..7)
                 .is_some_and(|p| p.eq_ignore_ascii_case("prio://"));
-            // A 0.3 link is refused by `join` too: its message stands alone.
-            let from_03 = matches!(&e, PrioError::InvalidInput(m) if m == LINK_FROM_03);
-            if pair && !from_03 {
+            if pair {
                 anyhow!("{e}. Run `prio join <code>` instead.")
             } else {
                 e.into()
@@ -1049,11 +1047,9 @@ pub async fn join(
     };
     let parsed = match PairCode::parse(&text) {
         Ok(p) => p,
-        // A key where the code goes: a current one is pointed to login, a
-        // Prio 0.3 one gets the core's message.
+        // A key where the code goes is pointed to login.
         Err(e) => match parse_key(&text) {
             Ok(_) => bail!(BARE_KEY),
-            Err(PrioError::InvalidInput(m)) if m == KEY_FROM_03 => bail!(m),
             Err(_) => return Err(e.into()),
         },
     };
@@ -1121,10 +1117,6 @@ fn yes_no(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
 
-fn on_off(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
-}
-
 /// `prio account`: who this device is signed in as. Never the key.
 pub async fn account(dir: &Path, json: bool) -> Result<()> {
     let s = signed(dir)?;
@@ -1136,7 +1128,6 @@ pub async fn account(dir: &Path, json: bool) -> Result<()> {
             "email_verified": me.email_verified,
             "client_id": me.client_id,
             "key_format": me.key_format,
-            "allow_taskwarrior": me.allow_taskwarrior,
         }));
     }
     println!("server: {}", s.server);
@@ -1144,7 +1135,6 @@ pub async fn account(dir: &Path, json: bool) -> Result<()> {
     println!("verified: {}", yes_no(me.email_verified));
     println!("client id: {}", me.client_id);
     println!("key format: {}", me.key_format);
-    println!("Taskwarrior: {}", on_off(me.allow_taskwarrior));
     Ok(())
 }
 
@@ -1464,47 +1454,11 @@ pub fn key_show(dir: &Path, json: bool, yes_show_key: bool, raw: bool) -> Result
     Ok(())
 }
 
-/// `prio taskwarrior on|off`: on shows Taskwarrior's three settings, but
-/// never the key itself.
-pub async fn taskwarrior(dir: &Path, json: bool, on: bool) -> Result<()> {
-    let s = signed(dir)?;
-    // Read before anything changes: a token may lack account:read.
-    let client = if on { Some(s.client(dir).await?) } else { None };
-    let now = s
-        .api
-        .set_taskwarrior(&s.session, on)
-        .await
-        .map_err(|e| s.err(dir, e))?;
-    if !now {
-        if json {
-            return print_json(&serde_json::json!({ "allow_taskwarrior": false }));
-        }
-        println!("Allow Taskwarrior is off: no Taskwarrior can sync with this account.");
-        return Ok(());
-    }
-    let (client_id, format) = match client {
-        Some(c) => c,
-        None => s.client(dir).await?,
-    };
-    if json {
-        return print_json(&serde_json::json!({
-            "allow_taskwarrior": true,
-            "server": s.server.as_str(),
-            "client_id": client_id,
-            "key_format": format,
-        }));
-    }
-    println!("Allow Taskwarrior is on. Taskwarrior's settings:");
-    println!("sync.server.url={}", s.server);
-    println!("sync.server.client_id={client_id}");
-    if format == KeyFormat::Raw as u8 {
-        println!("sync.encryption_secret: run `prio key show --raw --yes-show-key`");
-    } else {
-        println!(
-            "This account's key can't be typed into Taskwarrior: run `prio key rotate` first."
-        );
-    }
-    Ok(())
+/// `prio taskwarrior on|off`: the Allow Taskwarrior switch is gone; its
+/// replacement comes in Prio 0.5.
+pub async fn taskwarrior(dir: &Path, _json: bool, _on: bool) -> Result<()> {
+    signed(dir)?;
+    bail!("`prio taskwarrior on|off` is replaced in Prio 0.5.")
 }
 
 /// `prio key rotate --abort`: drops a pending rotation (this device's or
@@ -1928,11 +1882,6 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
     println!(
         "Replaced the encryption key. Your other devices are signed out: sign in on each with the new words."
     );
-    if me.allow_taskwarrior {
-        println!(
-            "Allow Taskwarrior was turned off: `prio taskwarrior on` turns it on with the new settings."
-        );
-    }
     Ok(())
 }
 
@@ -1971,7 +1920,7 @@ mod tests {
         let url = prio_core::test_support::http_server(move |path| {
             let body = if path.ends_with("/me") {
                 format!(
-                    r#"{{"email":"e@example.test","email_verified":false,"client_id":"{id}","key_format":2,"allow_taskwarrior":false}}"#
+                    r#"{{"email":"e@example.test","email_verified":false,"client_id":"{id}","key_format":2}}"#
                 )
             } else if path.ends_with("/info") {
                 format!(

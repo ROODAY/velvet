@@ -3229,7 +3229,7 @@ mod tests {
         let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
             return;
         };
-        let a = Account::format1(&s1).await;
+        let a = Account::new(&s1).await;
         let b = a.device().await;
         let ea = Engine::open_in_memory(cfg()).await.unwrap();
         let (dir, eb) = device(true).await;
@@ -3248,7 +3248,7 @@ mod tests {
         retitle(&ea, by_a, "from A").await; // newer, then A moves
 
         // A's move flow: upload to the same account on server 2.
-        let a2 = a.format1_on(&s2).await;
+        let a2 = a.on(&s2).await;
         ea.upload_to_server(a2.config(false)).await.unwrap();
 
         let b2 = a2.device().await;

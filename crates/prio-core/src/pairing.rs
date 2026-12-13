@@ -1,5 +1,4 @@
-//! Pairing codes: `prio://pair?server=..&grant=..&key=..`. A Prio 0.3 link
-//! (`prio://join?..`) gets [`LINK_FROM_03`].
+//! Pairing codes: `prio://pair?server=..&grant=..&key=..`.
 
 use crate::error::{PrioError, Result};
 use crate::key::EncryptionKey;
@@ -12,25 +11,6 @@ pub enum PairCode {
         grant: String,
         key: EncryptionKey,
     },
-}
-
-/// What a pasted Prio 0.3 link (`prio://join…`) gets. Only this check of
-/// the link's kind is left of that form.
-pub const LINK_FROM_03: &str =
-    "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
-
-/// Whether `link` (already trimmed) is a Prio 0.3 link: `prio://join`, in
-/// any case, then the end, `/` or `?`.
-pub(crate) fn is_link_from_03(link: &str) -> bool {
-    let Some(rest) = link
-        .get(..7)
-        .filter(|p| p.eq_ignore_ascii_case("prio://"))
-        .map(|_| &link[7..])
-    else {
-        return false;
-    };
-    let head = rest.split_once('?').map_or(rest, |(head, _)| head);
-    head.trim_end_matches('/').eq_ignore_ascii_case("join")
 }
 
 fn bad(msg: &str) -> PrioError {
@@ -84,13 +64,6 @@ impl PairCode {
 
     pub fn parse(input: &str) -> Result<PairCode> {
         let t: String = input.split_whitespace().collect();
-        if is_link_from_03(&t) {
-            return Err(PrioError::InvalidInput(LINK_FROM_03.into()));
-        }
-        // A Prio 0.3 key pasted where the code goes: the key's message.
-        if t.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("prio1:")) {
-            return Err(PrioError::InvalidInput(crate::key::KEY_FROM_03.into()));
-        }
         let Some(rest) = t
             .get(..7)
             .filter(|p| p.eq_ignore_ascii_case("prio://"))
@@ -179,32 +152,32 @@ mod tests {
     }
 
     #[test]
-    fn join_link_gets_the_03_message() {
-        let msg =
-            "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
-        for link in [
-            "prio://join?key=x",
-            "Prio://JOIN?key=x",
-            "prio://join?server=https%3A%2F%2Fa.b&key=prio1:abc",
-            " prio://join\n",
+    fn a_join_link_or_prio1_key_gets_the_generic_error() {
+        for (input, want) in [
+            (
+                "prio://join?key=x",
+                "invalid pairing code: unknown kind of link",
+            ),
+            (
+                "Prio://JOIN?key=x",
+                "invalid pairing code: unknown kind of link",
+            ),
+            (
+                "prio://join?server=https%3A%2F%2Fa.b&key=prio1:abc",
+                "invalid pairing code: unknown kind of link",
+            ),
+            (
+                " prio://join\n",
+                "invalid pairing code: unknown kind of link",
+            ),
+            ("prio1:abc", "invalid pairing code: expected a prio:// link"),
+            (
+                " PRIO1:abc\n",
+                "invalid pairing code: expected a prio:// link",
+            ),
         ] {
-            match PairCode::parse(link) {
-                Err(PrioError::InvalidInput(m)) => {
-                    assert_eq!(m, msg, "{link}");
-                    assert_eq!(m, LINK_FROM_03);
-                }
-                other => panic!("{link}: expected InvalidInput, got {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn a_03_key_gets_the_key_message() {
-        for input in ["prio1:abc", " PRIO1:abc\n", "prio1:"] {
             match PairCode::parse(input) {
-                Err(PrioError::InvalidInput(m)) => {
-                    assert_eq!(m, crate::key::KEY_FROM_03, "{input}")
-                }
+                Err(PrioError::InvalidInput(m)) => assert_eq!(m, want, "{input}"),
                 other => panic!("{input}: expected InvalidInput, got {other:?}"),
             }
         }

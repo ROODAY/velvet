@@ -9,7 +9,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `instant`, `invalid`, `opt`, `parse_date`, `parse_task_id`, `parse_tz`, `parse_uuid`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
 
 /// The error every fallible bridge function returns. `kind` is
 /// `PrioError::kind()`. `code` tells refusals apart (as the web's error
@@ -296,14 +296,12 @@ class MeDto {
   final bool emailVerified;
   final String clientId;
   final int keyFormat;
-  final bool allowTaskwarrior;
 
   const MeDto({
     required this.email,
     required this.emailVerified,
     required this.clientId,
     required this.keyFormat,
-    required this.allowTaskwarrior,
   });
 
   @override
@@ -311,8 +309,7 @@ class MeDto {
       email.hashCode ^
       emailVerified.hashCode ^
       clientId.hashCode ^
-      keyFormat.hashCode ^
-      allowTaskwarrior.hashCode;
+      keyFormat.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -322,8 +319,7 @@ class MeDto {
           email == other.email &&
           emailVerified == other.emailVerified &&
           clientId == other.clientId &&
-          keyFormat == other.keyFormat &&
-          allowTaskwarrior == other.allowTaskwarrior;
+          keyFormat == other.keyFormat;
 }
 
 @freezed
@@ -672,7 +668,7 @@ class ServerInfoDto {
 enum ServerProbeDto { hasData, noData, refused, notASyncServer, unreachable }
 
 /// A device session and the key it syncs with: what every session op takes.
-/// `key` is the 43-character raw form; `key_format` is 1 or 2. `Debug`
+/// `key` is the 43-character raw form; `key_format` is 2. `Debug`
 /// hides the token and the key.
 class SessionConfigDto {
   final String server;
@@ -948,6 +944,33 @@ class TaskPatchDto {
           deadline == other.deadline &&
           starred == other.starred &&
           repeat == other.repeat;
+}
+
+/// Taskwarrior's three sync settings for one agent token. `Debug` hides the
+/// token (in `server_url`) and the secret.
+class TaskwarriorSettingsDto {
+  final String serverUrl;
+  final String clientId;
+  final String encryptionSecret;
+
+  const TaskwarriorSettingsDto({
+    required this.serverUrl,
+    required this.clientId,
+    required this.encryptionSecret,
+  });
+
+  @override
+  int get hashCode =>
+      serverUrl.hashCode ^ clientId.hashCode ^ encryptionSecret.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TaskwarriorSettingsDto &&
+          runtimeType == other.runtimeType &&
+          serverUrl == other.serverUrl &&
+          clientId == other.clientId &&
+          encryptionSecret == other.encryptionSecret;
 }
 
 class TimerDto {

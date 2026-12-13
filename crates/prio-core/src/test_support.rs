@@ -15,11 +15,8 @@ pub fn today() -> chrono::NaiveDate {
 }
 
 /// A bare client id and secret plus the URL they are used with, without an
-/// account or a session: what a Taskwarrior-style client sends on the plain
-/// route. prio-server refuses an id no account owns there, so its tests give
-/// the id an account (with Allow Taskwarrior on, or a session's URL). Also
-/// for syncs that never reach a server. Tests of Prio's sync use `Account`
-/// on a [`PrioServer`].
+/// account or a session: for syncs that never reach a prio-server. Tests of
+/// Prio's sync use `Account` on a [`PrioServer`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlainClient {
     pub url: String,
@@ -303,63 +300,13 @@ impl Account {
         }
     }
 
-    /// A key format 1 account, as a migrated one is: made by `prio-server
-    /// admin create-user --client-id <new id> --allow-taskwarrior` (so its
-    /// address is confirmed and the plain route is on), its password set
-    /// through the printed link, then signed in.
-    pub async fn format1(server: &PrioServer) -> Account {
-        Account::format1_with(
-            server,
-            uuid::Uuid::new_v4(),
-            crate::key::EncryptionKey::generate(),
-        )
-        .await
-    }
-
-    /// The same key format 1 account (client id and key, a new address) made
-    /// on `server`, where it has no data yet: what a server the account moves
-    /// to holds before the upload.
-    pub async fn format1_on(&self, server: &PrioServer) -> Account {
-        Account::format1_with(server, self.client_id, self.key.clone()).await
-    }
-
-    async fn format1_with(
-        server: &PrioServer,
-        client_id: uuid::Uuid,
-        key: crate::key::EncryptionKey,
-    ) -> Account {
-        let url = crate::sync::ServerUrl::parse(&server.url).expect("test server URL is valid");
-        let email = Account::email();
-        let printed = server.admin(&[
-            "create-user",
-            &email,
-            "--client-id",
-            &client_id.to_string(),
-            "--allow-taskwarrior",
-        ]);
-        let token = printed
-            .split("token=")
-            .nth(1)
-            .and_then(|rest| rest.split_whitespace().next())
-            .expect("create-user prints a set-password link");
-        let api = Account::api(&url);
-        api.reset_confirm(token, TEST_PASSWORD)
-            .await
-            .expect("set the password through the link");
-        let signed = api
-            .login(&email, TEST_PASSWORD, "test device")
-            .await
-            .expect("sign in to the format 1 account");
-        assert_eq!(signed.client_id, client_id);
-        assert_eq!(signed.key_format, crate::key::KeyFormat::Legacy);
+    /// A new account on `server` with this account's key (and its own
+    /// client id and session): what a server the account moves to holds
+    /// before the upload.
+    pub async fn on(&self, server: &PrioServer) -> Account {
         Account {
-            server: url,
-            email,
-            password: TEST_PASSWORD.to_string(),
-            session: signed.session,
-            client_id,
-            key,
-            format: signed.key_format,
+            key: self.key.clone(),
+            ..Account::new(server).await
         }
     }
 
@@ -384,29 +331,6 @@ impl Account {
         Account {
             session: signed.session,
             ..self.clone()
-        }
-    }
-
-    /// Turns Allow Taskwarrior (the plain route) on.
-    pub async fn with_taskwarrior(self) -> Account {
-        let on = Account::api(&self.server)
-            .set_taskwarrior(&self.session, true)
-            .await
-            .expect("turn Allow Taskwarrior on");
-        assert!(on);
-        self
-    }
-
-    /// The plain route's configuration for this account (Taskwarrior's
-    /// route: `<server>`, the client id and the key in the account's format).
-    /// The route answers only with Allow Taskwarrior on
-    /// ([`Account::with_taskwarrior`], or [`Account::format1`]).
-    pub fn plain_config(&self, avoid_snapshots: bool) -> crate::sync::SyncConfig {
-        crate::sync::SyncConfig {
-            url: self.server.as_str().to_string(),
-            client_id: self.client_id,
-            secret: self.key.secret(self.format),
-            avoid_snapshots,
         }
     }
 }

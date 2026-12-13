@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1021268834;
+  int get rustContentHash => 2140150698;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -266,12 +266,6 @@ abstract class RustLibApi extends BaseApi {
     required String token,
   });
 
-  Future<bool> crateApiAccountSetTaskwarrior({
-    required String server,
-    required String token,
-    required bool on_,
-  });
-
   Future<void> crateApiEngineSetTz({required String tz});
 
   Future<SignedInDto> crateApiAccountSignup({
@@ -296,6 +290,13 @@ abstract class RustLibApi extends BaseApi {
   TaskItemDto? crateApiEngineTask({required String id});
 
   Future<TaskPatchDto> crateApiTypesTaskPatchDtoDefault();
+
+  TaskwarriorSettingsDto crateApiAccountTaskwarriorSettings({
+    required String server,
+    required String token,
+    required String clientId,
+    required String key,
+  });
 
   Future<SyncResultDto> crateApiEngineUploadSession({
     required SessionConfigDto cfg,
@@ -1654,43 +1655,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "sessions", argNames: ["server", "token"]);
 
   @override
-  Future<bool> crateApiAccountSetTaskwarrior({
-    required String server,
-    required String token,
-    required bool on_,
-  }) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_String(server, serializer);
-          sse_encode_String(token, serializer);
-          sse_encode_bool(on_, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 45,
-            port: port_,
-          );
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_bool,
-          decodeErrorData: sse_decode_bridge_error,
-        ),
-        constMeta: kCrateApiAccountSetTaskwarriorConstMeta,
-        argValues: [server, token, on_],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiAccountSetTaskwarriorConstMeta =>
-      const TaskConstMeta(
-        debugName: "set_taskwarrior",
-        argNames: ["server", "token", "on_"],
-      );
-
-  @override
   Future<void> crateApiEngineSetTz({required String tz}) {
     return handler.executeNormal(
       NormalTask(
@@ -1700,7 +1664,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 45,
             port: port_,
           );
         },
@@ -1738,7 +1702,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 46,
             port: port_,
           );
         },
@@ -1765,7 +1729,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(today, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_task_item_dto,
@@ -1792,7 +1756,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(password, serializer);
           sse_encode_list_String(inputs, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_strength_dto,
@@ -1822,7 +1786,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 49,
             port: port_,
           );
         },
@@ -1847,7 +1811,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 50)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_box_autoadd_task_item_dto,
@@ -1872,7 +1836,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 51,
             port: port_,
           );
         },
@@ -1889,6 +1853,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiTypesTaskPatchDtoDefaultConstMeta =>
       const TaskConstMeta(debugName: "task_patch_dto_default", argNames: []);
+
+  @override
+  TaskwarriorSettingsDto crateApiAccountTaskwarriorSettings({
+    required String server,
+    required String token,
+    required String clientId,
+    required String key,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(server, serializer);
+          sse_encode_String(token, serializer);
+          sse_encode_String(clientId, serializer);
+          sse_encode_String(key, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_taskwarrior_settings_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAccountTaskwarriorSettingsConstMeta,
+        argValues: [server, token, clientId, key],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAccountTaskwarriorSettingsConstMeta =>
+      const TaskConstMeta(
+        debugName: "taskwarrior_settings",
+        argNames: ["server", "token", "clientId", "key"],
+      );
 
   @override
   Future<SyncResultDto> crateApiEngineUploadSession({
@@ -2460,14 +2458,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MeDto dco_decode_me_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return MeDto(
       email: dco_decode_String(arr[0]),
       emailVerified: dco_decode_bool(arr[1]),
       clientId: dco_decode_String(arr[2]),
       keyFormat: dco_decode_u_8(arr[3]),
-      allowTaskwarrior: dco_decode_bool(arr[4]),
     );
   }
 
@@ -2885,6 +2882,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deadline: dco_decode_patch_date(arr[3]),
       starred: dco_decode_opt_box_autoadd_bool(arr[4]),
       repeat: dco_decode_patch_repeat(arr[5]),
+    );
+  }
+
+  @protected
+  TaskwarriorSettingsDto dco_decode_taskwarrior_settings_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TaskwarriorSettingsDto(
+      serverUrl: dco_decode_String(arr[0]),
+      clientId: dco_decode_String(arr[1]),
+      encryptionSecret: dco_decode_String(arr[2]),
     );
   }
 
@@ -3539,13 +3549,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_emailVerified = sse_decode_bool(deserializer);
     var var_clientId = sse_decode_String(deserializer);
     var var_keyFormat = sse_decode_u_8(deserializer);
-    var var_allowTaskwarrior = sse_decode_bool(deserializer);
     return MeDto(
       email: var_email,
       emailVerified: var_emailVerified,
       clientId: var_clientId,
       keyFormat: var_keyFormat,
-      allowTaskwarrior: var_allowTaskwarrior,
     );
   }
 
@@ -4042,6 +4050,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deadline: var_deadline,
       starred: var_starred,
       repeat: var_repeat,
+    );
+  }
+
+  @protected
+  TaskwarriorSettingsDto sse_decode_taskwarrior_settings_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_serverUrl = sse_decode_String(deserializer);
+    var var_clientId = sse_decode_String(deserializer);
+    var var_encryptionSecret = sse_decode_String(deserializer);
+    return TaskwarriorSettingsDto(
+      serverUrl: var_serverUrl,
+      clientId: var_clientId,
+      encryptionSecret: var_encryptionSecret,
     );
   }
 
@@ -4693,7 +4716,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.emailVerified, serializer);
     sse_encode_String(self.clientId, serializer);
     sse_encode_u_8(self.keyFormat, serializer);
-    sse_encode_bool(self.allowTaskwarrior, serializer);
   }
 
   @protected
@@ -5099,6 +5121,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_patch_date(self.deadline, serializer);
     sse_encode_opt_box_autoadd_bool(self.starred, serializer);
     sse_encode_patch_repeat(self.repeat, serializer);
+  }
+
+  @protected
+  void sse_encode_taskwarrior_settings_dto(
+    TaskwarriorSettingsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.serverUrl, serializer);
+    sse_encode_String(self.clientId, serializer);
+    sse_encode_String(self.encryptionSecret, serializer);
   }
 
   @protected

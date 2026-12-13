@@ -1,8 +1,7 @@
 //! Session sync through the bridge against real prio-servers, beside a
 //! second engine (what the CLI is) on the same account: both directions,
 //! the upload's refusal over data, and the history-mismatch recovery after
-//! the account moves. A key format 1 account, as a migrated 0.3.x one is.
-//! Skipped locally when the binary is missing (`cargo build -p
+//! the account moves. Skipped locally when the binary is missing (`cargo build -p
 //! prio-server`). One test: the bridge has one engine per process.
 
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
@@ -44,9 +43,9 @@ async fn session_sync_with_a_second_engine() {
     ) else {
         return;
     };
-    let phone = Account::format1(&srv).await;
+    let phone = Account::new(&srv).await;
     // The server the account moves to below holds it without data.
-    let moved = phone.format1_on(&empty).await;
+    let moved = phone.on(&empty).await;
     let cli = phone.device().await;
     let cfg = cfg_of(&phone);
 
@@ -112,8 +111,8 @@ async fn session_sync_with_a_second_engine() {
     );
 
     // Moving to an empty server: the other device uploads, the phone's
-    // history no longer matches, and the recovery (join with the same
-    // account and a mode) takes the server's tasks.
+    // history no longer matches, and the recovery (join with a mode) takes
+    // the server's tasks.
     let phone_there = cfg_of(&moved.device().await);
     assert_eq!(
         probe_session(phone_there.clone()).await.unwrap(),

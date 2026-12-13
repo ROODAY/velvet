@@ -5,19 +5,19 @@ use prio_core::test_support::{Account, PrioServer, redirect_server, spawn_prio_s
 use std::path::Path;
 
 // The sync tests sign in (`prio login`) and sync the session route. Those
-// that need one account on two servers use key format 1 accounts, made with
-// the same client id on each. Each test has its own prio-server; they are
-// skipped locally when the binary is missing (`cargo build -p prio-server`).
+// that need one account on two servers make a new account with the same key
+// on the second. Each test has its own prio-server; they are skipped locally
+// when the binary is missing (`cargo build -p prio-server`).
 
-/// A key format 1 account on `srv` ([`Account::format1`]).
-fn format1(srv: &PrioServer) -> Account {
-    block_on(Account::format1(srv))
+/// A new account on `srv`.
+fn account(srv: &PrioServer) -> Account {
+    block_on(Account::new(srv))
 }
 
-/// `a`'s client id and key, as a new account on `srv` without data there
-/// (a server it moves to).
-fn format1_on(a: &Account, srv: &PrioServer) -> Account {
-    block_on(a.format1_on(srv))
+/// A new account on `srv` with `a`'s key, without data there (a server it
+/// moves to).
+fn account_on(a: &Account, srv: &PrioServer) -> Account {
+    block_on(a.on(srv))
 }
 
 fn prio(data: &Path, args: &[&str]) -> String {
@@ -375,8 +375,8 @@ fn login_no_data_needs_upload() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
     prio(a, &["add", "from a"]);
-    let acct = format1(&s1);
-    let moved = format1_on(&acct, &s2);
+    let acct = account(&s1);
+    let moved = account_on(&acct, &s2);
     login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
     prio(a, &["sync"]);
     let out = login(a, &s2.url, &moved.email, &[], &[]);
@@ -405,8 +405,8 @@ fn upload_then_other_device_keep_server() {
     let b = tempfile::tempdir().unwrap();
     let (a, b) = (a.path(), b.path());
     prio(a, &["add", "from a"]);
-    let acct = format1(&s1);
-    let moved = format1_on(&acct, &s2);
+    let acct = account(&s1);
+    let moved = account_on(&acct, &s2);
     let words = acct.key.to_words();
     login_ok(a, &s1.url, &acct.email, &[&words], &[]);
     login_ok(b, &s1.url, &acct.email, &[&words], &[]);
@@ -559,8 +559,8 @@ fn sync_after_a_failed_upload_is_refused() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
     prio(a, &["add", "from a"]);
-    let acct = format1(&s1);
-    let moved = format1_on(&acct, &s2);
+    let acct = account(&s1);
+    let moved = account_on(&acct, &s2);
     login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
     proxy.fail("add-version", Fault::Refuse);
     let out = login(a, &proxy.url, &moved.email, &[], &["--upload"]);

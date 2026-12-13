@@ -918,7 +918,7 @@ impl From<core::reminders::ReminderPlan> for ReminderPlanDto {
 // ---- accounts ----
 
 /// A device session and the key it syncs with: what every session op takes.
-/// `key` is the 43-character raw form; `key_format` is 1 or 2. `Debug`
+/// `key` is the 43-character raw form; `key_format` is 2. `Debug`
 /// hides the token and the key.
 #[derive(Clone, PartialEq)]
 pub struct SessionConfigDto {
@@ -996,7 +996,6 @@ pub struct MeDto {
     pub email_verified: bool,
     pub client_id: String,
     pub key_format: u8,
-    pub allow_taskwarrior: bool,
 }
 
 impl From<core::account::Me> for MeDto {
@@ -1006,7 +1005,35 @@ impl From<core::account::Me> for MeDto {
             email_verified: m.email_verified,
             client_id: m.client_id.to_string(),
             key_format: m.key_format,
-            allow_taskwarrior: m.allow_taskwarrior,
+        }
+    }
+}
+
+/// Taskwarrior's three sync settings for one agent token. `Debug` hides the
+/// token (in `server_url`) and the secret.
+#[derive(Clone, PartialEq)]
+pub struct TaskwarriorSettingsDto {
+    pub server_url: String,
+    pub client_id: String,
+    pub encryption_secret: String,
+}
+
+impl std::fmt::Debug for TaskwarriorSettingsDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskwarriorSettingsDto")
+            .field("server_url", &core::sync::redact(&self.server_url))
+            .field("client_id", &self.client_id)
+            .field("encryption_secret", &"<redacted>")
+            .finish()
+    }
+}
+
+impl From<core::taskwarrior::TaskwarriorSettings> for TaskwarriorSettingsDto {
+    fn from(s: core::taskwarrior::TaskwarriorSettings) -> Self {
+        TaskwarriorSettingsDto {
+            server_url: s.server_url,
+            client_id: s.client_id,
+            encryption_secret: s.encryption_secret,
         }
     }
 }

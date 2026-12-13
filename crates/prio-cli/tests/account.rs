@@ -684,9 +684,9 @@ fn sync_history_mismatch_offers_rejoin() {
     let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
         return;
     };
-    // The same account (client id and key) on two servers.
-    let acct = block_on(Account::format1(&s1));
-    let moved = block_on(acct.format1_on(&s2));
+    // An account on each server, with the same key.
+    let acct = block_on(Account::new(&s1));
+    let moved = block_on(acct.on(&s2));
     let words = acct.key.to_words();
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
@@ -708,7 +708,7 @@ fn sync_history_mismatch_offers_rejoin() {
         "server": s2.url,
         "email": moved.email,
         "client_id": moved.client_id,
-        "key_format": 1,
+        "key_format": moved.format as u8,
     });
     std::fs::write(b.join("account.json"), account.to_string()).unwrap();
     let err = fail(b, &["sync"]);
@@ -1087,7 +1087,6 @@ fn account_shows_no_key() {
         "verified: no".to_string(),
         format!("client id: {}", acct.client_id),
         "key format: 2".to_string(),
-        "Taskwarrior: off".to_string(),
     ] {
         assert!(out.contains(&want), "{want} in:\n{out}");
     }
@@ -1098,7 +1097,6 @@ fn account_shows_no_key() {
     assert_eq!(v["client_id"], acct.client_id.to_string());
     assert_eq!(v["key_format"], 2);
     assert_eq!(v["email_verified"], false);
-    assert_eq!(v["allow_taskwarrior"], false);
     assert!(!v.to_string().contains(&words));
     // Every account command needs a session.
     let empty = tempfile::tempdir().unwrap();
@@ -1732,55 +1730,6 @@ fn key_rotate_failure_before_commit_keeps_the_old_key() {
 }
 
 #[test]
-fn taskwarrior_on_prints_settings_without_the_key() {
-    let Some(srv) = spawn_prio_server() else {
-        return;
-    };
-    let (a, acct, words) = cli_device(&srv);
-    let a = a.path();
-    let out = ok(a, &["taskwarrior", "on"]);
-    assert!(
-        out.contains(&format!("sync.server.url={}", srv.url)),
-        "{out}"
-    );
-    assert!(
-        out.contains(&format!("sync.server.client_id={}", acct.client_id)),
-        "{out}"
-    );
-    assert!(
-        out.contains("sync.encryption_secret: run `prio key show --raw --yes-show-key`"),
-        "{out}"
-    );
-    assert!(!out.contains(&words));
-    assert!(
-        block_on(api(&acct).me(&acct.session))
-            .unwrap()
-            .allow_taskwarrior
-    );
-    assert!(ok(a, &["account"]).contains("Taskwarrior: on"));
-    ok(a, &["taskwarrior", "off"]);
-    assert!(
-        !block_on(api(&acct).me(&acct.session))
-            .unwrap()
-            .allow_taskwarrior
-    );
-
-    // A format 1 account's key can't be typed into Taskwarrior.
-    let format1 = block_on(Account::format1(&srv));
-    let l = tempfile::tempdir().unwrap();
-    let l = l.path();
-    login_ok(l, &srv.url, &format1.email, &[&format1.key.to_words()], &[]);
-    let out = ok(l, &["taskwarrior", "on"]);
-    assert!(
-        out.contains(
-            "This account's key can't be typed into Taskwarrior: run `prio key rotate` first."
-        ),
-        "{out}"
-    );
-    assert!(!out.contains("sync.encryption_secret:"), "{out}");
-}
-
-#[test]
 fn account_delete_keeps_local_tasks() {
     let Some(srv) = spawn_prio_server() else {
         return;
@@ -1830,34 +1779,6 @@ fn token_commands_without_account_read_change_nothing() {
     let acct = new_account(&srv);
     let d = tempfile::tempdir().unwrap();
     let d = d.path();
-    // Taskwarrior on with a token that can't read the client id: refused
-    // before the switch changes.
-    let tw = agent_token(&acct, &["taskwarrior"]);
-    let env = [
-        ("PRIO_TOKEN", tw.as_str()),
-        ("PRIO_SERVER", srv.url.as_str()),
-    ];
-    let out = run_env(d, &["taskwarrior", "on"], "", &env);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(out.stderr.contains("PRIO_CLIENT_ID"), "{}", out.all());
-    assert!(
-        !block_on(api(&acct).me(&acct.session))
-            .unwrap()
-            .allow_taskwarrior
-    );
-    // With the client id given, it works.
-    let id = acct.client_id.to_string();
-    let mut with_id = env.to_vec();
-    with_id.push(("PRIO_CLIENT_ID", id.as_str()));
-    with_id.push(("PRIO_KEY_FORMAT", "2"));
-    let out = run_env(d, &["taskwarrior", "on"], "", &with_id);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(out.stdout.contains(&format!("sync.server.client_id={id}")));
-    assert!(
-        block_on(api(&acct).me(&acct.session))
-            .unwrap()
-            .allow_taskwarrior
-    );
     // `token rm` can't tell a token from a device without account:read: it
     // refuses rather than revoke what may be a device.
     let other = block_on(acct.device());
