@@ -139,7 +139,7 @@ async fn add_version(
     if body.is_empty() {
         return bad_request("Empty body");
     }
-    let _writes = state.sync_writes.write_for(client_id).await;
+    let writes = state.sync_writes.write_for(client_id).await;
     // Pushed after the upload: the account's other sessions, unless this is
     // a rotation's pending id, which only the rotating device uses.
     let push = match recheck_write(&state, account, sender, client_id).await {
@@ -148,8 +148,7 @@ async fn add_version(
     };
 
     let core = state.clone();
-    let result = on_core(move || async move {
-        let _budget = budget; // held until the write ends, even if the request is dropped
+    let result = on_core_holding((budget, writes), move || async move {
         let server = &core.sync;
         loop {
             return match server
@@ -279,13 +278,12 @@ async fn add_snapshot(
     if body.is_empty() {
         return bad_request("No snapshot supplied");
     }
-    let _writes = state.sync_writes.write_for(client_id).await;
+    let writes = state.sync_writes.write_for(client_id).await;
     if let Err(resp) = recheck_write(&state, account, sender, client_id).await {
         return resp;
     }
     let core = state.clone();
-    let result = on_core(move || async move {
-        let _budget = budget;
+    let result = on_core_holding((budget, writes), move || async move {
         core.sync
             .add_snapshot(client_id, version_id, body.to_vec())
             .await
@@ -334,6 +332,24 @@ where
     tokio::task::spawn_blocking(move || handle.block_on(f()))
         .await
         .map_err(|e| ServerError::Other(anyhow::anyhow!("sync task failed: {e}")))?
+}
+
+/// [`on_core`] with `held` (the write's budget permit and client lock) moved
+/// into the blocking call: dropped only when the write ends, even if the
+/// request is dropped first, so a rotation or delete waiting on the client's
+/// lock can't purge under a write that is still running.
+async fn on_core_holding<G, F, Fut, T>(held: G, f: F) -> Result<T, ServerError>
+where
+    G: Send + 'static,
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, ServerError>>,
+    T: Send + 'static,
+{
+    on_core(move || async move {
+        let _held = held;
+        f().await
+    })
+    .await
 }
 
 /// The media type without parameters, as actix-web's `content_type()`; `""`
@@ -419,6 +435,41 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::CONTENT_TYPE, HeaderValue::from_static(v));
         h
+    }
+
+    /// A dropped request must not free its client's lock while the blocking
+    /// write still runs: rotation and delete would purge under it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_write_still_holds_the_clients_lock_until_it_ends() {
+        use std::time::Duration;
+        let locks = Arc::new(crate::locks::ClientLocks::default());
+        let client = Uuid::new_v4();
+        let guard = locks.write_for(client).await;
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
+        let request = tokio::spawn(on_core_holding(guard, move || async move {
+            let _ = started_tx.send(());
+            let _ = wait.await;
+            Ok(())
+        }));
+        started.await.unwrap();
+        // The request is dropped (the client went away) mid-write.
+        request.abort();
+        let _ = request.await;
+        let l = locks.clone();
+        let mut rotation = tokio::spawn(async move { l.exclusive(&[client]).await.len() });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), &mut rotation)
+                .await
+                .is_err(),
+            "exclusive got the id while the write still ran"
+        );
+        release.send(()).unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(5), rotation)
+            .await
+            .expect("exclusive proceeds once the write ends")
+            .unwrap();
+        assert_eq!(got, 1);
     }
 
     #[test]
