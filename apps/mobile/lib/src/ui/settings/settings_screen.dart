@@ -24,6 +24,9 @@ import '../scope.dart';
 import '../theme.dart';
 import 'export.dart';
 
+/// Where Prio's source lives (the AGPL's offer of source).
+final sourceUrl = Uri.parse('https://github.com/ROODAY/prio');
+
 String _plural(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 
 /// The web's wording for an import report.
@@ -124,6 +127,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: 'Notifications and alarms',
                 onTap: scope.hooks.onOpenPermissions,
               ),
+              const SizedBox(height: 16),
+              ..._about(scope),
             ],
           );
         },
@@ -244,6 +249,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     ];
   }
+
+  // ---- About ----
+
+  /// The app has no version to show: `package_info_plus` is not a dependency
+  /// and pubspec's version is not readable at runtime without it.
+  List<Widget> _about(PrioScope scope) => [
+    SettingsTile(
+      icon: Icons.code,
+      title: 'Source code',
+      subtitle: sourceUrl.toString(),
+      onTap: () async {
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          await scope.io.openUrl(sourceUrl);
+        } on Object {
+          showNote(messenger, "Couldn't open the browser");
+        }
+      },
+    ),
+    SettingsTile(
+      icon: Icons.description_outlined,
+      title: 'Open-source licenses',
+      onTap: () => showLicensePage(
+        context: context,
+        applicationName: 'Prio',
+        applicationLegalese: 'AGPL-3.0-only',
+      ),
+    ),
+  ];
 
   // ---- Data ----
 

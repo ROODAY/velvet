@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'onboarding/qr_scan_screen.dart';
 
@@ -21,6 +22,9 @@ abstract class DeviceIo {
 
   /// Writes [json] to a file called [fileName] and opens the share sheet.
   Future<void> shareFile(String fileName, String json);
+
+  /// Opens [url] in the person's browser.
+  Future<void> openUrl(Uri url);
 }
 
 class PlatformIo implements DeviceIo {
@@ -49,6 +53,11 @@ class PlatformIo implements DeviceIo {
     await SharePlus.instance.share(
       ShareParams(files: [XFile(file.path, mimeType: 'application/json')]),
     );
+  }
+
+  @override
+  Future<void> openUrl(Uri url) async {
+    await launchUrl(url, mode: LaunchMode.externalApplication);
   }
 }
 

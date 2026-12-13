@@ -1,0 +1,19 @@
+# cargo-about configuration (cargo-about 0.9.3; regenerate with tool/licenses/generate.sh).
+# Only licenses the shipped crates actually use are accepted; any other license fails the run
+# and must be reviewed by a person before it is added here.
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Prio's own crates are `publish = false` and AGPL-3.0-only; they are not third-party notices.
+[private]
+ignore = true
