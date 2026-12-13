@@ -171,7 +171,9 @@ test("key field is masked until Show key", async ({ freshPage: a }) => {
   }
 });
 
-test("a key pasted one word per line keeps its word breaks and signs in", async ({ freshPage: a }) => {
+test("a key pasted one word per line keeps its word breaks and signs in", async ({ freshPage: a, browserName }) => {
+  // Firefox leaves clipboardData empty on a synthetic paste event, so this can't drive the handler there.
+  test.skip(browserName === "firefox", "synthetic paste carries no data in Firefox");
   const { email, password } = await accountWithTask(a);
   const words = await wordsOf(a, password);
   const b = await secondBrowser(a);

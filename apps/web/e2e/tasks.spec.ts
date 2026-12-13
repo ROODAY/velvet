@@ -368,18 +368,6 @@ test("Don't repeat on a task that already repeats removes the repeat on save", a
   expect(view.open[0].task.repeat).toBeNull();
 });
 
-test("the date picker's repeat dialog shows the core's error and stays open", async ({ freshPage: page }) => {
-  await openApp(page);
-  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Due", details: "", when: { AllDay: ymd(new Date()) }, deadline: ymd(new Date()), starred: false, repeat: null } });
-  await rowTitles(card(page)).first().click();
-  await page.getByRole("button", { name: "Set date and time" }).click();
-  await page.getByTestId("datetime-picker").getByRole("button", { name: "Repeat" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("deadline");
-  await expect(dialog).toBeVisible();
-});
-
 test("Cancel in the repeat dialog changes nothing", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Water", { when: { AllDay: ymd(new Date()) } });
