@@ -124,15 +124,16 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - **`ALLOW_ANY_CLIENT` is gone.** A client id no account owns is refused; `admin orphans` lists such data.
 
 **The owner's runbook** (every step is the owner's, in their own terminal; rehearsed on throwaway data in [`docs/testing/migration-0.3-rehearsal.md`](../testing/migration-0.3-rehearsal.md)):
-1. Sync every device.
+1. Sync every device, then export from the 0.3.1 web app (**Settings → Data → Export**). The export is a plaintext copy of every task that needs no key or server, and 0.4.0 imports it.
 2. Merge the compose PR after v0.4.0's images exist.
 3. Right away, on the host, from the compose repo's root (pulled to the merge):
    ```sh
    docker stop prio-sync
+   sudo cp -a <BASE_DOCKER_VOLUME_PATH>/prio-sync <BASE_DOCKER_VOLUME_PATH>/prio-sync.bak-0.3
    sudo chown -R 1000:1000 <BASE_DOCKER_VOLUME_PATH>/prio-sync
    bash intimidator/update-now.sh
    ```
-   Stop prio-sync first: its entrypoint chowns the folder back to its own uid (1092) whenever it starts. `update-now.sh` runs `up -d --remove-orphans`, which removes the old container. If the 05:00 auto-deploy runs before the chown, prio-server restart-loops with "unable to open database file" and changes nothing; this step then fixes it.
+   The copy is the way back: to undo the upgrade before step 4, revert the compose PR, put the copy back in place of the folder, and run `update-now.sh` again. Delete it once every device syncs on 0.4.0. Stop prio-sync first: its entrypoint chowns the folder back to its own uid (1092) whenever it starts. `update-now.sh` runs `up -d --remove-orphans`, which removes the old container. If the 05:00 auto-deploy runs before the chown, prio-server restart-loops with "unable to open database file" and changes nothing; this step then fixes it.
 4. From the compose repo's root: `docker exec prio-server prio-server admin create-user <email> --client-id "$(sed -n 's/^PRIO_CLIENT_ID=//p' intimidator/.env)" --allow-taskwarrior`. Check that `admin orphans` then lists nothing.
 5. Open the link it prints and set the password.
 6. `cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked`, then `prio login --server https://prio.ts.rooday.com/sync --email <email>`.
@@ -267,6 +268,14 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
   - CLI: no join-specific test for the stale-key delete (it shares the login path);
   - server: `sync/api.rs`'s `Option<SyncAccount>` extractor is now always `Some` (dead `None` arm);
   - owner runbook: `sed` passes quotes through if `intimidator/.env` quotes `PRIO_CLIENT_ID` (`create-user` then refuses the id loudly).
+- **From plan 5's manual pass** (none caused by plan 5):
+  - All clients: prio-core's validation errors reach the UI with the `InvalidInput` Display prefix, e.g. "invalid input: a task with subtasks can't repeat" or "…can't have a deadline" (`crates/prio-core/src/error.rs:5`). Show the message without the prefix (same cause as plan 3's CLI "invalid input: invalid key: …" below).
+  - Android: the task detail screen discards the draft on a second Back after a failed save (by design), so a refused repeat loses the other edits made in that visit. Consider keeping the draft, or saying it will be discarded.
+  - Android: pull to refresh on the Starred tab (`StarredPage` in `apps/mobile/lib/src/ui/home/list_page.dart`; only list tabs have it). Cheap: the same `RefreshIndicator`, a scrollable empty state, one widget test.
+  - Unchecked in the pass: the themed launcher icon (C1), dynamic colour (C8), and scanning a setup code with a real camera (C10, widget test only). Check them on the Pixel after the upgrade.
+  - The server ran natively in the pass, not in WSL Docker; the images are covered by CI's image jobs and the rehearsal.
+  - WebKit e2e: `onboarding.spec.ts`'s "second browser with the words" and "set up with a code from another browser" hit the 30 s test timeout under local load (CI passed them). Mark them `test.slow()` if CI ever fails them.
+  - CI: the Android Gradle build can fail on Maven Central's `429 Too Many Requests`; a rerun passes (the jobs already use `cache: gradle`; a cold cache still downloads).
 
 ### Known follow-ups (from A)
 - **P1 (predates A):** fresh Prio devices can't join snapshot-only histories. Prio never creates one now that the guard exists.
