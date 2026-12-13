@@ -79,7 +79,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sudo apt-get update && sudo apt-get install -y clang llvm
+      # Pinned: the action's "latest" lookup can fail and fall back to v0.9.1.
       - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.15.1
       - run: wasm-pack test --headless --chrome crates/prio-core --no-default-features --features web,test-support
         env:
           CC_wasm32_unknown_unknown: clang
@@ -123,7 +126,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sudo apt-get update && sudo apt-get install -y clang llvm
+      # Pinned: the action's "latest" lookup can fail and fall back to v0.9.1.
       - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.15.1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -167,7 +173,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sudo apt-get update && sudo apt-get install -y clang llvm
+      # Pinned: the action's "latest" lookup can fail and fall back to v0.9.1.
       - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.15.1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
