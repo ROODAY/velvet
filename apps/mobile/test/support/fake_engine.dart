@@ -63,6 +63,9 @@ class FakeEngineApi implements EngineApi {
   /// When set, the next call to a Future method throws it.
   PrioException? failNext;
 
+  /// When set and it returns an exception for a command, [exec] throws it.
+  PrioException? Function(CommandDto cmd)? refuseCommand;
+
   /// Like [failNext] but any object, for non-PrioException failures.
   Object? failNextRaw;
 
@@ -166,7 +169,11 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<CommandOutputDto> exec(CommandDto cmd) {
     commands.add(cmd);
-    return _async('exec', () => execResult);
+    return _async('exec', () {
+      final refusal = refuseCommand?.call(cmd);
+      if (refusal != null) throw refusal;
+      return execResult;
+    });
   }
 
   @override

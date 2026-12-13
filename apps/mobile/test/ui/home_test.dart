@@ -388,4 +388,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(engine.callsTo('syncSession'), isEmpty);
   });
+
+  for (final (name, starred) in [
+    ('starred_tab_pull_to_refresh_syncs', [item('Star A', starred: true)]),
+    ('starred_tab_pull_to_refresh_syncs_when_empty', <TaskItemDto>[]),
+  ]) {
+    testWidgets(name, (tester) async {
+      final engine = _twoLists()..starredResult = starred;
+      await pumpPrio(
+        tester,
+        engine,
+        account: _account,
+        lastClientId: _account.clientId,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.star).first);
+      await tester.pumpAndSettle();
+      final before = engine.callsTo('syncSession').length;
+      await tester.fling(
+        find.byType(RefreshIndicator),
+        const Offset(0, 300),
+        1000,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(engine.callsTo('syncSession').length, before + 1);
+    });
+  }
+
+  testWidgets('starred_tab_has_no_pull_to_refresh_when_local_only', (
+    tester,
+  ) async {
+    await pumpPrio(tester, _twoLists());
+    await tester.tap(find.byIcon(Icons.star).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(RefreshIndicator), findsNothing);
+  });
 }
