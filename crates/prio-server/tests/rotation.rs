@@ -183,8 +183,6 @@ async fn rotation_end_to_end() {
     let account = s.db.account_by_client_id(old).await.unwrap().unwrap();
     let push = Endpoint::start().await;
     assert_eq!(s.register(&token_b, &push.url("b")).await, 204);
-    let on = post(&s, "taskwarrior", Some(&token_a), json!({ "on": true })).await;
-    assert_eq!(on.status, 200, "{}", on.body);
 
     // Device A syncs under the old key; B sees it.
     let old_key = key(old, &s.s(&token_a));
@@ -228,14 +226,11 @@ async fn rotation_end_to_end() {
     assert_eq!(get(&s, "me", &token_b).await.status, 401);
     assert!(s.registered(account.id).await.is_empty());
 
-    // The account: new id, key format 2, Taskwarrior off.
+    // The account: new id, key format 2.
     let me = get(&s, "me", &token_a).await;
     assert_eq!(me.status, 200, "{}", me.body);
     assert_eq!(me.uuid("client_id"), pending);
     assert_eq!(me.body["key_format"], json!(2));
-    assert_eq!(me.body["allow_taskwarrior"], json!(false));
-    let plain = answer(add_version(&s.base, old, Uuid::nil()).await).await;
-    assert_eq!((plain.status, plain.error()), (401, "sign_in_required"));
 
     // A new device signs in and syncs with the new key.
     let token_c = login(&s, "ana@example.com").await;
@@ -613,25 +608,19 @@ async fn a_rotation_whose_session_is_gone_does_not_block_writes() {
     let s = start_in(dir.path()).await;
     let (token_a, old) = signup(&s, "ana@example.com").await;
     let token_b = login(&s, "ana@example.com").await;
-    let on = post(&s, "taskwarrior", Some(&token_a), json!({ "on": true })).await;
-    assert_eq!(on.status, 200, "{}", on.body);
     let v1 = version_id(&add_version(&s.s(&token_a), old, Uuid::nil()).await);
     let pending = begin(&s, &token_a).await;
     assert_eq!(
         sync(&s, &token_b, old, v1).await,
         (423, "rotation_in_progress".into())
     );
-    let plain = answer(add_version(&s.base, old, v1).await).await;
-    assert_eq!((plain.status, plain.error()), (423, "rotation_in_progress"));
 
-    // The rotating device signs out: the old id takes writes on both routes.
+    // The rotating device signs out: the old id takes writes again.
     assert_eq!(
         post(&s, "logout", Some(&token_a), json!({})).await.status,
         204
     );
-    let v2 = version_id(&add_version(&s.s(&token_b), old, v1).await);
-    let plain = add_version(&s.base, old, v2).await;
-    assert_eq!(plain.status(), 200);
+    version_id(&add_version(&s.s(&token_b), old, v1).await);
     // Nobody can use the pending id or commit; abort still clears it.
     assert_eq!(
         sync(&s, &token_b, pending, Uuid::nil()).await,
@@ -648,8 +637,6 @@ async fn a_reset_ends_the_write_block_of_a_rotation_it_signed_out() {
     let s = start_in(dir.path()).await;
     let (token, old) = signup(&s, "ana@example.com").await;
     let account = s.db.account_by_client_id(old).await.unwrap().unwrap();
-    let on = post(&s, "taskwarrior", Some(&token), json!({ "on": true })).await;
-    assert_eq!(on.status, 200, "{}", on.body);
     let v1 = version_id(&add_version(&s.s(&token), old, Uuid::nil()).await);
     begin(&s, &token).await;
 
@@ -667,8 +654,8 @@ async fn a_reset_ends_the_write_block_of_a_rotation_it_signed_out() {
     .await;
     assert_eq!(reset.status, 204, "{}", reset.body);
 
-    let v2 = version_id(&add_version(&s.base, old, v1).await);
     let fresh = login(&s, "ana@example.com").await;
+    let v2 = version_id(&add_version(&s.s(&fresh), old, v1).await);
     assert_eq!(sync(&s, &fresh, old, v2).await.0, 200);
 }
 

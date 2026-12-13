@@ -5,7 +5,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{StockServer, TestServer, WEB_URL, add_version, now_ms, version_id};
+use common::{TestServer, WEB_URL, add_version, now_ms};
 use prio_server::accounts::db::{Account, SessionKind};
 use prio_server::accounts::scopes::Scopes;
 use prio_server::{Config, SignupMode};
@@ -61,43 +61,16 @@ async fn post(server: &TestServer, path: &str, body: Value) -> (u16, Value) {
     (status, body)
 }
 
-/// Writes one version for `client` to `dir` the way a stock
-/// `taskchampion-sync-server` 0.7.1 does, with the stock binary when it is
-/// installed, else through prio-server ([`TestServer::orphan`]).
-async fn write_stock(dir: &Path, client: Uuid) -> Uuid {
-    if let Some(stock) = StockServer::start(dir).await {
-        let resp = add_version(&stock.url, client, Uuid::nil()).await;
-        assert_eq!(resp.status(), 200);
-        return version_id(&resp);
-    }
-    let server = TestServer::start_in(dir, |_| {}).await;
-    server.orphan(client).await
-}
-
 async fn account(server: &TestServer, email: &str) -> Account {
     server.db.account_by_email(email).await.unwrap().unwrap()
 }
 
 #[tokio::test]
-async fn create_user_with_existing_client_id_keeps_its_data() {
+async fn create_user_gets_a_new_client_id_and_a_link() {
     let dir = TempDir::new().unwrap();
-    let client = Uuid::new_v4();
-    let version = write_stock(dir.path(), client).await;
-
-    let id = client.to_string();
-    let out = admin(
-        dir.path(),
-        |_| {},
-        &[
-            "create-user",
-            " Ana@Example.com ",
-            "--client-id",
-            &id,
-            "--allow-taskwarrior",
-        ],
-    )
-    .await
-    .unwrap();
+    let out = admin(dir.path(), |_| {}, &["create-user", " Ana@Example.com "])
+        .await
+        .unwrap();
     let token = after(
         &out,
         &format!(
@@ -106,40 +79,20 @@ async fn create_user_with_existing_client_id_keeps_its_data() {
     )
     .to_string();
     assert!(!token.is_empty());
-
-    // Another account can't take the id.
-    let err = admin(
-        dir.path(),
-        |_| {},
-        &["create-user", "bo@example.com", "--client-id", &id],
-    )
-    .await
-    .unwrap_err();
-    assert!(err.contains(&id), "{err}");
+    let err = admin(dir.path(), |_| {}, &["create-user", "ANA@example.com"])
+        .await
+        .unwrap_err();
+    assert!(err.contains("ana@example.com"), "{err}");
 
     let server = TestServer::start_in(dir.path(), |_| {}).await;
     let ana = account(&server, "ana@example.com").await;
-    assert_eq!((ana.client_id, ana.key_format), (client, 1));
-    assert!(ana.allow_taskwarrior);
-    // The operator vouches for the address: existing builds keep syncing
-    // while confirmation is on.
-    assert!(ana.email_verified);
-    assert!(
-        server
-            .db
-            .account_by_email("bo@example.com")
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert_eq!(ana.key_format, 2);
+    assert!(!ana.email_verified);
+    assert!(!ana.client_id.is_nil());
 
     // Signing in needs the password the link sets.
-    let (status, _) = post(
-        &server,
-        "login",
-        json!({ "email": "ana@example.com", "password": PASSWORD, "device_name": "phone" }),
-    )
-    .await;
+    let login = json!({ "email": "ana@example.com", "password": PASSWORD, "device_name": "phone" });
+    let (status, _) = post(&server, "login", login.clone()).await;
     assert_eq!(status, 401);
     let (status, body) = post(
         &server,
@@ -149,49 +102,29 @@ async fn create_user_with_existing_client_id_keeps_its_data() {
     .await;
     assert_eq!(status, 204, "{body}");
     assert!(account(&server, "ana@example.com").await.email_verified);
-    let (status, body) = post(
-        &server,
-        "login",
-        json!({ "email": "ana@example.com", "password": PASSWORD, "device_name": "phone" }),
-    )
-    .await;
+    let (status, body) = post(&server, "login", login).await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["client_id"], json!(id));
-    assert_eq!(body["key_format"], json!(1));
-
-    // The stock data is the account's.
-    let session = body["token"].as_str().unwrap();
-    let resp = reqwest::Client::new()
-        .get(format!(
-            "{}/v1/client/get-child-version/{}",
-            server.s(session),
-            Uuid::nil()
-        ))
-        .header("X-Client-Id", &id)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), 200);
-    assert_eq!(version_id(&resp), version);
-    assert_eq!(&resp.bytes().await.unwrap()[..], b"opaque segment");
+    assert_eq!(body["client_id"], json!(ana.client_id));
+    assert_eq!(body["key_format"], json!(2));
 }
 
 #[tokio::test]
-async fn create_user_without_client_id_gets_a_new_one() {
+async fn create_user_refuses_removed_flags() {
     let dir = TempDir::new().unwrap();
-    admin(dir.path(), |_| {}, &["create-user", "ana@example.com"])
-        .await
-        .unwrap();
-    let err = admin(dir.path(), |_| {}, &["create-user", "ANA@example.com"])
-        .await
-        .unwrap_err();
-    assert!(err.contains("ana@example.com"), "{err}");
-    let server = TestServer::start_in(dir.path(), |_| {}).await;
-    let ana = account(&server, "ana@example.com").await;
-    assert_eq!(ana.key_format, 2);
-    assert!(!ana.allow_taskwarrior);
-    assert!(!ana.email_verified);
-    assert!(!ana.client_id.is_nil());
+    let id = Uuid::new_v4().to_string();
+    let with_client_id = ["create-user", "ana@example.com", "--client-id", &id];
+    let with_taskwarrior = ["create-user", "ana@example.com", "--allow-taskwarrior"];
+    for (args, flag) in [
+        (&with_client_id[..], "--client-id"),
+        (&with_taskwarrior[..], "--allow-taskwarrior"),
+    ] {
+        let err = admin(dir.path(), |_| {}, args).await.unwrap_err();
+        assert!(err.contains(&format!("Unknown option {flag}.")), "{err}");
+        assert!(err.contains("usage: prio-server admin"), "{err}");
+    }
+    // Neither made an account.
+    let out = admin(dir.path(), |_| {}, &["list"]).await.unwrap();
+    assert_eq!(out, "EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC\n");
 }
 
 #[tokio::test]
@@ -287,31 +220,17 @@ async fn reset_link_disable_and_enable() {
 async fn list_shows_each_account() {
     let dir = TempDir::new().unwrap();
     let out = admin(dir.path(), |_| {}, &["list"]).await.unwrap();
-    assert_eq!(
-        out,
-        "EMAIL  VERIFIED  CLIENT ID  SESSIONS  TASKWARRIOR  LAST SYNC\n"
-    );
+    assert_eq!(out, "EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC\n");
 
-    let client = Uuid::new_v4();
-    let id = client.to_string();
-    admin(
-        dir.path(),
-        |_| {},
-        &[
-            "create-user",
-            "ana@example.com",
-            "--client-id",
-            &id,
-            "--allow-taskwarrior",
-        ],
-    )
-    .await
-    .unwrap();
-    admin(dir.path(), |_| {}, &["create-user", "bo@example.com"])
-        .await
-        .unwrap();
+    for email in ["ana@example.com", "bo@example.com"] {
+        admin(dir.path(), |_| {}, &["create-user", email])
+            .await
+            .unwrap();
+    }
     let server = TestServer::start_in(dir.path(), |_| {}).await;
     let ana = account(&server, "ana@example.com").await;
+    assert!(server.db.set_verified(ana.id, true).await.unwrap());
+    let id = ana.client_id.to_string();
     server
         .db
         .create_session(
@@ -337,14 +256,7 @@ async fn list_shows_each_account() {
         .collect();
     assert_eq!(
         rows[0],
-        [
-            "EMAIL",
-            "VERIFIED",
-            "CLIENT ID",
-            "SESSIONS",
-            "TASKWARRIOR",
-            "LAST SYNC"
-        ]
+        ["EMAIL", "VERIFIED", "CLIENT ID", "SESSIONS", "LAST SYNC"]
     );
     assert_eq!(
         rows[1],
@@ -353,12 +265,12 @@ async fn list_shows_each_account() {
             "yes",
             id.as_str(),
             "1",
-            "yes",
             "2025-12-06 05:46 UTC"
         ]
     );
     assert_eq!(rows[2][0], "bo@example.com");
-    assert_eq!(rows[2][3..], ["0", "no", "-"]);
+    assert_eq!(rows[2][1], "no");
+    assert_eq!(rows[2][3..], ["0", "-"]);
     assert_eq!(rows.len(), 3);
 }
 
@@ -400,27 +312,23 @@ async fn orphans_lists_unowned_clients() {
 #[tokio::test]
 async fn delete_requires_yes() {
     let dir = TempDir::new().unwrap();
-    let client = Uuid::new_v4();
     let pending = Uuid::new_v4();
     let server = TestServer::start_in(dir.path(), |_| {}).await;
-    for id in [client, pending] {
-        server.orphan(id).await;
-    }
-    let id = client.to_string();
-    admin(
-        dir.path(),
-        |_| {},
-        &["create-user", "ana@example.com", "--client-id", &id],
-    )
-    .await
-    .unwrap();
+    admin(dir.path(), |_| {}, &["create-user", "ana@example.com"])
+        .await
+        .unwrap();
     let ana = account(&server, "ana@example.com").await;
-    let (session, _) = server.session(&ana).await;
+    let (session, token) = server.session(&ana).await;
+    // Rows under the account's id and under a pending rotation's.
+    let resp = add_version(&server.s(&token), ana.client_id, Uuid::nil()).await;
+    assert_eq!(resp.status(), 200);
     server
         .db
         .begin_rotation(ana.id, pending, session.id, now_ms())
         .await
         .unwrap();
+    let resp = add_version(&server.s(&token), pending, Uuid::nil()).await;
+    assert_eq!(resp.status(), 200);
 
     let err = admin(dir.path(), |_| {}, &["delete", "ana@example.com"])
         .await

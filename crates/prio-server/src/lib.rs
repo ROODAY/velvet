@@ -8,9 +8,7 @@
 //! Routes, under the configured prefix (`PREFIX`, default empty):
 //! - `GET <prefix>/`: `Prio server v<version>`;
 //! - `<prefix>/s/{token}/v1/client/*`: the sync protocol (`sync::api`) for a
-//!   session;
-//! - `<prefix>/v1/client/*`: the sync protocol without a session (Taskwarrior,
-//!   per account), both behind the `gate`;
+//!   session, behind the `gate`;
 //! - `<prefix>/account/api/*`: the account API (`accounts::api`);
 //! - `POST`/`DELETE <prefix>/push/register`: add or remove the calling
 //!   session's push registration.
@@ -40,7 +38,7 @@ use axum::Router;
 use axum::http::header;
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use taskchampion_sync_server_core::{Server, ServerConfig};
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -209,15 +207,13 @@ impl PrioServer {
     /// The HTTP app.
     pub fn router(&self) -> Router {
         let prefix = self.state.cfg.prefix.as_str();
-        // Both routes nest the same handlers behind their own gate check.
-        let state = self.state.clone();
-        let by_session = sync::api::router()
-            .route_layer(middleware::from_fn_with_state(state.clone(), gate::session));
-        let plain =
-            sync::api::router().route_layer(middleware::from_fn_with_state(state, gate::plain));
+        let by_session = sync::api::router().route_layer(middleware::from_fn_with_state(
+            self.state.clone(),
+            gate::session,
+        ));
         let sync = Router::new()
             .nest("/s/{token}", by_session)
-            .merge(plain)
+            .route("/s/v1/client/{*rest}", any(gate::token_missing))
             .layer(middleware::map_response(sync::api::no_store));
         let under_prefix = Router::new()
             .route(

@@ -1,20 +1,17 @@
 //! The gate in front of the sync protocol (`sync::api`). Every sync request
-//! passes one of two checks, and nothing else reaches the handlers:
+//! comes through the session route, `<prefix>/s/{token}/v1/client/*`, and
+//! passes its check ([`session`]) before it reaches the handlers: the token
+//! is a live session of an enabled account, and `X-Client-Id` is that
+//! account's client id, or its pending rotation id when this session began
+//! the rotation. A session URL whose token was dropped,
+//! `<prefix>/s/v1/client/*`, answers `401 sign_in_required`
+//! ([`token_missing`]).
 //!
-//! - the session route, `<prefix>/s/{token}/v1/client/*` ([`session`]): the
-//!   token is a live session of an enabled account, and `X-Client-Id` is
-//!   that account's client id, or its pending rotation id when this session
-//!   began the rotation;
-//! - the plain route, `<prefix>/v1/client/*` ([`plain`]): `X-Client-Id` is
-//!   an enabled account's with Allow Taskwarrior on. An id no account owns
-//!   is refused, as is a pending rotation id.
+//! While email confirmation is on, an unconfirmed account gets `403
+//! email_unconfirmed`; decoys' sessions get the same answer always.
 //!
-//! While email confirmation is on, both routes refuse an unconfirmed
-//! account with `403 email_unconfirmed`; decoys (their sessions, and their
-//! client ids on the plain route) get the same answer always.
-//!
-//! On either route, while the account has a pending rotation whose session
-//! is still live, its old client id is marked [`WriteBlocked`]. (Once the
+//! While the account has a pending rotation whose session is still live,
+//! its old client id is marked [`WriteBlocked`]. (Once the
 //! rotating session is gone nobody can finish the rotation, so it no longer
 //! blocks; its row waits for a begin, abort or delete to purge it.)
 //! Refusals are JSON `{"error": "<code>"}`.
@@ -153,20 +150,16 @@ pub(crate) async fn session(
 /// rotation begun, replaced or committed. `client` must still be
 /// `account`'s id with no live rotation pending (else `423
 /// rotation_in_progress`), or the pending id of a live rotation `sender`
-/// began. Otherwise `403 wrong_client` on the session route, `401
-/// sign_in_required` on the plain one (no `sender`), as the gate would
-/// answer now. Returns the account as it is now. Call it holding
+/// began. Otherwise `403 wrong_client`, as the gate would answer now.
+/// Returns the account as it is now. Call it holding
 /// `AppState::sync_writes` shared, until the write is done.
 pub(crate) async fn recheck_write(
     state: &AppState,
     account: i64,
-    sender: Option<i64>,
+    sender: i64,
     client: Uuid,
 ) -> Result<Account, Response> {
-    let refused = || match sender {
-        Some(_) => refuse(StatusCode::FORBIDDEN, "wrong_client"),
-        None => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
-    };
+    let refused = || refuse(StatusCode::FORBIDDEN, "wrong_client");
     let Some(owner) = state.db.account_by_id(account).await.map_err(db_failed)? else {
         return Err(refused());
     };
@@ -174,12 +167,11 @@ pub(crate) async fn recheck_write(
         return Err(refuse(StatusCode::FORBIDDEN, "account_disabled"));
     }
     let now = state.now_ms();
-    if let Some(sender) = sender
-        && !state
-            .db
-            .session_live(sender, now)
-            .await
-            .map_err(db_failed)?
+    if !state
+        .db
+        .session_live(sender, now)
+        .await
+        .map_err(db_failed)?
     {
         return Err(refuse(StatusCode::UNAUTHORIZED, "signed_out"));
     }
@@ -195,49 +187,16 @@ pub(crate) async fn recheck_write(
         };
     }
     match rotation {
-        Some(r) if r.pending_client_id == client && Some(r.session_id) == sender => Ok(owner),
+        Some(r) if r.pending_client_id == client && r.session_id == sender => Ok(owner),
         _ => Err(refused()),
     }
 }
 
-/// The plain (Taskwarrior) route's check.
-pub(crate) async fn plain(
-    State(state): State<Arc<AppState>>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let client = match client_id(&req) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    let owner: Option<Account> = match state.db.account_by_client_id(client).await {
-        Ok(a) => a,
-        Err(e) => return db_failed(e),
-    };
-    // A decoy's id answers as an unconfirmed account's would:
-    // otherwise the answer tells a taken address from a free one.
-    if owner.is_none() {
-        match state.db.is_decoy_client(client).await {
-            Ok(true) => return refuse(StatusCode::FORBIDDEN, "email_unconfirmed"),
-            Ok(false) => {}
-            Err(e) => return db_failed(e),
-        }
-    }
-    match owner {
-        Some(account) if account.disabled => refuse(StatusCode::FORBIDDEN, "account_disabled"),
-        Some(account) if state.unconfirmed(&account) => {
-            refuse(StatusCode::FORBIDDEN, "email_unconfirmed")
-        }
-        Some(account) if account.allow_taskwarrior => {
-            let blocked = match state.db.live_rotation(account.id, state.now_ms()).await {
-                Ok(r) => r.is_some(),
-                Err(e) => return db_failed(e),
-            };
-            pass(req, next, client, account.id, blocked).await
-        }
-        // An account's id with the switch off, or an id no account owns.
-        _ => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
-    }
+/// `<prefix>/s/v1/client/*`: a session URL without its token, as
+/// Taskwarrior sends when `sync.server.url` lacks its trailing slash.
+/// Answers as a signed-out sync would, not `404`.
+pub(crate) async fn token_missing() -> Response {
+    refuse(StatusCode::UNAUTHORIZED, "sign_in_required")
 }
 
 /// Logs each request (`debug`): method, redacted path, status.

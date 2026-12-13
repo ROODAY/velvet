@@ -72,9 +72,9 @@ const NO_STORE: Option<&str> = Some("no-store, max-age=0");
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_success() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
+    let (url, client) = server.syncing().await;
     let parent = Uuid::new_v4();
-    let resp = add_version(&server.base, client, parent).await;
+    let resp = add_version(&url, client, parent).await;
     assert_eq!(resp.status(), 200);
     assert_ne!(version_id(&resp), parent);
     // No snapshot yet, so one is wanted urgently.
@@ -86,31 +86,28 @@ async fn add_version_success() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_creates_the_client_on_first_add() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
+    let (url, client) = server.syncing().await;
     // Unknown client: get-child-version can't tell it from "no child yet".
-    assert_eq!(
-        child_of(&server.base, client, Uuid::nil()).await.status(),
-        404
-    );
+    assert_eq!(child_of(&url, client, Uuid::nil()).await.status(), 404);
     // A new client's first version may name any parent.
     let parent = Uuid::new_v4();
-    let resp = add_version(&server.base, client, parent).await;
+    let resp = add_version(&url, client, parent).await;
     assert_eq!(resp.status(), 200);
     let v = version_id(&resp);
     // The client exists now, with that version as its latest.
-    let got = child_of(&server.base, client, parent).await;
+    let got = child_of(&url, client, parent).await;
     assert_eq!(got.status(), 200);
     assert_eq!(header(&got, "x-version-id"), Some(v.to_string().as_str()));
-    assert_eq!(child_of(&server.base, client, v).await.status(), 404);
-    assert_eq!(add_version(&server.base, client, v).await.status(), 200);
+    assert_eq!(child_of(&url, client, v).await.status(), 404);
+    assert_eq!(add_version(&url, client, v).await.status(), 200);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_conflict() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
-    let v1 = version_id(&add_version(&server.base, client, Uuid::nil()).await);
-    let resp = add_version(&server.base, client, Uuid::new_v4()).await;
+    let (url, client) = server.syncing().await;
+    let v1 = version_id(&add_version(&url, client, Uuid::nil()).await);
+    let resp = add_version(&url, client, Uuid::new_v4()).await;
     assert_eq!(resp.status(), 409);
     assert_eq!(header(&resp, "x-version-id"), None);
     assert_eq!(
@@ -123,12 +120,12 @@ async fn add_version_conflict() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_wrong_content_type() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
+    let (url, client) = server.syncing().await;
     let what = format!("add-version/{}", Uuid::nil());
-    let bad = post_raw(&server.base, &what, client, "not/correct", "abcd").await;
+    let bad = post_raw(&url, &what, client, "not/correct", "abcd").await;
     assert_eq!(bad.status(), 400);
     let none = reqwest::Client::new()
-        .post(format!("{}/v1/client/{what}", server.base))
+        .post(format!("{url}/v1/client/{what}"))
         .header("X-Client-Id", client.to_string())
         .body("abcd")
         .send()
@@ -136,39 +133,33 @@ async fn add_version_wrong_content_type() {
         .unwrap();
     assert_eq!(none.status(), 400);
     // Nothing was stored.
-    assert_eq!(
-        child_of(&server.base, client, Uuid::nil()).await.status(),
-        404
-    );
+    assert_eq!(child_of(&url, client, Uuid::nil()).await.status(), 404);
     // Parameters after the type are ignored, as upstream does.
     let with_params = format!("{SEGMENT}; charset=binary");
-    let ok = post_raw(&server.base, &what, client, &with_params, "abcd").await;
+    let ok = post_raw(&url, &what, client, &with_params, "abcd").await;
     assert_eq!(ok.status(), 200);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_empty_body() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
+    let (url, client) = server.syncing().await;
     let what = format!("add-version/{}", Uuid::nil());
-    let resp = post_raw(&server.base, &what, client, SEGMENT, "").await;
+    let resp = post_raw(&url, &what, client, SEGMENT, "").await;
     assert_eq!(resp.status(), 400);
-    assert_eq!(
-        child_of(&server.base, client, Uuid::nil()).await.status(),
-        404
-    );
+    assert_eq!(child_of(&url, client, Uuid::nil()).await.status(), 404);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_over_100_mib_is_refused() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
+    let (url, client) = server.syncing().await;
     let what = format!("add-version/{}", Uuid::nil());
     let limit = 100 * 1024 * 1024;
-    let resp = post_raw(&server.base, &what, client, SEGMENT, vec![b'x'; limit + 1]).await;
+    let resp = post_raw(&url, &what, client, SEGMENT, vec![b'x'; limit + 1]).await;
     assert_eq!(resp.status(), 400);
     // Exactly the limit is accepted.
-    let resp = post_raw(&server.base, &what, client, SEGMENT, vec![b'x'; limit]).await;
+    let resp = post_raw(&url, &what, client, SEGMENT, vec![b'x'; limit]).await;
     assert_eq!(resp.status(), 200);
 }
 
@@ -177,11 +168,11 @@ async fn add_version_over_100_mib_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn get_child_version_found() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
+    let (url, client) = server.syncing().await;
     let parent = Uuid::new_v4();
     let body: &'static [u8] = b"\x00\x01segment bytes\xff";
     let added = post_raw(
-        &server.base,
+        &url,
         &format!("add-version/{parent}"),
         client,
         SEGMENT,
@@ -189,7 +180,7 @@ async fn get_child_version_found() {
     )
     .await;
     let v = version_id(&added);
-    let got = child_of(&server.base, client, parent).await;
+    let got = child_of(&url, client, parent).await;
     assert_eq!(got.status(), 200);
     assert_eq!(header(&got, "content-type"), Some(SEGMENT));
     assert_eq!(header(&got, "x-version-id"), Some(v.to_string().as_str()));
@@ -204,10 +195,10 @@ async fn get_child_version_found() {
 #[tokio::test(flavor = "multi_thread")]
 async fn get_child_version_not_found_and_gone() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
-    let v1 = version_id(&add_version(&server.base, client, Uuid::nil()).await);
+    let (url, client) = server.syncing().await;
+    let v1 = version_id(&add_version(&url, client, Uuid::nil()).await);
     // The child of the nil version is the added version.
-    let got = child_of(&server.base, client, Uuid::nil()).await;
+    let got = child_of(&url, client, Uuid::nil()).await;
     assert_eq!(got.status(), 200);
     assert_eq!(header(&got, "x-version-id"), Some(v1.to_string().as_str()));
     assert_eq!(
@@ -215,12 +206,12 @@ async fn get_child_version_not_found_and_gone() {
         Some(Uuid::nil().to_string().as_str())
     );
     // The child of an unknown parent is gone.
-    let gone = child_of(&server.base, client, Uuid::new_v4()).await;
+    let gone = child_of(&url, client, Uuid::new_v4()).await;
     assert_eq!(gone.status(), 410);
     assert_eq!(header(&gone, "x-version-id"), None);
     assert_eq!(header(&gone, "x-parent-version-id"), None);
     // The child of the latest version is not found (yet).
-    let none = child_of(&server.base, client, v1).await;
+    let none = child_of(&url, client, v1).await;
     assert_eq!(none.status(), 404);
     assert_eq!(header(&none, "x-version-id"), None);
     assert_eq!(header(&none, "x-parent-version-id"), None);
@@ -229,7 +220,8 @@ async fn get_child_version_not_found_and_gone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn get_child_version_unknown_client() {
     let server = TestServer::start(|_| {}).await;
-    let resp = child_of(&server.base, server.taskwarrior().await, Uuid::new_v4()).await;
+    let (url, client) = server.syncing().await;
+    let resp = child_of(&url, client, Uuid::new_v4()).await;
     assert_eq!(resp.status(), 404);
     assert_eq!(header(&resp, "x-version-id"), None);
     assert_eq!(header(&resp, "x-parent-version-id"), None);
@@ -240,17 +232,17 @@ async fn get_child_version_unknown_client() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_snapshot_then_snapshot_found() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
-    let v1 = version_id(&add_version(&server.base, client, Uuid::nil()).await);
-    assert_eq!(add_snapshot(&server.base, client, v1, b"abcd").await, 200);
-    let got = snapshot(&server.base, client).await;
+    let (url, client) = server.syncing().await;
+    let v1 = version_id(&add_version(&url, client, Uuid::nil()).await);
+    assert_eq!(add_snapshot(&url, client, v1, b"abcd").await, 200);
+    let got = snapshot(&url, client).await;
     assert_eq!(got.status(), 200);
     assert_eq!(header(&got, "content-type"), Some(SNAPSHOT));
     assert_eq!(header(&got, "x-version-id"), Some(v1.to_string().as_str()));
     assert_eq!(header(&got, "cache-control"), NO_STORE);
     assert_eq!(got.bytes().await.unwrap().as_ref(), b"abcd");
     // With a fresh snapshot, the next add-version asks for none.
-    let next = add_version(&server.base, client, v1).await;
+    let next = add_version(&url, client, v1).await;
     assert_eq!(next.status(), 200);
     assert_eq!(header(&next, "x-snapshot-request"), None);
 }
@@ -258,44 +250,40 @@ async fn add_snapshot_then_snapshot_found() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_snapshot_bad_requests() {
     let server = TestServer::start(|_| {}).await;
-    let client = server.taskwarrior().await;
-    let v1 = version_id(&add_version(&server.base, client, Uuid::nil()).await);
+    let (url, client) = server.syncing().await;
+    let v1 = version_id(&add_version(&url, client, Uuid::nil()).await);
     let what = format!("add-snapshot/{v1}");
-    let bad_type = post_raw(&server.base, &what, client, "not/correct", "abcd").await;
+    let bad_type = post_raw(&url, &what, client, "not/correct", "abcd").await;
     assert_eq!(bad_type.status(), 400);
-    let segment_type = post_raw(&server.base, &what, client, SEGMENT, "abcd").await;
+    let segment_type = post_raw(&url, &what, client, SEGMENT, "abcd").await;
     assert_eq!(segment_type.status(), 400);
-    let empty = post_raw(&server.base, &what, client, SNAPSHOT, "").await;
+    let empty = post_raw(&url, &what, client, SNAPSHOT, "").await;
     assert_eq!(empty.status(), 400);
-    assert_eq!(snapshot(&server.base, client).await.status(), 404);
+    assert_eq!(snapshot(&url, client).await.status(), 404);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn snapshot_none() {
     let server = TestServer::start(|_| {}).await;
     // An unknown client.
-    let unknown = snapshot(&server.base, server.taskwarrior().await).await;
+    let (unknown_url, unknown_client) = server.syncing().await;
+    let unknown = snapshot(&unknown_url, unknown_client).await;
     assert_eq!(unknown.status(), 404);
     assert_eq!(header(&unknown, "cache-control"), NO_STORE);
     // A known client without a snapshot.
-    let client = server.taskwarrior().await;
-    version_id(&add_version(&server.base, client, Uuid::nil()).await);
-    assert_eq!(snapshot(&server.base, client).await.status(), 404);
+    let (url, client) = server.syncing().await;
+    version_id(&add_version(&url, client, Uuid::nil()).await);
+    assert_eq!(snapshot(&url, client).await.status(), 404);
     // A snapshot for a version that doesn't exist: 200, but not kept.
     assert_eq!(
-        add_snapshot(&server.base, client, Uuid::new_v4(), b"abcd").await,
+        add_snapshot(&url, client, Uuid::new_v4(), b"abcd").await,
         200
     );
-    assert_eq!(snapshot(&server.base, client).await.status(), 404);
+    assert_eq!(snapshot(&url, client).await.status(), 404);
     // A snapshot for an unknown client: 404.
+    let (url, client) = server.syncing().await;
     assert_eq!(
-        add_snapshot(
-            &server.base,
-            server.taskwarrior().await,
-            Uuid::new_v4(),
-            b"abcd"
-        )
-        .await,
+        add_snapshot(&url, client, Uuid::new_v4(), b"abcd").await,
         404
     );
 }
@@ -306,7 +294,7 @@ async fn snapshot_none() {
 async fn missing_or_bad_client_id_is_a_400() {
     let server = TestServer::start(|_| {}).await;
     let http = reqwest::Client::new();
-    let base = &server.base;
+    let (base, _) = server.syncing().await;
     let v = Uuid::new_v4();
     for id in [None, Some("not-a-uuid"), Some("")] {
         let requests = [
@@ -352,10 +340,11 @@ async fn the_index_names_the_server() {
 async fn the_prefix_is_enforced() {
     let server = TestServer::start(|c| c.prefix = "/sync".into()).await;
     let root = server.base.trim_end_matches("/sync").to_string();
-    let client = server.taskwarrior().await;
+    let (url, client) = server.syncing().await;
+    let session = url.strip_prefix(&server.base).unwrap();
     let http = reqwest::Client::new();
     // Outside the prefix: 404.
-    for base in [root.clone(), format!("{root}/syncx")] {
+    for base in [format!("{root}{session}"), format!("{root}/syncx{session}")] {
         let added = add_version(&base, client, Uuid::nil()).await;
         assert_eq!(added.status(), 404, "{base}");
         let snap = get(&format!("{base}/v1/client/snapshot"), client);
@@ -367,7 +356,7 @@ async fn the_prefix_is_enforced() {
     );
     assert_eq!(status_of(http.get(format!("{root}/"))).await, 404);
     // Under it: served.
-    let added = add_version(&server.base, client, Uuid::nil()).await;
+    let added = add_version(&url, client, Uuid::nil()).await;
     assert_eq!(added.status(), 200);
     // `/healthz` is at the root only.
     let health = http.get(format!("{root}/healthz")).send().await.unwrap();
@@ -396,10 +385,9 @@ fn a_burst_beyond_the_blocking_pool_completes() {
         let server = TestServer::start(|_| {}).await;
         let mut clients = Vec::new();
         for _ in 0..BLOCKING_THREADS * 8 {
-            clients.push(server.taskwarrior().await);
+            clients.push(server.syncing().await);
         }
-        let burst = clients.into_iter().enumerate().map(|(i, client)| {
-            let base = server.base.clone();
+        let burst = clients.into_iter().enumerate().map(|(i, (base, client))| {
             tokio::spawn(async move {
                 let status = if i % 2 == 0 {
                     add_version(&base, client, Uuid::nil()).await.status()
@@ -463,10 +451,10 @@ fn titles(e: &Engine) -> Vec<String> {
 #[tokio::test]
 async fn two_prio_devices_sync_through_the_server() {
     let server = TestServer::start(|c| c.prefix = "/sync".into()).await;
-    // Through the plain route, as an account's Taskwarrior syncs.
+    let (url, client_id) = server.syncing().await;
     let account = PlainClient {
-        client_id: server.taskwarrior().await,
-        ..PlainClient::new(&server.base)
+        client_id,
+        ..PlainClient::new(&url)
     };
     let (a, b) = (engine().await, engine().await);
 
@@ -500,7 +488,7 @@ async fn upload_pushes_others_not_the_sender() {
     let server = TestServer::start(|_| {}).await;
     let ep = Endpoint::start().await;
     let client = Uuid::new_v4();
-    let (account, devices) = sessions(&server, client, 3).await;
+    let (_, devices) = sessions(&server, client, 3).await;
     let names = ["ok-a", "ok-b", "ok-c"];
     for ((_, token), name) in devices.iter().zip(names) {
         assert_eq!(server.register(token, &ep.url(name)).await, 204);
@@ -512,7 +500,6 @@ async fn upload_pushes_others_not_the_sender() {
     // Through A's session: B and C are pushed, A isn't.
     let resp = add_version(&server.s(&devices[0].1), client, Uuid::nil()).await;
     assert_eq!(resp.status(), 200);
-    let v1 = version_id(&resp);
     for name in ["ok-b", "ok-c"] {
         ep.wait_for(name, 1).await;
     }
@@ -523,23 +510,16 @@ async fn upload_pushes_others_not_the_sender() {
     }
     assert_eq!(ep.count("ok-a"), 0);
 
-    // The plain route (Taskwarrior) has no sender: every device is pushed.
-    server
-        .db
-        .set_allow_taskwarrior(account, true)
-        .await
-        .unwrap();
-    let resp = add_version(&server.base, client, v1).await;
-    assert_eq!(resp.status(), 200);
-    ep.wait_for("ok-a", 1).await;
-    for name in ["ok-b", "ok-c"] {
-        ep.wait_for(name, 2).await;
-    }
-    // Another account's Taskwarrior upload pushes none of these devices.
-    let resp = add_version(&server.base, server.taskwarrior().await, Uuid::nil()).await;
+    // Another account's upload pushes none of these devices.
+    let (url, other_client) = server.syncing().await;
+    let resp = add_version(&url, other_client, Uuid::nil()).await;
     assert_eq!(resp.status(), 200);
     tokio::time::sleep(SETTLE).await;
-    assert_eq!(ep.count("ok-a"), 1);
+    assert_eq!(
+        names.map(|name| ep.count(name)),
+        [0, 1, 1],
+        "the sender isn't pushed"
+    );
     assert_eq!(ep.count("ok-other"), 0);
 }
 

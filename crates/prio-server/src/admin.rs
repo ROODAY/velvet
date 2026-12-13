@@ -3,12 +3,8 @@
 //! next to one (both databases are SQLite in WAL mode; writes wait for each
 //! other through SQLite's locking and busy timeout).
 //!
-//! - `create-user <email> [--client-id <uuid>] [--allow-taskwarrior]`: an
-//!   account with no password, and a set-password link for its owner (a
-//!   reset link, which also confirms the address). `--client-id` attaches
-//!   existing sync data (the account is `key_format = 1`) and marks the
-//!   address confirmed, so the builds already syncing that id keep syncing
-//!   while email confirmation is on.
+//! - `create-user <email>`: an account with no password, and a set-password
+//!   link for its owner (a reset link, which also confirms the address).
 //! - `invite [--expires <days>]`: an invite link (`SIGNUP=invite`), or the
 //!   signup link (`SIGNUP=open`).
 //! - `reset-link <email>`: a password reset link to pass on.
@@ -24,14 +20,14 @@ use std::io::Write;
 use chrono::{TimeZone, Utc};
 use uuid::Uuid;
 
-use crate::accounts::api::{KEY_FORMAT, new_client_id};
+use crate::accounts::api::new_client_id;
 use crate::accounts::db::{Account, DbError, EmailPurpose};
 use crate::accounts::rotation::purge_and_delete;
 use crate::accounts::secret::{dummy_hash, normalize_email};
 use crate::{AppState, Config, PrioServer, SignupMode, mail, ms, now_ms};
 
 const USAGE: &str = "usage: prio-server admin <command>
-  create-user <email> [--client-id <uuid>] [--allow-taskwarrior]
+  create-user <email>
   invite [--expires <days>]
   reset-link <email>
   disable <email>
@@ -39,9 +35,6 @@ const USAGE: &str = "usage: prio-server admin <command>
   delete <email> --yes
   list
   orphans";
-
-/// The key format of an account created on existing sync data.
-const LEGACY_KEY_FORMAT: u8 = 1;
 
 /// Runs one command (`args` are the words after `admin`) on the databases in
 /// `cfg.data_dir`, writing its output to `out`. The error is the message
@@ -63,16 +56,8 @@ async fn command(args: &[String], cfg: &Config, out: &mut impl Write) -> Result<
     let state = &*service.state;
     match name.as_str() {
         "create-user" => {
-            let a = Parsed::new(rest, &["--client-id"], &["--allow-taskwarrior"])?;
-            let email = a.one_positional()?;
-            create_user(
-                state,
-                out,
-                email,
-                a.value("--client-id"),
-                a.has("--allow-taskwarrior"),
-            )
-            .await
+            let a = Parsed::new(rest, &[], &[])?;
+            create_user(state, out, a.one_positional()?).await
         }
         "invite" => {
             let a = Parsed::new(rest, &["--expires"], &[])?;
@@ -111,29 +96,16 @@ async fn command(args: &[String], cfg: &Config, out: &mut impl Write) -> Result<
     }
 }
 
-async fn create_user(
-    state: &AppState,
-    out: &mut impl Write,
-    email: &str,
-    client_id: Option<&str>,
-    allow_taskwarrior: bool,
-) -> Result<(), String> {
+async fn create_user(state: &AppState, out: &mut impl Write, email: &str) -> Result<(), String> {
     let email = normalize_email(email).map_err(|_| format!("{email} isn't an email address."))?;
-    let existing = client_id.is_some();
-    let (client_id, key_format) = match client_id {
-        None => (new_client_id(), KEY_FORMAT),
-        Some(id) => (free_client_id(state, id).await?, LEGACY_KEY_FORMAT),
-    };
-    let now = now_ms();
     // No password matches the dummy hash: the owner sets one with the link.
     let account = match state
         .db
         .create_account(
             &email,
             &dummy_hash(&state.cfg.limits),
-            client_id,
-            key_format,
-            now,
+            new_client_id(),
+            now_ms(),
         )
         .await
     {
@@ -141,21 +113,6 @@ async fn create_user(
         Err(DbError::EmailTaken) => return Err(format!("An account with {email} already exists.")),
         Err(e) => return Err(failed(e)),
     };
-    if allow_taskwarrior {
-        state
-            .db
-            .set_allow_taskwarrior(account.id, true)
-            .await
-            .map_err(failed)?;
-    }
-    // The operator vouches for the address of an account on existing data.
-    if existing {
-        state
-            .db
-            .set_verified(account.id, true)
-            .await
-            .map_err(failed)?;
-    }
     let lifetime = state.cfg.limits.set_password_link;
     let link = reset_token(state, &account, lifetime).await?;
     say(
@@ -166,34 +123,6 @@ async fn create_user(
             days(lifetime)
         ),
     )
-}
-
-/// `id`, if no account owns it, as its client id or as a pending rotation's.
-async fn free_client_id(state: &AppState, id: &str) -> Result<Uuid, String> {
-    let client = Uuid::parse_str(id.trim())
-        .ok()
-        .filter(|c| !c.is_nil())
-        .ok_or_else(|| format!("{id} isn't a client id (a UUID)."))?;
-    if let Some(owner) = state
-        .db
-        .account_by_client_id(client)
-        .await
-        .map_err(failed)?
-    {
-        return Err(format!("Client id {client} belongs to {}.", owner.email));
-    }
-    if let Some(rotation) = state.db.rotation_by_pending(client).await.map_err(failed)? {
-        let owner = state
-            .db
-            .account_by_id(rotation.account_id)
-            .await
-            .map_err(failed)?
-            .map_or_else(|| "another account".to_string(), |a| a.email);
-        return Err(format!(
-            "Client id {client} is the new id of a key replacement in progress for {owner}."
-        ));
-    }
-    Ok(client)
 }
 
 async fn invite(
@@ -285,17 +214,8 @@ async fn delete(
 async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
     let summaries = state.db.account_summaries().await.map_err(failed)?;
     let yes_no = |b: bool| if b { "yes" } else { "no" }.to_string();
-    let mut rows = vec![
-        [
-            "EMAIL",
-            "VERIFIED",
-            "CLIENT ID",
-            "SESSIONS",
-            "TASKWARRIOR",
-            "LAST SYNC",
-        ]
-        .map(String::from),
-    ];
+    let mut rows =
+        vec![["EMAIL", "VERIFIED", "CLIENT ID", "SESSIONS", "LAST SYNC"].map(String::from)];
     for s in summaries {
         let last = s
             .last_used_ms
@@ -309,11 +229,10 @@ async fn list(state: &AppState, out: &mut impl Write) -> Result<(), String> {
             yes_no(s.account.email_verified),
             s.account.client_id.to_string(),
             s.sessions.to_string(),
-            yes_no(s.account.allow_taskwarrior),
             last,
         ]);
     }
-    let mut widths = [0; 6];
+    let mut widths = [0; 5];
     for row in &rows {
         for (w, cell) in widths.iter_mut().zip(row) {
             *w = (*w).max(cell.chars().count());

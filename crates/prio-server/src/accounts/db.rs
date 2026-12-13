@@ -22,7 +22,7 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Version 1. `registrations` is prio-push's table, kept as it was (and kept
 /// with its rows when an older database is opened); version 2 rekeys it to
@@ -58,7 +58,7 @@ const SCHEMA_V1: &str = "
         CHECK ((kind = 'decoy') = (account_id IS NULL))
     );
     CREATE INDEX sessions_account ON sessions (account_id);
-    -- The plain route looks up the client ids no account owns here.
+    -- For the plain route's decoy lookups (gone in version 3; kept).
     CREATE INDEX sessions_decoy ON sessions (decoy_client_id) WHERE kind = 'decoy';
     -- `created_by` is NULL for an operator's invite.
     CREATE TABLE invites (
@@ -123,6 +123,17 @@ const SCHEMA_V2: &str = "
     CREATE INDEX registrations_session ON registrations (session_id);
 ";
 
+/// Version 3 (0.5): no Allow Taskwarrior and no key format 1. Every account
+/// must already be on key format 2 (checked first, by [`Db::init`]); the
+/// `taskwarrior` scope is also taken out of every session's scopes
+/// ([`drop_taskwarrior_scope`]).
+const SCHEMA_V3: &str = "
+    ALTER TABLE accounts DROP COLUMN allow_taskwarrior;
+";
+
+/// The key format every account is on (the only one since 0.5).
+pub const KEY_FORMAT: u8 = 2;
+
 /// A session's `last_used_ms` is written at most once per this many
 /// milliseconds.
 const TOUCH_EVERY_MS: i64 = 60_000;
@@ -137,9 +148,8 @@ pub struct Account {
     /// Argon2id PHC string.
     pub password_hash: String,
     pub client_id: Uuid,
-    /// How TaskChampion gets the key: 1 (legacy) or 2.
+    /// How TaskChampion gets the key: always [`KEY_FORMAT`].
     pub key_format: u8,
-    pub allow_taskwarrior: bool,
     pub disabled: bool,
     pub created_ms: i64,
 }
@@ -153,7 +163,6 @@ impl std::fmt::Debug for Account {
             .field("password_hash", &"<redacted>")
             .field("client_id", &self.client_id)
             .field("key_format", &self.key_format)
-            .field("allow_taskwarrior", &self.allow_taskwarrior)
             .field("disabled", &self.disabled)
             .field("created_ms", &self.created_ms)
             .finish()
@@ -321,7 +330,7 @@ pub struct Db {
 }
 
 const ACCOUNT: &str = "a.id, a.email, a.email_verified, a.password_hash, a.client_id, \
-                       a.key_format, a.allow_taskwarrior, a.disabled, a.created_ms";
+                       a.key_format, a.disabled, a.created_ms";
 const SESSION: &str = "s.id, s.account_id, s.kind, s.name, s.scopes, s.expires_ms, \
                        s.created_ms, s.last_used_ms";
 /// Columns read by [`session_row`].
@@ -345,9 +354,8 @@ fn account_row(r: &Row<'_>, at: usize) -> rusqlite::Result<Account> {
         password_hash: r.get(at + 3)?,
         client_id: uuid_at(r, at + 4)?,
         key_format: r.get(at + 5)?,
-        allow_taskwarrior: r.get(at + 6)?,
-        disabled: r.get(at + 7)?,
-        created_ms: r.get(at + 8)?,
+        disabled: r.get(at + 6)?,
+        created_ms: r.get(at + 7)?,
     })
 }
 
@@ -383,7 +391,6 @@ fn insert_account(
     email: String,
     password_hash: String,
     client_id: Uuid,
-    key_format: u8,
     now_ms: i64,
 ) -> Result<Account> {
     let inserted = conn.execute(
@@ -393,7 +400,7 @@ fn insert_account(
             email,
             password_hash,
             client_id.to_string(),
-            key_format,
+            KEY_FORMAT,
             now_ms
         ],
     );
@@ -406,12 +413,35 @@ fn insert_account(
             email_verified: false,
             password_hash,
             client_id,
-            key_format,
-            allow_taskwarrior: false,
+            key_format: KEY_FORMAT,
             disabled: false,
             created_ms: now_ms,
         }),
     }
+}
+
+/// Takes the `taskwarrior` scope (gone in version 3) out of every session's
+/// scopes, keeping the order of the rest.
+fn drop_taskwarrior_scope(conn: &Connection) -> Result<()> {
+    let rows: Vec<(i64, String)> = {
+        let mut stmt = conn.prepare("SELECT id, scopes FROM sessions")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, scopes) in rows {
+        let kept: Vec<&str> = scopes
+            .split_whitespace()
+            .filter(|&n| n != "taskwarrior")
+            .collect();
+        let kept = kept.join(" ");
+        if kept != scopes {
+            conn.execute(
+                "UPDATE sessions SET scopes = ?2 WHERE id = ?1",
+                params![id, kept],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Marks the invite with this hash used: `InviteInvalid` if there is none
@@ -459,11 +489,30 @@ impl Db {
             )));
         }
         if version < SCHEMA_VERSION {
+            // Before any change. Returning drops `tx`, which rolls back.
+            if (1..3).contains(&version) {
+                let legacy: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM accounts WHERE key_format != 2",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if legacy > 0 {
+                    return Err(DbError::Other(
+                        "the database has accounts on key format 1; upgrade through \
+                         prio-server 0.4.x and run `prio key rotate` on each, then start 0.5"
+                            .to_string(),
+                    ));
+                }
+            }
             if version < 1 {
                 tx.execute_batch(SCHEMA_V1)?;
             }
             if version < 2 {
                 tx.execute_batch(SCHEMA_V2)?;
+            }
+            if version < 3 {
+                tx.execute_batch(SCHEMA_V3)?;
+                drop_taskwarrior_scope(&tx)?;
             }
             tx.execute("DELETE FROM schema_version", [])?;
             tx.execute(
@@ -499,15 +548,12 @@ impl Db {
         email: &str,
         password_hash: &str,
         client_id: Uuid,
-        key_format: u8,
         now_ms: i64,
     ) -> Result<Account> {
         let email = normalize_email(email).map_err(|_| DbError::EmailInvalid)?;
         let password_hash = password_hash.to_string();
-        self.run(move |conn| {
-            insert_account(conn, email, password_hash, client_id, key_format, now_ms)
-        })
-        .await
+        self.run(move |conn| insert_account(conn, email, password_hash, client_id, now_ms))
+            .await
     }
 
     /// [`Db::create_account`], using up the invite `code` in the same
@@ -519,7 +565,6 @@ impl Db {
         email: &str,
         password_hash: &str,
         client_id: Uuid,
-        key_format: u8,
         now_ms: i64,
     ) -> Result<Account> {
         let email = normalize_email(email).map_err(|_| DbError::EmailInvalid)?;
@@ -528,7 +573,7 @@ impl Db {
         self.run(move |conn| {
             let tx = conn.transaction()?;
             use_invite(&tx, &hash, now_ms)?;
-            let account = insert_account(&tx, email, password_hash, client_id, key_format, now_ms)?;
+            let account = insert_account(&tx, email, password_hash, client_id, now_ms)?;
             tx.commit()?;
             Ok(account)
         })
@@ -594,10 +639,6 @@ impl Db {
 
     pub async fn set_verified(&self, id: i64, verified: bool) -> Result<bool> {
         self.set_account(id, "email_verified", verified).await
-    }
-
-    pub async fn set_allow_taskwarrior(&self, id: i64, allow: bool) -> Result<bool> {
-        self.set_account(id, "allow_taskwarrior", allow).await
     }
 
     pub async fn set_disabled(&self, id: i64, disabled: bool) -> Result<bool> {
@@ -787,21 +828,6 @@ impl Db {
             })
             .await?;
         Ok((decoy, token))
-    }
-
-    /// Whether a decoy answered signup with `client_id`.
-    pub async fn is_decoy_client(&self, client_id: Uuid) -> Result<bool> {
-        self.run(move |conn| {
-            Ok(conn
-                .query_row(
-                    "SELECT 1 FROM sessions WHERE kind = 'decoy' AND decoy_client_id = ?1 LIMIT 1",
-                    [client_id.to_string()],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some())
-        })
-        .await
     }
 
     /// Deletes the decoys created before `before_ms`. Returns how many.
@@ -1184,8 +1210,8 @@ impl Db {
     }
 
     /// Finishes the account's pending rotation, if `session_id` began it, in
-    /// one transaction: the account takes the pending client id and
-    /// `key_format` with Taskwarrior off, the rotation row goes, and every
+    /// one transaction: the account takes the pending client id, the
+    /// rotation row goes, and every
     /// other session of the account is revoked (their push registrations and
     /// pairing grants with them). Returns `(old, new)` client ids, `None` if
     /// there is no such rotation or the rotating session was revoked
@@ -1194,7 +1220,6 @@ impl Db {
         &self,
         account_id: i64,
         session_id: i64,
-        key_format: u8,
     ) -> Result<Option<(Uuid, Uuid)>> {
         self.run(move |conn| {
             let tx = conn.transaction()?;
@@ -1213,9 +1238,8 @@ impl Db {
                 return Ok(None);
             };
             tx.execute(
-                "UPDATE accounts SET client_id = ?2, key_format = ?3, allow_taskwarrior = 0
-                 WHERE id = ?1",
-                params![account_id, new.to_string(), key_format],
+                "UPDATE accounts SET client_id = ?2 WHERE id = ?1",
+                params![account_id, new.to_string()],
             )?;
             tx.execute("DELETE FROM rotations WHERE account_id = ?1", [account_id])?;
             tx.execute(
@@ -1249,8 +1273,8 @@ impl Db {
             let rows = stmt.query_map([], |r| {
                 Ok(AccountSummary {
                     account: account_row(r, 0)?,
-                    sessions: r.get(9)?,
-                    last_used_ms: r.get(10)?,
+                    sessions: r.get(8)?,
+                    last_used_ms: r.get(9)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1287,7 +1311,7 @@ mod tests {
     }
 
     async fn account(db: &Db, email: &str, n: u128) -> Account {
-        db.create_account(email, "$argon2id$fake", client(n), 2, NOW)
+        db.create_account(email, "$argon2id$fake", client(n), NOW)
             .await
             .unwrap()
     }
@@ -1310,7 +1334,7 @@ mod tests {
         let db = Db::in_memory().unwrap();
         let a = account(&db, "ana@example.com", 1).await;
         assert_eq!(a.email, "ana@example.com");
-        assert!(!a.email_verified && !a.allow_taskwarrior && !a.disabled);
+        assert!(!a.email_verified && !a.disabled);
         assert_eq!(
             (a.client_id, a.key_format, a.created_ms),
             (client(1), 2, NOW)
@@ -1324,11 +1348,10 @@ mod tests {
 
         assert!(db.set_password(a.id, "$argon2id$new").await.unwrap());
         assert!(db.set_verified(a.id, true).await.unwrap());
-        assert!(db.set_allow_taskwarrior(a.id, true).await.unwrap());
         assert!(db.set_disabled(a.id, true).await.unwrap());
         let b = db.account_by_id(a.id).await.unwrap().unwrap();
         assert_eq!(b.password_hash, "$argon2id$new");
-        assert!(b.email_verified && b.allow_taskwarrior && b.disabled);
+        assert!(b.email_verified && b.disabled);
         assert!(!db.set_disabled(a.id + 100, true).await.unwrap());
     }
 
@@ -1338,7 +1361,7 @@ mod tests {
         let a = account(&db, " Ana@Example.COM ", 1).await;
         assert_eq!(a.email, "ana@example.com");
         let again = db
-            .create_account("ana@example.com", "$argon2id$fake", client(2), 2, NOW)
+            .create_account("ana@example.com", "$argon2id$fake", client(2), NOW)
             .await;
         assert!(matches!(again, Err(DbError::EmailTaken)), "{again:?}");
         assert_eq!(
@@ -1347,7 +1370,7 @@ mod tests {
         );
         assert_eq!(db.account_by_email("not an email").await.unwrap(), None);
         let bad = db
-            .create_account("nope", "$argon2id$fake", client(3), 2, NOW)
+            .create_account("nope", "$argon2id$fake", client(3), NOW)
             .await;
         assert!(matches!(bad, Err(DbError::EmailInvalid)), "{bad:?}");
     }
@@ -1368,8 +1391,6 @@ mod tests {
             Some(Lookup::Real(s, a.clone()))
         );
         assert_eq!(db.lookup_session(&new_token(), NOW).await.unwrap(), None);
-        assert!(db.is_decoy_client(client(9)).await.unwrap());
-        assert!(!db.is_decoy_client(client(1)).await.unwrap());
         // Not an account's session.
         assert_eq!(db.session_by_token(&decoy_token, NOW).await.unwrap(), None);
         assert_eq!(db.sessions(a.id).await.unwrap().len(), 1);
@@ -1580,7 +1601,7 @@ mod tests {
         let signup = |code: String, email: &'static str, n: u128, now_ms: i64| {
             let db = db.clone();
             async move {
-                db.create_account_with_invite(&code, email, "$argon2id$fake", client(n), 2, now_ms)
+                db.create_account_with_invite(&code, email, "$argon2id$fake", client(n), now_ms)
                     .await
             }
         };
@@ -1702,35 +1723,24 @@ mod tests {
     #[tokio::test]
     async fn committing_a_rotation_switches_the_account_and_revokes_the_rest() {
         let db = Db::in_memory().unwrap();
-        // A legacy (format 1) account.
-        let a = db
-            .create_account("ana@example.com", "$argon2id$fake", client(1), 1, NOW)
-            .await
-            .unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
         let b = account(&db, "bo@example.com", 2).await;
         let (rotating, _) = device(&db, a.id).await;
         let (other, _) = device(&db, a.id).await;
         let (b_session, _) = device(&db, b.id).await;
-        db.set_allow_taskwarrior(a.id, true).await.unwrap();
         db.begin_rotation(a.id, client(10), rotating.id, NOW)
             .await
             .unwrap();
 
         // Only the session that began it.
-        assert_eq!(db.commit_rotation(a.id, other.id, 2).await.unwrap(), None);
+        assert_eq!(db.commit_rotation(a.id, other.id).await.unwrap(), None);
+        assert_eq!(db.commit_rotation(b.id, b_session.id).await.unwrap(), None);
         assert_eq!(
-            db.commit_rotation(b.id, b_session.id, 2).await.unwrap(),
-            None
-        );
-        assert_eq!(
-            db.commit_rotation(a.id, rotating.id, 2).await.unwrap(),
+            db.commit_rotation(a.id, rotating.id).await.unwrap(),
             Some((client(1), client(10)))
         );
         let after = db.account_by_id(a.id).await.unwrap().unwrap();
-        assert_eq!(
-            (after.client_id, after.key_format, after.allow_taskwarrior),
-            (client(10), 2, false)
-        );
+        assert_eq!((after.client_id, after.key_format), (client(10), 2));
         assert_eq!(db.rotation(a.id).await.unwrap(), None);
         let ids = |s: Vec<Session>| s.into_iter().map(|s| s.id).collect::<Vec<_>>();
         assert_eq!(ids(db.sessions(a.id).await.unwrap()), [rotating.id]);
@@ -1740,10 +1750,7 @@ mod tests {
             client(2)
         );
         // Done once.
-        assert_eq!(
-            db.commit_rotation(a.id, rotating.id, 2).await.unwrap(),
-            None
-        );
+        assert_eq!(db.commit_rotation(a.id, rotating.id).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -1757,10 +1764,7 @@ mod tests {
             .unwrap();
         db.revoke_sessions(a.id, Some(other.id)).await.unwrap();
         db.revoke_sessions(a.id, None).await.unwrap();
-        assert_eq!(
-            db.commit_rotation(a.id, rotating.id, 2).await.unwrap(),
-            None
-        );
+        assert_eq!(db.commit_rotation(a.id, rotating.id).await.unwrap(), None);
         let after = db.account_by_id(a.id).await.unwrap().unwrap();
         assert_eq!(after.client_id, client(1));
         assert!(db.rotation(a.id).await.unwrap().is_some());
@@ -1858,50 +1862,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn key_formats_are_1_or_2() {
-        let db = Db::in_memory().unwrap();
-        for (n, format) in [(1u128, 1u8), (2, 2)] {
-            let email = format!("ok{n}@example.com");
-            db.create_account(&email, "x", client(n), format, NOW)
-                .await
-                .unwrap();
-        }
-        for (n, format) in [(3u128, 0u8), (4, 3)] {
-            let email = format!("bad{n}@example.com");
-            let err = db
-                .create_account(&email, "x", client(n), format, NOW)
-                .await
-                .unwrap_err();
-            assert!(err.to_string().contains("CHECK"), "{err}");
-        }
-    }
-
-    #[tokio::test]
-    async fn decoy_lookups_use_an_index() {
-        let db = Db::in_memory().unwrap();
-        let conn = db.conn.clone();
-        let plan: Vec<String> = tokio::task::spawn_blocking(move || {
-            let conn = conn.lock().unwrap();
-            let mut stmt = conn
-                .prepare(
-                    "EXPLAIN QUERY PLAN SELECT 1 FROM sessions
-                     WHERE kind = 'decoy' AND decoy_client_id = 'x' LIMIT 1",
-                )
-                .unwrap();
-            stmt.query_map([], |r| r.get::<_, String>(3))
-                .unwrap()
-                .collect::<rusqlite::Result<_>>()
-                .unwrap()
-        })
-        .await
-        .unwrap();
-        assert!(
-            plan.iter().any(|p| p.contains("INDEX sessions_decoy")),
-            "{plan:?}"
-        );
-    }
-
-    #[tokio::test]
     async fn account_debug_hides_the_password_hash() {
         let db = Db::in_memory().unwrap();
         let a = account(&db, "ana@example.com", 1).await;
@@ -1909,6 +1869,184 @@ mod tests {
         assert!(!shown.contains("$argon2id$fake"), "{shown}");
         assert!(shown.contains("password_hash: \"<redacted>\""), "{shown}");
         assert!(shown.contains("ana@example.com"), "{shown}");
+    }
+
+    /// A version 2 database (0.4.x) at `path`: one account on `key_format`
+    /// with Allow Taskwarrior on, its device session and token (both with
+    /// `taskwarrior`), a decoy (every 0.4 scope) and a pending rotation.
+    fn v2_database(path: &Path, key_format: u8) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(&format!(
+            "{SCHEMA_V1}{SCHEMA_V2}
+             CREATE TABLE schema_version (version INTEGER NOT NULL);
+             INSERT INTO schema_version (version) VALUES (2);
+             INSERT INTO accounts
+                 (id, email, password_hash, client_id, key_format, allow_taskwarrior, created_ms)
+                 VALUES (1, 'ana@example.com', 'h', '{}', {key_format}, 1, 0);
+             INSERT INTO sessions
+                 (id, account_id, decoy_client_id, token_hash, kind, name, scopes, created_ms,
+                  last_used_ms)
+                 VALUES
+                 (5, 1, NULL, 'hash-device', 'device', 'Pixel',
+                  'account:read devices:write pair sync taskwarrior tokens:write', 0, 0),
+                 (6, 1, NULL, 'hash-token', 'token', 'agent', 'sync taskwarrior', 0, 0),
+                 (7, NULL, '{}', 'hash-decoy', 'decoy', 'phone',
+                  'account:read devices:write pair sync taskwarrior tokens:write', 0, 0);
+             INSERT INTO rotations (account_id, pending_client_id, session_id, started_ms)
+                 VALUES (1, '{}', 5, 0);",
+            client(1),
+            client(9),
+            client(10),
+        ))
+        .unwrap();
+    }
+
+    fn account_columns(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn.prepare("PRAGMA table_info(accounts)").unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn schema_version(conn: &Connection) -> i64 {
+        conn.query_row("SELECT version FROM schema_version", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn v2_database_climbs_to_v3_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        v2_database(&path, 2);
+        let db = Db::open(&path).unwrap();
+
+        let a = db.account_by_id(1).await.unwrap().expect("the account");
+        assert_eq!(
+            (a.email.as_str(), a.client_id, a.key_format),
+            ("ana@example.com", client(1), 2)
+        );
+        let sessions = db.sessions(1).await.unwrap();
+        let scopes: Vec<(i64, String)> = sessions
+            .iter()
+            .map(|s| (s.id, serde_json::to_string(&s.scopes).unwrap()))
+            .collect();
+        assert_eq!(
+            scopes,
+            [
+                (
+                    5,
+                    r#"["account:read","devices:write","pair","sync","tokens:write"]"#.to_string()
+                ),
+                (6, r#"["sync"]"#.to_string()),
+            ]
+        );
+        assert_eq!(
+            db.rotation(1).await.unwrap(),
+            Some(Rotation {
+                account_id: 1,
+                pending_client_id: client(10),
+                session_id: 5,
+                started_ms: 0,
+            })
+        );
+
+        let conn = db.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            assert_eq!(schema_version(&conn), 3);
+            let columns = account_columns(&conn);
+            assert!(
+                !columns.iter().any(|c| c == "allow_taskwarrior"),
+                "{columns:?}"
+            );
+            let mut stmt = conn
+                .prepare("SELECT id, token_hash, scopes FROM sessions ORDER BY id")
+                .unwrap();
+            let rows: Vec<(i64, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let all = "account:read devices:write pair sync tokens:write".to_string();
+            assert_eq!(
+                rows,
+                [
+                    (5, "hash-device".to_string(), all.clone()),
+                    (6, "hash-token".to_string(), "sync".to_string()),
+                    (7, "hash-decoy".to_string(), all),
+                ]
+            );
+        })
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn v3_refuses_a_format_1_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        v2_database(&path, 1);
+        let err = Db::open(&path).err().expect("refused").to_string();
+        assert!(err.contains("key format 1"), "{err}");
+        assert!(err.contains("0.4"), "{err}");
+
+        // Nothing changed: the transaction rolled back.
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(schema_version(&conn), 2);
+        assert!(
+            account_columns(&conn)
+                .iter()
+                .any(|c| c == "allow_taskwarrior")
+        );
+        let scopes: String = conn
+            .query_row("SELECT scopes FROM sessions WHERE id = 6", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(scopes, "sync taskwarrior");
+    }
+
+    #[tokio::test]
+    async fn v1_database_climbs_to_v3() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "{SCHEMA_V1}
+                 CREATE TABLE schema_version (version INTEGER NOT NULL);
+                 INSERT INTO schema_version (version) VALUES (1);
+                 INSERT INTO accounts (id, email, password_hash, client_id, key_format, created_ms)
+                     VALUES (1, 'ana@example.com', 'h', '{}', 2, 0);
+                 INSERT INTO sessions
+                     (id, account_id, token_hash, kind, name, scopes, created_ms, last_used_ms)
+                     VALUES (5, 1, 'hash-token', 'token', 'agent', 'sync taskwarrior', 0, 0);",
+                client(1),
+            ))
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let a = db.account_by_id(1).await.unwrap().expect("the account");
+        assert_eq!(a.client_id, client(1));
+        let sessions = db.sessions(1).await.unwrap();
+        assert_eq!(
+            sessions
+                .iter()
+                .map(|s| (s.id, s.scopes))
+                .collect::<Vec<_>>(),
+            [(5, Scopes::SYNC)]
+        );
+        let conn = db.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            assert_eq!(schema_version(&conn), 3);
+            assert!(
+                !account_columns(&conn)
+                    .iter()
+                    .any(|c| c == "allow_taskwarrior")
+            );
+        })
+        .await
+        .unwrap();
     }
 
     #[test]

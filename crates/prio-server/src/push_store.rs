@@ -197,7 +197,7 @@ mod tests {
         for n in 1..=2u128 {
             let email = format!("user{n}@example.com");
             let _: Account = db
-                .create_account(&email, "x", Uuid::from_u128(n), 2, 0)
+                .create_account(&email, "x", Uuid::from_u128(n), 0)
                 .await
                 .unwrap();
         }

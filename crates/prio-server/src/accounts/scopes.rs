@@ -8,12 +8,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub struct Scopes(u8);
 
 /// Every scope's name and bit, sorted by name (the serialized order).
-const NAMES: [(&str, Scopes); 6] = [
+const NAMES: [(&str, Scopes); 5] = [
     ("account:read", Scopes::ACCOUNT_READ),
     ("devices:write", Scopes::DEVICES_WRITE),
     ("pair", Scopes::PAIR),
     ("sync", Scopes::SYNC),
-    ("taskwarrior", Scopes::TASKWARRIOR),
     ("tokens:write", Scopes::TOKENS_WRITE),
 ];
 
@@ -28,10 +27,8 @@ impl Scopes {
     pub const TOKENS_WRITE: Scopes = Scopes(1 << 3);
     /// `pair`: create pairing grants.
     pub const PAIR: Scopes = Scopes(1 << 4);
-    /// `taskwarrior`: turn Allow Taskwarrior on or off.
-    pub const TASKWARRIOR: Scopes = Scopes(1 << 5);
     /// Every scope: what a device session has.
-    pub const ALL: Scopes = Scopes((1 << 6) - 1);
+    pub const ALL: Scopes = Scopes((1 << 5) - 1);
 
     /// The scopes named in `names`, plus `sync`. An unknown name is an error.
     pub fn parse(names: &[String]) -> Result<Scopes, String> {
@@ -93,7 +90,7 @@ mod tests {
         let s = Scopes::parse(&strings(&["pair"])).unwrap();
         assert!(s.contains(Scopes::SYNC));
         assert!(s.contains(Scopes::PAIR));
-        assert!(!s.contains(Scopes::TASKWARRIOR));
+        assert!(!s.contains(Scopes::TOKENS_WRITE));
     }
 
     #[test]
@@ -112,7 +109,6 @@ mod tests {
             "devices:write",
             "tokens:write",
             "pair",
-            "taskwarrior",
         ]);
         assert_eq!(Scopes::parse(&every).unwrap(), Scopes::ALL);
         let some = Scopes::parse(&strings(&["account:read", "pair"])).unwrap();
@@ -127,10 +123,8 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(json, r#"["account:read","sync","tokens:write"]"#);
         assert_eq!(serde_json::from_str::<Scopes>(&json).unwrap(), s);
-        assert_eq!(
-            serde_json::from_str::<Scopes>(r#"["taskwarrior"]"#).unwrap(),
-            Scopes::TASKWARRIOR.union(Scopes::SYNC)
-        );
         assert!(serde_json::from_str::<Scopes>(r#"["nope"]"#).is_err());
+        // Removed in 0.5.
+        assert!(serde_json::from_str::<Scopes>(r#"["taskwarrior"]"#).is_err());
     }
 }

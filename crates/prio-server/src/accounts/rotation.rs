@@ -7,9 +7,8 @@
 //!   purged.
 //! - The device uploads everything under the pending id.
 //! - `POST rotate/commit {password}` → `{client_id, key_format}`, by the
-//!   session that began it: the account takes the pending id and key format
-//!   2 with Taskwarrior off, every other session is revoked, and the old
-//!   id's rows are purged. `409 no_rotation` if this session has no pending
+//!   session that began it: the account takes the pending id, every other
+//!   session is revoked, and the old id's rows are purged. `409 no_rotation` if this session has no pending
 //!   rotation, `409 rotation_incomplete` if nothing was uploaded.
 //! - `POST rotate/abort {password}` → `204`, from any device of the
 //!   account: purges the pending id's rows and forgets the rotation.
@@ -131,10 +130,7 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
     if !has_versions(&state, rotation.pending_client_id).await? {
         return Err(conflict("rotation_incomplete"));
     }
-    let committed = state
-        .db
-        .commit_rotation(account, caller.session.id, KEY_FORMAT)
-        .await?;
+    let committed = state.db.commit_rotation(account, caller.session.id).await?;
     let Some((old, new)) = committed else {
         // Refused: no rotation, or the rotating session was revoked after
         // `current()` (revokes don't take the lock).
