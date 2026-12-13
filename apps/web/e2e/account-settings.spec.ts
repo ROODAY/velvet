@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, DeviceMode, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, expect, freePort, openApp, prioAdmin, purgeSyncData, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
+import { TEST_PASSWORD, expect, freePort, openApp, purgeSyncData, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
 const NEW_PASSWORD = "another long password for this test";
@@ -505,23 +505,17 @@ test("a server without the account's tasks offers the upload", async ({ freshPag
   }
 });
 
-test("an unfinished upload elsewhere offers the server's tasks", async ({ freshPage: page }) => {
+test("an unfinished upload elsewhere offers the server's tasks", async ({ freshPage: page, sharedServer }) => {
+  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with PRIO_SYNC_TARGET)");
   test.setTimeout(90_000);
-  // A second server at this site's `/sync2`, holding this account's client id with no tasks.
-  const second = await spawnPrioServer(await freePort());
+  const { email } = await signedUpWithTask(page, "Synced task");
+  // A second server at this site's `/sync2` that the accounts moved to: this account, same client id, no tasks.
+  const second = await spawnPrioServer(await freePort(), {}, sharedServer.dataDir!);
   try {
     await page.route("**/sync2/**", async (route) => {
       const u = new URL(route.request().url());
       await route.fulfill({ response: await route.fetch({ url: second.url + u.pathname.replace(/^\/sync2/, "") + u.search }) });
     });
-    const { email } = await signedUpWithTask(page, "Synced task");
-    const { clientId } = (await account(page))!;
-    const created = await prioAdmin(second.dataDir, ["create-user", email, "--client-id", clientId]);
-    const token = /#\/reset\?token=([A-Za-z0-9_-]+)/.exec(created)?.[1];
-    if (token === undefined) throw new Error(`no set-password link in: ${created}`);
-    secrets.push(token);
-    const set = await fetch(`${second.url}/account/api/reset/confirm`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, new_password: TEST_PASSWORD }) });
-    expect(set.status).toBe(204);
 
     // A sign-in there (the worker's own op; this device keeps its account until one finishes) starts the upload of
     // this device's tasks, and the upload fails midway.

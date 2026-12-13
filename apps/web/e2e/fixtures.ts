@@ -40,13 +40,20 @@ function cliBin(): string {
 /**
  * A prio-server on `127.0.0.1:<port>` with a temp data dir (`dataDir`, for `prio-server admin`); `stop` kills it and
  * removes the dir. Anyone can sign up, and the rate limits are out of the way (every test makes an account). `env`
- * adds to or overrides its settings (such as `SIGNUP` or the SMTP ones).
+ * adds to or overrides its settings (such as `SIGNUP` or the SMTP ones). `accountsOf`: another server's data dir, whose
+ * account database this one starts with (no sync data): a server the accounts moved to, before any upload, with the same
+ * client ids, sessions and passwords (as prio-core's `spawn_prio_server_with_accounts_of`). Make the accounts first.
  */
-export async function spawnPrioServer(port: string, env: Record<string, string> = {}): Promise<{ url: string; dataDir: string; stop(): Promise<void> }> {
+export async function spawnPrioServer(
+  port: string,
+  env: Record<string, string> = {},
+  accountsOf?: string,
+): Promise<{ url: string; dataDir: string; stop(): Promise<void> }> {
   const url = `http://127.0.0.1:${port}`;
   const bin = prioServerBin();
   if (!existsSync(bin)) throw new Error(`prio-server not found at ${bin}: build it: cargo build -p prio-server`);
   const dir = mkdtempSync(path.join(tmpdir(), "prio-server-"));
+  if (accountsOf !== undefined) copyAccounts(accountsOf, dir);
   const proc = spawn(bin, [], {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
@@ -102,6 +109,19 @@ export async function spawnPrioServer(port: string, env: Record<string, string> 
     throw new Error(`prio-server did not start on ${url} (${dead ?? "timeout"}): ${output}`);
   }
   return { url, dataDir: dir, stop };
+}
+
+/**
+ * Copies the account database (`prio_server::DB_FILE`) of the server whose data dir is `from` into `to`. `VACUUM INTO`
+ * makes a consistent copy while that server runs (its database is in WAL mode: a file copy could miss recent commits).
+ */
+function copyAccounts(from: string, to: string): void {
+  const db = new DatabaseSync(path.join(from, "prio-server.sqlite3"));
+  try {
+    db.prepare("VACUUM INTO ?").run(path.join(to, "prio-server.sqlite3"));
+  } finally {
+    db.close();
+  }
 }
 
 /** A port that was free a moment ago. */
