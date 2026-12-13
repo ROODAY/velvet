@@ -238,8 +238,9 @@ docker compose up -d
   key](#replace-the-encryption-key) of each such account, then upgrade. An
   account created on 0.4 is already on the current format.
 - **Allow Taskwarrior is gone,** and so is the route it opened. A Taskwarrior
-  set up that way stops syncing after the upgrade. Set it up again as a device
-  (see [Taskwarrior](#taskwarrior)).
+  set up that way stops syncing after the upgrade: `task sync` fails (the
+  server answers `401`). Set it up again as a device (see
+  [Taskwarrior](#taskwarrior)).
 - **0.3 keys and setup links are no longer read.** Upgrading from 0.3 goes
   through 0.4.x first, as in
   [the v0.4.0 guide](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).

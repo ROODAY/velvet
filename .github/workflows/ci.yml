@@ -368,11 +368,11 @@ jobs:
           code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           id=00000000-0000-4000-8000-000000000001
           curl -fsS http://127.0.0.1:8080/sync/ | grep -q '^Prio server v'
-          # No such session, or a session URL without its token: refused. The
-          # plain route is gone. Outside the prefix: not served.
+          # No such session, a session URL without its token, or 0.4's plain
+          # route: refused. Outside the prefix: not served.
           test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/s/no-such-token/v1/client/snapshot)" = 401
           test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/s/v1/client/snapshot)" = 401
-          test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/v1/client/snapshot)" = 404
+          test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/v1/client/snapshot)" = 401
           test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/v1/client/snapshot)" = 404
           # The operator CLI runs in the container: no accounts yet.
           accounts="$(docker exec prio-server /usr/local/bin/prio-server admin list)"

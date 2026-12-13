@@ -54,12 +54,20 @@ Both servers ran with `SIGNUP=open` and `WEB_URL=http://localhost` on
 | The token (0.5.0 CLI, `PRIO_TOKEN`) | Syncs, and shows the same six tasks. |
 | `GET me` with the token | `{"client_id":"<client id>","email":"rehearsal@example.test","email_verified":false,"key_format":2}`: no `allow_taskwarrior`. |
 | `prio devices` | The same four sessions; the token's scopes are now `account:read,sync` (the upgrade took `taskwarrior` out). |
-| The plain route, same request as before | `404` (it was `200`): a Taskwarrior set up the 0.4 way stops. |
+| The plain route, same request as before | `404` (it was `200`): a Taskwarrior set up the 0.4 way stops. See the note below. |
 | `admin list` | `EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC`, the account with 4 sessions. No TASKWARRIOR column. |
 | The server log | Only `INFO prio-server listening listen=0.0.0.0:8080 prefix=/`: no error, warning or panic. |
 | `prio taskwarrior --print` (0.5.0 CLI, on A) | The three settings. |
 | 0.4.0 on a copy of the upgraded volume (`admin list`) | Refused, exit 1: `opening the database failed: the database has schema version 3; this build knows up to 2`. |
 | Rollback: the step 4 backup restored to that copy (`chown -R 65532:65532`), then 0.4.0 `admin list` | Works: the account, 4 sessions, TASKWARRIOR `yes`. |
+
+**Note (after the rehearsal):** 0.5.0 now answers the plain route with `401
+sign_in_required`, not `404`: Taskwarrior 3.4 reads a `404` as "no new
+versions" and prints `Success!`, so a Taskwarrior set up the 0.4 way would have
+stopped silently. The rehearsal also showed `GET me` without
+`allow_taskwarrior`, which 0.4 clients require; 0.5.0 now sends
+`"allow_taskwarrior": false` until 1.0. Both changed after this record and
+weren't rehearsed again; the server tests cover them.
 
 Taskwarrior itself against 0.5.0, set up with `prio taskwarrior`, is in
 [taskwarrior-3.4.md](taskwarrior-3.4.md#050-prio-taskwarrior).

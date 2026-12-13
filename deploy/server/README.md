@@ -97,7 +97,9 @@ The TaskChampion protocol, exactly upstream 0.7.1's: `POST v1/client/add-version
   Taskwarrior 3.4.2 drops the last path segment of a `sync.server.url` without a trailing slash,
   and would otherwise report success while syncing nothing.
 
-There is no plain route (`<PREFIX>/v1/client/*`) since 0.5: it is `404`, like anything else.
+There is no plain route (`<PREFIX>/v1/client/*`) since 0.5: it gets `401 sign_in_required` too,
+so a Taskwarrior still set up on it fails instead of reporting success (it reads `404` as "no new
+versions").
 
 A rotation stops blocking writes once the device that began it is signed out (sign-out, a
 password change or reset that revoked it): nobody can finish it then. `rotate/abort` from any
@@ -115,7 +117,7 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`. An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
 | `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. |
 | `POST logout`          | session           | Revokes the calling session: `204`. |
-| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format}`. `key_format` is always `2`. |
+| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, allow_taskwarrior}`. `key_format` is always `2`; `allow_taskwarrior` is always `false`, for 0.4 clients (gone at 1.0). |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
 | `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. `400 name_invalid`. |
