@@ -19,7 +19,7 @@ Confirm the order with the owner before starting.
 
 - **In progress: 0.6.0** (hosted service plan 1, on `feat/hosted-billing`, not yet merged; see "Next: planning" above).
 - **Released: v0.4.0** (2026-12-13), the signed tag on `main` at the merge of #26 (`404359a`). CI published `ghcr.io/rooday/prio-server` and `ghcr.io/rooday/prio-web` as `0.4.0`, `0.4` and `latest`, and the GitHub release has the signed APKs. The signed tag `migrate-from-0.3` marks the last commit whose CLI signs in with a 0.3 key (only the owner's migration needed it).
-- **Merged, release pending: 0.5.0** (plan 6, #28, merge `2b40dab`). Versions are bumped (prio-server and prio-cli `0.5.0`, the app `0.5.0+4`, `deploy/docker-compose.yml` on `0.5.0`). Tagging `v0.5.0` and deploying are the owner's steps (the runbook is in #28's description): check the tags and releases page, and ask the owner before relying on it.
+- **Released: v0.5.0** (plan 6, #28), the signed tag at #28's merge `2b40dab`. The GitHub release has the APKs, and the images are `0.5.0`, `0.5` and `latest`. The owner's compose PR ROODAY/docker-compose#122 (prio-server and prio-web `0.5.0`) is open, not yet merged or deployed: the owner's server may still run 0.4.0, so check before relying on it.
 - **Previous release: v0.3.1.** It's tagged on `main`, at the merge of #9.
   - The GitHub release has signed APKs for arm64-v8a, armeabi-v7a and x86_64. They're signed with the same key as the owner's installed app, so they install as updates.
   - CI published `ghcr.io/rooday/prio-web` and `ghcr.io/rooday/prio-push` as `0.3.1`, `0.3` and `latest`.

@@ -243,13 +243,16 @@ stable id) on its first start. That is one-way: 0.5.0 can't open it afterwards
    `docker compose pull` and `docker compose up -d`.
 3. **Check:** `docker compose logs server` shows `prio-server listening` and no
    error, `docker compose exec server prio-server admin list` shows your
-   accounts, and your devices sync. Devices that still run 0.5 keep syncing;
-   update them when you like.
+   accounts, and your devices sync. 0.6.0 only adds fields to its replies (an
+   account's `uid`), so a 0.5 client reads them fine; that hasn't been
+   exercised against real 0.5 devices, so update your devices along with the
+   server.
 
 0.6.0 also adds two memory limits, `HASH_CONCURRENCY` and
 `SYNC_WRITE_BUDGET_MIB` (see [Run your server](#run-your-server)). Past them a
-request waits up to 5 seconds, then gets `503` with `Retry-After: 5`; the
-clients retry on their own.
+request waits up to 5 seconds, then gets `503` with `Retry-After: 5`. Periodic
+sync tries again on its own; an account action (signing in, changing a
+password) shows a "busy" message and you try again.
 
 ## Upgrading from 0.4
 
