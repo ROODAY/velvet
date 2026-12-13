@@ -1089,7 +1089,7 @@ fn account_shows_no_key() {
         &["pair"],
         &["password"],
         &["token", "create", "x"],
-        &["taskwarrior", "on"],
+        &["taskwarrior", "--yes"],
         &["account", "delete", "--yes"],
         &["key", "rotate", "--yes"],
     ] {

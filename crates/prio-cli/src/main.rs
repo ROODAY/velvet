@@ -3,6 +3,7 @@
 mod account_cmd;
 mod files;
 mod prompt;
+mod taskrc;
 
 use account_cmd::{LoginArgs, LoginMode, SyncMode};
 use anyhow::{Context, Result, anyhow, bail};
@@ -242,10 +243,19 @@ enum Cmd {
         #[command(subcommand)]
         cmd: KeyCmd,
     },
-    /// Turn Allow Taskwarrior on (shows Taskwarrior's settings) or off.
+    /// Set up Taskwarrior as a device: makes it an agent token (`sync`
+    /// only, never expiring), writes its settings to `taskwarrior.rc` in the
+    /// data dir, and offers to add an `include` line for it to your taskrc.
+    /// Run it again to replace the token; the earlier one is removed.
     Taskwarrior {
-        #[arg(value_enum)]
-        state: OnOff,
+        /// Print the three settings instead of writing `taskwarrior.rc` (for
+        /// a Taskwarrior on another machine, or in WSL). They hold the
+        /// token and the key.
+        #[arg(long)]
+        print: bool,
+        /// Add the include line to the taskrc without asking.
+        #[arg(long)]
+        yes: bool,
     },
     /// Show the sync server. To use another one, run `prio login --server <url>`.
     Server {
@@ -322,12 +332,6 @@ enum KeyCmd {
         #[arg(long)]
         yes: bool,
     },
-}
-
-#[derive(Clone, Copy, clap::ValueEnum)]
-enum OnOff {
-    On,
-    Off,
 }
 
 fn main() {
@@ -431,9 +435,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Key {
             cmd: KeyCmd::Show { yes_show_key, raw },
         } => account_cmd::key_show(&dir, json, yes_show_key, raw),
-        Cmd::Taskwarrior { state } => {
-            account_cmd::taskwarrior(&dir, json, matches!(state, OnOff::On)).await
-        }
+        Cmd::Taskwarrior { print, yes } => account_cmd::taskwarrior(&dir, json, print, yes).await,
         cmd => {
             create_data_dir(&dir)?;
             let cfg = EngineConfig::local();

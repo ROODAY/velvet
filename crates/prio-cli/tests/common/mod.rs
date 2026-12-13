@@ -9,13 +9,17 @@ use assert_cmd::Command;
 use std::path::Path;
 
 /// Variables the CLI reads; cleared from every child unless a test sets them.
-pub const ENV: [&str; 6] = [
+/// (`prio taskwarrior` also reads `HOME` and `USERPROFILE`: its tests point
+/// them at temp dirs.)
+pub const ENV: [&str; 8] = [
     "PRIO_DATA",
     "PRIO_TOKEN",
     "PRIO_KEY",
     "PRIO_SERVER",
     "PRIO_CLIENT_ID",
     "PRIO_KEY_FORMAT",
+    "TASKRC",
+    "XDG_CONFIG_HOME",
 ];
 
 pub fn block_on<F: std::future::Future>(f: F) -> F::Output {
@@ -40,8 +44,8 @@ impl Out {
     }
 }
 
-/// The secrets a data dir holds: its session token, and its key and a
-/// rotation's pending key, raw and (with `words`) as 24 words.
+/// The secrets a data dir holds: its session token, Taskwarrior's token, and
+/// its key and a rotation's pending key, raw and (with `words`) as 24 words.
 fn dir_secrets(data: &Path, words: bool) -> Vec<String> {
     let read = |f: &str| {
         std::fs::read_to_string(data.join(f))
@@ -59,6 +63,12 @@ fn dir_secrets(data: &Path, words: bool) -> Vec<String> {
         }
     }
     let mut out: Vec<String> = read("session.token").into_iter().collect();
+    if let Some(rc) = read("taskwarrior.rc")
+        && let Some(url) = rc.lines().find_map(|l| l.strip_prefix("sync.server.url="))
+        && let Some(token) = url.trim_end_matches('/').rsplit('/').next()
+    {
+        out.push(token.to_string());
+    }
     for k in keys {
         if words && let Ok(p) = prio_core::key::parse_key(&k) {
             out.push(p.key.to_words());
