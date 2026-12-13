@@ -75,11 +75,12 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts pl
 5. Check that the CLI, web and Pixel sync.
 6. Install the 0.5.0 CLI and APK.
 
-**Commit signing on the branch.** 1Password was locked while plan 6 ran, so most of its commits are unsigned. The last signed commit is `ccbebba` (`ccbebbab773e9c37cd2d66acf9f1a7d47c1ade18`); every commit after it on `feat/cleanup-0.5` was made with `git -c commit.gpgsign=false`, Task 12's release prep included. They must be re-signed before the push: `git rebase --exec 'git commit --amend --no-edit -S' ccbebba`. The controller finalizes this list in the PR.
+**The manual pass found one bug, fixed on the branch.** On Android the Account screen was a lazy `ListView`: the keyboard for a password prompt shrank it, the Encryption key and Taskwarrior sections were disposed mid-prompt, and a key replacement (or Set up Taskwarrior) finished with nothing shown. It bit whenever a token row pushed those sections low. The screen is now a `SingleChildScrollView` + `Column`, with a widget test that simulates the keyboard. The other `ListView` screens keep their state in their own `State` (inferred, not tested).
 
 **Later, recorded by plan 6:**
 - **Squashing migrations at 1.0.** At 1.0 the latest schema becomes the single starting point and the older upgrade steps are deleted. A server below a minimum schema version is then refused with "upgrade through the last 0.x release first". Possible, not now (owner, 2026-12-12). Also at 1.0: drop `"allow_taskwarrior": false` from the server's `me` (`accounts/api.rs`), kept only because 0.4 clients can't parse `me` without it.
 - **Idea: repeating tasks with subtasks or deadlines.** Prio keeps Google's rules: a repeating task has no subtasks and no deadline, and a subtask can't repeat. That is a product rule, not a TaskChampion limit, so lifting it is a feature of its own.
+- **Open, waiting for the owner: local tasks uploaded into a different account.** Signing out keeps the device's tasks; signing in to another account then uploads them there (seen in the manual pass with throwaway accounts). Proposed: remember which account the local data last synced with, and on a sign-in to a different account ask whether to add the tasks to it or remove them from the device (rather than keying local storage per account).
 - **Still deferred: sign-out reaching other devices faster** (from the owner's migration, below in "Deferred from plan 5"). Plan 6 didn't change it.
 
 **Deferred from plan 6** (minors from its reviews; details in `.superpowers/sdd/2026-12-13-cleanup-0.5/progress.md`, which is excluded from git and exists only on this machine):
