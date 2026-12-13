@@ -387,34 +387,43 @@ class _AccountScreenState extends State<AccountScreen> {
         backgroundColor: page,
         title: const Text('Account and devices'),
       ),
-      body: ListView(
+      // Not a lazy ListView: it drops the panels scrolled out of view, as
+      // when the keyboard opens for a password prompt, and their state (the
+      // new key's words, the Taskwarrior settings) and the answer to the
+      // prompt go with them.
+      body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-        children: [
-          ..._accountSection(context),
-          ..._devicesSection(context),
-          _Header('Encryption key'),
-          // Keyed: the device rows above come and go (a replacement revokes
-          // tokens), and KeyPanel holds the new words in its state.
-          KeyPanel(
-            key: const ValueKey('key-panel'),
-            ready: _account != null && (_me != null || _meUnconfirmed),
-            confirmed: !_unconfirmed,
-            onReplaced: _keyReplaced,
-          ),
-          _Header('Taskwarrior'),
-          // A key replacement or a password change can sign the shown token
-          // out: a new key drops its settings.
-          _TaskwarriorPanel(
-            key: ValueKey('$_keyVersion-$_pairKey'),
-            ready: _account != null && (_me != null || _meUnconfirmed),
-            confirmed: !_unconfirmed,
-            notice: _taskwarriorOut ? taskwarriorSignedOutByPasswordText : null,
-            onSetUp: () {
-              setState(() => _taskwarriorOut = false);
-              unawaited(_loadDevices());
-            },
-          ),
-        ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ..._accountSection(context),
+            ..._devicesSection(context),
+            _Header('Encryption key'),
+            // Keyed: the device rows above come and go (a replacement revokes
+            // tokens), and KeyPanel holds the new words in its state.
+            KeyPanel(
+              key: const ValueKey('key-panel'),
+              ready: _account != null && (_me != null || _meUnconfirmed),
+              confirmed: !_unconfirmed,
+              onReplaced: _keyReplaced,
+            ),
+            _Header('Taskwarrior'),
+            // A key replacement or a password change can sign the shown token
+            // out: a new key drops its settings.
+            _TaskwarriorPanel(
+              key: ValueKey('$_keyVersion-$_pairKey'),
+              ready: _account != null && (_me != null || _meUnconfirmed),
+              confirmed: !_unconfirmed,
+              notice: _taskwarriorOut
+                  ? taskwarriorSignedOutByPasswordText
+                  : null,
+              onSetUp: () {
+                setState(() => _taskwarriorOut = false);
+                unawaited(_loadDevices());
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

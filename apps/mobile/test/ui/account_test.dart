@@ -741,6 +741,48 @@ void main() {
     expect(find.textContaining('Taskwarrior was signed out'), findsOneWidget);
   });
 
+  testWidgets('the new words show when the keyboard hid the key section', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..sessionsResult = [
+        ..._sessions,
+        _session(4, 'Taskwarrior', kind: 'token', scopes: const []),
+      ]
+      ..sessionsAfterRotate = _sessions
+      ..answer('keyWords', _words);
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    // A phone whose screen ends just under the button, as when the section
+    // is reached by scrolling down.
+    final replace = find.text('Replace encryption key');
+    final bottom = tester.getBottomLeft(replace).dy;
+    tester.view.physicalSize = Size(412 * 3, (bottom + 24) * 3);
+    await tester.pumpAndSettle();
+    await tester.tap(replace);
+    await tester.pumpAndSettle();
+    // The keyboard opens for the password: the screen's list gets shorter.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400 * 3);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    await tester.enterText(_passwordField, _password);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.widgetWithText(FilledButton, 'Replace key'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Your new encryption key, as 24 words:'), findsOneWidget);
+    expect(find.textContaining('Taskwarrior was signed out'), findsOneWidget);
+    // The revoked token's row is gone (the devices list was read again).
+    expect(find.text('Revoke'), findsNWidgets(2));
+  });
+
   testWidgets('a key replacement without Taskwarrior says nothing of it', (
     tester,
   ) async {
