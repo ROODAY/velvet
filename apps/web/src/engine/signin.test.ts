@@ -69,7 +69,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     parseKey: (text) => {
       const t = text.trim();
       if (t.startsWith("words ")) return { key: t.slice(6) };
-      if (t.length !== 43) throw err("invalid_input", "invalid input: not a key");
+      if (t.length !== 43) throw err("invalid_input", "not a key");
       return { key: t };
     },
     parsePairCode: () => ({ kind: "pair", server: SERVER, grant: "g", key: KEY }),
@@ -130,7 +130,7 @@ describe("sign-in", () => {
     const f = fakes({});
     expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "key", rotated: false });
     const e: unknown = await f.signIn.key("not a key").catch((x: unknown) => x);
-    expect(toErrorBody(e)).toEqual({ kind: "invalid_input", message: "invalid input: not a key" });
+    expect(toErrorBody(e)).toEqual({ kind: "invalid_input", message: "not a key" });
     expect(f.log).not.toContain("logout");
     expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
   });
@@ -261,14 +261,14 @@ describe("sign-in", () => {
 
   it("a refused rejoin onto no tasks asks to upload", async () => {
     const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: WRONG, server: SERVER, lastClientId: OTHER }, {}, {
-      rejoin: () => Promise.reject(err("invalid_input", "invalid input: no tasks", "no_tasks")),
+      rejoin: () => Promise.reject(err("invalid_input", "no tasks", "no_tasks")),
     });
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "upload" });
   });
 
   it("a join that needs a mode asks (rejoin only for a device that synced before)", async () => {
-    const f = fakes({}, {}, { joinSession: () => Promise.reject(err("invalid_input", "invalid input: x", "choose_join")) });
+    const f = fakes({}, {}, { joinSession: () => Promise.reject(err("invalid_input", "x", "choose_join")) });
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
   });

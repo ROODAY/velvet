@@ -117,7 +117,7 @@ class SignInEngine extends FakeEngineApi {
     super.parseKey(text);
     final t = text.trim();
     if (t.startsWith('words ')) return ParsedKeyDto(key: t.substring(6));
-    if (t.length != 43) throw err('invalid_input', 'invalid input: not a key');
+    if (t.length != 43) throw err('invalid_input', 'not a key');
     return ParsedKeyDto(key: t);
   }
 
@@ -343,7 +343,7 @@ void main() {
                 .having(
                   (e) => e.message,
                   'message',
-                  'invalid input: not a key',
+                  'not a key',
                 ),
           ),
         );
@@ -636,7 +636,7 @@ void main() {
       );
       f.engine.fail(
         'rejoin',
-        err('invalid_input', 'invalid input: no tasks', 'no_tasks'),
+        err('invalid_input', 'no tasks', 'no_tasks'),
       );
       await f.signIn.login(server, email, 'pw');
       expect(await f.signIn.key(key), const UploadStep());
@@ -648,7 +648,7 @@ void main() {
         final f = await fakes();
         f.engine.fail(
           'joinSession',
-          err('invalid_input', 'invalid input: x', 'choose_join'),
+          err('invalid_input', 'x', 'choose_join'),
         );
         await f.signIn.login(server, email, 'pw');
         expect(

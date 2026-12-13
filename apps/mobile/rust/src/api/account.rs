@@ -367,10 +367,7 @@ mod tests {
         let join = "prio://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
         let e = parse_pair_code(join).unwrap_err();
         assert_eq!(e.kind, "invalid_input");
-        assert_eq!(
-            e.message,
-            "invalid input: invalid pairing code: unknown kind of link"
-        );
+        assert_eq!(e.message, "invalid pairing code: unknown kind of link");
         assert_eq!(
             parse_pair_code("nope".into()).unwrap_err().kind,
             "invalid_input"

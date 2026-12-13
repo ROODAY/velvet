@@ -374,7 +374,7 @@ void main() {
         'parseKey',
         const PrioException(
           'invalid_input',
-          "invalid input: invalid key: these words have a typo: the checksum "
+          "invalid key: these words have a typo: the checksum "
               "doesn't match",
         ),
       )
@@ -382,7 +382,7 @@ void main() {
         'parseKey',
         const PrioException(
           'invalid_input',
-          'invalid input: invalid key: this is a pairing code: use it to set '
+          'invalid key: this is a pairing code: use it to set '
               'up the device, not as a key',
         ),
       )
@@ -464,7 +464,7 @@ void main() {
         'parsePairCode',
         const PrioException(
           'invalid_input',
-          'invalid input: invalid pairing code: not a Prio pairing code',
+          'invalid pairing code: not a Prio pairing code',
         ),
       );
     final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);

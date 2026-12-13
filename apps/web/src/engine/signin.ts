@@ -53,7 +53,7 @@ const NOT_PRIO = "That address isn't a Prio server.";
 const HAS_TASKS = "This account already has tasks: enter its 24 words or its key.";
 const DISABLED = "This account is disabled. Ask the server's operator.";
 
-const CANCELLED = "invalid input: the sign-in was cancelled";
+const CANCELLED = "the sign-in was cancelled";
 
 /** An error carrying a core error body as its message, so `toErrorBody` reads the kind (and code) back. */
 const coreError = (kind: string, message: string, code?: string) => new Error(JSON.stringify({ kind, message, ...(code !== undefined && { code }) }));
@@ -129,7 +129,7 @@ export function createSignIn(deps: SignInDeps) {
    */
   async function run(f: (p: Pending) => Promise<SignInStep>): Promise<SignInStep> {
     const p = pending;
-    if (p === null) throw coreError("invalid_input", "invalid input: no sign-in is in progress");
+    if (p === null) throw coreError("invalid_input", "no sign-in is in progress");
     try {
       const step = await f(p);
       if (step.step === "done" || step.step === "unconfirmed") pending = null;
@@ -364,7 +364,7 @@ export function createSignIn(deps: SignInDeps) {
 
   /** `signInContinue`: what each step accepts. */
   async function next(p: Pending, choice: "words_saved" | "upload" | JoinMode): Promise<SignInStep> {
-    const refuse = () => new Stay(coreError("invalid_input", `invalid input: ${choice} doesn't answer this step`));
+    const refuse = () => new Stay(coreError("invalid_input", `${choice} doesn't answer this step`));
     const step = p.step;
     switch (step?.step) {
       case "words":
@@ -405,7 +405,7 @@ export function createSignIn(deps: SignInDeps) {
     /** At the key step: the entered key. A key the core refuses (a 0.3.x key among them) stays on the step, with its error. */
     key(text: string): Promise<SignInStep> {
       return run(async (p) => {
-        if (p.step?.step !== "key") throw new Stay(coreError("invalid_input", "invalid input: no key is asked for"));
+        if (p.step?.step !== "key") throw new Stay(coreError("invalid_input", "no key is asked for"));
         let parsed: { key: string };
         try {
           parsed = deps.parseKey(text);

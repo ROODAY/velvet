@@ -381,6 +381,8 @@ fn pairing_code_at_the_key_prompt_points_to_join() {
         "{}",
         out.all()
     );
+    assert!(out.stderr.contains("invalid key:"), "{}", out.all());
+    assert!(!out.stderr.contains("invalid input:"), "{}", out.all());
     assert!(!out.all().contains("g123"), "{}", out.all());
     assert!(!a.join("account.json").exists());
 }

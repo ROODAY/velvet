@@ -170,7 +170,7 @@ describe("syncAttempt", () => {
   it("a pending key whose history has no tasks offers the upload", async () => {
     const f = fakes(
       { ...signedIn, pendingKey: { client_id: NEW_ID, old_client_id: ID, key: NEW_KEY } },
-      { me: () => Promise.resolve(me(NEW_ID)), rejoin: () => Promise.reject(err("invalid_input", "invalid input: no tasks", "no_tasks")) },
+      { me: () => Promise.resolve(me(NEW_ID)), rejoin: () => Promise.reject(err("invalid_input", "no tasks", "no_tasks")) },
     );
     expect((await syncAttempt(f.deps)).status).toBe("unknown_account");
   });
@@ -207,7 +207,7 @@ describe("syncAttempt", () => {
   it("a join that needs a choice is history_mismatch", async () => {
     const f = fakes(
       { ...signedIn, lastClientId: OTHER },
-      { joinSession: () => Promise.reject(err("invalid_input", "invalid input: choose how to join", "choose_join")) },
+      { joinSession: () => Promise.reject(err("invalid_input", "choose how to join", "choose_join")) },
     );
     expect((await syncAttempt(f.deps)).status).toBe("history_mismatch");
     expect(f.kv.get("lastClientId")).toBe(OTHER);

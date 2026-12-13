@@ -70,28 +70,24 @@ String _sentence(String s) {
 }
 
 /// A failed sign-in op as a sentence (the web's `signInErrorText`): "invalid
-/// input: invalid key: …" becomes "That isn't a valid key (…).", a bad
-/// pairing code likewise; other invalid input loses its prefix; anything
-/// else keeps its message. Only ever the exception's message.
+/// key: …" becomes "That isn't a valid key (…).", a bad pairing code
+/// likewise; other invalid input reads as a sentence; anything else keeps
+/// its message. Only ever the exception's message.
 String signInErrorText(Object e) {
   if (e is! PrioException) return "Couldn't sign in. Try again.";
   if (e.code == 'busy') return busyText;
   final m = e.message;
   final key = RegExp(
-    r'^invalid input: invalid key: (.*)$',
+    r'^invalid key: (.*)$',
     dotAll: true,
   ).firstMatch(m)?.group(1);
   if (key != null) return "That isn't a valid key ($key).";
   final code = RegExp(
-    r'^invalid input: invalid pairing code: (.*)$',
+    r'^invalid pairing code: (.*)$',
     dotAll: true,
   ).firstMatch(m)?.group(1);
   if (code != null) return "That isn't a valid pairing code ($code).";
-  final other = RegExp(
-    r'^invalid input: (.*)$',
-    dotAll: true,
-  ).firstMatch(m)?.group(1);
-  return other != null ? _sentence(other) : m;
+  return e.kind == 'invalid_input' ? _sentence(m) : m;
 }
 
 String _hostOf(String server) {

@@ -245,10 +245,7 @@ fn pair_code_round_trip() {
     let e = PrioWasm::parse_pair_code(join.clone()).expect_err("join");
     assert_eq!(err_kind(e), "invalid_input");
     let e = PrioWasm::parse_pair_code(join).expect_err("join");
-    assert_eq!(
-        err_message(e),
-        "invalid input: invalid pairing code: unknown kind of link"
-    );
+    assert_eq!(err_message(e), "invalid pairing code: unknown kind of link");
 
     let e = PrioWasm::parse_pair_code("nope".into()).expect_err("bad");
     assert_eq!(err_kind(e), "invalid_input");

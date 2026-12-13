@@ -198,7 +198,7 @@ const _hasTasks =
     'This account already has tasks: enter its 24 words or its key.';
 const _disabled = "This account is disabled. Ask the server's operator.";
 
-const _cancelled = 'invalid input: the sign-in was cancelled';
+const _cancelled = 'the sign-in was cancelled';
 
 PrioException _cancelledError() =>
     const PrioException('invalid_input', _cancelled);
@@ -313,7 +313,7 @@ class SignIn {
     if (p == null) {
       throw const PrioException(
         'invalid_input',
-        'invalid input: no sign-in is in progress',
+        'no sign-in is in progress',
       );
     }
     try {
@@ -648,7 +648,7 @@ class SignIn {
     _Stay refuse() => _Stay(
       PrioException(
         'invalid_input',
-        "invalid input: $choice doesn't answer this step",
+        "$choice doesn't answer this step",
       ),
     );
     final step = p.step;
@@ -735,7 +735,7 @@ class SignIn {
   Future<SignInStep> key(String text) => _run((p) async {
     if (p.step is! KeyStep) {
       throw const _Stay(
-        PrioException('invalid_input', 'invalid input: no key is asked for'),
+        PrioException('invalid_input', 'no key is asked for'),
       );
     }
     ParsedKeyDto parsed;

@@ -223,7 +223,7 @@ class FakeEngineApi implements EngineApi {
     if (m == null) {
       throw const PrioException(
         'invalid_input',
-        'invalid input: invalid server URL: must start with http:// or '
+        'invalid server URL: must start with http:// or '
             'https://',
       );
     }
@@ -449,7 +449,7 @@ class FakeEngineApi implements EngineApi {
     FakeCall('parsePairCode', args: {'text': text}),
     () => throw const PrioException(
       'invalid_input',
-      'invalid input: invalid pairing code: expected a prio:// link',
+      'invalid pairing code: expected a prio:// link',
     ),
   );
 

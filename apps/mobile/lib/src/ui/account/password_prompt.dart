@@ -12,18 +12,15 @@ import '../common/inline_error.dart';
 const wrongPasswordText = "That password isn't right.";
 
 /// A failed account request as a sentence (the web's `passwordErrorText`):
-/// a wrong password in Prio's words, invalid input without its prefix,
+/// a wrong password in Prio's words, invalid input as a sentence,
 /// anything else as its message. A non-Prio error gets a generic sentence:
 /// its text could carry a secret.
 String passwordErrorText(Object e) {
   if (e is! PrioException) return "Something went wrong. Try again.";
   if (e.code == 'wrong_password') return wrongPasswordText;
   if (e.code == 'busy') return busyText;
-  final other = RegExp(
-    r'^invalid input: (.*)$',
-    dotAll: true,
-  ).firstMatch(e.message)?.group(1);
-  if (other == null) return e.message;
+  if (e.kind != 'invalid_input') return e.message;
+  final other = e.message;
   if (other.isEmpty) return other;
   final t = other[0].toUpperCase() + other.substring(1);
   return RegExp(r'[.!?]$').hasMatch(t) ? t : '$t.';

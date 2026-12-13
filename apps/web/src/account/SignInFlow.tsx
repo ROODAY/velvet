@@ -47,18 +47,17 @@ const sentence = (s: string) => {
 };
 
 /**
- * A failed sign-in op as a sentence: "invalid input: invalid key: …" becomes "That isn't a valid key (…).", a bad
- * pairing code likewise; other invalid input loses its prefix; anything else keeps its message.
+ * A failed sign-in op as a sentence: "invalid key: …" becomes "That isn't a valid key (…).", a bad
+ * pairing code likewise; other invalid input reads as a sentence; anything else keeps its message.
  */
 export function signInErrorText(e: unknown): string {
   if (e instanceof EngineError && e.code === "busy") return BUSY_TEXT;
   const m = e instanceof Error ? e.message : String(e);
-  const key = /^invalid input: invalid key: (.*)$/s.exec(m)?.[1];
+  const key = /^invalid key: (.*)$/s.exec(m)?.[1];
   if (key !== undefined) return `That isn't a valid key (${key}).`;
-  const code = /^invalid input: invalid pairing code: (.*)$/s.exec(m)?.[1];
+  const code = /^invalid pairing code: (.*)$/s.exec(m)?.[1];
   if (code !== undefined) return `That isn't a valid pairing code (${code}).`;
-  const other = /^invalid input: (.*)$/s.exec(m)?.[1];
-  return other !== undefined ? sentence(other) : m;
+  return e instanceof EngineError && e.kind === "invalid_input" ? sentence(m) : m;
 }
 
 const hostOf = (server: string) => {
