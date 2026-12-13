@@ -17,12 +17,14 @@ export type Signed = { token: string; client_id: string; key_format: number; uid
 /**
  * Whether to ask what happens to this device's tasks before signing in to another account (the CLI's
  * `asks_about_other_account`): only when the device has local data; both uids known: they differ; else the last
- * client id differs from the account's. A never-synced device never asks.
+ * client id differs from the account's, unless `sameEmailAndServer` (the stored account's email, ignoring case, and
+ * server are the ones being signed in to: a key replacement elsewhere changed the client id, not the account). A
+ * never-synced device never asks.
  */
-export function asksAboutOtherAccount(hasLocal: boolean, lastUid: string | null, lastClient: string | null, uid: string | null, clientId: string): boolean {
+export function asksAboutOtherAccount(hasLocal: boolean, lastUid: string | null, lastClient: string | null, uid: string | null, clientId: string, sameEmailAndServer: boolean): boolean {
   if (!hasLocal) return false;
   if (lastUid !== null && uid !== null) return lastUid !== uid;
-  return lastClient !== null && lastClient !== clientId;
+  return !sameEmailAndServer && lastClient !== null && lastClient !== clientId;
 }
 
 /** What `parsePairCode` reads: a pairing code. */
@@ -214,7 +216,9 @@ export function createSignIn(deps: SignInDeps) {
     pending = { server, email, signed, signup, uid, confirmation, before, step: null };
     return run(async (p) => {
       // Before the key step, and before anything is uploaded or cleared: this device's tasks belong to another account.
-      const ask = asksAboutOtherAccount(await deps.hasLocalData(), await s.get("lastUid"), await lastClientId(), p.uid, signed.client_id);
+      const lastEmail = await s.get("lastEmail");
+      const sameEmailAndServer = lastEmail !== null && lastEmail.trim().toLowerCase() === p.email.trim().toLowerCase() && (await s.get("server")) === p.server;
+      const ask = asksAboutOtherAccount(await deps.hasLocalData(), await s.get("lastUid"), await lastClientId(), p.uid, signed.client_id, sameEmailAndServer);
       if (ask) {
         p.given = given;
         return { step: "other_account", other: (await s.get("lastEmail")) ?? null, email: p.email };

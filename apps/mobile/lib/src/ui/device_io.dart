@@ -23,7 +23,7 @@ abstract class DeviceIo {
   /// Writes [json] to a file called [fileName] and opens the share sheet.
   Future<void> shareFile(String fileName, String json);
 
-  /// Opens [url] in the person's browser.
+  /// Opens [url] in the person's browser. Throws when it can't be opened.
   Future<void> openUrl(Uri url);
 }
 
@@ -57,7 +57,8 @@ class PlatformIo implements DeviceIo {
 
   @override
   Future<void> openUrl(Uri url) async {
-    await launchUrl(url, mode: LaunchMode.externalApplication);
+    final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+    if (!opened) throw StateError("Couldn't open $url");
   }
 }
 

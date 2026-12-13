@@ -232,17 +232,21 @@ final class JoinChoice extends SignInChoice {
 /// Whether to ask what happens to this device's tasks before signing in to
 /// another account (the CLI's `asks_about_other_account`): only when the
 /// device has local data; both uids known: they differ; else the last client
-/// id differs from the account's. A never-synced device never asks.
+/// id differs from the account's, unless [sameEmailAndServer] (the stored
+/// account's email, ignoring case, and server are the ones being signed in
+/// to: a key replacement elsewhere changed the client id, not the account).
+/// A never-synced device never asks.
 bool asksAboutOtherAccount({
   required bool hasLocal,
   required String? lastUid,
   required String? lastClient,
   required String? uid,
   required String clientId,
+  required bool sameEmailAndServer,
 }) {
   if (!hasLocal) return false;
   if (lastUid != null && uid != null) return lastUid != uid;
-  return lastClient != null && lastClient != clientId;
+  return !sameEmailAndServer && lastClient != null && lastClient != clientId;
 }
 
 /// "N changes from this device were added after the key change."
@@ -477,12 +481,17 @@ class SignIn {
     return _run((p) async {
       // Before the key step, and before anything is uploaded or cleared:
       // this device's tasks belong to another account.
+      final lastEmail = settings.lastEmail;
       final ask = asksAboutOtherAccount(
         hasLocal: engine.hasLocalData(),
         lastUid: settings.lastUid,
         lastClient: settings.lastClientId,
         uid: p.uid,
         clientId: signed.clientId,
+        sameEmailAndServer:
+            lastEmail != null &&
+            lastEmail.trim().toLowerCase() == p.email.trim().toLowerCase() &&
+            settings.serverUrl == p.server,
       );
       if (ask) {
         p.given = given;

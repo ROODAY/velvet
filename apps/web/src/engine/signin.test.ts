@@ -524,6 +524,22 @@ describe("changesAdded", () => {
       expect((await half.signIn.login(SERVER, EMAIL, "pw")).step).toBe("other_account");
     });
 
+    it("missing_uid_same_email_and_server_does_not_ask", async () => {
+      // A key replacement elsewhere changed the client id; the same email on the same server is the same account.
+      const same = fakes({ lastClientId: OTHER, lastEmail: EMAIL.toUpperCase(), server: SERVER }, { local: true });
+      expect((await same.signIn.login(SERVER, EMAIL, "pw")).step).not.toBe("other_account");
+      const half = fakes({ lastUid: UID_A, lastClientId: OTHER, lastEmail: EMAIL, server: SERVER }, { local: true });
+      expect((await half.signIn.login(SERVER, EMAIL, "pw")).step).not.toBe("other_account");
+      // Another email, or another server, still asks.
+      const email = fakes({ lastClientId: OTHER, lastEmail: "first@example.test", server: SERVER }, { local: true });
+      expect((await email.signIn.login(SERVER, EMAIL, "pw")).step).toBe("other_account");
+      const server = fakes({ lastClientId: OTHER, lastEmail: EMAIL, server: "https://elsewhere.example/sync" }, { local: true });
+      expect((await server.signIn.login(SERVER, EMAIL, "pw")).step).toBe("other_account");
+      // Uids known on both sides still decide.
+      const uids = fakes({ lastUid: UID_A, lastClientId: OTHER, lastEmail: EMAIL, server: SERVER }, { local: true, uid: UID_B });
+      expect((await uids.signIn.login(SERVER, EMAIL, "pw")).step).toBe("other_account");
+    });
+
     it("a pairing code's key survives the question", async () => {
       const f = fakes(synced(), { local: true, uid: UID_B, ask: true });
       expect((await f.signIn.redeemCode("prio://pair?x")).step).toBe("other_account");

@@ -1150,6 +1150,63 @@ void main() {
       );
     });
 
+    test('missing_uid_same_email_and_server_does_not_ask', () async {
+      // A key replacement elsewhere changed the client id; the same email on
+      // the same server is the same account.
+      Future<SignInStep> loginWith(
+        Map<String, Object> prefs, {
+        String? uid,
+      }) async {
+        final f = await fakes(prefs: prefs, local: true, uid: uid);
+        return f.signIn.login(server, email, 'pw');
+      }
+
+      expect(
+        await loginWith({
+          'lastClientId': other,
+          'lastEmail': email.toUpperCase(),
+          'serverUrl': server,
+        }),
+        isNot(isA<OtherAccountStep>()),
+      );
+      expect(
+        await loginWith({
+          'lastUid': uidA,
+          'lastClientId': other,
+          'lastEmail': email,
+          'serverUrl': server,
+        }),
+        isNot(isA<OtherAccountStep>()),
+      );
+      // Another email, or another server, still asks.
+      expect(
+        await loginWith({
+          'lastClientId': other,
+          'lastEmail': 'first@example.test',
+          'serverUrl': server,
+        }),
+        isA<OtherAccountStep>(),
+      );
+      expect(
+        await loginWith({
+          'lastClientId': other,
+          'lastEmail': email,
+          'serverUrl': 'https://elsewhere.example/sync',
+        }),
+        isA<OtherAccountStep>(),
+      );
+      // Uids known on both sides still decide.
+      expect(
+        await loginWith({
+          'lastUid': uidA,
+          'lastClientId': other,
+          'lastEmail': email,
+          'serverUrl': server,
+        }, uid: uidB),
+        isA<OtherAccountStep>(),
+      );
+    });
+
     test("a pairing code's key survives the question", () async {
       final f = await fakes(prefs: synced(), local: true, uid: uidB, ask: true);
       expect(
