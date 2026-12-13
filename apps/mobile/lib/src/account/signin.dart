@@ -311,10 +311,7 @@ class SignIn {
   Future<SignInStep> _run(Future<SignInStep> Function(_Pending p) f) async {
     final p = _pending;
     if (p == null) {
-      throw const PrioException(
-        'invalid_input',
-        'no sign-in is in progress',
-      );
+      throw const PrioException('invalid_input', 'no sign-in is in progress');
     }
     try {
       final step = await f(p);
@@ -646,10 +643,7 @@ class SignIn {
   /// What each step accepts.
   Future<SignInStep> _next(_Pending p, SignInChoice choice) async {
     _Stay refuse() => _Stay(
-      PrioException(
-        'invalid_input',
-        "$choice doesn't answer this step",
-      ),
+      PrioException('invalid_input', "$choice doesn't answer this step"),
     );
     final step = p.step;
     switch (step) {
@@ -734,9 +728,7 @@ class SignIn {
   /// step, with its error.
   Future<SignInStep> key(String text) => _run((p) async {
     if (p.step is! KeyStep) {
-      throw const _Stay(
-        PrioException('invalid_input', 'no key is asked for'),
-      );
+      throw const _Stay(PrioException('invalid_input', 'no key is asked for'));
     }
     ParsedKeyDto parsed;
     try {

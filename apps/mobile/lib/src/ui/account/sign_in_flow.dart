@@ -733,6 +733,7 @@ class _KeyStepState extends State<_KeyStep> {
   /// space, so a key written one word per line stays words.
   Future<void> _pasteKey() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
     final text = data?.text?.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (text == null || text.isEmpty) return;
     final v = _key.value;

@@ -200,9 +200,12 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
           {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
           <Box sx={{ flex: 1 }} />
           {!isSubtask && (
-            <IconButton size="small" aria-label="Repeat" title={blocked ?? undefined} disabled={blocked !== null} onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
-              <Icon name="repeat" size={18} />
-            </IconButton>
+            // A disabled button gets no pointer events, so the span shows the reason (MUI's pattern).
+            <span title={blocked ?? undefined} style={{ display: "inline-flex" }}>
+              <IconButton size="small" aria-label="Repeat" disabled={blocked !== null} onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
+                <Icon name="repeat" size={18} />
+              </IconButton>
+            </span>
           )}
         </Box>
       </Box>

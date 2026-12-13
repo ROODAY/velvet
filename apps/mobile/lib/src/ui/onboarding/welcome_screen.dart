@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/engine.dart';
 import '../account/sign_in_flow.dart';
+import '../error_text.dart';
 import '../scope.dart';
 import '../theme.dart';
 import '../common/inline_error.dart';
@@ -29,7 +30,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       if (!mounted) return;
       setState(
         () => _error = e is PrioException
-            ? e.message
+            ? errorSentence(e)
             : "Couldn't switch to this device only. Try again.",
       );
       return;

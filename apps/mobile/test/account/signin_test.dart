@@ -340,11 +340,7 @@ void main() {
           throwsA(
             isA<PrioException>()
                 .having((e) => e.kind, 'kind', 'invalid_input')
-                .having(
-                  (e) => e.message,
-                  'message',
-                  'not a key',
-                ),
+                .having((e) => e.message, 'message', 'not a key'),
           ),
         );
         expect(f.log, isNot(contains('logout')));
@@ -634,10 +630,7 @@ void main() {
         },
         secrets: {'encryptionKey': wrong},
       );
-      f.engine.fail(
-        'rejoin',
-        err('invalid_input', 'no tasks', 'no_tasks'),
-      );
+      f.engine.fail('rejoin', err('invalid_input', 'no tasks', 'no_tasks'));
       await f.signIn.login(server, email, 'pw');
       expect(await f.signIn.key(key), const UploadStep());
     });
@@ -646,10 +639,7 @@ void main() {
       'a join that needs a mode asks (rejoin only for a device that synced before)',
       () async {
         final f = await fakes();
-        f.engine.fail(
-          'joinSession',
-          err('invalid_input', 'x', 'choose_join'),
-        );
+        f.engine.fail('joinSession', err('invalid_input', 'x', 'choose_join'));
         await f.signIn.login(server, email, 'pw');
         expect(
           await f.signIn.key(key),
