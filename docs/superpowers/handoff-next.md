@@ -71,7 +71,7 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts pl
 1. `prio account` shows `key format: 2`.
 2. Back up `<BASE_DOCKER_VOLUME_PATH>/prio-sync`.
 3. Merge, tag `v0.5.0`, then merge the compose PR (prio-server and prio-web `0.5.0`, and the stale `PRIO_CLIENT_ID` comment in `prio.yaml`).
-4. Run `bash intimidator/update-now.sh`.
+4. Run `bash <host>/update-now.sh`.
 5. Check that the CLI, web and Pixel sync.
 6. Install the 0.5.0 CLI and APK.
 
@@ -162,7 +162,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 
 **Release 0.4.0 notes** (plan 5; also in its PR body):
 - **Accounts:** email and password sign in, a separate encryption key decrypts. Devices are set up with a code from a signed-in device. Settings → Account and devices covers password, devices, agent tokens, the key and Taskwarrior.
-- **0.3 keys and links are no longer accepted.** Upgrading a 0.3 server and its devices: [`docs/self-hosting.md#upgrading-from-03`](../self-hosting.md#upgrading-from-03). One device signs in with a CLI built from the `migrate-from-0.3` tag, and the others are set up from it.
+- **0.3 keys and links are no longer accepted.** Upgrading a 0.3 server and its devices: [`docs/self-hosting.md#upgrading-from-03`](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03) (as of v0.4.0). One device signs in with a CLI built from the `migrate-from-0.3` tag, and the others are set up from it.
 - **prio-push is renamed prio-server** (`ghcr.io/rooday/prio-server`) and now serves sync itself: no separate sync server. Old push registrations are lost; prio-push was never deployed.
 - **`ALLOW_ANY_CLIENT` is gone.** A client id no account owns is refused; `admin orphans` lists such data.
 
@@ -255,7 +255,7 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - **Docs:** the manual checklist's Android section and D now run on accounts (C2, C7, C10-C14, Android in D).
 
 **What plan 5 did** ([plan](plans/2026-12-12-accounts-5-deploy.md)):
-- **Deploy files:** `deploy/docker-compose.yml` and the Caddyfile run prio-server (service `server`, `/sync/*` stripped to it, data at `/data`, runs as uid 65532); `docs/self-hosting.md` is rewritten for accounts, with [Upgrading from 0.3](../self-hosting.md#upgrading-from-03).
+- **Deploy files:** `deploy/docker-compose.yml` and the Caddyfile run prio-server (service `server`, `/sync/*` stripped to it, data at `/data`, runs as uid 65532); `docs/self-hosting.md` is rewritten for accounts, with [Upgrading from 0.3](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03) (as of v0.4.0).
 - **Legacy removed:** `prio1:` keys and `prio://join` links in core, CLI, wasm, bridge, web and Android (pasting one shows a "Prio 0.3" message); the hidden CLI commands `key-generate`, `key-set` and `key-info`, `--key`/`PRIO_SYNC_KEY` and `sync.key`; `SyncMode::Plain` in the apps; `ALLOW_ANY_CLIENT` in the server, CI and the tests (an old `.env` that sets it is ignored); `prio server <url>` (it points to `prio login --server`). Each client deletes a leftover 0.3 key (`sync.key`, `syncKey`, `prioKey`) after a sign-in and on removing the device's data.
 - **Rehearsal:** the 0.3.1 → 0.4 upgrade, run on throwaway data, both the owner's bind-mount setup and the generic named volume, through to the key replacement: [`docs/testing/migration-0.3-rehearsal.md`](../testing/migration-0.3-rehearsal.md).
 - **Release prep:** prio-server and prio-cli are `0.4.0` (`info` and the index page read it), the app is `0.4.0+3`.

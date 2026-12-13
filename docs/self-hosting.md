@@ -279,7 +279,10 @@ Then run `task sync`.
 
 `prio taskwarrior --print` prints the three settings instead, for a
 Taskwarrior on another machine. Use it in WSL too: a Windows `prio` writes a
-Windows path in the `include` line, which a Taskwarrior in WSL can't read.
+Windows path in the `include` line, which a Taskwarrior in WSL can't read. A
+`taskwarrior.rc` already in the CLI's data folder is updated too, so the local
+Taskwarrior keeps working. Every run, `--print` included, makes a new token and
+removes the previous run's, which signs out the Taskwarrior that used it.
 
 **In the app**, open **Settings → Account and devices → Taskwarrior** and choose
 **Set up Taskwarrior**. After your password, it shows the three settings with
