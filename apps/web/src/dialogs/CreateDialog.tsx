@@ -14,6 +14,7 @@ import { checkRepeat } from "./checkRepeat";
 import { DateField } from "./DateField";
 import { RepeatDialog } from "./RepeatDialog";
 import { TimeField } from "./TimeField";
+import { errorText } from "../lib/errorText";
 
 type Props = { open: boolean; lists: ListSummary[]; now: Date; tz: string; onClose(): void };
 
@@ -63,7 +64,7 @@ function Body({ lists, now, tz, onClose }: Props) {
       });
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   };

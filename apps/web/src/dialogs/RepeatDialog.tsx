@@ -24,6 +24,7 @@ import type { Weekday } from "../core/generated/Weekday";
 import { WEEKDAY_CODES, WEEKDAY_NAMES, defaultForm, formToRule, nthLabel, ruleToForm, type RepeatForm } from "../lib/repeat";
 import { DateField } from "./DateField";
 import { TimeField } from "./TimeField";
+import { errorText } from "../lib/errorText";
 
 type Props = {
   open: boolean;
@@ -83,7 +84,7 @@ function Body({ rule, when, now, tz, onDone, onRemove, onClose }: Props) {
       const failed = await onDone(formToRule(form, startsYmd), partsToWhen({ ymd: startsYmd, time }, tz));
       if (typeof failed === "string") setError(failed);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

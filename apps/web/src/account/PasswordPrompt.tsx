@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from "@mui/material";
 import { BUSY_TEXT, EngineError } from "../engine/rpc";
+import { errorText } from "../lib/errorText";
 
 export const WRONG_PASSWORD = "That password isn't right.";
 
@@ -11,10 +12,7 @@ export const WRONG_PASSWORD = "That password isn't right.";
 export function passwordErrorText(e: unknown): string {
   if (e instanceof EngineError && e.code === "wrong_password") return WRONG_PASSWORD;
   if (e instanceof EngineError && e.code === "busy") return BUSY_TEXT;
-  const m = e instanceof Error ? e.message : String(e);
-  if (!(e instanceof EngineError && e.kind === "invalid_input")) return m;
-  const t = m.charAt(0).toUpperCase() + m.slice(1);
-  return /[.!?]$/.test(t) ? t : `${t}.`;
+  return errorText(e);
 }
 
 type Props = {

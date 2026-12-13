@@ -994,10 +994,15 @@ void main() {
     await pumpPrio(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(find.widgetWithText(TextField, 'Add details'), 'x');
-    engine.failNext = const PrioException('invalid_input', 'bad thing.');
+    engine.failNext = const PrioException(
+      'invalid_input',
+      "a task with subtasks can't repeat",
+    );
     await _back(tester);
     expect(
-      find.textContaining('bad thing. Go back again to discard'),
+      find.text(
+        "A task with subtasks can't repeat. Go back again to discard your changes.",
+      ),
       findsOneWidget,
     );
     expect(find.byTooltip('Create new task'), findsNothing);
@@ -1019,7 +1024,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(TextButton, 'Save'));
     await tester.pumpAndSettle();
-    expect(find.text('nope, not valid'), findsOneWidget);
+    expect(find.text('Nope, not valid.'), findsOneWidget);
   });
 
   test('next_whole_hour_clamps_at_23', () {

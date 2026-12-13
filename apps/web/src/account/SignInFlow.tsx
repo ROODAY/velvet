@@ -25,6 +25,7 @@ import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
 import { StrengthMeter, longEnough } from "./StrengthMeter";
+import { errorText } from "../lib/errorText";
 
 export const SAVE_WORDS = "Save these in your password manager. Without them, nobody can recover your tasks.";
 const ROTATED = "This account's encryption key was replaced on another device: enter the new one.";
@@ -41,11 +42,6 @@ export const REJOIN = {
   help: "This device's changes since it last synced are added to the account's tasks. Use this when they're the same tasks under a new key.",
 };
 
-const sentence = (s: string) => {
-  const t = s.charAt(0).toUpperCase() + s.slice(1);
-  return /[.!?]$/.test(t) ? t : `${t}.`;
-};
-
 /**
  * A failed sign-in op as a sentence: "invalid key: …" becomes "That isn't a valid key (…).", a bad
  * pairing code likewise; other invalid input reads as a sentence; anything else keeps its message.
@@ -57,7 +53,7 @@ export function signInErrorText(e: unknown): string {
   if (key !== undefined) return `That isn't a valid key (${key}).`;
   const code = /^invalid pairing code: (.*)$/s.exec(m)?.[1];
   if (code !== undefined) return `That isn't a valid pairing code (${code}).`;
-  return e instanceof EngineError && e.kind === "invalid_input" ? sentence(m) : m;
+  return errorText(e);
 }
 
 const hostOf = (server: string) => {

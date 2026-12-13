@@ -13,6 +13,7 @@ import '../../account/account_service.dart'
     show busyText, replacedElsewhereText;
 import '../../account/signin.dart';
 import '../../core/engine.dart';
+import '../error_text.dart';
 import '../../rust/api/types.dart';
 import '../onboarding/mismatch_choices.dart'
     show
@@ -63,12 +64,6 @@ const joinOptions = [
 /// The rejoin choice, the web's `REJOIN`: first, when the sign-in offers it.
 const rejoinOption = JoinOption(JoinModeDto.rejoin, rejoinLabel, rejoinHelp);
 
-String _sentence(String s) {
-  if (s.isEmpty) return s;
-  final t = s[0].toUpperCase() + s.substring(1);
-  return RegExp(r'[.!?]$').hasMatch(t) ? t : '$t.';
-}
-
 /// A failed sign-in op as a sentence (the web's `signInErrorText`): "invalid
 /// key: …" becomes "That isn't a valid key (…).", a bad pairing code
 /// likewise; other invalid input reads as a sentence; anything else keeps
@@ -87,7 +82,7 @@ String signInErrorText(Object e) {
     dotAll: true,
   ).firstMatch(m)?.group(1);
   if (code != null) return "That isn't a valid pairing code ($code).";
-  return e.kind == 'invalid_input' ? _sentence(m) : m;
+  return errorSentence(e);
 }
 
 String _hostOf(String server) {

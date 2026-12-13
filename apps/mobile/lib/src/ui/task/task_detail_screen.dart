@@ -10,6 +10,7 @@ import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
+import '../error_text.dart';
 import '../home/chips.dart' show deadlineIcon;
 import '../home/task_row.dart';
 import '../scope.dart';
@@ -193,7 +194,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         showNote(
           messenger,
           f.kind == 'invalid_input'
-              ? "${f.message} Go back again to discard your changes."
+              ? '${failureSentence(f)} Go back again to discard your changes.'
               : "Couldn't save changes. Go back again to discard your changes.",
         );
       },

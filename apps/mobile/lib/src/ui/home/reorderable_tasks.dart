@@ -6,6 +6,7 @@ import '../../rust/api/types.dart';
 import '../../util/moves.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
+import '../error_text.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'task_row.dart';
@@ -345,7 +346,9 @@ class _ReorderableTasksState extends State<ReorderableTasks>
       CommandDto.moveTask(id: id, to: to),
       failed: (f) => showNote(
         messenger,
-        f.kind == 'invalid_input' ? f.message : 'Couldn\'t move the task',
+        f.kind == 'invalid_input'
+            ? failureSentence(f)
+            : 'Couldn\'t move the task',
       ),
     );
   }

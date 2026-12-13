@@ -4,6 +4,7 @@ import { SignInFlow, type SignInStart } from "../account/SignInFlow";
 import type { ServerInfo } from "../engine/rpc";
 import { ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
+import { errorText } from "../lib/errorText";
 
 /** The centred card the welcome screen and the link pages are drawn in. */
 export function OnboardingCard({ title, children }: { title: string; children: ReactNode }) {
@@ -59,7 +60,7 @@ export function Welcome({ onPaired, onSigningIn }: { onPaired(): void; onSigning
       await engine.call({ op: "setLocalOnly" });
       onPaired();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     }
   };
 

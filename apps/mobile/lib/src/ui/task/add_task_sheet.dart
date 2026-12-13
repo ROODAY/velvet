@@ -4,6 +4,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../common/run_command.dart';
+import '../error_text.dart';
 import '../scope.dart';
 import 'date_fields.dart' show OutlinedInputChip;
 import 'date_time_picker.dart';
@@ -114,7 +115,7 @@ class _AddSheetState extends State<_AddSheet> {
           setState(() {
             _busy = false;
             _error = f.kind == 'invalid_input'
-                ? f.message
+                ? failureSentence(f)
                 : "Couldn't add the task";
           });
         }

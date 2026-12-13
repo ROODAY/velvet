@@ -5,6 +5,7 @@ import type { ImportReport } from "../core/generated/ImportReport";
 import { localTz, todayYmd } from "../lib/dateLabels";
 import type { EngineClient } from "../engine/client";
 import { useEngine } from "../state/EngineProvider";
+import { errorText } from "../lib/errorText";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -42,7 +43,7 @@ export function ExportButton() {
     try {
       await downloadExport(engine);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -71,7 +72,7 @@ export function ImportExport() {
     try {
       await f();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
