@@ -348,11 +348,67 @@ fn json_never_shows_secrets() {
     let text = v.to_string();
     let token = rc_token(d, &srv.url);
     assert!(!text.contains(&token) && !text.contains(&raw), "{text}");
+}
 
-    // --print with --json: still no secrets, and no rc file named.
-    let v = tw_json(d, &home, &["--print"]);
-    assert_eq!(v["rc_file"], serde_json::Value::Null);
-    assert!(!v.to_string().contains(&raw), "{v}");
+#[test]
+fn print_conflicts_with_json_and_yes() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let (d, acct, _) = cli_device(&srv);
+    let d = d.path();
+    let home = Home::with_taskrc("");
+    for args in [
+        &["--json", "taskwarrior", "--print"][..],
+        &["taskwarrior", "--print", "--yes"],
+    ] {
+        let env = home.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let out = run_env(d, args, "", &env);
+        assert_ne!(out.code, 0, "{args:?}: {}", out.all());
+        assert!(out.stderr.contains("cannot be used with"), "{}", out.all());
+    }
+    assert!(taskwarrior_tokens(&acct).is_empty());
+    assert!(!rc_file(d).exists());
+}
+
+#[test]
+fn print_keeps_local_rc_working() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let (d, acct, raw) = cli_device(&srv);
+    let d = d.path();
+    let home = Home::with_taskrc("");
+    tw_ok(d, &home, &["--yes"]);
+    let first = rc_token(d, &srv.url);
+    // The new token is printed on purpose, and the rc file holds it after
+    // the run, so this run skips `run_env`'s check and checks stderr here.
+    let mut cmd = assert_cmd::Command::cargo_bin("prio").unwrap();
+    for v in ENV {
+        cmd.env_remove(v);
+    }
+    for (k, v) in home.env() {
+        cmd.env(k, v);
+    }
+    let out = cmd
+        .arg("--data")
+        .arg(d)
+        .args(["taskwarrior", "--print"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let second = rc_token(d, &srv.url);
+    assert_ne!(second, first);
+    for secret in [&first, &second, &raw] {
+        assert!(!stderr.contains(secret.as_str()), "{stderr}");
+    }
+    let rc = std::fs::read_to_string(rc_file(d)).unwrap();
+    assert_eq!(rc, format!("{FIRST_LINE}\n{stdout}"));
+    assert!(stdout.contains(&format!("/s/{second}/")), "{stdout}");
+    assert_eq!(taskwarrior_tokens(&acct).len(), 1);
 }
 
 #[test]

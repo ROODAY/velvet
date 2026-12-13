@@ -9,7 +9,7 @@ use account_cmd::{LoginArgs, LoginMode, SyncMode};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use files::create_data_dir;
 use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use prio_core::index::Index;
@@ -250,8 +250,9 @@ enum Cmd {
     Taskwarrior {
         /// Print the three settings instead of writing `taskwarrior.rc` (for
         /// a Taskwarrior on another machine, or in WSL). They hold the
-        /// token and the key.
-        #[arg(long)]
+        /// token and the key. A `taskwarrior.rc` already here is updated
+        /// too, so it keeps working.
+        #[arg(long, conflicts_with = "yes")]
         print: bool,
         /// Add the include line to the taskrc without asking.
         #[arg(long)]
@@ -334,8 +335,21 @@ enum KeyCmd {
     },
 }
 
+/// The command line. `--json` is global, which clap's `conflicts_with` on a
+/// subcommand's argument doesn't see, so `--print` checks it here.
+fn parse() -> Result<Cli, clap::Error> {
+    let cli = Cli::try_parse()?;
+    if cli.json && matches!(cli.cmd, Cmd::Taskwarrior { print: true, .. }) {
+        return Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "the argument '--print' cannot be used with '--json'",
+        ));
+    }
+    Ok(cli)
+}
+
 fn main() {
-    let cli = match Cli::try_parse() {
+    let cli = match parse() {
         Ok(c) => c,
         Err(e) => {
             let code = i32::from(e.use_stderr());

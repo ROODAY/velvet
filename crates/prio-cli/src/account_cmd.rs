@@ -1482,7 +1482,8 @@ fn home_dir() -> Option<PathBuf> {
 
 /// `prio taskwarrior [--print] [--yes]`: sets Taskwarrior up as a device.
 /// A new agent token (`sync`, never expiring), its settings in
-/// `taskwarrior.rc` (or printed, with `--print`), the earlier token
+/// `taskwarrior.rc` (printed instead with `--print`, which conflicts with
+/// `--json` and `--yes`), the earlier token
 /// removed, and an `include` line for `taskwarrior.rc` in the taskrc.
 pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Result<()> {
     let s = signed(dir)?;
@@ -1495,11 +1496,11 @@ pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Resu
         .await
         .map_err(|e| s.err(dir, e))?;
     let settings = taskwarrior::settings(&s.server, &t.token, &client_id.to_string(), &key);
-    let rc_file = if print {
-        None
-    } else {
+    let path = dir.join(files::TASKWARRIOR_RC_FILE);
+    // With `--print`, a `taskwarrior.rc` already here gets the new token
+    // too (one token per CLI), so the local Taskwarrior keeps working.
+    if !print || path.exists() {
         let text = format!("{TASKWARRIOR_RC_FIRST_LINE}\n{}", settings.taskrc());
-        let path = dir.join(files::TASKWARRIOR_RC_FILE);
         let written = files::write_private(
             dir,
             files::TASKWARRIOR_RC_FILE,
@@ -1511,24 +1512,16 @@ pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Resu
             let _ = s.api.revoke(&s.session, t.id).await;
             return Err(e);
         }
-        Some(std::path::absolute(&path).unwrap_or(path))
-    };
+    }
     // After the new settings are written, so Taskwarrior always has a
     // token that works.
     replace_taskwarrior_token(dir, &s, t.id).await?;
-    let Some(rc_file) = rc_file else {
-        if json {
-            return print_json(&serde_json::json!({
-                "rc_file": null,
-                "token_id": t.id,
-                "token_name": TOKEN_NAME,
-                "taskrc": null,
-                "taskrc_changed": false,
-            }));
-        }
+    if print {
+        // `--print` conflicts with `--json`.
         print!("{}", settings.taskrc());
         return Ok(());
-    };
+    }
+    let rc_file = std::path::absolute(&path).unwrap_or(path);
     let line = taskrc::include_line(&rc_file);
     let found = taskrc::find_taskrc(&env, home_dir().as_deref());
     let mut changed = false;

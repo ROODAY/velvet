@@ -10,17 +10,21 @@ pub const INCLUDE_COMMENT: &str = "# Prio sync (prio taskwarrior)";
 /// Taskwarrior's own order: $TASKRC, else ~/.taskrc, else
 /// $XDG_CONFIG_HOME/task/taskrc (XDG default ~/.config). Taskwarrior 3.4.2's
 /// `task diag` lists the same three, in this order
-/// (docs/testing/taskwarrior-3.4.md). Only existing files count. `env` and
-/// `home` are injected for tests.
+/// (docs/testing/taskwarrior-3.4.md). A set (non-empty) $TASKRC is used
+/// alone: when that file is missing there is no taskrc, since Taskwarrior
+/// reads no other. Otherwise only existing files count. `env` and `home`
+/// are injected for tests.
 pub fn find_taskrc(env: &dyn Fn(&str) -> Option<String>, home: Option<&Path>) -> Option<PathBuf> {
     let var = |name: &str| {
         env(name)
             .filter(|v| !v.trim().is_empty())
             .map(PathBuf::from)
     };
+    if let Some(named) = var("TASKRC") {
+        return named.is_file().then_some(named);
+    }
     let xdg = var("XDG_CONFIG_HOME").or_else(|| home.map(|h| h.join(".config")));
     [
-        var("TASKRC"),
         home.map(|h| h.join(".taskrc")),
         xdg.map(|x| x.join("task").join("taskrc")),
     ]
@@ -115,11 +119,12 @@ mod tests {
         let dot = home.join(".taskrc");
         let xdg_rc = xdg.join("task/taskrc");
         let default_xdg = home.join(".config/task/taskrc");
+        let with_xdg = env_of(&[("XDG_CONFIG_HOME", &xdg)]);
         let with_all = env_of(&[("TASKRC", &named), ("XDG_CONFIG_HOME", &xdg)]);
         let no_vars = env_of(&[]);
 
         // Nothing exists yet.
-        assert_eq!(find_taskrc(&with_all, Some(&home)), None);
+        assert_eq!(find_taskrc(&with_xdg, Some(&home)), None);
         assert_eq!(find_taskrc(&no_vars, None), None);
 
         // XDG_CONFIG_HOME, else ~/.config.
@@ -128,16 +133,17 @@ mod tests {
             find_taskrc(&no_vars, Some(&home)),
             Some(default_xdg.clone())
         );
-        assert_eq!(find_taskrc(&with_all, Some(&home)), None);
+        assert_eq!(find_taskrc(&with_xdg, Some(&home)), None);
         std::fs::write(&xdg_rc, "").unwrap();
-        assert_eq!(find_taskrc(&with_all, Some(&home)), Some(xdg_rc.clone()));
+        assert_eq!(find_taskrc(&with_xdg, Some(&home)), Some(xdg_rc.clone()));
 
         // ~/.taskrc comes before XDG.
         std::fs::write(&dot, "").unwrap();
-        assert_eq!(find_taskrc(&with_all, Some(&home)), Some(dot.clone()));
+        assert_eq!(find_taskrc(&with_xdg, Some(&home)), Some(dot.clone()));
         assert_eq!(find_taskrc(&no_vars, Some(&home)), Some(dot.clone()));
 
-        // $TASKRC comes first.
+        // A set $TASKRC is used alone: missing, there is no taskrc.
+        assert_eq!(find_taskrc(&with_all, Some(&home)), None);
         std::fs::write(&named, "").unwrap();
         assert_eq!(find_taskrc(&with_all, Some(&home)), Some(named.clone()));
 
