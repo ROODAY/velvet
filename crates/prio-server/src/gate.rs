@@ -5,7 +5,7 @@
 //! account's client id, or its pending rotation id when this session began
 //! the rotation. A session URL whose token was dropped,
 //! `<prefix>/s/v1/client/*`, answers `401 sign_in_required`
-//! ([`token_missing`]).
+//! ([`token_missing`]), as does 0.4's plain route, `<prefix>/v1/client/*`.
 //!
 //! While email confirmation is on, an unconfirmed account gets `403
 //! email_unconfirmed`; decoys' sessions get the same answer always.
@@ -193,8 +193,9 @@ pub(crate) async fn recheck_write(
 }
 
 /// `<prefix>/s/v1/client/*`: a session URL without its token, as
-/// Taskwarrior sends when `sync.server.url` lacks its trailing slash.
-/// Answers as a signed-out sync would, not `404`.
+/// Taskwarrior sends when `sync.server.url` lacks its trailing slash; and
+/// `<prefix>/v1/client/*`, 0.4's plain route. Answers as a signed-out sync
+/// would, not `404`, which Taskwarrior reads as "no new versions".
 pub(crate) async fn token_missing() -> Response {
     refuse(StatusCode::UNAUTHORIZED, "sign_in_required")
 }

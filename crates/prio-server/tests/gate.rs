@@ -284,20 +284,22 @@ async fn session_cannot_reach_another_accounts_client() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn plain_route_is_gone() {
-    let f = fixture(|_| {}).await;
-    let client = Uuid::new_v4();
-    let account = f.account(client).await;
-    let (_, token) = f.session(&account).await;
-    assert_eq!(
-        add_version(&f.s(&token), client, Uuid::nil())
-            .await
-            .status(),
-        200
-    );
-    // The account's own client id, without a session.
-    for resp in all_four(&f.server.base, client).await {
-        assert_eq!(resp.status(), 404, "{}", resp.url().path());
+async fn plain_route_answers_401() {
+    // 0.4's plain route is gone. It answers as a signed-out sync would, not
+    // `404`, which Taskwarrior 3.4 reads as "no new versions".
+    for prefix in ["", "/sync"] {
+        let f = fixture(|c| c.prefix = prefix.into()).await;
+        let client = Uuid::new_v4();
+        let account = f.account(client).await;
+        let (_, token) = f.session(&account).await;
+        assert_eq!(
+            add_version(&f.s(&token), client, Uuid::nil())
+                .await
+                .status(),
+            200
+        );
+        // The account's own client id, without a session.
+        assert_all_refused(&f.server.base, client, 401, "sign_in_required").await;
     }
 }
 

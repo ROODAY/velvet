@@ -58,7 +58,7 @@ const SCHEMA_V1: &str = "
         CHECK ((kind = 'decoy') = (account_id IS NULL))
     );
     CREATE INDEX sessions_account ON sessions (account_id);
-    -- For the plain route's decoy lookups (gone in version 3; kept).
+    -- The plain route looks up the client ids no account owns here.
     CREATE INDEX sessions_decoy ON sessions (decoy_client_id) WHERE kind = 'decoy';
     -- `created_by` is NULL for an operator's invite.
     CREATE TABLE invites (

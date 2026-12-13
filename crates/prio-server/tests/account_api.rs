@@ -17,6 +17,17 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+/// 0.4's `prio_core::account::Me`, whose `allow_taskwarrior` has no default.
+#[derive(serde::Deserialize)]
+#[allow(dead_code)]
+struct Me04 {
+    email: String,
+    email_verified: bool,
+    client_id: Uuid,
+    key_format: u8,
+    allow_taskwarrior: bool,
+}
+
 /// Longer than the tests' 300 ms coalescing window.
 const SETTLE: Duration = Duration::from_millis(600);
 
@@ -377,8 +388,23 @@ async fn token_scopes_are_enforced() {
     fields.sort();
     assert_eq!(
         fields,
-        ["client_id", "email", "email_verified", "key_format"]
+        [
+            "allow_taskwarrior",
+            "client_id",
+            "email",
+            "email_verified",
+            "key_format"
+        ]
     );
+    // 0.4 clients require `allow_taskwarrior`; it stays `false` until 1.0.
+    assert_eq!(me.body["allow_taskwarrior"], json!(false));
+    let old: Me04 = serde_json::from_value(me.body.clone()).unwrap();
+    assert!(!old.allow_taskwarrior);
+    assert_eq!(old.key_format, 2);
+    // And 0.5's `Me` ignores it.
+    let new: prio_core::account::Me = serde_json::from_value(me.body.clone()).unwrap();
+    assert_eq!(new.email, "ana@example.com");
+    assert_eq!(new.key_format, 2);
     // The session list shows the token's scopes and marks the caller.
     let list = get(&s, "sessions", Some(&reader)).await;
     let list = list.body.as_array().unwrap();
@@ -736,10 +762,10 @@ async fn taskwarrior_switch_is_gone() {
 
     let on = post(&s, "taskwarrior", Some(&device), json!({ "on": true })).await;
     assert_eq!(on.status, 404, "{}", on.body);
-    // Nor is there a plain route to open.
+    // Nor is there a plain route to open: it answers as a signed-out sync.
     assert_eq!(
         add_version(&s.base, client, Uuid::nil()).await.status(),
-        404
+        401
     );
 }
 

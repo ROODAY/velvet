@@ -8,7 +8,8 @@
 //! Routes, under the configured prefix (`PREFIX`, default empty):
 //! - `GET <prefix>/`: `Prio server v<version>`;
 //! - `<prefix>/s/{token}/v1/client/*`: the sync protocol (`sync::api`) for a
-//!   session, behind the `gate`;
+//!   session, behind the `gate`; `<prefix>/s/v1/client/*` and 0.4's plain
+//!   route, `<prefix>/v1/client/*`, answer `401 sign_in_required`;
 //! - `<prefix>/account/api/*`: the account API (`accounts::api`);
 //! - `POST`/`DELETE <prefix>/push/register`: add or remove the calling
 //!   session's push registration.
@@ -214,6 +215,7 @@ impl PrioServer {
         let sync = Router::new()
             .nest("/s/{token}", by_session)
             .route("/s/v1/client/{*rest}", any(gate::token_missing))
+            .route("/v1/client/{*rest}", any(gate::token_missing))
             .layer(middleware::map_response(sync::api::no_store));
         let under_prefix = Router::new()
             .route(
