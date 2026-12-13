@@ -69,6 +69,11 @@ export type AccountState = {
 
 /** Where a sign-in stands: every sign-in op resolves with the next step. */
 export type SignInStep =
+  /**
+   * This device's tasks last synced with another account (`other`: its email, null when unknown); `email` is the
+   * account being signed in to. `signInContinue` takes `add_local` or `remove_local`; back or cancel drops the sign-in.
+   */
+  | { step: "other_account"; other: string | null; email: string }
   /** The account has tasks: enter its 24 words or its key. `rotated`: its key was replaced on another device. */
   | { step: "key"; rotated: boolean }
   /** A new key: show its words; `signInContinue {choice: "words_saved"}` goes on. */
@@ -136,7 +141,7 @@ export type Request = { id: number } & (
   | { op: "redeemCode"; code: string }
   /** At the `key` step: 24 words or the raw key. */
   | { op: "signInKey"; key: string }
-  | { op: "signInContinue"; choice: "words_saved" | "upload" | JoinMode }
+  | { op: "signInContinue"; choice: "words_saved" | "upload" | "add_local" | "remove_local" | JoinMode }
   /** Drops a sign-in in progress: its session is revoked, nothing is stored. */
   | { op: "signInCancel" }
   /** Signs out (the session is revoked when the server answers); `removeData` also empties this device. */

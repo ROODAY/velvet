@@ -26,6 +26,10 @@ type Opts = {
   rightKey?: string;
   ask?: boolean;
   pendingUpload?: string | null;
+  /** This device holds a task or list. */
+  local?: boolean;
+  /** The uid the server sends for the account. */
+  uid?: string;
 };
 
 /** Fake settings and core: every request and every stored setting is logged, in order. */
@@ -43,7 +47,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     return del(name);
   };
   const right = opts.rightKey ?? KEY;
-  const signed = { token: TOKEN, client_id: ID, key_format: 2 };
+  const signed = { token: TOKEN, client_id: ID, key_format: 2, ...(opts.uid !== undefined && { uid: opts.uid }) };
   const deps: SignInDeps = {
     settings: createSettings(kv),
     deviceName: "Prio web on Chrome, Windows",
@@ -95,6 +99,11 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
       return Promise.resolve();
     },
     pendingUpload: () => Promise.resolve(opts.pendingUpload ?? null),
+    hasLocalData: () => Promise.resolve(opts.local ?? false),
+    clear: () => {
+      log.push("clear");
+      return Promise.resolve();
+    },
     ...over,
   };
   return { kv: kv.data, log, settings: deps.settings, signIn: createSignIn(deps) };
@@ -177,7 +186,7 @@ describe("sign-in", () => {
     const f = fakes({}, { info: { email_confirmation: true } });
     expect(await f.signIn.signup(SERVER, EMAIL, "pw", null)).toEqual({ step: "words", words: "words of the new key" });
     expect(await f.signIn.continue("words_saved")).toEqual({ step: "unconfirmed" });
-    expect(stored(f)).toEqual(["account", "encryptionKey", "server", "session"]);
+    expect(stored(f)).toEqual(["account", "encryptionKey", "lastEmail", "server", "session"]);
     expect(f.log.filter((l) => l.startsWith("put ")).at(-1)).toBe("put session");
     expect(f.log).not.toContain("logout");
   });
@@ -292,7 +301,7 @@ describe("sign-in", () => {
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
     const puts = f.log.filter((l) => l.startsWith("put "));
-    expect(puts).toEqual(["put encryptionKey", "put account", "put lastClientId", "put server", "put session"]);
+    expect(puts).toEqual(["put encryptionKey", "put account", "put lastClientId", "put lastEmail", "put server", "put session"]);
     expect(f.kv.has("pendingKey")).toBe(true);
   });
 
@@ -428,5 +437,106 @@ describe("changesAdded", () => {
   it("counts", () => {
     expect(changesAdded(1)).toBe("1 change from this device was added after the key change.");
     expect(changesAdded(3)).toBe("3 changes from this device were added after the key change.");
+  });
+
+  // The cross-account question (the CLI's asks_about_other_account).
+  describe("other account", () => {
+    const UID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const UID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const synced = (over: Partial<SettingsMap> = {}): Partial<SettingsMap> => ({ lastUid: UID_A, lastEmail: "first@example.test", lastClientId: OTHER, ...over });
+    const asked = { step: "other_account", other: "first@example.test", email: EMAIL };
+
+    it("asks_when_local_tasks_last_synced_another_account", async () => {
+      const f = fakes(synced(), { local: true, uid: UID_B });
+      expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual(asked);
+      // Nothing was probed, checked, uploaded or cleared, and nothing is stored.
+      expect(f.log).toEqual(["login"]);
+      expect(f.kv.get("lastUid")).toBe(UID_A);
+    });
+
+    it("says another account when no email is stored", async () => {
+      const f = fakes({ lastUid: UID_A }, { local: true, uid: UID_B });
+      expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ ...asked, other: null });
+    });
+
+    it("add_local_continues_the_usual_path", async () => {
+      const f = fakes(synced(), { local: true, uid: UID_B, ask: true });
+      await f.signIn.login(SERVER, EMAIL, "pw");
+      expect(await f.signIn.continue("add_local")).toEqual({ step: "key", rotated: false });
+      expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
+      expect(f.log).not.toContain("clear");
+    });
+
+    it("remove_local_clears_before_joining", async () => {
+      const f = fakes(synced(), { local: true, uid: UID_B });
+      await f.signIn.login(SERVER, EMAIL, "pw");
+      expect(await f.signIn.continue("remove_local")).toEqual({ step: "key", rotated: false });
+      expect(f.log).not.toContain("clear"); // not before the key is verified
+      expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
+      expect(f.log.indexOf("clear")).toBeGreaterThan(f.log.indexOf("check right"));
+      expect(f.log.indexOf("clear")).toBeLessThan(f.log.findIndex((l) => l.startsWith("join")));
+      expect(f.log).toContain("join last=null mode=null");
+      expect(f.kv.get("lastUid")).toBe(UID_B);
+      expect(f.kv.get("lastEmail")).toBe(EMAIL);
+    });
+
+    it("remove_local does not clear while an upload to another server is pending", async () => {
+      const f = fakes(synced(), { local: true, uid: UID_B, pendingUpload: "https://elsewhere.example.com/sync" });
+      await f.signIn.login(SERVER, EMAIL, "pw");
+      await f.signIn.continue("remove_local");
+      expect(await f.signIn.key(KEY)).toEqual({ step: "upload_pending", server: "https://elsewhere.example.com/sync" });
+      expect(f.log).not.toContain("clear");
+    });
+
+    it("cancel_stores_nothing", async () => {
+      const f = fakes(synced(), { local: true, uid: UID_B });
+      await f.signIn.login(SERVER, EMAIL, "pw");
+      await f.signIn.cancel();
+      expect(f.log).toContain("logout");
+      expect(f.log).not.toContain("clear");
+      expect(stored(f)).toEqual(["lastClientId", "lastEmail", "lastUid"]);
+    });
+
+    it("no_question_after_a_key_replacement", async () => {
+      // Same account (uid), new client id.
+      const f = fakes(synced({ lastUid: UID_A }), { local: true, uid: UID_A });
+      expect((await f.signIn.login(SERVER, EMAIL, "pw")).step).not.toBe("other_account");
+    });
+
+    it("no_question_for_a_never_synced_device", async () => {
+      const f = fakes({}, { local: true, uid: UID_B });
+      expect((await f.signIn.login(SERVER, EMAIL, "pw")).step).toBe("key");
+    });
+
+    it("no_question_without_local_data", async () => {
+      const f = fakes(synced(), { local: false, uid: UID_B });
+      expect((await f.signIn.login(SERVER, EMAIL, "pw")).step).toBe("key");
+    });
+
+    it("missing_uid_falls_back_to_last_client_id", async () => {
+      // A 0.5 server sends no uid: a different last client id asks, the same one does not.
+      const asks = fakes({ lastClientId: OTHER }, { local: true });
+      expect((await asks.signIn.login(SERVER, EMAIL, "pw")).step).toBe("other_account");
+      const same = fakes({ lastClientId: ID }, { local: true });
+      expect((await same.signIn.login(SERVER, EMAIL, "pw")).step).not.toBe("other_account");
+      // A stored uid with no uid from the server falls back the same way.
+      const half = fakes({ lastUid: UID_A, lastClientId: OTHER }, { local: true });
+      expect((await half.signIn.login(SERVER, EMAIL, "pw")).step).toBe("other_account");
+    });
+
+    it("a pairing code's key survives the question", async () => {
+      const f = fakes(synced(), { local: true, uid: UID_B, ask: true });
+      expect((await f.signIn.redeemCode("prio://pair?x")).step).toBe("other_account");
+      expect(await f.signIn.continue("add_local")).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
+    });
+
+    it("stores lastUid and lastEmail only when the sign-in completes", async () => {
+      const f = fakes({}, { uid: UID_B });
+      await f.signIn.login(SERVER, EMAIL, "pw");
+      expect(stored(f)).toEqual([]);
+      await f.signIn.key(KEY);
+      expect(f.kv.get("lastUid")).toBe(UID_B);
+      expect(f.kv.get("lastEmail")).toBe(EMAIL);
+    });
   });
 });

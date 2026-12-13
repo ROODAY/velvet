@@ -565,3 +565,34 @@ test("a failed join shows the error and a retry succeeds", async ({ freshPage: a
     await b.context().close();
   }
 });
+
+test("signing in to a second account asks about this device's tasks", async ({ freshPage: a }) => {
+  const first = await accountWithTask(a);
+  // A second account, made in another browser; it holds no tasks.
+  const b = await secondBrowser(a);
+  try {
+    const second = await signUp(b);
+    // Sign out of the first account, keeping this device's tasks.
+    await a.evaluate(() => window.__prio!.call({ op: "signOut", removeData: false }));
+    await expect(exactTitle(a, "From A")).toBeVisible();
+    await a.getByRole("button", { name: "Settings" }).click();
+    const settings = a.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Sign in" }).click();
+    await settings.getByRole("textbox", { name: "Email" }).fill(second.email);
+    await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await settings.getByRole("button", { name: "Sign in" }).click();
+    const ask = a.getByRole("dialog", { name: "This device has tasks from another account" });
+    await expect(ask).toBeVisible();
+    await expect(ask.getByText(`The tasks on this device last synced with ${first.email}. What should happen to them before you sign in to ${second.email}?`)).toBeVisible();
+    await expect(ask.getByRole("button", { name: `Add them to ${second.email}` })).toBeVisible();
+    await expect(ask.getByRole("button", { name: "Cancel" })).toBeVisible();
+    await ask.getByRole("button", { name: "Remove them from this device" }).click();
+    // The key step comes next; nothing is cleared until the key is verified.
+    await settings.locator("input, textarea").and(settings.getByLabel("Encryption key")).fill(await wordsOf(b, second.password));
+    await settings.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => account(a)).toMatchObject({ email: second.email, signedIn: true });
+    await expect(exactTitle(a, "From A")).toHaveCount(0);
+  } finally {
+    await b.context().close();
+  }
+});

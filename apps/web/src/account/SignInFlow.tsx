@@ -256,6 +256,18 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
         return <KeyStep rotated={step.rotated} busy={busy} status={status("Checking your key…")} error={errorLine} buttons={buttons} onSubmit={(key) => void run({ op: "signInKey", key })} />;
       case "words":
         return <WordsStep words={step.words} busy={busy} status={status("Setting up…")} error={errorLine} buttons={buttons} onSubmit={() => void run({ op: "signInContinue", choice: "words_saved" })} />;
+      case "other_account":
+        return (
+          <OtherAccountStep
+            other={step.other}
+            email={step.email}
+            busy={busy}
+            status={status("Signing in…")}
+            error={errorLine}
+            onCancel={back}
+            onChoose={(choice) => void run({ op: "signInContinue", choice })}
+          />
+        );
       case "question":
         return (
           <QuestionStep
@@ -559,6 +571,47 @@ function WordsStep({ words, busy, status, error, buttons, onSubmit }: StepProps 
         "Cancel",
       )}
     </>
+  );
+}
+
+/** This device's tasks last synced with another account: add them to this one, remove them, or cancel. */
+function OtherAccountStep({
+  other,
+  email,
+  busy,
+  status,
+  error,
+  onCancel,
+  onChoose,
+}: {
+  other: string | null;
+  email: string;
+  busy: boolean;
+  status: React.ReactNode;
+  error: React.ReactNode;
+  onCancel(): void;
+  onChoose(choice: "add_local" | "remove_local"): void;
+}) {
+  return (
+    <Dialog open onClose={busy ? undefined : onCancel} maxWidth="xs" fullWidth aria-labelledby="other-account-title">
+      <DialogTitle id="other-account-title">This device has tasks from another account</DialogTitle>
+      <DialogContent>
+        <Typography>{`The tasks on this device last synced with ${other ?? "another account"}. What should happen to them before you sign in to ${email}?`}</Typography>
+        {status}
+        {error}
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: "wrap" }}>
+        <Button onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button disabled={busy} onClick={() => onChoose("remove_local")}>
+          Remove them from this device
+        </Button>
+        <Button variant="contained" disabled={busy} onClick={() => onChoose("add_local")}>
+          {`Add them to ${email}`}
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 
