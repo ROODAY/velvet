@@ -224,10 +224,32 @@ docker compose up -d
 
 - **prio-web and prio-server:** pick the newest version from
   [Releases](https://github.com/ROODAY/prio/releases), and take a backup first.
-  Use the same version for both. From 0.4, read
-  [Upgrading from 0.4](#upgrading-from-04) first.
+  Use the same version for both. From 0.5, read
+  [Upgrading from 0.5](#upgrading-from-05) first; from 0.4, read
+  [Upgrading from 0.4](#upgrading-from-04) too.
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
+
+## Upgrading from 0.5
+
+0.6.0 moves the account database to schema version 4 (each account gets a
+stable id) on its first start. That is one-way: 0.5.0 can't open it afterwards
+("the database has schema version 4; this build knows up to 3").
+
+1. **Stop the server and back up the `sync-data` volume** (see
+   [Backups](#backups)). This is the way back: to roll back, restore the backup
+   and run 0.5.0 again. Changes made after the upgrade are lost then.
+2. **Change both image tags** in `docker-compose.yml` to `0.6.0`, then
+   `docker compose pull` and `docker compose up -d`.
+3. **Check:** `docker compose logs server` shows `prio-server listening` and no
+   error, `docker compose exec server prio-server admin list` shows your
+   accounts, and your devices sync. Devices that still run 0.5 keep syncing;
+   update them when you like.
+
+0.6.0 also adds two memory limits, `HASH_CONCURRENCY` and
+`SYNC_WRITE_BUDGET_MIB` (see [Run your server](#run-your-server)). Past them a
+request waits up to 5 seconds, then gets `503` with `Retry-After: 5`; the
+clients retry on their own.
 
 ## Upgrading from 0.4
 

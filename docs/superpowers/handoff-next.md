@@ -5,14 +5,19 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts pl
 
 ## Next: planning
 
-**No plan is in progress.** Accounts (D, plans 1–5) and the cleanup (plan 6) are done. The next agent's job is to go through everything still open in this file and turn it into new plans with the owner:
-1. Read the open sections: B (instant sync, phone side), C (scroll smoothness), billing (the owner's next priority; no spec yet), Deferred from plan 3, plan 5 and plan 6, Known follow-ups (from A), and Smaller loose ends.
-2. Check each item against `main`; drop what's done or no longer applies.
-3. Group the rest into a few plan-sized themes (items, parts touched, risks, owner decisions or new dependencies needed; no time estimates) and recommend an order.
-4. The owner picks; then brainstorm, spec, plan, and run it with subagent-driven development in a worktree under `C:\Users\<you>\Code\worktrees\`.
+**Plan 1 of the hosted service is built on `feat/hosted-billing`** (worktree `C:\Users\<you>\Code\worktrees\prio-hosted`; release 0.6.0). **Spec:** [`specs/2026-12-13-hosted-billing-design.md`](specs/2026-12-13-hosted-billing-design.md). **Plan:** [`plans/2026-12-13-hosted-1-readiness.md`](plans/2026-12-13-hosted-1-readiness.md). It built: schema 4 (account `uid`, `pending_purges`), `HASH_CONCURRENCY` and `SYNC_WRITE_BUDGET_MIB` with a 503 busy answer, IPv6 /64 rate-limit keys, a sweeper for expired sessions and used links, per-client write locks with retried purges, the cross-account question on the CLI, web and Android, and license notices with an About section. Versions are bumped to 0.6.0 (the app `0.6.0+5`).
+
+What's next:
+1. Plan 1's full verification (suites, manual pass in Chrome and the emulator), then its PR and green CI. Tagging `v0.6.0` and deploying are the owner's steps (upgrade notes: `docs/self-hosting.md` → "Upgrading from 0.5"; schema 4 is one-way, so back up first).
+2. **Plan 2: billing on the server.** Written when its turn comes, from the same spec. Confirm Managed Payments' country coverage and its availability to US sellers on Stripe's page then.
+3. Still open from the planning round, as their own themes (T3–T6): instant sync (B below), sync robustness and UX bugs, hygiene (the deferred and loose-end lists below), scroll smoothness (C below).
+4. Parked: an F-Droid release (a ZXing-based scanner in place of `mobile_scanner`, F-Droid's source packaging; F-Droid has no billing), and whether the Manage subscription and Support Prio links may stay if the app ever goes to Google Play.
+
+Confirm the order with the owner before starting.
 
 ## State of the world
 
+- **In progress: 0.6.0** (hosted service plan 1, on `feat/hosted-billing`, not yet merged; see "Next: planning" above).
 - **Released: v0.4.0** (2026-12-13), the signed tag on `main` at the merge of #26 (`404359a`). CI published `ghcr.io/rooday/prio-server` and `ghcr.io/rooday/prio-web` as `0.4.0`, `0.4` and `latest`, and the GitHub release has the signed APKs. The signed tag `migrate-from-0.3` marks the last commit whose CLI signs in with a 0.3 key (only the owner's migration needed it).
 - **Merged, release pending: 0.5.0** (plan 6, #28, merge `2b40dab`). Versions are bumped (prio-server and prio-cli `0.5.0`, the app `0.5.0+4`, `deploy/docker-compose.yml` on `0.5.0`). Tagging `v0.5.0` and deploying are the owner's steps (the runbook is in #28's description): check the tags and releases page, and ask the owner before relying on it.
 - **Previous release: v0.3.1.** It's tagged on `main`, at the merge of #9.

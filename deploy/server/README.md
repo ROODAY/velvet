@@ -195,6 +195,10 @@ install upgrades through prio-server 0.4.x first, as described
 
 ### Upgrading the account database
 
+0.6.0 moves it to schema version 4 (a stable id per account). After that, 0.5.0 refuses the
+database ("the database has schema version 4; this build knows up to 3"), so take a backup first.
+Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-05).
+
 0.5.0 moves `prio-server.sqlite3` to schema version 3 on its first start. It refuses to start if
 an account is still on key format 1 ("the database has accounts on key format 1; upgrade through
 prio-server 0.4.x and run `prio key rotate` on each, then start 0.5"), and changes nothing then.
