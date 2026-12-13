@@ -8,6 +8,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../account/account_service.dart'
     show busyText, replacedElsewhereText;
@@ -728,6 +729,25 @@ class _KeyStepState extends State<_KeyStep> {
     super.dispose();
   }
 
+  /// Pastes the clipboard at the selection with each run of whitespace as one
+  /// space, so a key written one word per line stays words.
+  Future<void> _pasteKey() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (text == null || text.isEmpty) return;
+    final v = _key.value;
+    final sel = v.selection.isValid
+        ? v.selection
+        : TextSelection.collapsed(offset: v.text.length);
+    final next = v.text.replaceRange(sel.start, sel.end, text);
+    setState(() {
+      _key.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: sel.start + text.length),
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -747,6 +767,27 @@ class _KeyStepState extends State<_KeyStep> {
           enabled: !widget.busy,
           autofocus: true,
           obscureText: !_shown,
+          // An obscured field is single-line, and Flutter drops newlines from
+          // what is pasted into one (its single-line formatter runs before any
+          // of ours), which would glue words pasted one per line. Paste from
+          // the menu turns them into spaces instead.
+          contextMenuBuilder: (context, editable) =>
+              AdaptiveTextSelectionToolbar.buttonItems(
+                anchors: editable.contextMenuAnchors,
+                buttonItems: [
+                  for (final item in editable.contextMenuButtonItems)
+                    if (item.type == ContextMenuButtonType.paste)
+                      ContextMenuButtonItem(
+                        type: item.type,
+                        onPressed: () {
+                          editable.hideToolbar();
+                          _pasteKey();
+                        },
+                      )
+                    else
+                      item,
+                ],
+              ),
           keyboardType: secretFieldKeyboard,
           autocorrect: false,
           enableSuggestions: false,

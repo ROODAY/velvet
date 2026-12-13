@@ -368,6 +368,40 @@ void main() {
     secret(_keyField);
   });
 
+  testWidgets('a key pasted one word per line keeps its word breaks', (
+    tester,
+  ) async {
+    final engine = _engine();
+    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await _tapText(tester, 'Sign in');
+    await _fill(tester);
+    await _tap(tester, _submit);
+    var clip = '';
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+      if (c.method == 'Clipboard.getData') return {'text': clip};
+      if (c.method == 'Clipboard.hasStrings') return {'value': true};
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    Future<void> paste(String text) async {
+      clip = text;
+      await tester.longPress(_keyField);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Paste'));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await paste('a\nb');
+    expect(tester.widget<TextField>(_keyField).controller!.text, 'a b');
+    await tester.enterText(_keyField, '');
+    await paste(_words.replaceAll(' ', '\n'));
+    await _tapText(tester, 'Continue');
+    expect(engine.callsTo('parseKey').single.args['text'], _words);
+  });
+
   testWidgets('key_field_is_obscured_with_toggle', (tester) async {
     await pumpPrio(tester, _engine(), mode: DeviceMode.welcome);
     await _tapText(tester, 'Sign in');

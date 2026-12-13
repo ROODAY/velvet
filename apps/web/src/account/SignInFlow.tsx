@@ -467,6 +467,16 @@ function KeyStep({ rotated, busy, status, error, buttons, onSubmit }: StepProps 
         label="Encryption key"
         value={key}
         onChange={(e) => setKey(e.target.value)}
+        onPaste={(e) => {
+          // A single-line input drops newlines from a paste, gluing words written one per line.
+          const text = e.clipboardData.getData("text");
+          if (!/\s/.test(text.trim())) return;
+          e.preventDefault();
+          const el = e.target as HTMLInputElement;
+          const [from, to] = [el.selectionStart ?? key.length, el.selectionEnd ?? key.length];
+          const pasted = text.trim().replace(/\s+/g, " ");
+          setKey(key.slice(0, from) + pasted + key.slice(to));
+        }}
         type={shown ? "text" : "password"}
         fullWidth
         size="small"

@@ -171,6 +171,28 @@ test("key field is masked until Show key", async ({ freshPage: a }) => {
   }
 });
 
+test("a key pasted one word per line keeps its word breaks and signs in", async ({ freshPage: a }) => {
+  const { email, password } = await accountWithTask(a);
+  const words = await wordsOf(a, password);
+  const b = await secondBrowser(a);
+  try {
+    await signIn(b, email, password);
+    const field = b.locator("input, textarea").and(b.getByLabel("Encryption key"));
+    await field.focus();
+    await field.evaluate((el, text) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, words.split(" ").join("\n"));
+    await b.getByRole("button", { name: "Show key" }).click();
+    await expect(field).toHaveValue(words);
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(taskTitle(b, "From A")).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await b.context().close();
+  }
+});
+
 test("sign in on a second browser with the words syncs the tasks", async ({ freshPage: a }) => {
   const { email, password } = await accountWithTask(a);
   const words = await wordsOf(a, password);
