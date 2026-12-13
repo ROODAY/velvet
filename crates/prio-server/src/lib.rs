@@ -148,10 +148,34 @@ impl AppState {
         };
         tokio::spawn(async move {
             if let Err(e) = mailer.send(&to, subject, &body).await {
-                warn!(error = %e, subject, "sending email failed");
+                // Transport errors can echo the address; keep it out of logs.
+                let redacted = redact_recipient(&format!("{e:#}"), &to);
+                warn!(error = %redacted, subject, "sending email failed");
             }
         });
     }
+}
+
+/// How long the sweeper keeps used invites, email tokens and pairing grants.
+const DEAD_ROW_KEEP_USED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// `text` with every occurrence of the address `to` (ASCII case-insensitive)
+/// replaced by `<recipient>`.
+fn redact_recipient(text: &str, to: &str) -> String {
+    if to.is_empty() {
+        return text.to_string();
+    }
+    // ASCII lowercasing keeps byte offsets, so matches map back onto `text`.
+    let (hay, needle) = (text.to_ascii_lowercase(), to.to_ascii_lowercase());
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(i) = hay[at..].find(&needle) {
+        out.push_str(&text[at..at + i]);
+        out.push_str("<recipient>");
+        at += i + needle.len();
+    }
+    out.push_str(&text[at..]);
+    out
 }
 
 impl PrioServer {
@@ -278,7 +302,8 @@ impl PrioServer {
         });
     }
 
-    /// Deletes expired registrations, decoys older than `UNCONFIRMED_DAYS`,
+    /// Deletes expired registrations, expired sessions, invites, email tokens
+    /// and pairing grants that expired or were used over 7 days ago, decoys older than `UNCONFIRMED_DAYS`,
     /// and, while confirmation is on, accounts whose address is still
     /// unconfirmed that long (freeing the address), with the data of a
     /// rotation it left pending. An unconfirmed account that has sync data
@@ -297,6 +322,24 @@ impl PrioServer {
             Ok(0) => {}
             Ok(n) => info!(removed = n, "expired decoy sessions removed"),
             Err(e) => warn!(error = %e, "removing decoy sessions failed"),
+        }
+        match state
+            .db
+            .delete_dead_rows(state.now_ms(), ms(DEAD_ROW_KEEP_USED))
+            .await
+        {
+            Ok(d) => {
+                if d.sessions + d.invites + d.email_tokens + d.grants > 0 {
+                    info!(
+                        sessions = d.sessions,
+                        invites = d.invites,
+                        email_tokens = d.email_tokens,
+                        grants = d.grants,
+                        "expired sessions and used or expired links removed"
+                    );
+                }
+            }
+            Err(e) => warn!(error = %e, "removing expired sessions and links failed"),
         }
         if !state.confirmation_on() {
             return;
@@ -405,6 +448,22 @@ mod tests {
     use super::*;
 
     const DEV: &str = "6f1c3c1e-4b7a-4b8e-9d0a-1c2b3d4e5f60";
+
+    #[test]
+    fn redact_recipient_replaces_every_occurrence_ignoring_case() {
+        assert_eq!(
+            redact_recipient(
+                "bad rcpt Ana@Example.com; ana@example.COM gone",
+                "ana@example.com"
+            ),
+            "bad rcpt <recipient>; <recipient> gone"
+        );
+        assert_eq!(
+            redact_recipient("no address", "ana@example.com"),
+            "no address"
+        );
+        assert_eq!(redact_recipient("x", ""), "x");
+    }
 
     #[test]
     fn short_hides_the_id() {

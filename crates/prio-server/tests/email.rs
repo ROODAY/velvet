@@ -435,6 +435,54 @@ async fn confirmation_off_or_no_smtp_keeps_409_email_taken() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_sweeper_removes_expired_sessions_and_links() {
+    use prio_server::accounts::db::SessionKind;
+    use prio_server::accounts::scopes::Scopes;
+    let m = mailing(false, false).await;
+    let s = &m.server;
+    let account = s.account(Uuid::new_v4()).await;
+    let now = now_ms();
+    let hour = 60 * 60 * 1000;
+    let (dead, _) =
+        s.db.create_session(
+            account.id,
+            SessionKind::Token,
+            "t",
+            Scopes::SYNC,
+            Some(now + hour),
+            now,
+        )
+        .await
+        .unwrap();
+    s.db.create_invite(None, now + hour, now).await.unwrap();
+    s.db.create_email_token(account.id, EmailPurpose::Verify, now + hour, now)
+        .await
+        .unwrap();
+    s.service.sweep().await;
+    assert!(
+        s.db.sessions(account.id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|x| x.id == dead.id)
+    );
+    m.clock.advance(HOUR * 2);
+    s.service.sweep().await;
+    assert!(
+        s.db.sessions(account.id)
+            .await
+            .unwrap()
+            .iter()
+            .all(|x| x.id != dead.id)
+    );
+    let again = s.db.delete_dead_rows(now + 3 * hour, 0).await.unwrap();
+    assert_eq!(
+        (again.sessions, again.invites, again.email_tokens),
+        (0, 0, 0)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn unconfirmed_accounts_expire_and_free_the_address() {
     let m = mailing(true, true).await;
     let s = &m.server;

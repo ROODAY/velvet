@@ -355,6 +355,15 @@ pub struct Db {
 
 const ACCOUNT: &str = "a.id, a.email, a.email_verified, a.password_hash, a.client_id, \
                        a.key_format, a.disabled, a.created_ms, a.uid";
+/// What [`Db::delete_dead_rows`] deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeadRows {
+    pub sessions: usize,
+    pub invites: usize,
+    pub email_tokens: usize,
+    pub grants: usize,
+}
+
 const SESSION: &str = "s.id, s.account_id, s.kind, s.name, s.scopes, s.expires_ms, \
                        s.created_ms, s.last_used_ms";
 /// Columns read by [`session_row`].
@@ -868,6 +877,35 @@ impl Db {
                 "DELETE FROM sessions WHERE kind = 'decoy' AND created_ms < ?1",
                 [before_ms],
             )?)
+        })
+        .await
+    }
+
+    /// Deletes what can no longer be used: `token` and `device` sessions that
+    /// expired before `now_ms` (their registrations and grants go with them
+    /// by `ON DELETE CASCADE`), and invites, email tokens and pairing grants
+    /// that expired, or were used more than `keep_used_ms` ago. Decoys are
+    /// left to [`Db::delete_decoys`].
+    pub async fn delete_dead_rows(&self, now_ms: i64, keep_used_ms: i64) -> Result<DeadRows> {
+        self.run(move |conn| {
+            let used_before = now_ms - keep_used_ms;
+            let sessions = conn.execute(
+                "DELETE FROM sessions
+                 WHERE kind IN ('token', 'device') AND expires_ms IS NOT NULL AND expires_ms < ?1",
+                [now_ms],
+            )?;
+            let dead = |table: &str| {
+                conn.execute(
+                    &format!("DELETE FROM {table} WHERE expires_ms < ?1 OR used_ms < ?2"),
+                    params![now_ms, used_before],
+                )
+            };
+            Ok(DeadRows {
+                sessions,
+                invites: dead("invites")?,
+                email_tokens: dead("email_tokens")?,
+                grants: dead("pairing_grants")?,
+            })
         })
         .await
     }
@@ -1429,6 +1467,117 @@ mod tests {
         assert_eq!(db.delete_decoys(NOW).await.unwrap(), 0);
         assert_eq!(db.delete_decoys(NOW + 1).await.unwrap(), 1);
         assert_eq!(db.lookup_session(&decoy_token, NOW).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn sweep_deletes_expired_tokens_and_used_links() {
+        const DAY: i64 = 24 * 60 * MIN;
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let mk = |expires: Option<i64>| {
+            db.create_session(a.id, SessionKind::Token, "t", Scopes::SYNC, expires, NOW)
+        };
+        let (dead, _) = mk(Some(NOW + MIN)).await.unwrap();
+        let (live, live_token) = mk(Some(NOW + 10 * DAY)).await.unwrap();
+        let (forever, _) = mk(None).await.unwrap();
+        let (device, _) = device(&db, a.id).await;
+        for s in [dead.id, live.id] {
+            db.run(move |c| {
+                c.execute(
+                    "INSERT INTO registrations
+                         (account_id, session_id, transport, endpoint, updated_at, seq)
+                     VALUES (1, ?1, 'unifiedpush', 'https://push.example.com/x', 0, 0)",
+                    [s],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        let now = NOW + 9 * DAY;
+        let week = 7 * DAY;
+        let (_, old_invite) = db
+            .create_invite(Some(a.id), NOW + 30 * DAY, NOW)
+            .await
+            .unwrap();
+        let (_, new_invite) = db
+            .create_invite(Some(a.id), NOW + 30 * DAY, NOW)
+            .await
+            .unwrap();
+        let (_, unused) = db
+            .create_invite(Some(a.id), NOW + 30 * DAY, NOW)
+            .await
+            .unwrap();
+        db.run({
+            let (o, n) = (hash_token(&old_invite), hash_token(&new_invite));
+            move |c| {
+                use_invite(c, &o, NOW)?;
+                use_invite(c, &n, now - DAY)
+            }
+        })
+        .await
+        .unwrap();
+        db.create_email_token(a.id, EmailPurpose::Verify, NOW + MIN, NOW)
+            .await
+            .unwrap();
+        let (g, _) = db
+            .create_pairing_grant(a.id, live.id, NOW + MIN, NOW)
+            .await
+            .unwrap();
+
+        let d = db.delete_dead_rows(now, week).await.unwrap();
+        assert_eq!(
+            d,
+            DeadRows {
+                sessions: 1,
+                invites: 1,
+                email_tokens: 1,
+                grants: 1
+            }
+        );
+        let kept: Vec<i64> = db
+            .sessions(a.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        assert!(kept.contains(&live.id) && kept.contains(&forever.id) && kept.contains(&device.id));
+        assert!(!kept.contains(&dead.id));
+        assert!(
+            db.session_by_token(&live_token, now)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        // The dead token's registration is gone with it, the live one's stays.
+        let regs: Vec<i64> = db
+            .run(|c| {
+                let mut st = c.prepare("SELECT session_id FROM registrations")?;
+                Ok(st
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(regs, vec![live.id]);
+        // Invites: the 1-day-old used one and the unused one remain.
+        let left: i64 = db
+            .run(|c| Ok(c.query_row("SELECT COUNT(*) FROM invites", [], |r| r.get(0))?))
+            .await
+            .unwrap();
+        assert_eq!(left, 2);
+        let _ = (unused, g);
+        // Nothing more to delete.
+        assert_eq!(
+            db.delete_dead_rows(now, week).await.unwrap(),
+            DeadRows {
+                sessions: 0,
+                invites: 0,
+                email_tokens: 0,
+                grants: 0
+            }
+        );
     }
 
     #[tokio::test]
