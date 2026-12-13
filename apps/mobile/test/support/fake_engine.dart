@@ -459,6 +459,27 @@ class FakeEngineApi implements EngineApi {
     () => 'prio://pair?server=$server&grant=$grant&key=$key',
   );
 
+  /// Default: the core's shape, the token in the url's path.
+  @override
+  TaskwarriorSettingsDto taskwarriorSettings(
+    String server,
+    String token,
+    String clientId,
+    String key,
+  ) => _next(
+    FakeCall(
+      'taskwarriorSettings',
+      server: server,
+      clientId: clientId,
+      args: {'token': token, 'key': key},
+    ),
+    () => TaskwarriorSettingsDto(
+      serverUrl: '$server/s/$token/',
+      clientId: clientId,
+      encryptionSecret: key,
+    ),
+  );
+
   /// Default: strong (4), no warning.
   @override
   StrengthDto strength(String password, List<String> inputs) => _next(

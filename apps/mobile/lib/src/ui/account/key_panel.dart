@@ -1,7 +1,10 @@
 // Settings → Account and devices → Encryption key: show, replace, and
 // cancel a pending replacement. The port of the web's `KeyPanel.tsx`, copy
 // included. The key and the words live only in this widget's state while
-// shown: Hide, Done and leaving the screen (dispose) drop them.
+// shown: Hide, Done and leaving the screen (dispose) drop them. A
+// replacement signs every other session out: when the sessions read just
+// before it listed a Taskwarrior token, the outcome says Taskwarrior was
+// signed out and how to set it up again.
 
 import 'package:flutter/material.dart';
 
@@ -33,6 +36,13 @@ const keyAdoptedText =
 const _finishedText =
     '$keyAdoptedText Your other devices need its words to sign in again: '
     'Show encryption key to see them.';
+
+/// After a key replacement that signed a Taskwarrior token out.
+const taskwarriorSignedOutText =
+    'Taskwarrior was signed out. To set it up again: sync it first if you '
+    'can, then move ~/.task/taskchampion.sqlite3 aside, set it up here '
+    'again, and run task sync.';
+
 const _earlierText =
     'An earlier key replacement from this device had gone through, so no new '
     'one was started. This is its key.';
@@ -96,8 +106,11 @@ class _ShownKey extends _Shown {
 }
 
 class _Replaced extends _Shown {
-  const _Replaced(this.done);
+  const _Replaced(this.done, {required this.taskwarrior});
   final RotateDone done;
+
+  /// A Taskwarrior token was listed before the replacement.
+  final bool taskwarrior;
 }
 
 /// The Encryption key section. [ready]: the account and `me` are known;
@@ -124,11 +137,12 @@ class _KeyPanelState extends State<KeyPanel> {
   _Shown? _shown;
   bool _saved = false;
 
-  /// A replacement's outcome is unknown.
-  bool _unknown = false;
+  /// A replacement's outcome is unknown: whether a Taskwarrior token was
+  /// listed before it.
+  ({bool taskwarrior})? _unknown;
 
   /// A pending key adopted by a sync while this is open.
-  bool _finished = false;
+  ({bool taskwarrior})? _finished;
 
   SyncController? _sync;
 
@@ -166,8 +180,10 @@ class _KeyPanelState extends State<KeyPanel> {
       return;
     }
     setState(() {
-      if (sync.lastKeySettled == KeySettled.adopted) _finished = true;
-      _unknown = false;
+      if (sync.lastKeySettled == KeySettled.adopted) {
+        _finished = (taskwarrior: _unknown?.taskwarrior ?? false);
+      }
+      _unknown = null;
     });
     widget.onReplaced();
   }
@@ -189,10 +205,11 @@ class _KeyPanelState extends State<KeyPanel> {
   Future<void> _replace() async {
     final accounts = PrioScope.of(context).accounts;
     setState(() {
-      _unknown = false;
-      _finished = false;
+      _unknown = null;
+      _finished = null;
     });
     RotateOutcome? out;
+    var taskwarrior = false;
     final ok = await showPasswordPrompt(
       context,
       title: 'Replace encryption key?',
@@ -200,16 +217,24 @@ class _KeyPanelState extends State<KeyPanel> {
       confirmLabel: 'Replace key',
       destructive: true,
       busyText: _replacingText,
-      onSubmit: (password) async => out = await accounts.rotateKey(password),
+      onSubmit: (password) async {
+        // Best effort: a list that can't be read only leaves the Taskwarrior
+        // line out.
+        taskwarrior = await accounts.sessions().then(
+          hasTaskwarrior,
+          onError: (Object _) => false,
+        );
+        out = await accounts.rotateKey(password);
+      },
     );
     if (!ok || !mounted) return;
     switch (out) {
       case RotateUnknown():
-        setState(() => _unknown = true);
+        setState(() => _unknown = (taskwarrior: taskwarrior));
       case final RotateDone done:
         setState(() {
           _saved = false;
-          _shown = _Replaced(done);
+          _shown = _Replaced(done, taskwarrior: taskwarrior);
         });
         widget.onReplaced();
       case null:
@@ -247,9 +272,15 @@ class _KeyPanelState extends State<KeyPanel> {
               ),
             ],
           ),
-        if (_unknown && shown == null)
+        if (_unknown != null && shown == null)
           NoteBox(text: _unknownText, warning: true),
-        if (_finished && shown == null) const NoteBox(text: _finishedText),
+        if (_finished case final f? when shown == null)
+          NoteBox(
+            text: [
+              _finishedText,
+              if (f.taskwarrior) taskwarriorSignedOutText,
+            ].join(' '),
+          ),
         if (rotationPending(scope.sync.status)) ...[
           const SizedBox(height: 8),
           CancelRotation(onSettled: widget.onReplaced),
@@ -287,7 +318,7 @@ class _KeyPanelState extends State<KeyPanel> {
             child: TextButton(onPressed: _hide, child: const Text('Hide')),
           ),
         ],
-        if (shown case _Replaced(:final done)) ...[
+        if (shown case _Replaced(:final done, :final taskwarrior)) ...[
           if (done.earlier) const NoteBox(text: _earlierText),
           const Text('Your new encryption key, as 24 words:'),
           const SizedBox(height: 12),
@@ -304,6 +335,10 @@ class _KeyPanelState extends State<KeyPanel> {
           if (done.applied > 0) ...[
             const SizedBox(height: 8),
             Text(changesAdded(done.applied)),
+          ],
+          if (taskwarrior) ...[
+            const SizedBox(height: 8),
+            const Text(taskwarriorSignedOutText),
           ],
           CheckboxListTile(
             value: _saved,

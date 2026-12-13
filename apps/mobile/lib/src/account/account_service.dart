@@ -24,6 +24,14 @@ import 'session_sync.dart';
 import 'session_sync.dart' as session_sync show chooseLocalOnly;
 import 'signin.dart';
 
+/// The name of the token Set up Taskwarrior makes (prio-core's
+/// `taskwarrior::TOKEN_NAME`, which the CLI and the web use too).
+const taskwarriorTokenName = 'Taskwarrior';
+
+/// A session list holds a Taskwarrior token.
+bool hasTaskwarrior(Iterable<SessionInfoDto> sessions) =>
+    sessions.any((s) => s.kind == 'token' && s.name == taskwarriorTokenName);
+
 /// The words of a `signed_out` refusal (also the sync status's).
 const signedOutText = 'Signed out. Sign in again to keep syncing.';
 
@@ -377,6 +385,33 @@ class AccountService {
     () => _withSession((x) async {
       await engine.checkPassword(x.server, x.token, password);
       return ShownKey(words: engine.keyWords(x.key), raw: x.key);
+    }),
+    syncIf: _never,
+  );
+
+  /// After the password, creates a token named Taskwarrior (sync only, no
+  /// expiry) and returns Taskwarrior's settings for it (the key among them)
+  /// and the token's id. Held, as [showKey]: a key replacement can't hand out
+  /// the key it is replacing.
+  Future<({TaskwarriorSettingsDto settings, int tokenId})> setUpTaskwarrior(
+    String password,
+  ) => _held(
+    () => _withSession((x) async {
+      await engine.checkPassword(x.server, x.token, password);
+      final t = await engine.createToken(
+        x.server,
+        x.token,
+        taskwarriorTokenName,
+        const [],
+        const TokenExpiryDto.never(),
+      );
+      final settings = engine.taskwarriorSettings(
+        x.server,
+        t.token,
+        x.account.clientId,
+        x.key,
+      );
+      return (settings: settings, tokenId: t.id.toInt());
     }),
     syncIf: _never,
   );

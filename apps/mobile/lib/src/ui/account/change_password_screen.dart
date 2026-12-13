@@ -1,11 +1,13 @@
 // Change password: the current one, the new one with the strength meter,
 // and the account's other sessions, each ticked (a ticked one is signed
 // out). The port of the web's `ChangePassword.tsx`, copy included. Pops with
-// how many sessions were signed out.
+// a [PasswordChanged]: how many sessions were signed out, and whether a
+// Taskwarrior token was among them.
 
 import 'package:flutter/material.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../account/account_service.dart' show hasTaskwarrior;
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../common/inline_error.dart';
@@ -20,6 +22,15 @@ String passwordChangedText(int n) => switch (n) {
   1 => 'Password changed. 1 other device or token was signed out.',
   _ => 'Password changed. $n other devices and tokens were signed out.',
 };
+
+/// After a password change that signed a Taskwarrior token out (shown in the
+/// Taskwarrior section).
+const taskwarriorSignedOutByPasswordText =
+    'Taskwarrior was signed out. Set it up again here.';
+
+/// What [ChangePasswordScreen] pops with: how many sessions were signed out,
+/// and whether a Taskwarrior token was among them.
+typedef PasswordChanged = ({int signedOut, bool taskwarrior});
 
 class ChangePasswordScreen extends StatefulWidget {
   const ChangePasswordScreen({super.key, required this.email});
@@ -69,10 +80,11 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   Future<void> _submit() async {
     final others = _others;
     if (others == null) return;
-    final revoke = [
+    final revoked = [
       for (final s in others)
-        if (!_kept.contains(s.id.toInt())) s.id.toInt(),
+        if (!_kept.contains(s.id.toInt())) s,
     ];
+    final revoke = [for (final s in revoked) s.id.toInt()];
     final accounts = PrioScope.of(context).accounts;
     setState(() {
       _busy = true;
@@ -89,7 +101,12 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       }
       return;
     }
-    if (mounted) Navigator.of(context).pop(revoke.length);
+    if (mounted) {
+      Navigator.of(context).pop<PasswordChanged>((
+        signedOut: revoke.length,
+        taskwarrior: hasTaskwarrior(revoked),
+      ));
+    }
   }
 
   @override

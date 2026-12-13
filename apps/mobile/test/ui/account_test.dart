@@ -620,6 +620,153 @@ void main() {
     expect(find.text('Replace encryption key'), findsOneWidget);
   });
 
+  testWidgets('set up Taskwarrior shows the settings after the password', (
+    tester,
+  ) async {
+    final clip = _Clipboards(tester);
+    final engine = _engine();
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    expect(
+      find.text(
+        'Use Taskwarrior 3 with this account. Setting it up adds a device '
+        'named Taskwarrior, which you can sign out from the devices list.',
+      ),
+      findsOneWidget,
+    );
+    final reads = engine.callsTo('sessions').length;
+    await _tapText(tester, 'Set up Taskwarrior');
+    await _confirmPassword(tester, 'Set up');
+
+    expect(engine.callsTo('checkPassword').single.args['password'], _password);
+    final made = engine.callsTo('createToken').single;
+    expect(made.args['name'], 'Taskwarrior');
+    expect(made.args['scopes'], isEmpty);
+    expect(made.args['expiry'], const TokenExpiryDto.never());
+    expect(
+      find.text('Add these lines to your taskrc, then run task sync:'),
+      findsOneWidget,
+    );
+    for (final name in [
+      'sync.server.url',
+      'sync.server.client_id',
+      'sync.encryption_secret',
+    ]) {
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
+    const url = '$testServer/s/fake-agent-token/';
+    expect(find.text(url), findsOneWidget);
+    expect(find.text(_clientId), findsOneWidget);
+    expect(find.text(testKey), findsOneWidget);
+    expect(find.text('Set up Taskwarrior'), findsNothing);
+    // The devices list is read again (the new token is in it).
+    expect(engine.callsTo('sessions').length, reads + 1);
+
+    // Each setting holds the token or the key: the sensitive clipboard.
+    for (final name in [
+      'sync.server.url',
+      'sync.server.client_id',
+      'sync.encryption_secret',
+    ]) {
+      await _tap(tester, find.byKey(ValueKey('copy-$name')));
+    }
+    expect(clip.sensitive, [url, _clientId, testKey]);
+    expect(clip.plain, isEmpty);
+
+    await _tapText(tester, 'Hide');
+    expect(find.text('sync.server.url'), findsNothing);
+    expect(find.text(url), findsNothing);
+    expect(find.text(testKey), findsNothing);
+    expect(find.text('Set up Taskwarrior'), findsOneWidget);
+  });
+
+  testWidgets('the Taskwarrior settings go when Account closes', (
+    tester,
+  ) async {
+    final engine = _engine();
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    await _tapText(tester, 'Set up Taskwarrior');
+    await _confirmPassword(tester, 'Set up');
+    expect(find.text(testKey), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Account and devices');
+    expect(find.text(testKey), findsNothing);
+    expect(find.text('sync.server.url'), findsNothing);
+    expect(find.text('Set up Taskwarrior'), findsOneWidget);
+  });
+
+  testWidgets('key replacement notice mentions Taskwarrior', (tester) async {
+    final engine = _engine()
+      ..sessionsResult = [
+        ..._sessions,
+        _session(4, 'Taskwarrior', kind: 'token', scopes: const []),
+      ]
+      ..answer('keyWords', _words);
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    await _tapText(tester, 'Replace encryption key');
+    await _confirmPassword(tester, 'Replace key');
+
+    expect(find.text('Your new encryption key, as 24 words:'), findsOneWidget);
+    expect(
+      find.text(
+        'Taskwarrior was signed out. To set it up again: sync it first if '
+        'you can, then move ~/.task/taskchampion.sqlite3 aside, set it up '
+        'here again, and run task sync.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a key replacement without Taskwarrior says nothing of it', (
+    tester,
+  ) async {
+    final engine = _engine()..answer('keyWords', _words);
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    await _tapText(tester, 'Replace encryption key');
+    await _confirmPassword(tester, 'Replace key');
+
+    expect(find.text('Your new encryption key, as 24 words:'), findsOneWidget);
+    expect(find.textContaining('Taskwarrior was signed out'), findsNothing);
+  });
+
+  testWidgets('a password change that signs Taskwarrior out says so', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..sessionsResult = [
+        ..._sessions,
+        _session(4, 'Taskwarrior', kind: 'token', scopes: const []),
+      ];
+    await _signedIn(tester, engine);
+    await _openAccount(tester);
+    const notice = 'Taskwarrior was signed out. Set it up again here.';
+    expect(find.text(notice), findsNothing);
+    await _tapText(tester, 'Change password');
+    await tester.enterText(
+      find.byKey(const ValueKey('current-password')),
+      'old password',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('new-password')),
+      _password,
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.widgetWithText(FilledButton, 'Change'));
+
+    expect(engine.callsTo('changePassword').single.args['revoke'], [2, 3, 4]);
+    expect(find.text(notice), findsOneWidget);
+    // Setting it up again drops the notice.
+    await _tapText(tester, 'Set up Taskwarrior');
+    await _confirmPassword(tester, 'Set up');
+    await _tapText(tester, 'Hide');
+    expect(find.text(notice), findsNothing);
+  });
+
   testWidgets('cancel the key replacement from the status', (tester) async {
     final engine = _engine();
     final app = await _signedIn(

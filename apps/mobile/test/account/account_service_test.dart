@@ -374,6 +374,42 @@ void main() {
     expect(t.toString(), isNot(contains('agent-secret')));
   });
 
+  test('set up Taskwarrior creates a never-expiring sync token', () async {
+    final r = await rig();
+    r.engine.fail(
+      'checkPassword',
+      const PrioException('account', 'wrong', code: 'wrong_password'),
+    );
+    await expectLater(
+      r.service.setUpTaskwarrior('wrong'),
+      throwsA(
+        isA<PrioException>().having((e) => e.code, 'code', 'wrong_password'),
+      ),
+    );
+    expect(r.engine.callsTo('createToken'), isEmpty);
+
+    r.engine.answer(
+      'createToken',
+      const NewTokenDto(token: 'tw-secret', id: 9),
+    );
+    final out = await r.service.setUpTaskwarrior(password);
+    expect(r.engine.callsTo('checkPassword').last.args['password'], password);
+    final made = r.engine.callsTo('createToken').single;
+    expect(made.args['token'], token);
+    expect(made.args['name'], 'Taskwarrior');
+    expect(made.args['scopes'], isEmpty);
+    expect(made.args['expiry'], const TokenExpiryDto.never());
+    final asked = r.engine.callsTo('taskwarriorSettings').single;
+    expect(asked.server, server);
+    expect(asked.clientId, id);
+    expect(asked.args['token'], 'tw-secret');
+    expect(asked.args['key'], key);
+    expect(out.tokenId, 9);
+    expect(out.settings.serverUrl, '$server/s/tw-secret/');
+    expect(out.settings.clientId, id);
+    expect(out.settings.encryptionSecret, key);
+  });
+
   test('pair code carries the key and the time it was received', () async {
     final r = await rig();
     final p = await r.service.pairCode();

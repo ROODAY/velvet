@@ -2,8 +2,9 @@
 // confirmed), Change password, Sign out, Sign out and remove this device's
 // data, Delete account. Devices: the account's devices and tokens, Create
 // token, and a setup code for another device. Encryption key: show,
-// replace, cancel a pending replacement. The port of the web's
-// `AccountDialog.tsx` and `DevicesPanel.tsx`, copy included.
+// replace, cancel a pending replacement. Taskwarrior: Set up Taskwarrior.
+// The port of the web's `AccountDialog.tsx`, `DevicesPanel.tsx` and
+// `TaskwarriorPanel.tsx`, copy included.
 
 import 'dart:async';
 
@@ -17,12 +18,18 @@ import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
+import '../common/copy_secret.dart';
 import '../common/inline_error.dart';
+import '../common/note_box.dart';
 import '../common/undo_snackbar.dart';
 import '../scope.dart';
 import '../settings/export.dart';
 import '../theme.dart';
-import 'change_password_screen.dart' show passwordChangedText;
+import 'change_password_screen.dart'
+    show
+        PasswordChanged,
+        passwordChangedText,
+        taskwarriorSignedOutByPasswordText;
 import 'key_panel.dart';
 import 'pair_panel.dart';
 import 'password_prompt.dart';
@@ -144,6 +151,12 @@ class _AccountScreenState extends State<AccountScreen> {
   /// Bumped after a password change: it ends a shown setup code.
   int _pairKey = 0;
 
+  /// Bumped after a key replacement: the account's client id changed.
+  int _keyVersion = 0;
+
+  /// A password change signed Taskwarrior out.
+  bool _taskwarriorOut = false;
+
   /// Signing out or deleting from here: this screen leaves by itself.
   bool _leaving = false;
 
@@ -253,18 +266,24 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   /// After a key replacement: the client id and the devices changed.
-  void _keyReplaced() => unawaited(_load());
+  void _keyReplaced() {
+    setState(() => _keyVersion++);
+    unawaited(_load());
+  }
 
   Future<void> _changePassword() async {
     final messenger = ScaffoldMessenger.of(context);
     final email = _me?.email ?? _account?.email ?? '';
-    final n = await context.push<int>(
+    final r = await context.push<PasswordChanged>(
       '/settings/account/password',
       extra: email,
     );
-    if (n == null || !mounted) return;
-    showNote(messenger, passwordChangedText(n));
-    setState(() => _pairKey++);
+    if (r == null || !mounted) return;
+    showNote(messenger, passwordChangedText(r.signedOut));
+    setState(() {
+      _pairKey++;
+      _taskwarriorOut = r.taskwarrior;
+    });
     unawaited(_loadDevices());
   }
 
@@ -378,6 +397,19 @@ class _AccountScreenState extends State<AccountScreen> {
             ready: _account != null && (_me != null || _meUnconfirmed),
             confirmed: !_unconfirmed,
             onReplaced: _keyReplaced,
+          ),
+          _Header('Taskwarrior'),
+          // A key replacement or a password change can sign the shown token
+          // out: a new key drops its settings.
+          _TaskwarriorPanel(
+            key: ValueKey('$_keyVersion-$_pairKey'),
+            ready: _account != null && (_me != null || _meUnconfirmed),
+            confirmed: !_unconfirmed,
+            notice: _taskwarriorOut ? taskwarriorSignedOutByPasswordText : null,
+            onSetUp: () {
+              setState(() => _taskwarriorOut = false);
+              unawaited(_loadDevices());
+            },
           ),
         ],
       ),
@@ -515,6 +547,130 @@ class _Header extends StatelessWidget {
           color: Theme.of(context).colorScheme.primary,
         ),
       ),
+    ),
+  );
+}
+
+/// Settings → Account and devices → Taskwarrior: Set up Taskwarrior (behind
+/// the password) makes a token named Taskwarrior and shows Taskwarrior's
+/// three settings for it, each with Copy, and Hide. The settings (the key
+/// among them) live only in this widget's state while shown: Hide and
+/// leaving the screen (dispose) drop them. [ready]: the account and `me` are
+/// known; [confirmed]: the address is confirmed (the server refuses the
+/// password check until it is). [notice]: a line above the button
+/// (Taskwarrior was signed out). [onSetUp] runs after a token was made (the
+/// devices list changed).
+class _TaskwarriorPanel extends StatefulWidget {
+  const _TaskwarriorPanel({
+    super.key,
+    required this.ready,
+    required this.confirmed,
+    required this.notice,
+    required this.onSetUp,
+  });
+
+  final bool ready;
+  final bool confirmed;
+  final String? notice;
+  final VoidCallback onSetUp;
+
+  @override
+  State<_TaskwarriorPanel> createState() => _TaskwarriorPanelState();
+}
+
+class _TaskwarriorPanelState extends State<_TaskwarriorPanel> {
+  TaskwarriorSettingsDto? _shown;
+
+  @override
+  void dispose() {
+    // The key goes with the state.
+    _shown = null;
+    super.dispose();
+  }
+
+  Future<void> _setUp() async {
+    final accounts = PrioScope.of(context).accounts;
+    TaskwarriorSettingsDto? settings;
+    final ok = await showPasswordPrompt(
+      context,
+      title: 'Set up Taskwarrior',
+      confirmLabel: 'Set up',
+      onSubmit: (password) async =>
+          settings = (await accounts.setUpTaskwarrior(password)).settings,
+    );
+    if (!ok || settings == null || !mounted) return;
+    setState(() => _shown = settings);
+    widget.onSetUp();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = _shown;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Use Taskwarrior 3 with this account. Setting it up adds a device '
+          'named Taskwarrior, which you can sign out from the devices list.',
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        if (widget.notice case final n? when shown == null) NoteBox(text: n),
+        const SizedBox(height: 8),
+        if (shown == null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton(
+              onPressed: widget.ready && widget.confirmed ? _setUp : null,
+              child: const Text('Set up Taskwarrior'),
+            ),
+          )
+        else ...[
+          const Text('Add these lines to your taskrc, then run task sync:'),
+          const SizedBox(height: 4),
+          _Setting(name: 'sync.server.url', value: shown.serverUrl),
+          _Setting(name: 'sync.server.client_id', value: shown.clientId),
+          _Setting(
+            name: 'sync.encryption_secret',
+            value: shown.encryptionSecret,
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: () => setState(() => _shown = null),
+              child: const Text('Hide'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// One Taskwarrior setting: its name, its value and Copy. Each holds the
+/// token or the key, so Copy marks it sensitive ([copySecret]).
+class _Setting extends StatelessWidget {
+  const _Setting({required this.name, required this.value});
+  final String name;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name, style: Theme.of(context).textTheme.labelLarge),
+              SelectableText(value),
+            ],
+          ),
+        ),
+        CopyButton(key: ValueKey('copy-$name'), text: value, secret: true),
+      ],
     ),
   );
 }
