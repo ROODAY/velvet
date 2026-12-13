@@ -76,11 +76,11 @@ prio sync
 prio show
 ```
 
-Or skip the typing: run `prio pair` on a signed-in device, then `prio join` on the new one and paste the code. The code carries your key and works once, for 10 minutes. If both the account and this device already have tasks, `prio login` and `prio join` ask how to combine them (`--rejoin`, `--merge`, `--keep-local` or `--keep-server`).
+Or skip the typing: run `prio pair` on a signed-in device, then `prio join` on the new one and paste the code. The code carries your key and works once, for 10 minutes. If both the account and this device already have tasks, `prio login` and `prio join` ask how to combine them (`--rejoin`, `--merge`, `--keep-local` or `--keep-server`). If this device last synced with a different account, they first ask what to do with its tasks (add them to the new account, remove them from this device, or cancel); without a terminal, pass `--add-local-tasks` or `--remove-local-tasks`, or the command refuses before anything is uploaded.
 
 | Command | What it does |
 |---|---|
-| `prio login [--server <url>] [--email <email>]` | Signs in. `--key-stdin` reads the key from a pipe; `--upload` sends this device's tasks to an account that has none on this server. |
+| `prio login [--server <url>] [--email <email>]` | Signs in. `--key-stdin` reads the key from a pipe; `--upload` sends this device's tasks to an account that has none on this server. `--add-local-tasks` / `--remove-local-tasks` answer the question about tasks from another account (`prio join` takes them too). |
 | `prio logout [--remove-data]` | Signs this device out. Its tasks and key stay unless you add `--remove-data`. |
 | `prio pair` / `prio join` | Shows a pairing code for another device / sets this device up with one. |
 | `prio account` | Shows the server, email, client id and key format. Never the key. |

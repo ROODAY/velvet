@@ -4,7 +4,10 @@
 //! `session.token` (or `PRIO_TOKEN`), the key in `encryption.key` (or
 //! `PRIO_KEY`), and every sync error the core returns is already redacted.
 
-use crate::files::{self, AccountFile, read_last_client, read_server, write_last_client};
+use crate::files::{
+    self, AccountFile, LastAccount, read_last_account, read_last_client, read_server,
+    write_last_account, write_last_client,
+};
 use crate::{host_of, print_json, prompt, taskrc};
 use anyhow::{Result, anyhow, bail};
 use chrono::Utc;
@@ -73,6 +76,15 @@ pub enum LoginMode {
     Join(JoinMode),
 }
 
+/// The answer to the cross-account question, given as a flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalTasks {
+    /// `--add-local-tasks`: add this device's tasks to the account.
+    Add,
+    /// `--remove-local-tasks`: remove them from this device first.
+    Remove,
+}
+
 pub struct LoginArgs {
     pub server: Option<String>,
     pub email: Option<String>,
@@ -83,6 +95,98 @@ pub struct LoginArgs {
     pub key: Option<String>,
     /// Signed in with a pairing code (`prio join`), which works once.
     pub paired: bool,
+    /// The cross-account question's answer, when given as a flag.
+    pub local: Option<LocalTasks>,
+}
+
+/// Whether to ask what happens to this device's tasks before signing in to
+/// another account. The rule Tasks 7 and 8 port: ask when the device has a
+/// local task or list, it stored a previous account (`last_uid`, or on a
+/// device upgraded from 0.5 its `last_client`), and the new account differs:
+/// its `uid` differs from `last_uid`, or, when either uid is unknown, its
+/// `client_id` differs from `last_client`. A device that never synced
+/// never asks.
+pub fn asks_about_other_account(
+    has_local: bool,
+    last_uid: Option<Uuid>,
+    last_client: Option<Uuid>,
+    uid: Option<Uuid>,
+    client_id: Uuid,
+) -> bool {
+    if !has_local {
+        return false;
+    }
+    match (last_uid, uid) {
+        (Some(l), Some(u)) => l != u,
+        // A 0.5 server sends no uid, and a device upgraded from 0.5 stored
+        // none: only the client id can tell. A key replacement changes it
+        // within one account, so a missing uid alone never asks.
+        _ => last_client.is_some_and(|l| l != client_id),
+    }
+}
+
+const OTHER_ACCOUNT_TITLE: &str = "This device has tasks from another account";
+
+/// Whether this replica holds a task or list.
+fn has_local_data(engine: &Engine) -> bool {
+    let idx = engine.snapshot();
+    idx.tasks
+        .values()
+        .any(|t| t.status != prio_core::TaskStatus::Deleted)
+        || idx.lists.values().any(|l| !l.deleted)
+}
+
+/// The cross-account question, before anything changes: the answer (a flag,
+/// else asked on a terminal), or `None` when it isn't asked. Cancelling, or no
+/// terminal and no flag, is an error.
+fn other_account_answer(
+    engine: &Engine,
+    dir: &Path,
+    args: &LoginArgs,
+    email: &str,
+    signed: &SignedIn,
+) -> Result<Option<LocalTasks>> {
+    let last_account = read_last_account(dir);
+    let last_uid = last_account.as_ref().and_then(|a| a.uid);
+    if !asks_about_other_account(
+        has_local_data(engine),
+        last_uid,
+        read_last_client(dir),
+        signed.uid,
+        signed.client_id,
+    ) {
+        return Ok(None);
+    }
+    if let Some(l) = args.local {
+        return Ok(Some(l));
+    }
+    let other = last_account
+        .map(|a| a.email)
+        .or_else(|| files::read_account(dir).map(|a| a.email))
+        .unwrap_or_else(|| "another account".to_string());
+    let body = format!(
+        "The tasks on this device last synced with {other}. What should happen to them before you sign in to {email}?"
+    );
+    if !prompt::stdin_is_terminal() {
+        let rerun = if args.paired {
+            "Make a new pairing code (this one is used up) and run `prio join <code>`"
+        } else {
+            "Rerun `prio login`"
+        };
+        bail!(
+            "{OTHER_ACCOUNT_TITLE}. {body} {rerun} with --add-local-tasks (add them to {email}) or --remove-local-tasks (remove them from this device)."
+        );
+    }
+    eprintln!("{OTHER_ACCOUNT_TITLE}");
+    eprintln!("{body}");
+    eprintln!("1. Add them to {email}");
+    eprintln!("2. Remove them from this device");
+    eprintln!("3. Cancel");
+    match prompt::line("Choose 1, 2 or 3 [3]: ")?.as_str() {
+        "1" => Ok(Some(LocalTasks::Add)),
+        "2" => Ok(Some(LocalTasks::Remove)),
+        _ => bail!("Cancelled. Nothing was changed."),
+    }
 }
 
 /// The server for `prio login` without `--server`: the saved one.
@@ -250,6 +354,7 @@ async fn signed_in(
     signed: SignedIn,
 ) -> Result<()> {
     let client_id = signed.client_id;
+    let local = other_account_answer(engine, dir, args, email, &signed)?;
     let (key, source) = pick_key(dir, args, server, email, &signed)?;
     let cfg = SyncConfig::session(
         server,
@@ -282,7 +387,13 @@ async fn signed_in(
         println!();
     }
 
-    let last = read_last_client(dir);
+    // Chosen above, applied only now that the key is known to be right.
+    let removed = local == Some(LocalTasks::Remove);
+    if removed {
+        engine.clear().await?;
+    }
+    // A cleared replica has no earlier account to rejoin or compare with.
+    let last = if removed { None } else { read_last_client(dir) };
     let account = files::read_account(dir);
     let here = server.as_str();
     let mismatch = || {
@@ -316,9 +427,10 @@ async fn signed_in(
         .await?;
     }
     // A sign-in after another device replaced the key: same account, new id.
-    let rotated = account
-        .as_ref()
-        .is_some_and(|a| a.client_id != client_id && same_account(a, server, email));
+    let rotated = !removed
+        && account
+            .as_ref()
+            .is_some_and(|a| a.client_id != client_id && same_account(a, server, email));
     let mut applied = 0;
     let outcome = match args.mode {
         Some(LoginMode::Upload) => {
@@ -390,6 +502,13 @@ async fn signed_in(
         },
     )?;
     write_last_client(dir, client_id);
+    write_last_account(
+        dir,
+        &LastAccount {
+            uid: signed.uid,
+            email: email.to_string(),
+        },
+    );
     files::write_session(dir, &signed.session)?;
     // A pending key is settled by the account's client id, unless that is
     // still the old one: then a commit may be in flight, and only an abort
@@ -1036,6 +1155,7 @@ pub async fn join(
     code: Option<String>,
     device_name: Option<String>,
     mode: Option<JoinMode>,
+    local: Option<LocalTasks>,
 ) -> Result<()> {
     let text = match code {
         Some(c) if c != "-" => c,
@@ -1070,6 +1190,7 @@ pub async fn join(
                 mode,
                 key: Some(key.to_raw()),
                 paired: true,
+                local,
             };
             complete(engine, dir, json, &args, &server, &email, signed, &api).await
         }
@@ -2205,5 +2326,33 @@ mod tests {
         let name = default_device_name();
         assert!(name.starts_with("prio CLI on "), "{name}");
         assert!(name.chars().count() <= 100);
+    }
+}
+
+#[cfg(test)]
+mod other_account_rule_tests {
+    use super::asks_about_other_account as asks;
+    use uuid::Uuid;
+
+    #[test]
+    fn rule_matrix() {
+        let (u1, u2, c1, c2) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        // Nothing local, or never synced: never.
+        assert!(!asks(false, Some(u1), Some(c1), Some(u2), c2));
+        assert!(!asks(true, None, None, Some(u2), c2));
+        // Uids known on both sides decide, whatever the client ids.
+        assert!(asks(true, Some(u1), Some(c1), Some(u2), c1));
+        assert!(!asks(true, Some(u1), Some(c1), Some(u1), c2));
+        // No uid from the server, or none stored: the client id decides.
+        assert!(!asks(true, Some(u1), Some(c1), None, c1));
+        assert!(asks(true, Some(u1), Some(c1), None, c2));
+        assert!(!asks(true, None, Some(c1), Some(u2), c1));
+        assert!(asks(true, None, Some(c1), Some(u2), c2));
+        assert!(asks(true, None, Some(c1), None, c2));
     }
 }
