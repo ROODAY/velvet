@@ -1,0 +1,77 @@
+# Rehearsal: upgrading from 0.4.0 to 0.5.0
+
+Run on 2026-12-13 (plan 6, Task 12), on throwaway data only: a throwaway
+account on a local prio-server in WSL Docker, on a named volume made for the
+run, and temporary CLI data dirs. It follows
+[Upgrading from 0.4](../self-hosting.md#upgrading-from-04) and records what
+happened.
+
+## Builds
+
+| Side | Build |
+|---|---|
+| 0.4.0 server | `ghcr.io/rooday/prio-server:0.4.0` |
+| 0.4.0 CLI | `cargo install --git https://github.com/ROODAY/prio --tag v0.4.0 prio-cli --locked --root <temp dir>` |
+| 0.5.0 server | this branch, built as CI's image job builds it: `docker build -f deploy/server/Dockerfile -t prio-server:0.5.0-rc .` (`GET /` answers `Prio server v0.5.0`) |
+| 0.5.0 CLI | this branch, `cargo build -p prio-cli` |
+
+Both servers ran with `SIGNUP=open` and `WEB_URL=http://localhost` on
+`127.0.0.1:<port>`, with the volume at `/data`.
+
+## Steps
+
+1. **0.4.0, the account.** A signup through the account API, then device A:
+   `prio login` with the 0.4.0 CLI (the password and an empty key answer, so a
+   new key). Two tasks from A, synced.
+2. **Device B** with the 0.4.0 CLI, from `prio pair` on A and `prio join` on
+   B. A task from B, synced both ways.
+3. **A token and Allow Taskwarrior.** `prio token create agent --scope
+   account:read --scope taskwarrior`, and `prio taskwarrior on`. An agent
+   (`PRIO_TOKEN`, `PRIO_KEY`, `PRIO_SERVER` and its own `PRIO_DATA`) added a
+   task and synced. The plain route answered `200` for the account's client id.
+   Before the upgrade:
+   ```
+   ID  KIND    NAME      SCOPES
+   1   device  signup    -
+   2   device  device-a  -
+   3   device  device-b  -
+   4   token   agent     account:read,sync,taskwarrior
+
+   EMAIL                   VERIFIED  CLIENT ID      SESSIONS  TASKWARRIOR  LAST SYNC
+   rehearsal@example.test  no        <client id>    4         yes          <time>
+   ```
+4. **Stop and back up.** The 0.4.0 container stopped and removed, then
+   `tar czf` of the volume from an `alpine` container (`-v <volume>:/data:ro`),
+   as in [Backups](../self-hosting.md#backups).
+5. **0.5.0 on the same volume.** It started and answered `Prio server v0.5.0`.
+
+## Checks
+
+| Check | Result |
+|---|---|
+| Devices A and B, still on the 0.4.0 CLI, sync (B also uploads a new task) | `synced (no changes)`, `synced (changes sent)` |
+| The 0.5.0 CLI on the same data dirs: A adds a task and syncs, B syncs | `synced (changes sent and received)`, `synced (changes received)`. B shows all six tasks: two from A before, one from B before, the agent's, B's from 0.4.0 after the upgrade, and A's after the upgrade. |
+| The token (0.5.0 CLI, `PRIO_TOKEN`) | Syncs, and shows the same six tasks. |
+| `GET me` with the token | `{"client_id":"<client id>","email":"rehearsal@example.test","email_verified":false,"key_format":2}`: no `allow_taskwarrior`. |
+| `prio devices` | The same four sessions; the token's scopes are now `account:read,sync` (the upgrade took `taskwarrior` out). |
+| The plain route, same request as before | `404` (it was `200`): a Taskwarrior set up the 0.4 way stops. |
+| `admin list` | `EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC`, the account with 4 sessions. No TASKWARRIOR column. |
+| The server log | Only `INFO prio-server listening listen=0.0.0.0:8080 prefix=/`: no error, warning or panic. |
+| `prio taskwarrior --print` (0.5.0 CLI, on A) | The three settings. |
+| 0.4.0 on a copy of the upgraded volume (`admin list`) | Refused, exit 1: `opening the database failed: the database has schema version 3; this build knows up to 2`. |
+| Rollback: the step 4 backup restored to that copy (`chown -R 65532:65532`), then 0.4.0 `admin list` | Works: the account, 4 sessions, TASKWARRIOR `yes`. |
+
+Taskwarrior itself against 0.5.0, set up with `prio taskwarrior`, is in
+[taskwarrior-3.4.md](taskwarrior-3.4.md#050-prio-taskwarrior).
+
+## Not covered
+
+- The web app and Android across the upgrade: their sync goes through the same
+  session route the CLIs used, and the controller's manual pass covers them on
+  0.5.0.
+- An account still on key format 1: the server's tests cover the refusal
+  (`the database has accounts on key format 1; …`, and the schema stays at 2).
+- A Caddy-fronted stack with a `/sync` prefix: the CI image job's smoke test
+  runs the image with `PREFIX=/sync`.
+
+The containers and volumes were removed afterwards.

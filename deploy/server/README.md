@@ -14,14 +14,14 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 - **Port:** `8080`.
 - **Volume:** `/data` (`DATA_DIR`) holds both databases:
   - `taskchampion-sync-server.sqlite3`: the sync data (encrypted task history), in the stock sync
-    server's schema. A data directory the stock server wrote is read as is: mount it here to move
-    from `taskchampion-sync-server` to prio-server.
+    server's schema. A data directory the stock server wrote opens as is, but no account owns its
+    data (see [Moving from taskchampion-sync-server](#moving-from-taskchampion-sync-server)).
   - `prio-server.sqlite3`: accounts, sessions, invites, email links, pairing grants, pending key
     rotations and push registrations.
 
   Back up the whole volume: losing it loses the tasks stored on the server and every account. A
   bind mount must be writable by uid `65532` (`nonroot`).
-- **If prio-server is down, sync is down** for every device and every Taskwarrior client.
+- **If prio-server is down, sync is down** for every device, Taskwarrior included.
 
 ## Environment
 
@@ -82,20 +82,22 @@ All relative to `PREFIX`, except `/healthz`. Anything else is `404`.
 The TaskChampion protocol, exactly upstream 0.7.1's: `POST v1/client/add-version/<parent>`,
 `GET v1/client/get-child-version/<parent>`, `POST v1/client/add-snapshot/<version>` and
 `GET v1/client/snapshot`, with the `X-Client-Id` header, bodies up to 100 MiB, and
-`Cache-Control: no-store, max-age=0` on every answer. Two routes lead to it:
+`Cache-Control: no-store, max-age=0` on every answer. One route leads to it:
 
-- **Session route** `<PREFIX>/s/<session token>/v1/client/*`, the one the apps use: their sync
-  URL is `https://tasks.example.com/sync/s/<token>`. The token must be a live session of an
+- **Session route** `<PREFIX>/s/<session token>/v1/client/*`, for the apps and Taskwarrior: their
+  sync URL is `https://tasks.example.com/sync/s/<token>/`. The token must be a live session of an
   enabled account, and `X-Client-Id` that account's client id (or, during a key rotation, the
   pending id, for the device that began it). Refusals: `401 signed_out` (unknown or revoked
   session), `403 wrong_client` (another id), `403 account_disabled`, `403 email_unconfirmed`,
   `403 missing_scope` (a token without `sync`); while a rotation is pending, writes to the old id
   get `423 rotation_in_progress`. A successful upload pushes the account's other devices (an
-  upload to a rotation's pending id pushes nobody).
-- **Plain route** `<PREFIX>/v1/client/*`, for Taskwarrior: `X-Client-Id` must be an enabled
-  account's with Allow Taskwarrior on, else `401 sign_in_required` (or `403 account_disabled`,
-  `403 email_unconfirmed`); while a rotation is pending, writes get `423 rotation_in_progress`.
-  A successful upload pushes every device of the account.
+  upload to a rotation's pending id pushes nobody). Taskwarrior syncs here with an agent token
+  (`prio taskwarrior`, or Set up Taskwarrior in the apps).
+- `<PREFIX>/s/v1/client/*`, a session URL without its token, gets `401 sign_in_required`.
+  Taskwarrior 3.4.2 drops the last path segment of a `sync.server.url` without a trailing slash,
+  and would otherwise report success while syncing nothing.
+
+There is no plain route (`<PREFIX>/v1/client/*`) since 0.5: it is `404`, like anything else.
 
 A rotation stops blocking writes once the device that began it is signed out (sign-out, a
 password change or reset that revoked it): nobody can finish it then. `rotate/abort` from any
@@ -113,13 +115,12 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`. An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
 | `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. |
 | `POST logout`          | session           | Revokes the calling session: `204`. |
-| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, allow_taskwarrior}`. |
+| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format}`. `key_format` is always `2`. |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
 | `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. `400 name_invalid`. |
 | `POST password`        | device + password | `{password, new_password, revoke?}` (session ids) → `204`. |
 | `POST password/check`  | device + password | `{password}` → `204`: checks the password, nothing else. |
-| `POST taskwarrior`     | `taskwarrior`     | `{on}` → `{allow_taskwarrior}`: the plain route's switch. |
 | `POST verify`          | none              | `{token}` from a verification link → `204`. `400 token_invalid`. |
 | `POST verify/resend`   | session           | A new verification link if the address is still unconfirmed: `202`. |
 | `POST reset/request`   | none              | `{email}` → always `202`; with SMTP, a confirmed address gets a reset link. |
@@ -127,14 +128,15 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST pair`            | `pair`            | `201 {grant, expires_ms}`: a single-use pairing code. The code gives a full device session that never expires, even from an agent token that does: grant `pair` only to what you'd trust as a device. |
 | `POST pair/redeem`     | none              | `{grant, device_name}` → a device session, as `login` gives. `400 grant_invalid`, `400 name_invalid`. |
 | `POST rotate/begin`    | device + password | `{password}` → `{pending_client_id}`: starts a key rotation; the old id is write-blocked. |
-| `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions are revoked, Allow Taskwarrior is turned off and the old id's data purged. |
+| `POST rotate/commit`   | device + password | `{password}` → `{client_id, key_format}`, from the device that began it: other sessions and tokens (Taskwarrior's too) are revoked and the old id's data purged. |
 | `POST rotate/abort`    | device + password | `{password}` → `204`: drops a pending rotation and what was uploaded for it. |
 | `POST delete`          | device + password | `{password}` → `204`: purges the account's sync data, then deletes the account. |
 
 "device + password": a device session (an agent token gets `403 device_required`) and the
 account's password (`401 wrong_password`). Names (`device_name`, token `name`) are trimmed and
 1 to 100 characters, else `400 name_invalid`. Token scopes: `sync`, `account:read`, `devices:write`,
-`tokens:write`, `pair`, `taskwarrior`; a device session has them all.
+`tokens:write`, `pair`; a device session has them all. (0.5 dropped the `taskwarrior` scope; the
+upgrade takes it out of existing tokens.)
 
 ### Push registration
 
@@ -169,22 +171,32 @@ docker compose exec prio-server prio-server admin <command>
 
 | Command | Does |
 | ------- | ---- |
-| `create-user <email> [--client-id <uuid>] [--allow-taskwarrior]` | Creates an account without a password and prints `Created <email>. Set-password link (valid 7 days): <WEB_URL>/#/reset?token=…`. You never choose or see the password; opening the link also confirms the address. `--client-id` attaches sync data already stored under that id (the account is `key_format = 1`, and its address counts as confirmed, so the builds syncing that id keep syncing); refused if another account owns the id. `--allow-taskwarrior` turns the plain route on. |
+| `create-user <email>` | Creates an account without a password and prints `Created <email>. Set-password link (valid 7 days): <WEB_URL>/#/reset?token=…`. You never choose or see the password; opening the link also confirms the address. |
 | `invite [--expires <days>]` | `SIGNUP=invite`: `Invite link (valid N days): <WEB_URL>/#/signup?invite=…`. `SIGNUP=open`: the plain signup link. `SIGNUP=closed`: an error. |
 | `reset-link <email>` | `Reset link for <email> (valid 24 hours): …`, to pass on. |
 | `disable <email>`, `enable <email>` | A disabled account can't sign in or sync; its data stays. |
 | `delete <email> --yes` | Purges the account's sync data (and a pending rotation's), then deletes the account. Without `--yes` it changes nothing and exits 1 with an error asking for `--yes`. |
-| `list` | `EMAIL  VERIFIED  CLIENT ID  SESSIONS  TASKWARRIOR  LAST SYNC`, one row per account. Last sync is the latest use of any of its sessions, in UTC. |
+| `list` | `EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC`, one row per account. Last sync is the latest use of any of its sessions, in UTC. |
 | `orphans` | Client ids in the sync database that no account owns (left from before accounts), one per line, then the count. Deletes nothing. |
 
 Each exits 0, or 1 with the error on stderr.
 
 ### Moving from taskchampion-sync-server
 
-No data moves, but the files must belong to uid `65532` (`nonroot`): run
-`docker run --rm -v <volume>:/data alpine chown -R 65532:65532 /data` once. The steps, with
-`--client-id` and `--allow-taskwarrior`, are in
-[`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-03).
+prio-server opens the stock server's data directory as is (the files must belong to uid `65532`:
+run `docker run --rm -v <volume>:/data alpine chown -R 65532:65532 /data` once), but since 0.5 no
+account can take over the data stored there: `admin orphans` lists its client id. A Prio 0.3
+install upgrades through prio-server 0.4.x first, as described
+[in the v0.4.0 guide](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
+
+### Upgrading the account database
+
+0.5.0 moves `prio-server.sqlite3` to schema version 3 on its first start. It refuses to start if
+an account is still on key format 1 ("the database has accounts on key format 1; upgrade through
+prio-server 0.4.x and run `prio key rotate` on each, then start 0.5"), and changes nothing then.
+After the upgrade, 0.4.0 refuses the database ("the database has schema version 3; this build
+knows up to 2"), so the way back is a backup taken before. Steps:
+[`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-04).
 
 ## The prefix
 
@@ -196,7 +208,7 @@ The reverse proxy routes the sync path (the web app uses `<origin>/sync`) to pri
 - the proxy **keeps** it (Caddy `handle /sync/*`, a Traefik router without the middleware): set
   `PREFIX=/sync`.
 
-Either way a device syncs through `https://tasks.example.com/sync/s/<token>`, calls
+Either way a device syncs through `https://tasks.example.com/sync/s/<token>/`, calls
 `https://tasks.example.com/sync/account/api/…` and registers at
 `https://tasks.example.com/sync/push/register`.
 

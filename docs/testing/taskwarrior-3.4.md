@@ -1,19 +1,73 @@
 # Taskwarrior 3.4 over the session route
 
-Run on 2026-12-13 (plan 6, Task 1), on throwaway data only: a throwaway account
-on a local prio-server in WSL Docker, a temporary CLI data dir, and Taskwarrior
-in a container. It checks that a real Taskwarrior 3.x syncs with prio-server
-through `<server>/s/<token>`, with an agent token that has only `sync`.
+Throwaway data only: a throwaway account on a local prio-server in WSL Docker,
+a temporary CLI data dir and taskrc, and Taskwarrior in a container. It checks
+that a real Taskwarrior 3.x syncs with prio-server through `<server>/s/<token>/`,
+with an agent token that has only `sync`.
 
-`tool/taskwarrior/check.sh` repeats every check below unattended and exits 0
-when they all pass:
+- [0.5.0: `prio taskwarrior`](#050-prio-taskwarrior) (plan 6, Task 12): the
+  current check.
+- [The first check](#the-first-check-040) (plan 6, Task 1), against 0.4.0 with
+  the settings written by hand. It found the trailing `/`.
+
+## Running the check
+
+`tool/taskwarrior/check.sh` runs every check unattended and exits 0 when they
+all pass. Run it in WSL (or on Linux), next to the Docker engine: the
+Taskwarrior container mounts the script's temp dir at the same path, so the
+`include` line that `prio taskwarrior` writes works in there. It needs a Linux
+`prio`. In WSL, from the repository on the Windows drive, a separate target
+dir keeps it away from the Windows build:
 
 ```sh
-PRIO_CHECK_PASSWORD=<throwaway> tool/taskwarrior/check.sh 0.4.0
-PRIO_CHECK_PASSWORD=<throwaway> TW_IMAGE=<taskwarrior 3.4 image> tool/taskwarrior/check.sh 0.4.0
+CARGO_TARGET_DIR=$HOME/prio-tw-target cargo build -p prio-cli --locked
+docker build -f deploy/server/Dockerfile -t prio-server:dev .
+export PRIO_CHECK_PASSWORD=<throwaway> PRIO_BIN=$HOME/prio-tw-target/debug/prio
+tool/taskwarrior/check.sh prio-server:dev                                   # Taskwarrior 3.5 (debian:sid)
+TW_IMAGE=prio-tw-upstream:3.4.2 tool/taskwarrior/check.sh prio-server:dev   # Taskwarrior 3.4.2
 ```
 
-## Result
+A release tag works in place of the image (`check.sh 0.5.0` runs
+`ghcr.io/rooday/prio-server:0.5.0`). Debian has no 3.4.x, so the 3.4.2 image
+is built from upstream's Dockerfile. A git-URL build context doesn't work,
+because the Dockerfile runs `git clean`:
+
+```sh
+git clone --branch v3.4.2 https://github.com/GothenburgBitFactory/taskwarrior.git /tmp/tw-3.4.2
+docker build -f /tmp/tw-3.4.2/docker/task.dockerfile -t prio-tw-upstream:3.4.2 /tmp/tw-3.4.2
+docker run --rm prio-tw-upstream:3.4.2 task --version   # 3.4.2
+rm -rf /tmp/tw-3.4.2
+```
+
+## 0.5.0: `prio taskwarrior`
+
+Run on 2026-12-13 (plan 6, Task 12) against this branch's prio-server image,
+built as CI's image job builds it (`docker build -f deploy/server/Dockerfile .`,
+`Prio server v0.5.0`), with this branch's CLI built for Linux in WSL.
+`check.sh` exited 0 with both Taskwarrior 3.4.2 and 3.5.0.
+
+| Check | 3.4.2 | 3.5.0 |
+|---|---|---|
+| `prio taskwarrior --yes` with `$TASKRC` set: prints ``Taskwarrior is set up. Run `task sync`.`` and adds `include <data dir>/taskwarrior.rc` to that file; the URL ends in `/s/<token>/` | ok | ok |
+| `task sync` both ways ("from prio" in `task list`, "from tw" in `prio show`) | ok | ok |
+| `task rc.sync.server.url=<the URL without its /> sync` | exit 2, `<server>/s/v1/client/… responded with 401 Unauthorized` | `Success!` (3.5 keeps the token) |
+| `prio devices revoke <id>`, then `task sync` | exit 2, `401 Unauthorized` | exit 2, `401 Unauthorized` |
+| `prio --json taskwarrior --yes` again: a new token, the include line not added twice, `task sync` works | ok | ok |
+| `prio key rotate` prints "Taskwarrior was signed out. To set it up again: …" | ok | ok |
+| `prio taskwarrior --yes` after the rotation, then `task sync` with the old replica | exit 2, `410 Gone` | exit 2, `410 Gone` |
+| Recovery: move `~/.task/taskchampion.sqlite3` aside, `task sync`: both tasks back, a new task reaches `prio show` | ok | ok |
+
+So the server's `401` on `<prefix>/s/v1/client/*` does its job: a sync URL
+without the trailing `/` now fails loudly on 3.4.2, where 0.4.0 answered `404`
+and Taskwarrior printed `Success!`.
+
+## The first check (0.4.0)
+
+Run on 2026-12-13 (plan 6, Task 1), with the three settings written by hand
+(`prio token create`, `prio account`, `prio key show --raw --yes-show-key`).
+`check.sh` drove this check then; it has since moved to `prio taskwarrior`.
+
+### Result
 
 Both directions work, the `include` line works, and a revoked token fails
 clearly. **The URL must end in `/`:**
@@ -31,7 +85,7 @@ versions": `task sync` prints `Success!` and syncs nothing, in either
 direction. Taskwarrior 3.5.0 keeps the token either way. With the `/`, both
 versions reach `<server>/s/<token>/v1/client/…`.
 
-## Builds
+### Builds
 
 | Side | Build |
 |---|---|
@@ -42,11 +96,10 @@ versions reach `<server>/s/<token>/v1/client/…`.
 
 Debian has no 3.4.x: `trixie` has `2.6.2+dfsg-1+b1`, `sid` has
 `3.5.0+dfsg-3+b3`, and `experimental` lists no other version. So 3.4.2
-came from upstream's Dockerfile (a plain `git clone --branch v3.4.2`, then
-`docker build -f docker/task.dockerfile .`; a git-URL build context fails,
-because the Dockerfile runs `git clean`). The checks ran on both versions.
+came from upstream's Dockerfile ([the block above](#running-the-check)). The
+checks ran on both versions.
 
-## Steps
+### Steps
 
 1. **Account.** The CLI has no signup command, so the account comes from the
    signup API: `POST <server>/account/api/signup` with
@@ -59,7 +112,7 @@ because the Dockerfile runs `git clean`). The checks ran on both versions.
 3. In the Taskwarrior container, the three settings in `/root/prio.rc` and only
    `include /root/prio.rc` in `/root/.taskrc`.
 
-## Checks
+### Checks
 
 **Prio to Taskwarrior.** `task sync` prints `Success!`, and `task list` shows
 "from prio". The `include` line is enough.
@@ -104,10 +157,10 @@ only in the `.old` file.
 `~/.config/task/taskrc`). With none of them and its offer to create
 `~/.taskrc` declined, it stops with `Cannot proceed without rc file.`
 
-## Notes
+### Notes
 
 - Taskwarrior prints the whole URL, token included, on every sync
   (`Syncing with sync server at <server>/s/<token>/`) and in its errors.
-- `check.sh local` uses a server already running on the Docker host:
-  `PRIO_SERVER` is the server as the CLI sees it and `TW_SERVER` as the
-  container sees it (default `http://host.docker.internal:8080`).
+- `check.sh local` uses a server already running on the Docker host, at
+  `PRIO_SERVER` (default `http://127.0.0.1:8080`). The Taskwarrior container
+  uses the host's network, so it reaches the same URL.
