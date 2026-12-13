@@ -218,7 +218,7 @@ mod tests {
 
     #[tokio::test]
     async fn unsynced_operations_reads_through_the_tap() {
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         reads_through(InMemoryStorage::new(), &Account::new(&srv).await).await;

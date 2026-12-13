@@ -86,7 +86,7 @@ type Props = {
 };
 
 /** A step the worker waits at (a sign-in session exists there). */
-type Waiting = Exclude<SignInStep, { step: "done" } | { step: "unconfirmed" } | { step: "password" }>;
+type Waiting = Exclude<SignInStep, { step: "done" } | { step: "unconfirmed" }>;
 
 /**
  * Sign in, create an account, or set up with a code; then the steps the worker asks for (the key, the words, the
@@ -96,7 +96,6 @@ type Waiting = Exclude<SignInStep, { step: "done" } | { step: "unconfirmed" } | 
 export function SignInFlow({ start, server: initialServer, email: initialEmail, invite: initialInvite, fixedServer = false, onDone, onBack }: Props) {
   const engine = useEngine();
   const snack = useSnack();
-  const [form, setForm] = useState<SignInStart>(start);
   const [server, setServer] = useState(initialServer ?? ownSyncUrl(location.origin));
   const [email, setEmail] = useState(initialEmail ?? "");
   const [password, setPassword] = useState("");
@@ -109,7 +108,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
   const [forgot, setForgot] = useState<"idle" | "sending" | "sent">("idle");
   // Bumped by every op and by Back: an answer for an older one is dropped.
   const generation = useRef(0);
-  // The worker holds a sign-in for this flow (a session, or a legacy link's key).
+  // The worker holds a sign-in (a session) for this flow.
   const active = useRef(false);
 
   const cancelInWorker = () => {
@@ -169,16 +168,6 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
       case "unconfirmed":
         active.current = false;
         setStep(next);
-        return;
-      case "password":
-        // A legacy `prio://join` link: sign in with a password on its server; the worker keeps its key.
-        active.current = true;
-        setStep(null);
-        setForm("signin");
-        if (next.server !== null) {
-          setServer(next.server);
-          setInfoFor(next.server);
-        }
         return;
       default:
         active.current = true;
@@ -359,7 +348,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     />
   );
 
-  if (form === "create") {
+  if (start === "create") {
     const showInvite = known?.signup === "invite" || (initialInvite ?? null) !== null;
     const submit = () => void run({ op: "signup", server, email, password, invite: invite.trim() === "" ? null : invite.trim() });
     return (
@@ -386,7 +375,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     );
   }
 
-  if (form === "signin") {
+  if (start === "signin") {
     const submit = () => void run({ op: "login", server, email, password });
     return (
       <Box component="form" noValidate onSubmit={(e) => {

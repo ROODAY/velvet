@@ -104,12 +104,10 @@ class WelcomeSignIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SignInServer(
-      builder: (context, server) => SignInFlow(
-        start: start,
-        server: server,
-        onDone: (_) => context.go('/'),
-      ),
+    return SignInFlow(
+      start: start,
+      server: PrioScope.of(context).settings.serverUrl,
+      onDone: (_) => context.go('/'),
     );
   }
 }

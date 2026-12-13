@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{Endpoint, SEGMENT, TestServer, add_version, version_id};
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{LegacyAccount as Key, today};
+use prio_core::test_support::{PlainClient, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
 use prio_server::accounts::db::{Account, EmailPurpose, Session, SessionKind};
@@ -29,7 +29,6 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 async fn start_in(dir: &Path) -> TestServer {
     TestServer::start_in(dir, |c| {
-        c.allow_any_client = false;
         c.signup = SignupMode::Open;
     })
     .await
@@ -168,10 +167,10 @@ fn titles(e: &Engine) -> Vec<String> {
 }
 
 /// A fresh key for `client`, synced through `url`.
-fn key(client: Uuid, url: &str) -> Key {
-    Key {
+fn key(client: Uuid, url: &str) -> PlainClient {
+    PlainClient {
         client_id: client,
-        ..Key::new(url)
+        ..PlainClient::new(url)
     }
 }
 
@@ -194,7 +193,7 @@ async fn rotation_end_to_end() {
     a.sync(old_key.config(false)).await.unwrap();
     let b = engine().await;
     b.sync(
-        Key {
+        PlainClient {
             url: s.s(&token_b),
             ..old_key.clone()
         }
@@ -207,9 +206,9 @@ async fn rotation_end_to_end() {
     // A rotates: everything again under the pending id, through its session.
     let pending = begin(&s, &token_a).await;
     assert_ne!(pending, old);
-    let new_key = Key {
+    let new_key = PlainClient {
         client_id: pending,
-        ..Key::new(&s.s(&token_a))
+        ..PlainClient::new(&s.s(&token_a))
     };
     a.upload_to_server(new_key.config(false)).await.unwrap();
     let committed = rotate(&s, "commit", &token_a).await;
@@ -242,7 +241,7 @@ async fn rotation_end_to_end() {
     let token_c = login(&s, "ana@example.com").await;
     let c = engine().await;
     c.sync(
-        Key {
+        PlainClient {
             url: s.s(&token_c),
             ..new_key.clone()
         }
@@ -255,7 +254,7 @@ async fn rotation_end_to_end() {
     a.exec(Command::AddTask(new_task("two"))).await.unwrap();
     a.sync(new_key.config(false)).await.unwrap();
     c.sync(
-        Key {
+        PlainClient {
             url: s.s(&token_c),
             ..new_key
         }
@@ -536,7 +535,6 @@ async fn a_write_that_passed_the_gate_does_not_land_after_disable_or_revoke() {
 /// A server whose clock the test moves (to make a session's use show again).
 async fn start_with_clock(dir: &Path, clock: Arc<ManualClock>) -> TestServer {
     let tweak = |c: &mut Config| {
-        c.allow_any_client = false;
         c.signup = SignupMode::Open;
     };
     let build =
@@ -702,7 +700,6 @@ async fn the_sweeper_purges_a_pending_rotation_of_an_account_it_removes() {
     let server = |confirm: bool, clock: Arc<ManualClock>| {
         let mailer = Arc::new(MemoryMailer::default());
         let tweak = move |cfg: &mut Config| {
-            cfg.allow_any_client = false;
             cfg.signup = SignupMode::Open;
             cfg.smtp_url = Some("smtp://localhost:2525".into());
             cfg.smtp_from = Some("Prio <prio@example.com>".into());

@@ -104,21 +104,13 @@ class AppSettings extends ChangeNotifier {
     return values.firstWhere((v) => v.name == s, orElse: () => fallback);
   }
 
-  /// The device mode, as the web's `deviceModeOf`: an [account] or a legacy
-  /// `prio1:` key ([hasLegacyKey]) means synced; otherwise a stored `local`
-  /// means local; otherwise nothing is chosen yet (welcome). Setting it
-  /// stores the choice, which only counts with no account and no legacy key.
-  ///
-  /// Until secure storage has been read once ([legacyKeyChecked]), a stored
-  /// `synced` still means synced, as before the upgrade: a 0.3.x device whose
-  /// secure storage was slow at its first start is never shown Welcome.
+  /// The device mode, as the web's `deviceModeOf`: an [account] means
+  /// synced; otherwise a stored `local` means local; otherwise nothing is
+  /// chosen yet (welcome). Setting it stores the choice, which only counts
+  /// with no account.
   DeviceMode get mode {
-    if (account != null || hasLegacyKey) return DeviceMode.synced;
-    final stored = _prefs.getString('mode');
-    if (!legacyKeyChecked && stored == DeviceMode.synced.name) {
-      return DeviceMode.synced;
-    }
-    return stored == DeviceMode.local.name
+    if (account != null) return DeviceMode.synced;
+    return _prefs.getString('mode') == DeviceMode.local.name
         ? DeviceMode.local
         : DeviceMode.welcome;
   }
@@ -133,17 +125,6 @@ class AppSettings extends ChangeNotifier {
   }
 
   set account(AccountRecord? v) => _put('account', v?.encode());
-
-  /// Whether secure storage holds a legacy `prio1:` key. Kept by
-  /// `SecretStore`'s writes and deletes of it, and filled once at startup
-  /// (secure storage can't be read synchronously).
-  bool get hasLegacyKey => _prefs.getBool('hasLegacyKey') ?? false;
-  set hasLegacyKey(bool v) => _put('hasLegacyKey', v ? true : null);
-
-  /// Whether [hasLegacyKey] has been filled from secure storage at least
-  /// once (`LegacyKeySecret.refreshFlag` succeeded).
-  bool get legacyKeyChecked => _prefs.getBool('legacyKeyChecked') ?? false;
-  set legacyKeyChecked(bool v) => _put('legacyKeyChecked', v ? true : null);
 
   String? get lastClientId => _prefs.getString('lastClientId');
   set lastClientId(String? v) => _put('lastClientId', v);

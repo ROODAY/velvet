@@ -1,7 +1,8 @@
 // The port of apps/web/src/engine/signin.test.ts: the same names, the same
 // fixtures. Android stores the account, the server and lastClientId in
 // AppSettings (`serverUrl` for the web's `server`), the secrets in SecretStore
-// (`prioKey` for the web's `syncKey`), and sets `mode` after the session.
+// (the stale `prioKey` for the web's `syncKey`), and sets `mode` after the
+// session.
 
 import 'dart:async';
 import 'dart:convert';
@@ -49,6 +50,15 @@ Matcher failsWith(String message) => throwsA(
 );
 
 final fails = throwsA(isA<PrioException>());
+
+// The core's 0.3 messages (Task 5 moves them into prio-core); the client
+// shows them as they come.
+const oldKey =
+    "invalid input: Keys from Prio 0.3 can't be used. Enter the 24 words, or "
+    'set this device up with a code from a signed-in device.';
+const oldLink =
+    "invalid input: Links from Prio 0.3 can't be used. Get a new setup code "
+    'from a signed-in device.';
 
 /// The web's fake core: every request is logged in [log], in order, with the
 /// rig's settings and secret writes.
@@ -116,10 +126,7 @@ class SignInEngine extends FakeEngineApi {
   ParsedKeyDto parseKey(String text) {
     super.parseKey(text);
     final t = text.trim();
-    if (t.startsWith('prio1:')) {
-      final parts = t.split(':');
-      return ParsedKeyDto(key: parts[2], legacyClientId: parts[1]);
-    }
+    if (t.startsWith('prio1:')) throw err('invalid_input', oldKey);
     if (t.startsWith('words ')) return ParsedKeyDto(key: t.substring(6));
     if (t.length != 43) throw err('invalid_input', 'invalid input: not a key');
     return ParsedKeyDto(key: t);
@@ -128,16 +135,9 @@ class SignInEngine extends FakeEngineApi {
   @override
   PairCodeDto parsePairCode(String text) {
     accountCalls.add(FakeCall('parsePairCode', args: {'text': text}));
-    if (text.startsWith('prio://join')) {
-      return PairCodeDto.join(server: server, key: key, clientId: id);
-    }
+    if (text.startsWith('prio://join')) throw err('invalid_input', oldLink);
+    if (text.startsWith('prio1:')) throw err('invalid_input', oldKey);
     return PairCodeDto.pair(server: server, grant: 'g', key: key);
-  }
-
-  @override
-  String? legacyKeyServer(String key) {
-    super.legacyKeyServer(key);
-    return server;
   }
 
   @override
@@ -237,10 +237,7 @@ Future<Rig> fakes({
   String? pendingUpload,
 }) async {
   final r = Rig();
-  SharedPreferences.setMockInitialValues({
-    ...prefs,
-    if (secrets.containsKey(LegacyKeySecret.name)) 'hasLegacyKey': true,
-  });
+  SharedPreferences.setMockInitialValues(prefs);
   r.prefs = await SharedPreferences.getInstance();
   r.settings = await AppSettings.load();
   // A setting that changes is logged as `put <name>` or `del <name>`.
@@ -256,7 +253,7 @@ Future<Rig> fakes({
     before = now;
   });
   r.backend = LogBackend(r.log, secrets);
-  r.secrets = SecretStore(r.settings, r.backend);
+  r.secrets = SecretStore(r.backend);
   r.engine = SignInEngine(r.log, rightKey: rightKey ?? key, data: data);
   r.engine.serverInfoResult = ServerInfoDto(
     signup: 'open',
@@ -340,17 +337,29 @@ void main() {
     });
 
     test(
-      'a legacy join link asks for the password and the next login uses its key',
+      "a 0.3 join link is refused with the core's message, before any request",
       () async {
         final f = await fakes();
-        expect(
-          await f.signIn.redeemCode('prio://join?key=x'),
-          const PasswordStep(server),
+        await expectLater(
+          f.signIn.redeemCode('prio://join?key=x'),
+          failsWith(oldLink),
         );
         expect(f.log, isEmpty);
-        expect(await f.signIn.login(server, email, 'pw'), done0);
-        expect(f.log, contains('check right'));
-        expect(f.backend.values['encryptionKey'], key);
+        expect(f.stored, isEmpty);
+      },
+    );
+
+    test(
+      "a 0.3 key pasted as a code is refused with the core's key message, "
+      'before any request',
+      () async {
+        final f = await fakes();
+        await expectLater(
+          f.signIn.redeemCode('prio1:abc'),
+          failsWith(oldKey),
+        );
+        expect(f.log, isEmpty);
+        expect(f.stored, isEmpty);
       },
     );
 
@@ -361,63 +370,33 @@ void main() {
     });
 
     // Rule 2: the key.
-    test(
-      'a legacy prio1 key of the same client id is used without asking',
-      () async {
-        final f = await fakes(
-          prefs: {'lastClientId': id, 'serverUrl': server},
-          secrets: {'prioKey': 'prio1:$id:$key'},
-        );
-        expect(await f.signIn.login(server, email, 'pw'), done0);
-        expect(f.log, contains('join last=$id mode=null'));
-        expect(f.backend.values.containsKey('prioKey'), isFalse);
-        expect(f.settings.hasLegacyKey, isFalse);
-        expect(f.backend.values['encryptionKey'], key);
-      },
-    );
-
-    test(
-      'a pre-0.3.0 install (a prio1 key, no lastClientId) rejoins its own account without the question',
-      () async {
-        final f = await fakes(
-          secrets: {'prioKey': 'prio1:$id:$key'},
-          ask: true,
-        );
-        expect(await f.signIn.login(server, email, 'pw'), done0);
-        expect(f.log, contains('join last=$id mode=null'));
-        expect(f.settings.lastClientId, id);
-      },
-    );
-
-    test(
-      'a legacy key goes with any stored account: deleting that account leaves the device local',
-      () async {
-        // A 0.3.x device signs up to a new account (its key's account is
-        // another one).
-        final f = await fakes(
-          prefs: {'lastClientId': other},
-          secrets: {'prioKey': 'prio1:$other:$key'},
-          data: KeyFoundDto.noData,
-        );
-        expect(
-          await f.signIn.signup(server, email, 'pw', null),
-          const WordsStep('words of the new key'),
-        );
-        expect(await f.signIn.continueWith(SignInChoice.wordsSaved), done0);
-        expect(f.backend.values.containsKey('prioKey'), isFalse);
-        await forgetAccount(f.settings, f.secrets, dropPending: true);
-        expect(f.settings.mode, DeviceMode.local);
-      },
-    );
-
-    test('a prio1 key of another client id is refused', () async {
-      final f = await fakes();
-      expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
-      await expectLater(
-        f.signIn.key('prio1:$other:$key'),
-        failsWith('This prio1 key belongs to another account.'),
+    test('a stale prioKey is not used by a sign-in', () async {
+      final f = await fakes(
+        prefs: {'lastClientId': id, 'serverUrl': server},
+        secrets: {'prioKey': 'prio1:$id:$key'},
       );
+      expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
+      expect(f.log, ['login']);
+      expect(f.engine.callsTo('parseKey'), isEmpty);
     });
+
+    test(
+      'invalid input from parseKey stays on the key step with its message',
+      () async {
+        final f = await fakes();
+        expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
+        await expectLater(
+          f.signIn.key('prio1:$id:$key'),
+          throwsA(
+            isA<PrioException>()
+                .having((e) => e.kind, 'kind', 'invalid_input')
+                .having((e) => e.message, 'message', oldKey),
+          ),
+        );
+        expect(f.log, isNot(contains('logout')));
+        expect(await f.signIn.key(key), done0);
+      },
+    );
 
     test('a pending key of this account is used', () async {
       final f = await fakes(
@@ -514,7 +493,8 @@ void main() {
           'session',
         ]);
         // The session is the last secret; the mode follows it.
-        expect(f.log.sublist(f.log.length - 2), ['put session', 'put mode']);
+        final puts = f.log.where((l) => l.startsWith('put ')).toList();
+        expect(puts.sublist(puts.length - 2), ['put session', 'put mode']);
         expect(f.settings.mode, DeviceMode.synced);
         expect(f.log, isNot(contains('logout')));
       },
@@ -770,8 +750,9 @@ void main() {
         };
       };
       // A pending key of another client id that isn't this account's (none
-      // was stored) stays.
-      await f.signIn.login(server, email, 'pw');
+      // was stored) stays. The stale 0.3.x key isn't read: the key step asks.
+      expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
+      expect(await f.signIn.key(key), done0);
       expect(atSession, {
         'encryptionKey': key,
         'account': const AccountRecord(
@@ -793,6 +774,12 @@ void main() {
         'put mode',
       ]);
       expect(f.backend.values.containsKey(PendingKeySecret.name), isTrue);
+      // A stale 0.3.x key goes once signed in, after the session.
+      expect(f.backend.values.containsKey('prioKey'), isFalse);
+      expect(
+        f.log.indexOf('del prioKey'),
+        greaterThan(f.log.indexOf('put session')),
+      );
     });
 
     test(

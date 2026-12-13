@@ -14,38 +14,38 @@ pub fn today() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(2100, 1, 1).expect("valid date")
 }
 
-/// A sync key plus the URL it is used with, without an account: for
-/// prio-server's own tests of its routes (any URL, e.g. a session's). Tests
-/// of Prio's sync use `Account` on a [`PrioServer`].
+/// A bare client id and secret plus the URL they are used with, without an
+/// account or a session: what a Taskwarrior-style client sends on the plain
+/// route. prio-server refuses an id no account owns there, so its tests give
+/// the id an account (with Allow Taskwarrior on, or a session's URL). Also
+/// for syncs that never reach a server. Tests of Prio's sync use `Account`
+/// on a [`PrioServer`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct LegacyAccount {
+pub struct PlainClient {
     pub url: String,
     pub client_id: uuid::Uuid,
     pub secret: [u8; 32],
 }
 
-impl LegacyAccount {
-    /// A new account (a freshly generated key) on the server at `url`.
-    pub fn new(url: &str) -> LegacyAccount {
-        let k = crate::sync::SyncKey::generate(url);
-        LegacyAccount {
+impl PlainClient {
+    /// A new client id and a random secret, for the server at `url`.
+    pub fn new(url: &str) -> PlainClient {
+        let mut secret = [0u8; 32];
+        getrandom::fill(&mut secret).expect("operating system randomness is available");
+        PlainClient {
             url: url.to_string(),
-            client_id: k.client_id,
-            secret: k.secret,
-        }
-    }
-
-    pub fn key(&self) -> crate::sync::SyncKey {
-        crate::sync::SyncKey {
-            url: self.url.clone(),
-            client_id: self.client_id,
-            secret: self.secret,
+            client_id: uuid::Uuid::new_v4(),
+            secret,
         }
     }
 
     pub fn config(&self, avoid_snapshots: bool) -> crate::sync::SyncConfig {
-        let server = crate::sync::ServerUrl::parse(&self.url).expect("test server URL is valid");
-        self.key().config(&server, avoid_snapshots)
+        crate::sync::SyncConfig {
+            url: self.url.clone(),
+            client_id: self.client_id,
+            secret: self.secret.to_vec(),
+            avoid_snapshots,
+        }
     }
 }
 
@@ -149,16 +149,15 @@ impl Drop for DirGuard {
 }
 
 /// Starts a fresh prio-server ([`prio_server_bin`]) with `PREFIX=/sync`,
-/// open signup, no email, rate limits out of the way, and
-/// `ALLOW_ANY_CLIENT` set to `allow_any_client`; returns once `/healthz`
-/// answers. Returns `None` (after an `eprintln!`) when the binary is
+/// open signup, no email and rate limits out of the way; returns once
+/// `/healthz` answers. Returns `None` (after an `eprintln!`) when the binary is
 /// missing locally, so the test can skip. Panics if `CI` is set and it is
 /// missing.
 ///
 /// The port is picked by binding and dropping a listener, so a test running
 /// in parallel can take it first. A server that exits early, or a port
 /// answered by another process, is retried on a new port (three tries).
-pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
+pub fn spawn_prio_server() -> Option<PrioServer> {
     let bin = prio_server_bin();
     if !bin.is_file() {
         if is_set(std::env::var_os("CI")) {
@@ -175,7 +174,7 @@ pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
     }
     let mut why = Vec::new();
     for _ in 0..3 {
-        match try_spawn_prio_server(&bin, allow_any_client) {
+        match try_spawn_prio_server(&bin) {
             Ok(server) => return Some(server),
             Err(e) => why.push(e),
         }
@@ -185,10 +184,7 @@ pub fn spawn_prio_server(allow_any_client: bool) -> Option<PrioServer> {
 
 /// One try of [`spawn_prio_server`] on a fresh port. On `Err` the child is
 /// stopped and its directory removed (by dropping the [`PrioServer`]).
-fn try_spawn_prio_server(
-    bin: &std::path::Path,
-    allow_any_client: bool,
-) -> Result<PrioServer, String> {
+fn try_spawn_prio_server(bin: &std::path::Path) -> Result<PrioServer, String> {
     use std::process::{Command, Stdio};
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
@@ -208,7 +204,6 @@ fn try_spawn_prio_server(
         ("RATE_LOGIN_PER_MIN", unlimited()),
         ("RATE_LOGIN_IP_PER_MIN", unlimited()),
         ("RATE_PAIR_PER_MIN", unlimited()),
-        ("ALLOW_ANY_CLIENT", allow_any_client.to_string()),
         // The "listening" line below is logged at info.
         ("LOG_LEVEL", "info".into()),
     ];
@@ -311,9 +306,9 @@ impl Account {
     /// A key format 1 account, as a migrated one is: made by `prio-server
     /// admin create-user --client-id <new id> --allow-taskwarrior` (so its
     /// address is confirmed and the plain route is on), its password set
-    /// through the printed link, then signed in. For [`Account::legacy_key`].
-    pub async fn legacy(server: &PrioServer) -> Account {
-        Account::legacy_with(
+    /// through the printed link, then signed in.
+    pub async fn format1(server: &PrioServer) -> Account {
+        Account::format1_with(
             server,
             uuid::Uuid::new_v4(),
             crate::key::EncryptionKey::generate(),
@@ -324,11 +319,11 @@ impl Account {
     /// The same key format 1 account (client id and key, a new address) made
     /// on `server`, where it has no data yet: what a server the account moves
     /// to holds before the upload.
-    pub async fn legacy_on(&self, server: &PrioServer) -> Account {
-        Account::legacy_with(server, self.client_id, self.key.clone()).await
+    pub async fn format1_on(&self, server: &PrioServer) -> Account {
+        Account::format1_with(server, self.client_id, self.key.clone()).await
     }
 
-    async fn legacy_with(
+    async fn format1_with(
         server: &PrioServer,
         client_id: uuid::Uuid,
         key: crate::key::EncryptionKey,
@@ -354,7 +349,7 @@ impl Account {
         let signed = api
             .login(&email, TEST_PASSWORD, "test device")
             .await
-            .expect("sign in to the legacy account");
+            .expect("sign in to the format 1 account");
         assert_eq!(signed.client_id, client_id);
         assert_eq!(signed.key_format, crate::key::KeyFormat::Legacy);
         Account {
@@ -402,20 +397,16 @@ impl Account {
         self
     }
 
-    /// The plain route's key for this account: `{url: server, client_id,
-    /// secret}`. Only a key format 1 account ([`Account::legacy`]) has one;
-    /// panics for another.
-    pub fn legacy_key(&self) -> crate::sync::SyncKey {
-        assert_eq!(
-            self.format,
-            crate::key::KeyFormat::Legacy,
-            "legacy_key needs a key format 1 account (Account::legacy)"
-        );
-        let secret = self.key.secret(crate::key::KeyFormat::Legacy);
-        crate::sync::SyncKey {
+    /// The plain route's configuration for this account (Taskwarrior's
+    /// route: `<server>`, the client id and the key in the account's format).
+    /// The route answers only with Allow Taskwarrior on
+    /// ([`Account::with_taskwarrior`], or [`Account::format1`]).
+    pub fn plain_config(&self, avoid_snapshots: bool) -> crate::sync::SyncConfig {
+        crate::sync::SyncConfig {
             url: self.server.as_str().to_string(),
             client_id: self.client_id,
-            secret: secret.try_into().expect("a format 1 secret is 32 bytes"),
+            secret: self.key.secret(self.format),
+            avoid_snapshots,
         }
     }
 }

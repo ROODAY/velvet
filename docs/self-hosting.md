@@ -5,21 +5,22 @@ everything on one domain:
 
 - **Caddy** gets and renews the HTTPS certificate and routes requests;
 - **prio-web** serves the web app (static files, no data);
-- **taskchampion-sync-server** stores your devices' changes. They are encrypted
-  on your devices with your sync key before they are sent, so the server only
-  ever holds ciphertext.
+- **prio-server** holds your accounts and stores your devices' changes. The
+  changes are encrypted on your devices with your **encryption key** before
+  they are sent, so the server only ever holds ciphertext.
 
 ```
-                                         +-- /sync/*  --> sync server --> sync-data volume
+                                         +-- /sync/*  --> prio-server --> sync-data volume
 phone, browser, CLI -- HTTPS --> Caddy --+
                                          +-- the rest --> prio-web
 ```
 
-There are no accounts. Your devices share a **sync key**, which holds an id and
-the encryption secret. Each device also stores the **server address** it syncs
-with, so pairing a device takes the address and the key.
+Each person has an **account**: an email address and a password. The password
+signs a device in. The encryption key is separate. It is 24 words that never
+leave your devices, and the server never sees it. A new device needs both, or a
+**setup code** from a device that is already signed in.
 
-## 1. Requirements
+## Requirements
 
 - A machine with [Docker](https://docs.docker.com/engine/install/) and the
   Compose plugin (`docker compose version` works).
@@ -30,7 +31,7 @@ with, so pairing a device takes the address and the key.
 
 HTTPS is required: the Android app only talks to HTTPS servers.
 
-## 2. Install
+## Install
 
 In an empty folder:
 
@@ -42,85 +43,153 @@ docker compose up -d
 ```
 
 Use your own domain in the second line. [`deploy/.env.example`](../deploy/.env.example)
-lists every setting.
+lists every setting: `PRIO_DOMAIN`, `PRIO_SIGNUP`, `PRIO_SMTP_URL`,
+`PRIO_SMTP_FROM` and `PRIO_REQUIRE_EMAIL_CONFIRMATION`. After you change
+`.env`, run `docker compose up -d` again.
 
 After a few seconds, `https://tasks.example.com` shows the Prio welcome screen.
-If it doesn't, see [Troubleshooting](#8-troubleshooting).
+If it doesn't, see [Troubleshooting](#troubleshooting).
 
-## 3. Create your key and add devices
+## Create your account
 
-1. Open `https://<your domain>` and choose **Create new key**.
-2. **Save the key in your password manager.** It is the only credential and it
-   decrypts your tasks. Anyone who has it can read and change your tasks; if
-   you lose it and every device, your tasks can't be recovered. Tick "I've
-   saved it" and continue.
-3. Add your other devices with the same server address and key:
-   - **Android:** install the APK from
-     [Releases](https://github.com/ROODAY/prio/releases), choose **Join with
-     existing key**, then **Scan QR code**. On the web app, open
-     **Settings → Show key** to display the QR code.
-   - **Another browser:** open your domain and choose **Join with existing
-     key**, then paste the key. The server field is filled in for you.
-   - **Command line:** build the CLI (see the [README](../README.md#command-line)),
-     then set the server and read the key from stdin so it stays out of your
-     shell history:
-     ```sh
-     prio server https://tasks.example.com/sync
-     prio key-set -      # paste the key, then Ctrl-D (Ctrl-Z, Enter on Windows)
-     prio sync
-     ```
-     If that device already has tasks, use `prio join -` instead. It asks
-     before mixing two sets of tasks; `--merge`, `--keep-local` and
-     `--keep-server` choose an answer.
-
-## 4. Lock the server to your key
-
-Out of the box, the sync server accepts any new key. Nobody can read your
-tasks without your key, but anyone who finds the server could store their own
-(encrypted) data on it. Once **every device you use has synced at least
-once**, turn off new keys.
-
-In `.env`, add:
+Signups start out **closed**: only you, from the command line, can create an
+account. Run:
 
 ```sh
-PRIO_CREATE_CLIENTS=false
+docker compose exec server prio-server admin create-user you@example.com
 ```
 
-and apply it:
+It prints a link that is valid for 7 days. Open it and choose a password. That
+also confirms the address. Then, on the web app, choose **Sign in**. A new
+account has no key yet, so the app makes one and shows its 24 words.
+
+**Save the 24 words in your password manager.** They decrypt your tasks. Anyone
+who has them and your password can read and change your tasks. If you lose the
+words and every signed-in device, your tasks can't be recovered, and neither
+the server nor you can reset the key.
+
+## Who can sign up
+
+Set `PRIO_SIGNUP` in `.env`:
+
+- `closed` (the default): only `admin create-user`.
+- `invite`: people sign up with an invite code. Make one with
+  `docker compose exec server prio-server admin invite`. It prints a link, valid
+  for 7 days (`--expires <days>` changes that).
+- `open`: anyone who can reach the server can create an account.
+
+With `invite` or `open`, the web app's welcome screen offers **Create account**.
+
+### Email
+
+Without a mail server, Prio sends no email. Accounts are not confirmed, and
+nobody can reset their own password: you give them a reset link with
+`admin reset-link <email>`.
+
+To send email, set `PRIO_SMTP_URL` (for example
+`smtps://user:pass@mail.example.com:465`) and `PRIO_SMTP_FROM` (for example
+`Prio <prio@example.com>`). Set both or neither. Then:
+
+- new accounts must confirm their address before they can sign in or sync
+  (turn this off with `PRIO_REQUIRE_EMAIL_CONFIRMATION=false`);
+- people can reset a forgotten password from the sign-in screen. A reset
+  signs every device out. It never touches the encryption key.
+
+## Run your server
+
+The same image has an operator command line. It works on the databases
+directly:
 
 ```sh
-docker compose up -d
+docker compose exec server prio-server admin <command>
 ```
 
-Your devices keep syncing. A new key is refused: in the web app and the CLI it
-fails with an error ending in `add-version/<id> responded with 404 Not Found`.
+| Command | Does |
+| ------- | ---- |
+| `create-user <email>` | Creates an account and prints a link to set its password. |
+| `invite` | Prints an invite link (`invite` mode) or the signup link (`open` mode). |
+| `reset-link <email>` | Prints a password reset link, valid 24 hours. |
+| `disable <email>`, `enable <email>` | A disabled account can't sign in or sync. Its data stays. |
+| `delete <email> --yes` | Deletes the account and its tasks on the server. |
+| `list` | Every account, with its last sync. |
+| `orphans` | Ids with sync data that no account owns. |
 
-To start over with a new key later, set `PRIO_CREATE_CLIENTS=true`, run
-`docker compose up -d`, sync the new key once, then set it back to `false`.
+[`deploy/server/README.md`](../deploy/server/README.md) has every option and
+setting, including rate limits and link lifetimes.
 
-## 5. Backups
+## Add devices
+
+- **Web:** open your domain. On the first device choose **Sign in**; to make a
+  new account (when signups allow it), choose **Create account**. Another
+  browser signs in with your password and the 24 words, or **Set up with a
+  code**.
+- **Android:** install the APK from
+  [Releases](https://github.com/ROODAY/prio/releases), then choose **Create
+  account**, **Sign in** or **Set up with a code**.
+- **Command line:** build the CLI (see the [README](../README.md#command-line)),
+  then `prio login --server https://tasks.example.com/sync --email you@example.com`.
+
+The easy way to set up a phone or the CLI is a **setup code** from a signed-in
+device. Open **Settings → Account and devices → Set up another device**. It
+shows a QR code and text that work once, for 10 minutes. On the new device
+choose **Set up with a code** and scan or paste it, or run `prio join` on the
+CLI. There is no password or key to type. On a device that is already signed
+in, `prio pair` shows a code.
+
+If a device already has tasks, it asks before mixing them with the account's.
+On the CLI, `--merge`, `--keep-local` and `--keep-server` choose an answer.
+
+## Access logs
+
+prio-server's own logs never contain session tokens. A reverse proxy's access
+log is another matter. The sync address of a signed-in device is
+`/sync/s/<token>/...`, so a proxy that logs request paths writes session tokens
+to its log. A token is as strong as a signed-in device: whoever has it can read
+and upload that account's encrypted data until you sign that device out.
+Don't keep the tokens:
+
+- Keep access logging off for `/sync/s/*`. Caddy writes no access log unless
+  you add a `log` directive, and the Caddyfile in this repository has none.
+- If you want access logs, redact the token. In Caddy:
+  ```
+  log {
+  	format filter {
+  		request>uri regexp /s/[^/]+/ /s/REDACTED/
+  	}
+  }
+  ```
+  Put it inside the `{$PRIO_DOMAIN}` block of the `Caddyfile`. It rewrites
+  `request>uri` in each log entry. Check your log after you add it.
+
+A different proxy has its own way to do the same.
+
+## Backups
 
 Everything worth keeping is in the `sync-data` volume (named `prio_sync-data`
-by Docker). The web app holds no data, and Caddy can always get a new
+by Docker). It holds both databases: the accounts and sessions, and the
+encrypted tasks. The web app holds no data, and Caddy can always get a new
 certificate.
 
 Back up, from the folder with `docker-compose.yml`:
 
 ```sh
-docker compose stop sync
+docker compose stop server
 docker run --rm -v prio_sync-data:/data:ro -v "$PWD":/backup alpine \
   tar czf /backup/prio-sync-backup.tar.gz -C /data .
-docker compose start sync
+docker compose start server
 ```
 
 Restore:
 
 ```sh
-docker compose stop sync
+docker compose stop server
 docker run --rm -v prio_sync-data:/data -v "$PWD":/backup alpine \
   sh -c 'rm -rf /data/* && tar xzf /backup/prio-sync-backup.tar.gz -C /data'
-docker compose start sync
+docker run --rm -v prio_sync-data:/data alpine chown -R 65532:65532 /data
+docker compose start server
 ```
+
+The `chown` line gives the files to the user prio-server runs as (uid 65532).
 
 A restore takes the server back to the moment of the backup, so back up
 regularly (a nightly cron job is enough). After a restore:
@@ -128,16 +197,19 @@ regularly (a nightly cron job is enough). After a restore:
 - devices that last synced **before** the backup carry on and upload what they
   have;
 - a device that synced **after** the backup can't sync any more (the CLI
-  reports `410 Gone`). Set it up again as a new device and join with your key: on the
+  reports `410 Gone`). Set it up again as a new device and sign in again: on the
   CLI use a new data folder (`--data`), in a browser clear the site's data for
   your domain, on Android clear the app's storage. Changes that only that
   device had since the backup are lost, so export them first if you need them
   (web: **Settings → Data → Export**).
+- an account created after the backup is gone, and so are sessions that
+  signed in after it. Those devices sign in again.
 
-The backup still holds only encrypted data. It is useless without your key,
-and your key alone is useless without the server's data.
+The backup holds only encrypted task data, but it also holds password hashes
+and session tokens, so keep it private. It is still useless without your 24
+words.
 
-## 6. Upgrades
+## Upgrades
 
 The compose file pins every image to a version. To upgrade, change the tags in
 `docker-compose.yml` (or download the latest file again), then:
@@ -147,22 +219,115 @@ docker compose pull
 docker compose up -d
 ```
 
-- **prio-web:** pick the newest version from
-  [Releases](https://github.com/ROODAY/prio/releases).
-- **Sync server:** read
-  [TaskChampion's release notes](https://github.com/GothenburgBitFactory/taskchampion-sync-server/releases)
-  first, and take a backup. Move to a new sync-server version only when Prio's
-  compose file does: a change to the sync protocol has to reach the apps first.
+- **prio-web and prio-server:** pick the newest version from
+  [Releases](https://github.com/ROODAY/prio/releases), and take a backup first.
+  Use the same version for both.
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
 
-## 7. Moving your server
+## Upgrading from 0.3
+
+Prio 0.3 synced through TaskChampion's own sync server and had no accounts.
+Your tasks stay where they are: prio-server reads the old data as is, and you
+make an account that owns it. What changes is the key. 0.4 apps can't read a
+0.3 key, so one device signs in with a command line built from the
+`migrate-from-0.3` tag, and you set up the others from it.
+
+1. **Sync every device**, so the server has everything. If a device has only
+   the 0.3 web or Android app (no 0.3 command line), copy its 0.3 key now: it
+   is shown in that app's Settings, and step 2 replaces the web app. Keep it
+   private, like a password.
+2. **Back up, then swap the server.** In the 0.3 stack the service is `sync`,
+   not `server`. From the folder with the old `docker-compose.yml`:
+   ```sh
+   docker compose stop sync
+   docker run --rm -v prio_sync-data:/data:ro -v "$PWD":/backup alpine \
+     tar czf /backup/prio-sync-backup.tar.gz -C /data .
+   ```
+   Then stop the old stack. `down` keeps the volumes:
+   ```sh
+   docker compose down
+   ```
+   Then replace `docker-compose.yml` and `Caddyfile` with the new ones (the
+   `sync` service becomes `server`, on the same volume), and set `PRIO_DOMAIN`
+   in `.env` if it isn't there. Give the volume's files to the user
+   prio-server runs as (uid 65532). Find the volume's name with
+   `docker volume ls`: the compose file is named `prio`, so it is normally
+   `prio_sync-data`. Use your own name below if it differs.
+   ```sh
+   docker run --rm -v prio_sync-data:/data alpine chown -R 65532:65532 /data
+   docker compose up -d
+   ```
+3. **Create your account on your old data.** Use your 0.3 account id with
+   `--client-id`. It is the stock server's `CLIENT_ID` if you set one, or the
+   id `docker compose exec server prio-server admin orphans` prints, or what
+   `prio key-info` shows on a device that has the 0.3 CLI:
+   ```sh
+   docker compose exec server prio-server admin create-user you@example.com \
+     --client-id <id> --allow-taskwarrior
+   ```
+   `--allow-taskwarrior` keeps devices that still run 0.3 syncing for now.
+4. **Set your password** from the link it prints.
+5. **Sign in on one device with the migration CLI.** It still reads the 0.3
+   key that the device has stored:
+   ```sh
+   cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked
+   prio login --server https://tasks.example.com/sync --email you@example.com
+   ```
+   If you have only the 0.3 web or Android app, save the key you copied in
+   step 1 first. `prio key-set -` reads it from stdin (paste it, then end the
+   input with Ctrl-D on Linux and macOS, or Ctrl-Z and Enter on Windows):
+   ```sh
+   prio key-set -
+   ```
+6. **Set up each other device.** On the migration CLI, `prio pair` shows a
+   setup code for each. Update the app on that device first, then choose
+   **Set up with a code** and scan or paste it.
+7. **Turn the old route off:** `prio taskwarrior off`. Skip this if you want
+   Taskwarrior (see [Taskwarrior](#taskwarrior)).
+8. **Reinstall the 0.4.0 CLI** over the migration one: build it from the
+   [README](../README.md#command-line).
+
+Optional last step: replace the encryption key afterwards (`prio key rotate`,
+or **Settings → Account and devices → Replace encryption key**). It moves a
+migrated account to the new key format, which Taskwarrior needs. Your other
+devices are then signed out: on each, choose **Sign in** and enter your
+password and the new 24 words.
+
+## Taskwarrior
+
+Taskwarrior can sync with your server too. In the app, open **Settings →
+Account and devices → Taskwarrior** and turn it on (CLI: `prio taskwarrior on`). It shows
+the three settings to put in Taskwarrior: the server URL, the client id and the
+encryption secret. Turning it off cuts every Taskwarrior at once.
+
+A migrated account's key is in the old format, which can't be typed into
+Taskwarrior. The screen says so and you [replace the key](#replace-the-encryption-key)
+first.
+
+## Replace the encryption key
+
+If the key may have leaked, replace it in **Settings → Account and devices →
+Replace encryption key**, or with `prio key rotate`. The device uploads your
+tasks under a new key, the server deletes the old data, every other device is
+signed out, and Taskwarrior is switched off. On each of the others, choose
+**Sign in** and enter your password and the new 24 words.
+
+A replacement protects future data only: anyone who had the old key keeps
+what they already copied. In one rare case a device that had unsynced edits
+can lose one of them: another device edited the same field before the offline
+edit and a different field of that task after it, and the other device's value
+wins. The result is still a valid state.
+
+## Moving your server
 
 To move Prio to a new address (a new domain, or a new machine), the key stays
 the same. The data moves, and each device changes its server address.
 
 1. Move the `sync-data` volume to the new machine (see
-   [Backups](#5-backups)) and make the new address serve the stack.
+   [Backups](#backups)) and make the new address serve the stack. The volume
+   holds the sessions too, so devices that are signed in stay signed in: their
+   session token moves with the database.
 2. Make the old address answer **every** request with a `308 Permanent
    Redirect` to the same path on the new address. In Caddy:
    ```
@@ -182,37 +347,37 @@ What the devices do:
   once a day and after a sync error, then save the new address and say so
   ("Your server moved to <host>. Prio now syncs there."). You do nothing.
 - **The web app** can't follow a redirect, and its data belongs to its domain.
-  Open the new address and join again with your key. Your tasks are on the
-  server, so nothing is lost.
+  Open the new address and sign in again with your password and key. Your
+  tasks are on the server, so nothing is lost.
 - **A device that was offline** until after you turned the old address off
   keeps showing that it's offline: "Offline · last synced …" on Android,
-  "Offline. Changes will sync when you're back online" on the web. Change the
-  address by hand: Settings → Sync → Server on Android and the web,
-  `prio server <url>` on the CLI.
+  "Offline. Changes will sync when you're back online" on the web. Sign out
+  and sign in at the new address (CLI: `prio login --server <url>`); keep the
+  device's tasks when you sign out.
 
 ### Moving to an empty server
 
 If the new server doesn't have your data (you didn't copy the volume), keep
 one device that has your tasks and:
 
-1. On that device, choose **Settings → Sync → Server → Change**, enter the new
-   address and **Check**. It reports "No Prio data for your account at this
-   address." and offers **Upload this device's tasks to this server**. On the
-   CLI: `prio server <url> --upload`. This is allowed only when the server has
-   no data for your account. If the upload stops part way, that device syncs
-   only with the new address until the upload finishes: its next sync there
-   retries it.
-2. On every other device, change the server the same way. Each one's history
-   no longer matches the server's, so it offers **Use the server's tasks** (it
-   asks first, then replaces this device's tasks) or **Merge**.
+1. Create your account on the new server: `admin create-user` (see
+   [Create your account](#create-your-account)), or sign up if it allows that.
+2. On the device with your tasks, sign out (**Settings → Account and devices**,
+   keep the device's tasks) and sign in at the new address with your password and
+   your 24 words. The server has no tasks for the account, so the device offers
+   **Upload this device's tasks**: take it. On the CLI:
+   `prio login --server <new address> --email you@example.com --upload`. If
+   the upload stops part way, that device syncs only with the new address until
+   it finishes: sign in there again to retry.
+3. Set up every other device at the new address, with a setup code or by
+   signing in. Each one's history no longer matches the server's, so it offers
+   **Use the server's tasks** (it asks first, then replaces this device's
+   tasks), **Merge**, or the same tasks under a new history.
 
-The web app can sync only with a server at its own address, so in step 1 use
-the web app served from the new domain.
+The web app can sync only with a server at its own address, so use the web app
+served from the new domain.
 
-**Check** sends this device's account id (the client id in your key, not its
-secret) to the address you typed, so only check addresses you trust.
-
-## 8. Troubleshooting
+## Troubleshooting
 
 **The site doesn't load, or the browser warns about the certificate.**
 Caddy couldn't get a certificate. Check that the domain's DNS points at this
@@ -223,32 +388,40 @@ docker compose logs caddy
 ```
 
 **Is the web app up?** `https://<your domain>/healthz` returns `ok`. Inside the
-stack, `docker compose ps` shows `web` as `healthy`.
+stack, `docker compose ps` shows `web` and `server` as `healthy`.
 
 **The web app's sync button says "Offline" or stays on "Not synced yet".**
 The app can't sync with `https://<your domain>/sync`. Check that
-`docker compose ps` shows `sync` running and look at
-`docker compose logs sync`. Check the device's server address too (web and
-Android: **Settings → Sync → Server**; CLI: `prio server`).
+`docker compose ps` shows `server` running and look at
+`docker compose logs server`. Check the device's server address too: the address it
+signed in to (CLI: `prio server` shows it).
 
-**An error ending in `404 Not Found`** (the web app shows "Offline"). The
-server doesn't know this key: either it is a new key and the server is locked
-([step 4](#4-lock-the-server-to-your-key)), or the server's data was lost and
-needs restoring from a backup.
+**"Signed out. Sign in again to keep syncing."** This device's session was
+ended: from another device, by a password change or reset, or by a key
+replacement. Sign in again. Its tasks and key are still on the device.
+
+**No confirmation or reset email arrives.** Check `PRIO_SMTP_URL` and
+`PRIO_SMTP_FROM` in `.env` and `docker compose logs server`. You can always
+make a link yourself: `admin create-user` and `admin reset-link` print one.
 
 **An error ending in `410 Gone`.** The server was restored from a backup older
-than this device's last sync. See [Backups](#5-backups).
+than this device's last sync. See [Backups](#backups).
 
 ## Using another reverse proxy
 
 The stack only needs two routes on one origin, so any proxy works:
 
-- `/sync/*` → the sync server on port 8080, **with the `/sync` prefix
-  stripped**;
+- `/sync/*` → prio-server on port 8080, **with the `/sync` prefix stripped**
+  (or keep it and set `PREFIX=/sync` on the server; see
+  [`deploy/server/README.md`](../deploy/server/README.md#the-prefix));
 - everything else → prio-web on port 8080.
 
-Keep both on the same domain: **the web app can only sync with a server at its
-own address** (`<the web app's origin>/sync`), because its Content Security
-Policy allows connections to itself only and the sync server sends no CORS
-headers. Android and the CLI can use any server address. [`deploy/web/README.md`](../deploy/web/README.md) describes the
-web image.
+Set `TRUST_FORWARDED=true` on the server only when the proxy sets
+`X-Forwarded-For`, so rate limits see the real client address. Keep
+[access logs](#access-logs) free of session tokens.
+
+Keep both routes on the same domain: **the web app can only sync with a server
+at its own address** (`<the web app's origin>/sync`), because its Content
+Security Policy allows connections to itself only. Android and the CLI can use
+any server address. [`deploy/web/README.md`](../deploy/web/README.md) describes
+the web image.

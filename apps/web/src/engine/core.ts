@@ -154,15 +154,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     redeem: (server, grant, name) => newSession(PrioWasm.redeem(server, grant, name)),
     logout: (server, token) => PrioWasm.logout(server, token),
     me,
-    parseKey: (text) => JSON.parse(PrioWasm.parseKey(text)) as { key: string; legacy_client_id: string | null },
+    parseKey: (text) => JSON.parse(PrioWasm.parseKey(text)) as { key: string },
     parsePairCode: (text) => JSON.parse(PrioWasm.parsePairCode(text)) as PairCode,
-    legacyKeyServer: (key) => {
-      try {
-        return (JSON.parse(PrioWasm.parseKey(key)) as { legacy_server: string | null }).legacy_server;
-      } catch {
-        return null;
-      }
-    },
     newKey: () => PrioWasm.newKey(),
     keyWords: (raw) => PrioWasm.keyWords(raw),
     probeSession: async (cfg) => (await PrioWasm.probeSession(J(cfg))) as ServerProbe,

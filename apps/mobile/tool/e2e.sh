@@ -3,18 +3,13 @@
 #   tool/e2e.sh <scenario>
 # Needs: a running emulator/device (DEVICE, default emulator-5554), cargo and
 # flutter on PATH, and a prio-server on 127.0.0.1:8080 (the emulator sees it
-# as 10.0.2.2:8080) open to signups, with the rate limits raised and without
-# ALLOW_ANY_CLIENT:
+# as 10.0.2.2:8080) open to signups, with the rate limits raised:
 #   LISTEN=127.0.0.1:8080 DATA_DIR=<dir> WEB_URL=http://web.test SIGNUP=open \
 #   RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 \
 #   RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 \
 #   target/debug/prio-server
-# For migration_from_0_3 (it runs `prio-server admin` on it), export that
-# DATA_DIR as E2E_SERVER_DATA_DIR: a dedicated name, so a DATA_DIR set for
-# some other server is never touched. Without it the scenario is skipped,
-# or fails on CI (CI=true). The scenarios that
-# start a second server use target/debug/prio-server (cargo build -p
-# prio-server).
+# The scenarios that start a second server use target/debug/prio-server
+# (cargo build -p prio-server).
 # Every account is a throwaway one (POST account/api/signup). The CLI, the
 # second device, signs in with `prio login`; the phone signs in through the
 # app's sign-in machine, with a setup code from `prio pair` or with an email
@@ -30,8 +25,6 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 DEVICE="${DEVICE:-emulator-5554}"
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:8080}"
 PHONE_URL="${PHONE_URL:-http://10.0.2.2:8080}"
-# The host server's data dir, for `prio-server admin` (migration_from_0_3).
-SERVER_DATA_DIR="${E2E_SERVER_DATA_DIR:-}"
 APP_ID=app.prio
 ADB="${ADB:-adb}"
 # Git Bash would rewrite /sdcard-style arguments for adb.
@@ -375,7 +368,7 @@ stop_server2() {
 
 # The account the scenario starts with (the CLI's), for those that use one.
 case "$SCENARIO" in
-  sync | perf | reminders_shade | persists_across_force_stop | tz_change_replans | offline_then_online | migration_from_0_3) ;;
+  sync | perf | reminders_shade | persists_across_force_stop | tz_change_replans | offline_then_online) ;;
   *) new_account ;;
 esac
 
@@ -747,53 +740,6 @@ case "$SCENARIO" in
     wait "$TEST" || { cat "$LOG" >&2; fail "rotation_with_cli"; }
     echo "rotation_with_cli: ok"
     ;;
-  migration_from_0_3)
-    # A 0.3.x device: a bare prio1: key (the hidden key-generate) synced by
-    # the CLI on the plain route, made an account by the operator (`admin
-    # create-user --client-id`) with its password set through the link.
-    if [ -z "$SERVER_DATA_DIR" ]; then
-      [ "${CI:-}" != true ] || fail "migration_from_0_3: E2E_SERVER_DATA_DIR is not set"
-      echo "migration_from_0_3: skipped (export the host server's DATA_DIR as E2E_SERVER_DATA_DIR to run it)"
-      exit 0
-    fi
-    prio_server
-    new_dir
-    CLI_DATA="$NEW_DIR"
-    LEGACY_KEY="$(cli key-generate --server "$SERVER_URL" | grep -o 'prio1:[A-Za-z0-9_-]*' | head -1)" || LEGACY_KEY=
-    [ -n "$LEGACY_KEY" ] || fail "key-generate printed no key"
-    secret "$LEGACY_KEY"
-    CID="$(cli --json key-info | json_field client_id)"
-    [ -n "$CID" ] || fail "key-info gave no client id"
-    EMAIL="$(new_email)"
-    CREATED="$(DATA_DIR="$SERVER_DATA_DIR" WEB_URL=http://web.test "$PS" admin create-user "$EMAIL" --client-id "$CID" --allow-taskwarrior)" ||
-      fail "admin create-user failed"
-    RESET="$(sed -n -E 's/.*#\/reset\?token=([A-Za-z0-9_-]+).*/\1/p' <<< "$CREATED")"
-    [ -n "$RESET" ] || fail "admin create-user printed no set-password link"
-    secret "$RESET"
-    # -o: a file, not /dev/null (a native curl on Windows can't open that
-    # path with MSYS_NO_PATHCONV set).
-    STATUS="$(curl -s -m 30 -o "$CLI_DIR/reset.out" -w '%{http_code}' -X POST "$SERVER_URL/account/api/reset/confirm" \
-      -H 'content-type: application/json' \
-      -d "{\"token\":\"$RESET\",\"new_password\":\"$PASSWORD\"}")" || STATUS=
-    [ "$STATUS" = 204 ] || fail "setting the password answered $STATUS"
-    cli add "From 0.3" > /dev/null
-    cli sync > /dev/null
-    PHONE_SIGNIN=none
-    PHONE_EMAIL="$EMAIL"
-    EXTRA_DEFINES=(--dart-define=PRIO_LEGACY_KEY="$LEGACY_KEY" --dart-define=PRIO_LEGACY_CLIENT="$CID")
-    run_test sync_test.dart migration_from_0_3 || fail "migration_from_0_3"
-    # The 0.3.x CLI signs in too: its key file is the key, so stdin holds
-    # only the password.
-    printf '%s\n' "$PASSWORD" |
-      cli login --server "$SERVER_URL" --email "$EMAIL" > /dev/null 2> "$CLI_DIR/login.err" ||
-      { cat "$CLI_DIR/login.err" >&2; fail "prio login with the 0.3.x key failed"; }
-    remember_cli
-    cli sync > /dev/null
-    out="$(cli show)"
-    grep -q "Made offline" <<< "$out" || { echo "$out" >&2; fail "the phone's task did not reach the CLI"; }
-    grep -q "From 0.3" <<< "$out" || { echo "$out" >&2; fail "'From 0.3' is gone"; }
-    echo "migration_from_0_3: ok"
-    ;;
   tz_change_replans)
     NOW_TZ="$(adb_ shell getprop persist.sys.timezone | tr -d '\r\n')"
     # No property: use the zone `date` reports if it is an IANA name, else
@@ -841,7 +787,7 @@ case "$SCENARIO" in
     echo "perf: ok"
     ;;
   sync)
-    for sc in create_join_local_modes both_directions_with_cli server_upload_and_switch completed_repeating_one_successor persists_across_force_stop offline_then_online tz_change_replans signin_codes_and_signout rotation_with_cli migration_from_0_3; do
+    for sc in create_join_local_modes both_directions_with_cli server_upload_and_switch completed_repeating_one_successor persists_across_force_stop offline_then_online tz_change_replans signin_codes_and_signout rotation_with_cli; do
       "$0" "$sc"
     done
     ;;

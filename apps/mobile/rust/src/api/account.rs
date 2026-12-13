@@ -7,7 +7,7 @@ use super::types::*;
 use prio_core::account::{AccountApi, ReqwestHttp, TokenExpiry};
 use prio_core::key::{EncryptionKey, KeyFormat, parse_raw};
 use prio_core::pairing::PairCode;
-use prio_core::sync::{ServerUrl, Session, SyncConfig, SyncKey, session_url};
+use prio_core::sync::{ServerUrl, Session, SyncConfig, session_url};
 
 /// A [`SessionConfigDto`], checked. Rust only.
 #[flutter_rust_bridge::frb(ignore)]
@@ -245,18 +245,16 @@ pub fn key_words(raw: String) -> BridgeResult<String> {
     Ok(parse_raw(&raw)?.to_words())
 }
 
-/// A key in any form: 24 words, the raw key or a `prio1:` key (which also
-/// gives its client id).
+/// A key typed or pasted: 24 words or the raw key.
 #[flutter_rust_bridge::frb(sync)]
 pub fn parse_key(text: String) -> BridgeResult<ParsedKeyDto> {
     let p = prio_core::key::parse_key(&text)?;
     Ok(ParsedKeyDto {
         key: p.key.to_raw(),
-        legacy_client_id: p.legacy_client_id.map(|id| id.to_string()),
     })
 }
 
-/// A `prio://pair` code, or a legacy `prio://join` link.
+/// A `prio://pair` code. A 0.3.x `prio://join` link gets the core's message.
 #[flutter_rust_bridge::frb(sync)]
 pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
     Ok(match PairCode::parse(&text)? {
@@ -264,12 +262,6 @@ pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
             server: server.as_str().to_string(),
             grant,
             key: key.to_raw(),
-        },
-        PairCode::LegacyJoin { server, key } => PairCodeDto::Join {
-            server: server.map(|s| s.as_str().to_string()),
-            // The same 32 bytes in the raw form.
-            key: prio_core::key::parse_key(&key.encode())?.key.to_raw(),
-            client_id: key.client_id.to_string(),
         },
     })
 }
@@ -288,15 +280,6 @@ pub fn pair_link(server: String, grant: String, key: String) -> BridgeResult<Str
 pub fn strength(password: String, inputs: Vec<String>) -> StrengthDto {
     let inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
     prio_core::strength::check(&password, &inputs).into()
-}
-
-/// The server of a `prio1:` key, normalized; `None` if it is unreadable.
-#[flutter_rust_bridge::frb(sync)]
-pub fn legacy_key_server(key: String) -> Option<String> {
-    let k = SyncKey::decode(key.trim()).ok()?;
-    ServerUrl::parse(&k.url)
-        .ok()
-        .map(|s| s.as_str().to_string())
 }
 
 /// What the server holds for the session's account, through the session.
@@ -346,21 +329,10 @@ mod tests {
             .collect();
         assert_eq!(parse_key(messy).unwrap().key, raw);
         // Raw with a trailing `=`.
-        let p = parse_key(format!("{raw}=")).unwrap();
-        assert_eq!(p.key, raw);
-        assert_eq!(p.legacy_client_id, None);
-        // `prio1:` gives its client id.
-        let legacy = SyncKey::generate("https://tasks.example.test/sync");
-        let p = parse_key(legacy.encode()).unwrap();
         assert_eq!(
-            p.legacy_client_id.as_deref(),
-            Some(legacy.client_id.to_string().as_str())
+            parse_key(format!("{raw}=")).unwrap(),
+            ParsedKeyDto { key: raw.clone() }
         );
-        assert_eq!(
-            legacy_key_server(legacy.encode()).as_deref(),
-            Some("https://tasks.example.test/sync")
-        );
-        assert_eq!(legacy_key_server(raw.clone()), None);
         // A pairing code is refused with the core's message.
         let code = pair_link("https://tasks.example.test".into(), "g".into(), raw).unwrap();
         let e = parse_key(code).unwrap_err();
@@ -385,23 +357,15 @@ mod tests {
         assert_eq!(parse_pair_code(link.clone()).unwrap(), want);
         let upper = link.replacen("prio://pair", "PRIO://PAIR", 1);
         assert_eq!(parse_pair_code(upper).unwrap(), want);
-        // A legacy join link.
-        let legacy = SyncKey::generate("https://old.example.test");
-        let join = format!(
-            "prio://join?server=https%3A%2F%2Fold.example.test&key={}",
-            legacy.encode()
+        // A 0.3.x join link is refused, and the message says what to do
+        // instead.
+        let join = "prio://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
+        let e = parse_pair_code(join).unwrap_err();
+        assert_eq!(e.kind, "invalid_input");
+        assert_eq!(
+            e.message,
+            "invalid input: Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device."
         );
-        let PairCodeDto::Join {
-            server,
-            key,
-            client_id,
-        } = parse_pair_code(join).unwrap()
-        else {
-            panic!("expected Join");
-        };
-        assert_eq!(server.as_deref(), Some("https://old.example.test"));
-        assert_eq!(client_id, legacy.client_id.to_string());
-        assert_eq!(parse_key(legacy.encode()).unwrap().key, key);
         assert_eq!(
             parse_pair_code("nope".into()).unwrap_err().kind,
             "invalid_input"

@@ -416,7 +416,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_then_commit_replaces_the_key() {
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let (a, ea, b, _eb) = two_devices(&srv).await;
@@ -442,7 +442,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_aborts_when_the_upload_fails() {
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let (a, ea, _b, _eb) = two_devices(&srv).await;
@@ -474,7 +474,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_with_a_wrong_password_begins_nothing() {
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let (a, ea, _b, _eb) = two_devices(&srv).await;
@@ -496,7 +496,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_after_an_unfinished_rotation_drops_it() {
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let (a, ea, _b, _eb) = two_devices(&srv).await;
@@ -578,7 +578,7 @@ mod tests {
 
     #[tokio::test]
     async fn commit_after_a_lost_reply_is_done() {
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let (a, ea, _b, _eb) = two_devices(&srv).await;
@@ -597,7 +597,7 @@ mod tests {
 
     #[tokio::test]
     async fn commit_that_never_reached_the_server_is_dropped() {
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let (a, ea, _b, _eb) = two_devices(&srv).await;

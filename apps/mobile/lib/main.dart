@@ -101,18 +101,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
   if (const bool.fromEnvironment('PRIO_SEED')) {
     await seedForDebug(engine, settings);
   }
-  final secrets = SecretStore(settings);
-  try {
-    // The mode needs to know whether a legacy `prio1:` key is stored.
-    await bounded(
-      'secret store read',
-      secrets.legacyKey.refreshFlag(),
-      const Duration(seconds: 10),
-    );
-  } on Object catch (e) {
-    // The secure store did not answer: start anyway; a later sync reads it.
-    debugPrint('boot: secret store unavailable: ${e.runtimeType}');
-  }
+  final secrets = SecretStore();
   // The periodic background run (replan, and sync when synced) is registered
   // in both modes; local mode makes no network request.
   await setUpBackgroundSync(settings);

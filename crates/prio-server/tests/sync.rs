@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use common::{Endpoint, SEGMENT, SNAPSHOT, TestServer, add_version, post_raw, version_id};
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{LegacyAccount, today};
+use prio_core::test_support::{PlainClient, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
 use prio_server::PUSH_BODY;
@@ -72,7 +72,7 @@ const NO_STORE: Option<&str> = Some("no-store, max-age=0");
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_success() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let parent = Uuid::new_v4();
     let resp = add_version(&server.base, client, parent).await;
     assert_eq!(resp.status(), 200);
@@ -86,7 +86,7 @@ async fn add_version_success() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_creates_the_client_on_first_add() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     // Unknown client: get-child-version can't tell it from "no child yet".
     assert_eq!(
         child_of(&server.base, client, Uuid::nil()).await.status(),
@@ -108,7 +108,7 @@ async fn add_version_creates_the_client_on_first_add() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_conflict() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let v1 = version_id(&add_version(&server.base, client, Uuid::nil()).await);
     let resp = add_version(&server.base, client, Uuid::new_v4()).await;
     assert_eq!(resp.status(), 409);
@@ -123,7 +123,7 @@ async fn add_version_conflict() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_wrong_content_type() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let what = format!("add-version/{}", Uuid::nil());
     let bad = post_raw(&server.base, &what, client, "not/correct", "abcd").await;
     assert_eq!(bad.status(), 400);
@@ -149,7 +149,7 @@ async fn add_version_wrong_content_type() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_empty_body() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let what = format!("add-version/{}", Uuid::nil());
     let resp = post_raw(&server.base, &what, client, SEGMENT, "").await;
     assert_eq!(resp.status(), 400);
@@ -162,7 +162,7 @@ async fn add_version_empty_body() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_over_100_mib_is_refused() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let what = format!("add-version/{}", Uuid::nil());
     let limit = 100 * 1024 * 1024;
     let resp = post_raw(&server.base, &what, client, SEGMENT, vec![b'x'; limit + 1]).await;
@@ -177,7 +177,7 @@ async fn add_version_over_100_mib_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn get_child_version_found() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let parent = Uuid::new_v4();
     let body: &'static [u8] = b"\x00\x01segment bytes\xff";
     let added = post_raw(
@@ -204,7 +204,7 @@ async fn get_child_version_found() {
 #[tokio::test(flavor = "multi_thread")]
 async fn get_child_version_not_found_and_gone() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let v1 = version_id(&add_version(&server.base, client, Uuid::nil()).await);
     // The child of the nil version is the added version.
     let got = child_of(&server.base, client, Uuid::nil()).await;
@@ -229,7 +229,7 @@ async fn get_child_version_not_found_and_gone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn get_child_version_unknown_client() {
     let server = TestServer::start(|_| {}).await;
-    let resp = child_of(&server.base, Uuid::new_v4(), Uuid::new_v4()).await;
+    let resp = child_of(&server.base, server.taskwarrior().await, Uuid::new_v4()).await;
     assert_eq!(resp.status(), 404);
     assert_eq!(header(&resp, "x-version-id"), None);
     assert_eq!(header(&resp, "x-parent-version-id"), None);
@@ -240,7 +240,7 @@ async fn get_child_version_unknown_client() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_snapshot_then_snapshot_found() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let v1 = version_id(&add_version(&server.base, client, Uuid::nil()).await);
     assert_eq!(add_snapshot(&server.base, client, v1, b"abcd").await, 200);
     let got = snapshot(&server.base, client).await;
@@ -258,7 +258,7 @@ async fn add_snapshot_then_snapshot_found() {
 #[tokio::test(flavor = "multi_thread")]
 async fn add_snapshot_bad_requests() {
     let server = TestServer::start(|_| {}).await;
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let v1 = version_id(&add_version(&server.base, client, Uuid::nil()).await);
     let what = format!("add-snapshot/{v1}");
     let bad_type = post_raw(&server.base, &what, client, "not/correct", "abcd").await;
@@ -274,11 +274,11 @@ async fn add_snapshot_bad_requests() {
 async fn snapshot_none() {
     let server = TestServer::start(|_| {}).await;
     // An unknown client.
-    let unknown = snapshot(&server.base, Uuid::new_v4()).await;
+    let unknown = snapshot(&server.base, server.taskwarrior().await).await;
     assert_eq!(unknown.status(), 404);
     assert_eq!(header(&unknown, "cache-control"), NO_STORE);
     // A known client without a snapshot.
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     version_id(&add_version(&server.base, client, Uuid::nil()).await);
     assert_eq!(snapshot(&server.base, client).await.status(), 404);
     // A snapshot for a version that doesn't exist: 200, but not kept.
@@ -289,7 +289,13 @@ async fn snapshot_none() {
     assert_eq!(snapshot(&server.base, client).await.status(), 404);
     // A snapshot for an unknown client: 404.
     assert_eq!(
-        add_snapshot(&server.base, Uuid::new_v4(), Uuid::new_v4(), b"abcd").await,
+        add_snapshot(
+            &server.base,
+            server.taskwarrior().await,
+            Uuid::new_v4(),
+            b"abcd"
+        )
+        .await,
         404
     );
 }
@@ -346,7 +352,7 @@ async fn the_index_names_the_server() {
 async fn the_prefix_is_enforced() {
     let server = TestServer::start(|c| c.prefix = "/sync".into()).await;
     let root = server.base.trim_end_matches("/sync").to_string();
-    let client = Uuid::new_v4();
+    let client = server.taskwarrior().await;
     let http = reqwest::Client::new();
     // Outside the prefix: 404.
     for base in [root.clone(), format!("{root}/syncx")] {
@@ -388,10 +394,13 @@ fn a_burst_beyond_the_blocking_pool_completes() {
         .unwrap();
     let done = rt.block_on(async {
         let server = TestServer::start(|_| {}).await;
-        let burst = (0..BLOCKING_THREADS * 8).map(|i| {
+        let mut clients = Vec::new();
+        for _ in 0..BLOCKING_THREADS * 8 {
+            clients.push(server.taskwarrior().await);
+        }
+        let burst = clients.into_iter().enumerate().map(|(i, client)| {
             let base = server.base.clone();
             tokio::spawn(async move {
-                let client = Uuid::new_v4();
                 let status = if i % 2 == 0 {
                     add_version(&base, client, Uuid::nil()).await.status()
                 } else {
@@ -454,7 +463,11 @@ fn titles(e: &Engine) -> Vec<String> {
 #[tokio::test]
 async fn two_prio_devices_sync_through_the_server() {
     let server = TestServer::start(|c| c.prefix = "/sync".into()).await;
-    let account = LegacyAccount::new(&server.base);
+    // Through the plain route, as an account's Taskwarrior syncs.
+    let account = PlainClient {
+        client_id: server.taskwarrior().await,
+        ..PlainClient::new(&server.base)
+    };
     let (a, b) = (engine().await, engine().await);
 
     a.exec(Command::AddTask(new_task("from a"))).await.unwrap();
@@ -522,8 +535,8 @@ async fn upload_pushes_others_not_the_sender() {
     for name in ["ok-b", "ok-c"] {
         ep.wait_for(name, 2).await;
     }
-    // An id no account owns (`ALLOW_ANY_CLIENT`) pushes nobody.
-    let resp = add_version(&server.base, Uuid::new_v4(), Uuid::nil()).await;
+    // Another account's Taskwarrior upload pushes none of these devices.
+    let resp = add_version(&server.base, server.taskwarrior().await, Uuid::nil()).await;
     assert_eq!(resp.status(), 200);
     tokio::time::sleep(SETTLE).await;
     assert_eq!(ep.count("ok-a"), 1);

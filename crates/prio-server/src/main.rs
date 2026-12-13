@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use prio_server::{Config, DEFAULT_LISTEN, PrioServer};
-use tracing::{error, info, warn};
+use tracing::{error, info};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -52,9 +52,6 @@ async fn serve() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if cfg.allow_any_client {
-        warn!("ALLOW_ANY_CLIENT is on: any client id can sync without an account. For tests only.");
-    }
     let listen = cfg.listen.clone();
     let prefix = cfg.prefix.clone();
     let service = match PrioServer::new(cfg) {

@@ -2844,7 +2844,7 @@ as WeekdayDto,
 /// @nodoc
 mixin _$PairCodeDto {
 
- String? get server; String get key;
+ String get server; String get grant; String get key;
 /// Create a copy of PairCodeDto
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2855,12 +2855,12 @@ $PairCodeDtoCopyWith<PairCodeDto> get copyWith => _$PairCodeDtoCopyWithImpl<Pair
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PairCodeDto&&(identical(other.server, server) || other.server == server)&&(identical(other.key, key) || other.key == key));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PairCodeDto&&(identical(other.server, server) || other.server == server)&&(identical(other.grant, grant) || other.grant == grant)&&(identical(other.key, key) || other.key == key));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,server,key);
+int get hashCode => Object.hash(runtimeType,server,grant,key);
 
 
 
@@ -2871,7 +2871,7 @@ abstract mixin class $PairCodeDtoCopyWith<$Res>  {
   factory $PairCodeDtoCopyWith(PairCodeDto value, $Res Function(PairCodeDto) _then) = _$PairCodeDtoCopyWithImpl;
 @useResult
 $Res call({
- String server, String key
+ String server, String grant, String key
 });
 
 
@@ -2888,9 +2888,10 @@ class _$PairCodeDtoCopyWithImpl<$Res>
 
 /// Create a copy of PairCodeDto
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? server = null,Object? key = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? server = null,Object? grant = null,Object? key = null,}) {
   return _then(_self.copyWith(
-server: null == server ? _self.server! : server // ignore: cast_nullable_to_non_nullable
+server: null == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
+as String,grant: null == grant ? _self.grant : grant // ignore: cast_nullable_to_non_nullable
 as String,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
 as String,
   ));
@@ -2913,12 +2914,11 @@ extension PairCodeDtoPatterns on PairCodeDto {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PairCodeDto_Pair value)?  pair,TResult Function( PairCodeDto_Join value)?  join,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PairCodeDto_Pair value)?  pair,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case PairCodeDto_Pair() when pair != null:
-return pair(_that);case PairCodeDto_Join() when join != null:
-return join(_that);case _:
+return pair(_that);case _:
   return orElse();
 
 }
@@ -2936,12 +2936,11 @@ return join(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PairCodeDto_Pair value)  pair,required TResult Function( PairCodeDto_Join value)  join,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PairCodeDto_Pair value)  pair,}){
 final _that = this;
 switch (_that) {
 case PairCodeDto_Pair():
-return pair(_that);case PairCodeDto_Join():
-return join(_that);}
+return pair(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -2955,12 +2954,11 @@ return join(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PairCodeDto_Pair value)?  pair,TResult? Function( PairCodeDto_Join value)?  join,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PairCodeDto_Pair value)?  pair,}){
 final _that = this;
 switch (_that) {
 case PairCodeDto_Pair() when pair != null:
-return pair(_that);case PairCodeDto_Join() when join != null:
-return join(_that);case _:
+return pair(_that);case _:
   return null;
 
 }
@@ -2977,11 +2975,10 @@ return join(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String server,  String grant,  String key)?  pair,TResult Function( String? server,  String key,  String clientId)?  join,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String server,  String grant,  String key)?  pair,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PairCodeDto_Pair() when pair != null:
-return pair(_that.server,_that.grant,_that.key);case PairCodeDto_Join() when join != null:
-return join(_that.server,_that.key,_that.clientId);case _:
+return pair(_that.server,_that.grant,_that.key);case _:
   return orElse();
 
 }
@@ -2999,11 +2996,10 @@ return join(_that.server,_that.key,_that.clientId);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String server,  String grant,  String key)  pair,required TResult Function( String? server,  String key,  String clientId)  join,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String server,  String grant,  String key)  pair,}) {final _that = this;
 switch (_that) {
 case PairCodeDto_Pair():
-return pair(_that.server,_that.grant,_that.key);case PairCodeDto_Join():
-return join(_that.server,_that.key,_that.clientId);}
+return pair(_that.server,_that.grant,_that.key);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -3017,11 +3013,10 @@ return join(_that.server,_that.key,_that.clientId);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String server,  String grant,  String key)?  pair,TResult? Function( String? server,  String key,  String clientId)?  join,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String server,  String grant,  String key)?  pair,}) {final _that = this;
 switch (_that) {
 case PairCodeDto_Pair() when pair != null:
-return pair(_that.server,_that.grant,_that.key);case PairCodeDto_Join() when join != null:
-return join(_that.server,_that.key,_that.clientId);case _:
+return pair(_that.server,_that.grant,_that.key);case _:
   return null;
 
 }
@@ -3037,7 +3032,7 @@ class PairCodeDto_Pair extends PairCodeDto {
   
 
 @override final  String server;
- final  String grant;
+@override final  String grant;
 @override final  String key;
 
 /// Create a copy of PairCodeDto
@@ -3088,72 +3083,6 @@ class _$PairCodeDto_PairCopyWithImpl<$Res>
 server: null == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
 as String,grant: null == grant ? _self.grant : grant // ignore: cast_nullable_to_non_nullable
 as String,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
-as String,
-  ));
-}
-
-
-}
-
-/// @nodoc
-
-
-class PairCodeDto_Join extends PairCodeDto {
-  const PairCodeDto_Join({this.server, required this.key, required this.clientId}): super._();
-  
-
-@override final  String? server;
-@override final  String key;
- final  String clientId;
-
-/// Create a copy of PairCodeDto
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$PairCodeDto_JoinCopyWith<PairCodeDto_Join> get copyWith => _$PairCodeDto_JoinCopyWithImpl<PairCodeDto_Join>(this, _$identity);
-
-
-
-@override
-bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PairCodeDto_Join&&(identical(other.server, server) || other.server == server)&&(identical(other.key, key) || other.key == key)&&(identical(other.clientId, clientId) || other.clientId == clientId));
-}
-
-
-@override
-int get hashCode => Object.hash(runtimeType,server,key,clientId);
-
-
-
-}
-
-/// @nodoc
-abstract mixin class $PairCodeDto_JoinCopyWith<$Res> implements $PairCodeDtoCopyWith<$Res> {
-  factory $PairCodeDto_JoinCopyWith(PairCodeDto_Join value, $Res Function(PairCodeDto_Join) _then) = _$PairCodeDto_JoinCopyWithImpl;
-@override @useResult
-$Res call({
- String? server, String key, String clientId
-});
-
-
-
-
-}
-/// @nodoc
-class _$PairCodeDto_JoinCopyWithImpl<$Res>
-    implements $PairCodeDto_JoinCopyWith<$Res> {
-  _$PairCodeDto_JoinCopyWithImpl(this._self, this._then);
-
-  final PairCodeDto_Join _self;
-  final $Res Function(PairCodeDto_Join) _then;
-
-/// Create a copy of PairCodeDto
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? server = freezed,Object? key = null,Object? clientId = null,}) {
-  return _then(PairCodeDto_Join(
-server: freezed == server ? _self.server : server // ignore: cast_nullable_to_non_nullable
-as String?,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
-as String,clientId: null == clientId ? _self.clientId : clientId // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }

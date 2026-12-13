@@ -177,7 +177,7 @@ type Outcome = Vec<Vec<Option<Shown>>>;
 /// Runs `case` in both modes on fresh accounts of one server.
 macro_rules! both {
     ($case:ident) => {{
-        let Some(srv) = spawn_prio_server(false) else {
+        let Some(srv) = spawn_prio_server() else {
             return;
         };
         let plain = $case(&srv, Mode::Plain).await;

@@ -1,9 +1,10 @@
 # Handoff: next session
 
-Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, and 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **plans 1 (the server), 2 (core and CLI), 3 (web) and 4 (Android) are done; plan 5 (deployment and migration) is next** (see D). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
+Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, and 2026-12-12 when plan 5 (deployment and migration) was done, for the next agent, who starts with a clean context. It covers where things stand and the next items. **The owner chose D (accounts) next, then billing.** D is designed and split into five plans; **all five plans are done.** What's left of D is the owner's move to 0.4.0 (the runbook in D), then billing is next. Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
 ## State of the world
 
+- **v0.4.0 is prepared** (plan 5's PR from `feat/accounts-deploy`): it's tagged only after the owner's OK, once the PR is merged. The tag `migrate-from-0.3` (signed) marks the last commit whose CLI signs in with a 0.3 key; the owner's runbook installs from it.
 - **Released: v0.3.1.** It's tagged on `main`, at the merge of #9.
   - The GitHub release has signed APKs for arm64-v8a, armeabi-v7a and x86_64. They're signed with the same key as the owner's installed app, so they install as updates.
   - CI published `ghcr.io/rooday/prio-web` and `ghcr.io/rooday/prio-push` as `0.3.1`, `0.3` and `latest`.
@@ -15,7 +16,7 @@ Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts pl
   - **Sync server:** `https://prio.ts.rooday.com/sync`, moved there from `prio.rooday.com` this session with its data intact. `prio.rooday.com` is reserved for the public website. That site is a separate private repo, which another agent is building from its own handoff. It isn't this agent's job.
   - **Web app:** `https://prio.ts.rooday.com`.
   - **Compose PR ROODAY/docker-compose#110** (prio-web 0.3.1) is merged.
-  - **The owner is holding the next compose update until D is done,** so the deployment still runs 0.3.1 and there's one account move.
+  - **The compose change for 0.4.0** is on branch `prio-server` of ROODAY/docker-compose (local until v0.4.0's images exist, then pushed and opened as a PR with the owner's OK). Until the owner runs the runbook, the deployment still runs 0.3.1 with the stock sync server.
 - **The owner's data is in Prio.** The Takeout cut-over is done. The import carries lists, subtasks, stars, times and deadlines. Claude re-created the repeats with the CLI and checked the result against Google read-only in Chrome. The default list carries Google's name ("Inbox"; #10).
   - Devices: the CLI on this machine (`%APPDATA%\prio-cli`, already on the new URL), the web app, and the Pixel (signed 0.3.1).
   - **Never handle the sync key.** Don't print it, ask for it, or type it anywhere. The owner runs anything that prints it in their own terminal, not through `!`.
@@ -107,14 +108,39 @@ To re-measure, run this from `apps/mobile`:
 flutter drive --profile --driver=test_driver/integration_test.dart --target=integration_test/perf_test.dart -d <serial> --dart-define=PRIO_KEY=unused --dart-define=SYNC_URL=http://127.0.0.1:1 --dart-define=PRIO_PERF=true --dart-define=PRIO_EMULATOR=false --dart-define=PRIO_PERF_ONLY=scroll
 ```
 
-### D. Accounts: username and password (in progress, then billing)
+### D. Accounts: username and password (done; the owner's move to 0.4.0 is left, then billing)
 **Spec:** [`specs/2026-12-10-accounts-design.md`](specs/2026-12-10-accounts-design.md) (the brainstorm's answers are in it). **Plan 1:** [`plans/2026-12-10-accounts-1-server.md`](plans/2026-12-10-accounts-1-server.md); its "The five plans" list is the order:
 
 1. **The server: done** (merged as PR #22). Plan 2 branches from `public/main`.
 2. **Core and CLI: done** ([plan](plans/2026-12-10-accounts-2-core-cli.md); PR from `feat/accounts-core`). What it built is under "What plan 2 built" below.
 3. **Web: done** ([plan](plans/2026-12-11-accounts-3-web.md); PR from `feat/accounts-web`). What it built is under "What plan 3 built" below.
 4. **Android: done** ([plan](plans/2026-12-11-accounts-4-android.md); PR from `feat/accounts-android`). What it built is under "What plan 4 built" below.
-5. Deployment and migration: compose, Caddyfile, `docs/self-hosting.md`, a migration rehearsal on throwaway data, the owner's compose PR, release.
+5. **Deployment and migration: done** ([plan](plans/2026-12-12-accounts-5-deploy.md); PR from `feat/accounts-deploy`). What it did is under "What plan 5 did" below.
+
+**Release 0.4.0 notes** (plan 5; also in its PR body):
+- **Accounts:** email and password sign in, a separate encryption key decrypts. Devices are set up with a code from a signed-in device. Settings → Account and devices covers password, devices, agent tokens, the key and Taskwarrior.
+- **0.3 keys and links are no longer accepted.** Upgrading a 0.3 server and its devices: [`docs/self-hosting.md#upgrading-from-03`](../self-hosting.md#upgrading-from-03). One device signs in with a CLI built from the `migrate-from-0.3` tag, and the others are set up from it.
+- **prio-push is renamed prio-server** (`ghcr.io/rooday/prio-server`) and now serves sync itself: no separate sync server. Old push registrations are lost; prio-push was never deployed.
+- **`ALLOW_ANY_CLIENT` is gone.** A client id no account owns is refused; `admin orphans` lists such data.
+
+**The owner's runbook** (every step is the owner's, in their own terminal; rehearsed on throwaway data in [`docs/testing/migration-0.3-rehearsal.md`](../testing/migration-0.3-rehearsal.md)):
+1. Sync every device, then export from the 0.3.1 web app (**Settings → Data → Export**). The export is a plaintext copy of every task that needs no key or server, and 0.4.0 imports it.
+2. Merge the compose PR after v0.4.0's images exist.
+3. Right away, on the host, from the compose repo's root (pulled to the merge):
+   ```sh
+   docker stop prio-sync
+   sudo cp -a <BASE_DOCKER_VOLUME_PATH>/prio-sync <BASE_DOCKER_VOLUME_PATH>/prio-sync.bak-0.3
+   sudo chown -R 1000:1000 <BASE_DOCKER_VOLUME_PATH>/prio-sync
+   bash intimidator/update-now.sh
+   ```
+   The copy is the way back: to undo the upgrade before step 4, revert the compose PR, put the copy back in place of the folder, and run `update-now.sh` again. Delete it once every device syncs on 0.4.0. Stop prio-sync first: its entrypoint chowns the folder back to its own uid (1092) whenever it starts. `update-now.sh` runs `up -d --remove-orphans`, which removes the old container. If the 05:00 auto-deploy runs before the chown, prio-server restart-loops with "unable to open database file" and changes nothing; this step then fixes it.
+4. From the compose repo's root: `docker exec prio-server prio-server admin create-user <email> --client-id "$(sed -n 's/^PRIO_CLIENT_ID=//p' intimidator/.env)" --allow-taskwarrior`. Check that `admin orphans` then lists nothing.
+5. Open the link it prints and set the password.
+6. `cargo install --git https://github.com/ROODAY/prio --tag migrate-from-0.3 prio-cli --locked`, then `prio login --server https://prio.ts.rooday.com/sync --email <email>`.
+7. Update the Pixel to 0.4.0, then **Set up with a code** from `prio pair`. The web app the same way.
+8. `prio taskwarrior off`.
+9. Install the 0.4.0 CLI (`cargo install --git https://github.com/ROODAY/prio --tag v0.4.0 prio-cli --locked`).
+10. Once every device syncs on 0.4.0: `prio key rotate`. It moves the account to key format 2 and prints the new words in the owner's terminal. The web app and the Pixel are signed out; on each, **Sign in** with the password and the new words.
 
 **What plan 1 built** (`crates/prio-server`, image `ghcr.io/rooday/prio-server`, operator docs in [`deploy/server/README.md`](../../deploy/server/README.md)):
 - The TaskChampion sync protocol in-process (upstream `taskchampion-sync-server-core` 0.7.1) on its own SQLite storage in upstream's schema and file name, so a stock server's data directory opens as is. No separate sync server.
@@ -164,13 +190,13 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
   - `TokenExpiry::through_date`: one rule for a token's expiry date everywhere (the date is the last day the token works, in the device's zone; the CLI changed to match).
 - **prio-wasm:** account and session primitives for the worker (session sync, join, rejoin, upload, probe, key check, rotate prepare/commit, pairing codes, key words). The `prio1:` bare-key ops are gone. The strength meter (zxcvbn) is its own lazily loaded wasm, `crates/prio-strength`, fetched only when a password screen asks for it.
 - **The web worker** (orchestration in TypeScript, next to the scheduler):
-  - Settings keys (IndexedDB `prio-settings`, worker only): `server`, `session` (stored last on sign-in), `account` (`{email, clientId, keyFormat}`), `encryptionKey`, `lastClientId`, `pendingKey`, `mode` (`local`), and `syncKey` (a 0.3.x `prio1:` key, read once to sign in without a key, then deleted). The token and the key never reach the page, except Show key (after the password), new key words, a setup code and a new agent token.
-  - Sign-in is one pure state machine, `engine/signin.ts` (Vitest-tested with injected deps): the session is held in memory until every step succeeds, and revoked on cancel or failure. Its key comes from, in order: the one given, this account's pending key, a 0.3.x key of this account, the stored key, else a new key (signup, or an account with no data) or the key step. Steps: `password` (a pasted legacy `prio://join` link), `key`, `words`, `question`, `upload`, `upload_pending`, `unconfirmed`, `done`.
+  - Settings keys (IndexedDB `prio-settings`, worker only): `server`, `session` (stored last on sign-in), `account` (`{email, clientId, keyFormat}`), `encryptionKey`, `lastClientId`, `pendingKey`, `mode` (`local`), and `syncKey` (a 0.3.x `prio1:` key, read once to sign in without a key, then deleted; removed in plan 5: nothing reads it, and sign-out with data removal only deletes the slot). The token and the key never reach the page, except Show key (after the password), new key words, a setup code and a new agent token.
+  - Sign-in is one pure state machine, `engine/signin.ts` (Vitest-tested with injected deps): the session is held in memory until every step succeeds, and revoked on cancel or failure. Its key comes from, in order: the one given, this account's pending key, a 0.3.x key of this account, the stored key, else a new key (signup, or an account with no data) or the key step. Steps: `password` (a pasted legacy `prio://join` link; removed in plan 5), `key`, `words`, `question`, `upload`, `upload_pending`, `unconfirmed`, `done`.
   - Sync statuses beyond plan 2's: `signed_out`, `email_unconfirmed`, `rotation_in_progress`, `rotation_unfinished`, `disabled`, `moved`. A device whose `lastClientId` differs from its account's client id joins instead of syncing (covers signup with email confirmation).
   - Ops that change the device's sync run one at a time in the worker; one refused because another runs (in any tab) answers the `busy` code.
 - **The web UI:** Welcome (Create account, Sign in, Set up with a code, Use on this device only), the strength meter, Settings → Account and devices (password change, sign out with or without the device's data, delete account, devices and tokens with revoke, setup code with QR and countdown, Show and Replace encryption key, cancel an unfinished replacement, Taskwarrior), the signed-out and moved states (a signed-out device can also go local-only or remove its data), and the `#/verify`, `#/reset` and `#/signup` pages the server's links open. Changing server is signing out and signing in elsewhere; the Server → Change row is gone.
 - **The moved notice deviates from the spec:** browsers hide a redirect's `Location` from scripts, so the web can't say where Prio moved. After a sync fails as unreachable, the worker checks `GET <server>/` for an opaque redirect, shows "Prio's server has moved. Reload this page to follow it." and stops syncing.
-- **Tests:** the web e2e creates one account per test through the worker on a prio-server with `SIGNUP=open` and raised rate limits; `ALLOW_ANY_CLIENT` is gone from the web fixture (it stays for Android's `tool/e2e.sh` until plan 4). A 0.3.x migration test signs a `prio1:` device in.
+- **Tests:** the web e2e creates one account per test through the worker on a prio-server with `SIGNUP=open` and raised rate limits; `ALLOW_ANY_CLIENT` is gone from the web fixture (it stays for Android's `tool/e2e.sh` until plan 4). A 0.3.x migration test signs a `prio1:` device in (removed in plan 5).
 
 **Plan 1's deferred plan-3 items, done in plan 3:** invites survive `409 email_taken`; names are bounded (`name_invalid`); the web explains the `pair` scope ("A token with pair can set up devices, which is as strong as a device."); `423 rotation_in_progress` offers to cancel the replacement; a late write's `401 signed_out` reads as signed out. Also from "For plans 3–4": the web's `parseJoinInput` is gone: setup codes and legacy `prio://join` links go through the core's parser.
 
@@ -178,28 +204,28 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - **The bridge** (`apps/mobile/rust`): the account API and key forms, pairing codes, strength, and session sync (`sync_session`, `join_session`, `probe_session`, rejoin, upload, key check). Errors carry an optional `code`, as the web's do. The `prio1:` sync, join and probe ops are gone.
 - **Sign-in** is one Dart state machine, `account/signin.dart`, a port of the web's `engine/signin.ts` with the same key rules and steps. The session is held in memory until every step succeeds.
 - **Session sync** (`account/session_sync.dart`) is shared by the app and the background task. The background never adopts a pending key or writes the account: it reports `rotationUnfinished`, and the app adopts on its next sync. Failures are judged against the adopted session.
-- **Storage:** `SecretStore` (Android secure storage) holds the session token, the encryption key, a pending key and a 0.3.x legacy `prio1:` key. The legacy key is read once to sign in without a key, then deleted. The preferences hold `serverUrl`, `account`, `lastClientId` and `mode`. A 0.3.x device's sign-in starts at its key's server.
+- **Storage:** `SecretStore` (Android secure storage) holds the session token, the encryption key, a pending key and a 0.3.x legacy `prio1:` key. The legacy key is read once to sign in without a key, then deleted (removed in plan 5: the slot is only cleaned up on data removal, never read). The preferences hold `serverUrl`, `account`, `lastClientId` and `mode`. A 0.3.x device's sign-in starts at its key's server.
 - **Statuses** as the web's: `signedOut`, `emailUnconfirmed`, `rotationInProgress`, `rotationUnfinished`, `disabled`, `moved`, plus `historyMismatch`, `uploadPending` and `unknownAccount` with their offers. A server move is followed through the session route.
 - **UI:** Welcome (Create account, Sign in, Set up with a code, Use on this device only), the strength meter, the QR scan for setup codes, and Settings → Account and devices (password change, sign out with or without the device's data, delete account, devices and tokens with revoke, setup code with QR and countdown, Show and Replace encryption key through `prio_core::rotation`, cancel a replacement, Taskwarrior). The Server → Change row is gone. Copying a secret goes through one `copySecret()` helper.
 - **Tests:** goldens for Settings on a session and Account and devices; `tool/e2e.sh` runs on accounts (no `ALLOW_ANY_CLIENT`) with the new `signin_codes_and_signout` scenarios and a new `accounts` group in CI.
 - **Web e2e:** the 65 s wait in the local-only test is gone. `page.clock` can't reach the worker's 60 s sync timer: with the clock installed and 65 s run, 0 `/sync` requests happened; with a real 65 s wait, 1 did. So an e2e-only `testTick` request (gated on `VITE_E2E`, like `testNow` and `testTz`) runs the timer's callback once.
 - **Docs:** the manual checklist's Android section and D now run on accounts (C2, C7, C10-C14, Android in D).
 
-**Left for plan 5** (the legacy paths, after the owner's devices have moved):
-- `prio1:` keys, `prio://join` links, and the hidden CLI commands `key-generate`, `key-set` and `key-info`. `tool/e2e.sh`'s `migration_from_0_3` scenario still uses `key-generate` and `key-info`, and the web's migration test still signs a `prio1:` device in.
-- `ALLOW_ANY_CLIENT` in CI's image smoke test and in prio-core's tests through prio-server.
-- The root README's web lines (**Create new key**) and `docs/self-hosting.md`.
+**What plan 5 did** ([plan](plans/2026-12-12-accounts-5-deploy.md)):
+- **Deploy files:** `deploy/docker-compose.yml` and the Caddyfile run prio-server (service `server`, `/sync/*` stripped to it, data at `/data`, runs as uid 65532); `docs/self-hosting.md` is rewritten for accounts, with [Upgrading from 0.3](../self-hosting.md#upgrading-from-03).
+- **Legacy removed:** `prio1:` keys and `prio://join` links in core, CLI, wasm, bridge, web and Android (pasting one shows a "Prio 0.3" message); the hidden CLI commands `key-generate`, `key-set` and `key-info`, `--key`/`PRIO_SYNC_KEY` and `sync.key`; `SyncMode::Plain` in the apps; `ALLOW_ANY_CLIENT` in the server, CI and the tests (an old `.env` that sets it is ignored); `prio server <url>` (it points to `prio login --server`). Each client deletes a leftover 0.3 key (`sync.key`, `syncKey`, `prioKey`) after a sign-in and on removing the device's data.
+- **Rehearsal:** the 0.3.1 → 0.4 upgrade, run on throwaway data, both the owner's bind-mount setup and the generic named volume, through to the key replacement: [`docs/testing/migration-0.3-rehearsal.md`](../testing/migration-0.3-rehearsal.md).
+- **Release prep:** prio-server and prio-cli are `0.4.0` (`info` and the index page read it), the app is `0.4.0+3`.
+- **Plan 4's manual-pass follow-ups:** a repeat's successor stays hidden until its date when its predecessor is deleted or gone from the index, not only when completed (un-completing a predecessor deletes its successor, so an open predecessor with an open successor is a stray and shows); the web's time list now works with a real mouse: the editor's click-outside handler treated the list's popper (its own portal) as outside, so a click saved and closed the editor before the time applied (e2e picks a time with `page.mouse`); Android has pull to refresh on a list's tasks on a synced device (not the Starred tab); and `session_sync_test`'s background test no longer depends on today's date.
+
 
 **Deferred from plan 4** (minors from its reviews; details in `.superpowers/sdd/2026-12-11-accounts-4-android/progress.md`, which is excluded from git and exists only on this machine):
-- The e2e harness's new `accounts` group in `.github/workflows/ci.yml` has not run on CI. A Linux runner has no `/dev/tty`, so the CLI's stdin handling should match the local run, but that's unverified.
 - `tool/e2e.sh` has Windows workarounds: `cli login` runs without `--key-stdin` (it hangs on `CONIN$`; stdin lines are read in the same order), and `PRIO_CODE` is base64url-encoded (`cmd.exe` splits the code at `&`; `e2eCode()` decodes it).
-- `copySecret` sets Android's sensitive-content flag on API 33 and newer only; older versions get a plain clip.
 - No bridge test calls `probe_session` directly (the e2e `server_upload_and_switch` scenario does).
-- After sign-out or account deletion, the Account screen pops one frame late (`_leave`), because go_router's refresh would bring the page back. Check it on the emulator for a one-frame flash.
 - A secret shown on Account (words, setup code) survives while a child page (Change password, Create token) covers it. It clears on Hide or when Account closes.
 - A session revoked while a child page of Account is open is noticed on the next notify, not at once.
 - An upgraded install keeps its stale `pendingUpload` SharedPreferences entry. Nothing reads it.
-- Parked from Task 4: `PendingKeyDto`'s `TryFrom` should use `parse_raw`; the test `FakeEngine`'s sync ignores `failNext`; the `clear()` test doesn't assert the task is present first.
+- Parked from plan 4's Task 4: the test `FakeEngine`'s sync ignores `failNext`; the `clear()` test doesn't assert the task is present first.
 
 **For plan 4 (Android), as written before it was built:**
 - Android needs the same ops as the web: sign-in (the same key rules and steps), pairing by QR, Settings → Account and devices, the statuses above, and key rotation through `prio_core::rotation` (don't re-implement the sequence). Remove `ALLOW_ANY_CLIENT` from `tool/e2e.sh` and from `docs/testing/manual-regression.md` and CONTRIBUTING then.
@@ -221,24 +247,35 @@ flutter drive --profile --driver=test_driver/integration_test.dart --target=inte
 - Neither app has a push client yet, so the session-only `/push/register` changes nothing for them today.
 - For plan 2: `apps/web/e2e/fixtures.ts` silently spawns a stock server when `PRIO_SYNC_TARGET` isn't reachable, so a run aimed at prio-server can quietly test the stock server. Make it fail instead when moving the test setups to prio-server.
 
-**`ALLOW_ANY_CLIENT=true` is a test flag:** the plain route then serves any client id that no account owns (as the stock server did). CI's "prio-core's tests through prio-server" step and the image smoke test use it, and prio-core's tests rely on it until plan 2 moves them to seeded accounts. Never set it in a deployment.
-
-**The deployment is unchanged until plan 5.** The owner's server still runs 0.3.1 with the stock sync server; nothing from D is deployed or released before plan 5's migration and the owner's compose PR.
+**The deployment changes only when the owner runs the runbook** (in D, above). Until then their server runs 0.3.1 with the stock sync server.
 
 **Deferred to later plans** (from plan 1's reviews; details in `.superpowers/sdd/2026-12-10-accounts-1-server/progress.md`, which is excluded from git and exists only on this machine):
 - **Plan 3 (clients; plan 2 did the CLI side of the rest; all done in plan 3):** an invite is used up even when signup then fails with `409 email_taken`; `device_name` and token names are unbounded and may be empty; show what the `pair` scope means (a grant becomes a non-expiring device session, even from an expiring token); offer `rotate/abort` on `423 rotation_in_progress`; a late sync write from a session that a rotation commit revoked gets `401 signed_out` (not `403 wrong_client`), so the client's error mapping must treat it as signed out.
-- **Plan 5 (deployment):**
-  - **after the owner's devices have moved to accounts, delete the legacy paths:** `prio1:` keys, `prio://join` links, the hidden `key-generate`/`key-set`/`key-info` commands, `ALLOW_ANY_CLIENT` in the harnesses, and the plain-route sync in the apps. The owner prefers clean code to backwards compatibility (they're the only user), as long as no data is lost; these paths exist only so the migration keeps their tasks;
-  - the image rename from prio-push loses old push registrations (release note);
+- **Left from plan 1 for later** (plan 5 did the legacy removal, the release note on prio-push's registrations, the version in `info`, and `WEB_URL` in the deploy files):
   - a client that disconnects after commit can miss a push;
-  - `info`'s version and the index page say `0.0.0`;
-  - before public open signup: a semaphore on sync writes and Argon2 (memory DoS, up to 512 × 19 MiB), and IPv6 rate-limit keys per /64 rather than per address;
+  - **before public open signup:** a semaphore on sync writes and Argon2 (memory DoS, up to 512 × 19 MiB), and IPv6 rate-limit keys per /64 rather than per address;
   - the sweeper doesn't remove expired or used rows (tokens, invites, grants) or the push registrations of expired tokens;
   - a failed SMTP send's log line may include the address;
   - a failed purge at commit or delete leaves orphaned data (`admin orphans` lists it);
   - the global `sync_writes` lock pauses every account's writes during a purge;
-  - `WEB_URL` is required, which the auto-deploy defaults must cover.
 - **Any plan (test hardening):** purge with a snapshot and of an unknown id; `urgency=low`; snapshots over 100 MiB; `ServerError::Other` → 500; signup rate limit, `413`, `TRUST_FORWARDED` end to end, password-check rate limit; rotation with an agent token or a wrong password on commit/abort, abort from a second device; a restart test with a real shutdown; the purge-failure path (500, account kept); the revoke-versus-register race (500); `admin list`'s session count includes expired tokens.
+
+### Deferred from plan 5
+- **Remove key format 1 and the 0.3 upgrade path, once the owner has replaced their key** (runbook step 10): `KeyFormat::Legacy` and its branches in core, server (`key_format` 1 and `admin create-user --client-id`'s format-1 default), wasm and bridge; the two 0.3 error-prefix checks (`KEY_FROM_03`, `LINK_FROM_03`) and the `STALE_03` cleanup constants (CLI `sync.key`, web `syncKey`, Android `prioKey`, with their deletes); `docs/self-hosting.md#upgrading-from-03`, which is where the `migrate-from-0.3` tag is named (the rehearsal record stays as history). Precondition: `prio account` on the owner's CLI shows `key format: 2` (`admin list` has no key-format column; the owner checks it).
+- Minors from plan 5's reviews (details in `.superpowers/sdd/2026-12-12-accounts-5-deploy/progress.md`, which is excluded from git and exists only on this machine):
+  - deploy: the compose healthcheck has no `start_period`; the SMTP comment doesn't mention escaping `$` as `$$`;
+  - web: the stale 0.3 key's delete shares a `try` with the pending-key settle, so a throw there skips the settle until the next sync (Android the same); Android's `chooseLocalOnly` awaits the stale delete before setting local mode, so a secure-storage error blocks "Use on this device only"; no test for a failing stale delete; an upgraded Android install keeps its old prefs keys (nothing reads them);
+  - CLI: no join-specific test for the stale-key delete (it shares the login path);
+  - server: `sync/api.rs`'s `Option<SyncAccount>` extractor is now always `Some` (dead `None` arm);
+  - owner runbook: `sed` passes quotes through if `intimidator/.env` quotes `PRIO_CLIENT_ID` (`create-user` then refuses the id loudly).
+- **From plan 5's manual pass** (none caused by plan 5):
+  - All clients: prio-core's validation errors reach the UI with the `InvalidInput` Display prefix, e.g. "invalid input: a task with subtasks can't repeat" or "…can't have a deadline" (`crates/prio-core/src/error.rs:5`). Show the message without the prefix (same cause as plan 3's CLI "invalid input: invalid key: …" below).
+  - Android: the task detail screen discards the draft on a second Back after a failed save (by design), so a refused repeat loses the other edits made in that visit. Consider keeping the draft, or saying it will be discarded.
+  - Android: pull to refresh on the Starred tab (`StarredPage` in `apps/mobile/lib/src/ui/home/list_page.dart`; only list tabs have it). Cheap: the same `RefreshIndicator`, a scrollable empty state, one widget test.
+  - Unchecked in the pass: the themed launcher icon (C1), dynamic colour (C8), and scanning a setup code with a real camera (C10, widget test only). Check them on the Pixel after the upgrade.
+  - The server ran natively in the pass, not in WSL Docker; the images are covered by CI's image jobs and the rehearsal.
+  - WebKit e2e: `onboarding.spec.ts`'s "second browser with the words" and "set up with a code from another browser" hit the 30 s test timeout under local load (CI passed them). Mark them `test.slow()` if CI ever fails them.
+  - CI: the Android Gradle build can fail on Maven Central's `429 Too Many Requests`; a rerun passes (the jobs already use `cache: gradle`; a cold cache still downloads).
 
 ### Known follow-ups (from A)
 - **P1 (predates A):** fresh Prio devices can't join snapshot-only histories. Prio never creates one now that the guard exists.
@@ -262,12 +299,9 @@ Minor items from plan 3's reviews, left for later (details in `.superpowers/sdd/
 - Web: `upload_pending` falls back to offering Merge when the `pendingUpload` lookup fails; a failed `serverInfo` hides Create account silently, with no retry (`apps/web/src/settings/SyncPanel.tsx`).
 - Web: a duplicate "went through" notice after a failed rejoin and the scheduler's retry; a new tab may replay a held `keySettled`/`applied` as new (`apps/web/src/engine/core.ts`).
 - Web tests: no e2e for the rotation's "earlier replacement" notice, the format-1 Taskwarrior message, or the Shell's changes-added snack; no test that `resolveSession`/`uploadSession` delete the pending key; no race test for backing out of a sign-in whose last step lands (`apps/web/src/account/SignInFlow.tsx` `run()`); the `routeSync` tests run on the dedicated-worker fallback, not the SharedWorker (Playwright can't see SharedWorker requests).
-- Web tests: the 0.3.x migration test can't exercise a replica already at the server's version (needs a real 0.3.1 build: plan 5's rehearsal); `legacy_server` decodes untrimmed text.
 - prio-wasm and prio-strength: `parse()` errors include serde's text for non-secret inputs, and the strength inputs may quote the email (`crates/prio-wasm/src/lib.rs`, `crates/prio-strength/src/lib.rs`).
-- prio-wasm: `parsePairCode`'s legacy `prio://join` branch goes through `parse_key(key.encode())`; its join result could carry key format 1 (`crates/prio-wasm/src/account.rs`).
 - prio-core: `Committed::Unknown(InvalidInput(OTHER_CLIENT_ID))` is a string sentinel; it could be its own variant (`crates/prio-core/src/rotation.rs`). A bad `key_format` from `me` after an adopt reads as `Unknown`.
 - prio-server: `login` checks the device name before the rate limits (harmless; `crates/prio-server/src/accounts/api.rs`).
-- Docs: the root `README.md` (Self-host, Android) and `docs/self-hosting.md` still tell people to choose **Create new key** in the web and scan the web's key QR; plan 5 rewrites them for the release.
 - Firefox e2e: Playwright's multi-element calls (`allTextContents`, `evaluateAll`) on the Show key words list crash the tab's content process every time (Playwright 1.65, Firefox 159; not on the onboarding words list); `apps/web/e2e/key.spec.ts` reads the words with one `evaluate`. A browser or driver bug, not the app's; recheck after a Playwright update.
 
 **From plan 3's manual pass** (none caused by plan 3):

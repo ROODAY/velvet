@@ -37,7 +37,6 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 | `TRUST_FORWARDED`      | `false`        | Take the client IP for rate limits from the rightmost `X-Forwarded-For` entry instead of the socket peer. Only behind a proxy that sets it. |
 | `ALLOW_HTTP_ENDPOINTS` | `false`        | Accept `http://` push endpoints. Dev only; endpoints must be `https://` otherwise. |
 | `ENDPOINT_HOSTS`       | any host       | Comma-separated push endpoint hosts allowed to register (see [Endpoint hosts](#endpoint-hosts)). |
-| `ALLOW_ANY_CLIENT`     | `false`        | **Tests only.** Lets any client id that no account owns sync on the plain route, without an account. |
 | `LOG_LEVEL`            | `info`         | `error`, `warn`, `info`, `debug` or `trace`. Other crates log at `warn` and above only. |
 
 Booleans take `true`/`false`, `1`/`0`, `yes`/`no` or `on`/`off`. An invalid value is a start-up
@@ -182,17 +181,10 @@ Each exits 0, or 1 with the error on stderr.
 
 ### Moving from taskchampion-sync-server
 
-No data moves:
-
-1. Run prio-server on the sync server's data volume (mounted at `/data`).
-2. `prio-server admin create-user <email> --client-id <existing client id> --allow-taskwarrior`
-   (`prio key-info` shows the client id, never the secret). `--allow-taskwarrior` keeps the
-   0.3.x builds syncing on the plain route during the move; the address counts as confirmed, so
-   they keep syncing with email confirmation on too.
-3. Open the printed link and set a password; then sign in on each device.
-4. When every device is on the new build, turn Allow Taskwarrior off. To use Taskwarrior, rotate
-   the key first (a migrated account's key can't be typed into Taskwarrior, and the rotation
-   turns the switch off), then turn it on again.
+No data moves, but the files must belong to uid `65532` (`nonroot`): run
+`docker run --rm -v <volume>:/data alpine chown -R 65532:65532 /data` once. The steps, with
+`--client-id` and `--allow-taskwarrior`, are in
+[`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-03).
 
 ## The prefix
 

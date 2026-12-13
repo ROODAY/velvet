@@ -9,9 +9,8 @@ use assert_cmd::Command;
 use std::path::Path;
 
 /// Variables the CLI reads; cleared from every child unless a test sets them.
-pub const ENV: [&str; 7] = [
+pub const ENV: [&str; 6] = [
     "PRIO_DATA",
-    "PRIO_SYNC_KEY",
     "PRIO_TOKEN",
     "PRIO_KEY",
     "PRIO_SERVER",
@@ -105,7 +104,7 @@ pub fn run_allowing(
     }
     for (k, v) in env {
         cmd.env(k, v);
-        if matches!(*k, "PRIO_TOKEN" | "PRIO_KEY" | "PRIO_SYNC_KEY") {
+        if matches!(*k, "PRIO_TOKEN" | "PRIO_KEY") {
             secrets.push(v.to_string());
         }
     }
@@ -123,8 +122,6 @@ pub fn run_allowing(
         stderr: String::from_utf8(out.stderr).unwrap(),
     };
     for s in secrets.iter().filter(|s| !allowed.contains(&s.as_str())) {
-        // A prio1 key's secret part, or the whole string.
-        let s = s.trim_start_matches("prio1:");
         assert!(
             !out.all().contains(s),
             "prio {args:?} printed a secret:\n{}",

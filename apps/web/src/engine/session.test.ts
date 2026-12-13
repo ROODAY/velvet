@@ -63,17 +63,17 @@ describe("syncAttempt", () => {
     expect(f.log).toEqual([]);
   });
 
-  it("no account and no prio1 key is local", async () => {
+  it("no account is local", async () => {
     const f = fakes({});
     expect(await syncAttempt(f.deps)).toEqual({ status: "local" });
     expect(f.log).toEqual([]);
   });
 
-  it("a 0.3.x prio1 key without an account is signed out without a request", async () => {
-    const f = fakes({ syncKey: "prio1:abc", lastClientId: ID });
-    expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out" });
+  it("a stale 0.3.x syncKey without an account is local, without a request", async () => {
+    const f = fakes({ lastClientId: ID });
+    f.kv.set("syncKey", "prio1:abc");
+    expect(await syncAttempt(f.deps)).toEqual({ status: "local" });
     expect(f.log).toEqual([]);
-    expect(f.kv.get("syncKey")).toBe("prio1:abc"); // kept for the sign-in
   });
 
   it("a plain sync goes through the session", async () => {
@@ -269,12 +269,22 @@ describe("settleAborted", () => {
 });
 
 describe("local only", () => {
-  it("a 0.3.x device drops its prio1 key and keeps its tasks, local", async () => {
-    const s = createSettings(memoryKv({ syncKey: "prio1:abc", lastClientId: ID }));
-    expect(await deviceModeOf(s)).toBe("synced");
+  it("clear removes a stale syncKey", async () => {
+    // Nothing reads a 0.3.x `prio1:` key: the paths that forget this device's account delete it (a sign-in does too).
+    const kv = memoryKv({ lastClientId: ID });
+    kv.data.set("syncKey", "prio1:abc");
+    const s = createSettings(kv);
+    expect(await deviceModeOf(s)).toBe("welcome");
     await chooseLocalOnly(s);
-    expect(await s.get("syncKey")).toBeNull();
+    expect(kv.data.has("syncKey")).toBe(false);
     expect(await deviceModeOf(s)).toBe("local");
+
+    const signedOut = memoryKv(signedIn);
+    signedOut.data.delete("session");
+    signedOut.data.set("syncKey", "prio1:abc");
+    await forgetAccount(createSettings(signedOut), true);
+    expect(signedOut.data.has("syncKey")).toBe(false);
+    expect(signedOut.data.has("account")).toBe(false);
   });
 
   it("is refused while signed in", async () => {
@@ -292,7 +302,7 @@ describe("local only", () => {
     const s = createSettings(kv);
     await chooseLocalOnly(s);
     expect(await deviceModeOf(s)).toBe("local");
-    for (const name of ["session", "account", "server", "encryptionKey", "lastClientId", "syncKey"] as const) expect(await s.get(name)).toBeNull();
+    for (const name of ["session", "account", "server", "encryptionKey", "lastClientId"] as const) expect(await s.get(name)).toBeNull();
     expect(await s.get("pendingKey")).toEqual(pendingKey);
   });
 

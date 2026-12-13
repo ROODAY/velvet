@@ -6,9 +6,8 @@
 //!   that account's client id, or its pending rotation id when this session
 //!   began the rotation;
 //! - the plain route, `<prefix>/v1/client/*` ([`plain`]): `X-Client-Id` is
-//!   an enabled account's with Allow Taskwarrior on, or (`ALLOW_ANY_CLIENT`,
-//!   tests only) an id no account owns, neither as its client id nor as a
-//!   pending rotation id.
+//!   an enabled account's with Allow Taskwarrior on. An id no account owns
+//!   is refused, as is a pending rotation id.
 //!
 //! While email confirmation is on, both routes refuse an unconfirmed
 //! account with `403 email_unconfirmed`; decoys (their sessions, and their
@@ -79,19 +78,11 @@ fn db_failed(e: DbError) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-/// Passes the request on as `client`'s (of `account`, if an account owns
-/// it), write-blocked if `blocked`.
-async fn pass(
-    mut req: Request,
-    next: Next,
-    client: Uuid,
-    account: Option<i64>,
-    blocked: bool,
-) -> Response {
+/// Passes the request on as `client`'s (of `account`), write-blocked if
+/// `blocked`.
+async fn pass(mut req: Request, next: Next, client: Uuid, account: i64, blocked: bool) -> Response {
     req.extensions_mut().insert(SyncClient(client));
-    if let Some(account) = account {
-        req.extensions_mut().insert(SyncAccount(account));
-    }
+    req.extensions_mut().insert(SyncAccount(account));
     if blocked {
         req.extensions_mut().insert(WriteBlocked);
     }
@@ -153,7 +144,7 @@ pub(crate) async fn session(
     }
     let mut req = req;
     req.extensions_mut().insert(SenderSession(session.id));
-    pass(req, next, client, Some(account.id), blocked).await
+    pass(req, next, client, account.id, blocked).await
 }
 
 /// The gate's check again, for a write about to land: the gate ran before
@@ -223,7 +214,7 @@ pub(crate) async fn plain(
         Ok(a) => a,
         Err(e) => return db_failed(e),
     };
-    // A decoy's id answers as an unconfirmed account's would, flag or not:
+    // A decoy's id answers as an unconfirmed account's would:
     // otherwise the answer tells a taken address from a free one.
     if owner.is_none() {
         match state.db.is_decoy_client(client).await {
@@ -242,19 +233,10 @@ pub(crate) async fn plain(
                 Ok(r) => r.is_some(),
                 Err(e) => return db_failed(e),
             };
-            pass(req, next, client, Some(account.id), blocked).await
+            pass(req, next, client, account.id, blocked).await
         }
-        // An account's id, switch off: the test flag doesn't open it.
-        Some(_) => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
-        None if state.cfg.allow_any_client => {
-            // A pending rotation id is its account's too.
-            match state.db.rotation_by_pending(client).await {
-                Ok(None) => pass(req, next, client, None, false).await,
-                Ok(Some(_)) => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
-                Err(e) => db_failed(e),
-            }
-        }
-        None => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
+        // An account's id with the switch off, or an id no account owns.
+        _ => refuse(StatusCode::UNAUTHORIZED, "sign_in_required"),
     }
 }
 

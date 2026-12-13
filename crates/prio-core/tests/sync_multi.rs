@@ -63,7 +63,7 @@ fn titles(d: &Device, list: &ListKey) -> Vec<String> {
 
 #[tokio::test]
 async fn edits_to_different_fields_both_survive() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -107,7 +107,7 @@ async fn edits_to_different_fields_both_survive() {
 
 #[tokio::test]
 async fn offline_complete_same_repeating_instance_yields_one_successor() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -149,7 +149,7 @@ async fn offline_complete_same_repeating_instance_yields_one_successor() {
 
 #[tokio::test]
 async fn concurrent_reorder_keeps_all_tasks() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -196,7 +196,7 @@ async fn concurrent_reorder_keeps_all_tasks() {
 
 #[tokio::test]
 async fn rename_with_offline_add_surfaces_old_name() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -228,7 +228,7 @@ async fn rename_with_offline_add_surfaces_old_name() {
 
 #[tokio::test]
 async fn concurrent_same_list_name_collapses() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -292,7 +292,7 @@ async fn concurrent_same_list_name_collapses() {
 
 #[tokio::test]
 async fn sync_errors_are_typed_and_harmless() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -330,7 +330,7 @@ async fn sync_errors_are_typed_and_harmless() {
 
 #[tokio::test]
 async fn sync_complete_uncomplete_repeating_converges() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -384,7 +384,7 @@ async fn sync_complete_uncomplete_repeating_converges() {
 
 #[tokio::test]
 async fn probe_new_key_is_empty_and_uploads_nothing() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -412,7 +412,7 @@ async fn probe_new_key_is_empty_and_uploads_nothing() {
 
 #[tokio::test]
 async fn probe_sees_tasks_and_deletes() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -441,7 +441,7 @@ async fn probe_sees_tasks_and_deletes() {
 
 #[tokio::test]
 async fn probe_reports_meta_and_lists() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -572,7 +572,7 @@ async fn remote_uuids(k: &Account) -> std::collections::HashSet<Uuid> {
 
 #[tokio::test]
 async fn new_key_with_local_tasks_uploads() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -604,7 +604,7 @@ async fn new_key_with_local_tasks_uploads() {
 
 #[tokio::test]
 async fn join_asks_only_when_both_sides_have_data() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     // (local data, server data) -> ask
@@ -693,7 +693,7 @@ async fn assert_merged(a: &J, b: &J, expect: &BTreeSet<Uuid>) {
 
 #[tokio::test]
 async fn merge_combines_lists_and_keeps_account_layout() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -720,7 +720,7 @@ async fn merge_combines_lists_and_keeps_account_layout() {
 
 #[tokio::test]
 async fn merge_retry_after_failure_converges() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -760,7 +760,7 @@ async fn merge_retry_after_failure_converges() {
 
 #[tokio::test]
 async fn keep_remote_discards_without_traces() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -782,7 +782,7 @@ async fn keep_remote_discards_without_traces() {
 
 #[tokio::test]
 async fn keep_local_replaces_account() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -819,7 +819,7 @@ async fn keep_local_replaces_account() {
 
 #[tokio::test]
 async fn rejoin_same_account_is_plain_sync() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -841,7 +841,7 @@ async fn rejoin_same_account_is_plain_sync() {
 
 #[tokio::test]
 async fn switch_account_merge_uploads_everything() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let x = Account::new(&srv).await;
@@ -879,7 +879,7 @@ async fn switch_account_merge_uploads_everything() {
 
 #[tokio::test]
 async fn switch_account_does_not_upload_trashed_tasks() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let x = Account::new(&srv).await;
@@ -906,7 +906,7 @@ async fn switch_account_does_not_upload_trashed_tasks() {
 
 #[tokio::test]
 async fn fresh_join_keeps_account_meta() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -931,7 +931,7 @@ async fn fresh_join_keeps_account_meta() {
 
 #[tokio::test]
 async fn join_without_mode_when_asking_is_invalid_input() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let k = Account::new(&srv).await;
@@ -967,7 +967,7 @@ async fn device_on_x_pointed_at_y(x: &Account, y: &Account) -> (J, Vec<TaskId>) 
 
 #[tokio::test]
 async fn keep_local_after_switching_account_replaces_the_new_account() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (x, y) = (Account::new(&srv).await, Account::new(&srv).await);
@@ -998,7 +998,7 @@ async fn keep_local_after_switching_account_replaces_the_new_account() {
 
 #[tokio::test]
 async fn keep_remote_after_switching_account_takes_the_new_account() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (x, y) = (Account::new(&srv).await, Account::new(&srv).await);
@@ -1018,7 +1018,7 @@ async fn keep_remote_after_switching_account_takes_the_new_account() {
 
 #[tokio::test]
 async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     for pending in [true, false] {

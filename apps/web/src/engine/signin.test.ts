@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import { type SignInDeps, changesAdded, createSignIn } from "./signin";
-import { chooseLocalOnly, deviceModeOf, forgetAccount } from "./session";
+import { toErrorBody } from "./rpc";
+import { chooseLocalOnly, deviceModeOf } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
 const SERVER = "https://tasks.example.com/sync";
@@ -14,6 +15,10 @@ const WRONG = "w".repeat(43);
 const TOKEN = "t".repeat(43);
 
 const err = (kind: string, message = kind, code?: string) => new Error(JSON.stringify({ kind, message, ...(code && { code }) }));
+
+// The core's 0.3 messages (Task 5 moves them into prio-core); the client shows them as they come.
+const OLD_KEY = "invalid input: Keys from Prio 0.3 can't be used. Enter the 24 words, or set this device up with a code from a signed-in device.";
+const OLD_LINK = "invalid input: Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
 
 const OTHER_TASKS = err("history_mismatch", "this server's history doesn't match this device's: this account holds other tasks", "other_tasks");
 
@@ -67,19 +72,16 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     me: () => Promise.resolve({ email: EMAIL, email_verified: true, client_id: ID, key_format: 2, allow_taskwarrior: false }),
     parseKey: (text) => {
       const t = text.trim();
-      if (t.startsWith("prio1:")) {
-        const [, id, key] = t.split(":");
-        return { key: key, legacy_client_id: id };
-      }
-      if (t.startsWith("words ")) return { key: t.slice(6), legacy_client_id: null };
+      if (t.startsWith("prio1:")) throw err("invalid_input", OLD_KEY);
+      if (t.startsWith("words ")) return { key: t.slice(6) };
       if (t.length !== 43) throw err("invalid_input", "invalid input: not a key");
-      return { key: t, legacy_client_id: null };
+      return { key: t };
     },
     parsePairCode: (text) => {
-      if (text.startsWith("prio://join")) return { kind: "join", server: SERVER, key: KEY, client_id: ID };
+      if (text.startsWith("prio://join")) throw err("invalid_input", OLD_LINK);
+      if (text.startsWith("prio1:")) throw err("invalid_input", OLD_KEY);
       return { kind: "pair", server: SERVER, grant: "g", key: KEY };
     },
-    legacyKeyServer: () => SERVER,
     newKey: () => NEW_KEY,
     keyWords: (raw) => `words of ${raw === NEW_KEY ? "the new key" : "a key"}`,
     probeSession: () => Promise.resolve(opts.data === "no_data" ? "no_data" : "has_data"),
@@ -126,13 +128,18 @@ describe("sign-in", () => {
     await expect(g.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("That address isn't a Prio server.");
   });
 
-  it("a legacy join link asks for the password and the next login uses its key", async () => {
+  it("a 0.3 join link is refused with the core's message, before any request", async () => {
     const f = fakes({});
-    expect(await f.signIn.redeemCode("prio://join?key=x")).toEqual({ step: "password", server: SERVER });
+    await expect(f.signIn.redeemCode("prio://join?key=x")).rejects.toThrow(OLD_LINK);
     expect(f.log).toEqual([]);
-    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
-    expect(f.log).toContain("check right");
-    expect(f.kv.get("encryptionKey")).toBe(KEY);
+    expect(f.kv.size).toBe(0);
+  });
+
+  it("a 0.3 key pasted as a code is refused with the core's key message, before any request", async () => {
+    const f = fakes({});
+    await expect(f.signIn.redeemCode("prio1:abc")).rejects.toThrow(OLD_KEY);
+    expect(f.log).toEqual([]);
+    expect(f.kv.size).toBe(0);
   });
 
   it("a pairing code signs in with its key", async () => {
@@ -142,35 +149,30 @@ describe("sign-in", () => {
   });
 
   // Rule 2: the key.
-  it("a legacy prio1 key of the same client id is used without asking", async () => {
-    const f = fakes({ syncKey: `prio1:${ID}:${KEY}`, lastClientId: ID, server: SERVER });
-    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
-    expect(f.log).toContain(`join last=${ID} mode=null`);
-    expect(f.kv.has("syncKey")).toBe(false);
-    expect(f.kv.get("encryptionKey")).toBe(KEY);
+  it("stale syncKey reads as welcome", async () => {
+    // A 0.3.x device: its `prio1:` key and the tasks it synced, no account. Nothing reads the key any more.
+    const f = fakes({ lastClientId: OTHER });
+    f.kv.set("syncKey", `prio1:${OTHER}:${KEY}`);
+    const before = new Map(f.kv);
+    expect(await deviceModeOf(f.settings)).toBe("welcome");
+    expect(f.kv).toEqual(before);
+    expect(f.log).toEqual([]);
   });
 
-  it("a pre-0.3.0 install (a prio1 key, no lastClientId) rejoins its own account without the question", async () => {
-    const f = fakes({ syncKey: `prio1:${ID}:${KEY}` }, { ask: true });
-    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
-    expect(f.log).toContain(`join last=${ID} mode=null`);
-    expect(f.kv.get("lastClientId")).toBe(ID);
+  it("a stale syncKey is not used by a sign-in", async () => {
+    const f = fakes({ lastClientId: ID, server: SERVER });
+    f.kv.set("syncKey", `prio1:${ID}:${KEY}`);
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "key", rotated: false });
+    expect(f.log).toEqual(["login"]);
   });
 
-  it("a legacy key goes with any stored account: deleting that account leaves the device local", async () => {
-    // A 0.3.x device signs up to a new account (its key's account is another one).
-    const f = fakes({ syncKey: `prio1:${OTHER}:${KEY}`, lastClientId: OTHER }, { data: "no_data" });
-    expect(await f.signIn.signup(SERVER, EMAIL, "pw", null)).toEqual({ step: "words", words: "words of the new key" });
-    expect(await f.signIn.continue("words_saved")).toEqual({ step: "done", applied: 0 });
-    expect(f.kv.has("syncKey")).toBe(false);
-    await forgetAccount(f.settings, true);
-    expect(await deviceModeOf(f.settings)).toBe("local");
-  });
-
-  it("a prio1 key of another client id is refused", async () => {
+  it("invalid_input from parseKey stays on the key step with its message", async () => {
     const f = fakes({});
     expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "key", rotated: false });
-    await expect(f.signIn.key(`prio1:${OTHER}:${KEY}`)).rejects.toThrow("This prio1 key belongs to another account.");
+    const e: unknown = await f.signIn.key(`prio1:${ID}:${KEY}`).catch((x: unknown) => x);
+    expect(toErrorBody(e)).toEqual({ kind: "invalid_input", message: OLD_KEY });
+    expect(f.log).not.toContain("logout");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
   });
 
   it("a pending key of this account is used", async () => {
@@ -216,7 +218,7 @@ describe("sign-in", () => {
     expect(await f.signIn.signup(SERVER, EMAIL, "pw", null)).toEqual({ step: "words", words: "words of the new key" });
     expect(await f.signIn.continue("words_saved")).toEqual({ step: "unconfirmed" });
     expect(stored(f)).toEqual(["account", "encryptionKey", "server", "session"]);
-    expect(f.log.at(-1)).toBe("put session");
+    expect(f.log.filter((l) => l.startsWith("put ")).at(-1)).toBe("put session");
     expect(f.log).not.toContain("logout");
   });
 
@@ -325,9 +327,13 @@ describe("sign-in", () => {
 
   // Rule 8: success and failure.
   it("success stores the session last", async () => {
-    const f = fakes({ syncKey: `prio1:${ID}:${KEY}`, pendingKey: { client_id: OTHER, old_client_id: ID, key: NEW_KEY }, server: SERVER, lastClientId: ID });
+    const f = fakes({ pendingKey: { client_id: OTHER, old_client_id: ID, key: NEW_KEY }, server: SERVER, lastClientId: ID });
+    f.kv.set("syncKey", `prio1:${ID}:${KEY}`);
     // A pending key of another client id that isn't this account's (none was stored) stays.
     await f.signIn.login(SERVER, EMAIL, "pw");
+    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
+    // A stale 0.3.x key goes once signed in.
+    expect(f.kv.has("syncKey")).toBe(false);
     const puts = f.log.filter((l) => l.startsWith("put "));
     expect(puts).toEqual(["put encryptionKey", "put account", "put lastClientId", "put server", "put session"]);
     expect(f.kv.has("pendingKey")).toBe(true);

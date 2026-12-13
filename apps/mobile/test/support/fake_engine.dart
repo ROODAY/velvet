@@ -448,7 +448,7 @@ class FakeEngineApi implements EngineApi {
   String keyWords(String raw) =>
       _next(FakeCall('keyWords', args: {'raw': raw}), () => 'words of $raw');
 
-  /// Default: the trimmed text is the raw key, no legacy client id.
+  /// Default: the trimmed text is the raw key.
   @override
   ParsedKeyDto parseKey(String text) => _next(
     FakeCall('parseKey', args: {'text': text}),
@@ -477,10 +477,6 @@ class FakeEngineApi implements EngineApi {
     FakeCall('strength', args: {'password': password, 'inputs': inputs}),
     () => const StrengthDto(score: 4, suggestions: []),
   );
-
-  @override
-  String? legacyKeyServer(String key) =>
-      _next(FakeCall('legacyKeyServer', args: {'key': key}), () => null);
 
   @override
   Future<ServerProbeDto> probeSession(SessionConfigDto cfg) =>

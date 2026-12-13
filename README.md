@@ -30,8 +30,8 @@ Android, web and command line. Self-hosted in minutes. Open source.
 
 ## Why Prio
 
-- **End-to-end encrypted sync.** Your devices encrypt every change with your sync key before it leaves them. The server only stores ciphertext.
-- **Self-hosted, no accounts.** One Docker Compose file runs the web app and the sync server behind automatic HTTPS. Devices pair with a server address and a key, often by scanning a QR code.
+- **End-to-end encrypted sync.** Your devices encrypt every change with your encryption key before it leaves them. The server only stores ciphertext.
+- **Self-hosted, with accounts.** One Docker Compose file runs the web app and prio-server behind automatic HTTPS. You sign in with an email and password, and your encryption key stays on your devices. Set up a phone or the CLI with a code or QR code from a signed-in device.
 - **Android, web and command line**, all built on the same Rust core.
 - **Works offline.** Every device keeps its own copy of your tasks and syncs when it's back online.
 - **Everything a to-do app needs:** dates and times with reminders, repeats, subtasks, stars, deadlines, multiple lists, and light and dark themes.
@@ -53,7 +53,7 @@ echo "PRIO_DOMAIN=tasks.example.com" > .env
 docker compose up -d
 ```
 
-Then open `https://tasks.example.com` and choose **Create new key**. The [self-hosting guide](docs/self-hosting.md) covers adding devices, locking the server to your key, backups and upgrades.
+Create your account with `docker compose exec server prio-server admin create-user you@example.com`, open the link it prints to set a password, then open `https://tasks.example.com` and choose **Sign in**. On other devices choose **Sign in** or **Set up with a code** (from **Settings → Account and devices → Set up another device**). The [self-hosting guide](docs/self-hosting.md) covers signup modes, email, adding devices, backups, upgrades and [upgrading from 0.3](docs/self-hosting.md#upgrading-from-03).
 
 ### Android
 
@@ -96,10 +96,10 @@ For scripts and containers, set `PRIO_TOKEN` (an agent token from `prio token cr
 
 ## How it works
 
-All of Prio's rules live in one Rust crate, `prio-core`, built on [TaskChampion](https://github.com/GothenburgBitFactory/taskchampion) (the storage and sync engine behind Taskwarrior). The Android app uses it through Flutter, the web app through WebAssembly, and the CLI natively. Devices sync through TaskChampion's [sync server](https://github.com/GothenburgBitFactory/taskchampion-sync-server), which only sees encrypted data.
+All of Prio's rules live in one Rust crate, `prio-core`, built on [TaskChampion](https://github.com/GothenburgBitFactory/taskchampion) (the storage and sync engine behind Taskwarrior). The Android app uses it through Flutter, the web app through WebAssembly, and the CLI natively. Devices sync through prio-server, which speaks TaskChampion's sync protocol and only sees encrypted data.
 
 ```
-Android --+                           +-- /sync/* --> taskchampion-sync-server
+Android --+                           +-- /sync/* --> prio-server
 browser --+-- HTTPS --> your domain --+
 CLI ------+                           +-- /*      --> prio-web (the web app)
 ```

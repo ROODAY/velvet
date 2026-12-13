@@ -55,7 +55,7 @@ fn with_key(a: &Account, key: EncryptionKey) -> SyncConfig {
 
 #[tokio::test]
 async fn two_devices_sync_through_sessions() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let a = Account::new(&srv).await;
@@ -75,7 +75,7 @@ async fn two_devices_sync_through_sessions() {
 
 #[tokio::test]
 async fn check_key_accepts_the_right_key_and_an_empty_account() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let a = Account::new(&srv).await;
@@ -95,7 +95,7 @@ async fn check_key_accepts_the_right_key_and_an_empty_account() {
 
 #[tokio::test]
 async fn check_key_refuses_another_key() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let a = Account::new(&srv).await;
@@ -113,7 +113,7 @@ async fn check_key_refuses_another_key() {
 
 #[tokio::test]
 async fn check_key_after_snapshot_only_history() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     // Many versions with snapshots allowed: the server holds a snapshot.
@@ -164,7 +164,7 @@ async fn check_key_after_snapshot_only_history() {
 
 #[tokio::test]
 async fn real_signed_out_error_has_no_token() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let a = Account::new(&srv).await;
@@ -192,7 +192,7 @@ async fn real_signed_out_error_has_no_token() {
 
 #[tokio::test]
 async fn writes_during_a_rotation_are_paused() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let a = Account::new(&srv).await;
@@ -223,19 +223,20 @@ async fn writes_during_a_rotation_are_paused() {
 
 #[tokio::test]
 async fn plain_route_still_works_with_the_taskwarrior_switch() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
-    let a = Account::legacy(&srv).await.with_taskwarrior().await;
+    let a = Account::format1(&srv).await.with_taskwarrior().await;
     assert_eq!(a.format, KeyFormat::Legacy);
-    let key = a.legacy_key();
-    let server = ServerUrl::parse(&key.url).unwrap();
-    assert_eq!(probe(&server, key.client_id).await, ServerProbe::NoData);
+    let plain = a.plain_config(false);
+    let server = ServerUrl::parse(&plain.url).unwrap();
+    assert_eq!(server, a.server);
+    assert_eq!(probe(&server, a.client_id).await, ServerProbe::NoData);
     let (e1, e2) = (device().await, device().await);
     add(&e1, "over the plain route").await;
-    e1.sync(key.config(&server, false)).await.unwrap();
-    assert_eq!(probe(&server, key.client_id).await, ServerProbe::HasData);
-    e2.sync(key.config(&server, false)).await.unwrap();
+    e1.sync(plain.clone()).await.unwrap();
+    assert_eq!(probe(&server, a.client_id).await, ServerProbe::HasData);
+    e2.sync(plain.clone()).await.unwrap();
     assert_eq!(titles(&e2), titles(&e1));
     // The same tasks through the account's session: one key, both routes.
     let e3 = device().await;
@@ -247,9 +248,9 @@ async fn plain_route_still_works_with_the_taskwarrior_switch() {
     );
     // Switched off, the plain route refuses the client id.
     assert!(!api(&a).set_taskwarrior(&a.session, false).await.unwrap());
-    assert_eq!(probe(&server, key.client_id).await, ServerProbe::Refused);
+    assert_eq!(probe(&server, a.client_id).await, ServerProbe::Refused);
     add(&e1, "after the switch").await;
-    let err = e1.sync(key.config(&server, false)).await.unwrap_err();
+    let err = e1.sync(plain).await.unwrap_err();
     assert!(matches!(err, PrioError::SyncRejected(_)), "{err:?}");
 }
 
@@ -257,7 +258,7 @@ async fn plain_route_still_works_with_the_taskwarrior_switch() {
 /// data: here a fresh one on a second server.
 #[tokio::test]
 async fn upload_to_a_fresh_account_on_a_second_server() {
-    let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
+    let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
         return;
     };
     let (a, b) = (Account::new(&s1).await, Account::new(&s2).await);

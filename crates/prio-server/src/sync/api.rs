@@ -170,7 +170,7 @@ async fn add_version(
 
     match result {
         Ok((AddVersionResult::Ok(version_id), urgency)) => {
-            // An id no account owns (`ALLOW_ANY_CLIENT`) has nobody to push.
+            // A rotation's pending id has nobody to push.
             if let Some(account) = push {
                 state.pusher.upload(account, sender);
             }

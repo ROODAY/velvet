@@ -12,8 +12,8 @@ use prio_core::PrioError;
 use prio_core::account::{AccountApi, EXPIRY_DATE_FORMAT, ReqwestHttp, SignedIn, TokenExpiry};
 use prio_core::engine::Engine;
 use prio_core::join::JoinMode;
-use prio_core::key::{EncryptionKey, KeyFormat, parse_key};
-use prio_core::pairing::PairCode;
+use prio_core::key::{EncryptionKey, KEY_FROM_03, KeyFormat, parse_key};
+use prio_core::pairing::{LINK_FROM_03, PairCode};
 use prio_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
 use prio_core::sync::{
     KeyCheck, ServerProbe, ServerUrl, Session, SyncConfig, SyncOutcome, check_key,
@@ -77,7 +77,7 @@ pub struct LoginArgs {
     pub key_stdin: bool,
     pub device_name: Option<String>,
     pub mode: Option<LoginMode>,
-    /// The key, already known (a pairing code's, a legacy link's `prio1:`).
+    /// The key, already known (a pairing code's).
     pub key: Option<String>,
     /// Signed in with a pairing code (`prio join`), which works once.
     pub paired: bool,
@@ -172,14 +172,12 @@ async fn complete(
 enum KeySource {
     /// Given (env, prompt) or already on this device.
     Given,
-    /// The legacy `sync.key` (deleted once the sign-in succeeds).
-    Legacy,
     /// Generated for an account with no data: its words are shown.
     Generated,
 }
 
-/// The key for `signed`'s account: a preset one, `PRIO_KEY`, a legacy
-/// `sync.key` or a saved key of the same client id, else the prompt.
+/// The key for `signed`'s account: a preset one, `PRIO_KEY` or a saved key
+/// of the same client id, else the prompt.
 fn pick_key(
     dir: &Path,
     args: &LoginArgs,
@@ -195,18 +193,15 @@ fn pick_key(
                 .trim()
                 .get(..7)
                 .is_some_and(|p| p.eq_ignore_ascii_case("prio://"));
-            if pair {
+            // A 0.3 link is refused by `join` too: its message stands alone.
+            let from_03 = matches!(&e, PrioError::InvalidInput(m) if m == LINK_FROM_03);
+            if pair && !from_03 {
                 anyhow!("{e}. Run `prio join <code>` instead.")
             } else {
                 e.into()
             }
         })?;
-        match parsed.legacy_client_id {
-            Some(id) if id != signed.client_id => {
-                bail!("This prio1 key belongs to another account.")
-            }
-            _ => Ok(parsed.key),
-        }
+        Ok(parsed.key)
     };
     if let Some(k) = &args.key {
         return Ok((for_account(k)?, KeySource::Given));
@@ -219,12 +214,6 @@ fn pick_key(
     }
     if let Some(k) = env("PRIO_KEY") {
         return Ok((for_account(&k)?, KeySource::Given));
-    }
-    if let Ok(text) = files::read_key_file(dir)
-        && let Ok(parsed) = parse_key(&text)
-        && parsed.legacy_client_id == Some(signed.client_id)
-    {
-        return Ok((parsed.key, KeySource::Legacy));
     }
     let account = files::read_account(dir);
     if account
@@ -431,11 +420,9 @@ async fn signed_in(
     if let Err(e) = files::write_server(dir, server, Some(Utc::now())) {
         eprintln!("warning: {e}");
     }
-    if matches!(source, KeySource::Legacy) {
-        // encryption.key holds the same secret now.
-        if let Err(e) = files::remove(dir, files::KEY_FILE) {
-            eprintln!("warning: {e}");
-        }
+    // Prio 0.3's key file holds an old secret; nothing reads it.
+    if let Err(e) = files::remove(dir, files::STALE_03_KEY_FILE) {
+        eprintln!("warning: {e}");
     }
     if json {
         let mut v = serde_json::json!({
@@ -579,10 +566,10 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
     }))
 }
 
-/// `prio sync` on a signed-in device, `--rejoin` or `--keep-server`.
+/// `prio sync --rejoin` or `--keep-server` on a signed-in device (`None`
+/// in [`sync`]: an ordinary sync).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncMode {
-    Plain,
     Rejoin,
     KeepServer,
 }
@@ -594,15 +581,15 @@ pub async fn sync(
     dir: &Path,
     json: bool,
     mut s: SessionSync,
-    mode: SyncMode,
+    mode: Option<SyncMode>,
 ) -> Result<()> {
-    let mode = if s.finish_rotation && mode == SyncMode::Plain {
-        SyncMode::Rejoin
+    let mode = if s.finish_rotation && mode.is_none() {
+        Some(SyncMode::Rejoin)
     } else {
         mode
     };
     let last = read_last_client(dir);
-    if mode != SyncMode::KeepServer
+    if mode != Some(SyncMode::KeepServer)
         && let Some(last) = last
         && last != s.client_id
     {
@@ -640,8 +627,8 @@ pub async fn sync(
     }
     let cfg = SyncConfig::session(&s.server, &s.session, s.client_id, &s.key, s.format, false);
     let result = match mode {
-        SyncMode::Plain => engine.sync(cfg).await.map(|o| (o, 0)),
-        SyncMode::Rejoin => engine.rejoin(cfg).await.map(|o| {
+        None => engine.sync(cfg).await.map(|o| (o, 0)),
+        Some(SyncMode::Rejoin) => engine.rejoin(cfg).await.map(|o| {
             (
                 SyncOutcome {
                     changed: o.changed,
@@ -650,7 +637,7 @@ pub async fn sync(
                 o.applied,
             )
         }),
-        SyncMode::KeepServer => engine
+        Some(SyncMode::KeepServer) => engine
             .join(cfg, last, Some(JoinMode::KeepRemote))
             .await
             .map(|o| (o, 0)),
@@ -757,17 +744,10 @@ async fn rejected_why(
 }
 
 /// Whether this device synced this server before (a `last_client_id`, and
-/// the saved server or a legacy key's is this one): then the account's
-/// tasks are likely this device's own, under a new key.
+/// the saved server is this one): then the account's tasks are likely this
+/// device's own, under a new key.
 fn synced_here(dir: &Path, server: &ServerUrl, last: Option<Uuid>) -> bool {
-    if last.is_none() {
-        return false;
-    }
-    let legacy = files::read_key_file(dir)
-        .ok()
-        .and_then(|k| prio_core::sync::SyncKey::decode(&k).ok())
-        .and_then(|k| ServerUrl::parse(&k.url).ok());
-    read_server(dir).is_some_and(|s| s.url == *server) || legacy.is_some_and(|u| u == *server)
+    last.is_some() && read_server(dir).is_some_and(|s| s.url == *server)
 }
 
 /// Whether `a` is the account `email` on `server`.
@@ -901,31 +881,22 @@ pub async fn logout(dir: &Path, json: bool, remove_data: bool, yes: bool) -> Res
     Ok(())
 }
 
-/// The error for `prio server <url>` on a signed-in device.
-pub fn server_change_refused(dir: &Path) -> Option<anyhow::Error> {
+/// The error for `prio server <url>`: the server is set by signing in.
+pub fn server_change_refused(dir: &Path) -> anyhow::Error {
     if !dir.join(files::SESSION_FILE).exists() {
-        return None;
+        return anyhow!("To set the server, sign in to it: run `prio login --server <url>`.");
     }
     let host = saved_server(dir)
         .map(|s| host_of(&s).to_string())
         .unwrap_or_else(|| "a server".to_string());
-    Some(anyhow!(
+    anyhow!(
         "You're signed in to {host}. To use another server, run `prio login --server <url>` (add `--upload` to upload this device's tasks to an empty account)."
-    ))
+    )
 }
 
 /// The server `prio server` shows: the setting, else the account's.
 pub fn shown_server(dir: &Path) -> Option<ServerUrl> {
     saved_server(dir)
-}
-
-/// The client id `key-info` shows: the account's, else the legacy key's.
-pub fn shown_client_id(dir: &Path) -> Result<Uuid> {
-    if let Some(a) = files::read_account(dir) {
-        return Ok(a.client_id);
-    }
-    let text = files::read_key_file(dir)?;
-    Ok(prio_core::sync::SyncKey::decode(&text)?.client_id)
 }
 
 // ---- Pairing, the account, devices and tokens, the password, Taskwarrior,
@@ -1063,7 +1034,7 @@ fn local_key(dir: &Path) -> Result<EncryptionKey> {
 }
 
 /// `prio join [<code>]`: a pairing code (from `prio pair` or Settings →
-/// Devices), or a legacy `prio://join` link, which signs in instead.
+/// Devices).
 pub async fn join(
     engine: &Engine,
     dir: &Path,
@@ -1078,31 +1049,16 @@ pub async fn join(
     };
     let parsed = match PairCode::parse(&text) {
         Ok(p) => p,
-        Err(_) if parse_key(&text).is_ok() => bail!(BARE_KEY),
-        Err(e) => return Err(e.into()),
+        // A key where the code goes: a current one is pointed to login, a
+        // Prio 0.3 one gets the core's message.
+        Err(e) => match parse_key(&text) {
+            Ok(_) => bail!(BARE_KEY),
+            Err(PrioError::InvalidInput(m)) if m == KEY_FROM_03 => bail!(m),
+            Err(_) => return Err(e.into()),
+        },
     };
     let mode = mode.map(LoginMode::Join);
     match parsed {
-        PairCode::LegacyJoin { server, key } => {
-            let server = match server {
-                Some(s) => s,
-                None => ServerUrl::parse(&key.url)?,
-            };
-            eprintln!(
-                "This is an older link: sign in to {} instead.",
-                host_of(&server)
-            );
-            let args = LoginArgs {
-                server: Some(server.as_str().to_string()),
-                email: None,
-                key_stdin: false,
-                device_name,
-                mode,
-                key: Some(key.encode()),
-                paired: false,
-            };
-            login(engine, dir, json, args).await
-        }
         PairCode::Pair { server, grant, key } => {
             let device = device_name.clone().unwrap_or_else(default_device_name);
             let api = api(&server)?;

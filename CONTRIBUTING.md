@@ -66,7 +66,7 @@ Prerequisites: Flutter 3.38.6 stable (the version CI uses), the Android SDK with
 2. Start an emulator (or plug in a device), then from `apps/mobile`: `flutter run`.
 3. Sync, truthfully, because a setup code carries its server URL and the debug build allows cleartext HTTP only to `10.0.2.2`:
    - **Single device on the emulator:** choose "Create account" in the app and enter the server `http://10.0.2.2:8080`. This syncs the emulator with the local server only.
-   - **Cross-device checks against a local server:** run `bash tool/e2e.sh <scenario>` (for example `smoke`). It is a test harness, not a pairing method: it signs up its own throwaway accounts, signs the CLI in, and hands the phone a setup code with its server moved to `10.0.2.2`. For `migration_from_0_3` (it runs `prio-server admin`), also export the server's data dir as `E2E_SERVER_DATA_DIR`.
+   - **Cross-device checks against a local server:** run `bash tool/e2e.sh <scenario>` (for example `smoke`). It is a test harness, not a pairing method: it signs up its own throwaway accounts, signs the CLI in, and hands the phone a setup code with its server moved to `10.0.2.2`.
    - **Real pairing between devices** ("Set up with a code" in the app, `prio pair` and `prio join` on the CLI) needs a server URL every device can reach, such as a [self-hosted](docs/self-hosting.md) `https://tasks.example.com/sync`.
 4. Tests, from `apps/mobile`: `flutter analyze` and `flutter test --exclude-tags golden`. The golden screenshots are generated on Windows only (`flutter test --tags golden`; CI excludes them). On-device scenarios run through `bash tool/e2e.sh <scenario>` (for example `smoke`) against a running emulator and a sync server on 8080.
 
@@ -88,4 +88,4 @@ When a release changes what self-hosters run, update the image tags in `deploy/d
 ## Maintenance
 
 - **Image updates in deployments:** the web image's tags are semver, so a deployment that pins `X.Y.Z` can let a tool such as Renovate propose the bumps.
-- **Sync server upgrades:** read the [TaskChampion release notes](https://github.com/GothenburgBitFactory/taskchampion-sync-server/releases) before upgrading the sync server. A change to the sync protocol must reach `prio-core` (and a release of the apps) before the server moves, in `deploy/docker-compose.yml` and in any deployment.
+- **Sync protocol upgrades:** prio-server embeds TaskChampion's sync server crate. Read the [TaskChampion release notes](https://github.com/GothenburgBitFactory/taskchampion-sync-server/releases) before bumping it. A change to the sync protocol must reach `prio-core` (and a release of the apps) before the server moves, in `deploy/docker-compose.yml` and in any deployment.

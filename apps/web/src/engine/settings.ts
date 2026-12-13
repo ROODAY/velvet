@@ -20,17 +20,21 @@ export type SettingsMap = {
   pendingKey: PendingKey;
   /** Welcome's "Use on this device only". */
   mode: "local";
-  /** A legacy `prio1:` key: read to sign in without a key, deleted after a sign-in that used it. */
-  syncKey: string;
 };
 
 export type SettingName = keyof SettingsMap;
+
+/**
+ * Where Prio 0.3.x kept its `prio1:` sync key. Cleanup only: nothing reads it; a successful sign-in and forgetting this
+ * device's account delete it.
+ */
+export const STALE_03_KEY = "syncKey";
 
 export interface Settings {
   /** The value, or null when it is missing or not of its type. */
   get<K extends SettingName>(name: K): Promise<SettingsMap[K] | null>;
   put<K extends SettingName>(name: K, value: SettingsMap[K]): Promise<void>;
-  del(name: SettingName): Promise<void>;
+  del(name: SettingName | typeof STALE_03_KEY): Promise<void>;
   /** Removes every setting. */
   clearAll(): Promise<void>;
 }
@@ -51,7 +55,6 @@ const valid: { [K in SettingName]: (v: unknown) => v is SettingsMap[K] } = {
   session: isString,
   encryptionKey: isString,
   lastClientId: isString,
-  syncKey: isString,
   mode: (v): v is "local" => v === "local",
   account: (v): v is AccountRecord =>
     isObject(v) && isString(v.email) && isString(v.clientId) && (v.keyFormat === 1 || v.keyFormat === 2),

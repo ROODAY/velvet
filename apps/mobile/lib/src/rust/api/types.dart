@@ -436,34 +436,26 @@ sealed class PairCodeDto with _$PairCodeDto {
     required String grant,
     required String key,
   }) = PairCodeDto_Pair;
-  const factory PairCodeDto.join({
-    String? server,
-    required String key,
-    required String clientId,
-  }) = PairCodeDto_Join;
 
   @override
   String toString() => 'PairCodeDto(<redacted>)';
 }
 
-/// A key typed or pasted in any form: `key` is its raw form, and a `prio1:`
-/// key also gives its client id.
+/// A key typed or pasted: `key` is its raw form.
 class ParsedKeyDto {
   final String key;
-  final String? legacyClientId;
 
-  const ParsedKeyDto({required this.key, this.legacyClientId});
+  const ParsedKeyDto({required this.key});
 
   @override
-  int get hashCode => key.hashCode ^ legacyClientId.hashCode;
+  int get hashCode => key.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ParsedKeyDto &&
           runtimeType == other.runtimeType &&
-          key == other.key &&
-          legacyClientId == other.legacyClientId;
+          key == other.key;
 }
 
 @freezed

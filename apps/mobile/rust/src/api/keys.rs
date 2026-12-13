@@ -79,7 +79,7 @@ mod tests {
 
     #[tokio::test]
     async fn check_moved_session_follows_a_move_to_a_server_with_data() {
-        let Some(new) = prio_core::test_support::spawn_prio_server(false) else {
+        let Some(new) = prio_core::test_support::spawn_prio_server() else {
             return;
         };
         // An account with data on the new server, through its session.

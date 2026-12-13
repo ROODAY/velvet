@@ -7,7 +7,7 @@ mod common;
 
 use common::{StockServer, TestServer};
 use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::test_support::{LegacyAccount, today};
+use prio_core::test_support::{PlainClient, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
 use tempfile::TempDir;
@@ -51,15 +51,18 @@ async fn opens_a_stock_0_7_1_data_directory() {
     let Some(stock) = StockServer::start(dir.path()).await else {
         return;
     };
-    let account = LegacyAccount::new(&stock.url);
+    let account = PlainClient::new(&stock.url);
     a.exec(Command::AddTask(new_task("from stock")))
         .await
         .unwrap();
     a.sync(account.config(false)).await.unwrap();
     drop(stock);
 
-    // 2. prio-server takes it over.
+    // 2. prio-server takes it over, the client id an account's with Allow
+    // Taskwarrior on (as `admin create-user --client-id` makes it).
     let prio = TestServer::start_in(dir.path(), |_| {}).await;
+    let owner = prio.account(account.client_id).await;
+    assert!(prio.db.set_allow_taskwarrior(owner.id, true).await.unwrap());
     let mut cfg = account.config(false);
     cfg.url = prio.base.clone();
 

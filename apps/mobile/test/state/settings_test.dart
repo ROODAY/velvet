@@ -106,26 +106,19 @@ void main() {
       expect(s.mode, DeviceMode.synced);
     });
 
-    test('a legacy key is synced', () async {
-      final s = await load({'mode': 'local'});
-      final secrets = SecretStore(s, MemorySecretBackend());
-      await secrets.legacyKey.write('prio1:k');
-      expect(s.hasLegacyKey, isTrue);
-      expect(s.mode, DeviceMode.synced);
-      await secrets.legacyKey.delete();
-      expect(s.hasLegacyKey, isFalse);
-      expect(s.mode, DeviceMode.local);
-    });
-
-    test('the flag is filled from secure storage', () async {
-      final s = await load();
-      await SecretStore(
-        s,
-        MemorySecretBackend.legacy('prio1:k'),
-      ).legacyKey.refreshFlag();
-      expect(s.mode, DeviceMode.synced);
-      await SecretStore(s, MemorySecretBackend()).legacyKey.refreshFlag();
+    test('stale prioKey reads as welcome', () async {
+      // A 0.3.x device: its `prio1:` key in secure storage and the old
+      // flags in the preferences, no account. Nothing reads any of them.
+      final s = await load({
+        'mode': 'synced',
+        'hasLegacyKey': true,
+        'legacyKeyChecked': true,
+      });
+      final backend = MemorySecretBackend({'prioKey': 'prio1:k'});
+      SecretStore(backend);
       expect(s.mode, DeviceMode.welcome);
+      expect(backend.values, {'prioKey': 'prio1:k'});
+      expect(backend.log, isEmpty);
     });
 
     test('otherwise local is local', () async {
@@ -134,29 +127,6 @@ void main() {
 
     test('otherwise welcome', () async {
       expect((await load()).mode, DeviceMode.welcome);
-    });
-
-    test('a stored synced stays synced until secure storage is read', () async {
-      // A 0.3.x device upgraded: its secure storage didn't answer at start.
-      final s = await load({'mode': 'synced'});
-      expect(s.mode, DeviceMode.synced);
-      await expectLater(
-        SecretStore(s, ThrowingSecretBackend()).legacyKey.refreshFlag(),
-        throwsException,
-      );
-      expect(s.legacyKeyChecked, isFalse);
-      expect(s.mode, DeviceMode.synced);
-      // Read with its key: synced through the flag from then on.
-      await SecretStore(
-        s,
-        MemorySecretBackend.legacy('prio1:k'),
-      ).legacyKey.refreshFlag();
-      expect(s.legacyKeyChecked, isTrue);
-      expect(s.mode, DeviceMode.synced);
-      // Read without a key (it was turned off elsewhere): welcome.
-      final t = await load({'mode': 'synced'});
-      await SecretStore(t, MemorySecretBackend()).legacyKey.refreshFlag();
-      expect(t.mode, DeviceMode.welcome);
     });
 
     test('the account record round-trips as JSON', () async {
@@ -178,6 +148,23 @@ void main() {
 
     test('an unreadable account record reads as none', () async {
       expect((await load({'account': 'not json'})).account, isNull);
+    });
+  });
+
+  group('secret store', () {
+    test('clearAll removes a stale prioKey', () async {
+      // Nothing reads a 0.3.x `prio1:` key: removing this device's data
+      // deletes it by name with every other secret.
+      final backend = MemorySecretBackend({
+        'session': 's',
+        'encryptionKey': 'k',
+        'pendingKey': '{}',
+        'prioKey': 'prio1:k',
+        'unrelated': 'x',
+      });
+      await SecretStore(backend).clearAll();
+      expect(backend.values, {'unrelated': 'x'});
+      expect(backend.log, contains('delete:prioKey'));
     });
   });
 }

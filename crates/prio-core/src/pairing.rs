@@ -1,9 +1,9 @@
-//! Pairing codes: `prio://pair?server=..&grant=..&key=..` (accounts) and the
-//! legacy `prio://join?server=..&key=prio1:..` (the web's `joinLink.ts`).
+//! Pairing codes: `prio://pair?server=..&grant=..&key=..`. A Prio 0.3 link
+//! (`prio://join?..`) gets [`LINK_FROM_03`].
 
 use crate::error::{PrioError, Result};
 use crate::key::EncryptionKey;
-use crate::sync::{ServerUrl, SyncKey};
+use crate::sync::ServerUrl;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PairCode {
@@ -12,10 +12,25 @@ pub enum PairCode {
         grant: String,
         key: EncryptionKey,
     },
-    LegacyJoin {
-        server: Option<ServerUrl>,
-        key: SyncKey,
-    },
+}
+
+/// What a pasted Prio 0.3 link (`prio://join…`) gets. Only this check of
+/// the link's kind is left of that form.
+pub const LINK_FROM_03: &str =
+    "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
+
+/// Whether `link` (already trimmed) is a Prio 0.3 link: `prio://join`, in
+/// any case, then the end, `/` or `?`.
+pub(crate) fn is_link_from_03(link: &str) -> bool {
+    let Some(rest) = link
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("prio://"))
+        .map(|_| &link[7..])
+    else {
+        return false;
+    };
+    let head = rest.split_once('?').map_or(rest, |(head, _)| head);
+    head.trim_end_matches('/').eq_ignore_ascii_case("join")
 }
 
 fn bad(msg: &str) -> PrioError {
@@ -69,6 +84,13 @@ impl PairCode {
 
     pub fn parse(input: &str) -> Result<PairCode> {
         let t: String = input.split_whitespace().collect();
+        if is_link_from_03(&t) {
+            return Err(PrioError::InvalidInput(LINK_FROM_03.into()));
+        }
+        // A Prio 0.3 key pasted where the code goes: the key's message.
+        if t.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("prio1:")) {
+            return Err(PrioError::InvalidInput(crate::key::KEY_FROM_03.into()));
+        }
         let Some(rest) = t
             .get(..7)
             .filter(|p| p.eq_ignore_ascii_case("prio://"))
@@ -101,7 +123,7 @@ impl PairCode {
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| bad("missing grant"))?;
                 let key = key.ok_or_else(|| bad("missing key"))?;
-                // Raw only: words and `prio1:` keys have no place in a pair link.
+                // Raw only: words have no place in a pair link.
                 let parsed =
                     crate::key::parse_raw(&key).map_err(|_| bad("the key isn't a valid key"))?;
                 Ok(PairCode::Pair {
@@ -110,14 +132,6 @@ impl PairCode {
                     grant,
                     key: parsed,
                 })
-            }
-            "join" => {
-                let key = key.ok_or_else(|| bad("missing key"))?;
-                let key = SyncKey::decode(&key).map_err(|_| bad("the key isn't a valid key"))?;
-                let server = server
-                    .map(|s| ServerUrl::parse(&s).map_err(|_| bad("the server isn't a valid URL")))
-                    .transpose()?;
-                Ok(PairCode::LegacyJoin { server, key })
             }
             _ => Err(bad("unknown kind of link")),
         }
@@ -164,41 +178,36 @@ mod tests {
         ));
     }
 
-    fn legacy(u: &str) -> SyncKey {
-        SyncKey {
-            url: u.into(),
-            client_id: uuid::Uuid::new_v4(),
-            secret: [7; 32],
+    #[test]
+    fn join_link_gets_the_03_message() {
+        let msg =
+            "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
+        for link in [
+            "prio://join?key=x",
+            "Prio://JOIN?key=x",
+            "prio://join?server=https%3A%2F%2Fa.b&key=prio1:abc",
+            " prio://join\n",
+        ] {
+            match PairCode::parse(link) {
+                Err(PrioError::InvalidInput(m)) => {
+                    assert_eq!(m, msg, "{link}");
+                    assert_eq!(m, LINK_FROM_03);
+                }
+                other => panic!("{link}: expected InvalidInput, got {other:?}"),
+            }
         }
     }
 
     #[test]
-    fn legacy_join_links_parse() {
-        let k = legacy("https://new.example.com/sync");
-        let key = k.encode();
-        let server = "https://tasks.example.com/sync/a/b";
-        let link = format!("prio://join?server={}&key={key}", encode_component(server));
-        assert_eq!(
-            PairCode::parse(&link).unwrap(),
-            PairCode::LegacyJoin {
-                server: Some(ServerUrl::parse(server).unwrap()),
-                key: k.clone()
+    fn a_03_key_gets_the_key_message() {
+        for input in ["prio1:abc", " PRIO1:abc\n", "prio1:"] {
+            match PairCode::parse(input) {
+                Err(PrioError::InvalidInput(m)) => {
+                    assert_eq!(m, crate::key::KEY_FROM_03, "{input}")
+                }
+                other => panic!("{input}: expected InvalidInput, got {other:?}"),
             }
-        );
-        // No server: it is optional.
-        assert_eq!(
-            PairCode::parse(&format!("prio://join?key={key}")).unwrap(),
-            PairCode::LegacyJoin {
-                server: None,
-                key: k.clone()
-            }
-        );
-        // Whitespace inside the link is dropped.
-        let broken = format!("  {}\n {}\t", &link[..20], &link[20..]);
-        assert!(matches!(
-            PairCode::parse(&broken).unwrap(),
-            PairCode::LegacyJoin { .. }
-        ));
+        }
     }
 
     #[test]
@@ -210,7 +219,6 @@ mod tests {
             e(&format!("prio://pair?server=https%3A%2F%2Fa.b&key={key}")).contains("missing grant")
         );
         assert!(e("prio://pair?server=https%3A%2F%2Fa.b&grant=g").contains("missing key"));
-        assert!(e("prio://join?server=https%3A%2F%2Fa.b").contains("missing key"));
     }
 
     #[test]
@@ -219,9 +227,8 @@ mod tests {
             "",
             "hello",
             "https://tasks.example.com/sync",
-            "prio://other?key=prio1:abc",
+            "prio://other?key=abc",
             "prio2:abc",
-            "prio1:abc",
         ] {
             assert!(
                 matches!(PairCode::parse(s), Err(PrioError::InvalidInput(_))),
@@ -273,15 +280,7 @@ mod tests {
         for key in [
             encode_component(&k.to_words()),
             k.to_words().replace(' ', "%20"),
-            encode_component(&format!("prio1:{}", k.to_raw())),
-            encode_component(
-                &SyncKey {
-                    url: "https://a.b".into(),
-                    client_id: uuid::Uuid::new_v4(),
-                    secret: [3; 32],
-                }
-                .encode(),
-            ),
+            encode_component(&format!("x{}", k.to_raw())),
         ] {
             let link = format!("prio://pair?server={server}&grant=g&key={key}");
             assert!(PairCode::parse(&link).is_err(), "{link}");
@@ -298,11 +297,6 @@ mod tests {
             key.to_raw()
         );
         assert!(matches!(PairCode::parse(&link), Ok(PairCode::Pair { .. })));
-        let sk = legacy("https://a.b").encode();
-        assert!(matches!(
-            PairCode::parse(&format!("Prio://JOIN?key={sk}")),
-            Ok(PairCode::LegacyJoin { .. })
-        ));
     }
 
     #[test]

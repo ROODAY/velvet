@@ -491,32 +491,4 @@ void main() {
     expect(r.all(), contains('Phone offline edit'));
     await marker('REJOINED');
   }, minutes: 6);
-
-  // ---- migration_from_0_3: a 0.3.x device. The host made a `prio1:` key
-  // (PRIO_LEGACY_KEY, of PRIO_LEGACY_CLIENT), the operator made it an
-  // account (PRIO_EMAIL) and the host's CLI synced "From 0.3" on the plain
-  // route. The phone holds what 0.3.x stored, and "Made offline"; a password
-  // sign-in needs no key, keeps both tasks and drops the legacy key.
-  _syncTest('migration_from_0_3', (tester) async {
-    const legacy = String.fromEnvironment('PRIO_LEGACY_KEY');
-    const clientId = String.fromEnvironment('PRIO_LEGACY_CLIENT');
-    expect(legacy, isNotEmpty, reason: 'run through tool/e2e.sh');
-    expect(clientId, isNotEmpty, reason: 'run through tool/e2e.sh');
-    final r = await bootRig();
-    await r.secrets.legacyKey.write(legacy);
-    r.settings.serverUrl = r.server;
-    r.settings.lastClientId = clientId;
-    r.settings.mode = DeviceMode.synced;
-    await r.add('Made offline');
-
-    final a = _account();
-    await r.logIn(a.email, a.password);
-    expect(r.steps, [const DoneStep(0)], reason: 'a key step: ${r.steps}');
-    expect(r.all(), unorderedEquals(['From 0.3', 'Made offline']));
-    expect(await r.secrets.legacyKey.read(), isNull);
-    expect(r.settings.account?.clientId, clientId);
-    expect(r.settings.account?.keyFormat, 1);
-    await r.sync.syncNow();
-    expect(r.sync.status, SyncStatus.idle);
-  });
 }

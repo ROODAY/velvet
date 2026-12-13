@@ -1,4 +1,4 @@
-# Prio, self-hosted: the web app, the sync server and Caddy for HTTPS, on one domain.
+# Prio, self-hosted: the web app, prio-server and Caddy for HTTPS, on one domain.
 # Guide: docs/self-hosting.md. Put PRIO_DOMAIN in a .env file next to this one
 # (see .env.example), then run `docker compose up -d`.
 
@@ -20,11 +20,11 @@ services:
       - caddy-config:/config
     depends_on:
       - web
-      - sync
+      - server
 
   # The web app: static files only, no data and no settings.
   web:
-    image: ghcr.io/rooday/prio-web:0.3.0
+    image: ghcr.io/rooday/prio-web:0.4.0
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
@@ -32,16 +32,29 @@ services:
       timeout: 5s
       retries: 3
 
-  # TaskChampion's sync server. It stores only encrypted data.
-  sync:
-    image: ghcr.io/gothenburgbitfactory/taskchampion-sync-server:0.7.1
+  # prio-server: accounts and sync. It stores only encrypted task data.
+  server:
+    image: ghcr.io/rooday/prio-server:0.4.0
     restart: unless-stopped
     environment:
-      # Set PRIO_CREATE_CLIENTS=false in .env once your devices have synced,
-      # so the server refuses keys it hasn't seen (docs/self-hosting.md).
-      CREATE_CLIENTS: ${PRIO_CREATE_CLIENTS:-true}
+      # The web app's address. Every emailed or printed link opens it.
+      WEB_URL: https://${PRIO_DOMAIN}
+      # Who may create accounts: closed, invite or open (docs/self-hosting.md).
+      SIGNUP: ${PRIO_SIGNUP:-closed}
+      # Optional mail server and sender. Empty means no email is sent.
+      SMTP_URL: ${PRIO_SMTP_URL:-}
+      SMTP_FROM: ${PRIO_SMTP_FROM:-}
+      # With mail set up, new accounts must confirm their address first.
+      REQUIRE_EMAIL_CONFIRMATION: ${PRIO_REQUIRE_EMAIL_CONFIRMATION:-true}
+      # Caddy sets X-Forwarded-For, so rate limits see the real client address.
+      TRUST_FORWARDED: "true"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/prio-server", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     volumes:
-      - sync-data:/var/lib/taskchampion-sync-server/data # your tasks: back this up
+      - sync-data:/data # accounts and tasks: back this up
 
 volumes:
   caddy-data:

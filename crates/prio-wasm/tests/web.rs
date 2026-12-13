@@ -39,12 +39,6 @@ async fn sleep(ms: u32) {
     JsFuture::from(p).await.unwrap();
 }
 
-/// A 0.3.x `prio1:` key on `url` and its client id.
-fn legacy_key(url: &str) -> (String, String) {
-    let k = prio_core::sync::SyncKey::generate(url);
-    (k.encode(), k.client_id.to_string())
-}
-
 fn err_kind(e: JsError) -> String {
     let v: JsValue = e.into();
     let msg = js_sys::Reflect::get(&v, &"message".into())
@@ -213,21 +207,11 @@ fn parse_key_forms() {
         list[12..].join(" ")
     );
     let v = json(&PrioWasm::parse_key(messy).expect("words parse"));
-    assert_eq!(v["key"], raw.as_str());
-    assert!(v["legacy_client_id"].is_null(), "{v}");
+    assert_eq!(v, serde_json::json!({"key": raw}));
 
     // The raw key with a trailing `=`.
     let v = json(&PrioWasm::parse_key(format!("{raw}=")).expect("raw parses"));
-    assert_eq!(v["key"], raw.as_str());
-
-    assert!(v["legacy_server"].is_null(), "{v}");
-
-    // A `prio1:` key gives its client id and its server, normalized.
-    let (legacy, id) = legacy_key("https://sync.example.com/sync/");
-    let v = json(&PrioWasm::parse_key(legacy).expect("prio1 parses"));
-    assert_eq!(v["legacy_client_id"], id.as_str());
-    assert_eq!(v["legacy_server"], "https://sync.example.com/sync");
-    assert_eq!(v["key"].as_str().unwrap().len(), 43);
+    assert_eq!(v, serde_json::json!({"key": raw}));
 
     // A pairing code is refused, and the message says why.
     let e = PrioWasm::parse_key(format!("prio://pair?server=x&grant=g&key={raw}"))
@@ -256,13 +240,14 @@ fn pair_code_round_trip() {
     let v = json(&PrioWasm::parse_pair_code(upper).expect("upper"));
     assert_eq!(v["kind"], "pair");
 
-    // A legacy join link gives the account's client id and the raw key.
-    let (legacy, id) = legacy_key("https://old.example.com");
-    let raw_legacy = json(&PrioWasm::parse_key(legacy.clone()).ok().unwrap())["key"].clone();
-    let v = json(&PrioWasm::parse_pair_code(format!("prio://join?key={legacy}")).expect("join"));
+    // A 0.3.x join link is refused, and the message says what to do instead.
+    let join = "prio://join?server=https%3A%2F%2Fold.example.com&key=x".to_string();
+    let e = PrioWasm::parse_pair_code(join.clone()).expect_err("join");
+    assert_eq!(err_kind(e), "invalid_input");
+    let e = PrioWasm::parse_pair_code(join).expect_err("join");
     assert_eq!(
-        v,
-        serde_json::json!({"kind": "join", "server": null, "key": raw_legacy, "client_id": id})
+        err_message(e),
+        "invalid input: Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device."
     );
 
     let e = PrioWasm::parse_pair_code("nope".into()).expect_err("bad");

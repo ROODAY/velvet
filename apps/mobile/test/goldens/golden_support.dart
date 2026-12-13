@@ -48,7 +48,6 @@ void goldenTest(
   FakeEngineApi Function() engine, {
   Future<void> Function(WidgetTester tester)? drive,
   DeviceMode mode = DeviceMode.local,
-  String? syncKey,
   AccountRecord? account,
   bool signedIn = true,
   SyncStatus? status,
@@ -68,7 +67,6 @@ void goldenTest(
           engine(),
           mode: mode,
           theme: theme,
-          syncKey: syncKey,
           account: account,
           signedIn: signedIn,
           status: status,

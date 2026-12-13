@@ -46,7 +46,7 @@ tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
     # length: sync-a is seven `flutter test` runs of short tests, sync-b five
     # runs with longer waits (a server restart, a force-stop, a zone change),
     # accounts the sign-in scenarios (a revoked session and a force-stop, a
-    # key rotation, a 0.3.x device). The first scenario of a group also pays
+    # key rotation). The first scenario of a group also pays
     # for the Gradle warm-up.
     sync-a)
       scenario 900 create_join_local_modes
@@ -62,7 +62,6 @@ tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
     accounts)
       scenario 900 signin_codes_and_signout
       scenario 600 rotation_with_cli
-      scenario 420 migration_from_0_3
       ;;
     workers)
       for s in worker_syncs worker_foreground action_complete worker_unreachable; do

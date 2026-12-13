@@ -173,7 +173,6 @@ void main() {
     );
 
     expect(api.strength('password1', const []).score, lessThan(3));
-    expect(api.legacyKeyServer(raw), isNull);
 
     final bad = SessionConfigDto(
       server: 'https://tasks.example.test',

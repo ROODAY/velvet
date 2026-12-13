@@ -143,12 +143,18 @@ fn when_date(when: &When, tz: Tz) -> NaiveDate {
     }
 }
 
-/// An open repeat successor of a completed task whose day has not come yet.
+/// An open repeat successor whose predecessor is not open (completed, deleted,
+/// or expired out of the index) and whose day has not come yet. Un-completing
+/// the predecessor deletes the successor, so a successor of an open one is a
+/// stray and shows.
 fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate) -> bool {
     t.status == TaskStatus::Open
-        && t.prev
-            .and_then(|p| index.tasks.get(&p))
-            .is_some_and(|p| p.status == TaskStatus::Completed)
+        && t.prev.is_some_and(|p| {
+            index
+                .tasks
+                .get(&p)
+                .is_none_or(|p| p.status != TaskStatus::Open)
+        })
         && t.when
             .as_ref()
             .is_some_and(|w| when_date(w, index.tz) > today)
@@ -1075,6 +1081,53 @@ mod tests {
 
     fn date(d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
+    }
+
+    fn successor_fixture(pred: Option<TaskStatus>) -> Index {
+        let mut succ = task(2, "water", ListKey::MyTasks);
+        succ.prev = Some(TaskId(u(1)));
+        succ.when = Some(When::AllDay(date(10)));
+        let mut tasks = vec![succ];
+        if let Some(status) = pred {
+            let mut p = task(1, "water", ListKey::MyTasks);
+            p.status = status;
+            tasks.push(p);
+        }
+        build(tasks, vec![], None)
+    }
+
+    #[test]
+    fn successor_of_deleted_predecessor_stays_hidden() {
+        let idx = successor_fixture(Some(TaskStatus::Deleted));
+        assert!(
+            list_view(&idx, &ListKey::MyTasks, date(5))
+                .unwrap()
+                .open
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn successor_of_missing_predecessor_stays_hidden() {
+        let idx = successor_fixture(None);
+        assert!(
+            list_view(&idx, &ListKey::MyTasks, date(5))
+                .unwrap()
+                .open
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn successor_of_open_predecessor_shows() {
+        let idx = successor_fixture(Some(TaskStatus::Open));
+        assert_eq!(
+            list_view(&idx, &ListKey::MyTasks, date(5))
+                .unwrap()
+                .open
+                .len(),
+            2
+        );
     }
 
     #[tokio::test]

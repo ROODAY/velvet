@@ -81,7 +81,7 @@ fn words_in(out: &str) -> String {
 
 #[test]
 fn login_new_account_generates_and_shows_words_once() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -142,7 +142,7 @@ fn login_new_account_generates_and_shows_words_once() {
 
 #[test]
 fn login_with_a_wrong_key_saves_nothing() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -171,56 +171,61 @@ fn login_with_a_wrong_key_saves_nothing() {
     assert!(!a.join("session.token").exists());
 }
 
+/// Prio 0.3's `sync.key` is never read: a sign-in asks for the key as if
+/// it weren't there, then deletes it. A delete that fails only warns.
 #[test]
-fn login_with_a_matching_legacy_key_keeps_the_replica() {
-    let Some(srv) = spawn_prio_server(false) else {
+fn login_deletes_a_stale_sync_key() {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
-    // A migrated account: format 1, the device's old prio1 client id.
-    let acct = block_on(Account::legacy(&srv));
+    let acct = new_account(&srv);
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
-    ok(a, &["add", "synced before"]);
-    ok(a, &["key-set", &acct.legacy_key().encode()]);
-    let legacy = run(a, &["sync"], "");
-    assert_eq!(legacy.code, 0, "{}", legacy.all());
-    assert!(
-        legacy
-            .stderr
-            .contains("This device isn't signed in; it syncs with a bare key. Run `prio login`."),
-        "{}",
-        legacy.all()
-    );
-    assert!(a.join("last_client_id").exists());
-    // Another device of the account, synced before the migration: a rebuild
-    // or upload would give it a history that isn't its own.
-    let e = engine();
-    block_on(e.sync(acct.config(false))).unwrap();
-    assert_eq!(titles(&e), ["synced before"]);
-    ok(a, &["add", "offline edit"]);
-
-    // Only the password is asked: the stored key's client id matches.
-    let out = login_ok(a, &srv.url, &acct.email, &[], &[]);
-    assert!(!out.stderr.contains("Encryption key"), "{}", out.all());
+    std::fs::write(a.join("sync.key"), "an old key").unwrap();
+    let out = login_ok(a, &srv.url, &acct.email, &[&acct.key.to_words()], &[]);
+    assert!(out.stderr.contains("Encryption key"), "{}", out.all());
     assert!(!a.join("sync.key").exists());
-    assert_eq!(
-        std::fs::read_to_string(a.join("encryption.key"))
-            .unwrap()
-            .trim(),
-        acct.key.to_raw()
+    assert!(a.join("session.token").exists());
+
+    // A `sync.key` that can't be deleted (here a directory).
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    std::fs::create_dir(b.join("sync.key")).unwrap();
+    let out = login_ok(b, &srv.url, &acct.email, &[&acct.key.to_words()], &[]);
+    assert!(
+        out.stderr.contains("cannot delete sync.key"),
+        "{}",
+        out.all()
     );
-    // The same replica kept syncing: no upload, and the other device's
-    // plain sync (no HistoryMismatch) gets the unsynced edit.
-    assert!(!a.join("upload-pending.json").exists());
-    block_on(e.sync(acct.config(false))).unwrap();
-    assert_eq!(titles(&e), ["offline edit", "synced before"]);
-    let again = ok(a, &["sync"]);
-    assert!(again.contains("synced (no changes)"), "{again}");
+    assert!(out.stdout.contains("Signed in as"), "{}", out.all());
+    assert!(b.join("session.token").exists());
+}
+
+#[test]
+fn logout_remove_data_removes_stale_sync_key() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let acct = new_account(&srv);
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    login_ok(a, &srv.url, &acct.email, &[""], &[]);
+    // As a data dir upgraded from 0.3 holds it (a sign-in deletes it too).
+    std::fs::write(a.join("sync.key"), "an old key").unwrap();
+    let out = ok(a, &["logout", "--remove-data", "--yes"]);
+    assert!(!a.join("sync.key").exists());
+    assert!(out.contains("sync.key"), "{out}");
+    // Without a sign-in at all.
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    std::fs::write(b.join("sync.key"), "an old key").unwrap();
+    ok(b, &["logout", "--remove-data", "--yes"]);
+    assert!(!b.join("sync.key").exists());
 }
 
 #[test]
 fn login_after_rotation_rejoins_and_reports() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -287,7 +292,7 @@ fn login_after_rotation_rejoins_and_reports() {
 /// (that would drop this device's synced tasks) and asks instead.
 #[test]
 fn login_to_a_recreated_account_asks_instead_of_rejoining() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (b, acct, _) = cli_device(&srv);
@@ -363,7 +368,7 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
 /// may be the only copy of its new key); for the same account it's dropped.
 #[test]
 fn login_keeps_another_accounts_pending_key() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, _) = cli_device(&srv);
@@ -409,7 +414,7 @@ fn login_keeps_another_accounts_pending_key() {
 /// code (it holds a key) is never echoed.
 #[test]
 fn pairing_code_at_the_key_prompt_points_to_join() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -432,7 +437,7 @@ fn pairing_code_at_the_key_prompt_points_to_join() {
 
 #[test]
 fn login_unconfirmed_wording_follows_info() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     // Confirmation is off on the test server (no SMTP): the server's own
@@ -468,7 +473,7 @@ fn cli_session_id(acct: &Account) -> i64 {
 
 #[test]
 fn sync_after_remote_sign_out_says_signed_out() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -498,7 +503,7 @@ fn sync_after_remote_sign_out_says_signed_out() {
 
 #[test]
 fn logout_keeps_data_and_remove_data_removes_it() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -573,7 +578,7 @@ fn logout_keeps_data_and_remove_data_removes_it() {
 
 #[test]
 fn server_change_while_signed_in_points_to_login() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -590,20 +595,11 @@ fn server_change_while_signed_in_points_to_login() {
         "{err}"
     );
     assert_eq!(saved_server(a), srv.url);
-    // A bare key doesn't override the session.
-    let key = block_on(Account::legacy(&srv)).legacy_key().encode();
-    let out = run_env(a, &["sync"], "", &[("PRIO_SYNC_KEY", &key)]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert!(
-        out.stderr.contains("This device is signed in"),
-        "{}",
-        out.all()
-    );
 }
 
 #[test]
 fn sync_of_a_disabled_account_says_so() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     // Unverified too (no email on the test server): that isn't the reason.
@@ -625,7 +621,7 @@ fn sync_of_a_disabled_account_says_so() {
 
 #[test]
 fn prio_token_env_syncs_without_files() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -685,12 +681,12 @@ fn prio_token_env_syncs_without_files() {
 
 #[test]
 fn sync_history_mismatch_offers_rejoin() {
-    let (Some(s1), Some(s2)) = (spawn_prio_server(false), spawn_prio_server(false)) else {
+    let (Some(s1), Some(s2)) = (spawn_prio_server(), spawn_prio_server()) else {
         return;
     };
     // The same account (client id and key) on two servers.
-    let acct = block_on(Account::legacy(&s1));
-    let moved = block_on(acct.legacy_on(&s2));
+    let acct = block_on(Account::format1(&s1));
+    let moved = block_on(acct.format1_on(&s2));
     let words = acct.key.to_words();
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
@@ -733,7 +729,7 @@ fn sync_history_mismatch_offers_rejoin() {
 
 #[test]
 fn no_secret_in_any_output() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     // Every run in these tests is checked by `run_env` for the dir's token
@@ -763,8 +759,8 @@ fn no_secret_in_any_output() {
     for args in [
         &["sync"][..],
         &["--json", "sync"],
-        &["key-info"],
-        &["--json", "key-info"],
+        &["account"],
+        &["--json", "account"],
         &["server"],
         &["server", "http://127.0.0.1:1/sync"],
     ] {
@@ -789,7 +785,7 @@ fn no_secret_in_any_output() {
 
 #[test]
 fn key_stdin_without_a_terminal_reads_the_password_first() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -844,19 +840,23 @@ fn key_stdin_without_a_terminal_reads_the_password_first() {
     );
 }
 
+/// A data dir that synced this server and account but has no
+/// `account.json` (one from before accounts, or with it lost): after
+/// another device replaced the key, the sign-in recommends `--rejoin`.
 #[test]
-fn legacy_device_after_a_rotation_is_offered_rejoin() {
-    let Some(srv) = spawn_prio_server(false) else {
+fn device_without_account_file_after_a_rotation_is_offered_rejoin() {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
-    // A legacy device (bare prio1 key, plain route) that hasn't signed in.
-    let acct = block_on(Account::legacy(&srv));
+    let acct = new_account(&srv);
     let l = tempfile::tempdir().unwrap();
     let l = l.path();
     ok(l, &["add", "shared"]);
     ok(l, &["add", "other"]);
-    ok(l, &["key-set", &acct.legacy_key().encode()]);
-    ok(l, &["sync"]);
+    login_ok(l, &srv.url, &acct.email, &[&acct.key.to_words()], &[]);
+    ok(l, &["logout"]);
+    std::fs::remove_file(l.join("account.json")).unwrap();
+    assert!(l.join("last_client_id").exists() && l.join("server.url").exists());
     let ea = engine();
     block_on(ea.sync(acct.config(false))).unwrap();
     // L, offline: an edit that never synced.
@@ -965,7 +965,7 @@ fn signed_out(a: &Account) -> bool {
 #[test]
 fn pair_code_sets_up_a_second_cli_device() {
     use prio_core::pairing::PairCode;
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, words) = cli_device(&srv);
@@ -984,9 +984,7 @@ fn pair_code_sets_up_a_second_cli_device() {
         .trim()
         .to_string();
     assert_eq!(out.all().matches(&code).count(), 1, "shown once");
-    let PairCode::Pair { server, grant, key } = PairCode::parse(&code).unwrap() else {
-        panic!("not a pair code: {code}");
-    };
+    let PairCode::Pair { server, grant, key } = PairCode::parse(&code).unwrap();
     assert_eq!(server.as_str(), srv.url);
     assert_eq!(key.to_raw(), raw);
     assert_eq!(out.all().matches(&grant).count(), 1);
@@ -1041,39 +1039,43 @@ fn pair_code_sets_up_a_second_cli_device() {
     assert!(!err.contains(&words));
 }
 
+/// Prio 0.3's links and keys get the core's messages, and nothing is saved.
 #[test]
-fn legacy_join_link_points_to_login() {
-    let Some(srv) = spawn_prio_server(false) else {
-        return;
-    };
-    let acct = block_on(Account::legacy(&srv));
-    let e = engine();
-    add(&e, "legacy");
-    block_on(e.sync(acct.config(false))).unwrap();
-    let key = acct.legacy_key().encode();
-    let link = format!("prio://join?key={key}");
+fn links_and_keys_from_03_get_the_core_messages() {
+    let link_msg =
+        "Links from Prio 0.3 can't be used. Get a new setup code from a signed-in device.";
+    let key_msg = "Keys from Prio 0.3 can't be used. Enter the 24 words, or set this device up with a code from a signed-in device.";
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
-    let stdin = format!("{link}\n{}\n{}", acct.email, password_line());
-    let out = run(a, &["join"], &stdin);
-    assert_eq!(out.code, 0, "{}", out.all());
-    assert!(
-        out.stderr.contains(&format!(
-            "This is an older link: sign in to {} instead.",
-            host(&srv.url)
-        )),
-        "{}",
-        out.all()
-    );
-    assert!(!out.stderr.contains("Encryption key"), "{}", out.all());
-    assert!(!out.all().contains(key.trim_start_matches("prio1:")));
-    assert!(out.stdout.contains("Signed in as"), "{}", out.all());
-    assert_eq!(cli_titles(a), ["legacy"]);
+    let err = fail_in(a, &["join"], "prio://join?key=prio1:abc\n");
+    assert!(err.contains(link_msg), "{err}");
+    let err = fail(a, &["join", "Prio://JOIN?server=https%3A%2F%2Fa.b&key=x"]);
+    assert!(err.contains(link_msg), "{err}");
+    let err = fail_in(a, &["join"], "prio1:abc\n");
+    assert!(err.contains(key_msg), "{err}");
+    let err = fail(a, &["join", "prio1:abc"]);
+    assert!(err.contains(key_msg), "{err}");
+    assert!(!a.join("session.token").exists() && !a.join("account.json").exists());
+
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let acct = new_account(&srv);
+    let out = login(a, &srv.url, &acct.email, &["prio1:abc"], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains(key_msg), "{}", out.all());
+    // A 0.3 link at the key prompt: the message alone, no `prio join` hint.
+    let out = login(a, &srv.url, &acct.email, &["prio://join?key=x"], &[]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(out.stderr.contains(link_msg), "{}", out.all());
+    assert!(!out.stderr.contains("prio join"), "{}", out.all());
+    assert!(!out.stderr.contains(".."), "{}", out.all());
+    assert!(!a.join("session.token").exists() && !a.join("account.json").exists());
 }
 
 #[test]
 fn account_shows_no_key() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, words) = cli_device(&srv);
@@ -1117,7 +1119,7 @@ fn account_shows_no_key() {
 
 #[test]
 fn password_change_revokes_others_and_keeps_listed() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, _) = cli_device(&srv);
@@ -1158,7 +1160,7 @@ fn password_change_revokes_others_and_keeps_listed() {
 
 #[test]
 fn weak_password_needs_confirmation() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, _) = cli_device(&srv);
@@ -1191,7 +1193,7 @@ fn weak_password_needs_confirmation() {
 
 #[test]
 fn devices_list_and_revoke() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, _) = cli_device(&srv);
@@ -1235,7 +1237,7 @@ fn devices_list_and_revoke() {
 
 #[test]
 fn token_create_prints_once_and_syncs_with_prio_token() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, words) = cli_device(&srv);
@@ -1320,7 +1322,7 @@ fn token_create_prints_once_and_syncs_with_prio_token() {
 
 #[test]
 fn token_name_is_validated() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, _, _) = cli_device(&srv);
@@ -1346,7 +1348,7 @@ fn token_name_is_validated() {
 
 #[test]
 fn key_show_needs_the_flag() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, _, words) = cli_device(&srv);
@@ -1371,7 +1373,7 @@ fn key_show_needs_the_flag() {
 
 #[test]
 fn key_rotate_end_to_end() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, words) = cli_device(&srv);
@@ -1455,7 +1457,7 @@ fn key_rotate_end_to_end() {
 /// rotation: refused before anything happens.
 #[test]
 fn key_rotate_refuses_while_prio_key_is_set() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, words) = cli_device(&srv);
@@ -1486,7 +1488,7 @@ fn key_rotate_refuses_while_prio_key_is_set() {
 
 #[test]
 fn key_rotate_abort() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, _) = cli_device(&srv);
@@ -1524,7 +1526,7 @@ fn key_rotate_abort() {
 /// said so) before this one starts. A wrong password begins nothing.
 #[test]
 fn key_rotate_drops_a_rotation_left_pending() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, _) = cli_device(&srv);
@@ -1571,7 +1573,7 @@ fn key_rotate_drops_a_rotation_left_pending() {
 /// without deleting it.
 #[test]
 fn a_damaged_pending_key_file_is_reported_and_set_aside() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, _acct, _) = cli_device(&srv);
@@ -1627,7 +1629,7 @@ fn a_damaged_pending_key_file_is_reported_and_set_aside() {
 /// says so and keeps the file for the new key.
 #[test]
 fn abort_with_a_damaged_file_after_a_committed_rotation_says_so() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, _) = cli_device(&srv);
@@ -1668,7 +1670,7 @@ fn abort_with_a_damaged_file_after_a_committed_rotation_says_so() {
 #[test]
 fn key_rotate_failure_before_commit_keeps_the_old_key() {
     use prio_core::test_support::{Fault, fault_proxy};
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let proxy = fault_proxy(&srv.url);
@@ -1731,7 +1733,7 @@ fn key_rotate_failure_before_commit_keeps_the_old_key() {
 
 #[test]
 fn taskwarrior_on_prints_settings_without_the_key() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, words) = cli_device(&srv);
@@ -1764,10 +1766,10 @@ fn taskwarrior_on_prints_settings_without_the_key() {
     );
 
     // A format 1 account's key can't be typed into Taskwarrior.
-    let legacy = block_on(Account::legacy(&srv));
+    let format1 = block_on(Account::format1(&srv));
     let l = tempfile::tempdir().unwrap();
     let l = l.path();
-    login_ok(l, &srv.url, &legacy.email, &[&legacy.key.to_words()], &[]);
+    login_ok(l, &srv.url, &format1.email, &[&format1.key.to_words()], &[]);
     let out = ok(l, &["taskwarrior", "on"]);
     assert!(
         out.contains(
@@ -1780,7 +1782,7 @@ fn taskwarrior_on_prints_settings_without_the_key() {
 
 #[test]
 fn account_delete_keeps_local_tasks() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let (a, acct, _) = cli_device(&srv);
@@ -1822,7 +1824,7 @@ fn agent_token(acct: &Account, scopes: &[&str]) -> String {
 
 #[test]
 fn token_commands_without_account_read_change_nothing() {
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let acct = new_account(&srv);
@@ -1874,7 +1876,7 @@ fn token_commands_without_account_read_change_nothing() {
 #[test]
 fn key_rotate_with_an_unknown_outcome_is_settled_later() {
     use prio_core::test_support::{Fault, fault_proxy};
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let proxy = fault_proxy(&srv.url);
@@ -1929,7 +1931,7 @@ fn key_rotate_with_an_unknown_outcome_is_settled_later() {
 #[test]
 fn key_rotate_unknown_outcome_that_did_not_commit_is_dropped() {
     use prio_core::test_support::{Fault, fault_proxy};
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let proxy = fault_proxy(&srv.url);
@@ -1971,7 +1973,7 @@ fn key_rotate_unknown_outcome_that_did_not_commit_is_dropped() {
 #[test]
 fn a_pending_key_with_the_old_id_waits_for_an_abort() {
     use prio_core::test_support::{Fault, fault_proxy};
-    let Some(srv) = spawn_prio_server(false) else {
+    let Some(srv) = spawn_prio_server() else {
         return;
     };
     let proxy = fault_proxy(&srv.url);

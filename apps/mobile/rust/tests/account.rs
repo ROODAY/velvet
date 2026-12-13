@@ -1,7 +1,7 @@
 //! The account API and session sync through the bridge, against a real
-//! prio-server without `ALLOW_ANY_CLIENT`. Skipped locally when the binary
-//! is missing (`cargo build -p prio-server`). One test: the bridge has one
-//! engine per process, so the steps run in order.
+//! prio-server. Skipped locally when the binary is missing (`cargo build -p
+//! prio-server`). One test: the bridge has one engine per process, so the
+//! steps run in order.
 
 use prio_core::engine::{Engine, EngineConfig};
 use prio_core::key::{KeyFormat, parse_raw};
@@ -28,7 +28,7 @@ fn titles(e: &Engine) -> Vec<String> {
 
 #[tokio::test]
 async fn account_session_sync_and_rotation() {
-    let Some(srv) = prio_core::test_support::spawn_prio_server(false) else {
+    let Some(srv) = prio_core::test_support::spawn_prio_server() else {
         return;
     };
     let server = srv.url.clone();
@@ -97,10 +97,7 @@ async fn account_session_sync_and_rotation() {
         grant: code_grant,
         key: code_key,
         ..
-    } = parse_pair_code(link).unwrap()
-    else {
-        panic!("expected a pair code");
-    };
+    } = parse_pair_code(link).unwrap();
     assert_eq!(code_key, key);
     let other = redeem(server.clone(), code_grant, "cli".into())
         .await

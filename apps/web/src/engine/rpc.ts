@@ -13,7 +13,7 @@ import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { SessionInfo } from "../core/generated/SessionInfo";
 import type { Strength } from "../core/generated/Strength";
 
-/** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has an account (or a 0.3.x `prio1:` key, which signs in). */
+/** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has an account. */
 export type DeviceMode = "welcome" | "local" | "synced";
 
 export type SyncState = {
@@ -69,8 +69,6 @@ export type AccountState = {
 
 /** Where a sign-in stands: every sign-in op resolves with the next step. */
 export type SignInStep =
-  /** A legacy `prio://join` link was read: sign in with a password on `server` (its key is kept). */
-  | { step: "password"; server: string | null }
   /** The account has tasks: enter its 24 words or its key. `rotated`: its key was replaced on another device. */
   | { step: "key"; rotated: boolean }
   /** A new key: show its words; `signInContinue {choice: "words_saved"}` goes on. */
@@ -125,9 +123,9 @@ export type Request = { id: number } & (
   | { op: "account" }
   | { op: "signup"; server: string; email: string; password: string; invite: string | null }
   | { op: "login"; server: string; email: string; password: string }
-  /** A pairing code (or a legacy `prio://join` link). */
+  /** A pairing code. */
   | { op: "redeemCode"; code: string }
-  /** At the `key` step: 24 words, the raw key or a `prio1:` key. */
+  /** At the `key` step: 24 words or the raw key. */
   | { op: "signInKey"; key: string }
   | { op: "signInContinue"; choice: "words_saved" | "upload" | JoinMode }
   /** Drops a sign-in in progress: its session is revoked, nothing is stored. */

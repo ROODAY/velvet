@@ -30,24 +30,21 @@ class Rig {
   late final SyncController sync;
   final FakeClock clock = FakeClock(DateTime(2026, 12, 3, 12));
 
-  /// [mode] synced is a signed-in account ([session] false: signed out), or
-  /// with [legacy] a 0.3.x `prio1:` key and no account.
+  /// [mode] synced is a signed-in account ([session] false: signed out).
   Future<void> init({
     required DeviceMode mode,
     bool session = true,
-    String? legacy,
     String? server = oldServer,
     bool moveCheckDue = false,
     SecretBackend? secretBackend,
     Duration debounce = const Duration(seconds: 2),
   }) async {
     final synced = mode == DeviceMode.synced;
-    final withAccount = synced && legacy == null;
+    final withAccount = synced;
     SharedPreferences.setMockInitialValues({
       if (!synced) 'mode': mode.name,
       if (withAccount) 'account': account.encode(),
       if (withAccount) 'lastClientId': accountId,
-      if (legacy != null) 'hasLegacyKey': true,
       'serverUrl': ?server,
       // Checked an hour ago unless the test wants the daily check.
       if (!moveCheckDue)
@@ -60,9 +57,8 @@ class Rig {
     backend = MemorySecretBackend({
       if (withAccount && session) 'session': 'token',
       if (withAccount) 'encryptionKey': 'key',
-      'prioKey': ?legacy,
     });
-    secrets = SecretStore(settings, secretBackend ?? backend);
+    secrets = SecretStore(secretBackend ?? backend);
     sync = SyncController(engine, settings, secrets, clock, debounce: debounce);
   }
 
@@ -82,7 +78,6 @@ class Rig {
 Future<Rig> rig(
   DeviceMode mode, {
   bool session = true,
-  String? legacy,
   String? server = oldServer,
   bool moveCheckDue = false,
 }) async {
@@ -90,21 +85,15 @@ Future<Rig> rig(
   await r.init(
     mode: mode,
     session: session,
-    legacy: legacy,
     server: server,
     moveCheckDue: moveCheckDue,
   );
   return r;
 }
 
-/// A 0.3.x device: a legacy key, no account.
-Future<Rig> legacyRig({bool moveCheckDue = false}) =>
-    rig(DeviceMode.synced, legacy: 'prio1:k', moveCheckDue: moveCheckDue);
-
 void main() {
   hangGuardTests();
   moveTests();
-  legacyTests();
   test('local_mode_never_syncs', () async {
     final r = await rig(DeviceMode.local);
     fakeAsync((fa) {
@@ -440,20 +429,6 @@ void moveTests() {
     expect(r.sync.status, SyncStatus.historyMismatch);
     expect(r.moveChecked, isEmpty);
   });
-}
-
-/// A 0.3.x device's key never syncs by itself: the device signs in.
-void legacyTests() {
-  test(
-    'a legacy key without an account is signed out and syncs nothing',
-    () async {
-      final r = await legacyRig(moveCheckDue: true);
-      await r.sync.syncNow();
-      expect(r.sync.status, SyncStatus.signedOut);
-      expect(r.engine.calls, isEmpty);
-      expect(r.backend.legacyKey, 'prio1:k');
-    },
-  );
 }
 
 // A sync that never answers must not block a join, its hold or later syncs

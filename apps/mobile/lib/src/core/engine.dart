@@ -135,10 +135,10 @@ abstract class EngineApi {
   /// The 24 words of the raw key [raw].
   String keyWords(String raw);
 
-  /// A key in any form (24 words, raw, `prio1:`), as its raw form.
+  /// A key typed or pasted (24 words or raw), as its raw form.
   ParsedKeyDto parseKey(String text);
 
-  /// A `prio://pair` code, or a legacy `prio://join` link.
+  /// A `prio://pair` code. A 0.3.x `prio://join` link is refused.
   PairCodeDto parsePairCode(String text);
 
   /// A `prio://pair` code for [grant] and the raw key [key].
@@ -146,9 +146,6 @@ abstract class EngineApi {
 
   /// How guessable [password] is; [inputs] are words it shouldn't lean on.
   StrengthDto strength(String password, List<String> inputs);
-
-  /// The server of a `prio1:` key, normalized; null if it is unreadable.
-  String? legacyKeyServer(String key);
 
   /// What the server holds for the session's account, through the session.
   Future<ServerProbeDto> probeSession(SessionConfigDto cfg);
@@ -499,10 +496,6 @@ class RustEngineApi implements EngineApi {
   @override
   StrengthDto strength(String password, List<String> inputs) =>
       _guard(() => account.strength(password: password, inputs: inputs));
-
-  @override
-  String? legacyKeyServer(String key) =>
-      _guard(() => account.legacyKeyServer(key: key));
 
   @override
   Future<ServerProbeDto> probeSession(SessionConfigDto cfg) =>

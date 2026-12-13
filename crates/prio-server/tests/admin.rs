@@ -63,7 +63,7 @@ async fn post(server: &TestServer, path: &str, body: Value) -> (u16, Value) {
 
 /// Writes one version for `client` to `dir` the way a stock
 /// `taskchampion-sync-server` 0.7.1 does, with the stock binary when it is
-/// installed, else through prio-server's plain route with `ALLOW_ANY_CLIENT`.
+/// installed, else through prio-server ([`TestServer::orphan`]).
 async fn write_stock(dir: &Path, client: Uuid) -> Uuid {
     if let Some(stock) = StockServer::start(dir).await {
         let resp = add_version(&stock.url, client, Uuid::nil()).await;
@@ -71,9 +71,7 @@ async fn write_stock(dir: &Path, client: Uuid) -> Uuid {
         return version_id(&resp);
     }
     let server = TestServer::start_in(dir, |_| {}).await;
-    let resp = add_version(&server.base, client, Uuid::nil()).await;
-    assert_eq!(resp.status(), 200);
-    version_id(&resp)
+    server.orphan(client).await
 }
 
 async fn account(server: &TestServer, email: &str) -> Account {
@@ -119,7 +117,7 @@ async fn create_user_with_existing_client_id_keeps_its_data() {
     .unwrap_err();
     assert!(err.contains(&id), "{err}");
 
-    let server = TestServer::start_in(dir.path(), |c| c.allow_any_client = false).await;
+    let server = TestServer::start_in(dir.path(), |_| {}).await;
     let ana = account(&server, "ana@example.com").await;
     assert_eq!((ana.client_id, ana.key_format), (client, 1));
     assert!(ana.allow_taskwarrior);
@@ -188,7 +186,7 @@ async fn create_user_without_client_id_gets_a_new_one() {
         .await
         .unwrap_err();
     assert!(err.contains("ana@example.com"), "{err}");
-    let server = TestServer::start_in(dir.path(), |c| c.allow_any_client = false).await;
+    let server = TestServer::start_in(dir.path(), |_| {}).await;
     let ana = account(&server, "ana@example.com").await;
     assert_eq!(ana.key_format, 2);
     assert!(!ana.allow_taskwarrior);
@@ -231,7 +229,6 @@ async fn invite_output_follows_the_mode() {
 
     // The code signs up on a server in invite mode.
     let server = TestServer::start_in(dir.path(), |c| {
-        c.allow_any_client = false;
         c.signup = SignupMode::Invite;
     })
     .await;
@@ -263,7 +260,7 @@ async fn reset_link_disable_and_enable() {
         .unwrap_err();
     assert!(err.contains("bo@example.com"), "{err}");
 
-    let server = TestServer::start_in(dir.path(), |c| c.allow_any_client = false).await;
+    let server = TestServer::start_in(dir.path(), |_| {}).await;
     let (status, _) = post(
         &server,
         "reset/confirm",
@@ -313,7 +310,7 @@ async fn list_shows_each_account() {
     admin(dir.path(), |_| {}, &["create-user", "bo@example.com"])
         .await
         .unwrap();
-    let server = TestServer::start_in(dir.path(), |c| c.allow_any_client = false).await;
+    let server = TestServer::start_in(dir.path(), |_| {}).await;
     let ana = account(&server, "ana@example.com").await;
     server
         .db
@@ -371,14 +368,11 @@ async fn orphans_lists_unowned_clients() {
     let out = admin(dir.path(), |_| {}, &["orphans"]).await.unwrap();
     assert_eq!(out, "0 orphaned client ids\n");
 
-    // Every id writes while nobody owns it (the test flag lets it).
+    // Every id has data and no owner, then some get one.
     let server = TestServer::start_in(dir.path(), |_| {}).await;
     let [owned, pending, decoy, a, b] = [(); 5].map(|()| Uuid::new_v4());
     for id in [owned, pending, decoy, a, b] {
-        assert_eq!(
-            add_version(&server.base, id, Uuid::nil()).await.status(),
-            200
-        );
+        server.orphan(id).await;
     }
     let account = server.account(owned).await;
     let (session, _) = server.session(&account).await;
@@ -410,10 +404,7 @@ async fn delete_requires_yes() {
     let pending = Uuid::new_v4();
     let server = TestServer::start_in(dir.path(), |_| {}).await;
     for id in [client, pending] {
-        assert_eq!(
-            add_version(&server.base, id, Uuid::nil()).await.status(),
-            200
-        );
+        server.orphan(id).await;
     }
     let id = client.to_string();
     admin(
