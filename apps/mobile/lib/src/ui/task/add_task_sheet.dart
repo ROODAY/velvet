@@ -8,6 +8,7 @@ import '../error_text.dart';
 import '../scope.dart';
 import 'date_fields.dart' show OutlinedInputChip;
 import 'date_time_picker.dart';
+import 'repeat_blocked.dart';
 
 /// The add-task bottom sheet: a title, an optional details field, a row of
 /// icons (details, date/time, star) and Save. There is no deadline here. Pops
@@ -80,7 +81,11 @@ class _AddSheetState extends State<_AddSheet> {
       context,
       when: _when,
       repeat: _repeat,
-      canRepeat: widget.parent == null,
+      repeatBlocked: repeatBlocked(
+        isSubtask: widget.parent != null,
+        hasSubtasks: false,
+        deadline: null,
+      ),
     );
     if (pick == null || !mounted) return;
     setState(() {

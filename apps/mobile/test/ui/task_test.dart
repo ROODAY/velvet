@@ -561,7 +561,7 @@ void main() {
     // The page stays open with the core's message inline.
     expect(find.text('Repeats'), findsOneWidget);
     expect(
-      find.text('a repeating task can\'t have a deadline'),
+      find.text('A repeating task can\'t have a deadline.'),
       findsOneWidget,
     );
     expect(engine.calls.where((c) => c == 'checkRepeat'), hasLength(1));
@@ -823,6 +823,33 @@ void main() {
       tester.widget<ListTile>(find.widgetWithText(ListTile, 'Repeat')).enabled,
       isFalse,
     );
+  });
+
+  testWidgets('date_dialog_says_why_repeat_is_blocked', (tester) async {
+    final engine = _setup(
+      extra: [item('Pay rent', id: 'd', deadline: '2026-12-20')],
+    );
+    await pumpPrio(tester, engine);
+    Future<void> check(String task, String reason) async {
+      await _openDetail(tester, task);
+      await tester.tap(
+        find.byTooltip('Set date/time').evaluate().isNotEmpty
+            ? find.byTooltip('Set date/time')
+            : find.text('Add date/time'),
+      );
+      await tester.pumpAndSettle();
+      final tile = find.widgetWithText(ListTile, 'Repeat');
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      expect(find.text(reason), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await _back(tester);
+    }
+
+    // A task with an open subtask.
+    await check('Buy milk', 'Tasks with subtasks can\'t repeat.');
+    // A task with a deadline.
+    await check('Pay rent', 'Remove the deadline to repeat this task.');
   });
 
   testWidgets('move_to_list_sends_move_task', (tester) async {

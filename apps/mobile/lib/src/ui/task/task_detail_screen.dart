@@ -18,6 +18,7 @@ import 'add_task_sheet.dart';
 import 'date_fields.dart';
 import 'date_time_picker.dart';
 import 'move_to_list_sheet.dart';
+import 'repeat_blocked.dart';
 import '../theme.dart';
 
 /// One task, edited as a draft: title, details, deadline, date/time, repeat,
@@ -132,6 +133,22 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   }
 
   bool get _isSubtask => _task?.parent != null;
+
+  /// Whether the task has any subtask that isn't deleted, completed ones too:
+  /// that is what the core refuses a repeat for.
+  bool _hasSubtasks(PrioScope scope) {
+    final task = _task;
+    if (task == null) return false;
+    try {
+      final view = scope.views.viewOf(task.list);
+      return view.open.any(
+            (n) => n.task.id == task.id && n.subtasks.isNotEmpty,
+          ) ||
+          view.completed.any((t) => t.parent == task.id);
+    } on PrioException {
+      return false; // The list is gone.
+    }
+  }
 
   TaskPatchDto? _patch() {
     final b = _base;
@@ -283,7 +300,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       context,
       when: _when,
       repeat: _repeat,
-      canRepeat: !_isSubtask,
+      repeatBlocked: repeatBlocked(
+        isSubtask: _isSubtask,
+        hasSubtasks: _hasSubtasks(PrioScope.of(context)),
+        deadline: _deadline,
+      ),
       deadline: _deadline,
     );
     if (pick == null || !mounted) return;

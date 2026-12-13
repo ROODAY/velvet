@@ -15,8 +15,8 @@ type Props = {
   anchorEl: HTMLElement | null;
   when: When | null;
   rule: RepeatRule | null;
-  /** Subtasks have no repeat row. */
-  canRepeat: boolean;
+  /** Why this task can't repeat, or null when it can. With text, the Repeat control is disabled and the text shows under it. */
+  repeatBlocked: string | null;
   /** Asks the core whether a repeat would save; resolves its error message (shown in the repeat dialog) or undefined. */
   checkRepeat?(rule: RepeatRule, when: When): Promise<string | undefined>;
   now: Date;
@@ -43,7 +43,7 @@ export function DateTimePicker({ anchorEl, onClosed, ...rest }: Props) {
   );
 }
 
-function Body({ when, rule: rule0, canRepeat, checkRepeat, now, tz, onDone, onClose }: Omit<Props, "anchorEl">) {
+function Body({ when, rule: rule0, repeatBlocked, checkRepeat, now, tz, onDone, onClose }: Omit<Props, "anchorEl">) {
   const start = whenToParts(when, now, tz);
   const [ymd, setYmd] = useState(start.ymd);
   const [time, setTime] = useState<Clock | null>(start.time);
@@ -57,13 +57,21 @@ function Body({ when, rule: rule0, canRepeat, checkRepeat, now, tz, onDone, onCl
         <Icon name="schedule" size={20} />
         <TimeField value={time} onChange={setTime} label="Set time" placeholder="Set time" clearable />
       </Box>
-      {canRepeat && (
-        <ButtonBase onClick={() => setRepeating(true)} aria-label="Repeat" sx={{ display: "flex", justifyContent: "flex-start", gap: 1.5, px: 1.5, mt: 1, height: 40, width: "100%", borderRadius: 1 }}>
-          <Icon name="repeat" size={20} />
-          <Typography component="span" sx={{ fontSize: 14 }}>
-            {rule ? repeatSummary(rule) : "Repeat"}
-          </Typography>
-        </ButtonBase>
+      <ButtonBase
+        onClick={() => setRepeating(true)}
+        disabled={repeatBlocked !== null}
+        aria-label="Repeat"
+        sx={{ display: "flex", justifyContent: "flex-start", gap: 1.5, px: 1.5, mt: 1, height: 40, width: "100%", borderRadius: 1, "&.Mui-disabled": { opacity: 0.5 } }}
+      >
+        <Icon name="repeat" size={20} />
+        <Typography component="span" sx={{ fontSize: 14 }}>
+          {rule ? repeatSummary(rule) : "Repeat"}
+        </Typography>
+      </ButtonBase>
+      {repeatBlocked !== null && (
+        <Typography data-testid="repeat-blocked" sx={{ fontSize: 12, color: "text.secondary", pl: 6.5, pr: 1.5 }}>
+          {repeatBlocked}
+        </Typography>
       )}
       <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, p: 1 }}>
         <Button onClick={onClose}>Cancel</Button>
