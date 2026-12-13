@@ -117,6 +117,11 @@ pub(crate) struct AppState {
     /// Verified against when signing in to an unknown address
     /// (`accounts::secret::dummy_hash`).
     pub(crate) dummy_hash: String,
+    /// One permit per concurrent password hash (`HASH_CONCURRENCY`).
+    pub(crate) hash_permits: tokio::sync::Semaphore,
+    /// One permit per MiB of sync write bodies in memory
+    /// (`SYNC_WRITE_BUDGET_MIB`).
+    pub(crate) write_budget: tokio::sync::Semaphore,
 }
 
 impl AppState {
@@ -188,8 +193,12 @@ impl PrioServer {
         let pusher = push::Pusher::new(store.clone(), &cfg)
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
         let dummy_hash = accounts::secret::dummy_hash(&cfg.limits);
+        let hash_permits = tokio::sync::Semaphore::new(cfg.limits.hash_concurrency as usize);
+        let write_budget = tokio::sync::Semaphore::new(cfg.limits.sync_write_budget_mib as usize);
         Ok(PrioServer {
             state: Arc::new(AppState {
+                hash_permits,
+                write_budget,
                 cfg,
                 clock,
                 mailer,
@@ -203,6 +212,21 @@ impl PrioServer {
                 sync_storage,
             }),
         })
+    }
+
+    /// Test hook: takes every hashing permit, holds them for `hold`, and
+    /// returns once they are taken.
+    #[doc(hidden)]
+    pub async fn hold_hash_permit(&self, hold: Duration) {
+        let state = self.state.clone();
+        let (taken, ready) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let n = state.cfg.limits.hash_concurrency;
+            let _permits = state.hash_permits.acquire_many(n).await.unwrap();
+            let _ = taken.send(());
+            tokio::time::sleep(hold).await;
+        });
+        let _ = ready.await;
     }
 
     /// The HTTP app.

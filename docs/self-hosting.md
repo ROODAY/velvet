@@ -115,7 +115,10 @@ docker compose exec server prio-server admin <command>
 | `orphans` | Ids with sync data that no account owns. |
 
 [`deploy/server/README.md`](../deploy/server/README.md) has every option and
-setting, including rate limits and link lifetimes.
+setting, including rate limits, link lifetimes and the memory bounds
+`HASH_CONCURRENCY` (password hashes at once) and `SYNC_WRITE_BUDGET_MIB`
+(memory for sync uploads, 256 MiB by default). Past them, requests wait up to
+5 seconds and then get `503`.
 
 ## Add devices
 

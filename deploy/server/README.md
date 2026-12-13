@@ -66,6 +66,8 @@ zero or an unparsable value is a start-up error naming the variable.
 | `ARGON2_M_KIB`               | `19456` | Argon2id memory cost; can't be set below the default. |
 | `ARGON2_T`                   | `2`     | Argon2id iterations; can't be set below the default. |
 | `ARGON2_P`                   | `1`     | Argon2id parallelism; can't be set below the default. |
+| `HASH_CONCURRENCY`           | CPU count, at least `2` | Password hashes running at once; each needs `ARGON2_M_KIB` of memory. A request that waits over 5 seconds for a slot gets `503` with `Retry-After: 5`. |
+| `SYNC_WRITE_BUDGET_MIB`      | `256`   | Memory, in MiB, that sync uploads (add-version, add-snapshot) may hold at once. An upload takes about its size, or all of it when it declares none; one that waits over 5 seconds gets `503` with `Retry-After: 5`. |
 | `REQUIRE_EMAIL_CONFIRMATION` | `true`  | `true`/`false`. Only meaningful with SMTP: an account must confirm its address before it signs in or syncs. |
 
 Raising the Argon2 costs never breaks existing passwords: each hash carries its own parameters.

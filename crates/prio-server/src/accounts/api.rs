@@ -139,6 +139,7 @@ fn message(code: &str) -> &'static str {
         "token_invalid" => "The link is invalid, used or expired.",
         "body_too_large" => "The request body is too large.",
         "bad_request" => "The request body isn't valid JSON for this call.",
+        "busy" => "The server is busy. Try again in a few seconds.",
         _ => "The server failed.",
     }
 }
@@ -299,8 +300,26 @@ pub(super) async fn blocking<T: Send + 'static>(
     })
 }
 
+/// `503 busy` with `Retry-After: 5`, for when no permit came free in time.
+fn busy() -> ApiError {
+    ApiError {
+        retry_after: Some(5),
+        ..ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "busy")
+    }
+}
+
+/// Waits for a hashing permit for up to `Limits::permit_wait`.
+async fn hash_permit(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>, ApiError> {
+    match tokio::time::timeout(state.cfg.limits.permit_wait, state.hash_permits.acquire()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) => Err(ApiError::internal()),
+        Err(_) => Err(busy()),
+    }
+}
+
 async fn hash(state: &AppState, password: String) -> Result<String, ApiError> {
     let limits = state.cfg.limits.clone();
+    let _permit = hash_permit(state).await?;
     blocking(move || hash_password(&password, &limits))
         .await?
         .map_err(|e| {
@@ -309,7 +328,8 @@ async fn hash(state: &AppState, password: String) -> Result<String, ApiError> {
         })
 }
 
-async fn verify(password: String, phc: String) -> Result<bool, ApiError> {
+async fn verify(state: &AppState, password: String, phc: String) -> Result<bool, ApiError> {
+    let _permit = hash_permit(state).await?;
     blocking(move || verify_password(&password, &phc)).await
 }
 
@@ -360,7 +380,7 @@ pub(super) async fn check_password(
     let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
     let key = format!("login:{ip}:{}", account.email);
     limit(state, &key, state.cfg.limits.rate_login_per_min, MINUTE)?;
-    if !verify(password, account.password_hash.clone()).await? {
+    if !verify(state, password, account.password_hash.clone()).await? {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_password"));
     }
     Ok(())
@@ -553,7 +573,7 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let phc = account
         .as_ref()
         .map_or_else(|| state.dummy_hash.clone(), |a| a.password_hash.clone());
-    let matched = verify(body.password, phc).await?;
+    let matched = verify(&state, body.password, phc).await?;
     // An unconfirmed account answers as a wrong password.
     let Some(account) = account.filter(|a| matched && !state.unconfirmed(a)) else {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_credentials"));

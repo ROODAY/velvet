@@ -127,6 +127,10 @@ async fn add_version(
     if content_type(&headers) != HISTORY_SEGMENT_CONTENT_TYPE {
         return bad_request("Bad content-type");
     }
+    let _budget = match write_budget(&state, &headers).await {
+        Ok(permits) => permits,
+        Err(resp) => return resp,
+    };
     let body = match read_body(body).await {
         Ok(body) => body,
         Err(resp) => return resp,
@@ -262,6 +266,10 @@ async fn add_snapshot(
     if content_type(&headers) != SNAPSHOT_CONTENT_TYPE {
         return bad_request("Bad content-type");
     }
+    let _budget = match write_budget(&state, &headers).await {
+        Ok(permits) => permits,
+        Err(resp) => return resp,
+    };
     let body = match read_body(body).await {
         Ok(body) => body,
         Err(_) => return bad_request("Snapshot over maximum allowed size"),
@@ -334,6 +342,39 @@ fn content_type(headers: &HeaderMap) -> &str {
         .and_then(|v| v.split(';').next())
         .map(str::trim)
         .unwrap_or("")
+}
+
+/// Takes a write's share of `SYNC_WRITE_BUDGET_MIB` before its body is read:
+/// one permit per MiB of `Content-Length` (at least one, at most the whole
+/// budget), or the whole budget when the length isn't declared. `503 busy`
+/// with `Retry-After: 5` if they don't come free within `permit_wait`.
+async fn write_budget<'a>(
+    state: &'a AppState,
+    headers: &HeaderMap,
+) -> Result<tokio::sync::SemaphorePermit<'a>, Response> {
+    const MIB: u64 = 1024 * 1024;
+    let budget = state.cfg.limits.sync_write_budget_mib;
+    let declared = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    let permits = match declared {
+        Some(len) => u32::try_from(len.div_ceil(MIB).max(1))
+            .unwrap_or(u32::MAX)
+            .min(budget),
+        None => budget,
+    };
+    let wait = state.cfg.limits.permit_wait;
+    match tokio::time::timeout(wait, state.write_budget.acquire_many(permits)).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) => Err(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Err(_) => {
+            let mut resp = (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response();
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            Err(resp)
+        }
+    }
 }
 
 /// The whole body, or a `400` past [`MAX_SIZE`] (or if reading it fails).
