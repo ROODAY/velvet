@@ -196,3 +196,28 @@ async fn a_chunked_write_takes_the_whole_budget() {
     assert!(finish(first, true, 1000).await.contains("200"));
     assert_eq!(sized(&base2, client2, MIB).await.status(), 200);
 }
+
+#[tokio::test]
+async fn a_dropped_login_keeps_its_permit_until_the_hash_ends() {
+    // A costly hash, so it outlasts the dropped request.
+    let server = TestServer::start(|c| {
+        c.limits.hash_concurrency = 1;
+        c.limits.argon2_m_kib = 262_144;
+        c.limits.permit_wait = Duration::from_millis(30);
+    })
+    .await;
+    let dropped = reqwest::Client::new()
+        .post(format!("{}/account/api/login", server.base))
+        .timeout(Duration::from_millis(30))
+        .header("Content-Type", "application/json")
+        .body(
+            json!({ "email": "nobody@example.com", "password": PASSWORD, "device_name": "x" })
+                .to_string(),
+        )
+        .send()
+        .await;
+    assert!(dropped.is_err(), "the login was meant to time out");
+    // The request is gone, its Argon2 run is not: no permit is free.
+    let resp = login(&server).await;
+    assert_eq!(resp.status(), 503);
+}

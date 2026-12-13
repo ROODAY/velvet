@@ -308,9 +308,12 @@ fn busy() -> ApiError {
     }
 }
 
-/// Waits for a hashing permit for up to `Limits::permit_wait`.
-async fn hash_permit(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>, ApiError> {
-    match tokio::time::timeout(state.cfg.limits.permit_wait, state.hash_permits.acquire()).await {
+/// Waits for a hashing permit for up to `Limits::permit_wait`. The permit is
+/// owned so it can move into the blocking task: it must outlive a cancelled
+/// request, since the Argon2 run (and its memory) does.
+async fn hash_permit(state: &AppState) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
+    let acquire = state.hash_permits.clone().acquire_owned();
+    match tokio::time::timeout(state.cfg.limits.permit_wait, acquire).await {
         Ok(Ok(permit)) => Ok(permit),
         Ok(Err(_)) => Err(ApiError::internal()),
         Err(_) => Err(busy()),
@@ -319,18 +322,25 @@ async fn hash_permit(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_
 
 async fn hash(state: &AppState, password: String) -> Result<String, ApiError> {
     let limits = state.cfg.limits.clone();
-    let _permit = hash_permit(state).await?;
-    blocking(move || hash_password(&password, &limits))
-        .await?
-        .map_err(|e| {
-            error!(error = %e, "account API: hashing failed");
-            ApiError::internal()
-        })
+    let permit = hash_permit(state).await?;
+    blocking(move || {
+        let _permit = permit; // released when the hash is done, not when the request is
+        hash_password(&password, &limits)
+    })
+    .await?
+    .map_err(|e| {
+        error!(error = %e, "account API: hashing failed");
+        ApiError::internal()
+    })
 }
 
 async fn verify(state: &AppState, password: String, phc: String) -> Result<bool, ApiError> {
-    let _permit = hash_permit(state).await?;
-    blocking(move || verify_password(&password, &phc)).await
+    let permit = hash_permit(state).await?;
+    blocking(move || {
+        let _permit = permit;
+        verify_password(&password, &phc)
+    })
+    .await
 }
 
 /// `400` with the password rule `password` breaks.

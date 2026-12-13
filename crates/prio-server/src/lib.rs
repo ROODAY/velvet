@@ -118,10 +118,10 @@ pub(crate) struct AppState {
     /// (`accounts::secret::dummy_hash`).
     pub(crate) dummy_hash: String,
     /// One permit per concurrent password hash (`HASH_CONCURRENCY`).
-    pub(crate) hash_permits: tokio::sync::Semaphore,
+    pub(crate) hash_permits: Arc<tokio::sync::Semaphore>,
     /// One permit per MiB of sync write bodies in memory
     /// (`SYNC_WRITE_BUDGET_MIB`).
-    pub(crate) write_budget: tokio::sync::Semaphore,
+    pub(crate) write_budget: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -193,8 +193,12 @@ impl PrioServer {
         let pusher = push::Pusher::new(store.clone(), &cfg)
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
         let dummy_hash = accounts::secret::dummy_hash(&cfg.limits);
-        let hash_permits = tokio::sync::Semaphore::new(cfg.limits.hash_concurrency as usize);
-        let write_budget = tokio::sync::Semaphore::new(cfg.limits.sync_write_budget_mib as usize);
+        let hash_permits = Arc::new(tokio::sync::Semaphore::new(
+            cfg.limits.hash_concurrency as usize,
+        ));
+        let write_budget = Arc::new(tokio::sync::Semaphore::new(
+            cfg.limits.sync_write_budget_mib as usize,
+        ));
         Ok(PrioServer {
             state: Arc::new(AppState {
                 hash_permits,

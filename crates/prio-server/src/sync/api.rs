@@ -127,7 +127,7 @@ async fn add_version(
     if content_type(&headers) != HISTORY_SEGMENT_CONTENT_TYPE {
         return bad_request("Bad content-type");
     }
-    let _budget = match write_budget(&state, &headers).await {
+    let budget = match write_budget(&state, &headers).await {
         Ok(permits) => permits,
         Err(resp) => return resp,
     };
@@ -148,6 +148,7 @@ async fn add_version(
 
     let core = state.clone();
     let result = on_core(move || async move {
+        let _budget = budget; // held until the write ends, even if the request is dropped
         let server = &core.sync;
         loop {
             return match server
@@ -266,7 +267,7 @@ async fn add_snapshot(
     if content_type(&headers) != SNAPSHOT_CONTENT_TYPE {
         return bad_request("Bad content-type");
     }
-    let _budget = match write_budget(&state, &headers).await {
+    let budget = match write_budget(&state, &headers).await {
         Ok(permits) => permits,
         Err(resp) => return resp,
     };
@@ -283,6 +284,7 @@ async fn add_snapshot(
     }
     let core = state.clone();
     let result = on_core(move || async move {
+        let _budget = budget;
         core.sync
             .add_snapshot(client_id, version_id, body.to_vec())
             .await
@@ -348,10 +350,10 @@ fn content_type(headers: &HeaderMap) -> &str {
 /// one permit per MiB of `Content-Length` (at least one, at most the whole
 /// budget), or the whole budget when the length isn't declared. `503 busy`
 /// with `Retry-After: 5` if they don't come free within `permit_wait`.
-async fn write_budget<'a>(
-    state: &'a AppState,
+async fn write_budget(
+    state: &AppState,
     headers: &HeaderMap,
-) -> Result<tokio::sync::SemaphorePermit<'a>, Response> {
+) -> Result<tokio::sync::OwnedSemaphorePermit, Response> {
     const MIB: u64 = 1024 * 1024;
     let budget = state.cfg.limits.sync_write_budget_mib;
     let declared = headers
@@ -365,7 +367,7 @@ async fn write_budget<'a>(
         None => budget,
     };
     let wait = state.cfg.limits.permit_wait;
-    match tokio::time::timeout(wait, state.write_budget.acquire_many(permits)).await {
+    match tokio::time::timeout(wait, state.write_budget.clone().acquire_many_owned(permits)).await {
         Ok(Ok(permit)) => Ok(permit),
         Ok(Err(_)) => Err(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         Err(_) => {
