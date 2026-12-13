@@ -1304,8 +1304,8 @@ impl Db {
             let rows = stmt.query_map([], |r| {
                 Ok(AccountSummary {
                     account: account_row(r, 0)?,
-                    sessions: r.get(8)?,
-                    last_used_ms: r.get(9)?,
+                    sessions: r.get(9)?,
+                    last_used_ms: r.get(10)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

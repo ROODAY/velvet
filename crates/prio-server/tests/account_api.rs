@@ -393,7 +393,8 @@ async fn token_scopes_are_enforced() {
             "client_id",
             "email",
             "email_verified",
-            "key_format"
+            "key_format",
+            "uid"
         ]
     );
     // 0.4 clients require `allow_taskwarrior`; it stays `false` until 1.0.
