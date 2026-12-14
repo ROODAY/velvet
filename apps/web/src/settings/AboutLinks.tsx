@@ -2,10 +2,26 @@ import { Link, Typography } from "@mui/material";
 
 export const SOURCE_URL = "https://github.com/ROODAY/prio";
 
-// The web app has no version of its own (package.json stays 0.0.0), so the About section shows only the links.
-export function AboutLinks() {
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <Typography variant="body2" sx={{ display: "flex", gap: 1 }}>
+      <Typography component="span" variant="body2" color="text.secondary" sx={{ minWidth: "5em" }}>
+        {label}
+      </Typography>
+      <Typography component="span" variant="body2">
+        {value}
+      </Typography>
+    </Typography>
+  );
+}
+
+/** `serverVersion`: the signed-in server's version; null (no Server row) when signed out or not known yet. */
+export function AboutLinks({ serverVersion }: { serverVersion: string | null }) {
   return (
     <>
+      <Row label="Version" value={__PRIO_VERSION__} />
+      <Row label="Build" value={__PRIO_COMMIT__} />
+      {serverVersion !== null && <Row label="Server" value={serverVersion} />}
       <Typography variant="body2">
         <Link href={SOURCE_URL} target="_blank" rel="noopener noreferrer">
           Source code

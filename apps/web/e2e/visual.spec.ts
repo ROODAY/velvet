@@ -262,9 +262,21 @@ visual("keyboard shortcuts dialog", {}, async ({ page, shot }) => {
   await shot("dialog-shortcuts");
 });
 
+/** Version, build and server version change with every commit and release: show fixed text of the same width. */
+async function stubAboutValues(page: Page) {
+  const about = page.getByRole("dialog", { name: "Settings" }).getByRole("region", { name: "About" });
+  for (const [label, text] of [["Version", "1.2.3"], ["Build", "abcdef0"], ["Server", "1.2.3"]] as const) {
+    const row = about.locator("p").filter({ has: page.getByText(label, { exact: true }) });
+    if ((await row.count()) === 0) continue;
+    await row.locator("span").nth(1).evaluate((el, t) => (el.textContent = t), text);
+  }
+}
+
 visual("settings dialog", {}, async ({ page, shot }) => {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("dialog", { name: "Settings" }).getByText(/^Signed in as /).waitFor();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("region", { name: "About" }).getByText("Server", { exact: true }).waitFor();
+  await stubAboutValues(page);
   await shot("dialog-settings");
 });
 
@@ -273,6 +285,7 @@ visual("settings dialog, local only", { paired: false }, async ({ page, shot }) 
   await page.getByTestId("list-card").first().waitFor();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("dialog", { name: "Settings" }).waitFor();
+  await stubAboutValues(page);
   await shot("dialog-settings-local");
 });
 
