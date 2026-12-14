@@ -12,7 +12,9 @@
 //!   route, `<prefix>/v1/client/*`, answer `401 sign_in_required`;
 //! - `<prefix>/account/api/*`: the account API (`accounts::api`);
 //! - `POST`/`DELETE <prefix>/push/register`: add or remove the calling
-//!   session's push registration.
+//!   session's push registration;
+//! - `GET <prefix>/push/events`: a server-sent events stream that says
+//!   `sync` when another session uploads (`events`).
 //!
 //! `/healthz` is served at the root, outside the prefix.
 //!
@@ -24,6 +26,7 @@ pub mod mail;
 pub mod sync;
 
 mod config;
+mod events;
 mod gate;
 mod locks;
 mod push;
@@ -166,6 +169,8 @@ pub(crate) struct AppState {
     pub(crate) db: accounts::db::Db,
     pub(crate) store: push_store::Store,
     pub(crate) pusher: push::Pusher,
+    /// The open live event streams.
+    pub(crate) events: events::Hub,
     /// Signs the pushes (VAPID); its public half is in `info`.
     pub(crate) vapid: Arc<webpush::VapidKey>,
     /// The sync protocol, on `sync_storage`.
@@ -290,6 +295,7 @@ impl PrioServer {
         let vapid = Arc::new(vapid);
         let pusher = push::Pusher::new(store.clone(), &cfg, vapid.clone())
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
+        let events = events::Hub::new(&cfg.limits);
         let dummy_hash = accounts::secret::dummy_hash(&cfg.limits);
         let hash_permits = Arc::new(tokio::sync::Semaphore::new(
             cfg.limits.hash_concurrency as usize,
@@ -310,6 +316,7 @@ impl PrioServer {
                 db,
                 store,
                 pusher,
+                events,
                 vapid,
                 sync: Server::new(ServerConfig::default(), sync_storage.clone()),
                 sync_storage,
@@ -321,6 +328,14 @@ impl PrioServer {
     #[doc(hidden)]
     pub fn fail_next_purges(&self, n: usize) {
         self.state.sync_storage.fail_purges(n);
+    }
+
+    /// Closes every open event stream and refuses new ones. The binary calls
+    /// it when the shutdown signal fires, since graceful shutdown waits for
+    /// open connections.
+    #[doc(hidden)]
+    pub fn close_streams(&self) {
+        self.state.events.close_all();
     }
 
     /// Test hook: takes every hashing permit, holds them for `hold`, and
@@ -355,6 +370,7 @@ impl PrioServer {
                 "/push/register",
                 post(register::register).delete(register::unregister),
             )
+            .route("/push/events", get(events::events))
             .nest("/account/api", accounts::api::router())
             .merge(sync);
         let index = get(index).layer(middleware::map_response(sync::api::no_store));

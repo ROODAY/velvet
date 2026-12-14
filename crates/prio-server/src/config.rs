@@ -151,6 +151,21 @@ pub struct Limits {
     /// How long a request waits for hashing or write-budget permits before
     /// it gets `503 busy`. No environment variable; tests shorten it.
     pub permit_wait: Duration,
+    /// `MAX_EVENT_STREAMS_PER_SESSION` [10]: live event streams per session;
+    /// a new one closes the session's oldest. `0` turns the channel off.
+    pub event_streams_per_session: u32,
+    /// `MAX_EVENT_STREAMS_PER_ACCOUNT` [200]: per account, same rule.
+    /// `0` turns the channel off.
+    pub event_streams_per_account: u32,
+    /// `MAX_EVENT_STREAMS` [10000]: server-wide; past it new streams get
+    /// `503 busy`. `0` turns the channel off.
+    pub event_streams: u32,
+    /// Interval of the keep-alive comment on an event stream. No
+    /// environment variable; tests shorten it.
+    pub keepalive: Duration,
+    /// How often an event stream checks that its session is still live. No
+    /// environment variable; tests shorten it.
+    pub liveness_check: Duration,
 }
 
 const MINUTE: u64 = 60;
@@ -183,6 +198,11 @@ impl Default for Limits {
                 .clamp(2, u32::MAX as usize) as u32,
             sync_write_budget_mib: 256,
             permit_wait: Duration::from_secs(5),
+            event_streams_per_session: 10,
+            event_streams_per_account: 200,
+            event_streams: 10_000,
+            keepalive: Duration::from_secs(25),
+            liveness_check: Duration::from_secs(60),
         }
     }
 }
@@ -200,6 +220,15 @@ impl Limits {
                 Ok(_) if floor > 1 => Err(format!("{k} must be at least {floor}")),
                 _ => Err(format!("{k} must be a positive whole number")),
             }
+        };
+        // A whole number, `0` included (it turns a feature off).
+        let num0 = |k: &str, default: u32| -> Result<u32, String> {
+            let Some(v) = set(k) else {
+                return Ok(default);
+            };
+            v.trim()
+                .parse::<u32>()
+                .map_err(|_| format!("{k} must be a whole number"))
         };
         let dur = |k: &str, default: Duration, unit: u64| -> Result<Duration, String> {
             let default = u32::try_from(default.as_secs() / unit).unwrap_or(u32::MAX);
@@ -236,6 +265,17 @@ impl Limits {
             hash_concurrency: num("HASH_CONCURRENCY", d.hash_concurrency, 1)?,
             sync_write_budget_mib: num("SYNC_WRITE_BUDGET_MIB", d.sync_write_budget_mib, 1)?,
             permit_wait: d.permit_wait,
+            event_streams_per_session: num0(
+                "MAX_EVENT_STREAMS_PER_SESSION",
+                d.event_streams_per_session,
+            )?,
+            event_streams_per_account: num0(
+                "MAX_EVENT_STREAMS_PER_ACCOUNT",
+                d.event_streams_per_account,
+            )?,
+            event_streams: num0("MAX_EVENT_STREAMS", d.event_streams)?,
+            keepalive: d.keepalive,
+            liveness_check: d.liveness_check,
         };
         // Each is above its floor; Argon2 also limits them together.
         argon2::Params::new(limits.argon2_m_kib, limits.argon2_t, limits.argon2_p, None)
@@ -530,6 +570,22 @@ mod tests {
         assert!(l.hash_concurrency >= 2);
         assert_eq!(l.sync_write_budget_mib, 256);
         assert_eq!(l.permit_wait, Duration::from_secs(5));
+        assert_eq!(
+            (
+                l.event_streams_per_session,
+                l.event_streams_per_account,
+                l.event_streams
+            ),
+            (10, 200, 10_000)
+        );
+        let l = from(&[
+            ("MAX_EVENT_STREAMS", "0"),
+            ("MAX_EVENT_STREAMS_PER_SESSION", "3"),
+        ])
+        .unwrap()
+        .limits;
+        assert_eq!((l.event_streams, l.event_streams_per_session), (0, 3));
+        assert!(from(&[("MAX_EVENT_STREAMS", "many")]).is_err());
 
         let l = from(&[("HASH_CONCURRENCY", "1"), ("SYNC_WRITE_BUDGET_MIB", "8")])
             .unwrap()

@@ -173,6 +173,7 @@ async fn add_version(
             // A rotation's pending id has nobody to push.
             if push {
                 state.pusher.upload(account, sender);
+                state.events.upload(account, sender);
             }
             let mut resp = StatusCode::OK.into_response();
             let headers = resp.headers_mut();

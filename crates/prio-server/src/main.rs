@@ -71,11 +71,16 @@ async fn serve() -> ExitCode {
     service.spawn_sweeper();
     info!(%listen, prefix = %if prefix.is_empty() { "/" } else { &prefix }, "prio-server listening");
     // The peer address is the client IP for rate limits (`TRUST_FORWARDED` off).
+    let streams = service.clone();
     let app = service
         .router()
         .into_make_service_with_connect_info::<SocketAddr>();
     match axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
+        .with_graceful_shutdown(async move {
+            shutdown().await;
+            // Open event streams would hold the shutdown up.
+            streams.close_streams();
+        })
         .await
     {
         Ok(()) => ExitCode::SUCCESS,

@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+# The trait behind `axum::body::Body::new` (already in the tree through axum); the event stream body needs its `Frame`.
+http-body = "1"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
 # Same TLS setup as taskchampion's sync client (rustls with bundled webpki roots, no OpenSSL).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }

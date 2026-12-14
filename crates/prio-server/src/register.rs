@@ -107,7 +107,10 @@ pub(crate) async fn unregister(State(state): State<Arc<AppState>>, req: Request)
 }
 
 /// The calling session, with `sync`; else the account API's refusal.
-async fn session(state: &AppState, headers: &axum::http::HeaderMap) -> Result<Caller, Response> {
+pub(crate) async fn session(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<Caller, Response> {
     let who = caller(state, headers)
         .await
         .map_err(IntoResponse::into_response)?;
