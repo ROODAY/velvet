@@ -48,67 +48,117 @@ export async function spawnPrioServer(
   port: string,
   env: Record<string, string> = {},
   accountsOf?: string,
-): Promise<{ url: string; dataDir: string; stop(): Promise<void> }> {
+): Promise<PrioServer> {
   const url = `http://127.0.0.1:${port}`;
   const bin = prioServerBin();
   if (!existsSync(bin)) throw new Error(`prio-server not found at ${bin}: build it: cargo build -p prio-server`);
   const dir = mkdtempSync(path.join(tmpdir(), "prio-server-"));
   if (accountsOf !== undefined) copyAccounts(accountsOf, dir);
-  const proc = spawn(bin, [], {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "SMTP_URL" && k !== "SMTP_FROM")),
-      LISTEN: `127.0.0.1:${port}`,
-      DATA_DIR: dir,
-      WEB_URL: "http://web.test",
-      SIGNUP: "open",
-      RATE_SIGNUP_PER_HOUR: "100000",
-      RATE_LOGIN_PER_MIN: "100000",
-      RATE_LOGIN_IP_PER_MIN: "100000",
-      RATE_PAIR_PER_MIN: "100000",
-      LOG_LEVEL: "info",
-      ...env,
-    },
-  });
-  // Kept only until the server is up, for the start-up error; later output is dropped.
-  let output = "";
-  let listening = true;
-  const collect = (d: Buffer) => {
-    if (listening) output += d.toString();
+  const childEnv = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "SMTP_URL" && k !== "SMTP_FROM")),
+    LISTEN: `127.0.0.1:${port}`,
+    DATA_DIR: dir,
+    WEB_URL: "http://web.test",
+    SIGNUP: "open",
+    RATE_SIGNUP_PER_HOUR: "100000",
+    RATE_LOGIN_PER_MIN: "100000",
+    RATE_LOGIN_IP_PER_MIN: "100000",
+    RATE_PAIR_PER_MIN: "100000",
+    LOG_LEVEL: "info",
+    ...env,
   };
-  proc.stdout.on("data", collect);
-  proc.stderr.on("data", collect);
-  let dead: string | null = null;
-  const exited = new Promise<void>((resolve) => {
-    proc.once("error", (e) => {
-      dead = `failed to spawn: ${e.message}`;
-      resolve();
+  // The server's output since it came up (every run of it, after a restart), for tests that read its log lines.
+  let log = "";
+  let current: ReturnType<typeof launch> | null = null;
+
+  function launch() {
+    const proc = spawn(bin, [], { stdio: ["ignore", "pipe", "pipe"], env: childEnv });
+    // Kept until the server is up for the start-up error, then in `log`.
+    let output = "";
+    let listening = true;
+    const collect = (d: Buffer) => {
+      if (listening) output += d.toString();
+      else log += d.toString();
+    };
+    proc.stdout.on("data", collect);
+    proc.stderr.on("data", collect);
+    let dead: string | null = null;
+    const exited = new Promise<void>((resolve) => {
+      proc.once("error", (e) => {
+        dead = `failed to spawn: ${e.message}`;
+        resolve();
+      });
+      proc.once("exit", (code) => {
+        dead = `exited with code ${code}`;
+        resolve();
+      });
     });
-    proc.once("exit", (code) => {
-      dead = `exited with code ${code}`;
-      resolve();
-    });
-  });
+    const kill = async () => {
+      proc.kill();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([exited, new Promise((r) => (timer = setTimeout(r, 5000)))]);
+      clearTimeout(timer);
+    };
+    const waitUp = async () => {
+      // Only this child prints "prio-server listening", so a taken port (another process answering) can't pass for it.
+      let up = false;
+      for (let i = 0; i < 100 && !up && dead === null; i++) {
+        up = output.includes("prio-server listening") && (await isPrioServer(url));
+        if (!up) await new Promise((r) => setTimeout(r, 200));
+      }
+      listening = false;
+      if (up) log += output;
+      return up ? null : `prio-server did not start on ${url} (${dead ?? "timeout"}): ${output}`;
+    };
+    return { kill, waitUp };
+  }
+
   const stop = async () => {
-    proc.kill();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([exited, new Promise((r) => (timer = setTimeout(r, 5000)))]);
-    clearTimeout(timer);
+    await current?.kill();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   };
-  // Only this child prints "prio-server listening", so a taken port (another process answering) can't pass for it.
-  let up = false;
-  for (let i = 0; i < 100 && !up && dead === null; i++) {
-    up = output.includes("prio-server listening") && (await isPrioServer(url));
-    if (!up) await new Promise((r) => setTimeout(r, 200));
-  }
-  listening = false;
-  output = up ? "" : output;
-  if (!up) {
+  current = launch();
+  const failed = await current.waitUp();
+  if (failed !== null) {
     await stop();
-    throw new Error(`prio-server did not start on ${url} (${dead ?? "timeout"}): ${output}`);
+    throw new Error(failed);
   }
-  return { url, dataDir: dir, stop };
+  return {
+    url,
+    dataDir: dir,
+    stop,
+    log: () => log,
+    async restart() {
+      await current?.kill();
+      current = launch();
+      const failed = await current.waitUp();
+      if (failed !== null) throw new Error(failed);
+    },
+  };
+}
+
+/** A server `spawnPrioServer` started. */
+export type PrioServer = {
+  url: string;
+  dataDir: string;
+  stop(): Promise<void>;
+  /** Everything the server has printed since it came up. */
+  log(): string;
+  /** Kills the server and starts it again on the same port and data dir (open streams break). */
+  restart(): Promise<void>;
+};
+
+/**
+ * The account ids with an event stream opened in `log`, in order of opening, and the streams of `account` the log leaves
+ * open. Playwright can't see a SharedWorker's requests, so tests count streams from the server's own log lines
+ * (`event stream opened` / `closed`, with the account and session ids).
+ */
+export function streamAccounts(log: string): string[] {
+  return [...log.matchAll(/event stream opened.*?account=(\d+)/g)].map((m) => m[1]!);
+}
+export function openStreams(log: string, account: string): number {
+  const count = (what: string) => [...log.matchAll(new RegExp(`event stream ${what}.*?account=${account}(?!\\d)`, "g"))].length;
+  return count("opened") - count("closed");
 }
 
 /**
@@ -200,7 +250,7 @@ type Fixtures = {
 
 type WorkerFixtures = {
   /** The shared server: its URL, and its data dir (null for a `PRIO_SYNC_TARGET`, which this run didn't start). */
-  sharedServer: { url: string; dataDir: string | null };
+  sharedServer: { url: string; dataDir: string | null; server: PrioServer | null };
   syncServer: string;
 };
 
@@ -212,12 +262,12 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         if (!(await isPrioServer(syncTarget))) {
           throw new Error(`PRIO_SYNC_TARGET (${syncTarget}) isn't a reachable prio-server`);
         }
-        await use({ url: syncTarget, dataDir: null });
+        await use({ url: syncTarget, dataDir: null, server: null });
         return;
       }
       const own = await spawnPrioServer(syncPort);
       try {
-        await use({ url: own.url, dataDir: own.dataDir });
+        await use({ url: own.url, dataDir: own.dataDir, server: own });
       } finally {
         await own.stop();
       }
