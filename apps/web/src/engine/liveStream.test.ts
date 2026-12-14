@@ -139,6 +139,44 @@ describe("liveStream", () => {
     t.stream.stop();
   });
 
+  it("syncs once after a reconnect, not after the first connect", async () => {
+    const first = openStream();
+    const t = setup([() => first.res, () => openStream().res]);
+    t.stream.start("http://srv.test", "tok");
+    await flush();
+    expect(t.onSync).not.toHaveBeenCalled();
+    first.end();
+    await flush();
+    await vi.advanceTimersByTimeAsync(1000);
+    await flush();
+    expect(t.fetchFn).toHaveBeenCalledTimes(2);
+    expect(t.onSync).toHaveBeenCalledTimes(1);
+    t.stream.stop();
+  });
+
+  it("a second start aborts the first stream and opens exactly one new one", async () => {
+    const t = setup([() => openStream().res, () => openStream().res]);
+    t.stream.start("http://srv.test", "a");
+    await flush();
+    const first = t.calls[0]?.init.signal;
+    t.stream.start("http://srv.test", "b");
+    await flush();
+    expect(first?.aborted).toBe(true);
+    expect(t.fetchFn).toHaveBeenCalledTimes(2);
+    expect(t.calls[1]?.init.signal?.aborted).toBe(false);
+    expect((t.calls[1]?.init.headers as Record<string, string>).authorization).toBe("Bearer b");
+    t.stream.stop();
+  });
+
+  it("drops a connection that never answers after 60 s", async () => {
+    const t = setup([() => new Promise<Response>(() => undefined) as unknown as Response, () => openStream().res]);
+    t.stream.start("http://srv.test", "tok");
+    await flush();
+    await vi.advanceTimersByTimeAsync(61_000);
+    await flush();
+    expect(t.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
   it("401 calls onUnauthorized once and stops", async () => {
     const t = setup([() => new Response("", { status: 401 })]);
     t.stream.start("http://srv.test", "tok");

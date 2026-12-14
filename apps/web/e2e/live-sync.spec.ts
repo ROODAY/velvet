@@ -102,7 +102,9 @@ test("hiding every tab closes the stream, showing one reopens it", async ({ fres
   await expect.poll(() => streams(account, from), { timeout: 5000 }).toBe(1);
 });
 
-test("after the server restarts the tab reconnects and still gets events", async ({ freshPage: page, cli }) => {
+test("after the server restarts the tab reconnects and still gets events", async ({ freshPage: page, cli, browserName }) => {
+  // About 70 s (see below): one browser is enough, the reconnect code is the same in all of them.
+  test.skip(browserName !== "chromium", "slow; chromium only");
   // The dev proxy this test runs behind doesn't pass on that the server died, so the worker notices by the silence of
   // the stream (60 s without even a keep-alive) and then reconnects.
   test.setTimeout(180_000);

@@ -37,31 +37,43 @@ export function createLiveStream(deps: LiveStreamDeps): LiveStream {
   let run = 0;
   let abort: AbortController | null = null;
   let reconnect: ReturnType<typeof setTimeout> | undefined;
-  let stable: ReturnType<typeof setTimeout> | undefined;
-  let idle: ReturnType<typeof setTimeout> | undefined;
 
   function halt() {
     run++;
     abort?.abort();
     abort = null;
     clearTimeout(reconnect);
-    clearTimeout(stable);
-    clearTimeout(idle);
-    reconnect = stable = idle = undefined;
+    reconnect = undefined;
   }
 
+  // The timers of one connection are its own: a stale run cleans up only after itself.
   async function connect(id: number, server: string, token: string, attempt: number) {
     const ctl = new AbortController();
     abort = ctl;
     let retry = true;
     let up = attempt;
+    let stable: ReturnType<typeof setTimeout> | undefined;
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    let closeBody: (() => void) | undefined;
+    // Armed before the fetch (a connection that never answers) and by every chunk.
+    const watch = () => {
+      clearTimeout(idle);
+      idle = later(() => {
+        ctl.abort();
+        closeBody?.();
+      }, IDLE_MS);
+    };
     try {
+      watch();
       const res = await deps.fetch(`${server.replace(/\/+$/, "")}/push/events`, {
         headers: { authorization: `Bearer ${token}`, accept: "text/event-stream" },
         cache: "no-store",
         signal: ctl.signal,
       });
-      if (id !== run) return;
+      if (id !== run) {
+        res.body?.cancel().catch(() => undefined);
+        return;
+      }
       if (res.status === 401) {
         retry = false;
         deps.onUnauthorized();
@@ -71,14 +83,18 @@ export function createLiveStream(deps: LiveStreamDeps): LiveStream {
         stable = later(() => {
           if (id === run) up = 0;
         }, STABLE_MS);
-        await read(id, res.body, ctl);
+        // Changes made while the stream was down: one sync, as if an event had come.
+        if (attempt > 0) deps.onSync();
+        await read(id, res.body, watch, (f) => (closeBody = f));
+      } else {
+        res.body?.cancel().catch(() => undefined);
       }
     } catch {
       // A network error or the abort of stop(): the checks below tell which.
+    } finally {
+      clearTimeout(stable);
+      clearTimeout(idle);
     }
-    clearTimeout(stable);
-    clearTimeout(idle);
-    stable = idle = undefined;
     if (id !== run || !retry) return;
     const base = Math.min(BACKOFF_MAX_MS, BACKOFF_START_MS * 2 ** up);
     const delay = base * (1 + (random() * 2 - 1) * JITTER);
@@ -87,8 +103,9 @@ export function createLiveStream(deps: LiveStreamDeps): LiveStream {
     }, delay);
   }
 
-  async function read(id: number, body: ReadableStream<Uint8Array>, ctl: AbortController) {
+  async function read(id: number, body: ReadableStream<Uint8Array>, watch: () => void, onReader: (close: () => void) => void) {
     const reader = body.getReader();
+    onReader(() => void reader.cancel().catch(() => undefined));
     const decoder = new TextDecoder();
     let buffer = "";
     let event = "";
@@ -97,13 +114,6 @@ export function createLiveStream(deps: LiveStreamDeps): LiveStream {
         if (event === "sync") deps.onSync();
         event = "";
       } else if (l.startsWith("event:")) event = l.slice(6).trim();
-    };
-    const watch = () => {
-      clearTimeout(idle);
-      idle = later(() => {
-        ctl.abort();
-        reader.cancel().catch(() => undefined);
-      }, IDLE_MS);
     };
     try {
       for (;;) {
