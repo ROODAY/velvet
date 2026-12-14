@@ -3,8 +3,8 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:prio/src/account/signin.dart';
-import 'package:prio/src/rust/api/types.dart';
+import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/rust/api/types.dart';
 
 import 'rig.dart';
 import 'support.dart';

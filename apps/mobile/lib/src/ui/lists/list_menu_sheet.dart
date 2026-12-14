@@ -11,7 +11,7 @@ enum _Choice { rename, delete, clearCompleted }
 /// Returns the list's key afterwards (it changes on rename) or null if the
 /// list is gone or nothing changed.
 Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
-  final scope = PrioScope.of(context);
+  final scope = VelvetScope.of(context);
   final messenger = ScaffoldMessenger.of(context);
   // The default list is the one that cannot be deleted.
   final isDefault = list == const ListKeyDto.myTasks();
@@ -98,7 +98,7 @@ Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
 
 Future<ListKeyDto?> _rename(
   BuildContext context,
-  PrioScope scope,
+  VelvetScope scope,
   ScaffoldMessengerState messenger,
   ListKeyDto list,
   String current,
@@ -116,7 +116,7 @@ class _RenameDialog extends StatefulWidget {
     required this.current,
   });
 
-  final PrioScope scope;
+  final VelvetScope scope;
   final ListKeyDto list;
   final String current;
 

@@ -2,30 +2,30 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/account/session_sync.dart';
-import 'package:prio/src/account/signin.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/account/session_sync.dart';
+import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
 
-/// The setup code `tool/e2e.sh` made with `prio pair` (its server already
+/// The setup code `tool/e2e.sh` made with `velvet pair` (its server already
 /// the one the emulator reaches). Null when none was passed. A secret: never
 /// print it.
 ///
 /// It arrives base64url-encoded: on Windows `flutter` is a batch file, and
 /// cmd.exe would split the code's `&`s into commands.
 String? e2eCode() {
-  const encoded = String.fromEnvironment('PRIO_CODE');
+  const encoded = String.fromEnvironment('VELVET_CODE');
   if (encoded.isEmpty) return null;
   return utf8.decode(base64Url.decode(base64Url.normalize(encoded)));
 }
 
-/// The account a test signs up or signs in to by itself (`PRIO_EMAIL`,
-/// `PRIO_PASSWORD`). Null when none was passed. The password is a secret.
+/// The account a test signs up or signs in to by itself (`VELVET_EMAIL`,
+/// `VELVET_PASSWORD`). Null when none was passed. The password is a secret.
 ({String email, String password})? e2eAccount() {
-  const email = String.fromEnvironment('PRIO_EMAIL');
-  const password = String.fromEnvironment('PRIO_PASSWORD');
+  const email = String.fromEnvironment('VELVET_EMAIL');
+  const password = String.fromEnvironment('VELVET_PASSWORD');
   if (email.isEmpty || password.isEmpty) return null;
   return (email: email, password: password);
 }
@@ -38,12 +38,12 @@ String e2eServer() {
 }
 
 /// For test files driven by `tool/e2e.sh` (the CLI, adb, an account) or
-/// specific to Android: unless the script runs it (`PRIO_E2E=true` or a
+/// specific to Android: unless the script runs it (`VELVET_E2E=true` or a
 /// setup code) on Android, registers one skipped placeholder and returns
 /// true, so a plain `flutter test integration_test` (CI, iOS) passes over
 /// them.
 bool skipHostDriven(String what) {
-  const driven = bool.fromEnvironment('PRIO_E2E');
+  const driven = bool.fromEnvironment('VELVET_E2E');
   if ((driven || e2eCode() != null) && Platform.isAndroid) return false;
   testWidgets('$what (needs tool/e2e.sh on Android)', (_) async {}, skip: true);
   return true;
@@ -51,7 +51,7 @@ bool skipHostDriven(String what) {
 
 /// This device's name on the account's device list in e2e runs: the host
 /// finds the phone's session by it.
-const e2eDeviceName = 'Prio e2e phone';
+const e2eDeviceName = 'Velvet e2e phone';
 
 /// Answers each step of a sign-in [start]ed (then [next]) until it is done:
 /// the words are saved, [choice] answers a question, [otherAccount] answers

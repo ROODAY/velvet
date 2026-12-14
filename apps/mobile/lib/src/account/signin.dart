@@ -257,15 +257,15 @@ String changesAdded(int n) => n == 1
 const _confirmOrPassword =
     "Couldn't sign in. Check your password, or confirm your email first.";
 const _unreachable = "Couldn't reach that address.";
-const _notPrio = "That address isn't a Prio server.";
+const _notVelvet = "That address isn't a Velvet server.";
 const _hasTasks =
     'This account already has tasks: enter its 24 words or its key.';
 const _disabled = "This account is disabled. Ask the server's operator.";
 
 const _cancelled = 'the sign-in was cancelled';
 
-PrioException _cancelledError() =>
-    const PrioException('invalid_input', _cancelled);
+VelvetException _cancelledError() =>
+    const VelvetException('invalid_input', _cancelled);
 
 /// Wraps an error that keeps the sign-in where it is (its session too): the
 /// person can try again.
@@ -323,12 +323,12 @@ class _Pending {
 
 int _keyFormat(int n) {
   if (n == 2) return n;
-  throw PrioException('corrupt', 'corrupt data: unknown key format $n');
+  throw VelvetException('corrupt', 'corrupt data: unknown key format $n');
 }
 
 /// The sign-in: one for the app (a sign-in started replaces the one in
 /// progress and revokes its session). Every error it throws is a
-/// [PrioException] with the core's kind (and code), or the error as the core
+/// [VelvetException] with the core's kind (and code), or the error as the core
 /// or the stores threw it.
 class SignIn {
   final EngineApi engine;
@@ -389,7 +389,7 @@ class SignIn {
   Future<SignInStep> _run(Future<SignInStep> Function(_Pending p) f) async {
     final p = _pending;
     if (p == null) {
-      throw const PrioException('invalid_input', 'no sign-in is in progress');
+      throw const VelvetException('invalid_input', 'no sign-in is in progress');
     }
     try {
       final step = await f(p);
@@ -409,12 +409,12 @@ class SignIn {
 
   /// Rule 1's messages for a failed `signup`, `login` or `redeem`.
   Future<Object> _sessionError(Object e, String server) async {
-    if (e is! PrioException) return e;
+    if (e is! VelvetException) return e;
     if (e.kind == 'sync_unreachable') {
-      return const PrioException('sync_unreachable', _unreachable);
+      return const VelvetException('sync_unreachable', _unreachable);
     }
     if (e.kind == 'account' && (e.code?.startsWith('http_') ?? false)) {
-      return PrioException('account', _notPrio, code: e.code);
+      return VelvetException('account', _notVelvet, code: e.code);
     }
     if (e.kind == 'account' && e.code == 'wrong_credentials') {
       bool confirm;
@@ -423,7 +423,7 @@ class SignIn {
       } on Object {
         confirm = false;
       }
-      return PrioException(
+      return VelvetException(
         'account',
         confirm ? _confirmOrPassword : e.message,
         code: e.code,
@@ -519,7 +519,7 @@ class SignIn {
     ServerProbeDto probe;
     try {
       probe = await engine.probeSession(_cfgOf(p, engine.newKey()));
-    } on PrioException catch (e) {
+    } on VelvetException catch (e) {
       if (e.kind == 'sync_rejected') throw (await _refusal(p)) ?? e;
       rethrow;
     }
@@ -571,13 +571,13 @@ class SignIn {
 
   /// Why the session route refuses (the CLI's `rejected_why`): an
   /// unconfirmed or disabled account, else null.
-  Future<PrioException?> _refusal(_Pending p) async {
+  Future<VelvetException?> _refusal(_Pending p) async {
     try {
       await engine.me(p.server, p.signed.token);
-    } on PrioException catch (m) {
+    } on VelvetException catch (m) {
       if (m.kind == 'email_unconfirmed') return m;
       if (m.kind == 'account' && m.code == 'account_disabled') {
-        return PrioException('account', _disabled, code: m.code);
+        return VelvetException('account', _disabled, code: m.code);
       }
     } on Object {
       // Not a refusal it can name.
@@ -594,9 +594,9 @@ class SignIn {
     KeyFoundDto found;
     try {
       found = await engine.checkSessionKey(_cfgOf(p));
-    } on PrioException catch (e) {
+    } on VelvetException catch (e) {
       if (p.source == _KeySource.generated && e.kind == 'wrong_key') {
-        throw const PrioException('invalid_input', _hasTasks);
+        throw const VelvetException('invalid_input', _hasTasks);
       }
       if (e.kind == 'wrong_key') {
         // An entered key stays on the key step; a key this device had moves
@@ -610,7 +610,7 @@ class SignIn {
       rethrow;
     }
     if (p.source == _KeySource.generated && found == KeyFoundDto.unlocks) {
-      throw const PrioException('invalid_input', _hasTasks);
+      throw const VelvetException('invalid_input', _hasTasks);
     }
     p.found = found;
     // Rule 5: an unfinished upload to another server.
@@ -674,7 +674,7 @@ class SignIn {
       } else {
         await engine.joinSession(cfg, last, mode);
       }
-    } on PrioException catch (e) {
+    } on VelvetException catch (e) {
       if (e.code == 'other_tasks') {
         return const QuestionStep(recommendRejoin: false, rejoin: false);
       }
@@ -753,7 +753,7 @@ class SignIn {
   /// What each step accepts.
   Future<SignInStep> _next(_Pending p, SignInChoice choice) async {
     _Stay refuse() => _Stay(
-      PrioException('invalid_input', "$choice doesn't answer this step"),
+      VelvetException('invalid_input', "$choice doesn't answer this step"),
     );
     final step = p.step;
     switch (step) {
@@ -844,7 +844,7 @@ class SignIn {
   /// step, with its error.
   Future<SignInStep> key(String text) => _run((p) async {
     if (p.step is! KeyStep) {
-      throw const _Stay(PrioException('invalid_input', 'no key is asked for'));
+      throw const _Stay(VelvetException('invalid_input', 'no key is asked for'));
     }
     ParsedKeyDto parsed;
     try {

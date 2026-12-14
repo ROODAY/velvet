@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/boot_guard.dart';
-import 'package:prio/src/util/bounded.dart';
+import 'package:velvet/src/boot_guard.dart';
+import 'package:velvet/src/util/bounded.dart';
 
 void main() {
   test('a_bootstrap_step_that_times_out_shows_the_error_app', () {
@@ -50,7 +50,7 @@ void main() {
     await guardedBoot(boot, show: (w) => shown = w);
     expect(runs, 1);
     await tester.pumpWidget(shown!);
-    expect(find.text("Prio couldn't start"), findsOneWidget);
+    expect(find.text("Velvet couldn't start"), findsOneWidget);
     shown = null;
     await tester.tap(find.text('Try again'));
     await tester.pump();

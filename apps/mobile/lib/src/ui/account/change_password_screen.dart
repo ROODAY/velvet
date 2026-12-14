@@ -61,7 +61,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   Future<void> _load() async {
     if (!mounted) return;
     try {
-      final list = await PrioScope.of(context).accounts.sessions();
+      final list = await VelvetScope.of(context).accounts.sessions();
       if (mounted) {
         setState(() => _others = list.where((s) => !s.current).toList());
       }
@@ -85,7 +85,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
         if (!_kept.contains(s.id.toInt())) s,
     ];
     final revoke = [for (final s in revoked) s.id.toInt()];
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     setState(() {
       _busy = true;
       _error = null;
@@ -111,7 +111,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final page = cardColor(Theme.of(context).colorScheme);
     final others = _others;
     final now = scope.clock.now().millisecondsSinceEpoch;

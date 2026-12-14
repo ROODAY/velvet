@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:prio/src/ui/device_io.dart';
+import 'package:velvet/src/ui/device_io.dart';
 
 /// A [DeviceIo] that answers from scripted values and records what was shared.
 class FakeDeviceIo implements DeviceIo {

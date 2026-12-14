@@ -111,7 +111,7 @@ class Permissions {
       ctx,
       title: 'Alarms & reminders',
       text:
-          'Prio needs this to remind you at the exact time. Without it, '
+          'Velvet needs this to remind you at the exact time. Without it, '
           'reminders can arrive a few minutes late.',
       button: 'Open settings',
     );
@@ -129,7 +129,7 @@ class Permissions {
       ctx,
       title: 'Battery',
       text:
-          'Let Prio run in the background so reminders and sync stay on '
+          'Let Velvet run in the background so reminders and sync stay on '
           'schedule.',
       button: 'Allow',
     );

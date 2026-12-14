@@ -1,4 +1,4 @@
-package app.prio
+package app.velvettasks
 
 import android.content.Context
 import android.os.Handler
@@ -17,7 +17,7 @@ import org.unifiedpush.flutter.connector.UnifiedPushService
  * created in the process. Any other engine (a WorkManager run, the
  * notification-action engine, an Activity that was closed while the process
  * stayed cached) leaves the count above zero, and from then on a push goes
- * into a flow nobody collects until the app is opened. [PrioPushService]
+ * into a flow nobody collects until the app is opened. [VelvetPushService]
  * fixes that using these flags.
  */
 object PushEngines {
@@ -37,7 +37,7 @@ object PushEngines {
     /**
      * The background engine started last. A new one replaces it only after
      * the app's engine has taken the pushes over, so the old one collects
-     * nothing any more; it is destroyed then (see [PrioPushService]), so
+     * nothing any more; it is destroyed then (see [VelvetPushService]), so
      * open/close cycles of a cached process do not pile engines up.
      */
     var backgroundEngine: FlutterEngine? = null
@@ -55,7 +55,7 @@ object PushEngines {
  * Tied to unifiedpush_android 3.4.1: it repeats the plugin's `onCreate`
  * start-up for the cases it skips. Revisit it when the plugin is upgraded.
  */
-class PrioPushService : UnifiedPushService() {
+class VelvetPushService : UnifiedPushService() {
     override fun onCreate() {
         startEngineIfNobodyListens()
         super.onCreate()
@@ -106,6 +106,6 @@ class PrioPushService : UnifiedPushService() {
     }
 
     private companion object {
-        const val TAG = "PrioPush"
+        const val TAG = "VelvetPush"
     }
 }

@@ -387,4 +387,4 @@ class PushService extends ChangeNotifier {
 }
 
 /// An error's kind or type, for a log line (never its message).
-String _kindOf(Object e) => e is PrioException ? e.kind : '${e.runtimeType}';
+String _kindOf(Object e) => e is VelvetException ? e.kind : '${e.runtimeType}';

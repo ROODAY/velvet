@@ -25,7 +25,7 @@ Future<int> replayPendingActions(EngineApi engine, AppSettings settings) async {
         await engine.exec(CommandDto.complete(id: id));
         ran++;
         await settings.removePendingAction(action);
-      } on PrioException catch (e) {
+      } on VelvetException catch (e) {
         debugPrint('pending action failed: ${e.kind}');
         // A task that is gone (or an id that is not one) never will work.
         if (e.kind == 'not_found' || e.kind == 'invalid_input') {

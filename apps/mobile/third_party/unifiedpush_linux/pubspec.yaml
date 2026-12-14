@@ -1,6 +1,6 @@
 name: unifiedpush_linux
 description: >-
-  An empty stand-in for the Linux half of the unifiedpush plugin. Prio is
+  An empty stand-in for the Linux half of the unifiedpush plugin. Velvet is
   Android and iOS only, and the real package pulls in webcrypto, whose native
   build hook needs CMake and NASM on every host that runs flutter test or
   flutter build. The unifiedpush Dart code never imports this package.

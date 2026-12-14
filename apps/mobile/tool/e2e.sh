@@ -2,17 +2,17 @@
 # Host-side driver for the on-device integration tests.
 #   tool/e2e.sh <scenario>
 # Needs: a running emulator/device (DEVICE, default emulator-5554), cargo and
-# flutter on PATH, and a prio-server on 127.0.0.1:8080 (the emulator sees it
+# flutter on PATH, and a velvet-server on 127.0.0.1:8080 (the emulator sees it
 # as 10.0.2.2:8080) open to signups, with the rate limits raised:
 #   LISTEN=127.0.0.1:8080 DATA_DIR=<dir> WEB_URL=http://web.test SIGNUP=open \
 #   RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 \
 #   RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 \
-#   target/debug/prio-server
-# The scenarios that start a second server use target/debug/prio-server
-# (cargo build -p prio-server).
+#   target/debug/velvet-server
+# The scenarios that start a second server use target/debug/velvet-server
+# (cargo build -p velvet-server).
 # Every account is a throwaway one (POST account/api/signup). The CLI, the
-# second device, signs in with `prio login`; the phone signs in through the
-# app's sign-in machine, with a setup code from `prio pair` or with an email
+# second device, signs in with `velvet login`; the phone signs in through the
+# app's sign-in machine, with a setup code from `velvet pair` or with an email
 # and password. Codes, keys, session tokens and the password reach the phone
 # only through --dart-define or adb, are never printed, and must not appear
 # in the device log (check_logcat, after each scenario).
@@ -25,15 +25,15 @@
 #    pinned by tag and digest, NTFY_IMAGE; its settings are tool/ntfy/
 #    server.yml) on the host's 127.0.0.1:2586, and `adb reverse` gives the
 #    phone the same address. The push endpoint the ntfy app hands the app is
-#    then http://127.0.0.1:2586/up..., which prio-server on the host can post
-#    to as well (10.0.2.2 would work from the phone only). prio-server runs on
+#    then http://127.0.0.1:2586/up..., which velvet-server on the host can post
+#    to as well (10.0.2.2 would work from the phone only). velvet-server runs on
 #    8190 with ALLOW_HTTP_ENDPOINTS=true and ENDPOINT_HOSTS=127.0.0.1.
 #  - the ntfy Android app (F-Droid build, NTFY_APK_VERSION) is downloaded from
 #    its GitHub release into tool/.cache (git-ignored, never committed),
 #    checked against NTFY_APK_SHA256, installed, and its default server is set
 #    to the local ntfy through its Settings screen with uiautomator (it has no
 #    intent or file for that). Nothing is left to do by hand.
-#  - the debug app is built here unless PRIO_APK names a built one (CI does).
+#  - the debug app is built here unless VELVET_APK names a built one (CI does).
 # The steps: sign in with a setup code; Settings says "On, through ntfy"; the
 # app's process is killed and a CLI edit reaches it within 10 s through the
 # background engine the push starts; the same with the app open (the list
@@ -47,20 +47,20 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 DEVICE="${DEVICE:-emulator-5554}"
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:8080}"
 PHONE_URL="${PHONE_URL:-http://10.0.2.2:8080}"
-APP_ID=app.prio
+APP_ID=app.velvettasks
 ADB="${ADB:-adb}"
 # Git Bash would rewrite /sdcard-style arguments for adb.
 export MSYS_NO_PATHCONV=1
 # The CLI would take it as the account's key.
-unset PRIO_KEY PRIO_TOKEN
+unset VELVET_KEY VELVET_TOKEN
 
-(cd "$ROOT" && cargo build -q -p prio-cli)
-PRIO="$ROOT/target/debug/prio"
-[ -x "$PRIO" ] || PRIO="$ROOT/target/debug/prio.exe"
-prio_server() {
-  PS="$ROOT/target/debug/prio-server"
-  [ -x "$PS" ] || PS="$ROOT/target/debug/prio-server.exe"
-  [ -x "$PS" ] || fail "prio-server not built: cargo build -p prio-server"
+(cd "$ROOT" && cargo build -q -p velvet-cli)
+VELVET="$ROOT/target/debug/velvet"
+[ -x "$VELVET" ] || VELVET="$ROOT/target/debug/velvet.exe"
+velvet_server() {
+  PS="$ROOT/target/debug/velvet-server"
+  [ -x "$PS" ] || PS="$ROOT/target/debug/velvet-server.exe"
+  [ -x "$PS" ] || fail "velvet-server not built: cargo build -p velvet-server"
 }
 
 CLI_DIR="$(mktemp -d)"
@@ -77,7 +77,7 @@ secret "$PASSWORD"
 # The CLI is the second device. CLI_DATA names its data dir; new_account
 # switches to a fresh one, signed in to a new account.
 CLI_DATA="$CLI_DIR"
-cli() { "$PRIO" --data "$CLI_DATA" "$@"; }
+cli() { "$VELVET" --data "$CLI_DATA" "$@"; }
 
 EXTRA_DIRS=()
 # A new temp dir, removed at exit: NEW_DIR. (Not in a $(...): the list
@@ -104,8 +104,8 @@ json_field() { sed -n -E "s/^ *\"$1\": *\"([^\"]*)\".*/\1/p" | head -1; }
 remember_cli() {
   local d="${1:-$CLI_DATA}" w r
   [ -f "$d/encryption.key" ] || return 0
-  w="$("$PRIO" --data "$d" --json key show --yes-show-key 2> /dev/null | json_field words)" || w=
-  r="$("$PRIO" --data "$d" --json key show --yes-show-key --raw 2> /dev/null | json_field raw)" || r=
+  w="$("$VELVET" --data "$d" --json key show --yes-show-key 2> /dev/null | json_field words)" || w=
+  r="$("$VELVET" --data "$d" --json key show --yes-show-key --raw 2> /dev/null | json_field raw)" || r=
   secret "$w"
   secret "$r"
   [ ! -f "$d/session.token" ] || secret "$(tr -d '[:space:]' < "$d/session.token")"
@@ -127,19 +127,19 @@ new_account() {
   # answer makes a new key (the account has no tasks).
   printf '%s\n\n' "$PASSWORD" |
     cli login --server "$server" --email "$EMAIL" > /dev/null 2> "$CLI_DIR/login.err" ||
-    { cat "$CLI_DIR/login.err" >&2; fail "prio login on $server failed"; }
+    { cat "$CLI_DIR/login.err" >&2; fail "velvet login on $server failed"; }
   cli sync > /dev/null
   remember_cli
 }
 
-# A setup code from the CLI at CLI_DATA (`prio pair`), for its server as the
+# A setup code from the CLI at CLI_DATA (`velvet pair`), for its server as the
 # host reaches it: HOST_CODE.
 host_code() {
   HOST_CODE="$(cli --json pair | json_field code)"
-  [ -n "$HOST_CODE" ] || fail "prio pair gave no code"
+  [ -n "$HOST_CODE" ] || fail "velvet pair gave no code"
   secret "$HOST_CODE"
 }
-# encodeURIComponent, as prio-core's pairing.rs writes the code's server.
+# encodeURIComponent, as velvet-core's pairing.rs writes the code's server.
 url_encode() {
   local s="$1" out='' c i
   for ((i = 0; i < ${#s}; i++)); do
@@ -188,7 +188,7 @@ cli_join() {
   new_dir
   CLI_DATA="$NEW_DIR"
   printf '%s\n' "$1" | cli join - > /dev/null 2> "$CLI_DIR/join.err" ||
-    { cat "$CLI_DIR/join.err" >&2; fail "prio join failed"; }
+    { cat "$CLI_DIR/join.err" >&2; fail "velvet join failed"; }
   remember_cli
 }
 # A second, empty CLI replica of the current account, joined with a code
@@ -233,8 +233,8 @@ check_logcat() {
 exec 3>&2
 
 # How the phone signs in, for each run_test: PHONE_SIGNIN=code (a new setup
-# code from CLI_DATA in PRIO_CODE) or none; with PHONE_EMAIL, PRIO_EMAIL and
-# PRIO_PASSWORD too (for a test that signs up or in by itself).
+# code from CLI_DATA in VELVET_CODE) or none; with PHONE_EMAIL, VELVET_EMAIL and
+# VELVET_PASSWORD too (for a test that signs up or in by itself).
 PHONE_SIGNIN=code
 PHONE_EMAIL=
 EXTRA_DEFINES=()
@@ -244,7 +244,7 @@ run_test() { # <file> <test name>
   echo "== $(date -u +%H:%M:%S) $SCENARIO: flutter test $1 --plain-name '$2'" >&3
   # Markers left by an earlier run (the app is not always uninstalled).
   adb_ shell run-as "$APP_ID" sh -c "'rm -f files/e2e-*'" > /dev/null 2>&1 || true
-  local defs=(--dart-define=PRIO_E2E=true --dart-define=SYNC_URL="$PHONE_URL")
+  local defs=(--dart-define=VELVET_E2E=true --dart-define=SYNC_URL="$PHONE_URL")
   if [ "$PHONE_SIGNIN" = code ]; then
     phone_code
     # base64url: on Windows `flutter` is a batch file, and cmd.exe would
@@ -252,16 +252,16 @@ run_test() { # <file> <test name>
     local enc
     enc="$(printf '%s' "$PHONE_CODE" | base64 | tr -d '\n=' | tr '+/' '-_')"
     secret "$enc"
-    defs+=(--dart-define=PRIO_CODE="$enc")
+    defs+=(--dart-define=VELVET_CODE="$enc")
   fi
   [ -z "$PHONE_EMAIL" ] ||
-    defs+=(--dart-define=PRIO_EMAIL="$PHONE_EMAIL" --dart-define=PRIO_PASSWORD="$PASSWORD")
+    defs+=(--dart-define=VELVET_EMAIL="$PHONE_EMAIL" --dart-define=VELVET_PASSWORD="$PASSWORD")
   (cd "$HERE" && timeout 900 flutter test "integration_test/$1" -d "$DEVICE" \
     "${defs[@]}" ${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"} --plain-name "$2")
 }
 
 # Like run_test, but a PROFILE build driven by `flutter drive` (`flutter test`
-# has no --profile). No --plain-name there: the test is picked by PRIO_PERF_ONLY.
+# has no --profile). No --plain-name there: the test is picked by VELVET_PERF_ONLY.
 # The perf tests run local only: no account.
 run_profile() { # <file> (extra --dart-define flags in EXTRA_DEFINES)
   (cd "$HERE" && timeout 1500 flutter drive --profile \
@@ -320,10 +320,10 @@ wait_marker() { # <log> <marker, E2E-NAME>
     run_test "$@"
     kill "$g" 2> /dev/null || true
   }
-  # Titles of the notifications app.prio has in the shade right now.
+  # Titles of the notifications app.velvettasks has in the shade right now.
   shade() {
     adb_ shell dumpsys notification --noredact |
-      awk '/NotificationRecord/ { p = ($0 ~ /pkg=app\.prio/) } p && /android\.title=/ { print }'
+      awk '/NotificationRecord/ { p = ($0 ~ /pkg=app\.velvettasks/) } p && /android\.title=/ { print }'
   }
   # Matching on captured output: `grep -q` closing a pipe early would fail
   # the pipeline under pipefail.
@@ -377,7 +377,7 @@ wait_marker() { # <log> <marker, E2E-NAME>
 S2_ENV=()
 S2_DIR=
 start_server2() {
-  prio_server
+  velvet_server
   if [ -z "$S2_DIR" ]; then
     S2_DIR="$(mktemp -d)"; EXTRA_DIRS+=("$S2_DIR")
     S2_WIN="$(cygpath -m "$S2_DIR" 2>/dev/null || echo "$S2_DIR")"
@@ -389,7 +389,7 @@ start_server2() {
     "$PS" >> "$S2_DIR/server.log" 2>&1 &
   SERVER2_PID=$!
   for _ in $(seq 30); do
-    curl -s -m 2 http://127.0.0.1:8190/ | grep -q '^Prio server v' && return 0
+    curl -s -m 2 http://127.0.0.1:8190/ | grep -q '^Velvet server v' && return 0
     sleep 1
   done
   cat "$S2_DIR/server.log" >&2
@@ -408,7 +408,7 @@ stop_server2() {
 # build: no Google services). The APK is downloaded once into tool/.cache
 # (git-ignored; never committed) and checked against its SHA-256 on every run.
 NTFY_IMAGE='binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559'
-NTFY_NAME=prio-e2e-ntfy
+NTFY_NAME=velvet-e2e-ntfy
 NTFY_PORT=2586
 NTFY_PKG=io.heckel.ntfy
 NTFY_APK_VERSION=1.25.2
@@ -437,8 +437,8 @@ instant_sync_cleanup() {
 }
 # Starts the ntfy server on the host's 127.0.0.1:$NTFY_PORT, and lets the
 # phone reach it at its own 127.0.0.1:$NTFY_PORT (adb reverse). The phone and
-# prio-server then see one address, so the push endpoint the phone registers
-# (http://127.0.0.1:2586/up...) is also one the host's prio-server can post
+# velvet-server then see one address, so the push endpoint the phone registers
+# (http://127.0.0.1:2586/up...) is also one the host's velvet-server can post
 # to (a 10.0.2.2 address would work from the phone only).
 ntfy_start() {
   docker_ info > /dev/null 2>&1 # settles DOCKER_MODE
@@ -649,7 +649,7 @@ case "$SCENARIO" in
     # notifications and exact alarms allowed (the in-app prompts are covered
     # by widget tests).
     (cd "$HERE" && flutter build apk --debug --target-platform android-x64 \
-      --dart-define=PRIO_SEED=true --dart-define=PRIO_SEED_SOON=60 > /dev/null)
+      --dart-define=VELVET_SEED=true --dart-define=VELVET_SEED_SOON=60 > /dev/null)
     APK="$HERE/build/app/outputs/flutter-apk/app-debug.apk"
     # The emulator is short of storage: replace, don't overwrite.
     adb_ uninstall "$APP_ID" > /dev/null 2>&1 || true
@@ -812,7 +812,7 @@ case "$SCENARIO" in
       [ "$mode" != local ] || PHONE_SIGNIN=none
       run_test sync_test.dart "create_join_local_modes: $mode"
       fresh_replica
-      out="$("$PRIO" --data "$REPLICA" show)"
+      out="$("$VELVET" --data "$REPLICA" show)"
       case "$mode" in
         merge)
           for t in "CLI one" "CLI two" "Phone local"; do
@@ -954,9 +954,9 @@ case "$SCENARIO" in
       /^  \{/ { id = ""; name = "" }
       /"id":/ { id = $0; gsub(/[^0-9]/, "", id) }
       /"name":/ { name = $0 }
-      /^  \}/ { if (name ~ /^ *"name": "Prio e2e phone",?$/) print id }')"
+      /^  \}/ { if (name ~ /^ *"name": "Velvet e2e phone",?$/) print id }')"
     [ "$(grep -c . <<< "$PHONE_ID")" = 1 ] ||
-      { cli devices >&2; fail "expected one session of the phone in prio devices"; }
+      { cli devices >&2; fail "expected one session of the phone in velvet devices"; }
     cli devices revoke "$PHONE_ID" > /dev/null
     host_signal REVOKED
     wait_marker "$LOG" E2E-AT-WORDS
@@ -982,7 +982,7 @@ case "$SCENARIO" in
     new_account "$SERVER_URL"
     ntfy_start
     ntfy_phone
-    APK="${PRIO_APK:-}"
+    APK="${VELVET_APK:-}"
     if [ -z "$APK" ]; then
       (cd "$HERE" && flutter build apk --debug --target-platform android-x64 > /dev/null)
       APK="$HERE/build/app/outputs/flutter-apk/app-debug.apk"
@@ -1103,9 +1103,9 @@ case "$SCENARIO" in
       /^  \{/ { id = ""; name = "" }
       /"id":/ { id = $0; gsub(/[^0-9]/, "", id) }
       /"name":/ { name = $0 }
-      /^  \}/ { if (name ~ /^ *"name": "Prio on /) print id }')"
+      /^  \}/ { if (name ~ /^ *"name": "Velvet on /) print id }')"
     [ "$(grep -c . <<< "$PHONE_ID")" = 1 ] ||
-      { cli devices >&2; fail "expected one session of the phone in prio devices"; }
+      { cli devices >&2; fail "expected one session of the phone in velvet devices"; }
     adb_ logcat -c
     T0="$(date +%s)"
     cli devices revoke "$PHONE_ID" > /dev/null
@@ -1127,7 +1127,7 @@ case "$SCENARIO" in
     wait_marker "$LOG" E2E-EDITED
     # No terminal: `--yes` confirms and stdin's line is the password.
     printf '%s\n' "$PASSWORD" | cli key rotate --yes > /dev/null 2> "$CLI_DIR/rotate.err" ||
-      { cat "$CLI_DIR/rotate.err" >&2; fail "prio key rotate failed"; }
+      { cat "$CLI_DIR/rotate.err" >&2; fail "velvet key rotate failed"; }
     remember_cli
     phone_code
     host_signal CODE "$PHONE_CODE"
@@ -1174,12 +1174,12 @@ case "$SCENARIO" in
     # raster/jank assertions there and prints the control's floor instead.
     EMU=false
     [ "$(adb_ shell getprop ro.kernel.qemu | tr -d '\r\n')" = 1 ] && EMU=true
-    PERF=(--dart-define=PRIO_PERF=true --dart-define=PRIO_EMULATOR=$EMU)
+    PERF=(--dart-define=VELVET_PERF=true --dart-define=VELVET_EMULATOR=$EMU)
     EXTRA_DEFINES=("${PERF[@]}")
     run_profile perf_control_test.dart || true
-    EXTRA_DEFINES=("${PERF[@]}" --dart-define=PRIO_PERF_ONLY=open)
+    EXTRA_DEFINES=("${PERF[@]}" --dart-define=VELVET_PERF_ONLY=open)
     run_profile perf_test.dart || rc=1
-    EXTRA_DEFINES=("${PERF[@]}" --dart-define=PRIO_PERF_ONLY=scroll)
+    EXTRA_DEFINES=("${PERF[@]}" --dart-define=VELVET_PERF_ONLY=scroll)
     run_profile perf_test.dart || rc=1
     [ "$rc" = 0 ] || fail "perf budgets missed (see the E2E-PERF lines)"
     echo "perf: ok"

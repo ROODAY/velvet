@@ -55,7 +55,7 @@ Future<void> removeDeviceData(
   required bool pendingKey,
   required String confirmLabel,
 }) async {
-  final scope = PrioScope.of(context);
+  final scope = VelvetScope.of(context);
   final messenger = ScaffoldMessenger.of(context);
   final sure = await confirm(
     context,
@@ -94,7 +94,7 @@ class _ResendEmailState extends State<ResendEmail> {
   String? _error;
 
   Future<void> _resend() async {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     setState(() {
       _sending = true;
       _error = null;
@@ -172,7 +172,7 @@ class _AccountScreenState extends State<AccountScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     if (scope.sync != _sync) {
       _sync?.removeListener(_changed);
       _sync = scope.sync..addListener(_changed);
@@ -210,7 +210,7 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _load() async {
     if (!mounted) return;
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     try {
       final a = await accounts.account();
       if (!mounted || a == null) return;
@@ -231,7 +231,7 @@ class _AccountScreenState extends State<AccountScreen> {
             _meUnconfirmed = false;
           });
         }
-      } on PrioException catch (e) {
+      } on VelvetException catch (e) {
         if (e.kind != 'email_unconfirmed') rethrow;
         if (mounted) setState(() => _meUnconfirmed = true);
       }
@@ -244,7 +244,7 @@ class _AccountScreenState extends State<AccountScreen> {
   Future<void> _loadDevices() async {
     if (!mounted) return;
     try {
-      final list = await PrioScope.of(context).accounts.sessions();
+      final list = await VelvetScope.of(context).accounts.sessions();
       // This device first, then the most recently used.
       list.sort((a, b) {
         if (a.current != b.current) return a.current ? -1 : 1;
@@ -256,7 +256,7 @@ class _AccountScreenState extends State<AccountScreen> {
           _devicesError = null;
         });
       }
-    } on PrioException catch (e) {
+    } on VelvetException catch (e) {
       // Unconfirmed (found out before the screen knew): the section says so.
       if (e.kind == 'email_unconfirmed') return;
       if (mounted) setState(() => _devicesError = passwordErrorText(e));
@@ -288,7 +288,7 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _signOut() async {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     final messenger = ScaffoldMessenger.of(context);
     final sure = await confirm(
       context,
@@ -318,13 +318,13 @@ class _AccountScreenState extends State<AccountScreen> {
       pendingKey: _account?.pendingKey ?? false,
       confirmLabel: 'Sign out and remove data',
     );
-    if (mounted && PrioScope.of(context).settings.mode == DeviceMode.synced) {
+    if (mounted && VelvetScope.of(context).settings.mode == DeviceMode.synced) {
       _leaving = false;
     }
   }
 
   Future<void> _delete() async {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     _leaving = true;
     final ok = await showPasswordPrompt(
       context,
@@ -353,7 +353,7 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _revoke(SessionInfoDto s) async {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     final sure = await confirm(
       context,
       title: 'Sign ${s.name} out?',
@@ -485,7 +485,7 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   List<Widget> _devicesSection(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final muted = TextStyle(
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
@@ -601,7 +601,7 @@ class _TaskwarriorPanelState extends State<_TaskwarriorPanel> {
   }
 
   Future<void> _setUp() async {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     TaskwarriorSettingsDto? settings;
     final ok = await showPasswordPrompt(
       context,

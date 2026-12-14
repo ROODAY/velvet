@@ -97,7 +97,7 @@ class _AddSheetState extends State<_AddSheet> {
 
   Future<void> _save() async {
     if (!_canSave) return;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final navigator = Navigator.of(context);
     setState(() {
       _busy = true;
@@ -155,7 +155,7 @@ class _AddSheetState extends State<_AddSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final s = Theme.of(context).colorScheme;
     final now = scope.clock.now();
     final when = _when;

@@ -35,7 +35,7 @@ enum SyncStatus {
   disabled,
 }
 
-/// prio-core's `rotation::pending_outcome`: what becomes of a pending key
+/// velvet-core's `rotation::pending_outcome`: what becomes of a pending key
 /// once the account's client id is known.
 enum PendingOutcome { adopt, drop, keep }
 
@@ -259,7 +259,7 @@ Future<Attempt> syncAttempt(SessionDeps deps) async {
     }
     try {
       return await _sessionSync(deps, run);
-    } on PrioException catch (e) {
+    } on VelvetException catch (e) {
       // `run.x` is the adopted session when a pending key was adopted: the
       // failure and the move check are judged against it.
       if (e.kind == 'sync_unreachable') {
@@ -377,7 +377,7 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
 
 /// The status of a failed attempt (the CLI's `sync_error`).
 Future<Attempt> _failed(SessionDeps deps, SignedSession x, Object e) async {
-  if (e is! PrioException) return _otherFailure(e);
+  if (e is! VelvetException) return _otherFailure(e);
   switch (e.kind) {
     case 'signed_out':
       // The key and the tasks stay; a session stored meanwhile stays too.
@@ -408,7 +408,7 @@ Future<Attempt> _rejectedWhy(SessionDeps deps, SignedSession x) async {
   final MeDto me;
   try {
     me = await deps.engine.me(x.server, x.token);
-  } on PrioException catch (e) {
+  } on VelvetException catch (e) {
     if (e.kind == 'email_unconfirmed') {
       return const Attempt(SyncStatus.emailUnconfirmed);
     }
@@ -444,7 +444,7 @@ Attempt _otherFailure(Object e) {
   if (e is IOException || e is TimeoutException) {
     return const Attempt(SyncStatus.offline);
   }
-  if (e is PrioException) {
+  if (e is VelvetException) {
     return Attempt(statusFor(e.kind), failure: e.kind);
   }
   return Attempt(SyncStatus.error, failure: e.runtimeType.toString());

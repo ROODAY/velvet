@@ -28,7 +28,7 @@ class CodeEntry extends StatelessWidget {
   final ValueChanged<String>? onChanged;
 
   Future<void> _scan(BuildContext context) async {
-    final scanned = await PrioScope.of(context).io.scanQr(context);
+    final scanned = await VelvetScope.of(context).io.scanQr(context);
     if (scanned == null || scanned.trim().isEmpty) return;
     onScanned(scanned);
   }

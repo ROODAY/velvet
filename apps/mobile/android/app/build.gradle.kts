@@ -26,7 +26,7 @@ configurations.all {
 }
 
 android {
-    namespace = "app.prio"
+    namespace = "app.velvettasks"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -42,7 +42,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.prio"
+        applicationId = "app.velvettasks"
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

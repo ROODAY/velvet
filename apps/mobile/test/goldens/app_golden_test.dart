@@ -3,9 +3,9 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
 
 import '../support/fake_engine.dart';
 import 'golden_support.dart';
@@ -92,8 +92,8 @@ void main() {
       keyFormat: 2,
     )
     ..sessionsResult = [
-      _session(1, 'Prio on Pixel 8', current: true),
-      _session(2, 'Prio on samsung SM-S918B'),
+      _session(1, 'Velvet on Pixel 8', current: true),
+      _session(2, 'Velvet on samsung SM-S918B'),
       _session(3, 'laptop agent', kind: 'token', scopes: ['sync']),
     ];
 

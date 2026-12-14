@@ -27,7 +27,7 @@ const rotationWarningText =
 const _replacingText =
     'Replacing the key… This can take a minute for a large account.';
 const _unknownText =
-    "Couldn't tell whether the key was replaced. Prio keeps the new key on "
+    "Couldn't tell whether the key was replaced. Velvet keeps the new key on "
     'this device and finishes when the server answers.';
 
 /// An adopted pending key, short (the web's `KEY_ADOPTED`).
@@ -62,7 +62,7 @@ class CancelRotation extends StatelessWidget {
   final VoidCallback? onSettled;
 
   Future<void> _cancel(BuildContext context) async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     AbortSettled? out;
     final ok = await showPasswordPrompt(
@@ -149,7 +149,7 @@ class _KeyPanelState extends State<KeyPanel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final sync = PrioScope.of(context).sync;
+    final sync = VelvetScope.of(context).sync;
     if (sync != _sync) {
       _sync?.removeListener(_synced);
       _sync = sync..addListener(_synced);
@@ -189,7 +189,7 @@ class _KeyPanelState extends State<KeyPanel> {
   }
 
   Future<void> _show() async {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     ShownKey? key;
     final ok = await showPasswordPrompt(
       context,
@@ -203,7 +203,7 @@ class _KeyPanelState extends State<KeyPanel> {
   }
 
   Future<void> _replace() async {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     setState(() {
       _unknown = null;
       _finished = null;
@@ -249,7 +249,7 @@ class _KeyPanelState extends State<KeyPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final can = widget.ready && widget.confirmed;
     final scheme = Theme.of(context).colorScheme;
     final shown = _shown;

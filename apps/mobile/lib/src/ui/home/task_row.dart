@@ -17,7 +17,7 @@ class TaskRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final s = Theme.of(context).colorScheme;
     final now = scope.clock.now();
     final today = scope.views.today;

@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
 
 /// One call to an account or session method of [FakeEngineApi]: the
 /// method's name, the server it went to, the session config's client id
@@ -58,15 +58,15 @@ class FakeEngineApi implements EngineApi {
   Completer<void>? gate;
 
   /// When set, every [checkRepeat] throws it (the core's refusal).
-  PrioException? checkRepeatError;
+  VelvetException? checkRepeatError;
 
   /// When set, the next call to a Future method throws it.
-  PrioException? failNext;
+  VelvetException? failNext;
 
   /// When set and it returns an exception for a command, [exec] throws it.
-  PrioException? Function(CommandDto cmd)? refuseCommand;
+  VelvetException? Function(CommandDto cmd)? refuseCommand;
 
-  /// Like [failNext] but any object, for non-PrioException failures.
+  /// Like [failNext] but any object, for non-VelvetException failures.
   Object? failNextRaw;
 
   final StreamController<int> _changes = StreamController<int>.broadcast();
@@ -201,7 +201,7 @@ class FakeEngineApi implements EngineApi {
     calls.add('listView:$today');
     final v = views[key];
     if (v == null) {
-      throw const PrioException('not_found', 'no scripted view');
+      throw const VelvetException('not_found', 'no scripted view');
     }
     return v;
   }
@@ -242,7 +242,7 @@ class FakeEngineApi implements EngineApi {
     final u = url.trim().replaceFirst(RegExp(r'/+$'), '');
     final m = RegExp(r'^(https?)://([^/]+)').firstMatch(u);
     if (m == null) {
-      throw const PrioException(
+      throw const VelvetException(
         'invalid_input',
         'invalid server URL: must start with http:// or '
             'https://',
@@ -498,16 +498,16 @@ class FakeEngineApi implements EngineApi {
   @override
   PairCodeDto parsePairCode(String text) => _next(
     FakeCall('parsePairCode', args: {'text': text}),
-    () => throw const PrioException(
+    () => throw const VelvetException(
       'invalid_input',
-      'invalid pairing code: expected a prio:// link',
+      'invalid pairing code: expected a velvettasks:// link',
     ),
   );
 
   @override
   String pairLink(String server, String grant, String key) => _next(
     FakeCall('pairLink', server: server, args: {'grant': grant, 'key': key}),
-    () => 'prio://pair?server=$server&grant=$grant&key=$key',
+    () => 'velvettasks://pair?server=$server&grant=$grant&key=$key',
   );
 
   /// Default: the core's shape, the token in the url's path.

@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-import '../core/engine.dart' show PrioException;
+import '../core/engine.dart' show VelvetException;
 import 'notifier.dart';
 
 /// What to do with a tap or action on one of our notifications. The payload
@@ -33,7 +33,7 @@ class NotificationResponder {
   void _complete(String id) {
     complete(id).catchError((Object e) {
       debugPrint(
-        'Mark completed failed: ${e is PrioException ? e.kind : e.runtimeType}',
+        'Mark completed failed: ${e is VelvetException ? e.kind : e.runtimeType}',
       );
     });
   }

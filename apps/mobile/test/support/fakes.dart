@@ -1,6 +1,6 @@
-import 'package:prio/src/platform/platform_info.dart';
-import 'package:prio/src/state/clock.dart';
-import 'package:prio/src/state/secret_store.dart';
+import 'package:velvet/src/platform/platform_info.dart';
+import 'package:velvet/src/state/clock.dart';
+import 'package:velvet/src/state/secret_store.dart';
 
 /// An in-memory [SecretBackend], so tests need no platform channel. [log]
 /// records every write and delete as `write:<name>` or `delete:<name>`.

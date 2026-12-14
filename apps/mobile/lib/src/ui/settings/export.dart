@@ -7,7 +7,7 @@ import '../scope.dart';
 /// Export: every task as a .json file, through the share sheet. A failure
 /// is a snackbar on [messenger].
 Future<void> exportTasks(
-  PrioScope scope,
+  VelvetScope scope,
   ScaffoldMessengerState messenger,
 ) async {
   try {
@@ -18,7 +18,7 @@ Future<void> exportTasks(
     }
     final d = scope.clock.now();
     String two(int n) => n.toString().padLeft(2, '0');
-    final name = 'prio-export-${d.year}-${two(d.month)}-${two(d.day)}.json';
+    final name = 'velvet-export-${d.year}-${two(d.month)}-${two(d.day)}.json';
     await scope.io.shareFile(name, out.field0);
   } on Object {
     showNote(messenger, "Couldn't export");
@@ -38,7 +38,7 @@ class _ExportButtonState extends State<ExportButton> {
   bool _busy = false;
 
   Future<void> _export() async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {

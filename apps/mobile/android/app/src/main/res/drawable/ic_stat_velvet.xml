@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Prio mark as a silhouette: notification icons are alpha-only, so every
+<!-- The Velvet mark as a silhouette: notification icons are alpha-only, so every
      row is fully opaque white. 36-unit mark scaled 0.72 and centred in 24 dp. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"

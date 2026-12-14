@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application
-        android:label="Prio"
+        android:label="Velvet"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
@@ -38,11 +38,11 @@
         </activity>
         <!-- The unifiedpush plugin's push service, replaced by a subclass that
              also starts the background engine when the process holds only
-             engines nobody listens on (see PrioPushService). Same action and
+             engines nobody listens on (see VelvetPushService). Same action and
              visibility as the plugin's own declaration. -->
         <service android:name="org.unifiedpush.flutter.connector.UnifiedPushService"
             tools:node="remove"/>
-        <service android:name=".PrioPushService"
+        <service android:name=".VelvetPushService"
             android:exported="false">
             <intent-filter>
                 <action android:name="org.unifiedpush.android.connector.PUSH_EVENT"/>

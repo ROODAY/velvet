@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/background/background.dart';
-import 'package:prio/src/push/push_service.dart';
-import 'package:prio/src/reminders/reminder_scheduler.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
+import 'package:velvet/src/background/background.dart';
+import 'package:velvet/src/push/push_service.dart';
+import 'package:velvet/src/reminders/reminder_scheduler.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;

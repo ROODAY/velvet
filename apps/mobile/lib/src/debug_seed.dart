@@ -4,7 +4,7 @@ import 'state/settings.dart';
 import 'util/date_labels.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-/// Only when built with `--dart-define=PRIO_SEED=true` (never set for releases, so the compiler drops it): skips the welcome page
+/// Only when built with `--dart-define=VELVET_SEED=true` (never set for releases, so the compiler drops it): skips the welcome page
 /// and fills an empty store with sample tasks, so screens can be eyeballed.
 Future<void> seedForDebug(EngineApi engine, AppSettings settings) async {
   if (settings.mode != DeviceMode.welcome) return;
@@ -42,9 +42,9 @@ Future<void> seedForDebug(EngineApi engine, AppSettings settings) async {
     return (out as CommandOutputDto_Task).field0;
   }
 
-  // `--dart-define=PRIO_SEED_SOON=<seconds>` (tool/e2e.sh reminders): three
+  // `--dart-define=VELVET_SEED_SOON=<seconds>` (tool/e2e.sh reminders): three
   // timed tasks that come due that many seconds after the start.
-  const soon = int.fromEnvironment('PRIO_SEED_SOON');
+  const soon = int.fromEnvironment('VELVET_SEED_SOON');
   if (soon > 0) {
     final due = now.add(const Duration(seconds: soon)).millisecondsSinceEpoch;
     await add('Soon tap', when: WhenDto.at(due));

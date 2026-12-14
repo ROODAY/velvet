@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/ui/home/task_row.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/ui/home/task_row.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -20,7 +20,7 @@ void main() {
             ]),
         ],
       );
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     expect(find.text('My Tasks'), findsWidgets);
     expect(find.text('Task 0'), findsOneWidget);
     final built = find.byType(TaskRow).evaluate().length;
@@ -39,7 +39,7 @@ void main() {
 
   testWidgets('a_short_list_drags_in_the_same_lazy_list', (tester) async {
     final engine = _engine(3);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     // One scroll view for every size: the rows are slivers, not a Column.
     expect(find.byType(SliverList), findsOneWidget);
     await _drag(tester, find.text('Task 0'), to: find.text('Task 2'));
@@ -54,7 +54,7 @@ void main() {
 
   testWidgets('long_list_still_drags', (tester) async {
     final engine = _engine(1000);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _drag(tester, find.text('Task 1'), to: find.text('Task 5'));
     expect(
       engine.commands.single,
@@ -67,7 +67,7 @@ void main() {
 
   testWidgets('long_list_drag_right_indents', (tester) async {
     final engine = _engine(1000);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _drag(tester, find.text('Task 3'), dx: 50);
     expect(
       engine.commands.single,
@@ -82,7 +82,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2.0;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final engine = _engine(1000);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     final h = tester.getSize(find.byType(TaskRow).first).height;
     expect(h, greaterThan(64), reason: 'rows should be tall at 2.0 scale');
     await _drag(tester, find.text('Task 0'), to: find.text('Task 2'));
@@ -97,7 +97,7 @@ void main() {
 
   testWidgets('second_finger_does_not_move_or_end_drag', (tester) async {
     final engine = _engine(1000);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     final from = tester.getCenter(find.text('Task 1'));
     final to = tester.getCenter(find.text('Task 5'));
     final other = tester.getCenter(find.text('Task 8'));
@@ -132,7 +132,7 @@ void main() {
     tester,
   ) async {
     final engine = _engine(1000);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     final from = tester.getCenter(find.text('Task 1'));
     final to = tester.getCenter(find.text('Task 5'));
     // Finger A rests on the card's header (no row under it), staying down.
@@ -166,7 +166,7 @@ void main() {
 
   testWidgets('two_edge_drags_in_a_row_both_autoscroll', (tester) async {
     final engine = _engine(1000);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     final bottom =
         tester.view.physicalSize.height / tester.view.devicePixelRatio;
 
@@ -195,7 +195,7 @@ void main() {
 
   testWidgets('drag_autoscrolls_at_edge', (tester) async {
     final engine = _engine(1000);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     final bottom =
         tester.view.physicalSize.height / tester.view.devicePixelRatio;
     final startAt = tester.getCenter(find.text('Task 1'));

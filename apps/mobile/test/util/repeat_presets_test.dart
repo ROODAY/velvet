@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/util/repeat_presets.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/util/repeat_presets.dart';
 
 // Every case of apps/web/src/lib/repeat.test.ts.
 // 2026-12-03 is a Thursday, the first of its weekday in December.

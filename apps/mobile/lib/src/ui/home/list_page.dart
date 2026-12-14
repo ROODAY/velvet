@@ -23,14 +23,14 @@ class ListPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([scope.views, scope.sync]),
       builder: (context, _) {
         final ListViewDto view;
         try {
           view = scope.views.viewOf(listKey);
-        } on PrioException {
+        } on VelvetException {
           // The list went away under us (deleted on another device).
           return const SizedBox.shrink();
         }
@@ -80,7 +80,7 @@ class StarredPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([scope.views, scope.sync]),
       builder: (context, _) {

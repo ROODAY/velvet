@@ -1,11 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/account/session_sync.dart';
-import 'package:prio/src/background/background.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/reminders/reminder_scheduler.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/account/session_sync.dart';
+import 'package:velvet/src/background/background.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/reminders/reminder_scheduler.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -21,8 +21,8 @@ final key = 'k' * 43;
 final newKey = 'n' * 43;
 final token = 't' * 43;
 
-PrioException err(String kind, {String? message, String? code}) =>
-    PrioException(kind, message ?? kind, code: code);
+VelvetException err(String kind, {String? message, String? code}) =>
+    VelvetException(kind, message ?? kind, code: code);
 
 MeDto me(String clientId, {int keyFormat = 2}) => MeDto(
   email: 'a@example.test',

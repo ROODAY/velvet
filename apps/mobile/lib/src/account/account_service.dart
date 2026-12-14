@@ -25,7 +25,7 @@ import 'session_sync.dart';
 import 'session_sync.dart' as session_sync show chooseLocalOnly;
 import 'signin.dart';
 
-/// The name of the token Set up Taskwarrior makes (prio-core's
+/// The name of the token Set up Taskwarrior makes (velvet-core's
 /// `taskwarrior::TOKEN_NAME`, which the CLI and the web use too).
 const taskwarriorTokenName = 'Taskwarrior';
 
@@ -104,7 +104,7 @@ class AccountState {
 }
 
 /// A new agent token, with what an agent needs besides the key (as
-/// `prio token create` prints). Holds a secret: shown once, never logged.
+/// `velvet token create` prints). Holds a secret: shown once, never logged.
 @immutable
 class CreatedToken {
   final String token;
@@ -191,7 +191,7 @@ final class RotateUnknown extends RotateOutcome {
 }
 
 /// The account operations for the settings, the sign-in screens and the
-/// e2e rig. Every error is a [PrioException] with the core's kind (and
+/// e2e rig. Every error is a [VelvetException] with the core's kind (and
 /// code), or the error as the core or the stores threw it; a [StateError]
 /// from [chooseLocalOnly].
 class AccountService {
@@ -247,7 +247,7 @@ class AccountService {
     bool Function(T out)? syncIf,
   }) async {
     if (_busy) {
-      throw const PrioException('invalid_input', busyText, code: 'busy');
+      throw const VelvetException('invalid_input', busyText, code: 'busy');
     }
     _busy = true;
     late T out;
@@ -272,7 +272,7 @@ class AccountService {
   /// This device's session, or the signed-out error.
   Future<SignedSession> _signed() async {
     final x = await signedSession(settings, secrets);
-    if (x == null) throw const PrioException('signed_out', signedOutText);
+    if (x == null) throw const VelvetException('signed_out', signedOutText);
     return x;
   }
 
@@ -284,7 +284,7 @@ class AccountService {
     final x = await _signed();
     try {
       return await f(x);
-    } on PrioException catch (e) {
+    } on VelvetException catch (e) {
       if (e.kind == 'signed_out' && await deleteSessionIf(secrets, x.token)) {
         unawaited(sync.syncNow(reason: 'signed-out'));
       }
@@ -506,7 +506,7 @@ class AccountService {
       }
       final account = await engine.me(x.server, x.token);
       if (account.clientId != x.account.clientId) {
-        throw const PrioException('invalid_input', replacedElsewhereText);
+        throw const VelvetException('invalid_input', replacedElsewhereText);
       }
       final cfg = SessionConfigDto(
         server: x.server,
@@ -532,7 +532,7 @@ class AccountService {
       switch (commit) {
         case CommittedDto_Dropped(:final error):
           await secrets.pendingKey.delete();
-          throw PrioException.fromBridge(error);
+          throw VelvetException.fromBridge(error);
         case CommittedDto_Unknown():
           // The sync after the op reads rotationUnfinished by itself.
           return const RotateUnknown();
@@ -610,4 +610,4 @@ class AccountService {
 }
 
 /// An error's kind or type, for a log line (never its message).
-String _kindOf(Object e) => e is PrioException ? e.kind : '${e.runtimeType}';
+String _kindOf(Object e) => e is VelvetException ? e.kind : '${e.runtimeType}';

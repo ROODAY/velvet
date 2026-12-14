@@ -9,15 +9,15 @@ import '../../core/engine.dart';
 import '../common/inline_error.dart';
 import '../error_text.dart';
 
-/// The server's `wrong_password`, in Prio's words.
+/// The server's `wrong_password`, in Velvet's words.
 const wrongPasswordText = "That password isn't right.";
 
 /// A failed account request as a sentence (the web's `passwordErrorText`):
-/// a wrong password in Prio's words, invalid input as a sentence,
-/// anything else as its message. A non-Prio error gets a generic sentence:
+/// a wrong password in Velvet's words, invalid input as a sentence,
+/// anything else as its message. A non-Velvet error gets a generic sentence:
 /// its text could carry a secret.
 String passwordErrorText(Object e) {
-  if (e is! PrioException) return "Something went wrong. Try again.";
+  if (e is! VelvetException) return "Something went wrong. Try again.";
   if (e.code == 'wrong_password') return wrongPasswordText;
   if (e.code == 'busy') return busyText;
   return errorSentence(e);

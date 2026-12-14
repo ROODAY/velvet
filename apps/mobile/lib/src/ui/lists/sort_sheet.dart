@@ -16,7 +16,7 @@ const _sortLabels = <(SortModeDto, String)>[
 
 /// "Sort by" for a list. The engine keeps the choice (`SetListSort`).
 Future<void> showSortSheet(BuildContext context, ListKeyDto list) async {
-  final scope = PrioScope.of(context);
+  final scope = VelvetScope.of(context);
   final messenger = ScaffoldMessenger.of(context);
   final current = scope.views.lists
       .where((l) => l.key == list)

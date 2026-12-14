@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/ui/task/repeat_blocked.dart';
+import 'package:velvet/src/ui/task/repeat_blocked.dart';
 
 void main() {
   String? blocked({

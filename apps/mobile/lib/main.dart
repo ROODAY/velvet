@@ -64,7 +64,7 @@ NotificationResponder? debugNotificationResponder;
 void registerRustLicenses() {
   LicenseRegistry.addLicense(() async* {
     final text = await rootBundle.loadString('assets/licenses-rust.txt');
-    yield LicenseEntryWithLineBreaks(['Rust crates in Prio'], text);
+    yield LicenseEntryWithLineBreaks(['Rust crates in Velvet'], text);
   });
 }
 
@@ -77,7 +77,7 @@ Future<void> main([List<String> args = const []]) async {
     return;
   }
   registerRustLicenses();
-  // A failed or timed-out bootstrap shows "Prio couldn't start" with a retry,
+  // A failed or timed-out bootstrap shows "Velvet couldn't start" with a retry,
   // never a blank app.
   await guardedBoot(_boot, show: runApp);
 }
@@ -93,7 +93,7 @@ Future<void> _boot() async {
     getApplicationSupportDirectory(),
     step,
   );
-  final dir = Directory('${support.path}/prio')..createSync(recursive: true);
+  final dir = Directory('${support.path}/velvet')..createSync(recursive: true);
   final String zone;
   try {
     zone = (await bounded(
@@ -119,7 +119,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
     AppSettings.load(),
     const Duration(seconds: 20),
   );
-  if (const bool.fromEnvironment('PRIO_SEED')) {
+  if (const bool.fromEnvironment('VELVET_SEED')) {
     await seedForDebug(engine, settings);
   }
   final secrets = SecretStore();
@@ -258,7 +258,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
   unawaited(reminders.replan().catchError((_) {}));
 
   runApp(
-    PrioApp(
+    VelvetApp(
       engine: engine,
       settings: settings,
       views: views,
@@ -302,7 +302,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
   });
 }
 
-class PrioApp extends StatefulWidget {
+class VelvetApp extends StatefulWidget {
   final EngineApi engine;
   final AppSettings settings;
   final ViewsController views;
@@ -319,7 +319,7 @@ class PrioApp extends StatefulWidget {
   final PushService? push;
   final GlobalKey<NavigatorState>? navigatorKey;
 
-  const PrioApp({
+  const VelvetApp({
     super.key,
     required this.engine,
     required this.settings,
@@ -339,7 +339,7 @@ class PrioApp extends StatefulWidget {
   });
 
   @override
-  State<PrioApp> createState() => _PrioAppState();
+  State<VelvetApp> createState() => _VelvetAppState();
 }
 
 /// Notifies only when the device mode changes. The router re-reads its
@@ -369,7 +369,7 @@ class _ModeListenable extends ChangeNotifier {
 /// The pages Welcome opens to sign in, create an account or use a code.
 const _signInRoutes = {'/signin', '/signup', '/code'};
 
-class _PrioAppState extends State<PrioApp> {
+class _VelvetAppState extends State<VelvetApp> {
   late final _ModeListenable _mode = _ModeListenable(widget.settings);
   late DeviceMode _lastMode;
 
@@ -507,7 +507,7 @@ class _PrioAppState extends State<PrioApp> {
         listenable: widget.settings,
         builder: (context, _) => MaterialApp.router(
           scaffoldMessengerKey: _messenger,
-          title: 'Prio',
+          title: 'Velvet',
           theme: buildTheme(Brightness.light, light),
           darkTheme: buildTheme(Brightness.dark, dark),
           themeMode: switch (widget.settings.theme) {
@@ -516,7 +516,7 @@ class _PrioAppState extends State<PrioApp> {
             ThemeChoice.dark => ThemeMode.dark,
           },
           routerConfig: _router,
-          builder: (context, child) => PrioScope(
+          builder: (context, child) => VelvetScope(
             engine: widget.engine,
             settings: widget.settings,
             views: widget.views,

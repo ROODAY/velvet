@@ -53,7 +53,7 @@ class BackgroundContext {
       getApplicationSupportDirectory(),
       step,
     );
-    final dir = Directory('${support.path}/prio')..createSync(recursive: true);
+    final dir = Directory('${support.path}/velvet')..createSync(recursive: true);
     final zone = usableZone(
       (await bounded(
         'device time zone',

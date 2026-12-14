@@ -16,7 +16,7 @@ class CommandFailure {
 /// views. Returns the output, or throws nothing: a failure comes back as
 /// [CommandFailure] through [failed], whatever was thrown.
 Future<CommandOutputDto?> runCommand(
-  PrioScope scope,
+  VelvetScope scope,
   CommandDto cmd, {
   void Function(CommandFailure f)? failed,
 }) async {
@@ -27,7 +27,7 @@ Future<CommandOutputDto?> runCommand(
     scope.sync.onLocalEdit();
     scope.views.refresh();
     return out;
-  } on PrioException catch (e) {
+  } on VelvetException catch (e) {
     failed?.call(CommandFailure(e.kind, e.message));
   } on Object catch (e) {
     failed?.call(CommandFailure('unknown', '$e'));
@@ -37,7 +37,7 @@ Future<CommandOutputDto?> runCommand(
 
 /// Sends `Undo`. The core only undoes what has not been synced; when it
 /// reports nothing was undone, say so.
-Future<void> undoLast(PrioScope scope, ScaffoldMessengerState messenger) async {
+Future<void> undoLast(VelvetScope scope, ScaffoldMessengerState messenger) async {
   final out = await runCommand(
     scope,
     const CommandDto.undo(),

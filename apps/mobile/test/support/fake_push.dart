@@ -1,7 +1,7 @@
-import 'package:prio/src/push/push_service.dart';
-import 'package:prio/src/push/unified_push_port.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/push/push_service.dart';
+import 'package:velvet/src/push/unified_push_port.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
 
 import 'fake_engine.dart';
 import 'fakes.dart';

@@ -1,23 +1,23 @@
-// Runs the real Rust core on the host. Build it first: `cargo build -p prio-mobile`.
+// Runs the real Rust core on the host. Build it first: `cargo build -p velvet-mobile`.
 import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/reminders/reminder_scheduler.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/reminders/reminder_scheduler.dart';
+import 'package:velvet/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:prio/src/rust/api/types.dart';
+import 'package:velvet/src/rust/api/types.dart';
 
 import 'support/fake_reminders.dart';
 import 'support/fakes.dart';
 
 String _libPath() {
   final name = Platform.isWindows
-      ? 'prio_mobile.dll'
+      ? 'velvet_mobile.dll'
       : Platform.isMacOS
-      ? 'libprio_mobile.dylib'
-      : 'libprio_mobile.so';
+      ? 'libvelvet_mobile.dylib'
+      : 'libvelvet_mobile.so';
   return '${Directory.current.path}/../../target/debug/$name';
 }
 
@@ -34,7 +34,7 @@ void main() {
   final lib = File(_libPath());
   final skip = lib.existsSync()
       ? null
-      : 'host library missing: run `cargo build -p prio-mobile` (looked for ${lib.path})';
+      : 'host library missing: run `cargo build -p velvet-mobile` (looked for ${lib.path})';
 
   late RustEngineApi api;
 
@@ -48,12 +48,12 @@ void main() {
   test('not_open_is_storage_kind', skip: skip, () {
     expect(
       () => api.lists('2026-12-04'),
-      throwsA(isA<PrioException>().having((e) => e.kind, 'kind', 'storage')),
+      throwsA(isA<VelvetException>().having((e) => e.kind, 'kind', 'storage')),
     );
   });
 
   test('real_core_add_and_view', skip: skip, () async {
-    final dir = Directory.systemTemp.createTempSync('prio_host_test');
+    final dir = Directory.systemTemp.createTempSync('velvet_host_test');
     // The engine keeps the store open for the process; the OS temp cleans up.
     await api.open(dir.path, 'UTC');
 
@@ -68,13 +68,13 @@ void main() {
     await expectLater(
       api.exec(_add('')),
       throwsA(
-        isA<PrioException>().having((e) => e.kind, 'kind', 'invalid_input'),
+        isA<VelvetException>().having((e) => e.kind, 'kind', 'invalid_input'),
       ),
     );
     expect(
       () => api.lists('not-a-date'),
       throwsA(
-        isA<PrioException>().having((e) => e.kind, 'kind', 'invalid_input'),
+        isA<VelvetException>().having((e) => e.kind, 'kind', 'invalid_input'),
       ),
     );
   });
@@ -168,7 +168,7 @@ void main() {
     expect(
       () => api.parseKey(link),
       throwsA(
-        isA<PrioException>().having((e) => e.kind, 'kind', 'invalid_input'),
+        isA<VelvetException>().having((e) => e.kind, 'kind', 'invalid_input'),
       ),
     );
 
@@ -184,7 +184,7 @@ void main() {
     await expectLater(
       api.syncSession(bad),
       throwsA(
-        isA<PrioException>()
+        isA<VelvetException>()
             .having((e) => e.kind, 'kind', 'invalid_input')
             .having(
               (e) => e.message,

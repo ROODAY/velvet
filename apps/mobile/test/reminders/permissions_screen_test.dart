@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:prio/src/reminders/permissions.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/ui/device_io.dart';
+import 'package:velvet/src/reminders/permissions.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/device_io.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -22,7 +22,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final settings = await AppSettings.load();
     final key = GlobalKey<NavigatorState>();
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       engine,
       navigatorKey: key,

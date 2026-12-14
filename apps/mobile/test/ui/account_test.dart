@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
-import 'package:prio/src/ui/common/copy_secret.dart';
-import 'package:prio/src/ui/device_io.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
+import 'package:velvet/src/ui/common/copy_secret.dart';
+import 'package:velvet/src/ui/device_io.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -56,7 +56,7 @@ SessionInfoDto _session(
 );
 
 final _sessions = [
-  _session(1, 'Prio on test', current: true),
+  _session(1, 'Velvet on test', current: true),
   _session(2, 'Pixel 8'),
   _session(
     3,
@@ -91,7 +91,7 @@ Future<TestApp> _signedIn(
   DeviceIo io = const PlatformIo(),
 }) {
   _tall(tester);
-  return pumpPrio(
+  return pumpVelvet(
     tester,
     engine,
     account: _account,
@@ -142,7 +142,7 @@ Future<void> _confirmPassword(
 bool _enabled(WidgetTester tester, Finder f) =>
     tester.widget<ButtonStyleButton>(f).onPressed != null;
 
-/// Records what reaches the `app.prio/tz` channel's `copySensitive` and the
+/// Records what reaches the `app.velvettasks/tz` channel's `copySensitive` and the
 /// plain clipboard.
 class _Clipboards {
   final List<String> sensitive = [];
@@ -150,7 +150,7 @@ class _Clipboards {
 
   _Clipboards(WidgetTester tester) {
     final m = tester.binding.defaultBinaryMessenger;
-    m.setMockMethodCallHandler(const MethodChannel('app.prio/tz'), (c) async {
+    m.setMockMethodCallHandler(const MethodChannel('app.velvettasks/tz'), (c) async {
       if (c.method == 'copySensitive') {
         sensitive.add((c.arguments as Map)['text'] as String);
       }
@@ -163,7 +163,7 @@ class _Clipboards {
       return null;
     });
     addTearDown(() {
-      m.setMockMethodCallHandler(const MethodChannel('app.prio/tz'), null);
+      m.setMockMethodCallHandler(const MethodChannel('app.velvettasks/tz'), null);
       m.setMockMethodCallHandler(SystemChannels.platform, null);
     });
   }
@@ -246,7 +246,7 @@ void main() {
     final change = find.widgetWithText(FilledButton, 'Change');
     expect(_enabled(tester, change), isFalse);
     // Every other session is listed, ticked; this one isn't.
-    expect(find.textContaining('Prio on test'), findsNothing);
+    expect(find.textContaining('Velvet on test'), findsNothing);
     for (final name in [
       'Pixel 8, last used 1 hr ago',
       'agent (token), last used 1 hr ago',
@@ -325,7 +325,7 @@ void main() {
       tester,
       find.descendant(of: find.byType(Dialog), matching: find.text('Export')),
     );
-    expect(io.shared.single.name, 'prio-export-2026-12-04.json');
+    expect(io.shared.single.name, 'velvet-export-2026-12-04.json');
     expect(find.text("Remove this device's tasks and key?"), findsOneWidget);
 
     await _tap(
@@ -336,7 +336,7 @@ void main() {
     expect(app.settings.mode, DeviceMode.welcome);
     expect(app.settings.account, isNull);
     expect(await app.secrets.encryptionKey.read(), isNull);
-    expect(find.text('Welcome to Prio'), findsOneWidget);
+    expect(find.text('Welcome to Velvet'), findsOneWidget);
   });
 
   testWidgets('delete account needs the password and leaves the device local', (
@@ -372,7 +372,7 @@ void main() {
     final engine = _engine()
       ..fail(
         'deleteAccount',
-        const PrioException(
+        const VelvetException(
           'account',
           'account: wrong password',
           code: 'wrong_password',
@@ -393,7 +393,7 @@ void main() {
     final engine = _engine();
     await _signedIn(tester, engine);
     await _openAccount(tester);
-    expect(find.text('Prio on test · This device'), findsOneWidget);
+    expect(find.text('Velvet on test · This device'), findsOneWidget);
     expect(
       find.text('Device · Last used 1 hr ago · Created Nov 27, 2026'),
       findsNWidgets(2),
@@ -440,7 +440,7 @@ void main() {
     await _openAccount(tester);
     await _tapText(tester, 'Show a setup code');
 
-    final code = 'prio://pair?server=$testServer&grant=fake-grant&key=$testKey';
+    final code = 'velvettasks://pair?server=$testServer&grant=fake-grant&key=$testKey';
     expect(
       find.text(
         "Anyone with this code can sign in as you and read your tasks for the "
@@ -530,13 +530,13 @@ void main() {
     );
     expect(find.text('fake-agent-token'), findsOneWidget);
     const env =
-        'PRIO_SERVER=$testServer\n'
-        'PRIO_TOKEN=fake-agent-token\n'
-        'PRIO_CLIENT_ID=$_clientId\n'
-        'PRIO_KEY_FORMAT=2';
+        'VELVET_SERVER=$testServer\n'
+        'VELVET_TOKEN=fake-agent-token\n'
+        'VELVET_CLIENT_ID=$_clientId\n'
+        'VELVET_KEY_FORMAT=2';
     expect(find.text(env), findsOneWidget);
     expect(
-      find.text('The agent also needs your encryption key as PRIO_KEY.'),
+      find.text('The agent also needs your encryption key as VELVET_KEY.'),
       findsOneWidget,
     );
     // The token is a secret on the clipboard.
@@ -886,7 +886,7 @@ void main() {
     final engine = _engine()
       ..answer('keyWords', _words)
       ..answer('checkSessionKey', KeyFoundDto.noData);
-    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Create account');
     await tester.enterText(
       find.byKey(const ValueKey('signin-server')),
@@ -962,7 +962,7 @@ void main() {
       // The native call is still running and sets the sensitive clip itself.
       final clip = _Clipboards(tester);
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel('app.prio/tz'),
+        const MethodChannel('app.velvettasks/tz'),
         (c) => Completer<Object?>().future, // never answers
       );
       final done = copySecret('a secret');
@@ -977,7 +977,7 @@ void main() {
   ) async {
     final clip = _Clipboards(tester);
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('app.prio/tz'),
+      const MethodChannel('app.velvettasks/tz'),
       (c) async => throw MissingPluginException(),
     );
     await copySecret('a secret');
@@ -989,7 +989,7 @@ void main() {
   ) async {
     final clip = _Clipboards(tester);
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('app.prio/tz'),
+      const MethodChannel('app.velvettasks/tz'),
       (c) async => throw PlatformException(code: 'no_activity'),
     );
     await copySecret('a secret');
@@ -998,7 +998,7 @@ void main() {
 
   testWidgets('leaving welcome by any way calls the hook once', (tester) async {
     var left = 0;
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       _engine(),
       mode: DeviceMode.welcome,

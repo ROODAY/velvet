@@ -46,7 +46,7 @@ class _StrengthMeterState extends State<StrengthMeter> {
     }
     StrengthDto? strength;
     try {
-      strength = PrioScope.of(
+      strength = VelvetScope.of(
         context,
       ).engine.strength(widget.password, strengthInputs(widget.email));
     } on Object {

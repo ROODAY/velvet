@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/util/moves.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/util/moves.dart';
 
 TaskItemDto _item(String id, [String? parent]) => TaskItemDto(
   id: id,

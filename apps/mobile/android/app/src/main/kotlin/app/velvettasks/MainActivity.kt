@@ -1,4 +1,4 @@
-package app.prio
+package app.velvettasks
 
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -27,7 +27,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         PushEngines.appEngine = true
-        tzChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.prio/tz").also {
+        tzChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.velvettasks/tz").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getDeviceModel" -> result.success(deviceModel())
@@ -44,7 +44,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.prio/platform")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.velvettasks/platform")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "version" -> try {
@@ -64,7 +64,7 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         // The app's Dart no longer listens to pushes; the next one needs a
-        // background engine of its own (PrioPushService).
+        // background engine of its own (VelvetPushService).
         PushEngines.appEngine = false
         PushEngines.background = false
         super.cleanUpFlutterEngine(flutterEngine)
@@ -101,7 +101,7 @@ class MainActivity : FlutterActivity() {
      * Never logs the text.
      */
     private fun copySensitive(text: String) {
-        val clip = ClipData.newPlainText("Prio", text)
+        val clip = ClipData.newPlainText("Velvet", text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             clip.description.extras = PersistableBundle().apply {
                 putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)

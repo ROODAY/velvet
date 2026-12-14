@@ -22,14 +22,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   String? _error;
 
   Future<void> _localOnly() async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     setState(() => _error = null);
     try {
       await scope.accounts.chooseLocalOnly();
     } on Object catch (e) {
       if (!mounted) return;
       setState(
-        () => _error = e is PrioException
+        () => _error = e is VelvetException
             ? errorSentence(e)
             : "Couldn't switch to this device only. Try again.",
       );
@@ -54,13 +54,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Welcome to Prio',
+                    'Welcome to Velvet',
                     textAlign: TextAlign.center,
                     style: text.headlineMedium,
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Sign in to sync your tasks across devices, or use Prio '
+                    'Sign in to sync your tasks across devices, or use Velvet '
                     'on this device only.',
                     textAlign: TextAlign.center,
                     style: text.bodyLarge,
@@ -107,7 +107,7 @@ class WelcomeSignIn extends StatelessWidget {
   Widget build(BuildContext context) {
     return SignInFlow(
       start: start,
-      server: PrioScope.of(context).settings.serverUrl,
+      server: VelvetScope.of(context).settings.serverUrl,
       onDone: (_) => context.go('/'),
     );
   }

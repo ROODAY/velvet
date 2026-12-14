@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
-import 'package:prio/src/ui/theme.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
+import 'package:velvet/src/ui/theme.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -43,7 +43,7 @@ FakeEngineApi _twoLists() {
 
 void main() {
   testWidgets('tabs_follow_list_order', (tester) async {
-    await pumpPrio(tester, _twoLists());
+    await pumpVelvet(tester, _twoLists());
     final names = ['My Tasks', 'Errands', 'New list'];
     final xs = [
       for (final n in names) tester.getTopLeft(find.text(n).first).dx,
@@ -68,7 +68,7 @@ void main() {
         item('Star A', starred: true),
         item('Star B', starred: true, list: const ListKeyDto.named('Errands')),
       ];
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byIcon(Icons.star).first);
     await tester.pumpAndSettle();
     expect(find.text('Star A'), findsOneWidget);
@@ -78,7 +78,7 @@ void main() {
   });
 
   testWidgets('starred_tab_empty_state', (tester) async {
-    await pumpPrio(tester, _twoLists());
+    await pumpVelvet(tester, _twoLists());
     await tester.tap(find.byIcon(Icons.star).first);
     await tester.pumpAndSettle();
     expect(find.text('No starred tasks'), findsOneWidget);
@@ -113,7 +113,7 @@ void main() {
           ),
         ],
       );
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     expect(find.text('Tomorrow'), findsOneWidget);
     expect(find.text('Today, 2:18 PM'), findsOneWidget);
     expect(find.text('Due today'), findsOneWidget);
@@ -137,7 +137,7 @@ void main() {
           item('Done 2', completed: true, completedAt: 0),
         ],
       );
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     expect(find.text('Completed (2)'), findsOneWidget);
     expect(find.text('Done 1'), findsNothing);
     await tester.tap(find.text('Completed (2)'));
@@ -154,13 +154,13 @@ void main() {
     final engine = FakeEngineApi()
       ..listsResult = [mine]
       ..views[mine.key] = view(mine);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     expect(find.text('No tasks yet'), findsOneWidget);
     expect(find.textContaining('Completed ('), findsNothing);
   });
 
   testWidgets('local_mode_has_no_sync_indicator', (tester) async {
-    await pumpPrio(tester, _twoLists(), status: SyncStatus.offline);
+    await pumpVelvet(tester, _twoLists(), status: SyncStatus.offline);
     // Local mode: even a stale status shows nothing. Status is forced here
     // only to prove the UI does not read it in local mode.
     expect(find.textContaining('Offline'), findsNothing);
@@ -168,7 +168,7 @@ void main() {
   });
 
   testWidgets('offline_indicator_is_quiet', (tester) async {
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       _twoLists(),
       account: _account,
@@ -188,7 +188,7 @@ void main() {
   });
 
   testWidgets('an account status shows its words verbatim', (tester) async {
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       _twoLists(),
       account: _account,
@@ -202,7 +202,7 @@ void main() {
   });
 
   testWidgets('rejected_shows_an_error_state', (tester) async {
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       _twoLists(),
       account: _account,
@@ -235,7 +235,7 @@ void main() {
           ),
         ],
       );
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     expect(tester.takeException(), isNull);
     final h = tester.getSize(find.text(long.trim())).height;
     expect(h, greaterThan(40)); // wrapped onto several lines
@@ -260,7 +260,7 @@ void main() {
     final flat = const ColorScheme.light(primary: Color(0xFF3355AA));
     final t = buildTheme(Brightness.light, flat);
     expect(cardColor(t.colorScheme), isNot(pageColor(t.colorScheme)));
-    await pumpPrio(tester, _twoLists(), theme: ThemeChoice.dark);
+    await pumpVelvet(tester, _twoLists(), theme: ThemeChoice.dark);
     expect(
       Theme.of(tester.element(find.text('Tasks'))).brightness,
       Brightness.dark,
@@ -269,7 +269,7 @@ void main() {
 
   testWidgets('new_list_creates_and_selects_it', (tester) async {
     final engine = _twoLists();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.text('New list'));
     await tester.pumpAndSettle();
     expect(find.text('Create new list'), findsOneWidget);
@@ -299,12 +299,12 @@ void main() {
 
   testWidgets('new_list_duplicate_name_is_an_inline_error', (tester) async {
     final engine = _twoLists();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.text('New list'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Errands');
     await tester.pump();
-    engine.failNext = const PrioException('duplicate_list_name', 'x');
+    engine.failNext = const VelvetException('duplicate_list_name', 'x');
     await tester.tap(find.widgetWithText(TextButton, 'Done'));
     await tester.pumpAndSettle();
     expect(find.text('A list with this name already exists'), findsOneWidget);
@@ -312,20 +312,20 @@ void main() {
   });
 
   testWidgets('settings_button_opens_settings', (tester) async {
-    await pumpPrio(tester, _twoLists());
+    await pumpVelvet(tester, _twoLists());
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
   });
 
   testWidgets('welcome_mode_redirects_to_welcome', (tester) async {
-    await pumpPrio(tester, _twoLists(), mode: DeviceMode.welcome);
-    expect(find.text('Welcome to Prio'), findsOneWidget);
+    await pumpVelvet(tester, _twoLists(), mode: DeviceMode.welcome);
+    expect(find.text('Welcome to Velvet'), findsOneWidget);
   });
 
   testWidgets('same_count_list_change_keeps_selection', (tester) async {
     final engine = _twoLists();
-    final app = await pumpPrio(tester, engine);
+    final app = await pumpVelvet(tester, engine);
     // Select Errands (second list).
     await tester.tap(find.text('Errands'));
     await tester.pumpAndSettle();
@@ -351,7 +351,7 @@ void main() {
   });
 
   testWidgets('swipe_past_last_list_stays_on_last_list', (tester) async {
-    await pumpPrio(tester, _twoLists());
+    await pumpVelvet(tester, _twoLists());
     await tester.drag(find.text('Buy milk'), const Offset(-600, 0));
     await tester.pumpAndSettle();
     expect(find.text('Post parcel'), findsOneWidget);
@@ -363,7 +363,7 @@ void main() {
 
   testWidgets('pull to refresh syncs', (tester) async {
     final engine = _twoLists();
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       engine,
       account: _account,
@@ -382,7 +382,7 @@ void main() {
     tester,
   ) async {
     final engine = _twoLists();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     expect(find.byType(RefreshIndicator), findsNothing);
     await tester.fling(find.text('Buy milk'), const Offset(0, 300), 1000);
     await tester.pumpAndSettle();
@@ -395,7 +395,7 @@ void main() {
   ]) {
     testWidgets(name, (tester) async {
       final engine = _twoLists()..starredResult = starred;
-      await pumpPrio(
+      await pumpVelvet(
         tester,
         engine,
         account: _account,
@@ -420,7 +420,7 @@ void main() {
   testWidgets('starred_tab_has_no_pull_to_refresh_when_local_only', (
     tester,
   ) async {
-    await pumpPrio(tester, _twoLists());
+    await pumpVelvet(tester, _twoLists());
     await tester.tap(find.byIcon(Icons.star).first);
     await tester.pumpAndSettle();
     expect(find.byType(RefreshIndicator), findsNothing);

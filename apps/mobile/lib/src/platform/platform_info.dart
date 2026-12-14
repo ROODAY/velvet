@@ -1,19 +1,19 @@
 import 'package:flutter/services.dart';
 
 /// The commit this build is from, passed by CI with
-/// `--dart-define=PRIO_COMMIT=<sha>`; `dev` for a local build.
-const prioCommit = String.fromEnvironment('PRIO_COMMIT', defaultValue: 'dev');
+/// `--dart-define=VELVET_COMMIT=<sha>`; `dev` for a local build.
+const velvetCommit = String.fromEnvironment('VELVET_COMMIT', defaultValue: 'dev');
 
-/// [prioCommit] shortened to 7 characters, as git does.
-String shortCommit([String commit = prioCommit]) =>
+/// [velvetCommit] shortened to 7 characters, as git does.
+String shortCommit([String commit = velvetCommit]) =>
     commit.length > 7 ? commit.substring(0, 7) : commit;
 
 /// What the Android side knows about the app and other installed apps, over
-/// the `app.prio/platform` channel. Tests replace it.
+/// the `app.velvettasks/platform` channel. Tests replace it.
 class PlatformInfo {
   const PlatformInfo();
 
-  static const _channel = MethodChannel('app.prio/platform');
+  static const _channel = MethodChannel('app.velvettasks/platform');
 
   /// The app's version name (`0.7.0`) and build number (pubspec's part after
   /// `+`).

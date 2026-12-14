@@ -70,7 +70,7 @@ const rejoinOption = JoinOption(JoinModeDto.rejoin, rejoinLabel, rejoinHelp);
 /// likewise; other invalid input reads as a sentence; anything else keeps
 /// its message. Only ever the exception's message.
 String signInErrorText(Object e) {
-  if (e is! PrioException) return "Couldn't sign in. Try again.";
+  if (e is! VelvetException) return "Couldn't sign in. Try again.";
   if (e.code == 'busy') return busyText;
   final m = e.message;
   final key = RegExp(
@@ -177,7 +177,7 @@ class _SignInFlowState extends State<SignInFlow> {
   /// The machine holds a sign-in for this flow (a session).
   bool _active = false;
 
-  late final PrioScope _scope;
+  late final VelvetScope _scope;
   bool _started = false;
 
   @override
@@ -185,7 +185,7 @@ class _SignInFlowState extends State<SignInFlow> {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    _scope = PrioScope.of(context);
+    _scope = VelvetScope.of(context);
     _serverFocus.addListener(() {
       if (!_serverFocus.hasFocus) _loadInfo();
     });
@@ -283,7 +283,7 @@ class _SignInFlowState extends State<SignInFlow> {
       if (mine != _gen || !mounted) return;
       // A mistyped or wrong key keeps the key step (and its session); any
       // other failure ended the sign-in.
-      final kind = e is PrioException ? e.kind : null;
+      final kind = e is VelvetException ? e.kind : null;
       final stays =
           at is KeyStep && (kind == 'invalid_input' || kind == 'wrong_key');
       final ended = !stays && at != null;

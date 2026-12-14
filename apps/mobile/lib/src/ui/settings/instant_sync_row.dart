@@ -19,7 +19,7 @@ String? instantSyncSubtitle(InstantSyncState state, String? label) =>
         'Install a push app such as ntfy for instant sync',
       InstantSyncState.choose => 'Choose a push app',
       InstantSyncState.unavailable =>
-        "Instant sync isn't available right now. Prio still syncs about "
+        "Instant sync isn't available right now. Velvet still syncs about "
             'every 15 minutes.',
       InstantSyncState.hidden => null,
     };
@@ -57,7 +57,7 @@ class InstantSyncRow extends StatelessWidget {
   }
 
   Future<void> _install(BuildContext context) async {
-    final io = PrioScope.of(context).io;
+    final io = VelvetScope.of(context).io;
     final messenger = ScaffoldMessenger.of(context);
     try {
       await io.openUrl(pushAppUrl);

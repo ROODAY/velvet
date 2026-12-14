@@ -69,7 +69,7 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
   bool _init = false;
 
   DateTime get _now =>
-      tz.TZDateTime.from(PrioScope.of(context).clock.now(), tz.local);
+      tz.TZDateTime.from(VelvetScope.of(context).clock.now(), tz.local);
 
   @override
   void didChangeDependencies() {
@@ -78,7 +78,7 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
     _init = true;
     _parts = whenToParts(
       widget.when,
-      PrioScope.of(context).clock.now(),
+      VelvetScope.of(context).clock.now(),
       tz.local,
     );
     _repeat = widget.repeat;
@@ -108,7 +108,7 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
       _repeat = r.rule;
       final next = whenToParts(
         r.when,
-        PrioScope.of(context).clock.now(),
+        VelvetScope.of(context).clock.now(),
         tz.local,
       );
       if (next.ymd != _parts.ymd) _calendarGen++;
@@ -254,7 +254,7 @@ class _MonthCalendarState extends State<_MonthCalendar> {
     final lead = (_month.weekday % 7 - first + 7) % 7;
     final days = DateTime(_month.year, _month.month + 1, 0).day;
     final rows = ((lead + days) / 7).ceil();
-    final now = tz.TZDateTime.from(PrioScope.of(context).clock.now(), tz.local);
+    final now = tz.TZDateTime.from(VelvetScope.of(context).clock.now(), tz.local);
     final today = DateTime(now.year, now.month, now.day);
     bool pickable(DateTime d) =>
         !d.isBefore(firstPickable) && !d.isAfter(lastPickable);

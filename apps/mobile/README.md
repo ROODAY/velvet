@@ -1,13 +1,13 @@
-# Prio (Android)
+# Velvet (Android)
 
-Flutter app for Prio. Data is stored locally and can sync with a Prio server.
+Flutter app for Velvet. Data is stored locally and can sync with a Velvet server.
 
 ## Sync
 
 The app starts on a Welcome screen: **Create account**, **Sign in**, **Set up
 with a code**, or **Use on this device only**. A setup code comes from
 Settings → Account and devices → Set up another device on a signed-in device
-(or `prio pair`); paste it, or scan its QR code. Settings → Account and devices
+(or `velvet pair`); paste it, or scan its QR code. Settings → Account and devices
 also has the devices list, tokens, password change and the encryption key.
 To use another server, sign out and sign in there. If a server has moved and
 redirects, the app follows it by itself.

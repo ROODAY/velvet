@@ -1,11 +1,11 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/background/background.dart';
-import 'package:prio/src/background/pending_actions.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/reminders/notifier.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/background/background.dart';
+import 'package:velvet/src/background/pending_actions.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/reminders/notifier.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -57,10 +57,10 @@ void main() {
     final s = await _settings();
     await s.addPendingAction(completeAction('a'));
     final engine = FakeEngineApi()
-      ..failNext = const PrioException('storage', 'x');
+      ..failNext = const VelvetException('storage', 'x');
     expect(await replayPendingActions(engine, s), 0);
     expect(s.pendingActions, [completeAction('a')]);
-    engine.failNext = const PrioException('not_found', 'x');
+    engine.failNext = const VelvetException('not_found', 'x');
     await replayPendingActions(engine, s);
     expect(s.pendingActions, isEmpty);
   });

@@ -56,7 +56,7 @@ class SyncIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([scope.sync, scope.settings]),
       builder: (context, _) {

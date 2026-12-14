@@ -57,12 +57,12 @@ String? tokenName(String name) {
   return len >= 1 && len <= 100 ? n : null;
 }
 
-/// What an agent sets besides the key (as `prio token create` prints it).
+/// What an agent sets besides the key (as `velvet token create` prints it).
 String agentEnv(CreatedToken t) => [
-  'PRIO_SERVER=${t.server}',
-  'PRIO_TOKEN=${t.token}',
-  'PRIO_CLIENT_ID=${t.clientId}',
-  'PRIO_KEY_FORMAT=${t.keyFormat}',
+  'VELVET_SERVER=${t.server}',
+  'VELVET_TOKEN=${t.token}',
+  'VELVET_CLIENT_ID=${t.clientId}',
+  'VELVET_KEY_FORMAT=${t.keyFormat}',
 ].join('\n');
 
 String _ymd(DateTime d) =>
@@ -114,7 +114,7 @@ class _TokenScreenState extends State<TokenScreen> {
   };
 
   Future<void> _pickDate() async {
-    final now = PrioScope.of(context).clock.now();
+    final now = VelvetScope.of(context).clock.now();
     final today = DateTime(now.year, now.month, now.day);
     final picked = await showDatePicker(
       context: context,
@@ -136,7 +136,7 @@ class _TokenScreenState extends State<TokenScreen> {
     final name = tokenName(_name.text);
     final expiry = _expiry;
     if (name == null || expiry == null) return;
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     setState(() {
       _busy = true;
       _error = null;
@@ -324,7 +324,7 @@ class _TokenScreenState extends State<TokenScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        const Text('The agent also needs your encryption key as PRIO_KEY.'),
+        const Text('The agent also needs your encryption key as VELVET_KEY.'),
         const NoteBox(
           text: "This token can't be shown again after you close this.",
           warning: true,

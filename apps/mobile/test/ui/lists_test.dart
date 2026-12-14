@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -70,7 +70,7 @@ Future<void> _drag(
 void main() {
   testWidgets('drag_disabled_outside_my_order', (tester) async {
     final engine = _setup(sort: SortModeDto.title);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _drag(tester, find.text('Call mum'), dy: -150);
     expect(find.byKey(const ValueKey('lifted-row')), findsNothing);
     expect(engine.commands, isEmpty);
@@ -78,7 +78,7 @@ void main() {
 
   testWidgets('drag_reorders_sends_move_task_after', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _drag(tester, find.text('Call mum'), to: find.text('Water plants'));
     expect(
       engine.commands.single,
@@ -91,7 +91,7 @@ void main() {
 
   testWidgets('drag_up_to_top_moves_first', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _drag(tester, find.text('Call mum'), dy: -150);
     expect(
       engine.commands.single,
@@ -104,7 +104,7 @@ void main() {
 
   testWidgets('long_press_lifts_the_row', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     final g = await tester.startGesture(
       tester.getCenter(find.text('Call mum')),
     );
@@ -118,7 +118,7 @@ void main() {
 
   testWidgets('drag_right_indents', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _drag(tester, find.text('Call mum'), dx: 50);
     expect(
       engine.commands.single,
@@ -131,7 +131,7 @@ void main() {
 
   testWidgets('drag_a_subtask_left_outdents_it', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _drag(tester, find.text('Oat'), dx: -50);
     expect(
       engine.commands.single,
@@ -146,7 +146,7 @@ void main() {
     tester,
   ) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _drag(tester, find.text('Buy milk'), to: find.text('Call mum'));
     expect(
       engine.commands.single,
@@ -159,7 +159,7 @@ void main() {
 
   testWidgets('plain_fling_still_switches_tabs', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.drag(find.text('Call mum'), const Offset(-600, 0));
     await tester.pumpAndSettle();
     expect(find.text('Post parcel'), findsOneWidget);
@@ -168,8 +168,8 @@ void main() {
 
   testWidgets('indent_refusal_shows_snackbar', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
-    engine.failNext = const PrioException(
+    await pumpVelvet(tester, engine);
+    engine.failNext = const VelvetException(
       'invalid_input',
       'a repeating task can\'t have subtasks',
     );
@@ -179,7 +179,7 @@ void main() {
 
   testWidgets('rename_list_duplicate_shows_error', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.text('Errands').first);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('More options'));
@@ -190,7 +190,7 @@ void main() {
       find.widgetWithText(TextField, 'Errands').last,
       'Chores',
     );
-    engine.failNext = const PrioException('duplicate_list_name', 'dup');
+    engine.failNext = const VelvetException('duplicate_list_name', 'dup');
     await tester.tap(find.text('Rename'));
     await tester.pumpAndSettle();
     expect(find.text('A list with this name already exists'), findsOneWidget);
@@ -207,7 +207,7 @@ void main() {
     tester,
   ) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     // The default list: the entry is disabled with its explanation.
     await tester.tap(find.byTooltip('More options'));
     await tester.pumpAndSettle();
@@ -247,7 +247,7 @@ void main() {
 
   testWidgets('sort_menu_sets_sort', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Change sort order'));
     await tester.pumpAndSettle();
     expect(find.text('Sort by'), findsOneWidget);
@@ -294,7 +294,7 @@ void main() {
 
   testWidgets('delete_all_completed_confirms', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('More options'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete all completed tasks'));
@@ -314,7 +314,7 @@ void main() {
     tester,
   ) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     // Starred and "New list" do not open it.
     await tester.longPress(find.byIcon(Icons.star).first);
     await tester.pumpAndSettle();

@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/ui/device_io.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/device_io.dart';
 
 import '../support/fake_engine.dart';
 import '../support/fake_io.dart';
@@ -64,16 +64,16 @@ void main() {
     tester,
   ) async {
     var left = 0;
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       _engine(),
       mode: DeviceMode.welcome,
       hooks: AppHooks(onLeftWelcome: () => left++),
     );
-    expect(find.text('Welcome to Prio'), findsOneWidget);
+    expect(find.text('Welcome to Velvet'), findsOneWidget);
     expect(
       find.text(
-        'Sign in to sync your tasks across devices, or use Prio on this '
+        'Sign in to sync your tasks across devices, or use Velvet on this '
         'device only.',
       ),
       findsOneWidget,
@@ -94,11 +94,11 @@ void main() {
     await _tapText(tester, 'Set up with a code');
     expect(_codeField, findsOneWidget);
     await _tapText(tester, 'Back');
-    expect(find.text('Welcome to Prio'), findsOneWidget);
+    expect(find.text('Welcome to Velvet'), findsOneWidget);
 
     await _tapText(tester, 'Use on this device only');
     expect(app.settings.mode, DeviceMode.local);
-    expect(find.text('Welcome to Prio'), findsNothing);
+    expect(find.text('Welcome to Velvet'), findsNothing);
     expect(left, 1);
   });
 
@@ -110,7 +110,7 @@ void main() {
       // A new account has no data for the new key.
       ..answer('checkSessionKey', KeyFoundDto.noData);
     var left = 0;
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       engine,
       mode: DeviceMode.welcome,
@@ -123,7 +123,7 @@ void main() {
     final signup = engine.callsTo('signup').single;
     expect(signup.server, _server);
     expect(signup.args['email'], 'me@example.com');
-    expect(signup.args['deviceName'], 'Prio on test');
+    expect(signup.args['deviceName'], 'Velvet on test');
     expect(signup.args['invite'], isNull);
 
     expect(find.text('Your encryption key, as 24 words:'), findsOneWidget);
@@ -152,7 +152,7 @@ void main() {
     final engine = _engine()..answer('keyWords', _words);
     String? copied;
     // Marked sensitive, through MainActivity (see account_test.dart).
-    const tz = MethodChannel('app.prio/tz');
+    const tz = MethodChannel('app.velvettasks/tz');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(tz, (
       call,
     ) async {
@@ -167,7 +167,7 @@ void main() {
         null,
       ),
     );
-    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Create account');
     await _fill(tester);
     await _tap(tester, _submit);
@@ -189,7 +189,7 @@ void main() {
           suggestions: ['Add another word or two.'],
         ),
       );
-    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Create account');
     await _fill(tester, password: 'password1');
 
@@ -206,7 +206,7 @@ void main() {
 
   testWidgets("under 8 characters can't submit", (tester) async {
     final engine = _engine();
-    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Create account');
     await _fill(tester, password: 'short12');
     expect(find.text('At least 8 characters.'), findsOneWidget);
@@ -243,7 +243,7 @@ void main() {
           push: false,
         ),
       );
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       engine,
       mode: DeviceMode.welcome,
@@ -265,7 +265,7 @@ void main() {
   testWidgets('sign in with the words reaches the board', (tester) async {
     final engine = _engine();
     var left = 0;
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       engine,
       mode: DeviceMode.welcome,
@@ -312,7 +312,7 @@ void main() {
         ),
       )
       ..answer('rejoin', const RejoinDto(changed: true, applied: 3));
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       engine,
       mode: DeviceMode.welcome,
@@ -348,7 +348,7 @@ void main() {
   });
 
   testWidgets('the key field turns off autocorrect', (tester) async {
-    await pumpPrio(tester, _engine(), mode: DeviceMode.welcome);
+    await pumpVelvet(tester, _engine(), mode: DeviceMode.welcome);
     void secret(Finder f) {
       final t = tester.widget<TextField>(f);
       expect(t.autocorrect, isFalse);
@@ -374,7 +374,7 @@ void main() {
     tester,
   ) async {
     final engine = _engine();
-    await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Sign in');
     await _fill(tester);
     await _tap(tester, _submit);
@@ -405,7 +405,7 @@ void main() {
   });
 
   testWidgets('key_field_is_obscured_with_toggle', (tester) async {
-    await pumpPrio(tester, _engine(), mode: DeviceMode.welcome);
+    await pumpVelvet(tester, _engine(), mode: DeviceMode.welcome);
     await _tapText(tester, 'Sign in');
     await _fill(tester);
     await _tap(tester, _submit);
@@ -422,7 +422,7 @@ void main() {
     final engine = _engine()
       ..fail(
         'parseKey',
-        const PrioException(
+        const VelvetException(
           'invalid_input',
           "invalid key: these words have a typo: the checksum "
               "doesn't match",
@@ -430,7 +430,7 @@ void main() {
       )
       ..fail(
         'parseKey',
-        const PrioException(
+        const VelvetException(
           'invalid_input',
           'invalid key: this is a pairing code: use it to set '
               'up the device, not as a key',
@@ -438,12 +438,12 @@ void main() {
       )
       ..fail(
         'checkSessionKey',
-        const PrioException(
+        const VelvetException(
           'wrong_key',
           "This key doesn't unlock this account's tasks.",
         ),
       );
-    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    final app = await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Sign in');
     await _fill(tester);
     await _tap(tester, _submit);
@@ -462,7 +462,7 @@ void main() {
           'match).',
     );
     await tryKey(
-      'prio://pair?x',
+      'velvettasks://pair?x',
       "That isn't a valid key (this is a pairing code: use it to set up the "
           'device, not as a key).',
     );
@@ -484,8 +484,8 @@ void main() {
         'parsePairCode',
         const PairCodeDto.pair(server: _server, grant: 'g1', key: 'raw-key'),
       );
-    final io = FakeDeviceIo()..scanned = 'prio://pair?scanned';
-    final app = await pumpPrio(
+    final io = FakeDeviceIo()..scanned = 'velvettasks://pair?scanned';
+    final app = await pumpVelvet(
       tester,
       engine,
       mode: DeviceMode.welcome,
@@ -496,7 +496,7 @@ void main() {
 
     expect(
       engine.callsTo('parsePairCode').single.args['text'],
-      'prio://pair?scanned',
+      'velvettasks://pair?scanned',
     );
     final redeem = engine.callsTo('redeem').single;
     expect(redeem.server, _server);
@@ -512,19 +512,19 @@ void main() {
     final engine = _engine()
       ..fail(
         'parsePairCode',
-        const PrioException(
+        const VelvetException(
           'invalid_input',
-          'invalid pairing code: not a Prio pairing code',
+          'invalid pairing code: not a Velvet pairing code',
         ),
       );
-    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    final app = await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Set up with a code');
-    await tester.enterText(_codeField, 'prio://join?legacy');
+    await tester.enterText(_codeField, 'velvettasks://join?legacy');
     await tester.pumpAndSettle();
     await _tap(tester, _submit);
 
     expect(
-      find.text("That isn't a valid pairing code (not a Prio pairing code)."),
+      find.text("That isn't a valid pairing code (not a Velvet pairing code)."),
       findsOneWidget,
     );
     expect(_codeField, findsOneWidget); // still on the code form
@@ -537,7 +537,7 @@ void main() {
     tester,
   ) async {
     final engine = _engine();
-    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    final app = await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Sign in');
     await _fill(tester);
     await _tap(tester, _submit);
@@ -570,7 +570,7 @@ void main() {
     expect(_keyField, findsOneWidget);
     GoRouter.of(tester.element(_keyField)).go('/welcome');
     await tester.pumpAndSettle();
-    expect(find.text('Welcome to Prio'), findsOneWidget);
+    expect(find.text('Welcome to Velvet'), findsOneWidget);
     expect(engine.callsTo('logout'), hasLength(4));
     expect(app.settings.mode, DeviceMode.welcome);
     expect(await app.secrets.session.read(), isNull);
@@ -582,9 +582,9 @@ void main() {
     final engine = _engine()
       ..fail(
         'login',
-        const PrioException('sync_unreachable', 'sync server unreachable: x'),
+        const VelvetException('sync_unreachable', 'sync server unreachable: x'),
       );
-    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    final app = await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Sign in');
     await _fill(tester);
     await _tap(tester, _submit);
@@ -606,7 +606,7 @@ void main() {
         version: 't',
         push: false,
       );
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       engine,
       mode: DeviceMode.welcome,
@@ -636,7 +636,7 @@ void main() {
       )
       ..answer('keyWords', _words);
     var left = 0;
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       engine,
       mode: DeviceMode.welcome,
@@ -665,7 +665,7 @@ void main() {
   ) async {
     final engine = _engine()
       ..pendingUploadResult = 'https://old.example.com:8443/sync';
-    final app = await pumpPrio(tester, engine, mode: DeviceMode.welcome);
+    final app = await pumpVelvet(tester, engine, mode: DeviceMode.welcome);
     await _tapText(tester, 'Sign in');
     await _fill(tester);
     await _tap(tester, _submit);
@@ -690,7 +690,7 @@ void main() {
 
   testWidgets('other_account_dialog_shows_the_copy', (tester) async {
     final engine = _engine()..hasLocalDataResult = true;
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       engine,
       mode: DeviceMode.welcome,

@@ -337,7 +337,7 @@ class _ReorderableTasksState extends State<ReorderableTasks>
   Future<void> _end() async {
     final id = _active, to = _target;
     if (id == null) return;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     setState(_clear);
     if (to == null) return;

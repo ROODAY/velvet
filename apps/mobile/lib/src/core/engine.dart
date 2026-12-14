@@ -13,7 +13,7 @@ import '../rust/frb_generated.dart';
 
 /// An error from the Rust core. Match on [kind] (and [code]), never on
 /// [message].
-class PrioException implements Exception {
+class VelvetException implements Exception {
   final String kind;
   final String message;
 
@@ -23,14 +23,14 @@ class PrioException implements Exception {
   /// join refusals.
   final String? code;
 
-  const PrioException(this.kind, this.message, {this.code});
+  const VelvetException(this.kind, this.message, {this.code});
 
-  /// The [PrioException] of a bridge error.
-  factory PrioException.fromBridge(BridgeError e) =>
-      PrioException(e.kind, e.message, code: e.code);
+  /// The [VelvetException] of a bridge error.
+  factory VelvetException.fromBridge(BridgeError e) =>
+      VelvetException(e.kind, e.message, code: e.code);
 
   @override
-  String toString() => 'PrioException($kind): $message';
+  String toString() => 'VelvetException($kind): $message';
 }
 
 /// The engine as the UI sees it. It computes nothing itself: every view model
@@ -56,12 +56,12 @@ abstract class EngineApi {
   /// Whether this device holds a live task or list.
   bool hasLocalData();
 
-  /// The canonical form of a server URL. Throws [PrioException]
+  /// The canonical form of a server URL. Throws [VelvetException]
   /// (`invalid_input`) with the reason.
   String normalizeServer(String url);
 
   /// Asks the core whether saving [rule] on a task with [when] and [deadline]
-  /// would be accepted. Throws [PrioException] with the core's message if not.
+  /// would be accepted. Throws [VelvetException] with the core's message if not.
   void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline);
 
   // ---- accounts (each takes the server; the account routes a token) ----
@@ -152,10 +152,10 @@ abstract class EngineApi {
   /// A key typed or pasted (24 words or raw), as its raw form.
   ParsedKeyDto parseKey(String text);
 
-  /// A `prio://pair` code.
+  /// A `velvettasks://pair` code.
   PairCodeDto parsePairCode(String text);
 
-  /// A `prio://pair` code for [grant] and the raw key [key].
+  /// A `velvettasks://pair` code for [grant] and the raw key [key].
   String pairLink(String server, String grant, String key);
 
   /// Taskwarrior's three sync settings for the agent token [token], the
@@ -215,15 +215,15 @@ Future<void>? _rustInit;
 // "twice", so the retry accepts that state.
 //
 // On iOS the static library is linked into the rust_builder pod's framework,
-// which is named after the pod (rust_lib_prio), not after the crate
-// (prio_mobile) that the bridge's default loader looks for.
+// which is named after the pod (rust_lib_velvet), not after the crate
+// (velvet_mobile) that the bridge's default loader looks for.
 Future<void> _loadRust(ExternalLibrary? l) => RustLib.instance.initialized
     ? Future<void>.value()
     : RustLib.init(
         externalLibrary:
             l ??
             (Platform.isIOS
-                ? ExternalLibrary.open('rust_lib_prio.framework/rust_lib_prio')
+                ? ExternalLibrary.open('rust_lib_velvet.framework/rust_lib_velvet')
                 : null),
       );
 
@@ -247,12 +247,12 @@ Future<void> initRust({
   return run;
 }
 
-/// Runs [f], turning a [BridgeError] into a [PrioException].
+/// Runs [f], turning a [BridgeError] into a [VelvetException].
 T _guard<T>(T Function() f) {
   try {
     return f();
   } on BridgeError catch (e) {
-    throw PrioException.fromBridge(e);
+    throw VelvetException.fromBridge(e);
   }
 }
 
@@ -260,7 +260,7 @@ Future<T> _guardAsync<T>(Future<T> Function() f) async {
   try {
     return await f();
   } on BridgeError catch (e) {
-    throw PrioException.fromBridge(e);
+    throw VelvetException.fromBridge(e);
   }
 }
 
@@ -320,7 +320,7 @@ class RustEngineApi implements EngineApi {
       onError: (Object e, StackTrace st) {
         _source = null;
         controller.addError(
-          e is BridgeError ? PrioException.fromBridge(e) : e,
+          e is BridgeError ? VelvetException.fromBridge(e) : e,
           st,
         );
       },

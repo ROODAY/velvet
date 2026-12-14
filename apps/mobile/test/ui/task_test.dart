@@ -3,12 +3,12 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/ui/task/task_detail_screen.dart';
-import 'package:prio/src/ui/task/date_fields.dart';
-import 'package:prio/src/util/repeat_presets.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/task/task_detail_screen.dart';
+import 'package:velvet/src/ui/task/date_fields.dart';
+import 'package:velvet/src/util/repeat_presets.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -86,7 +86,7 @@ void main() {
     tester,
   ) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     final title = find.widgetWithText(TextField, 'New task');
@@ -107,7 +107,7 @@ void main() {
 
   testWidgets('add_sheet_creates_task_at_top', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     // Save is disabled until there is a title; there is no deadline control.
@@ -147,7 +147,7 @@ void main() {
 
   testWidgets('add_sheet_date_chip_and_next_whole_hour', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Call');
@@ -175,7 +175,7 @@ void main() {
 
   testWidgets('date_dialog_picks_a_day_in_the_next_month', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Call');
@@ -197,7 +197,7 @@ void main() {
 
   Future<void> openDateDialog(WidgetTester tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Call');
@@ -294,7 +294,7 @@ void main() {
 
   testWidgets('add_sheet_discards_draft_after_confirm', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Draft');
@@ -319,7 +319,7 @@ void main() {
   });
 
   testWidgets('add_sheet_without_draft_closes_on_tap_outside', (tester) async {
-    await pumpPrio(tester, _setup());
+    await pumpVelvet(tester, _setup());
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(400, 20));
@@ -332,7 +332,7 @@ void main() {
     tester,
   ) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byIcon(Icons.star).first);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Create new task'));
@@ -348,7 +348,7 @@ void main() {
 
   testWidgets('add_failure_keeps_the_sheet_and_reports', (tester) async {
     final engine = _setup()..failNextRaw = StateError('boom');
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Pay');
@@ -365,7 +365,7 @@ void main() {
 
   testWidgets('checkbox_completes_with_undo_snackbar', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
@@ -380,7 +380,7 @@ void main() {
   });
 
   testWidgets('snackbar_goes_after_four_seconds', (tester) async {
-    await pumpPrio(tester, _setup());
+    await pumpVelvet(tester, _setup());
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
@@ -401,7 +401,7 @@ void main() {
           item('Done thing', id: 'd', completed: true, completedAt: 0),
         ],
       );
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.text('Completed (1)'));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.check));
@@ -411,7 +411,7 @@ void main() {
 
   testWidgets('failed_complete_does_not_stick', (tester) async {
     final engine = _setup()..failNextRaw = StateError('boom');
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
@@ -425,7 +425,7 @@ void main() {
 
   testWidgets('star_button_updates_only_the_star', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Not starred').first);
     await tester.pumpAndSettle();
     final u = engine.commands.single as CommandDto_UpdateTask;
@@ -437,7 +437,7 @@ void main() {
 
   testWidgets('sideways_swipe_switches_tabs_not_complete', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.drag(find.text('Buy milk'), const Offset(-600, 0));
     await tester.pumpAndSettle();
     expect(find.text('Post parcel'), findsOneWidget);
@@ -448,7 +448,7 @@ void main() {
 
   testWidgets('pausing_the_app_saves_the_draft', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(
       find.widgetWithText(TextField, 'Call mum'),
@@ -468,7 +468,7 @@ void main() {
     tester,
   ) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(
       find.widgetWithText(TextField, 'Call mum'),
@@ -486,7 +486,7 @@ void main() {
 
   testWidgets('back_saves_and_empty_title_keeps_previous', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(
       find.widgetWithText(TextField, 'Add details'),
@@ -509,7 +509,7 @@ void main() {
 
   testWidgets('app_bar_back_saves_a_changed_title', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(
       find.widgetWithText(TextField, 'Call mum'),
@@ -523,7 +523,7 @@ void main() {
 
   testWidgets('back_without_changes_sends_nothing', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await _back(tester);
     expect(engine.commands, isEmpty);
@@ -532,7 +532,7 @@ void main() {
 
   testWidgets('failed_save_stays_then_second_back_discards', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(find.widgetWithText(TextField, 'Add details'), 'x');
     engine.failNextRaw = StateError('boom');
@@ -545,11 +545,11 @@ void main() {
 
   testWidgets('repeat_dialog_shows_core_refusal', (tester) async {
     final engine = _setup()
-      ..checkRepeatError = const PrioException(
+      ..checkRepeatError = const VelvetException(
         'invalid_input',
         'a repeating task can\'t have a deadline',
       );
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.tap(find.text('Add date/time'));
     await tester.pumpAndSettle();
@@ -574,7 +574,7 @@ void main() {
 
   testWidgets('repeat_done_returns_rule_and_saves_on_back', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.tap(find.text('Add date/time'));
     await tester.pumpAndSettle();
@@ -607,7 +607,7 @@ void main() {
       repeat: _daily,
     );
     final engine = _setup(extra: [t]);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Water plants');
     expect(find.text('Daily'), findsOneWidget);
     expect(find.text('Add deadline'), findsNothing);
@@ -623,7 +623,7 @@ void main() {
   group('repeats_page_defaults', () {
     Future<void> openFresh(WidgetTester tester) async {
       final engine = _setup();
-      await pumpPrio(tester, engine);
+      await pumpVelvet(tester, engine);
       await _openDetail(tester, 'Call mum');
       await tester.tap(find.text('Add date/time'));
       await tester.pumpAndSettle();
@@ -638,7 +638,7 @@ void main() {
         when: const WhenDto.allDay('2026-12-04'),
         repeat: _daily,
       );
-      await pumpPrio(tester, _setup(extra: [t]));
+      await pumpVelvet(tester, _setup(extra: [t]));
       await _openDetail(tester, 'Water plants');
       await tester.tap(find.text('Daily'));
       await tester.pumpAndSettle();
@@ -790,7 +790,7 @@ void main() {
 
   testWidgets('subtask_add_and_no_repeat_on_subtask', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Buy milk');
     expect(find.text('Oat'), findsOneWidget);
     await tester.tap(find.text('Add subtasks'));
@@ -829,7 +829,7 @@ void main() {
     final engine = _setup(
       extra: [item('Pay rent', id: 'd', deadline: '2026-12-20')],
     );
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     Future<void> check(String task, String reason) async {
       await _openDetail(tester, task);
       await tester.tap(
@@ -854,7 +854,7 @@ void main() {
 
   testWidgets('move_to_list_sends_move_task', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.tap(find.text('My Tasks'));
     await tester.pumpAndSettle();
@@ -876,7 +876,7 @@ void main() {
 
   testWidgets('delete_with_undo', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.tap(find.byTooltip('More options'));
     await tester.pumpAndSettle();
@@ -895,7 +895,7 @@ void main() {
 
   testWidgets('mark_completed_completes_and_leaves', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(find.widgetWithText(TextField, 'Add details'), 'x');
     await tester.tap(find.text('Mark completed'));
@@ -912,7 +912,7 @@ void main() {
   testWidgets('deadline_field_editable', (tester) async {
     final t = item('Report', id: 'r', when: const WhenDto.allDay('2026-12-10'));
     final engine = _setup(extra: [t]);
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Report');
     // The deadline row sits above the date/time row.
     expect(
@@ -936,7 +936,7 @@ void main() {
   testWidgets('deadline_can_be_cleared', (tester) async {
     final d = item('Filed', id: 'f', deadline: '2026-12-20');
     final engine2 = _setup(extra: [d]);
-    await pumpPrio(tester, engine2);
+    await pumpVelvet(tester, engine2);
     await _openDetail(tester, 'Filed');
     await tester.tap(find.byTooltip('Clear deadline'));
     await tester.pumpAndSettle();
@@ -947,7 +947,7 @@ void main() {
 
   testWidgets('deadline_defaults_to_tomorrow_without_a_date', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.tap(find.text('Add deadline'));
     await tester.pumpAndSettle();
@@ -965,7 +965,7 @@ void main() {
       clientId: 'fake-client',
       keyFormat: 2,
     );
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       engine,
       account: account,
@@ -990,7 +990,7 @@ void main() {
 
   testWidgets('new_command_dismisses_undo_snackbar', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -1003,7 +1003,7 @@ void main() {
 
   testWidgets('undo_false_shows_couldnt_undo', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -1018,10 +1018,10 @@ void main() {
 
   testWidgets('fixed_draft_after_failed_save_saves_on_back', (tester) async {
     final engine = _setup();
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(find.widgetWithText(TextField, 'Add details'), 'x');
-    engine.failNext = const PrioException(
+    engine.failNext = const VelvetException(
       'invalid_input',
       "a task with subtasks can't repeat",
     );
@@ -1056,12 +1056,12 @@ void main() {
     final engine = _setup()
       ..refuseCommand = (c) =>
           c is CommandDto_UpdateTask && c.patch.repeat is! PatchRepeat_Keep
-          ? const PrioException(
+          ? const VelvetException(
               'invalid_input',
               "a task with subtasks can't repeat",
             )
           : null;
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(find.widgetWithText(TextField, 'Call mum'), 'Ring');
     await setRepeat(tester);
@@ -1091,12 +1091,12 @@ void main() {
   testWidgets('second_back_discards_when_nothing_else_saves', (tester) async {
     final engine = _setup()
       ..refuseCommand = (c) => c is CommandDto_UpdateTask
-          ? const PrioException(
+          ? const VelvetException(
               'invalid_input',
               "a task with subtasks can't repeat",
             )
           : null;
-    await pumpPrio(tester, engine);
+    await pumpVelvet(tester, engine);
     await _openDetail(tester, 'Call mum');
     await tester.enterText(find.widgetWithText(TextField, 'Call mum'), 'Ring');
     await setRepeat(tester);
@@ -1110,8 +1110,8 @@ void main() {
 
   testWidgets('add_sheet_shows_core_message_for_invalid_input', (tester) async {
     final engine = _setup()
-      ..failNext = const PrioException('invalid_input', 'nope, not valid');
-    await pumpPrio(tester, engine);
+      ..failNext = const VelvetException('invalid_input', 'nope, not valid');
+    await pumpVelvet(tester, engine);
     await tester.tap(find.byTooltip('Create new task'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'New task'), 'T');

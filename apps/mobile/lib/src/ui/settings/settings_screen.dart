@@ -26,7 +26,7 @@ import '../theme.dart';
 import 'export.dart';
 import 'instant_sync_row.dart';
 
-/// Where Prio's source lives (the AGPL's offer of source).
+/// Where Velvet's source lives (the AGPL's offer of source).
 final sourceUrl = Uri.parse('https://github.com/ROODAY/prio');
 
 String _plural(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
@@ -86,7 +86,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 String movedText(String host) =>
-    'Your server moved to $host. Prio now syncs there.';
+    'Your server moved to $host. Velvet now syncs there.';
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _busy = false;
@@ -105,7 +105,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // A move found since Settings was last open is told once, here.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final host = PrioScope.of(context).sync.takeMovedNotice();
+      final host = VelvetScope.of(context).sync.takeMovedNotice();
       if (host != null) {
         showNote(ScaffoldMessenger.of(context), movedText(host));
       }
@@ -116,7 +116,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // Dependencies aren't readable in initState; the scope is stable.
     await Future<void>.value();
     if (!mounted) return;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     try {
       final v = await scope.platform.version();
       if (mounted) setState(() => _version = '${v.name} (${v.code})');
@@ -136,7 +136,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final page = cardColor(Theme.of(context).colorScheme);
     return Scaffold(
       backgroundColor: page,
@@ -170,7 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- Sync ----
 
-  List<Widget> _localSection(PrioScope scope) => [
+  List<Widget> _localSection(VelvetScope scope) => [
     SettingsTile(
       title: 'Turn on sync',
       subtitle: 'Sync is off on this device. Your tasks are stored only here.',
@@ -205,7 +205,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- Reminders and theme ----
 
-  List<Widget> _reminders(PrioScope scope) {
+  List<Widget> _reminders(VelvetScope scope) {
     final minutes = scope.settings.reminderMinutes;
     final label = minutes == null
         ? 'Off'
@@ -221,7 +221,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ];
   }
 
-  Future<void> _pickReminder(PrioScope scope) async {
+  Future<void> _pickReminder(VelvetScope scope) async {
     final current = scope.settings.reminderMinutes;
     final choice = await showDialog<String>(
       context: context,
@@ -252,7 +252,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (t != null) scope.settings.reminderMinutes = t.hour * 60 + t.minute;
   }
 
-  List<Widget> _theme(PrioScope scope) {
+  List<Widget> _theme(VelvetScope scope) {
     String name(ThemeChoice c) => switch (c) {
       ThemeChoice.system => 'System default',
       ThemeChoice.light => 'Light',
@@ -284,7 +284,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- About ----
 
-  List<Widget> _about(PrioScope scope) => [
+  List<Widget> _about(VelvetScope scope) => [
     if (_version case final v?) SettingsTile(title: 'Version', subtitle: v),
     SettingsTile(title: 'Build', subtitle: shortCommit()),
     if (_serverVersion case final v?)
@@ -307,7 +307,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: 'Open-source licenses',
       onTap: () => showLicensePage(
         context: context,
-        applicationName: 'Prio',
+        applicationName: 'Velvet',
         applicationLegalese: 'AGPL-3.0-only',
       ),
     ),
@@ -315,7 +315,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- Data ----
 
-  List<Widget> _data(PrioScope scope) => [
+  List<Widget> _data(VelvetScope scope) => [
     SettingsTile(
       icon: Icons.file_upload_outlined,
       title: 'Import Google Tasks',
@@ -332,7 +332,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ),
   ];
 
-  Future<void> _import(PrioScope scope) async {
+  Future<void> _import(VelvetScope scope) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
@@ -357,7 +357,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _export(PrioScope scope) async {
+  Future<void> _export(VelvetScope scope) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
@@ -371,7 +371,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 /// Settings → Sync on a device with an account:
 /// the status and Sync now, what to do about a status that needs it, and who
 /// is signed in with "Account and devices". Signed out: Sign in again (to the
-/// same account), use Prio on this device only, or remove this device's
+/// same account), use Velvet on this device only, or remove this device's
 /// data. The port of the web's `SyncedPanel`. Changing server is signing out
 /// and signing in elsewhere.
 class SyncSection extends StatefulWidget {
@@ -395,7 +395,7 @@ class _SyncSectionState extends State<SyncSection> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     if (scope.sync != _sync) {
       _sync?.removeListener(_changed);
       _sync = scope.sync..addListener(_changed);
@@ -426,7 +426,7 @@ class _SyncSectionState extends State<SyncSection> {
     final n = ++_reads;
     AccountState? a;
     try {
-      a = await PrioScope.of(context).accounts.account();
+      a = await VelvetScope.of(context).accounts.account();
     } on Object {
       a = null;
     }
@@ -439,7 +439,7 @@ class _SyncSectionState extends State<SyncSection> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final sync = scope.sync;
     final last = sync.lastSynced;
     final since = last == null
@@ -507,7 +507,7 @@ class _SyncSectionState extends State<SyncSection> {
   }
 
   Future<void> _localOnly() async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     try {
       await scope.accounts.chooseLocalOnly();
@@ -586,7 +586,7 @@ class _MismatchOffer extends StatefulWidget {
 class _MismatchOfferState extends State<_MismatchOffer>
     with _Op<_MismatchOffer> {
   Future<void> _resolve(JoinModeDto mode) async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final n = await run(() => scope.accounts.resolveSession(mode));
     if (n != null && n > 0) showNote(messenger, changesAdded(n));
@@ -594,7 +594,7 @@ class _MismatchOfferState extends State<_MismatchOffer>
 
   @override
   Widget build(BuildContext context) {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -623,7 +623,7 @@ class _UploadOffer extends StatefulWidget {
 class _UploadOfferState extends State<_UploadOffer> with _Op<_UploadOffer> {
   @override
   Widget build(BuildContext context) {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -651,7 +651,7 @@ class SettingsSignIn extends StatefulWidget {
 }
 
 class _SettingsSignInState extends State<SettingsSignIn> {
-  late final AppSettings _settings = PrioScope.of(context).settings;
+  late final AppSettings _settings = VelvetScope.of(context).settings;
   late final AccountRecord? _account = _settings.account;
   late final String? _server = _settings.serverUrl;
 

@@ -2,7 +2,7 @@
 // plain 72 dp ColoredBoxes, scrolled with the same flings and timing code. It
 // shows the renderer's floor on the device (an emulator's software GPU costs
 // about the same per frame whatever is drawn). Prints `E2E-PERF control ...`;
-// asserts nothing. Gated by PRIO_PERF like perf_test.dart.
+// asserts nothing. Gated by VELVET_PERF like perf_test.dart.
 @Timeout(Duration(minutes: 5))
 library;
 
@@ -25,8 +25,8 @@ void main() {
     );
     return;
   }
-  if (!const bool.fromEnvironment('PRIO_PERF')) {
-    testWidgets('perf control (needs PRIO_PERF)', (_) async {}, skip: true);
+  if (!const bool.fromEnvironment('VELVET_PERF')) {
+    testWidgets('perf control (needs VELVET_PERF)', (_) async {}, skip: true);
     return;
   }
   loggedTestWidgets('control_scroll_floor', (tester) async {
