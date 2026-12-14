@@ -5,6 +5,7 @@ import '../account/signin.dart';
 import '../core/engine.dart';
 import '../rust/api/types.dart';
 import '../platform/platform_info.dart';
+import '../push/push_service.dart';
 import '../reminders/permissions.dart';
 import '../state/clock.dart';
 import '../state/secret_store.dart';
@@ -109,6 +110,7 @@ class PrioScope extends InheritedWidget {
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
     this.permissions,
+    this.push,
     required super.child,
   });
 
@@ -142,6 +144,9 @@ class PrioScope extends InheritedWidget {
   /// do not need them.
   final Permissions? permissions;
 
+  /// Instant sync; null in tests that do not need it (no row).
+  final PushService? push;
+
   static PrioScope of(BuildContext context) {
     final s = context.dependOnInheritedWidgetOfExactType<PrioScope>();
     assert(s != null, 'No PrioScope above this context');
@@ -162,5 +167,6 @@ class PrioScope extends InheritedWidget {
       platform != old.platform ||
       hooks != old.hooks ||
       actions != old.actions ||
-      permissions != old.permissions;
+      permissions != old.permissions ||
+      push != old.push;
 }

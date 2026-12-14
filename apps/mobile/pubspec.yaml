@@ -53,6 +53,7 @@ dependencies:
   permission_handler: 12.0.1
   workmanager: 0.10.10
   url_launcher: 6.3.2
+  unifiedpush: 6.2.1
 
 dev_dependencies:
   flutter_test:
@@ -69,6 +70,14 @@ dev_dependencies:
   freezed: ^3.2.5
   build_runner: ^2.15.1
   fake_async: 1.3.3
+
+# unifiedpush needs its Linux half only to resolve; the real one builds
+# webcrypto's native code (CMake and NASM) on every host. See
+# third_party/unifiedpush_linux.
+dependency_overrides:
+  unifiedpush_android: 3.4.1
+  unifiedpush_linux:
+    path: third_party/unifiedpush_linux
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/engine.dart';
+import '../push/push_service.dart';
 import '../rust/api/types.dart';
 import '../state/clock.dart';
 import '../state/secret_store.dart';
@@ -203,6 +204,9 @@ class AccountService {
   final SignIn signIn;
   final Clock clock;
 
+  /// Instant sync, turned off when the device leaves its account.
+  final PushService? push;
+
   AccountService({
     required this.engine,
     required this.settings,
@@ -210,6 +214,7 @@ class AccountService {
     required this.sync,
     required this.signIn,
     this.clock = const Clock(),
+    this.push,
   });
 
   bool _busy = false;
@@ -293,11 +298,13 @@ class AccountService {
 
   /// Runs a [SignIn] step ([f]) with the sync held. A sign-in that ends
   /// stored ([DoneStep], [UnconfirmedStep]) is synced next.
-  Future<SignInStep> signInOp(Future<SignInStep> Function() f) {
-    return _held(
+  Future<SignInStep> signInOp(Future<SignInStep> Function() f) async {
+    final step = await _held(
       f,
       syncIf: (step) => step is DoneStep || step is UnconfirmedStep,
     );
+    if (step is DoneStep) unawaited(push?.start());
+    return step;
   }
 
   /// Signs this device out: the session is revoked (best effort) and
@@ -305,6 +312,8 @@ class AccountService {
   /// secret and the account's preferences go too: the app shows Welcome.
   Future<void> signOut({required bool removeData}) => _held(() async {
     await signIn.cancel();
+    // While the session still exists, so the server's registration goes too.
+    await push?.disable(unregisterServer: true);
     final server = settings.serverUrl;
     final token = await secrets.session.read();
     if (server != null && token != null) {
@@ -525,6 +534,7 @@ class AccountService {
     () => _withSession((x) async {
       await engine.deleteAccount(x.server, x.token, password);
       await forgetAccount(settings, secrets, dropPending: true);
+      await push?.disable(unregisterServer: false);
     }),
   );
 
@@ -568,8 +578,10 @@ class AccountService {
 
   /// "Use on this device only" (see `chooseLocalOnly` in session_sync.dart):
   /// a signed-in device is refused with a [StateError].
-  Future<void> chooseLocalOnly() =>
-      _held(() => session_sync.chooseLocalOnly(settings, secrets));
+  Future<void> chooseLocalOnly() => _held(() async {
+    await session_sync.chooseLocalOnly(settings, secrets);
+    await push?.disable(unregisterServer: false);
+  });
 }
 
 /// An error's kind or type, for a log line (never its message).

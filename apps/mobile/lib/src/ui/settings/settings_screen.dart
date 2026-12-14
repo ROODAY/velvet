@@ -24,6 +24,7 @@ import '../onboarding/mismatch_choices.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'export.dart';
+import 'instant_sync_row.dart';
 
 /// Where Prio's source lives (the AGPL's offer of source).
 final sourceUrl = Uri.parse('https://github.com/ROODAY/prio');
@@ -476,6 +477,7 @@ class _SyncSectionState extends State<SyncSection> {
                 'Signed in as ${account.email} on ${hostOf(account.server)}',
             onTap: () => context.push('/settings/account'),
           ),
+        if (signedIn && scope.push != null) InstantSyncRow(scope.push!),
         if (_loaded && !signedIn) ...[
           SettingsTile(
             icon: Icons.login,

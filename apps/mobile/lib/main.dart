@@ -21,6 +21,7 @@ import 'src/boot_guard.dart';
 import 'src/core/engine.dart';
 import 'src/debug_seed.dart';
 import 'src/platform/platform_info.dart';
+import 'src/push/push_service.dart';
 import 'src/reminders/notification_responder.dart';
 import 'src/reminders/notifier.dart';
 import 'src/reminders/permissions.dart';
@@ -135,6 +136,12 @@ Future<void> _start(Directory dir, String deviceZone) async {
     secrets: secrets,
     deviceName: () => name,
   );
+  final push = PushService(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    platform: const PlatformInfo(),
+  );
   final accounts = AccountService(
     engine: engine,
     settings: settings,
@@ -142,6 +149,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
     sync: sync,
     signIn: signIn,
     clock: clock,
+    push: push,
   );
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
   // A new zone changes what "today" is; the engine's index may not change, so
@@ -238,6 +246,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
       accounts: accounts,
       signIn: signIn,
       permissions: permissions,
+      push: push,
       navigatorKey: navKey,
       hooks: AppHooks(
         onLeftWelcome: () => unawaited(permissions.ensureNotifications()),
@@ -252,6 +261,8 @@ Future<void> _start(Directory dir, String deviceZone) async {
   // first plan ran before there was a screen to ask for permissions on, so it
   // runs again here.
   WidgetsBinding.instance.addPostFrameCallback((_) async {
+    // Instant sync, once the session is known; it never holds up anything.
+    unawaited(push.start().catchError((_) {}));
     try {
       await notifier
           .init(responder.handle, onBackground: reminderBackgroundHandler)
@@ -283,6 +294,7 @@ class PrioApp extends StatefulWidget {
   final AppHooks hooks;
   final TaskActions actions;
   final Permissions? permissions;
+  final PushService? push;
   final GlobalKey<NavigatorState>? navigatorKey;
 
   const PrioApp({
@@ -300,6 +312,7 @@ class PrioApp extends StatefulWidget {
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
     this.permissions,
+    this.push,
     this.navigatorKey,
   });
 
@@ -495,6 +508,7 @@ class _PrioAppState extends State<PrioApp> {
             hooks: widget.hooks,
             actions: widget.actions,
             permissions: widget.permissions,
+            push: widget.push,
             child: child!,
           ),
         ),

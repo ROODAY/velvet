@@ -318,6 +318,33 @@ class FakeEngineApi implements EngineApi {
   );
 
   @override
+  Future<void> pushRegister(
+    String server,
+    String token,
+    String endpoint,
+    String p256dh,
+    String auth,
+  ) => _nextAsync(
+    FakeCall(
+      'pushRegister',
+      server: server,
+      args: {
+        'token': token,
+        'endpoint': endpoint,
+        'p256dh': p256dh,
+        'auth': auth,
+      },
+    ),
+    () {},
+  );
+
+  @override
+  Future<void> pushUnregister(String server, String token) => _nextAsync(
+    FakeCall('pushUnregister', server: server, args: {'token': token}),
+    () {},
+  );
+
+  @override
   Future<MeDto> me(String server, String token) => _nextAsync(
     FakeCall('me', server: server, args: {'token': token}),
     () =>

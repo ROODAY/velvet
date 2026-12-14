@@ -6,6 +6,7 @@ import 'package:prio/src/account/signin.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:prio/src/platform/platform_info.dart';
+import 'package:prio/src/push/push_service.dart';
 import 'package:prio/src/reminders/permissions.dart';
 import 'package:prio/src/rust/api/types.dart';
 import 'package:prio/src/state/secret_store.dart';
@@ -121,6 +122,7 @@ Future<TestApp> pumpPrio(
   AppHooks hooks = const AppHooks(),
   MemorySecretBackend? backend,
   Permissions? permissions,
+  PushService? push,
   GlobalKey<NavigatorState>? navigatorKey,
 }) async {
   tzdata.initializeTimeZones();
@@ -165,6 +167,7 @@ Future<TestApp> pumpPrio(
     sync: sync,
     signIn: signIn,
     clock: clock,
+    push: push,
   );
   await tester.pumpWidget(
     _Owner(
@@ -185,6 +188,7 @@ Future<TestApp> pumpPrio(
         platform: platform ?? FakePlatformInfo(),
         hooks: hooks,
         permissions: permissions,
+        push: push,
         navigatorKey: navigatorKey,
       ),
     ),

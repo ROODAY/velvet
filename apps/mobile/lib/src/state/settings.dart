@@ -248,6 +248,15 @@ class AppSettings extends ChangeNotifier {
   bool get askedBatteryOpt => _prefs.getBool('askedBatteryOpt') ?? false;
   set askedBatteryOpt(bool v) => _put('askedBatteryOpt', v);
 
+  /// Instant sync (UnifiedPush) is wanted; on until the person turns it off.
+  bool get instantSync => _prefs.getBool('instantSync') ?? true;
+  set instantSync(bool v) => _put('instantSync', v);
+
+  /// When (ms since the epoch) this device last registered its push
+  /// endpoint with the server; null before any.
+  int? get lastPushRegister => _prefs.getInt('lastPushRegister');
+  set lastPushRegister(int? v) => _put('lastPushRegister', v);
+
   bool get askedNotifications => _prefs.getBool('askedNotifications') ?? false;
   set askedNotifications(bool v) => _put('askedNotifications', v);
 }

@@ -71,10 +71,5 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https"/>
         </intent>
-        <!-- UnifiedPush distributors: lets Settings show the chosen one's name
-             (Android 11+ package visibility). -->
-        <intent>
-            <action android:name="org.unifiedpush.android.distributor.REGISTER"/>
-        </intent>
     </queries>
 </manifest>
