@@ -218,3 +218,18 @@ async fn a_client_that_leaves_frees_its_slot() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+#[tokio::test]
+async fn a_revoked_session_hears_one_goodbye_sync() {
+    let server = TestServer::start(|c| c.limits.liveness_check = Duration::from_secs(60)).await;
+    let (account, a, b, client) = two_devices(&server).await;
+    let mut from_b = open(&server, &b).await;
+    let b_id = server.db.sessions(account.id).await.unwrap()[1].id;
+    assert!(server.db.revoke_session(b_id).await.unwrap());
+
+    // The upload's `sync` finds the session dead: one goodbye, then the end.
+    let resp = add_version(&server.s(&a), client, Uuid::nil()).await;
+    assert_eq!(resp.status(), 200);
+    assert!(from_b.ends_within(Duration::from_secs(2)).await);
+    assert_eq!(from_b.syncs(), 1, "{:?}", from_b.text);
+}

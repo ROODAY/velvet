@@ -772,7 +772,6 @@ async fn password(State(state): State<Arc<AppState>>, req: Request) -> ApiResult
     password_rules(&state, &body.new_password)?;
     check_password(&state, &parts, &caller.account, body.password).await?;
     let phc = hash(&state, body.new_password).await?;
-    state.db.set_password(caller.account.id, &phc).await?;
     let ids = session_ids(
         &state,
         caller.account.id,
@@ -781,6 +780,7 @@ async fn password(State(state): State<Arc<AppState>>, req: Request) -> ApiResult
     )
     .await?;
     let notice = Notice::prepare(&state, ids).await;
+    state.db.set_password(caller.account.id, &phc).await?;
     state
         .db
         .revoke_listed(caller.account.id, &body.revoke, caller.session.id)
@@ -914,10 +914,10 @@ async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiRes
         .await?
         .ok_or_else(token_invalid)?;
     let phc = hash(&state, body.new_password).await?;
-    state.db.set_password(taken.account_id, &phc).await?;
-    confirm_address(&state, taken.account_id).await?;
     let ids = session_ids(&state, taken.account_id, 0, None).await?;
     let notice = Notice::prepare(&state, ids).await;
+    state.db.set_password(taken.account_id, &phc).await?;
+    confirm_address(&state, taken.account_id).await?;
     state.db.revoke_sessions(taken.account_id, None).await?;
     notice.send(&state);
     state

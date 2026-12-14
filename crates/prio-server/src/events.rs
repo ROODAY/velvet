@@ -287,10 +287,16 @@ async fn run(
                 Some(Msg::Sync) => {
                     if last_sent.is_some_and(|t| t + coalesce > Instant::now()) {
                         pending = true;
-                    } else if alive().await && say(SYNC) {
+                    } else if alive().await {
+                        if !say(SYNC) {
+                            break;
+                        }
                         pending = false;
                         last_sent = Some(Instant::now());
                     } else {
+                        // Revoked (a kick's `Final` may be queued behind
+                        // this): the goodbye is sent here, once.
+                        say(SYNC);
                         break;
                     }
                 }
@@ -312,9 +318,13 @@ async fn run(
             }
             _ = tokio::time::sleep_until(window_end), if pending => {
                 pending = false;
-                if alive().await && say(SYNC) {
+                if alive().await {
+                    if !say(SYNC) {
+                        break;
+                    }
                     last_sent = Some(Instant::now());
                 } else {
+                    say(SYNC);
                     break;
                 }
             }
