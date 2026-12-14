@@ -463,12 +463,17 @@ ntfy_apk() {
   NTFY_APK="$(cygpath -m "$NTFY_APK" 2> /dev/null || echo "$NTFY_APK")"
 }
 # Waits (about 40 s) until the screen has a node whose attribute $1 is $2,
-# then taps it.
+# then taps it. A system "isn't responding" dialog (CI's emulator: the
+# launcher, after a cold boot) covers the screen until someone answers it, so
+# "Wait" is tapped when it shows. On failure the screen's labels go to stderr.
 tap_when() { # <attribute> <value>
   for _ in $(seq 20); do
     tap_node "$1" "$2" && return 0
+    tap_node resource-id android:id/aerr_wait || true
     sleep 2
   done
+  echo "the screen:" >&2
+  ui | grep -o -E '(text|content-desc|resource-id)="[^"]+"' >&2 || true
   fail "nothing with $1=\"$2\" on the screen"
 }
 # Installs the ntfy app on the phone with its default server set to the local
