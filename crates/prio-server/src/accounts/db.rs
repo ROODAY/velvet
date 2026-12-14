@@ -22,7 +22,7 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Version 1. `registrations` is prio-push's table, kept as it was (and kept
 /// with its rows when an older database is opened); version 2 rekeys it to
@@ -150,6 +150,16 @@ const SCHEMA_V4: &str = "
         reason TEXT NOT NULL,
         created_ms INTEGER NOT NULL
     );
+";
+
+/// Version 5: registrations carry the subscription's keys (Web Push
+/// encryption), so those without are dropped, and the server keeps its VAPID
+/// signing key in `server_keys`.
+const SCHEMA_V5: &str = "
+    DELETE FROM registrations;
+    ALTER TABLE registrations ADD COLUMN p256dh BLOB NOT NULL DEFAULT x'';
+    ALTER TABLE registrations ADD COLUMN auth BLOB NOT NULL DEFAULT x'';
+    CREATE TABLE server_keys (name TEXT PRIMARY KEY, value BLOB NOT NULL);
 ";
 
 /// The key format every account is on (the only one since 0.5).
@@ -554,6 +564,9 @@ impl Db {
             if version < 4 {
                 tx.execute_batch(SCHEMA_V4)?;
             }
+            if version < 5 {
+                tx.execute_batch(SCHEMA_V5)?;
+            }
             tx.execute("DELETE FROM schema_version", [])?;
             tx.execute(
                 "INSERT INTO schema_version (version) VALUES (?1)",
@@ -564,6 +577,33 @@ impl Db {
         Ok(Db {
             conn: Arc::new(Mutex::new(conn)),
         })
+    }
+
+    /// The server's VAPID signing key (PKCS#8), made and stored on first use.
+    /// Blocking: called once while the server is built.
+    pub(crate) fn vapid_key(&self) -> Result<Vec<u8>> {
+        let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let found: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT value FROM server_keys WHERE name = 'vapid'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let key = match found {
+            Some(key) => key,
+            None => {
+                let key = crate::webpush::VapidKey::generate().pkcs8().to_vec();
+                tx.execute(
+                    "INSERT INTO server_keys (name, value) VALUES ('vapid', ?1)",
+                    [&key],
+                )?;
+                key
+            }
+        };
+        tx.commit()?;
+        Ok(key)
     }
 
     /// Runs `f` on the connection off the async runtime.
@@ -906,6 +946,22 @@ impl Db {
                 email_tokens: dead("email_tokens")?,
                 grants: dead("pairing_grants")?,
             })
+        })
+        .await
+    }
+
+    /// The ids of the sessions [`Db::delete_dead_rows`] would delete for
+    /// having expired at `now_ms`.
+    pub async fn expired_session_ids(&self, now_ms: i64) -> Result<Vec<i64>> {
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM sessions
+                 WHERE kind IN ('token', 'device') AND expires_ms IS NOT NULL AND expires_ms < ?1",
+            )?;
+            let ids = stmt
+                .query_map([now_ms], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            Ok(ids)
         })
         .await
     }
@@ -2231,6 +2287,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upgrade_from_4_adds_push_keys_and_drops_registrations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF;
+                 {SCHEMA_V1}{SCHEMA_V2}{SCHEMA_V3}{SCHEMA_V4}
+                 CREATE TABLE schema_version (version INTEGER NOT NULL);
+                 INSERT INTO schema_version (version) VALUES (4);
+                 INSERT INTO registrations
+                     (account_id, session_id, transport, endpoint, updated_at, seq)
+                     VALUES (1, 1, 'unifiedpush', 'https://push.example.com/x', 0, 1);"
+            ))
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let conn = db.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            assert_eq!(schema_version(&conn), 5);
+            let regs: i64 = conn
+                .query_row("SELECT COUNT(*) FROM registrations", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(regs, 0);
+            // The new columns and table are there.
+            conn.execute("SELECT p256dh, auth FROM registrations", [])
+                .unwrap();
+            conn.execute("SELECT name, value FROM server_keys", [])
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn vapid_key_is_created_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        let db = Db::open(&path).unwrap();
+        let first = db.vapid_key().unwrap();
+        assert_eq!(db.vapid_key().unwrap(), first);
+        crate::webpush::VapidKey::from_pkcs8(&first).expect("a usable key");
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.vapid_key().unwrap(), first);
+    }
+
+    #[tokio::test]
     async fn upgrade_from_3_gives_every_account_a_distinct_uid() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prio-server.sqlite3");
@@ -2256,7 +2361,7 @@ mod tests {
         let conn = db.conn.clone();
         tokio::task::spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), 4);
+            assert_eq!(schema_version(&conn), SCHEMA_VERSION);
             let names = |kind: &str| -> Vec<String> {
                 let mut stmt = conn
                     .prepare("SELECT name FROM sqlite_master WHERE type = ?1")

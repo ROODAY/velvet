@@ -230,6 +230,7 @@ void main() {
           smtp: false,
           emailConfirmation: false,
           version: 't',
+          push: false,
         ),
       )
       ..answer(
@@ -239,6 +240,7 @@ void main() {
           smtp: false,
           emailConfirmation: false,
           version: 't',
+          push: false,
         ),
       );
     await pumpPrio(
@@ -602,6 +604,7 @@ void main() {
         smtp: true,
         emailConfirmation: false,
         version: 't',
+        push: false,
       );
     await pumpPrio(
       tester,
@@ -629,6 +632,7 @@ void main() {
         smtp: true,
         emailConfirmation: true,
         version: 't',
+        push: false,
       )
       ..answer('keyWords', _words);
     var left = 0;

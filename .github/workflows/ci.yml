@@ -260,6 +260,7 @@ jobs:
           load: true
           push: false
           tags: prio-web:ci
+          build-args: PRIO_COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke test the image
@@ -329,6 +330,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: PRIO_COMMIT=${{ github.sha }}
           cache-from: type=gha
 
   server-image:
@@ -469,7 +471,7 @@ jobs:
       # 12 minutes; pull requests get the emulator job's debug build instead.
       - name: Build unsigned release APKs
         if: github.event_name == 'push'
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --release --split-per-abi --dart-define=PRIO_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
 
   android-release:
@@ -531,7 +533,7 @@ jobs:
       - run: flutter pub get
         working-directory: apps/mobile
       - name: Build signed release APKs
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --release --split-per-abi --dart-define=PRIO_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
       - name: Remove the signing config
         if: always()
@@ -600,14 +602,18 @@ jobs:
     # scenarios at 600 s = 2400 s (40 min) in the worst case. Plus 30 min for
     # setup (debug build, toolchains), the emulator boot and one boot retry:
     # 70 min. The others are shorter (smoke-reminders 25 min, sync-a 29 min,
-    # sync-b 32 min, accounts 32 min, perf 30 min, integration 25 min).
+    # sync-b 32 min, accounts 32 min, instant-sync 20 min, perf 30 min,
+    # integration 25 min). instant-sync runs ntfy in a container that the
+    # scenario starts itself (tool/e2e.sh, pinned image) and downloads the
+    # pinned ntfy Android app (SHA-256 checked there); it uses the debug app
+    # built above.
     timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         # The emulator perf budgets (three profile builds) run on pushes to
         # main only; the host `perf` job still runs everywhere.
-        group: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["integration","smoke-reminders","sync-a","sync-b","accounts","workers","perf"]' || '["integration","smoke-reminders","sync-a","sync-b","accounts","workers"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["integration","smoke-reminders","sync-a","sync-b","accounts","instant-sync","workers","perf"]' || '["integration","smoke-reminders","sync-a","sync-b","accounts","instant-sync","workers"]') }}
     steps:
       # The emulator image, the NDK, the Rust builds and Gradle together
       # can exhaust the runner's free disk, which kills the runner mid-build.
@@ -676,7 +682,7 @@ jobs:
           restore-keys: |
             cargokit-android-debug-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
       - name: Build the debug app before the emulator starts
-        run: flutter build apk --debug --target-platform android-x64
+        run: flutter build apk --debug --target-platform android-x64 --dart-define=PRIO_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
       - name: Save the Android Rust build (main only)
         if: github.ref == 'refs/heads/main' && steps.cargokit-cache.outputs.cache-hit != 'true'

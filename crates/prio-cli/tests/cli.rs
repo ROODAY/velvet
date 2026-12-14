@@ -207,7 +207,7 @@ fn join_with_a_bare_key_stores_nothing() {
     prio(b.path(), &["add", "from b"]);
     let key = prio_core::key::EncryptionKey::generate().to_raw();
     remember_secret(&key);
-    let err = fail(b.path(), &["join", &key, "--keep-server"]);
+    let err = fail(b.path(), &["join", "--keep-server", "--", &key]);
     assert!(err.contains("Use `prio login` with a key"), "{err}");
     assert!(!b.path().join("session.token").exists());
     assert!(!b.path().join("last_client_id").exists());

@@ -7,11 +7,15 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{Endpoint, TestServer, add_version, now_ms};
+use prio_core::account::{AccountApi, ReqwestHttp};
 use prio_core::engine::{Command, Engine, EngineConfig};
+use prio_core::sync::{ServerUrl, Session};
 use prio_core::test_support::{PlainClient, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
+use prio_server::PUSH_BODY;
 use prio_server::sync::storage::SyncStorage;
+use prio_server::testing::Receiver;
 use prio_server::{Config, SignupMode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -771,6 +775,24 @@ async fn taskwarrior_switch_is_gone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn info_offers_push_with_the_vapid_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let key_of = |info: &Answer| {
+        assert_eq!(info.body["push"], json!(true));
+        info.body["vapid_public_key"].as_str().unwrap().to_string()
+    };
+    let first = {
+        let s = open_in(dir.path()).await;
+        key_of(&get(&s, "info", None).await)
+    };
+    let bytes = common::b64url_decode(&first);
+    assert_eq!((bytes.len(), bytes[0]), (65, 0x04));
+    // The same key after a restart on the same data dir.
+    let s = open_in(dir.path()).await;
+    assert_eq!(key_of(&get(&s, "info", None).await), first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn revoking_a_session_drops_its_push_registration() {
     let s = open().await;
     let ep = Endpoint::start().await;
@@ -797,11 +819,14 @@ async fn revoking_a_session_drops_its_push_registration() {
     assert_eq!(revoked.status, 204);
     assert!(s.registered(account.id).await.is_empty());
 
-    // Nobody is pushed any more.
+    // The revoked laptop was told to sync once; the phone signed itself
+    // out and got nothing. Uploads push neither.
+    tokio::time::sleep(SETTLE).await;
     let up = add_version(&s.s(&device), client, Uuid::nil()).await;
     assert_eq!(up.status(), 200);
     tokio::time::sleep(SETTLE).await;
-    assert_eq!(ep.count("ok-phone") + ep.count("ok-laptop"), 0);
+    assert_eq!(ep.count("ok-phone"), 0);
+    assert_eq!(ep.count("ok-laptop"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1041,4 +1066,59 @@ async fn a_failed_purge_after_a_rotation_abort_is_retried_by_the_sweeper() {
     assert!(!has_versions(dir.path(), pending).await);
     assert!(has_versions(dir.path(), old).await);
     assert!(s.db.pending_purges().await.unwrap().is_empty());
+}
+
+/// `AccountApi::push_register` / `push_unregister` against the server: a
+/// registered session gets a decryptable push when another session uploads,
+/// and none after unregistering.
+#[tokio::test]
+async fn core_push_register_round_trip() {
+    let server = TestServer::start(|_| {}).await;
+    let endpoint = Endpoint::start().await;
+    let client = Uuid::new_v4();
+    let account = server.account(client).await;
+    let (_, a) = server.session(&account).await;
+    let (_, b) = server.session(&account).await;
+    let api = AccountApi::new(
+        ServerUrl::parse(&server.base).unwrap(),
+        ReqwestHttp::new().unwrap(),
+    );
+    let session = Session::new(b.clone()).unwrap();
+
+    let receiver = Receiver::new();
+    api.push_register(
+        &session,
+        &endpoint.url("dev"),
+        &receiver.p256dh(),
+        &receiver.auth(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.registered(account.id).await.len(), 1);
+
+    let resp = add_version(&server.s(&a), client, Uuid::nil()).await;
+    assert_eq!(resp.status(), 200);
+    let first = common::version_id(&resp);
+    endpoint.wait_for("dev", 1).await;
+    assert_eq!(
+        endpoint.hits("dev")[0].decrypt(receiver),
+        PUSH_BODY.as_bytes()
+    );
+
+    api.push_unregister(&session).await.unwrap();
+    assert!(server.registered(account.id).await.is_empty());
+    let resp = add_version(&server.s(&a), client, first).await;
+    assert_eq!(resp.status(), 200);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(endpoint.count("dev"), 1);
+
+    // Bad keys are the server's 400.
+    let err = api
+        .push_register(&session, &endpoint.url("dev"), "nope", "nope")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, prio_core::PrioError::Account { status: 400, .. }),
+        "{err:?}"
+    );
 }

@@ -14,6 +14,7 @@ services:
       - "443:443/udp" # HTTP/3
     environment:
       PRIO_DOMAIN: ${PRIO_DOMAIN:?set PRIO_DOMAIN in .env, for example PRIO_DOMAIN=tasks.example.com}
+      PRIO_NTFY_DOMAIN: ${PRIO_NTFY_DOMAIN:-} # only for the optional ntfy block in the Caddyfile
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data # certificates: keep this volume
@@ -24,7 +25,7 @@ services:
 
   # The web app: static files only, no data and no settings.
   web:
-    image: ghcr.io/rooday/prio-web:0.6.0
+    image: ghcr.io/rooday/prio-web:0.7.0
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
@@ -34,7 +35,7 @@ services:
 
   # prio-server: accounts and sync. It stores only encrypted task data.
   server:
-    image: ghcr.io/rooday/prio-server:0.6.0
+    image: ghcr.io/rooday/prio-server:0.7.0
     restart: unless-stopped
     environment:
       # The web app's address. Every emailed or printed link opens it.
@@ -48,6 +49,11 @@ services:
       REQUIRE_EMAIL_CONFIRMATION: ${PRIO_REQUIRE_EMAIL_CONFIRMATION:-true}
       # Caddy sets X-Forwarded-For, so rate limits see the real client address.
       TRUST_FORWARDED: "true"
+      # Instant sync through ntfy (optional; see the ntfy service below).
+      # Which push hosts a device may register: your ntfy's host, or ntfy.sh
+      # for the public one. Empty allows any host (docs/self-hosting.md,
+      # "Instant sync").
+      ENDPOINT_HOSTS: ${PRIO_ENDPOINT_HOSTS:-}
     healthcheck:
       test: ["CMD", "/usr/local/bin/prio-server", "healthcheck"]
       interval: 30s
@@ -56,7 +62,37 @@ services:
     volumes:
       - sync-data:/data # accounts and tasks: back this up
 
+  # Optional: ntfy, a self-hosted UnifiedPush server for instant sync on
+  # Android. Off unless you enable its profile:
+  #   COMPOSE_PROFILES=ntfy in .env (or `docker compose --profile ntfy up -d`),
+  # with PRIO_NTFY_DOMAIN set, the ntfy block in the Caddyfile uncommented, and
+  # PRIO_ENDPOINT_HOSTS set to the same host. Guide: docs/self-hosting.md,
+  # "Instant sync". Skip all of this to use the public ntfy.sh instead.
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+    profiles: ["ntfy"]
+    restart: unless-stopped
+    command: ["serve"]
+    environment:
+      NTFY_BASE_URL: https://${PRIO_NTFY_DOMAIN:-ntfy.example.com}
+      NTFY_LISTEN_HTTP: ":80"
+      NTFY_BEHIND_PROXY: "true" # Caddy sets X-Forwarded-For
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      # Closed server: nobody reads or writes anything by default. After the
+      # first start, allow anonymous writes to the UnifiedPush topics, as
+      # ntfy's docs describe (docs.ntfy.sh/config, "UnifiedPush"):
+      #   docker compose exec ntfy ntfy access '*' 'up*' write-only
+      # How the phone's ntfy app is allowed to read them: docs/self-hosting.md.
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      # Subscriber-based rate limiting is left off: it is untested with this
+      # setup and may make ntfy refuse publishes while no subscriber is known.
+      # NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING: "true"
+    volumes:
+      - ntfy-data:/var/lib/ntfy # keep this volume
+
 volumes:
   caddy-data:
   caddy-config:
   sync-data:
+  ntfy-data:

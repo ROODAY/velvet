@@ -1,11 +1,27 @@
 import react from "@vitejs/plugin-react";
 import license from "rollup-plugin-license";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 const port = process.env.PRIO_SYNC_PORT ?? "8080";
 const target = process.env.PRIO_SYNC_TARGET ?? `http://127.0.0.1:${port}`;
+
+// The app's version is the server crate's (the release version of the whole repository).
+const version = /^version = "([^"]+)"/m.exec(readFileSync(path.resolve(import.meta.dirname, "../../crates/prio-server/Cargo.toml"), "utf8"))![1];
+
+// The short commit: `PRIO_COMMIT` (the image build passes it), else git's, else `dev`.
+function commit(): string {
+  const given = process.env.PRIO_COMMIT?.trim();
+  if (given) return given.slice(0, 7);
+  try {
+    return execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || "dev";
+  } catch {
+    return "dev";
+  }
+}
 
 // Same origin: the app's own `/sync` prefix reaches the sync server. No CORS.
 const syncProxy = {
@@ -23,6 +39,7 @@ const devCsp: Plugin = {
 };
 
 export default defineConfig({
+  define: { __PRIO_VERSION__: JSON.stringify(version), __PRIO_COMMIT__: JSON.stringify(commit()) },
   plugins: [
     react(),
     devCsp,

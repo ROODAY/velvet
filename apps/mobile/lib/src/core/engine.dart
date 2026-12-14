@@ -87,6 +87,19 @@ abstract class EngineApi {
 
   /// Revokes the session [token].
   Future<void> logout(String server, String token);
+
+  /// Registers this session for UnifiedPush at [endpoint]; [p256dh] and
+  /// [auth] are the subscription keys, base64url without padding.
+  Future<void> pushRegister(
+    String server,
+    String token,
+    String endpoint,
+    String p256dh,
+    String auth,
+  );
+
+  /// Removes this session's push registration.
+  Future<void> pushUnregister(String server, String token);
   Future<MeDto> me(String server, String token);
   Future<List<SessionInfoDto>> sessions(String server, String token);
   Future<void> revokeSession(String server, String token, int id);
@@ -377,6 +390,27 @@ class RustEngineApi implements EngineApi {
   @override
   Future<void> logout(String server, String token) =>
       _guardAsync(() => account.logout(server: server, token: token));
+
+  @override
+  Future<void> pushRegister(
+    String server,
+    String token,
+    String endpoint,
+    String p256dh,
+    String auth,
+  ) => _guardAsync(
+    () => account.pushRegister(
+      server: server,
+      token: token,
+      endpoint: endpoint,
+      p256Dh: p256dh,
+      auth: auth,
+    ),
+  );
+
+  @override
+  Future<void> pushUnregister(String server, String token) =>
+      _guardAsync(() => account.pushUnregister(server: server, token: token));
 
   @override
   Future<MeDto> me(String server, String token) =>

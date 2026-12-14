@@ -38,6 +38,7 @@ use super::api::{
     new_client_id, no_content, read_json,
 };
 use super::db::Account;
+use crate::signout::{Notice, session_ids};
 use crate::{AppState, short};
 
 #[derive(Deserialize)]
@@ -193,6 +194,8 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
     if !has_versions(&state, rotation.pending_client_id).await? {
         return Err(conflict("rotation_incomplete"));
     }
+    let ids = session_ids(&state, account, caller.session.id, None).await?;
+    let notice = Notice::prepare(&state, ids).await;
     let committed = state.db.commit_rotation(account, caller.session.id).await?;
     let Some((old, new)) = committed else {
         // Refused: no rotation, or the rotating session was revoked after
@@ -200,6 +203,7 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
         current(&state, &caller).await?;
         return Err(conflict("no_rotation"));
     };
+    notice.send(&state);
     // The account has moved; a failed purge is retried by the sweeper, and
     // the answer stays a success so the device moves too.
     let _ = purge_or_defer(&state, old, "rotation").await;
@@ -232,7 +236,10 @@ pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> 
     let caller = authorize(&state, req).await?;
     let _writes = lock_account(&state, caller.account.id).await?;
     let fresh = current(&state, &caller).await?;
+    let ids = session_ids(&state, fresh.id, caller.session.id, None).await?;
+    let notice = Notice::prepare(&state, ids).await;
     purge_and_delete(&state, &fresh).await?;
+    notice.send(&state);
     no_content()
 }
 

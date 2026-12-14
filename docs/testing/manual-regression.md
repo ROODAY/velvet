@@ -65,7 +65,8 @@ The web keeps the default server on the sign-in form, `http://localhost:5173/syn
 | B15 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). On the second browser, sign in again with the new words. | Show gives the 24 words. Replace shows new words once; the second browser is signed out, is asked for the key ("This account's encryption key was replaced on another device: enter the new one." when it held the old one), and syncs with the new words. |
 | B16 | `wsl -e docker exec prio-regress prio-server admin reset-link <email>`, open the printed `#/reset` link in Chrome, set a new password. | The page sets the password; signing in with it works on both browsers. |
 | B17 | Settings → Account and devices → Taskwarrior → Set up Taskwarrior (before B14 and B15), then Hide. Look at the panel again after B14 and after B15. | The password prompt, then the three settings, each with Copy; the URL ends in `/`. Devices lists a token named Taskwarrior. After B14: "Taskwarrior was signed out. Set it up again here." After B15: "Taskwarrior was signed out. To set it up again: sync it first if you can, then move ~/.task/taskchampion.sqlite3 aside, set it up here again, and run task sync." |
-| B18 | Sign out of an account that holds tasks, then sign in (or create an account) as a different one. Choose "Remove them from this device", then repeat and choose "Add them to <email>". Open Settings and look at About. | The dialog "This device has tasks from another account" shows before the sign-in finishes. Remove leaves only the new account's tasks; Add puts this device's tasks in the new account. About shows Source code and Open-source licenses, and both links open (no version line). |
+| B18 | Sign out of an account that holds tasks, then sign in (or create an account) as a different one. Choose "Remove them from this device", then repeat and choose "Add them to <email>". Open Settings and look at About. | The dialog "This device has tasks from another account" shows before the sign-in finishes. Remove leaves only the new account's tasks; Add puts this device's tasks in the new account. About shows Version (`0.7.0`), Build (a short commit, or `dev` for a local build) and Server (the server's version, `0.7.0`) above Source code and Open-source licenses, and both links open. |
+| B19 | Instant sync, web. Open the web app signed in on one origin (tab visible). From a CLI dir signed in to the same account: `prio add "live"`, `prio sync`. Then revoke the tab's device from the CLI (`prio devices revoke`) while the tab is visible and still. | The visible tab shows "live" within a few seconds without a click, focus change or the 60 s timer. The revoked tab shows "Signed out" within a few seconds (allow up to about 5 s: pushes are coalesced). With the server's `MAX_EVENT_STREAMS=0`, the tab still syncs on focus and the 60 s timer, and the console shows no error loop. |
 
 ## C. Android (emulator)
 
@@ -88,7 +89,8 @@ Always a full pass on the emulator, even when the change is web-only: prio-core 
 | C13 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). In the web, which is signed in on this account, run a sync. | Show gives the 24 words. Replace shows new words once. The web is signed out, signs in with the new words, and syncs. |
 | C14 | Revoke the app's session from the web (Devices → Revoke), then open the app or tap Sync now. | The app reads "Signed out" and keeps its tasks. Signing in again works. |
 | C15 | Settings → Account and devices → Taskwarrior → Set up Taskwarrior (before C12 and C13). Look at the section again after C12 and after C13. | As B17: the password prompt, the three settings with Copy, a token named Taskwarrior in the devices list, and the same two notices after the password change and the key replacement. |
-| C16 | Sign out of an account that holds tasks, then sign in as a different one. Choose "Remove them from this device", then repeat and choose "Add them to <email>". Open Settings and look at About. | The dialog "This device has tasks from another account" shows before the sign-in finishes, and the two choices act as named. About shows Source code and Open-source licenses (the licenses page lists packages and Rust crates), and Source code opens the repository. |
+| C16 | Sign out of an account that holds tasks, then sign in as a different one. Choose "Remove them from this device", then repeat and choose "Add them to <email>". Open Settings and look at About. | The dialog "This device has tasks from another account" shows before the sign-in finishes, and the two choices act as named. About shows Version (`0.7.0 (6)`), Build (`dev` for a local build) and Server above Source code and Open-source licenses (the licenses page lists packages and Rust crates), and Source code opens the repository. |
+| C17 | Instant sync, phone. Needs a UnifiedPush distributor, so run the automated scenario: `apps/mobile/tool/e2e.sh instant_sync` (a local ntfy in Docker through WSL, and the ntfy app's APK, downloaded and checked by hash; see the script's header). It signs in, checks Settings says "On, through ntfy", kills the app and checks a CLI edit arrives within 10 s, repeats with the app open and sent home, and checks a revoked session reads signed out within 10 s. Then by hand on the emulator with the ntfy app installed and a different edit from the web: look at Settings → Sync → Instant sync, turn its switch off and on, and uninstall ntfy. | The scenario passes. The row reads "On, through ntfy" with a working switch; off reads "Off" and the phone stops getting pushes (edits arrive by the timer); without a push app it shows the install line, with no prompt or dialog. |
 
 ## D. Cross-client
 
@@ -106,9 +108,9 @@ Copy this into the PR:
 ```
 Manual regression (docs/testing/manual-regression.md), <date>, <commit>
 Server: prio-server <version> in WSL Docker
-A1-A8: pass | fail (<id>: <what happened>)
-B1-B16: …
-C1-C14: …
+A1-A9: pass | fail (<id>: <what happened>)
+B1-B19: …
+C1-C17: …
 D1-D2: …
 Skipped: <id> (<why>)
 ```

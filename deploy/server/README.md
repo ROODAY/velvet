@@ -3,10 +3,10 @@
 `ghcr.io/rooday/prio-server`: prio-server (`crates/prio-server`), Prio's server. It runs the
 TaskChampion sync protocol (upstream `taskchampion-sync-server` 0.7.1's, in-process, on the same
 SQLite database) behind accounts, serves the account API the apps sign in with, and after each
-successful upload sends a content-free "sync now" UnifiedPush message to the account's other
-devices. There is no separate sync server. Design:
+successful upload sends a content-free "sync now" message (encrypted Web Push, for UnifiedPush) to
+the account's other devices and to their open live connections. There is no separate sync server. Design:
 `docs/superpowers/specs/2026-12-10-accounts-design.md` and
-`docs/superpowers/specs/2026-12-07-instant-sync-design.md`.
+`docs/superpowers/specs/2026-12-13-instant-sync-b-design.md`.
 
 The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no shell, runs as
 `nonroot`.
@@ -17,7 +17,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
     server's schema. A data directory the stock server wrote opens as is, but no account owns its
     data (see [Moving from taskchampion-sync-server](#moving-from-taskchampion-sync-server)).
   - `prio-server.sqlite3`: accounts, sessions, invites, email links, pairing grants, pending key
-    rotations and push registrations.
+    rotations, push registrations (with their keys) and the server's VAPID signing key.
 
   Back up the whole volume: losing it loses the tasks stored on the server and every account. A
   bind mount must be writable by uid `65532` (`nonroot`).
@@ -36,7 +36,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 | `DATA_DIR`             | `/data`        | Directory of the two databases. Outside the image the default is `/var/lib/prio-server`. |
 | `TRUST_FORWARDED`      | `false`        | Take the client IP for rate limits from the rightmost `X-Forwarded-For` entry instead of the socket peer. Only behind a proxy that sets it. |
 | `ALLOW_HTTP_ENDPOINTS` | `false`        | Accept `http://` push endpoints. Dev only; endpoints must be `https://` otherwise. |
-| `ENDPOINT_HOSTS`       | any host       | Comma-separated push endpoint hosts allowed to register (see [Endpoint hosts](#endpoint-hosts)). |
+| `ENDPOINT_HOSTS`       | any host       | Comma-separated push endpoint hosts allowed to register (see [Endpoint hosts](#endpoint-hosts)). Your ntfy's host, or `ntfy.sh`. |
 | `LOG_LEVEL`            | `info`         | `error`, `warn`, `info`, `debug` or `trace`. Other crates log at `warn` and above only. |
 
 Booleans take `true`/`false`, `1`/`0`, `yes`/`no` or `on`/`off`. An invalid value is a start-up
@@ -69,6 +69,16 @@ zero or an unparsable value is a start-up error naming the variable.
 | `HASH_CONCURRENCY`           | CPU count, at least `2` | Password hashes running at once; each needs `ARGON2_M_KIB` of memory. A request that waits over 5 seconds for a slot gets `503` with `Retry-After: 5`; sign-in and password changes then show a "busy" message to try again. |
 | `SYNC_WRITE_BUDGET_MIB`      | `256`   | Memory, in MiB, that sync uploads (add-version, add-snapshot) may hold at once. An upload takes about its size, or all of it when it declares none; one that waits over 5 seconds gets `503` with `Retry-After: 5`; periodic sync tries again on its own. |
 | `REQUIRE_EMAIL_CONFIRMATION` | `true`  | `true`/`false`. Only meaningful with SMTP: an account must confirm its address before it signs in or syncs. |
+
+Instant sync's live connections (`GET push/events`) take three limits; unlike the rest, `0` is
+allowed and turns the live channel off (the route then answers `404`; phone pushes are
+unaffected). Defaults:
+
+| Variable                        | Default | Meaning |
+| ------------------------------- | ------- | ------- |
+| `MAX_EVENT_STREAMS_PER_SESSION` | `10`    | Open streams per session; a new one closes the session's oldest. |
+| `MAX_EVENT_STREAMS_PER_ACCOUNT` | `200`   | Open streams per account; a new one closes the account's oldest. |
+| `MAX_EVENT_STREAMS`             | `10000` | Open streams on the server; past it a new one gets `503 busy` (`Retry-After: 5`). |
 
 Raising the Argon2 costs never breaks existing passwords: each hash carries its own parameters.
 
@@ -115,10 +125,10 @@ device, or a new `rotate/begin`, clears what it left.
 
 | Route                  | Auth              | Does |
 | ---------------------- | ----------------- | ---- |
-| `GET info`             | none              | `{signup, smtp, email_confirmation, version}`. |
+| `GET info`             | none              | `{signup, smtp, email_confirmation, version, push, vapid_public_key}`. `push` is always `true` on 0.7; a client that doesn't see it neither registers nor opens the stream. `vapid_public_key` is the server's VAPID public key (base64url, uncompressed P-256 point), which a device hands its push distributor. |
 | `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`. An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
 | `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. |
-| `POST logout`          | session           | Revokes the calling session: `204`. |
+| `POST logout`          | session           | Revokes the calling session: `204`. Its live connections are told to sync, then closed (no push: the caller asked for it). |
 | `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, allow_taskwarrior}`. `key_format` is always `2`; `allow_taskwarrior` is always `false`, for 0.4 clients (gone at 1.0). |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
@@ -145,14 +155,41 @@ upgrade takes it out of existing tokens.)
 ### Push registration
 
 - `POST <PREFIX>/push/register` with `Authorization: Bearer <session token>` and the body
-  `{"transport":"unifiedpush","endpoint":"https://…"}` adds or refreshes the session's
-  registration: `204`. `DELETE` removes it: `204`. The session needs `sync`. `400` for bad input,
-  `413` for a body over 4 KiB.
-- **Pushes:** `POST <endpoint>` with the body `{"t":"sync"}`. At most one per device every 5 s;
-  pushes inside the window are merged into one sent when it ends. `404`/`410` from the endpoint
-  deletes the registration; other failures are tried 3 times in all (1 s, then 2 s apart) and
-  then dropped. Registrations not refreshed for 30 days are deleted; at most 20 per account (the
-  least recently registered is dropped). Revoking a session removes its registration.
+  ```json
+  {"transport":"unifiedpush","endpoint":"https://…","p256dh":"<base64url>","auth":"<base64url>"}
+  ```
+  adds or refreshes the session's registration: `204`. `p256dh` is the device's P-256 public key
+  (65 bytes, uncompressed) and `auth` its 16-byte auth secret, both from the UnifiedPush
+  subscription; both are required. `DELETE` removes it: `204`. The session needs `sync`. `400` for
+  bad input (bad keys, an endpoint host outside `ENDPOINT_HOSTS`, `http://` without
+  `ALLOW_HTTP_ENDPOINTS`), `413` for a body over 4 KiB.
+- **Pushes:** `POST <endpoint>` with the body `{"t":"sync"}` encrypted per RFC 8291
+  (`Content-Encoding: aes128gcm`, a fresh key and salt per message, one record), with the headers
+  `TTL: 3600`, `Urgency: high` and `Authorization: vapid t=<jwt>, k=<public key>` (RFC 8292, signed
+  with the server's VAPID key; the JWT's `aud` is the endpoint's origin). At most one per device
+  every 5 s; pushes inside the window are merged into one sent when it ends (so a sign-out notice
+  can arrive up to about 5 s after the revoke). `404`/`410` from the endpoint deletes the
+  registration; other failures are tried 3 times in all (1 s, then 2 s apart) and then dropped.
+  Registrations not refreshed for 30 days are deleted; at most 20 per account (the least recently
+  registered is dropped). Revoking a session removes its registration.
+- **Notify before revoking:** every revoke in the running server (sign-out, revoking a device or
+  token, a password change's `revoke` list, a password reset, a key replacement's commit, account
+  deletion) first reads the affected sessions' registrations and open streams, revokes, then sends
+  each one a push and a `sync` event and closes the streams. `prio-server admin` runs in another
+  process and doesn't: those devices learn on their next sync.
+
+### Live events
+
+`GET <PREFIX>/push/events` with `Authorization: Bearer <session token>` (scope `sync`) answers
+`200 text/event-stream` (`Cache-Control: no-store`, `X-Accel-Buffering: no`). Each message is
+`event: sync` with empty data; a comment line is sent every 25 s to keep proxies from closing the
+connection. An upload sends `sync` to every open stream of the account except the uploading
+session's own, at most one per 5 s per stream. The stream closes when its session is revoked or
+expires, and on server shutdown; it lives in memory, so a restart drops it and clients reconnect.
+Answers: `401` (unknown or revoked session), `403` (a token without `sync`), `404` when the channel is off
+(`MAX_EVENT_STREAMS*` set to `0`), `429 rate_limited` past 20 connects per minute per session,
+`503 busy` past `MAX_EVENT_STREAMS`. A reverse proxy must not buffer it or time it out (see
+[`docs/self-hosting.md`](../../docs/self-hosting.md#instant-sync)).
 
 ## Logs
 
@@ -195,6 +232,10 @@ install upgrades through prio-server 0.4.x first, as described
 
 ### Upgrading the account database
 
+0.7.0 moves it to schema version 5 (push keys and the VAPID key). After that, 0.6.0 refuses the
+database ("the database has schema version 5; this build knows up to 4"), so take a backup first.
+Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-06).
+
 0.6.0 moves it to schema version 4 (a stable id per account). After that, 0.5.0 refuses the
 database ("the database has schema version 4; this build knows up to 3"), so take a backup first.
 Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-05).
@@ -218,12 +259,12 @@ The reverse proxy routes the sync path (the web app uses `<origin>/sync`) to pri
 
 Either way a device syncs through `https://tasks.example.com/sync/s/<token>/`, calls
 `https://tasks.example.com/sync/account/api/…` and registers at
-`https://tasks.example.com/sync/push/register`.
+`https://tasks.example.com/sync/push/register` (and opens `…/sync/push/events`).
 
 ## Endpoint hosts
 
 By default any `https://` endpoint can be registered by any signed-in device, so prio-server will
-POST `{"t":"sync"}` to a URL of a user's choosing. On a public deployment, set `ENDPOINT_HOSTS` to
+POST an encrypted (`aes128gcm`) "sync now" message to a URL of a user's choosing. On a public deployment, set `ENDPOINT_HOSTS` to
 the distributor your devices use: your ntfy host (`ENDPOINT_HOSTS=ntfy.example.com`) or the public
 one (`ENDPOINT_HOSTS=ntfy.sh`).
 

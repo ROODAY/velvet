@@ -980,6 +980,8 @@ pub struct ServerInfoDto {
     pub smtp: bool,
     pub email_confirmation: bool,
     pub version: String,
+    pub push: bool,
+    pub vapid_public_key: Option<String>,
 }
 
 impl From<core::account::ServerInfo> for ServerInfoDto {
@@ -989,6 +991,8 @@ impl From<core::account::ServerInfo> for ServerInfoDto {
             smtp: i.smtp,
             email_confirmation: i.email_confirmation,
             version: i.version,
+            push: i.push,
+            vapid_public_key: i.vapid_public_key,
         }
     }
 }

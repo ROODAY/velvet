@@ -41,6 +41,7 @@ import {
   syncAttempt,
 } from "./session";
 import { type PendingKey, clearAll, del, get, put, settings } from "./settings";
+import { createLiveStream } from "./liveStream";
 import { type PairCode, type Signed as NewSession, createSignIn } from "./signin";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
@@ -137,6 +138,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     }
     syncState = next;
     broadcast({ type: "sync", state: syncState });
+    reconcileLive();
   }
 
   // ---- the core, as the session modules take it ----
@@ -237,6 +239,56 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   function backgroundSync() {
     if (syncState.status === "moved" || syncState.status === "disabled") return;
     syncNow();
+  }
+
+  // ---- the live channel (see liveStream.ts) ----
+
+  // The server's `info`, once per server for this worker's life (a failed fetch isn't kept).
+  const pushInfo = new Map<string, Promise<boolean>>();
+  function pushOn(server: string): Promise<boolean> {
+    let p = pushInfo.get(server);
+    if (p === undefined) {
+      p = PrioWasm.accountInfo(server).then((json) => (JSON.parse(json) as ServerInfo).push);
+      pushInfo.set(server, p);
+      p.catch(() => {
+        if (pushInfo.get(server) === p) pushInfo.delete(server);
+      });
+    }
+    return p;
+  }
+
+  // The session the stream runs for (or ran for, until a later `start`), and the newest reconcile.
+  let live: { server: string; token: string } | null = null;
+  let liveRun = 0;
+  const liveStream = createLiveStream({
+    fetch: (input, init) => fetch(input, init),
+    onSync: () => backgroundSync(),
+    // The session is dead: the sync that follows finds out and signs this device out. `live` stays, so nothing restarts the stream until the session changes.
+    onUnauthorized: () => backgroundSync(),
+  });
+
+  /** Opens the stream when a page is visible, the device is synced and the server has the channel; closes it otherwise. */
+  function reconcileLive() {
+    reconcileLiveAsync().catch((e: unknown) => console.error("prio worker: live channel", e));
+  }
+
+  async function reconcileLiveAsync() {
+    // A sync in progress changes nothing about whether the stream should run.
+    if (syncState.status === "syncing") return;
+    const run = ++liveRun;
+    let want: { server: string; token: string } | null = null;
+    if (syncState.status === "idle" && [...ports.values()].some((p) => p.visible)) {
+      const x = await signedSession(settings);
+      if (x !== null && (await pushOn(x.server).catch(() => false)) && run === liveRun) want = { server: x.server, token: x.token };
+    }
+    if (run !== liveRun) return;
+    if (want === null) {
+      if (live !== null) liveStream.stop();
+      live = null;
+    } else if (live?.server !== want.server || live.token !== want.token) {
+      live = want;
+      liveStream.start(want.server, want.token);
+    }
   }
 
   /**
@@ -677,7 +729,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     setInterval(checkDayAndSyncIfVisible, VISIBLE_SYNC_INTERVAL_MS);
     setInterval(() => {
       const cutoff = Date.now() - PORT_TIMEOUT_MS;
-      for (const [port, st] of ports) if (st.lastSeen < cutoff) ports.delete(port);
+      let dropped = false;
+      for (const [port, st] of ports)
+        if (st.lastSeen < cutoff) {
+          ports.delete(port);
+          dropped = true;
+        }
+      if (dropped) reconcileLive();
     }, SWEEP_INTERVAL_MS);
     backgroundSync();
   })();
@@ -689,6 +747,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     ports.set(port, { visible: true, lastSeen: Date.now() });
     post(port, { type: "sync", state: syncState });
     return (msg) => {
+      const wasVisible = [...ports.values()].some((p) => p.visible);
       // A page we dropped as silent is alive after all: take it back. Its visibility is unknown until its next
       // heartbeat (which carries it), so assume hidden: a wrong "hidden" costs one interval, a wrong "visible" syncs for a hidden tab.
       let st = ports.get(port);
@@ -700,6 +759,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       if ("type" in msg) {
         if (msg.type === "close") ports.delete(port);
         else if ((msg.type === "visibility" || msg.type === "heartbeat") && st) st.visible = msg.visible;
+        if (wasVisible !== [...ports.values()].some((p) => p.visible)) reconcileLive();
         return;
       }
       ready

@@ -1,5 +1,6 @@
 # Build from the repository root:
 #   docker build -f deploy/web/Dockerfile -t prio-web .
+# Add `--build-arg PRIO_COMMIT=$(git rev-parse --short=7 HEAD)` to show the commit in Settings > About.
 
 # ---- Stage 1: build the wasm package and the Vite app ----
 FROM rust:1-bookworm AS build
@@ -27,6 +28,9 @@ WORKDIR /src/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 COPY apps/web ./
+# The short commit shown in Settings > About; without it (no .git in the image build) the app says "dev".
+ARG PRIO_COMMIT=
+ENV PRIO_COMMIT=${PRIO_COMMIT}
 # `npm run build` runs wasm-pack, tsc -b and vite build.
 RUN npm run build
 

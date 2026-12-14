@@ -52,7 +52,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     settings: createSettings(kv),
     deviceName: "Prio web on Chrome, Windows",
     normalizeServer: (s) => s.replace(/\/+$/, ""),
-    info: () => Promise.resolve({ signup: "open", smtp: false, email_confirmation: false, version: "t", ...opts.info }),
+    info: () => Promise.resolve({ signup: "open", smtp: false, email_confirmation: false, version: "t", push: false, vapid_public_key: null, ...opts.info }),
     signup: () => {
       log.push("signup");
       return Promise.resolve(signed);

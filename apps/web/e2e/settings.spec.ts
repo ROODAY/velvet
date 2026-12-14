@@ -119,3 +119,17 @@ test("offline shows in the status with the shared engine worker", async ({ fresh
   await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "While offline", details: "", when: null, deadline: null, starred: false, repeat: null } });
   await expect(page.getByTestId("task-title").filter({ hasText: "While offline" })).toBeVisible();
 });
+
+test("settings About shows the version, build and the server's version", async ({ freshPage: page }) => {
+  await openApp(page);
+  const dialog = await openSettings(page);
+  const about = dialog.getByRole("region", { name: "About" });
+  const cargo = readFileSync(path.resolve(import.meta.dirname, "../../../crates/prio-server/Cargo.toml"), "utf8");
+  const version = /^version = "([^"]+)"/m.exec(cargo)![1];
+  await expect(about.getByText("Version", { exact: true })).toBeVisible();
+  await expect(about.getByText(version, { exact: true }).first()).toBeVisible();
+  await expect(about.getByText(/^([0-9a-f]{7}|dev)$/)).toBeVisible();
+  // The server row appears once the server's info arrives (the test server is this checkout's build, so the same version).
+  await expect(about.getByText("Server", { exact: true })).toBeVisible();
+  await expect(about.getByText("Source code")).toBeVisible();
+});

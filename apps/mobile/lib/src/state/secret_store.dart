@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../rust/api/types.dart';
@@ -80,6 +81,59 @@ class PendingKeySecret {
   Future<void> delete() => _backend.delete(name);
 }
 
+/// This device's push subscription: the endpoint a push distributor gave and
+/// the keys the server encrypts to. Stored as JSON `{endpoint, p256dh, auth}`.
+@immutable
+class PushKeys {
+  final String endpoint;
+
+  /// The 65-byte uncompressed P-256 public key, base64url without padding.
+  final String p256dh;
+
+  /// The 16-byte auth secret, base64url without padding.
+  final String auth;
+
+  const PushKeys({
+    required this.endpoint,
+    required this.p256dh,
+    required this.auth,
+  });
+
+  @override
+  String toString() => 'PushKeys(<redacted>)';
+}
+
+class PushSecret {
+  final SecretBackend _backend;
+  static const name = 'push';
+
+  const PushSecret._(this._backend);
+
+  /// Null when there is none, or what is stored can't be read as one.
+  Future<PushKeys?> read() async {
+    final raw = await _backend.read(name);
+    if (raw == null) return null;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return PushKeys(
+        endpoint: m['endpoint'] as String,
+        p256dh: m['p256dh'] as String,
+        auth: m['auth'] as String,
+      );
+    } on Object {
+      // Never report what was stored: it holds keys.
+      return null;
+    }
+  }
+
+  Future<void> write(PushKeys k) => _backend.write(
+    name,
+    jsonEncode({'endpoint': k.endpoint, 'p256dh': k.p256dh, 'auth': k.auth}),
+  );
+
+  Future<void> delete() => _backend.delete(name);
+}
+
 /// The only code that touches the device's secrets: the session token, the
 /// encryption key and a pending key. They live only in secure storage, never
 /// in `AppSettings`. Never log or print them.
@@ -91,18 +145,23 @@ class SecretStore {
   final Secret encryptionKey;
   final PendingKeySecret pendingKey;
 
+  /// The push subscription (endpoint and keys).
+  final PushSecret push;
+
   SecretStore([SecretBackend? backend])
     : this._(backend ?? const SecureSecretBackend());
 
   SecretStore._(SecretBackend backend)
     : session = Secret._(backend, 'session'),
       encryptionKey = Secret._(backend, 'encryptionKey'),
-      pendingKey = PendingKeySecret._(backend);
+      pendingKey = PendingKeySecret._(backend),
+      push = PushSecret._(backend);
 
   /// Deletes every secret, the pending key included.
   Future<void> clearAll() async {
     await session.delete();
     await encryptionKey.delete();
     await pendingKey.delete();
+    await push.delete();
   }
 }

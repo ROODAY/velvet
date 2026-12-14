@@ -20,6 +20,8 @@ import 'src/background/pending_actions.dart';
 import 'src/boot_guard.dart';
 import 'src/core/engine.dart';
 import 'src/debug_seed.dart';
+import 'src/platform/platform_info.dart';
+import 'src/push/push_service.dart';
 import 'src/reminders/notification_responder.dart';
 import 'src/reminders/notifier.dart';
 import 'src/reminders/permissions.dart';
@@ -66,8 +68,14 @@ void registerRustLicenses() {
   });
 }
 
-Future<void> main() async {
+Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // A push that arrives with the app's process dead starts this isolate with
+  // `--unifiedpush-bg` (see runPushBackgroundEntry): no UI, no runApp.
+  if (args.contains('--unifiedpush-bg')) {
+    await runPushBackgroundEntry();
+    return;
+  }
   registerRustLicenses();
   // A failed or timed-out bootstrap shows "Prio couldn't start" with a retry,
   // never a blank app.
@@ -121,6 +129,8 @@ Future<void> _start(Directory dir, String deviceZone) async {
   const clock = Clock();
   final views = ViewsController(engine, clock);
   final sync = SyncController(engine, settings, secrets, clock);
+  // For the on-device scenario: a sync that brought changes (no content).
+  sync.synced.listen((_) => debugPrint('sync: changed'));
   // Asked now, awaited only when a sign-in starts: the channel must never
   // hold up the first frame.
   final name = bounded(
@@ -134,6 +144,23 @@ Future<void> _start(Directory dir, String deviceZone) async {
     secrets: secrets,
     deviceName: () => name,
   );
+  // This isolate already holds the engine, settings and controller, so a push
+  // here syncs through the controller (a second BackgroundContext would
+  // re-initialise the notification plugin's tap handler). The background
+  // entry's isolate uses runPushSync instead.
+  late final ReminderScheduler reminders;
+  final push = PushService(
+    engine: engine,
+    settings: settings,
+    secrets: secrets,
+    platform: const PlatformInfo(),
+    onForegroundPush: () => sync.syncNow(reason: 'push'),
+    onBackgroundPush: () async {
+      await sync.syncNow(reason: 'push');
+      debugPrint('push: background sync ${sync.status.name}');
+      await reminders.replan();
+    },
+  )..foreground = true;
   final accounts = AccountService(
     engine: engine,
     settings: settings,
@@ -141,6 +168,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
     sync: sync,
     signIn: signIn,
     clock: clock,
+    push: push,
   );
   final deviceTz = DeviceTz(engine, initial: zone)..listen();
   // A new zone changes what "today" is; the engine's index may not change, so
@@ -195,7 +223,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
   );
   debugNotificationResponder = responder;
   final notifier = LocalNotifier(plugin);
-  final reminders = ReminderScheduler(
+  reminders = ReminderScheduler(
     engine,
     settings,
     notifier,
@@ -205,6 +233,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
 
   AppLifecycleListener(
     onResume: () async {
+      push.foreground = true;
       // A background run may have changed the reminder bookkeeping.
       try {
         await settings.reload();
@@ -218,9 +247,11 @@ Future<void> _start(Directory dir, String deviceZone) async {
       }
       views.refresh();
       sync.onResume();
+      unawaited(push.retryIfUnavailable().catchError((_) {}));
       unawaited(reminders.replan().catchError((_) {}));
     },
     onPause: sync.onPause,
+    onInactive: () => push.foreground = false,
   );
   // The app starts in the foreground and gets no resume event for that.
   sync.onResume();
@@ -237,6 +268,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
       accounts: accounts,
       signIn: signIn,
       permissions: permissions,
+      push: push,
       navigatorKey: navKey,
       hooks: AppHooks(
         onLeftWelcome: () => unawaited(permissions.ensureNotifications()),
@@ -251,6 +283,8 @@ Future<void> _start(Directory dir, String deviceZone) async {
   // first plan ran before there was a screen to ask for permissions on, so it
   // runs again here.
   WidgetsBinding.instance.addPostFrameCallback((_) async {
+    // Instant sync, once the session is known; it never holds up anything.
+    unawaited(push.start().catchError((_) {}));
     try {
       await notifier
           .init(responder.handle, onBackground: reminderBackgroundHandler)
@@ -278,9 +312,11 @@ class PrioApp extends StatefulWidget {
   final AccountService accounts;
   final SignIn signIn;
   final DeviceIo io;
+  final PlatformInfo platform;
   final AppHooks hooks;
   final TaskActions actions;
   final Permissions? permissions;
+  final PushService? push;
   final GlobalKey<NavigatorState>? navigatorKey;
 
   const PrioApp({
@@ -294,9 +330,11 @@ class PrioApp extends StatefulWidget {
     required this.accounts,
     required this.signIn,
     this.io = const PlatformIo(),
+    this.platform = const PlatformInfo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
     this.permissions,
+    this.push,
     this.navigatorKey,
   });
 
@@ -488,9 +526,11 @@ class _PrioAppState extends State<PrioApp> {
             accounts: widget.accounts,
             signIn: widget.signIn,
             io: widget.io,
+            platform: widget.platform,
             hooks: widget.hooks,
             actions: widget.actions,
             permissions: widget.permissions,
+            push: widget.push,
             child: child!,
           ),
         ),

@@ -119,6 +119,12 @@ pub struct ServerInfo {
     pub smtp: bool,
     pub email_confirmation: bool,
     pub version: String,
+    /// Whether the server sends pushes (0.7 and later).
+    #[serde(default)]
+    pub push: bool,
+    /// The server's VAPID public key, base64url (`None` from an older server).
+    #[serde(default)]
+    pub vapid_public_key: Option<String>,
 }
 
 /// A new device session (`signup`, `login`, `pair/redeem`).
@@ -353,9 +359,21 @@ impl<H: Http> AccountApi<H> {
         session: Option<&Session>,
         body: Option<serde_json::Value>,
     ) -> Result<HttpResponse> {
+        self.send_to(method, &format!("account/api/{path}"), session, body)
+            .await
+    }
+
+    /// Sends `method <server>/<path>` (`path` from the server's prefix).
+    async fn send_to(
+        &self,
+        method: &'static str,
+        path: &str,
+        session: Option<&Session>,
+        body: Option<serde_json::Value>,
+    ) -> Result<HttpResponse> {
         let req = HttpRequest {
             method,
-            url: format!("{}/account/api/{path}", self.server.as_str()),
+            url: format!("{}/{path}", self.server.as_str()),
             bearer: session.map(|s| s.as_str().to_string()),
             body: body.map(|b| b.to_string().into_bytes()),
         };
@@ -559,6 +577,37 @@ impl<H: Http> AccountApi<H> {
             Some(json!({ "password": password })),
         )
         .await?;
+        Ok(())
+    }
+
+    /// Registers this session for UnifiedPush pushes at `endpoint`, encrypted
+    /// to the subscription keys `p256dh` and `auth` (base64url).
+    pub async fn push_register(
+        &self,
+        session: &Session,
+        endpoint: &str,
+        p256dh: &str,
+        auth: &str,
+    ) -> Result<()> {
+        self.send_to(
+            "POST",
+            "push/register",
+            Some(session),
+            Some(json!({
+                "transport": "unifiedpush",
+                "endpoint": endpoint,
+                "p256dh": p256dh,
+                "auth": auth,
+            })),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Removes this session's push registration.
+    pub async fn push_unregister(&self, session: &Session) -> Result<()> {
+        self.send_to("DELETE", "push/register", Some(session), None)
+            .await?;
         Ok(())
     }
 
@@ -794,6 +843,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn info_from_an_older_server_parses() {
+        let info: ServerInfo = serde_json::from_value(json!({
+            "signup": "open", "smtp": false, "email_confirmation": false, "version": "0.6.0",
+        }))
+        .unwrap();
+        assert!(!info.push);
+        assert_eq!(info.vapid_public_key, None);
+    }
+
+    #[tokio::test]
+    async fn push_calls_go_to_the_server_prefix_with_the_keys() {
+        let api = api(204, "", None);
+        api.push_register(&token(), "http://ep.test/x", "KEY", "AUTH")
+            .await
+            .unwrap();
+        api.push_unregister(&token()).await.unwrap();
+        let seen = api.http.seen.borrow();
+        assert_eq!(seen[0].method, "POST");
+        assert_eq!(seen[0].url, "http://h.test/sync/push/register");
+        assert_eq!(seen[0].bearer.as_deref(), Some(token().as_str()));
+        let body: serde_json::Value =
+            serde_json::from_slice(seen[0].body.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "transport": "unifiedpush", "endpoint": "http://ep.test/x",
+                "p256dh": "KEY", "auth": "AUTH",
+            })
+        );
+        assert_eq!(seen[1].method, "DELETE");
+        assert_eq!(seen[1].url, "http://h.test/sync/push/register");
+        assert_eq!(seen[1].body, None);
+    }
+
     #[tokio::test]
     async fn token_expiry_fields() {
         let api = api(
@@ -875,10 +959,15 @@ mod tests {
             smtp: false,
             email_confirmation: true,
             version: "1".into(),
+            push: true,
+            vapid_public_key: Some("K".into()),
         };
         assert_eq!(
             serde_json::to_value(&info).unwrap(),
-            json!({ "signup": "open", "smtp": false, "email_confirmation": true, "version": "1" })
+            json!({
+                "signup": "open", "smtp": false, "email_confirmation": true, "version": "1",
+                "push": true, "vapid_public_key": "K",
+            })
         );
 
         let grant = Grant {

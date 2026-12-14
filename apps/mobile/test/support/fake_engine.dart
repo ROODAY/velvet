@@ -133,6 +133,7 @@ class FakeEngineApi implements EngineApi {
     smtp: false,
     emailConfirmation: false,
     version: 'fake',
+    push: false,
   );
   int _keys = 0;
 
@@ -313,6 +314,33 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<void> logout(String server, String token) => _nextAsync(
     FakeCall('logout', server: server, args: {'token': token}),
+    () {},
+  );
+
+  @override
+  Future<void> pushRegister(
+    String server,
+    String token,
+    String endpoint,
+    String p256dh,
+    String auth,
+  ) => _nextAsync(
+    FakeCall(
+      'pushRegister',
+      server: server,
+      args: {
+        'token': token,
+        'endpoint': endpoint,
+        'p256dh': p256dh,
+        'auth': auth,
+      },
+    ),
+    () {},
+  );
+
+  @override
+  Future<void> pushUnregister(String server, String token) => _nextAsync(
+    FakeCall('pushUnregister', server: server, args: {'token': token}),
     () {},
   );
 

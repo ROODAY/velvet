@@ -99,6 +99,8 @@ async fn logs_hold_no_client_ids_endpoints_or_bodies() {
         "push.example.com".to_string(),
         String::from_utf8(body.to_vec()).unwrap(),
         prio_server::PUSH_BODY.to_string(),
+        common::TEST_P256DH.to_string(),
+        common::TEST_AUTH.to_string(),
     ];
     forbidden.extend(tokens);
     for f in forbidden {

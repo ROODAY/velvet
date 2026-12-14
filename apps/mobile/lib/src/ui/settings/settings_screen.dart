@@ -6,6 +6,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../account/account_service.dart';
 import '../../account/signin.dart' show changesAdded;
+import '../../platform/platform_info.dart';
 import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
@@ -23,6 +24,7 @@ import '../onboarding/mismatch_choices.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'export.dart';
+import 'instant_sync_row.dart';
 
 /// Where Prio's source lives (the AGPL's offer of source).
 final sourceUrl = Uri.parse('https://github.com/ROODAY/prio');
@@ -89,9 +91,17 @@ String movedText(String host) =>
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _busy = false;
 
+  /// "0.7.0 (6)"; null until read (or when the platform can't say).
+  String? _version;
+
+  /// The signed-in server's version; null when local-only, signed out, or
+  /// the server can't be reached.
+  String? _serverVersion;
+
   @override
   void initState() {
     super.initState();
+    unawaited(_readAbout());
     // A move found since Settings was last open is told once, here.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -100,6 +110,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         showNote(ScaffoldMessenger.of(context), movedText(host));
       }
     });
+  }
+
+  Future<void> _readAbout() async {
+    // Dependencies aren't readable in initState; the scope is stable.
+    await Future<void>.value();
+    if (!mounted) return;
+    final scope = PrioScope.of(context);
+    try {
+      final v = await scope.platform.version();
+      if (mounted) setState(() => _version = '${v.name} (${v.code})');
+    } on Object {
+      // No version to show; the tile stays out.
+    }
+    if (scope.settings.mode != DeviceMode.synced) return;
+    try {
+      final a = await scope.accounts.account();
+      if (a == null || !a.signedIn) return;
+      final info = await scope.accounts.serverInfo(a.server);
+      if (mounted) setState(() => _serverVersion = info.version);
+    } on Object {
+      // Offline: no Server tile.
+    }
   }
 
   @override
@@ -252,9 +284,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- About ----
 
-  /// The app has no version to show: `package_info_plus` is not a dependency
-  /// and pubspec's version is not readable at runtime without it.
   List<Widget> _about(PrioScope scope) => [
+    if (_version case final v?) SettingsTile(title: 'Version', subtitle: v),
+    SettingsTile(title: 'Build', subtitle: shortCommit()),
+    if (_serverVersion case final v?)
+      SettingsTile(title: 'Server', subtitle: v),
     SettingsTile(
       icon: Icons.code,
       title: 'Source code',
@@ -443,6 +477,7 @@ class _SyncSectionState extends State<SyncSection> {
                 'Signed in as ${account.email} on ${hostOf(account.server)}',
             onTap: () => context.push('/settings/account'),
           ),
+        if (signedIn && scope.push != null) InstantSyncRow(scope.push!),
         if (_loaded && !signedIn) ...[
           SettingsTile(
             icon: Icons.login,

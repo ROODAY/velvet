@@ -10,6 +10,7 @@ import 'package:prio/src/ui/settings/settings_screen.dart';
 
 import '../support/fake_engine.dart';
 import '../support/fake_io.dart';
+import '../support/fakes.dart';
 import '../support/pump_app.dart';
 
 const _account = AccountRecord(
@@ -54,6 +55,53 @@ void main() {
     await tester.tap(licenses);
     await tester.pumpAndSettle();
     expect(find.byType(LicensePage), findsOneWidget);
+  });
+
+  testWidgets('about_shows_version_build_and_server', (tester) async {
+    final engine = _engine()
+      ..serverInfoResult = const ServerInfoDto(
+        signup: 'open',
+        smtp: false,
+        emailConfirmation: false,
+        version: '0.7.1',
+        push: false,
+      );
+    await pumpPrio(
+      tester,
+      engine,
+      account: _account,
+      platform: FakePlatformInfo(name: '0.7.0', code: 6),
+    );
+    await _openSettings(tester);
+    await tester.scrollUntilVisible(find.text('Source code'), 200);
+    String sub(String title) =>
+        (tester
+                    .widget<ListTile>(
+                      find.ancestor(
+                        of: find.text(title),
+                        matching: find.byType(ListTile),
+                      ),
+                    )
+                    .subtitle!
+                as Text)
+            .data!;
+    expect(sub('Version'), '0.7.0 (6)');
+    expect(sub('Build'), 'dev');
+    expect(sub('Server'), '0.7.1');
+    final ys = [
+      for (final t in ['Version', 'Build', 'Server', 'Source code'])
+        tester.getTopLeft(find.text(t)).dy,
+    ];
+    expect(ys, [...ys]..sort());
+  });
+
+  testWidgets('about_has_no_server_tile_in_local_mode', (tester) async {
+    await pumpPrio(tester, _engine(), mode: DeviceMode.local);
+    await _openSettings(tester);
+    await tester.scrollUntilVisible(find.text('Source code'), 200);
+    expect(find.text('Version'), findsOneWidget);
+    expect(find.text('Build'), findsOneWidget);
+    expect(find.text('Server'), findsNothing);
   });
 
   testWidgets('local_mode_shows_turn_on_sync_and_no_sync_ui', (tester) async {

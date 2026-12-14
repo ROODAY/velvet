@@ -12,6 +12,19 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// The UnifiedPush connector brings com.google.crypto.tink:tink, another
+// dependency tink-android: both ship the same classes. Keep one (the
+// unifiedpush readme's fix).
+configurations.all {
+    val tink = "com.google.crypto.tink:tink-android:1.23.0"
+    resolutionStrategy {
+        force(tink)
+        dependencySubstitution {
+            substitute(module("com.google.crypto.tink:tink")).using(module(tink))
+        }
+    }
+}
+
 android {
     namespace = "app.prio"
     compileSdk = flutter.compileSdkVersion

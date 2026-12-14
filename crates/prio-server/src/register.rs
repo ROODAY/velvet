@@ -12,6 +12,7 @@ use tracing::{info, warn};
 use crate::accounts::api::{Caller, caller};
 use crate::accounts::scopes::Scopes;
 use crate::push_store::Registration;
+use crate::webpush::{PushKeys, WebPushError};
 use crate::{AppState, now_ms};
 
 /// Request bodies are capped at 4 KiB.
@@ -24,6 +25,8 @@ const UNIFIEDPUSH: &str = "unifiedpush";
 struct Body {
     transport: Option<String>,
     endpoint: Option<String>,
+    p256dh: Option<String>,
+    auth: Option<String>,
 }
 
 pub(crate) async fn register(State(state): State<Arc<AppState>>, req: Request) -> Response {
@@ -52,10 +55,19 @@ pub(crate) async fn register(State(state): State<Arc<AppState>>, req: Request) -
     ) {
         return bad_request(msg);
     }
+    let keys = match (body.p256dh.as_deref(), body.auth.as_deref()) {
+        (Some(p256dh), Some(auth)) => PushKeys::parse(p256dh, auth),
+        _ => Err(WebPushError::BadKey),
+    };
+    let Ok(keys) = keys else {
+        return bad_request("p256dh and auth must be the push keys");
+    };
     let reg = Registration {
         session_id: who.session.id,
         transport: UNIFIEDPUSH.to_string(),
         endpoint,
+        p256dh: keys.p256dh.to_vec(),
+        auth: keys.auth.to_vec(),
         updated_at: now_ms(),
     };
     let (account, session) = (who.account.id, who.session.id);
@@ -95,7 +107,10 @@ pub(crate) async fn unregister(State(state): State<Arc<AppState>>, req: Request)
 }
 
 /// The calling session, with `sync`; else the account API's refusal.
-async fn session(state: &AppState, headers: &axum::http::HeaderMap) -> Result<Caller, Response> {
+pub(crate) async fn session(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<Caller, Response> {
     let who = caller(state, headers)
         .await
         .map_err(IntoResponse::into_response)?;

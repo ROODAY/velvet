@@ -413,3 +413,16 @@ async fn a_paired_device_syncs() {
         BTreeSet::from(["from a".to_string(), "from b".to_string()])
     );
 }
+
+#[tokio::test]
+async fn info_reports_push() {
+    let Some(server) = spawn_prio_server() else {
+        return;
+    };
+    let info = api(&server).info().await.unwrap();
+    assert!(info.push);
+    let key = info.vapid_public_key.expect("a VAPID public key");
+    // A base64url, uncompressed P-256 point: 65 bytes.
+    assert_eq!(key.len(), 87, "{key}");
+    assert!(key.starts_with('B'), "{key}");
+}

@@ -44,6 +44,7 @@ use super::secret::{
 use super::{pairing, rotation};
 use crate::config::SignupMode;
 use crate::gate::json_response;
+use crate::signout::{Notice, session_ids};
 use crate::{AppState, mail, ms};
 
 /// Most bytes in a request body.
@@ -453,6 +454,8 @@ async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
             "smtp": state.mailer.is_some(),
             "email_confirmation": state.confirmation_on(),
             "version": env!("CARGO_PKG_VERSION"),
+            "push": true,
+            "vapid_public_key": state.vapid.public_key_b64(),
         }),
     )
 }
@@ -618,6 +621,7 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiRe
         AnyCaller::Decoy(id) => id,
     };
     state.db.revoke_session(id).await?;
+    Notice::own(id).send(&state);
     no_content()
 }
 
@@ -681,9 +685,12 @@ async fn revoke(
     let id: i64 = id.parse().map_err(|_| not_found())?;
     if id == caller.session.id {
         state.db.revoke_session(id).await?;
+        Notice::own(id).send(&state);
         return no_content();
     }
     caller.need(Scopes::DEVICES_WRITE)?;
+    let ids = session_ids(&state, caller.account.id, caller.session.id, Some(&[id])).await?;
+    let notice = Notice::prepare(&state, ids).await;
     let revoked = state
         .db
         .revoke_listed(caller.account.id, &[id], caller.session.id)
@@ -691,6 +698,7 @@ async fn revoke(
     if revoked == 0 {
         return Err(not_found());
     }
+    notice.send(&state);
     no_content()
 }
 
@@ -764,11 +772,20 @@ async fn password(State(state): State<Arc<AppState>>, req: Request) -> ApiResult
     password_rules(&state, &body.new_password)?;
     check_password(&state, &parts, &caller.account, body.password).await?;
     let phc = hash(&state, body.new_password).await?;
+    let ids = session_ids(
+        &state,
+        caller.account.id,
+        caller.session.id,
+        Some(&body.revoke),
+    )
+    .await?;
+    let notice = Notice::prepare(&state, ids).await;
     state.db.set_password(caller.account.id, &phc).await?;
     state
         .db
         .revoke_listed(caller.account.id, &body.revoke, caller.session.id)
         .await?;
+    notice.send(&state);
     no_content()
 }
 
@@ -897,9 +914,12 @@ async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiRes
         .await?
         .ok_or_else(token_invalid)?;
     let phc = hash(&state, body.new_password).await?;
+    let ids = session_ids(&state, taken.account_id, 0, None).await?;
+    let notice = Notice::prepare(&state, ids).await;
     state.db.set_password(taken.account_id, &phc).await?;
     confirm_address(&state, taken.account_id).await?;
     state.db.revoke_sessions(taken.account_id, None).await?;
+    notice.send(&state);
     state
         .db
         .use_email_tokens(taken.account_id, state.now_ms())
