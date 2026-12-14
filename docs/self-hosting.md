@@ -303,9 +303,9 @@ so it doesn't cover this either. A likely fix, if the app can't subscribe, is
 a user for the phone (`docker compose exec ntfy ntfy user add <name>`, then
 `ntfy access <name> 'up*' read-write`, and signing in to that user in the
 app). If that doesn't work for you, check ntfy's access-control docs. The
-compose file also sets `NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING`, which ntfy's
-docs say needs read-write access to the topic; that is untested here too, and
-you can remove the line.
+compose file leaves `NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING` commented out: it
+is untested with this setup and may make ntfy refuse publishes while no
+subscriber is known.
 
 Then open Prio: Settings → Sync → Instant sync says "On, through ntfy". If
 more than one push app is installed, it offers to choose one.
@@ -319,8 +319,9 @@ available. Endpoints must be `https://`; `ALLOW_HTTP_ENDPOINTS=true` allows
 `http://` for testing only. If your ntfy runs on a private network, the server
 must be able to reach it: private and tailnet addresses aren't blocked.
 
-**Limits on the live connection.** Each open web tab uses one connection, held
-in memory (a restart drops them and tabs reconnect). Past a limit the oldest
+**Limits on the live connection.** Each browser profile with a visible Prio tab uses one connection (the tabs
+share it through a SharedWorker), held in memory (a restart drops it and the
+app reconnects). Past a limit the oldest
 connection is closed:
 
 | Variable | Default | Meaning |

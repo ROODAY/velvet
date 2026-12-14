@@ -85,9 +85,9 @@ services:
       # How the phone's ntfy app is allowed to read them: docs/self-hosting.md.
       NTFY_AUTH_FILE: /var/lib/ntfy/user.db
       NTFY_AUTH_DEFAULT_ACCESS: deny-all
-      # Subscriber-based rate limiting (ntfy's docs: needs read-write access
-      # to the topic). Not tested with this setup.
-      NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING: "true"
+      # Subscriber-based rate limiting is left off: it is untested with this
+      # setup and may make ntfy refuse publishes while no subscriber is known.
+      # NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING: "true"
     volumes:
       - ntfy-data:/var/lib/ntfy # keep this volume
 

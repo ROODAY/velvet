@@ -128,7 +128,7 @@ device, or a new `rotate/begin`, clears what it left.
 | `GET info`             | none              | `{signup, smtp, email_confirmation, version, push, vapid_public_key}`. `push` is always `true` on 0.7; a client that doesn't see it neither registers nor opens the stream. `vapid_public_key` is the server's VAPID public key (base64url, uncompressed P-256 point), which a device hands its push distributor. |
 | `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`. An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
 | `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. |
-| `POST logout`          | session           | Revokes the calling session: `204`. Its push and live connection are told to sync first, then closed, so it sees "signed out" within seconds. |
+| `POST logout`          | session           | Revokes the calling session: `204`. Its live connections are told to sync, then closed (no push: the caller asked for it). |
 | `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, allow_taskwarrior}`. `key_format` is always `2`; `allow_taskwarrior` is always `false`, for 0.4 clients (gone at 1.0). |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
@@ -264,7 +264,7 @@ Either way a device syncs through `https://tasks.example.com/sync/s/<token>/`, c
 ## Endpoint hosts
 
 By default any `https://` endpoint can be registered by any signed-in device, so prio-server will
-POST `{"t":"sync"}` to a URL of a user's choosing. On a public deployment, set `ENDPOINT_HOSTS` to
+POST an encrypted (`aes128gcm`) "sync now" message to a URL of a user's choosing. On a public deployment, set `ENDPOINT_HOSTS` to
 the distributor your devices use: your ntfy host (`ENDPOINT_HOSTS=ntfy.example.com`) or the public
 one (`ENDPOINT_HOSTS=ntfy.sh`).
 
