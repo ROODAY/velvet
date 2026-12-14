@@ -224,12 +224,16 @@ class AccountService {
   void _signedOutCheck() {
     final push = this.push;
     if (push == null || sync.status != SyncStatus.signedOut) return;
-    if (push.state == InstantSyncState.hidden) return;
-    unawaited(
-      push.disable(unregisterServer: false).catchError((Object e) {
+    // Right after a sign-in the status reads signed out until its sync runs.
+    if (push.state == InstantSyncState.hidden || _busy) return;
+    unawaited(() async {
+      try {
+        if (await secrets.session.read() != null) return;
+        await push.disable(unregisterServer: false);
+      } on Object catch (e) {
         debugPrint('account: push cleanup failed: ${_kindOf(e)}');
-      }),
-    );
+      }
+    }());
   }
 
   bool _busy = false;

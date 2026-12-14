@@ -321,6 +321,31 @@ void main() {
     expect(r.port.calls.where((c) => c == 'initialize'), hasLength(1));
   });
 
+  test('start during choose registers once', () async {
+    final r = await _rig(installed: ['io.ntfy', 'org.other']);
+    await r.service.start();
+    await _settle();
+    expect(r.service.state, InstantSyncState.choose);
+    await Future.wait([r.service.choose('org.other'), r.service.start()]);
+    await _settle();
+    expect(r.registers, hasLength(1));
+    expect(r.port.calls.where((c) => c == 'register'), hasLength(1));
+  });
+
+  test('two chooses run in order, one register each', () async {
+    final r = await _rig(installed: ['io.ntfy', 'org.other']);
+    await r.service.start();
+    await Future.wait([
+      r.service.choose('io.ntfy'),
+      r.service.choose('org.other'),
+    ]);
+    await _settle();
+    final saves = r.port.calls.where((c) => c.startsWith('saveDistributor'));
+    expect(saves, ['saveDistributor:io.ntfy', 'saveDistributor:org.other']);
+    expect(r.port.calls.where((c) => c == 'register'), hasLength(2));
+    expect(r.registers, hasLength(2));
+  });
+
   test('a failed initialize is retried by the next start', () async {
     final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
     r.port.failInitializeOnce = true;
@@ -460,6 +485,17 @@ void main() {
       expect(r.unregisters, isEmpty);
       expect(await r.secrets.push.read(), isNull);
       expect(r.service.state, InstantSyncState.hidden);
+    });
+
+    test('a signed-out status while a session exists keeps the push', () async {
+      final (r, accounts) = await registered();
+      await accounts.sync.syncNow();
+      await _settle();
+      // Signed out is only the status: the session is stored.
+      accounts.sync.status = SyncStatus.signedOut;
+      await _settle();
+      expect(await r.secrets.push.read(), isNotNull);
+      expect(r.service.state, InstantSyncState.on);
     });
 
     test('use on this device only stops the pushes', () async {

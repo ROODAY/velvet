@@ -63,6 +63,16 @@ class PushService extends ChangeNotifier {
   String? _label;
   Future<void>? _initFuture;
   Future<void>? _starting;
+
+  /// The end of the queue [start] and [choose] run through, one at a time.
+  Future<void> _tail = Future<void>.value();
+
+  Future<void> _enqueue(Future<void> Function() op) {
+    final run = _tail.then((_) => op());
+    _tail = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
   String? _vapid;
 
   /// Set by [disable], cleared when a start registers again: callbacks the
@@ -110,7 +120,7 @@ class PushService extends ChangeNotifier {
   /// Run once the session is known (app start, after a sign-in) and again to
   /// retry after a failure. Calls made while one runs share it.
   Future<void> start() =>
-      _starting ??= _start().whenComplete(() => _starting = null);
+      _starting ??= _enqueue(_start).whenComplete(() => _starting = null);
 
   /// Drops what a device that can't use pushes (any more) may have left.
   Future<void> _clearLeftovers() async {
@@ -146,6 +156,8 @@ class PushService extends ChangeNotifier {
       return;
     }
     _vapid = info.vapidPublicKey;
+    // Registered already (a start queued behind a choose): nothing to redo.
+    if (_state == InstantSyncState.on) return;
     _stopped = false;
     try {
       await _init();
@@ -277,13 +289,9 @@ class PushService extends ChangeNotifier {
   }
 
   /// The person picked [package] in the picker.
-  Future<void> choose(String package) async {
-    // One at a time with a start that is running.
-    try {
-      await _starting;
-    } on Object {
-      // Its failure is its own.
-    }
+  Future<void> choose(String package) => _enqueue(() => _choose(package));
+
+  Future<void> _choose(String package) async {
     _stopped = false;
     try {
       await _init();
