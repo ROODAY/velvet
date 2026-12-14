@@ -148,6 +148,11 @@ class PushService extends ChangeNotifier {
   Future<void> start() =>
       _starting ??= _enqueue(_start).whenComplete(() => _starting = null);
 
+  /// The app came back to the screen: a start that ended `unavailable` (the
+  /// server could not be asked, the plugin failed) is tried again.
+  Future<void> retryIfUnavailable() =>
+      _state == InstantSyncState.unavailable ? start() : Future<void>.value();
+
   /// Drops what a device that can't use pushes (any more) may have left.
   Future<void> _clearLeftovers() async {
     if (await secrets.push.read() != null) {
@@ -161,6 +166,17 @@ class PushService extends ChangeNotifier {
       await _clearLeftovers();
       _set(InstantSyncState.hidden);
       return;
+    }
+    // The plugin's callbacks first, before any network round trip: a push
+    // that arrives while the server is unreachable (or this isolate is still
+    // starting) must find a listener, and a start that fails below must not
+    // leave the plugin without one.
+    if (settings.instantSync) {
+      try {
+        await _init();
+      } on Object catch (e) {
+        debugPrint('push: setup failed: ${_kindOf(e)}');
+      }
     }
     ServerInfoDto? info;
     try {

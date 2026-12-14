@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        PushEngines.appEngine = true
         tzChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.prio/tz").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -59,6 +60,14 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        // The app's Dart no longer listens to pushes; the next one needs a
+        // background engine of its own (PrioPushService).
+        PushEngines.appEngine = false
+        PushEngines.background = false
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     /**

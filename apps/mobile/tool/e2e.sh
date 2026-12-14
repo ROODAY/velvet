@@ -968,6 +968,29 @@ case "$SCENARIO" in
     no_endpoint_logged
     ntfy_service_up
 
+    # 1b. The app is opened and closed with BACK: its engine is gone but the
+    # process stays, with a plugin instance that no Dart listens to (the same
+    # as after a WorkManager run). The push must still reach a background
+    # engine.
+    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+    for _ in $(seq 30); do in_ui 'content-desc="Create new task"' && break; sleep 2; done
+    sleep 5
+    adb_ shell input keyevent BACK
+    sleep 4
+    adb_ shell pidof "$APP_ID" > /dev/null || fail "the process did not survive closing the app"
+    in_ui 'content-desc="Create new task"' && fail "the app is still on screen after BACK"
+    adb_ logcat -c
+    T0="$(date +%s)"
+    cli add "Pushed after close" > /dev/null
+    cli sync > /dev/null
+    wait_log "push: message \(background entry\)" $((T0 + 10)) ||
+      fail "no push reached a background engine after the app was closed (10 s)"
+    wait_log 'background sync: idle \(changed\)' $((T0 + 10)) ||
+      fail "the background engine did not sync after the app was closed (10 s)"
+    echo "instant_sync: closed app ok ($(($(date +%s) - T0)) s)"
+    no_endpoint_logged
+    ntfy_service_up
+
     # 2. The app is opened (the process may still be the one the push
     # started) and a push arrives with it on screen: the list refreshes.
     adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null

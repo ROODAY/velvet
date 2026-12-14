@@ -203,8 +203,35 @@ void main() {
     );
     await r.service.start();
     expect(r.service.state, InstantSyncState.hidden);
-    expect(r.port.calls, isEmpty);
+    expect(r.port.calls, ['initialize']);
     expect(r.registers, isEmpty);
+  });
+
+  test(
+    'the plugin listens before the server is asked (offline start)',
+    () async {
+      final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
+      r.engine.fail('accountInfo', Exception('offline'));
+      await r.service.start();
+      expect(r.service.state, InstantSyncState.unavailable);
+      expect(r.port.calls, ['initialize']);
+      expect(r.registers, isEmpty);
+    },
+  );
+
+  test('resume retries a start that ended unavailable, once', () async {
+    final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
+    r.engine.fail('accountInfo', Exception('offline'));
+    await r.service.start();
+    expect(r.service.state, InstantSyncState.unavailable);
+    await r.service.retryIfUnavailable();
+    await _settle();
+    expect(r.service.state, InstantSyncState.on);
+    expect(r.port.calls.where((c) => c == 'initialize'), hasLength(1));
+    expect(r.registers, hasLength(1));
+    // Now on: a resume does nothing.
+    await r.service.retryIfUnavailable();
+    expect(r.registers, hasLength(1));
   });
 
   test('local-only → hidden and nothing registered', () async {
@@ -346,14 +373,12 @@ void main() {
     expect(r.registers, hasLength(2));
   });
 
-  test('a failed initialize is retried by the next start', () async {
+  test('a failed early initialize is tried again within the start', () async {
     final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
     r.port.failInitializeOnce = true;
     await r.service.start();
-    expect(r.service.state, InstantSyncState.unavailable);
-    expect(r.registers, isEmpty);
-    await r.service.start();
     await _settle();
+    expect(r.port.calls.where((c) => c == 'initialize'), hasLength(2));
     expect(r.service.state, InstantSyncState.on);
     expect(r.registers, hasLength(1));
   });

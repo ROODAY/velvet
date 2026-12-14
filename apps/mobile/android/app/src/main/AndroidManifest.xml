@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -35,6 +36,18 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- The unifiedpush plugin's push service, replaced by a subclass that
+             also starts the background engine when the process holds only
+             engines nobody listens on (see PrioPushService). Same action and
+             visibility as the plugin's own declaration. -->
+        <service android:name="org.unifiedpush.flutter.connector.UnifiedPushService"
+            tools:node="remove"/>
+        <service android:name=".PrioPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT"/>
+            </intent-filter>
+        </service>
         <!-- flutter_local_notifications. Every component stays in the app's one
              default process (one engine). -->
         <receiver android:exported="false"

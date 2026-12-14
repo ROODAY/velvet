@@ -247,6 +247,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
       }
       views.refresh();
       sync.onResume();
+      unawaited(push.retryIfUnavailable().catchError((_) {}));
       unawaited(reminders.replan().catchError((_) {}));
     },
     onPause: sync.onPause,
