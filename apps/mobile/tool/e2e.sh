@@ -991,6 +991,27 @@ case "$SCENARIO" in
     no_endpoint_logged
     ntfy_service_up
 
+    # 1c. Once more: the cycle must not pile up background engines (the old
+    # one is destroyed when a new one starts; the service logs how many are
+    # alive, and one engine is the right answer).
+    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+    for _ in $(seq 30); do in_ui 'content-desc="Create new task"' && break; sleep 2; done
+    sleep 5
+    adb_ shell input keyevent BACK
+    sleep 4
+    adb_ logcat -c
+    T0="$(date +%s)"
+    cli add "Pushed after close again" > /dev/null
+    cli sync > /dev/null
+    wait_log "push: message \(background entry\)" $((T0 + 10)) ||
+      fail "no push reached a background engine after the second close (10 s)"
+    wait_log "background engines alive: 1" $((T0 + 10)) ||
+      fail "the old background engine was not replaced"
+    log_has "background engines alive: [2-9]" && fail "background engines piled up"
+    echo "instant_sync: one background engine ok"
+    no_endpoint_logged
+    ntfy_service_up
+
     # 2. The app is opened (the process may still be the one the push
     # started) and a push arrives with it on screen: the list refreshes.
     adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null

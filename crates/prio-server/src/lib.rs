@@ -422,17 +422,15 @@ impl PrioServer {
             Err(e) => warn!(error = %e, "removing decoy sessions failed"),
         }
         // The streams of the sessions about to expire are closed (their
-        // reconnect is answered 401), as a revoke does.
-        match state.db.expired_session_ids(state.now_ms()).await {
+        // reconnect is answered 401), as a revoke does. One reading of the
+        // clock for both, so they name the same sessions.
+        let now = state.now_ms();
+        match state.db.expired_session_ids(now).await {
             Ok(ids) if !ids.is_empty() => state.events.kick(&ids),
             Ok(_) => {}
             Err(e) => warn!(error = %e, "reading expired sessions failed"),
         }
-        match state
-            .db
-            .delete_dead_rows(state.now_ms(), ms(DEAD_ROW_KEEP_USED))
-            .await
-        {
+        match state.db.delete_dead_rows(now, ms(DEAD_ROW_KEEP_USED)).await {
             Ok(d) => {
                 if d.sessions + d.invites + d.email_tokens + d.grants > 0 {
                     info!(

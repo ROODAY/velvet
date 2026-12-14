@@ -383,6 +383,19 @@ void main() {
     expect(r.registers, hasLength(1));
   });
 
+  test('a start whose initialize failed is retried by a later start', () async {
+    final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
+    // Both the early attempt and the one in the registration fail.
+    r.port.failInitializeTimes = 2;
+    await r.service.start();
+    expect(r.service.state, InstantSyncState.unavailable);
+    expect(r.registers, isEmpty);
+    await r.service.start();
+    await _settle();
+    expect(r.service.state, InstantSyncState.on);
+    expect(r.registers, hasLength(1));
+  });
+
   test('an endpoint after disable is ignored', () async {
     final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
     r.port.autoEndpoint = null;

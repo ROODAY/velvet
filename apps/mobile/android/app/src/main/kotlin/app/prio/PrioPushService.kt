@@ -1,6 +1,9 @@
 package app.prio
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import io.flutter.embedding.engine.FlutterEngine
 import org.unifiedpush.android.connector.data.PushMessage
 import org.unifiedpush.flutter.connector.Plugin
@@ -30,6 +33,17 @@ object PushEngines {
      */
     @Volatile
     var background = false
+
+    /**
+     * The background engine started last. A new one replaces it only after
+     * the app's engine has taken the pushes over, so the old one collects
+     * nothing any more; it is destroyed then (see [PrioPushService]), so
+     * open/close cycles of a cached process do not pile engines up.
+     */
+    var backgroundEngine: FlutterEngine? = null
+
+    /** Background engines started and not destroyed yet (main thread). */
+    var alive = 0
 }
 
 /**
@@ -66,8 +80,32 @@ class PrioPushService : UnifiedPushService() {
         }
     }
 
+    /**
+     * Keeps one background engine. The previous one is destroyed right away,
+     * on the main thread: it no longer collects pushes (a newer plugin
+     * instance took them over), so no new sync starts in it; one that is
+     * still running began before the app was opened and closed again, and its
+     * sync goes on natively. What is lost is only that run's Dart tail
+     * (replan), which the new engine's push repeats. Waiting for the app's
+     * plugin to take over instead would cut a running sync just the same.
+     */
     override fun getEngine(context: Context): FlutterEngine {
         PushEngines.background = true
-        return super.getEngine(context)
+        val engine = super.getEngine(context)
+        val old = PushEngines.backgroundEngine
+        PushEngines.backgroundEngine = engine
+        Handler(Looper.getMainLooper()).post {
+            PushEngines.alive++
+            if (old != null) {
+                old.destroy()
+                PushEngines.alive--
+            }
+            Log.d(TAG, "background engines alive: ${PushEngines.alive}")
+        }
+        return engine
+    }
+
+    private companion object {
+        const val TAG = "PrioPush"
     }
 }

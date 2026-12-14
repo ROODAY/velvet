@@ -20,6 +20,9 @@ class FakeUnifiedPush implements UnifiedPushPort {
 
   /// Makes the next [initialize] throw.
   bool failInitializeOnce = false;
+
+  /// Makes the next this many [initialize] calls throw.
+  int failInitializeTimes = 0;
   void Function(PushEndpointData)? _onEndpoint;
   void Function()? _onFailed;
   void Function()? _onUnregistered;
@@ -36,6 +39,10 @@ class FakeUnifiedPush implements UnifiedPushPort {
     void Function()? onMessage,
   }) async {
     calls.add('initialize');
+    if (failInitializeTimes > 0) {
+      failInitializeTimes--;
+      throw StateError('plugin not ready');
+    }
     if (failInitializeOnce) {
       failInitializeOnce = false;
       throw StateError('plugin not ready');
