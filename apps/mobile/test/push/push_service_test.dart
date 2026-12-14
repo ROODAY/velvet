@@ -160,13 +160,33 @@ void main() {
 
       expect(r.service.state, InstantSyncState.unavailable);
       expect(notified, greaterThan(0));
-      // The failure notified listeners (and the settings), none of which tried
-      // again.
-      r.settings.instantSync = true;
+      // The failure notified listeners, none of which tried again.
       await _settle();
       expect(r.registers, hasLength(1));
       expect(r.engine.callsTo('syncSession'), isEmpty);
       expect(r.settings.lastPushRegister, isNull);
+    },
+  );
+
+  test(
+    'server without push → hidden, and a leftover registration goes',
+    () async {
+      final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
+      await r.service.start();
+      await _settle();
+      expect(await r.secrets.push.read(), isNotNull);
+      r.engine.serverInfoResult = const ServerInfoDto(
+        signup: 'open',
+        smtp: false,
+        emailConfirmation: false,
+        version: 'fake',
+        push: false,
+      );
+      await r.service.start();
+      expect(r.service.state, InstantSyncState.hidden);
+      expect(r.port.calls, contains('unregister'));
+      expect(await r.secrets.push.read(), isNull);
+      expect(r.unregisters, isEmpty);
     },
   );
 
@@ -292,6 +312,54 @@ void main() {
     expect(r.registers, hasLength(2));
   });
 
+  test('two concurrent starts register once', () async {
+    final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
+    await Future.wait([r.service.start(), r.service.start()]);
+    await _settle();
+    expect(r.registers, hasLength(1));
+    expect(r.port.calls.where((c) => c == 'register'), hasLength(1));
+    expect(r.port.calls.where((c) => c == 'initialize'), hasLength(1));
+  });
+
+  test('a failed initialize is retried by the next start', () async {
+    final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
+    r.port.failInitializeOnce = true;
+    await r.service.start();
+    expect(r.service.state, InstantSyncState.unavailable);
+    expect(r.registers, isEmpty);
+    await r.service.start();
+    await _settle();
+    expect(r.service.state, InstantSyncState.on);
+    expect(r.registers, hasLength(1));
+  });
+
+  test('an endpoint after disable is ignored', () async {
+    final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
+    r.port.autoEndpoint = null;
+    await r.service.start();
+    await r.service.disable(unregisterServer: true);
+    r.port.deliverEndpoint(_endpoint);
+    await _settle();
+    expect(await r.secrets.push.read(), isNull);
+    expect(r.registers, isEmpty);
+    expect(r.service.state, InstantSyncState.hidden);
+  });
+
+  test(
+    'unregistered and failed callbacks after disable change nothing',
+    () async {
+      final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
+      await r.service.start();
+      await _settle();
+      await r.service.setEnabled(false);
+      expect(r.service.state, InstantSyncState.off);
+      r.port.deliverUnregistered();
+      r.port.deliverFailure();
+      await _settle();
+      expect(r.service.state, InstantSyncState.off);
+    },
+  );
+
   test('keys are converted to base64url without padding', () {
     expect(base64UrlNoPad('ab+/cd=='), 'ab-_cd');
     expect(base64UrlNoPad('ab-_cd'), 'ab-_cd');
@@ -371,6 +439,27 @@ void main() {
       await accounts.signOut(removeData: false);
       expect(r.backend.values.containsKey('session'), isFalse);
       expect(await r.secrets.push.read(), isNull);
+    });
+
+    test('a session found revoked clears the push registration', () async {
+      final (r, _) = await registered();
+      await r.secrets.session.delete();
+      await r.service.start();
+      await _settle();
+      expect(r.unregisters, isEmpty);
+      expect(await r.secrets.push.read(), isNull);
+      expect(r.port.calls, contains('unregister'));
+      expect(r.service.state, InstantSyncState.hidden);
+    });
+
+    test('the sync reading signed out clears the push registration', () async {
+      final (r, accounts) = await registered();
+      await r.secrets.session.delete();
+      await accounts.sync.syncNow();
+      await _settle();
+      expect(r.unregisters, isEmpty);
+      expect(await r.secrets.push.read(), isNull);
+      expect(r.service.state, InstantSyncState.hidden);
     });
 
     test('use on this device only stops the pushes', () async {

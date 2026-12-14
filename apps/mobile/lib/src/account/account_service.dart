@@ -215,7 +215,22 @@ class AccountService {
     required this.signIn,
     this.clock = const Clock(),
     this.push,
-  });
+  }) {
+    // A session the server revoked is deleted by whichever sync found out; the
+    // push registration goes with it (the server already forgot it).
+    if (push != null) sync.addListener(_signedOutCheck);
+  }
+
+  void _signedOutCheck() {
+    final push = this.push;
+    if (push == null || sync.status != SyncStatus.signedOut) return;
+    if (push.state == InstantSyncState.hidden) return;
+    unawaited(
+      push.disable(unregisterServer: false).catchError((Object e) {
+        debugPrint('account: push cleanup failed: ${_kindOf(e)}');
+      }),
+    );
+  }
 
   bool _busy = false;
 
@@ -303,7 +318,13 @@ class AccountService {
       f,
       syncIf: (step) => step is DoneStep || step is UnconfirmedStep,
     );
-    if (step is DoneStep) unawaited(push?.start());
+    if (step is DoneStep) {
+      unawaited(
+        push?.start().catchError((Object e) {
+          debugPrint('account: push start failed: ${_kindOf(e)}');
+        }),
+      );
+    }
     return step;
   }
 

@@ -61,8 +61,14 @@ class PushService extends ChangeNotifier {
 
   InstantSyncState _state = InstantSyncState.hidden;
   String? _label;
-  bool _initialized = false;
+  Future<void>? _initFuture;
+  Future<void>? _starting;
   String? _vapid;
+
+  /// Set by [disable], cleared when a start registers again: callbacks the
+  /// plugin delivers meanwhile (its own unregister's, a late endpoint) are
+  /// ignored.
+  bool _stopped = false;
 
   InstantSyncState get state => _state;
 
@@ -87,21 +93,36 @@ class PushService extends ChangeNotifier {
     return token == null ? null : (server: server, token: token);
   }
 
-  Future<void> _init() async {
-    if (_initialized) return;
-    _initialized = true;
-    await port.initialize(
-      onNewEndpoint: (e) => unawaited(_onNewEndpoint(e)),
-      onRegistrationFailed: () => unawaited(_onFailed()),
-      onUnregistered: () => unawaited(_onFailed()),
-    );
-  }
+  /// Sets the plugin's callbacks once; a failed attempt is tried again.
+  Future<void> _init() => _initFuture ??= () async {
+    try {
+      await port.initialize(
+        onNewEndpoint: (e) => unawaited(_onNewEndpoint(e)),
+        onRegistrationFailed: () => unawaited(_onFailed()),
+        onUnregistered: () => unawaited(_onFailed()),
+      );
+    } on Object {
+      _initFuture = null;
+      rethrow;
+    }
+  }();
 
   /// Run once the session is known (app start, after a sign-in) and again to
-  /// retry after a failure.
-  Future<void> start() async {
+  /// retry after a failure. Calls made while one runs share it.
+  Future<void> start() =>
+      _starting ??= _start().whenComplete(() => _starting = null);
+
+  /// Drops what a device that can't use pushes (any more) may have left.
+  Future<void> _clearLeftovers() async {
+    if (await secrets.push.read() != null) {
+      await disable(unregisterServer: false);
+    }
+  }
+
+  Future<void> _start() async {
     final session = await _session();
     if (session == null) {
+      await _clearLeftovers();
       _set(InstantSyncState.hidden);
       return;
     }
@@ -112,6 +133,7 @@ class PushService extends ChangeNotifier {
       debugPrint('push: server info unavailable: ${_kindOf(e)}');
     }
     if (info != null && !info.push) {
+      await _clearLeftovers();
       _set(InstantSyncState.hidden);
       return;
     }
@@ -124,6 +146,7 @@ class PushService extends ChangeNotifier {
       return;
     }
     _vapid = info.vapidPublicKey;
+    _stopped = false;
     try {
       await _init();
       if (await port.tryUseCurrentOrDefaultDistributor()) {
@@ -169,8 +192,9 @@ class PushService extends ChangeNotifier {
   }
 
   Future<void> _onNewEndpoint(PushEndpointData e) async {
+    if (_stopped) return;
     final session = await _session();
-    if (session == null || !settings.instantSync) return;
+    if (_stopped || session == null || !settings.instantSync) return;
     // A temporary endpoint is replaced by the real one when it exists.
     if (e.temporary) return;
     final pub = e.pubKey;
@@ -185,6 +209,10 @@ class PushService extends ChangeNotifier {
       auth: base64UrlNoPad(auth),
     );
     await secrets.push.write(keys);
+    if (_stopped) {
+      await secrets.push.delete();
+      return;
+    }
     await _post(session, keys);
   }
 
@@ -207,6 +235,7 @@ class PushService extends ChangeNotifier {
       _set(InstantSyncState.unavailable);
       return false;
     }
+    if (_stopped) return false;
     settings.lastPushRegister = clock.now().millisecondsSinceEpoch;
     _set(
       InstantSyncState.on,
@@ -224,13 +253,14 @@ class PushService extends ChangeNotifier {
   }
 
   Future<void> _onFailed() async {
-    if (!settings.instantSync || await _session() == null) return;
+    if (_stopped || !settings.instantSync || await _session() == null) return;
     var none = false;
     try {
       none = (await port.getDistributors()).isEmpty;
     } on Object {
       // Keep it unavailable.
     }
+    if (_stopped) return;
     _set(none ? InstantSyncState.noDistributor : InstantSyncState.unavailable);
   }
 
@@ -248,6 +278,13 @@ class PushService extends ChangeNotifier {
 
   /// The person picked [package] in the picker.
   Future<void> choose(String package) async {
+    // One at a time with a start that is running.
+    try {
+      await _starting;
+    } on Object {
+      // Its failure is its own.
+    }
+    _stopped = false;
     try {
       await _init();
       await port.saveDistributor(package);
@@ -262,6 +299,7 @@ class PushService extends ChangeNotifier {
   /// session exists, when [unregisterServer]), the distributor's and the
   /// stored keys. Leaves the person's preference as it is.
   Future<void> disable({required bool unregisterServer}) async {
+    _stopped = true;
     if (unregisterServer) {
       final session = await _session();
       if (session != null) {

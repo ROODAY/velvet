@@ -17,6 +17,9 @@ class FakeUnifiedPush implements UnifiedPushPort {
   String? defaultPackage;
   final List<String> calls = [];
   String? lastVapid;
+
+  /// Makes the next [initialize] throw.
+  bool failInitializeOnce = false;
   void Function(PushEndpointData)? _onEndpoint;
   void Function()? _onFailed;
   void Function()? _onUnregistered;
@@ -31,6 +34,10 @@ class FakeUnifiedPush implements UnifiedPushPort {
     required void Function() onUnregistered,
   }) async {
     calls.add('initialize');
+    if (failInitializeOnce) {
+      failInitializeOnce = false;
+      throw StateError('plugin not ready');
+    }
     _onEndpoint = onNewEndpoint;
     _onFailed = onRegistrationFailed;
     _onUnregistered = onUnregistered;
