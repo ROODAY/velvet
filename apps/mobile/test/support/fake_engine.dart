@@ -133,6 +133,7 @@ class FakeEngineApi implements EngineApi {
     smtp: false,
     emailConfirmation: false,
     version: 'fake',
+    push: false,
   );
   int _keys = 0;
 

@@ -270,6 +270,7 @@ Future<Rig> fakes({
     smtp: false,
     emailConfirmation: emailConfirmation,
     version: 't',
+    push: false,
   );
   r.engine.joinCheckResult = JoinCheckDto(
     ask: ask,
