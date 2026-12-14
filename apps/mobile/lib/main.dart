@@ -155,6 +155,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
     onForegroundPush: () => sync.syncNow(reason: 'push'),
     onBackgroundPush: () async {
       await sync.syncNow(reason: 'push');
+      debugPrint('push: background sync ${sync.status.name}');
       await reminders.replan();
     },
   )..foreground = true;

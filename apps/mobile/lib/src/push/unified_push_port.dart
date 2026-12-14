@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:unifiedpush/unifiedpush.dart';
 
 /// A push subscription the distributor handed over. [pubKey] and [auth] are
@@ -74,7 +75,14 @@ class PluginUnifiedPush implements UnifiedPushPort {
     ),
     onRegistrationFailed: (_, _) => onRegistrationFailed(),
     onUnregistered: (_) => onUnregistered(),
-    onMessage: onMessage == null ? null : (_, _) => onMessage(),
+    onMessage: onMessage == null
+        ? null
+        : (m, _) {
+            // Only whether the distributor's keys decrypted it, never what
+            // it holds.
+            debugPrint('push: ${m.decrypted ? 'decrypted' : 'not decrypted'}');
+            onMessage();
+          },
   );
 
   @override

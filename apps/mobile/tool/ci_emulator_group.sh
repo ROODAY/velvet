@@ -21,7 +21,7 @@ run() { local t="$1"; shift; echo "== $* (timeout ${t}s)"; timeout "$t" "$@"; }
 scenario() { run "$1" tool/e2e.sh "$2"; }
 
 case "$GROUP" in
-  integration | smoke-reminders | sync-a | sync-b | accounts | workers | perf) ;;
+  integration | smoke-reminders | sync-a | sync-b | accounts | instant-sync | workers | perf) ;;
   *) echo "unknown group: $GROUP" >&2; exit 2 ;;
 esac
 
@@ -62,6 +62,11 @@ tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
     accounts)
       scenario 900 signin_codes_and_signout
       scenario 600 rotation_with_cli
+      ;;
+    # Instant sync through a local ntfy: the scenario starts the container and
+    # installs the ntfy app; it takes the debug app built before the emulator.
+    instant-sync)
+      PRIO_APK=build/app/outputs/flutter-apk/app-debug.apk scenario 900 instant_sync
       ;;
     workers)
       for s in worker_syncs worker_foreground action_complete worker_unreachable; do

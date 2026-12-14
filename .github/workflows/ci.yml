@@ -602,14 +602,18 @@ jobs:
     # scenarios at 600 s = 2400 s (40 min) in the worst case. Plus 30 min for
     # setup (debug build, toolchains), the emulator boot and one boot retry:
     # 70 min. The others are shorter (smoke-reminders 25 min, sync-a 29 min,
-    # sync-b 32 min, accounts 32 min, perf 30 min, integration 25 min).
+    # sync-b 32 min, accounts 32 min, instant-sync 20 min, perf 30 min,
+    # integration 25 min). instant-sync runs ntfy in a container that the
+    # scenario starts itself (tool/e2e.sh, pinned image) and downloads the
+    # pinned ntfy Android app (SHA-256 checked there); it uses the debug app
+    # built above.
     timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         # The emulator perf budgets (three profile builds) run on pushes to
         # main only; the host `perf` job still runs everywhere.
-        group: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["integration","smoke-reminders","sync-a","sync-b","accounts","workers","perf"]' || '["integration","smoke-reminders","sync-a","sync-b","accounts","workers"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["integration","smoke-reminders","sync-a","sync-b","accounts","instant-sync","workers","perf"]' || '["integration","smoke-reminders","sync-a","sync-b","accounts","instant-sync","workers"]') }}
     steps:
       # The emulator image, the NDK, the Rust builds and Gradle together
       # can exhaust the runner's free disk, which kills the runner mid-build.

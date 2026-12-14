@@ -102,9 +102,10 @@ class BackgroundContext {
           background: true,
         ),
       );
-      if (a.status != SyncStatus.idle) {
+      if (a.status != SyncStatus.idle || a.changed) {
         debugPrint(
           'background sync: ${a.status.name}'
+          '${a.changed ? ' (changed)' : ''}'
           '${a.failure == null ? '' : ' (${a.failure})'}',
         );
       }

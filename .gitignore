@@ -48,3 +48,6 @@ apps/mobile/android/key.properties
 
 # Python
 __pycache__/
+
+# e2e downloads (the ntfy APK, tool/e2e.sh)
+apps/mobile/tool/.cache/

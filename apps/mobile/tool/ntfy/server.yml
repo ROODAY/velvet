@@ -1,0 +1,8 @@
+# The ntfy server for `tool/e2e.sh instant_sync` (a test server, never for
+# real use). It reaches no upstream and has no accounts: anyone may publish
+# and read every topic, including the `up...` topics UnifiedPush uses.
+# The phone and the host both reach it as http://127.0.0.1:2586 (the script
+# runs `adb reverse` for the phone), so this is the base URL.
+base-url: "http://127.0.0.1:2586"
+listen-http: ":80"
+auth-default-access: "read-write"
