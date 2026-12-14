@@ -104,7 +104,7 @@ function TokenForm({ onClose, onCreated, busy, setBusy }: { onClose(): void; onC
             />
             <CopyButton text={agentEnv(created)} />
           </Box>
-          <Typography>The agent also needs your encryption key as PRIO_KEY.</Typography>
+          <Typography>The agent also needs your encryption key as VELVET_KEY.</Typography>
           <Alert severity="warning">This token can't be shown again after you close this.</Alert>
         </DialogContent>
         <DialogActions>

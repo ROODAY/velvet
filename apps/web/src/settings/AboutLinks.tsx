@@ -1,6 +1,6 @@
 import { Link, Typography } from "@mui/material";
 
-export const SOURCE_URL = "https://github.com/ROODAY/prio";
+export const SOURCE_URL = "https://github.com/ROODAY/velvet";
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -19,8 +19,9 @@ function Row({ label, value }: { label: string; value: string }) {
 export function AboutLinks({ serverVersion }: { serverVersion: string | null }) {
   return (
     <>
-      <Row label="Version" value={__PRIO_VERSION__} />
-      <Row label="Build" value={__PRIO_COMMIT__} />
+      <Typography variant="body2">Velvet Tasks</Typography>
+      <Row label="Version" value={__VELVET_VERSION__} />
+      <Row label="Build" value={__VELVET_COMMIT__} />
       {serverVersion !== null && <Row label="Server" value={serverVersion} />}
       <Typography variant="body2">
         <Link href={SOURCE_URL} target="_blank" rel="noopener noreferrer">

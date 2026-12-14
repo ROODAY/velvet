@@ -8,17 +8,21 @@ import { AboutLinks } from "./AboutLinks";
 const render = (serverVersion: string | null) => renderToStaticMarkup(createElement(AboutLinks, { serverVersion }));
 /** The value next to a row label ("Version", "Build", "Server"), or undefined when the row is missing. */
 const rowValue = (html: string, label: string) => new RegExp(`>${label}</span><span[^>]*>([^<]*)</span>`).exec(html.replace(/<style[^>]*>[^<]*<\/style>/g, ""))?.[1];
-const crateVersion = /^version = "([^"]+)"/m.exec(readFileSync(path.resolve(import.meta.dirname, "../../../../crates/prio-server/Cargo.toml"), "utf8"))![1];
+const crateVersion = /^version = "([^"]+)"/m.exec(readFileSync(path.resolve(import.meta.dirname, "../../../../crates/velvet-server/Cargo.toml"), "utf8"))![1];
 
 describe("AboutLinks", () => {
   it("about_section_links_source_and_licenses", () => {
     const html = render(null);
     const link = (text: string) => new RegExp(`<a [^>]*href="([^"]+)"[^>]*>${text}</a>`).exec(html)?.[1];
 
-    expect(link("Source code")).toBe("https://github.com/ROODAY/prio");
+    expect(link("Source code")).toBe("https://github.com/ROODAY/velvet");
     expect(html).toContain("Open-source licenses");
     expect(html).toMatch(/href="\/licenses-npm\.txt"/);
     expect(html).toMatch(/href="\/licenses-rust\.txt"/);
+  });
+
+  it("about_names_the_app", () => {
+    expect(render(null)).toContain("Velvet Tasks");
   });
 
   it("about_shows_version_from_the_server_crate_and_a_build", () => {

@@ -23,7 +23,7 @@ const THEMES = ["light", "dark"] as const;
 
 const exec = (page: Page, command: Command) =>
   page.evaluate(
-    (c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }),
+    (c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }),
     command
   );
 
@@ -150,13 +150,13 @@ for (const theme of THEMES) {
         await page.clock.setFixedTime(NOW);
         await openApp(page);
         await page.evaluate(
-          (ms) => window.__prio!.call({ op: "testNow", ms }),
+          (ms) => window.__velvet!.call({ op: "testNow", ms }),
           NOW.getTime()
         );
         await seed(page);
         await page.getByTestId("list-card").nth(2).waitFor();
         // Sync once so the top bar shows the ordinary "Synced" cloud.
-        await page.evaluate(() => window.__prio!.call({ op: "sync" }));
+        await page.evaluate(() => window.__velvet!.call({ op: "sync" }));
         await expect(
           page.getByRole("button", { name: /^Synced/ })
         ).toBeVisible();

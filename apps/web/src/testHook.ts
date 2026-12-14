@@ -6,7 +6,7 @@ export function installTestHook() {
   if (!enabled) return;
   getEngine().then(
     (e) => {
-      window.__prio = {
+      window.__velvet = {
         call: (req) => e.call(req),
         on: (cb) => e.on(cb),
         get syncState() {

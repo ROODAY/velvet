@@ -10,7 +10,7 @@ const COPY: Record<EmptyKind, { title: string; hint: string }> = {
 
 /** Our own simple illustrations (no third-party artwork). */
 function Art({ kind }: { kind: EmptyKind }) {
-  const accent = "var(--prio-accent, currentColor)";
+  const accent = "var(--velvet-accent, currentColor)";
   return (
     <svg width="120" height="96" viewBox="0 0 120 96" fill="none" aria-hidden="true" style={{ color: "inherit" }}>
       {kind === "empty" && (

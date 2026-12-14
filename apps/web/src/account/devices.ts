@@ -73,7 +73,7 @@ export function tokenExpiry(choice: ExpiryChoice, date: string, tz: string): Tok
   return date === "" ? null : { date, tz };
 }
 
-/** What an agent sets besides the key (as `prio token create` prints it), one `NAME=value` a line. */
+/** What an agent sets besides the key (as `velvet token create` prints it), one `NAME=value` a line. */
 export function agentEnv(r: { token: string; server: string; clientId: string; keyFormat: number }): string {
-  return [`PRIO_SERVER=${r.server}`, `PRIO_TOKEN=${r.token}`, `PRIO_CLIENT_ID=${r.clientId}`, `PRIO_KEY_FORMAT=${r.keyFormat}`].join("\n");
+  return [`VELVET_SERVER=${r.server}`, `VELVET_TOKEN=${r.token}`, `VELVET_CLIENT_ID=${r.clientId}`, `VELVET_KEY_FORMAT=${r.keyFormat}`].join("\n");
 }

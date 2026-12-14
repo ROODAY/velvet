@@ -27,7 +27,7 @@ export function syncText(s: SyncState, nowMs: number): string {
     case "disabled":
       return "This account is disabled. Ask the server's operator.";
     case "moved":
-      return "Prio's server has moved. Reload this page to follow it.";
+      return "Velvet's server has moved. Reload this page to follow it.";
     case "history_mismatch":
       return "This server's tasks don't match this device's. Choose which to keep.";
     case "upload_pending":

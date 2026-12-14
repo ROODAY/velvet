@@ -26,7 +26,7 @@ type Endpoint = {
 };
 
 function sharedEndpoint(): Endpoint {
-  const worker = new SharedWorker(new URL("./worker.ts", import.meta.url), { type: "module", name: "prio-engine" });
+  const worker = new SharedWorker(new URL("./worker.ts", import.meta.url), { type: "module", name: "velvet-engine" });
   const ep: Endpoint = { post: (m) => worker.port.postMessage(m), onmessage: null, onerror: null };
   worker.port.onmessage = (m: MessageEvent<FromWorker>) => ep.onmessage?.(m.data);
   worker.onerror = (e) => ep.onerror?.(e.message);
@@ -35,7 +35,7 @@ function sharedEndpoint(): Endpoint {
 }
 
 function dedicatedEndpoint(): Endpoint {
-  const worker = new Worker(new URL("./dedicated-worker.ts", import.meta.url), { type: "module", name: "prio-engine" });
+  const worker = new Worker(new URL("./dedicated-worker.ts", import.meta.url), { type: "module", name: "velvet-engine" });
   const ep: Endpoint = { post: (m) => worker.postMessage(m), onmessage: null, onerror: null };
   worker.onmessage = (m: MessageEvent<FromWorker>) => ep.onmessage?.(m.data);
   worker.onerror = (e) => ep.onerror?.(e.message);

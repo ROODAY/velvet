@@ -107,13 +107,13 @@ export type AbortOutcome = { outcome: "cancelled" } | { outcome: "adopted"; appl
 
 export type { JoinCheck, JoinMode, Me, ServerInfo, ServerProbe, SessionInfo, Strength };
 
-/** The name of the token Set up Taskwarrior makes (prio-core's `taskwarrior::TOKEN_NAME`, which the CLI uses too). */
+/** The name of the token Set up Taskwarrior makes (velvet-core's `taskwarrior::TOKEN_NAME`, which the CLI uses too). */
 export const TASKWARRIOR_TOKEN = "Taskwarrior";
 
 /** A session list holds a Taskwarrior token. */
 export const hasTaskwarrior = (sessions: SessionInfo[]) => sessions.some((s) => s.kind === "token" && s.name === TASKWARRIOR_TOKEN);
 
-/** `setUpTaskwarrior`'s answer: prio-core's `TaskwarriorSettings` and the new token's id. */
+/** `setUpTaskwarrior`'s answer: velvet-core's `TaskwarriorSettings` and the new token's id. */
 export type TaskwarriorSetup = { settings: { server_url: string; client_id: string; encryption_secret: string }; tokenId: number };
 
 export type Request = { id: number } & (
@@ -219,7 +219,7 @@ export function isResponse(m: FromWorker): m is Response {
 /** Another tab already runs the engine (only in the dedicated-worker fallback). */
 export class EngineBusyError extends Error {
   constructor() {
-    super("Prio is open in another tab");
+    super("Velvet is open in another tab");
     this.name = "EngineBusyError";
   }
 }

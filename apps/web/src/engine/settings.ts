@@ -1,8 +1,8 @@
-// The worker's settings store: IndexedDB `prio-settings`, object store `kv`, one value per name. Only the worker
+// The worker's settings store: IndexedDB `velvet-settings`, object store `kv`, one value per name. Only the worker
 // reads it: the session token and the encryption key never leave the worker this way.
 
 /** The account this device signs in to (never the token or the key). */
-/** `keyFormat` is always 2: a record with another (Prio 0.4 and older kept 1 too) reads as no account. */
+/** `keyFormat` is always 2: a record with another (Velvet 0.4 and older kept 1 too) reads as no account. */
 export type AccountRecord = { email: string; clientId: string; keyFormat: 2 };
 
 /** The core's `PendingKey` JSON: a key rotation's new key, kept until its commit's outcome is known. */
@@ -94,7 +94,7 @@ export function memoryKv(initial: Partial<SettingsMap> = {}): Kv & { data: Map<s
   };
 }
 
-const SETTINGS_DB = "prio-settings";
+const SETTINGS_DB = "velvet-settings";
 const SETTINGS_STORE = "kv";
 
 function openSettings(): Promise<IDBDatabase> {

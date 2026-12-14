@@ -23,7 +23,7 @@ export function parseHashRoute(hash: string): HashRoute | null {
   }
 }
 
-const LEAVE_EVENT = "prio:leave-hash";
+const LEAVE_EVENT = "velvet:leave-hash";
 
 function subscribe(cb: () => void): () => void {
   window.addEventListener("hashchange", cb);

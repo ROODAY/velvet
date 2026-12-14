@@ -113,7 +113,7 @@ function UploadOffer() {
   );
 }
 
-/** After "Prio's server has moved": reload to follow it; tasks that haven't synced stay only here. */
+/** After "Velvet's server has moved": reload to follow it; tasks that haven't synced stay only here. */
 function MovedOffer() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-start" }}>
@@ -154,7 +154,7 @@ function Offer({ state, account }: { state: SyncState; account: AccountState }) 
 
 /**
  * Signed out of an account, the ways out besides signing in again (the account was deleted elsewhere, its new key is
- * lost, or this shared device was revoked): use Prio on this device only (the account is forgotten, every task stays),
+ * lost, or this shared device was revoked): use Velvet on this device only (the account is forgotten, every task stays),
  * or remove this device's tasks and key (after a confirmation that offers Export first, and warns when the device
  * holds an unfinished key replacement's new key).
  */
@@ -197,7 +197,7 @@ function LeaveAccount({ pendingKey }: { pendingKey: boolean }) {
 
 /**
  * Settings → Sync on a device with an account: the status and Sync now; who is signed in and "Account and devices"
- * (or, signed out, Sign in to the same account, use Prio on this device only, or remove this device's data); and what
+ * (or, signed out, Sign in to the same account, use Velvet on this device only, or remove this device's data); and what
  * to do about a status that needs it.
  */
 export function SyncedPanel() {

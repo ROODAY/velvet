@@ -49,7 +49,7 @@ describe("tokenExpiryText", () => {
 describe("agentEnv", () => {
   it("is one setting a line", () => {
     expect(agentEnv({ token: "t0k", server: "https://x.test/sync", clientId: "c1", keyFormat: 2 })).toBe(
-      "PRIO_SERVER=https://x.test/sync\nPRIO_TOKEN=t0k\nPRIO_CLIENT_ID=c1\nPRIO_KEY_FORMAT=2",
+      "VELVET_SERVER=https://x.test/sync\nVELVET_TOKEN=t0k\nVELVET_CLIENT_ID=c1\nVELVET_KEY_FORMAT=2",
     );
   });
 });

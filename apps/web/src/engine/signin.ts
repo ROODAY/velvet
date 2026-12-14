@@ -1,4 +1,4 @@
-// The sign-in state machine: the CLI's `pick_key` and `signed_in` (crates/prio-cli/src/account_cmd.rs), for the
+// The sign-in state machine: the CLI's `pick_key` and `signed_in` (crates/velvet-cli/src/account_cmd.rs), for the
 // worker. Pure: the core and the settings come in as deps, so Vitest runs it. The session it gets is held here, in
 // memory, until every step succeeds; nothing is stored before, and on cancel or failure the session is revoked.
 
@@ -66,7 +66,7 @@ export function changesAdded(n: number): string {
 
 const CONFIRM_OR_PASSWORD = "Couldn't sign in. Check your password, or confirm your email first.";
 const UNREACHABLE = "Couldn't reach that address.";
-const NOT_PRIO = "That address isn't a Prio server.";
+const NOT_VELVET = "That address isn't a Velvet server.";
 const HAS_TASKS = "This account already has tasks: enter its 24 words or its key.";
 const DISABLED = "This account is disabled. Ask the server's operator.";
 
@@ -171,7 +171,7 @@ export function createSignIn(deps: SignInDeps) {
   async function sessionError(e: unknown, server: string): Promise<Error> {
     const body = toErrorBody(e);
     if (body.kind === "sync_unreachable") return coreError("sync_unreachable", UNREACHABLE);
-    if (body.kind === "account" && body.code?.startsWith("http_")) return coreError("account", NOT_PRIO, body.code);
+    if (body.kind === "account" && body.code?.startsWith("http_")) return coreError("account", NOT_VELVET, body.code);
     if (body.kind === "account" && body.code === "wrong_credentials") {
       const confirm = await deps.info(server).then(
         (i) => i.email_confirmation,
@@ -404,7 +404,7 @@ export function createSignIn(deps: SignInDeps) {
         if (outcome === "adopt" || (outcome === "drop" && thisAccount)) await s.del("pendingKey");
       }
     } catch (e) {
-      console.error("prio worker: signed in, but couldn't tidy the settings", toErrorBody(e).kind);
+      console.error("velvet worker: signed in, but couldn't tidy the settings", toErrorBody(e).kind);
     }
   }
 

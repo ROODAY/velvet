@@ -1,5 +1,5 @@
 // The scheduler's sync attempt through the account's session: the CLI's `sync`, `sync_error` and `rejected_why`
-// (crates/prio-cli/src/account_cmd.rs), plus the pending-key settle and the moved check. Pure: the core and the
+// (crates/velvet-cli/src/account_cmd.rs), plus the pending-key settle and the moved check. Pure: the core and the
 // settings come in as deps, so Vitest runs it.
 
 import type { ErrorBody } from "../core/generated/ErrorBody";
@@ -11,7 +11,7 @@ import type { AccountRecord, PendingKey, Settings } from "./settings";
 /** The core's session config: `{server, token, client_id, key, key_format}`. */
 export type SessionConfig = { server: string; token: string; client_id: string; key: string; key_format: 2 };
 
-/** prio-core's `rotation::pending_outcome`: what becomes of a pending key once the account's client id is known. */
+/** velvet-core's `rotation::pending_outcome`: what becomes of a pending key once the account's client id is known. */
 export function pendingOutcome(pending: string, old: string, aborted: boolean, now: string | null): "adopt" | "drop" | "keep" {
   if (now !== null && now === pending) return "adopt";
   if (now !== null && (aborted || now !== old)) return "drop";

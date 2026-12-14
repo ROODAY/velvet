@@ -12,7 +12,7 @@ test.beforeEach(async ({ freshPage }, testInfo) => {
   await freshPage.setViewportSize({ width: 2560, height: 1200 });
 });
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
 async function addTask(page: Page, title: string, extra: { parent?: string; repeat?: RepeatRule; list?: "MyTasks" | { Named: string } } = {}): Promise<string> {
   const when = extra.repeat ? { AllDay: "2030-01-01" } : null;
@@ -27,7 +27,7 @@ const card = (page: Page, name = "My Tasks") => page.getByRole("region", { name 
 const rows = (scope: Locator) => scope.getByTestId("task-row");
 const rowTitles = (scope: Locator) => scope.getByTestId("task-title");
 const row = (scope: Locator, title: string) => rows(scope).filter({ has: scope.page().getByTestId("task-title").filter({ hasText: new RegExp(`^${title}$`) }) });
-const view = (page: Page, key: "MyTasks" | { Named: string } = "MyTasks") => page.evaluate((k) => window.__prio!.call<ListView>({ op: "listView", key: k }), key);
+const view = (page: Page, key: "MyTasks" | { Named: string } = "MyTasks") => page.evaluate((k) => window.__velvet!.call<ListView>({ op: "listView", key: k }), key);
 
 /**
  * dnd-kit works out the drop target on animation frames after the pointer events; a release right after the last
@@ -66,7 +66,7 @@ test("reorder within list persists", async ({ freshPage: page }) => {
   await expect(rowTitles(c)).toHaveText(["B", "C", "A"]);
   expect((await view(page)).open.map((n) => n.task.title)).toEqual(["B", "C", "A"]);
   await page.reload();
-  await page.waitForFunction(() => window.__prio !== undefined);
+  await page.waitForFunction(() => window.__velvet !== undefined);
   await expect(rowTitles(card(page))).toHaveText(["B", "C", "A"]);
   // Dragging up works too.
   await drag(page, row(card(page), "A"), row(card(page), "B"), { yFrac: 0.3 });

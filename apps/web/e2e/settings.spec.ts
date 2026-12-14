@@ -3,10 +3,10 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
-import { expect, openApp, prioAdmin, signUp, test, writeSettings } from "./fixtures";
+import { expect, openApp, velvetAdmin, signUp, test, writeSettings } from "./fixtures";
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
-const syncNow = (page: Page) => page.evaluate(() => window.__prio!.call({ op: "sync" }));
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
+const syncNow = (page: Page) => page.evaluate(() => window.__velvet!.call({ op: "sync" }));
 const syncButton = (page: Page, name: string | RegExp) => page.getByRole("button", { name });
 const openSettings = async (page: Page) => {
   await page.getByRole("button", { name: "Settings" }).click();
@@ -35,11 +35,11 @@ test("sync status offline then recovers", async ({ freshPage: page }) => {
 });
 
 test("a disabled account says so", async ({ freshPage: page, sharedServer }) => {
-  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with PRIO_SYNC_TARGET)");
+  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
   await openApp(page, { paired: false });
   const { email } = await signUp(page);
   await page.getByTestId("list-card").first().waitFor();
-  await prioAdmin(sharedServer.dataDir!, ["disable", email]);
+  await velvetAdmin(sharedServer.dataDir!, ["disable", email]);
   await syncNow(page);
   await expect(syncButton(page, "This account is disabled. Ask the server's operator.")).toBeVisible();
   const dialog = await openSettings(page);
@@ -74,14 +74,14 @@ test("import shows an error for a bad file", async ({ freshPage: page }) => {
 
 test("importing json that is not a takeout shows an error and imports nothing", async ({ freshPage: page }) => {
   await openApp(page);
-  const before = await page.evaluate(() => window.__prio!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
+  const before = await page.evaluate(() => window.__velvet!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
   const dialog = await openSettings(page);
   await dialog.getByLabel("Google Tasks export file").setInputFiles({ name: "other.json", mimeType: "application/json", buffer: Buffer.from("{}") });
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(dialog.getByTestId("import-report")).toHaveCount(0);
-  const after = await page.evaluate(() => window.__prio!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
+  const after = await page.evaluate(() => window.__velvet!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
   expect(after.open).toEqual(before.open);
-  expect(await page.evaluate(() => window.__prio!.call<unknown[]>({ op: "lists" }))).toHaveLength(1);
+  expect(await page.evaluate(() => window.__velvet!.call<unknown[]>({ op: "lists" }))).toHaveLength(1);
 });
 
 test("export downloads json", async ({ freshPage: page }) => {
@@ -124,7 +124,7 @@ test("settings About shows the version, build and the server's version", async (
   await openApp(page);
   const dialog = await openSettings(page);
   const about = dialog.getByRole("region", { name: "About" });
-  const cargo = readFileSync(path.resolve(import.meta.dirname, "../../../crates/prio-server/Cargo.toml"), "utf8");
+  const cargo = readFileSync(path.resolve(import.meta.dirname, "../../../crates/velvet-server/Cargo.toml"), "utf8");
   const version = /^version = "([^"]+)"/m.exec(cargo)![1];
   await expect(about.getByText("Version", { exact: true })).toBeVisible();
   await expect(about.getByText(version, { exact: true }).first()).toBeVisible();

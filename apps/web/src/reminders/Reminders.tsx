@@ -23,7 +23,7 @@ export function Reminders() {
         </>
       }
     >
-      Get a notification when a task is due, while Prio is open in a tab.
+      Get a notification when a task is due, while Velvet is open in a tab.
     </Alert>
   );
 }

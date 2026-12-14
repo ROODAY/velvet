@@ -3,7 +3,7 @@ import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import { expect, openApp, test } from "./fixtures";
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
 type Stubbed = { permission: NotificationPermission };
 type Note = { title: string; body: string | undefined };
@@ -49,10 +49,10 @@ async function startAt(page: Page, at: Date) {
 
 /** A round trip to the engine: when it returns, the scheduler has handled every change event sent before it. */
 const settle = async (page: Page) => {
-  await page.evaluate(() => window.__prio!.call({ op: "reminders", fromMs: 0, toMs: 1, allDayMinutes: null }));
+  await page.evaluate(() => window.__velvet!.call({ op: "reminders", fromMs: 0, toMs: 1, allDayMinutes: null }));
   // The re-plan that follows a change makes three more calls to the engine (reminders, prune, plan) before it arms its
   // timer; three more round trips here let it finish before the test moves the clock.
-  for (let i = 0; i < 3; i++) await page.evaluate(() => window.__prio!.call({ op: "reminders", fromMs: 0, toMs: 1, allDayMinutes: null }));
+  for (let i = 0; i < 3; i++) await page.evaluate(() => window.__velvet!.call({ op: "reminders", fromMs: 0, toMs: 1, allDayMinutes: null }));
 };
 
 const MIN = 60_000;
@@ -202,7 +202,7 @@ test("clicking a notification opens the task in its list, even a hidden one", as
   await startAt(page, T0);
   await openApp(page);
   await exec(page, { CreateList: { name: "Errands" } });
-  const lists = await page.evaluate(() => window.__prio!.call<{ key: { Named: string } | "MyTasks"; name: string }[]>({ op: "lists" }));
+  const lists = await page.evaluate(() => window.__velvet!.call<{ key: { Named: string } | "MyTasks"; name: string }[]>({ op: "lists" }));
   const errands = lists.find((l) => l.name === "Errands")!.key;
   await addTask(page, "Buy stamps", at(10), errands);
   await page.getByRole("link", { name: "Starred" }).click();

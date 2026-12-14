@@ -1,6 +1,6 @@
 // The engine host shared by the SharedWorker and dedicated-worker entry points.
 /// <reference types="vite/client" />
-import init, { PrioWasm } from "../../pkg/prio_wasm.js";
+import init, { VelvetWasm } from "../../pkg/velvet_wasm.js";
 import type { Grant } from "../core/generated/Grant";
 import { webDeviceName } from "../lib/deviceName";
 import { ownSyncUrl } from "../lib/server";
@@ -43,9 +43,10 @@ import {
 import { type PendingKey, clearAll, del, get, put, settings } from "./settings";
 import { createLiveStream } from "./liveStream";
 import { type PairCode, type Signed as NewSession, createSignIn } from "./signin";
+import { deleteLegacyDatabases } from "./legacyDb";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
-const DB_NAME = "prio";
+const DB_NAME = "velvet";
 const EDIT_SYNC_DELAY_MS = 2000;
 const VISIBLE_SYNC_INTERVAL_MS = 60_000;
 const PORT_TIMEOUT_MS = 90_000;
@@ -64,11 +65,11 @@ const J = JSON.stringify;
 
 // The strength meter (zxcvbn) is its own wasm module, about a third of the engine's size: loaded on the first score a
 // password screen asks for, once per worker. A failed load is tried again on the next score.
-type StrengthModule = typeof import("../../pkg-strength/prio_strength.js");
+type StrengthModule = typeof import("../../pkg-strength/velvet_strength.js");
 let strengthModule: Promise<StrengthModule> | null = null;
 function loadStrength(): Promise<StrengthModule> {
   if (strengthModule === null) {
-    const loading = import("../../pkg-strength/prio_strength.js").then(async (m) => {
+    const loading = import("../../pkg-strength/velvet_strength.js").then(async (m) => {
       await m.default();
       return m;
     });
@@ -91,7 +92,7 @@ export interface PortLike {
 
 /** Starts the engine (once per worker) and returns the connection handler. */
 export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) => void; ready: Promise<void> } {
-
+  deleteLegacyDatabases();
   type PortState = { visible: boolean; lastSeen: number };
   const ports = new Map<PortLike, PortState>();
 
@@ -99,7 +100,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     try {
       port.postMessage(m);
     } catch (e) {
-      console.error("prio worker: post failed", e);
+      console.error("velvet worker: post failed", e);
     }
   }
 
@@ -113,7 +114,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   let inflight: Promise<SyncState> | null = null;
   let rerun = false;
   let editTimer: ReturnType<typeof setTimeout> | undefined;
-  let prio: PrioWasm;
+  let velvet: VelvetWasm;
   let zone: ReturnType<typeof tzTracker> | undefined;
   // Bumped when the device's session or mode changes, so an in-flight sync cannot overwrite the newer state.
   let keyEpoch = 0;
@@ -143,35 +144,35 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   // ---- the core, as the session modules take it ----
 
-  const pendingUpload = async () => (await prio.pendingUpload()) ?? null;
-  const me = async (server: string, token: string) => JSON.parse(await PrioWasm.me(server, token)) as Me;
-  const rejoin = async (cfg: SessionConfig) => JSON.parse(await prio.rejoin(J(cfg))) as { applied: number };
-  const joinSession = (cfg: SessionConfig, last: string | null, mode: JoinMode | null) => prio.joinSession(J(cfg), last, mode);
+  const pendingUpload = async () => (await velvet.pendingUpload()) ?? null;
+  const me = async (server: string, token: string) => JSON.parse(await VelvetWasm.me(server, token)) as Me;
+  const rejoin = async (cfg: SessionConfig) => JSON.parse(await velvet.rejoin(J(cfg))) as { applied: number };
+  const joinSession = (cfg: SessionConfig, last: string | null, mode: JoinMode | null) => velvet.joinSession(J(cfg), last, mode);
   const newSession = async (json: Promise<string>) => JSON.parse(await json) as NewSession;
 
   const signIn = createSignIn({
     settings,
     deviceName: webDeviceName(self.navigator.userAgent),
-    normalizeServer: (s) => PrioWasm.normalizeServer(s),
-    info: async (server) => JSON.parse(await PrioWasm.accountInfo(server)) as ServerInfo,
-    signup: (server, email, password, name, invite) => newSession(PrioWasm.signup(server, email, password, name, invite)),
-    login: (server, email, password, name) => newSession(PrioWasm.login(server, email, password, name)),
-    redeem: (server, grant, name) => newSession(PrioWasm.redeem(server, grant, name)),
-    logout: (server, token) => PrioWasm.logout(server, token),
+    normalizeServer: (s) => VelvetWasm.normalizeServer(s),
+    info: async (server) => JSON.parse(await VelvetWasm.accountInfo(server)) as ServerInfo,
+    signup: (server, email, password, name, invite) => newSession(VelvetWasm.signup(server, email, password, name, invite)),
+    login: (server, email, password, name) => newSession(VelvetWasm.login(server, email, password, name)),
+    redeem: (server, grant, name) => newSession(VelvetWasm.redeem(server, grant, name)),
+    logout: (server, token) => VelvetWasm.logout(server, token),
     me,
-    parseKey: (text) => JSON.parse(PrioWasm.parseKey(text)) as { key: string },
-    parsePairCode: (text) => JSON.parse(PrioWasm.parsePairCode(text)) as PairCode,
-    newKey: () => PrioWasm.newKey(),
-    keyWords: (raw) => PrioWasm.keyWords(raw),
-    probeSession: async (cfg) => (await PrioWasm.probeSession(J(cfg))) as ServerProbe,
-    checkSessionKey: async (cfg) => (await PrioWasm.checkSessionKey(J(cfg))) as "unlocks" | "no_data",
-    checkJoinSession: async (cfg, last) => JSON.parse(await prio.checkJoinSession(J(cfg), last)) as JoinCheck,
+    parseKey: (text) => JSON.parse(VelvetWasm.parseKey(text)) as { key: string },
+    parsePairCode: (text) => JSON.parse(VelvetWasm.parsePairCode(text)) as PairCode,
+    newKey: () => VelvetWasm.newKey(),
+    keyWords: (raw) => VelvetWasm.keyWords(raw),
+    probeSession: async (cfg) => (await VelvetWasm.probeSession(J(cfg))) as ServerProbe,
+    checkSessionKey: async (cfg) => (await VelvetWasm.checkSessionKey(J(cfg))) as "unlocks" | "no_data",
+    checkJoinSession: async (cfg, last) => JSON.parse(await velvet.checkJoinSession(J(cfg), last)) as JoinCheck,
     joinSession,
     rejoin,
-    uploadSession: (cfg) => prio.uploadSession(J(cfg)),
+    uploadSession: (cfg) => velvet.uploadSession(J(cfg)),
     pendingUpload,
-    hasLocalData: () => Promise.resolve(prio.hasLocalData()),
-    clear: () => prio.clear(),
+    hasLocalData: () => Promise.resolve(velvet.hasLocalData()),
+    clear: () => velvet.clear(),
   });
 
   async function syncOnce() {
@@ -182,7 +183,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     };
     const attempt = await syncAttempt({
       settings,
-      syncSession: (cfg) => prio.syncSession(J(cfg)),
+      syncSession: (cfg) => velvet.syncSession(J(cfg)),
       joinSession,
       rejoin,
       me,
@@ -195,7 +196,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       if (attempt.applied !== undefined) carried.applied = attempt.applied;
       return;
     }
-    if (attempt.error) console.error("prio worker: sync failed", attempt.error);
+    if (attempt.error) console.error("velvet worker: sync failed", attempt.error);
     setSyncState({
       status: attempt.status,
       lastSyncedMs: attempt.synced ? Date.now() : syncState.lastSyncedMs,
@@ -226,7 +227,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   }
 
   function syncNow() {
-    requestSync().catch((e: unknown) => console.error("prio worker: sync error", e));
+    requestSync().catch((e: unknown) => console.error("velvet worker: sync error", e));
   }
 
   /** What the 60 s timer does: the day check, and a sync when some page is visible. */
@@ -248,7 +249,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   function pushOn(server: string): Promise<boolean> {
     let p = pushInfo.get(server);
     if (p === undefined) {
-      p = PrioWasm.accountInfo(server).then((json) => (JSON.parse(json) as ServerInfo).push);
+      p = VelvetWasm.accountInfo(server).then((json) => (JSON.parse(json) as ServerInfo).push);
       pushInfo.set(server, p);
       p.catch(() => {
         if (pushInfo.get(server) === p) pushInfo.delete(server);
@@ -269,7 +270,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   /** Opens the stream when a page is visible, the device is synced and the server has the channel; closes it otherwise. */
   function reconcileLive() {
-    reconcileLiveAsync().catch((e: unknown) => console.error("prio worker: live channel", e));
+    reconcileLiveAsync().catch((e: unknown) => console.error("velvet worker: live channel", e));
   }
 
   async function reconcileLiveAsync() {
@@ -364,7 +365,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       return { applied, retry: false };
     } catch (e) {
       // The key is this device's now; the pending key stays, so the next sync rejoins again.
-      console.error("prio worker: the key was replaced, but this device couldn't switch to it yet", toErrorBody(e).kind);
+      console.error("velvet worker: the key was replaced, but this device couldn't switch to it yet", toErrorBody(e).kind);
       return { applied: 0, retry: true };
     }
   }
@@ -373,14 +374,14 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     let retry = false;
     const out = await exclusive<RotateOutcome>(() =>
       withSession(async (x) => {
-        await PrioWasm.checkPassword(x.server, x.token, password);
+        await VelvetWasm.checkPassword(x.server, x.token, password);
         // A replacement this device didn't learn the outcome of: settle it first (abort it if it is still open).
         const earlier = await get("pendingKey");
         if (earlier !== null) {
           let now = await me(x.server, x.token);
           let outcome = pendingOutcome(earlier.client_id, earlier.old_client_id, false, now.client_id);
           if (outcome === "keep") {
-            await PrioWasm.rotateAbort(x.server, x.token, password);
+            await VelvetWasm.rotateAbort(x.server, x.token, password);
             now = await me(x.server, x.token);
             outcome = pendingOutcome(earlier.client_id, earlier.old_client_id, true, now.client_id);
           }
@@ -388,7 +389,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
             const r = await adopt(x, earlier);
             retry = r.retry;
             const applied = r.applied;
-            return { outcome: "done", words: PrioWasm.keyWords(earlier.key), applied, earlier: true };
+            return { outcome: "done", words: VelvetWasm.keyWords(earlier.key), applied, earlier: true };
           }
           await del("pendingKey");
         }
@@ -398,16 +399,16 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         }
         const cfg = configOf(x);
         // Any failure here leaves the old key in use.
-        const prepared = JSON.parse(await prio.rotatePrepare(J(cfg), password)) as { pending: PendingKey; dropped_earlier: boolean };
+        const prepared = JSON.parse(await velvet.rotatePrepare(J(cfg), password)) as { pending: PendingKey; dropped_earlier: boolean };
         const p = prepared.pending;
         try {
           await put("pendingKey", p); // from before the commit until its outcome is known
         } catch (e) {
-          await PrioWasm.rotateAbort(x.server, x.token, password).catch(() => undefined);
+          await VelvetWasm.rotateAbort(x.server, x.token, password).catch(() => undefined);
           throw e;
         }
         type Commit = { outcome: "done"; key_format: number } | { outcome: "dropped"; error: unknown } | { outcome: "unknown"; error: unknown };
-        const commit = JSON.parse(await PrioWasm.rotateCommit(x.server, x.token, password, J(p))) as Commit;
+        const commit = JSON.parse(await VelvetWasm.rotateCommit(x.server, x.token, password, J(p))) as Commit;
         if (commit.outcome === "dropped") {
           await del("pendingKey");
           throw new Error(J(commit.error));
@@ -418,7 +419,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         }
         const r = await adopt(x, p);
         retry = r.retry;
-        return { outcome: "done", words: PrioWasm.keyWords(p.key), applied: r.applied, earlier: false };
+        return { outcome: "done", words: VelvetWasm.keyWords(p.key), applied: r.applied, earlier: false };
       }),
     );
     if (retry) syncNow();
@@ -445,7 +446,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     const t = todayIn(currentTz(), now());
     if (t !== lastToday) {
       lastToday = t;
-      broadcast({ type: "change", revision: prio.revision() });
+      broadcast({ type: "change", revision: velvet.revision() });
     }
   }
 
@@ -466,27 +467,27 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     const today = () => todayIn(currentTz(), now());
     switch (req.op) {
       case "exec": {
-        const before = prio.revision();
-        const out: unknown = JSON.parse(await prio.exec(JSON.stringify(req.command)));
-        if (prio.revision() !== before) scheduleEditSync();
+        const before = velvet.revision();
+        const out: unknown = JSON.parse(await velvet.exec(JSON.stringify(req.command)));
+        if (velvet.revision() !== before) scheduleEditSync();
         return out;
       }
       case "lists":
-        return JSON.parse(prio.lists(today()));
+        return JSON.parse(velvet.lists(today()));
       case "listView":
-        return JSON.parse(prio.listView(JSON.stringify(req.key), today()));
+        return JSON.parse(velvet.listView(JSON.stringify(req.key), today()));
       case "allTasks":
-        return JSON.parse(prio.allTasks(JSON.stringify(req.keys), today()));
+        return JSON.parse(velvet.allTasks(JSON.stringify(req.keys), today()));
       case "starred":
-        return JSON.parse(prio.starred(today()));
+        return JSON.parse(velvet.starred(today()));
       case "task":
-        return JSON.parse(prio.task(req.taskId));
+        return JSON.parse(velvet.task(req.taskId));
       case "reminders":
-        return JSON.parse(prio.reminders(req.fromMs, req.toMs, req.allDayMinutes ?? undefined));
+        return JSON.parse(velvet.reminders(req.fromMs, req.toMs, req.allDayMinutes ?? undefined));
       case "planReminders":
-        return JSON.parse(PrioWasm.planReminders(JSON.stringify(req.list), req.nowMs, JSON.stringify(req.shown)));
+        return JSON.parse(VelvetWasm.planReminders(JSON.stringify(req.list), req.nowMs, JSON.stringify(req.shown)));
       case "pruneShown":
-        return JSON.parse(PrioWasm.pruneShown(JSON.stringify(req.shown), req.nowMs));
+        return JSON.parse(VelvetWasm.pruneShown(JSON.stringify(req.shown), req.nowMs));
       case "sync":
         return requestSync();
       case "deviceMode":
@@ -498,9 +499,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return null;
       }
       case "serverInfo":
-        return JSON.parse(await PrioWasm.accountInfo(PrioWasm.normalizeServer(req.server))) as ServerInfo;
+        return JSON.parse(await VelvetWasm.accountInfo(VelvetWasm.normalizeServer(req.server))) as ServerInfo;
       case "checkRepeat":
-        PrioWasm.checkRepeat(JSON.stringify(req.rule), JSON.stringify(req.when), req.deadline ?? undefined);
+        VelvetWasm.checkRepeat(JSON.stringify(req.rule), JSON.stringify(req.when), req.deadline ?? undefined);
         return null;
       case "showKey": {
         const password = req.password;
@@ -508,8 +509,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return exclusive(
           () =>
             withSession(async (x) => {
-              await PrioWasm.checkPassword(x.server, x.token, password);
-              return { words: PrioWasm.keyWords(x.key), raw: x.key };
+              await VelvetWasm.checkPassword(x.server, x.token, password);
+              return { words: VelvetWasm.keyWords(x.key), raw: x.key };
             }),
           false,
         );
@@ -520,9 +521,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return exclusive(
           () =>
             withSession(async (x): Promise<TaskwarriorSetup> => {
-              await PrioWasm.checkPassword(x.server, x.token, password);
-              const t = JSON.parse(await PrioWasm.createToken(x.server, x.token, TASKWARRIOR_TOKEN, J([]), J("never" satisfies TokenExpiry))) as { token: string; id: number };
-              const settings = JSON.parse(PrioWasm.taskwarriorSettings(x.server, t.token, x.account.clientId, x.key)) as TaskwarriorSetup["settings"];
+              await VelvetWasm.checkPassword(x.server, x.token, password);
+              const t = JSON.parse(await VelvetWasm.createToken(x.server, x.token, TASKWARRIOR_TOKEN, J([]), J("never" satisfies TokenExpiry))) as { token: string; id: number };
+              const settings = JSON.parse(VelvetWasm.taskwarriorSettings(x.server, t.token, x.account.clientId, x.key)) as TaskwarriorSetup["settings"];
               return { settings, tokenId: t.id };
             }),
           false,
@@ -580,11 +581,11 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           const [server, token] = await Promise.all([get("server"), get("session")]);
           if (server !== null && token !== null) {
             // Best effort: the session goes from this device whatever the server says.
-            await PrioWasm.logout(server, token).catch((e: unknown) => console.error("prio worker: couldn't revoke the session", toErrorBody(e).kind));
+            await VelvetWasm.logout(server, token).catch((e: unknown) => console.error("velvet worker: couldn't revoke the session", toErrorBody(e).kind));
           }
           await del("session");
           if (removeData) {
-            await prio.clear();
+            await velvet.clear();
             await clearAll(); // back to the welcome screen
           }
         });
@@ -600,46 +601,46 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "me":
         return withSession((x) => me(x.server, x.token));
       case "sessions":
-        return withSession(async (x) => JSON.parse(await PrioWasm.sessions(x.server, x.token)) as unknown);
+        return withSession(async (x) => JSON.parse(await VelvetWasm.sessions(x.server, x.token)) as unknown);
       case "revokeSession": {
         const id = req.sessionId;
-        await withSession((x) => PrioWasm.revokeSession(x.server, x.token, id));
+        await withSession((x) => VelvetWasm.revokeSession(x.server, x.token, id));
         return null;
       }
       case "createToken": {
         const { name, scopes, expiry } = req;
         return withSession(async (x) => {
-          const t = JSON.parse(await PrioWasm.createToken(x.server, x.token, name, J(scopes), J(expiry))) as { token: string; id: number };
-          // What an agent needs besides the key (as `prio token create` prints).
+          const t = JSON.parse(await VelvetWasm.createToken(x.server, x.token, name, J(scopes), J(expiry))) as { token: string; id: number };
+          // What an agent needs besides the key (as `velvet token create` prints).
           return { token: t.token, id: t.id, server: x.server, clientId: x.account.clientId, keyFormat: x.account.keyFormat };
         });
       }
       case "changePassword": {
         const { current, next, revoke } = req;
-        await withSession((x) => PrioWasm.changePassword(x.server, x.token, current, next, J(revoke)));
+        await withSession((x) => VelvetWasm.changePassword(x.server, x.token, current, next, J(revoke)));
         return null;
       }
       case "verifyResend":
-        await withSession((x) => PrioWasm.verifyResend(x.server, x.token));
+        await withSession((x) => VelvetWasm.verifyResend(x.server, x.token));
         return null;
       // The emailed links open on this site: its own server.
       case "verifyEmail":
-        await PrioWasm.verifyEmail(ownSyncUrl(self.location.origin), req.token);
+        await VelvetWasm.verifyEmail(ownSyncUrl(self.location.origin), req.token);
         if (syncState.status === "email_unconfirmed") syncNow();
         return null;
       case "resetRequest":
-        await PrioWasm.resetRequest(PrioWasm.normalizeServer(req.server), req.email);
+        await VelvetWasm.resetRequest(VelvetWasm.normalizeServer(req.server), req.email);
         return null;
       case "resetConfirm":
-        await PrioWasm.resetConfirm(ownSyncUrl(self.location.origin), req.token, req.password);
+        await VelvetWasm.resetConfirm(ownSyncUrl(self.location.origin), req.token, req.password);
         return null;
       case "pairCode":
         // Exclusive: a key replacement (in any tab) can't hand out the key it is replacing.
         return exclusive(
           () =>
             withSession(async (x) => {
-              const g = JSON.parse(await PrioWasm.pair(x.server, x.token)) as Grant;
-              return { code: PrioWasm.pairLink(x.server, g.grant, x.key), expiresMs: g.expires_ms };
+              const g = JSON.parse(await VelvetWasm.pair(x.server, x.token)) as Grant;
+              return { code: VelvetWasm.pairLink(x.server, g.grant, x.key), expiresMs: g.expires_ms };
             }),
           false,
         );
@@ -650,7 +651,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         // (The server answers 204 when nothing is pending, so an abort after another device's is no error.)
         const settled = await exclusive(() =>
           withSession(async (x) => {
-            await PrioWasm.rotateAbort(x.server, x.token, password);
+            await VelvetWasm.rotateAbort(x.server, x.token, password);
             // (A failed rejoin is retried by the sync below.)
             return settleAborted(settings, x, me, async (y, p) => (await adopt(y, p)).applied);
           }),
@@ -670,7 +671,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         const password = req.password;
         await exclusive(() =>
           withSession(async (x) => {
-            await PrioWasm.deleteAccount(x.server, x.token, password);
+            await VelvetWasm.deleteAccount(x.server, x.token, password);
             // Local data stays on the device: it is local only now. A pending key of this account goes with it.
             await forgetAccount(settings, true);
           }),
@@ -681,7 +682,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "uploadSession":
         await exclusive(() =>
           withSession(async (x) => {
-            await prio.uploadSession(J(configOf(x)));
+            await velvet.uploadSession(J(configOf(x)));
             await joined(x);
           }),
         );
@@ -711,18 +712,18 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   const ready: Promise<void> = (async () => {
     await init();
     const startTz = currentTz();
-    prio = await PrioWasm.open(DB_NAME, startTz);
+    velvet = await VelvetWasm.open(DB_NAME, startTz);
     zone = tzTracker(
       currentTz,
       startTz,
-      (z) => prio.setTz(z),
-      (e, z) => console.error(`prio worker: cannot switch to time zone ${z}; keeping the previous one`, e),
+      (z) => velvet.setTz(z),
+      (e, z) => console.error(`velvet worker: cannot switch to time zone ${z}; keeping the previous one`, e),
     );
-    prio.onChange((revision: number) => {
+    velvet.onChange((revision: number) => {
       try {
         broadcast({ type: "change", revision });
       } catch (e) {
-        console.error("prio worker: change callback", e);
+        console.error("velvet worker: change callback", e);
       }
     });
     armMidnight();
@@ -739,7 +740,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     }, SWEEP_INTERVAL_MS);
     backgroundSync();
   })();
-  ready.catch((e: unknown) => console.error("prio worker: failed to start", e));
+  ready.catch((e: unknown) => console.error("velvet worker: failed to start", e));
 
 
   /** Registers a page connection; returns the function that handles that page's messages. */

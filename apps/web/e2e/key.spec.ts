@@ -34,7 +34,7 @@ function watchConsole(page: Page) {
 
 /** The console lines that carry a secret (a word list counts by any run of three of its words). */
 const leaks = () =>
-  consoleLines.filter((l) => KEY_LIKE.test(l) || /prio:\/\/pair/.test(l) || secrets.some((x) => l.includes(x) || wordRuns(x).some((r) => l.includes(r))));
+  consoleLines.filter((l) => KEY_LIKE.test(l) || /velvet:\/\/pair/.test(l) || secrets.some((x) => l.includes(x) || wordRuns(x).some((r) => l.includes(r))));
 const wordRuns = (s: string) => {
   const w = s.split(" ");
   return w.length < 24 ? [] : w.slice(0, -2).map((_, i) => w.slice(i, i + 3).join(" "));
@@ -56,15 +56,15 @@ async function newPage(browser: Browser): Promise<Page> {
   return page;
 }
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call({ op: "exec", command: c }), command);
 const add = (page: Page, title: string) => exec(page, { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } });
-const sync = (page: Page) => page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }));
-const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
-const showKey = (page: Page) => page.evaluate((password) => window.__prio!.call<{ words: string; raw: string }>({ op: "showKey", password }), TEST_PASSWORD);
+const sync = (page: Page) => page.evaluate(() => window.__velvet!.call<SyncState>({ op: "sync" }));
+const account = (page: Page) => page.evaluate(() => window.__velvet!.call<AccountState>({ op: "account" }));
+const showKey = (page: Page) => page.evaluate((password) => window.__velvet!.call<{ words: string; raw: string }>({ op: "showKey", password }), TEST_PASSWORD);
 const taskTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: new RegExp(`^${text}$`) });
 const tasks = (page: Page) =>
   page.evaluate(async () => {
-    const v = await window.__prio!.call<{ open: { task: { id: string; title: string } }[] }>({ op: "listView", key: "MyTasks" });
+    const v = await window.__velvet!.call<{ open: { task: { id: string; title: string } }[] }>({ op: "listView", key: "MyTasks" });
     return v.open.map((n) => n.task);
   });
 
@@ -106,11 +106,11 @@ async function signedUpWithTask(page: Page, task: string): Promise<{ email: stri
 
 /** A second device on `a`'s account, set up with a pairing code. */
 async function pairedDevice(a: Page): Promise<Page> {
-  const code = await a.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
   secrets.push(code);
   const b = await newPage(a.context().browser()!);
   await openApp(b, { paired: false });
-  const step = await b.evaluate((c) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: c }), code);
+  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
   expect(step.step).toBe("done");
   await b.getByTestId("list-card").first().waitFor();
   return b;
@@ -230,7 +230,7 @@ async function cutCommit(page: Page, land: boolean): Promise<{ restore(): Promis
   };
 }
 
-const UNKNOWN = "Couldn't tell whether the key was replaced. Prio keeps the new key on this device and finishes when the server answers.";
+const UNKNOWN = "Couldn't tell whether the key was replaced. Velvet keeps the new key on this device and finishes when the server answers.";
 
 async function replaceInPanel(page: Page, section: Locator) {
   await section.getByRole("button", { name: "Replace encryption key" }).click();
@@ -333,7 +333,7 @@ test("an unfinished rotation is cancelled from Settings", async ({ freshPage: a 
 
     // B's commit never reaches the server: the outcome is unknown and the rotation stays pending on the server.
     const cut = await cutCommit(b, false);
-    const outcome = await b.evaluate((password) => window.__prio!.call<{ outcome: string }>({ op: "rotateKey", password }), TEST_PASSWORD);
+    const outcome = await b.evaluate((password) => window.__velvet!.call<{ outcome: string }>({ op: "rotateKey", password }), TEST_PASSWORD);
     expect(outcome).toEqual({ outcome: "unknown" });
     await cut.restore();
 
@@ -482,7 +482,7 @@ test("a key replacement without Taskwarrior says nothing of it, and a password c
   await prompt.getByLabel("Password", { exact: true }).fill(next);
   await prompt.getByRole("button", { name: "Replace key" }).click();
   await expect(keySection.getByRole("list", { name: "Your 24 words" }).getByRole("listitem")).toHaveCount(24, { timeout: 60_000 });
-  const k = await page.evaluate((password) => window.__prio!.call<{ words: string; raw: string }>({ op: "showKey", password }), next);
+  const k = await page.evaluate((password) => window.__velvet!.call<{ words: string; raw: string }>({ op: "showKey", password }), next);
   secrets.push(k.raw, k.words);
   await expect(keySection.getByText(TW_SIGNED_OUT_BY_KEY)).toHaveCount(0);
 });

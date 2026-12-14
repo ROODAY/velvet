@@ -6,15 +6,15 @@ import path from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
-const port = process.env.PRIO_SYNC_PORT ?? "8080";
-const target = process.env.PRIO_SYNC_TARGET ?? `http://127.0.0.1:${port}`;
+const port = process.env.VELVET_SYNC_PORT ?? "8080";
+const target = process.env.VELVET_SYNC_TARGET ?? `http://127.0.0.1:${port}`;
 
 // The app's version is the server crate's (the release version of the whole repository).
-const version = /^version = "([^"]+)"/m.exec(readFileSync(path.resolve(import.meta.dirname, "../../crates/prio-server/Cargo.toml"), "utf8"))![1];
+const version = /^version = "([^"]+)"/m.exec(readFileSync(path.resolve(import.meta.dirname, "../../crates/velvet-server/Cargo.toml"), "utf8"))![1];
 
-// The short commit: `PRIO_COMMIT` (the image build passes it), else git's, else `dev`.
+// The short commit: `VELVET_COMMIT` (the image build passes it), else git's, else `dev`.
 function commit(): string {
-  const given = process.env.PRIO_COMMIT?.trim();
+  const given = process.env.VELVET_COMMIT?.trim();
   if (given) return given.slice(0, 7);
   try {
     return execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || "dev";
@@ -30,7 +30,7 @@ const syncProxy = {
 
 // The dev server needs inline scripts (React refresh) and a websocket; production does not.
 const devCsp: Plugin = {
-  name: "prio-dev-csp",
+  name: "velvet-dev-csp",
   apply: "serve",
   transformIndexHtml: (html) =>
     html
@@ -39,7 +39,7 @@ const devCsp: Plugin = {
 };
 
 export default defineConfig({
-  define: { __PRIO_VERSION__: JSON.stringify(version), __PRIO_COMMIT__: JSON.stringify(commit()) },
+  define: { __VELVET_VERSION__: JSON.stringify(version), __VELVET_COMMIT__: JSON.stringify(commit()) },
   plugins: [
     react(),
     devCsp,

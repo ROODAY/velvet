@@ -2,7 +2,7 @@ import { useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 
 export type Route = "/" | "/starred";
 
-const NAV_EVENT = "prio:navigate";
+const NAV_EVENT = "velvet:navigate";
 
 function subscribe(cb: () => void): () => void {
   window.addEventListener("popstate", cb);

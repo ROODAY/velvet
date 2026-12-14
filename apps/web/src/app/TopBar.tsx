@@ -4,7 +4,7 @@ import { Icon } from "./Icon";
 import { SyncStatus } from "./SyncStatus";
 
 function Logo() {
-  // The Prio mark: accent row follows currentColor, the other two follow the theme's text colour.
+  // The Velvet mark: accent row follows currentColor, the other two follow the theme's text colour.
   const theme = useTheme();
   return (
     <svg width="40" height="40" viewBox="0 0 36 36" fill="none" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
@@ -30,7 +30,7 @@ export function TopBar({ onMenu, onShortcuts, onSettings }: { onMenu: () => void
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, color: "primary.main", ml: 0.5 }}>
         <Logo />
         <Typography component="span" sx={{ fontSize: 22, color: "text.primary" }}>
-          Prio
+          Velvet
         </Typography>
       </Box>
       <Box sx={{ flex: 1 }} />

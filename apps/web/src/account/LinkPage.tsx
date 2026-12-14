@@ -148,14 +148,14 @@ function SignupPage({ invite, mode, onLeave }: { invite: string | null; mode: De
   if (opened === undefined) return null;
   if (opened !== "welcome") {
     return (
-      <OnboardingCard title="Welcome to Prio">
+      <OnboardingCard title="Welcome to Velvet">
         <Typography>This device is already set up.</Typography>
         <ContinueButton onClick={onLeave} />
       </OnboardingCard>
     );
   }
   return (
-    <OnboardingCard title="Welcome to Prio">
+    <OnboardingCard title="Welcome to Velvet">
       <SignInFlow start="create" invite={invite} onDone={onLeave} onBack={onLeave} />
     </OnboardingCard>
   );

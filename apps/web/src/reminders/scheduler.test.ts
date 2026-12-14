@@ -3,7 +3,7 @@ import type { Reminder } from "../core/generated/Reminder";
 import type { EngineClient } from "../engine/client";
 import { planReminders, pruneShown } from "./scheduler";
 
-// The policy itself (windows, late, shown skipping, pruning) is tested in the core (crates/prio-core/src/reminders.rs).
+// The policy itself (windows, late, shown skipping, pruning) is tested in the core (crates/velvet-core/src/reminders.rs).
 const engineReturning = (result: unknown) => {
   const call = vi.fn().mockResolvedValue(result);
   return { engine: { call } as unknown as EngineClient, call };

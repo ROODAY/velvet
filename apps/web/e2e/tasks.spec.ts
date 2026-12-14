@@ -5,7 +5,7 @@ import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import type { When } from "../src/core/generated/When";
 import { expect, openApp, test } from "./fixtures";
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
 type Extra = { parent?: string | null; details?: string; when?: When | null; starred?: boolean; repeat?: RepeatRule | null };
 
@@ -154,7 +154,7 @@ test("successor appears after midnight", async ({ freshPage: page }) => {
   // not the midnight timer that triggers it in real use.
   const setNow = async (d: Date) => {
     await page.clock.setFixedTime(d);
-    await page.evaluate(() => window.__prio!.call({ op: "testNow", ms: Date.now() }));
+    await page.evaluate(() => window.__velvet!.call({ op: "testNow", ms: Date.now() }));
   };
   await page.clock.setFixedTime(at(23, 59));
   await openApp(page);
@@ -265,11 +265,11 @@ test("long and unicode titles", async ({ freshPage: page }) => {
 
 test("testNow rejects a non-finite time", async ({ freshPage: page }) => {
   await openApp(page);
-  await expect(page.evaluate(() => window.__prio!.call({ op: "testNow", ms: Number.NaN }))).rejects.toThrow(/finite/);
-  await expect(page.evaluate(() => window.__prio!.call({ op: "testNow", ms: Number.POSITIVE_INFINITY }))).rejects.toThrow(/finite/);
+  await expect(page.evaluate(() => window.__velvet!.call({ op: "testNow", ms: Number.NaN }))).rejects.toThrow(/finite/);
+  await expect(page.evaluate(() => window.__velvet!.call({ op: "testNow", ms: Number.POSITIVE_INFINITY }))).rejects.toThrow(/finite/);
   // A valid shift still works, and null restores the real clock.
-  await page.evaluate(() => window.__prio!.call({ op: "testNow", ms: Date.now() }));
-  await page.evaluate(() => window.__prio!.call({ op: "testNow", ms: null }));
+  await page.evaluate(() => window.__velvet!.call({ op: "testNow", ms: Date.now() }));
+  await page.evaluate(() => window.__velvet!.call({ op: "testNow", ms: null }));
 });
 
 test("Undo in the snackbar while an editor is open undoes the toast and keeps the editor", async ({ freshPage: page }) => {
@@ -285,7 +285,7 @@ test("Undo in the snackbar while an editor is open undoes the toast and keeps th
   // The completion is undone; the editor was neither saved nor closed.
   await expect(rowTitles(c)).toHaveText(["Finished"]); // Other is in its editor, not a row
   await expect(page.getByPlaceholder("Title")).toHaveValue("Other, unsaved");
-  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" }));
+  const view = await page.evaluate(() => window.__velvet!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" }));
   expect(view.open.map((n) => n.task.title).sort()).toEqual(["Finished", "Other"]);
 });
 
@@ -350,7 +350,7 @@ test("Don't repeat after setting a repeat removes it on save", async ({ freshPag
   await c.getByTestId("card-title").click();
   await expect(page.getByPlaceholder("Title")).toHaveCount(0);
   await expect(row(c, "Water").getByTestId("date-chip")).toBeVisible();
-  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  const view = await page.evaluate(() => window.__velvet!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
   expect(view.open[0].task.repeat).toBeNull();
 });
 
@@ -364,7 +364,7 @@ test("Don't repeat on a task that already repeats removes the repeat on save", a
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await c.getByTestId("card-title").click();
   await expect(page.getByPlaceholder("Title")).toHaveCount(0);
-  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  const view = await page.evaluate(() => window.__velvet!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
   expect(view.open[0].task.repeat).toBeNull();
 });
 
@@ -376,7 +376,7 @@ test("Cancel in the repeat dialog changes nothing", async ({ freshPage: page }) 
   await page.getByRole("button", { name: "Repeat", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await c.getByTestId("card-title").click();
-  const view = await page.evaluate(() => window.__prio!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
+  const view = await page.evaluate(() => window.__velvet!.call<{ open: { task: { repeat: unknown } }[] }>({ op: "listView", key: "MyTasks" }));
   expect(view.open[0].task.repeat).toBeNull();
 });
 
