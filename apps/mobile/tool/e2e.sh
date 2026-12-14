@@ -476,6 +476,12 @@ tap_when() { # <attribute> <value>
   ui | grep -o -E '(text|content-desc|resource-id)="[^"]+"' >&2 || true
   fail "nothing with $1=\"$2\" on the screen"
 }
+# Empties the focused text field: select all, delete (a run of DEL key
+# events loses some of them in a Flutter field).
+clear_field() {
+  adb_ shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_A
+  adb_ shell input keyevent KEYCODE_DEL
+}
 # Installs the ntfy app on the phone with its default server set to the local
 # ntfy (the app's Settings, through uiautomator: the app has no intent or
 # file for it), and the notification permission.
@@ -497,7 +503,7 @@ ntfy_phone() {
   local typed=
   for _ in $(seq 8); do
     sleep 3
-    adb_ shell input keyevent KEYCODE_MOVE_END $(printf 'KEYCODE_DEL %.0s' $(seq 40))
+    clear_field
     adb_ shell input text "$url"
     sleep 2
     in_ui "text=\"$url\" $field" && { typed=1; break; }
@@ -536,11 +542,22 @@ phone_signin_ui() {
   tap_when content-desc "Set up with a code"
   sleep 2
   tap_when class android.widget.EditText
-  sleep 1
   # Typed through adb: it stays out of the app's logs, but it is visible in
   # the host's process list while it is typed (a one-time, throwaway code).
-  adb_ shell "input text '$PHONE_CODE'"
-  sleep 1
+  # Text sent before the field has focus is lost (CI's slow emulator), so it
+  # is typed again until the field holds it; the screen is checked, never
+  # printed, since it holds the code. The dump writes & as &amp;.
+  local typed= t want="text=\"${PHONE_CODE//&/&amp;}\""
+  for _ in $(seq 8); do
+    sleep 3
+    clear_field
+    adb_ shell "input text '$PHONE_CODE'"
+    sleep 2
+    t="$(ui)" || true
+    grep -qF -- "$want" <<< "$t" && { typed=1; break; }
+    tap_node class android.widget.EditText || true
+  done
+  [ -n "$typed" ] || fail "couldn't type the setup code into the phone"
   tap_when content-desc Continue
   for _ in $(seq 30); do
     in_ui 'content-desc="Create new task"' && return 0
