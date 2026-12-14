@@ -41,9 +41,10 @@ struct Inner {
     sub: Option<String>,
     /// VAPID JWTs by push service origin, with their expiry (unix seconds).
     jwts: Mutex<HashMap<String, (String, i64)>>,
-    /// Sessions inside their coalescing window. `true` means another push
-    /// arrived in the window and is sent when it ends.
-    windows: Mutex<HashMap<i64, bool>>,
+    /// Sessions inside their coalescing window. `Some` holds the latest
+    /// target of a push that arrived in the window; it is sent as it is when
+    /// the window ends (a revoke deletes the registration meanwhile).
+    windows: Mutex<HashMap<i64, Option<Target>>>,
 }
 
 impl Pusher {
@@ -99,15 +100,15 @@ impl Pusher {
     }
 
     /// Sends "sync now" to `target` now if its session is outside its
-    /// window, else marks the window so one merged push goes out when it
-    /// ends (to the registration as it is then).
+    /// window, else keeps it (the latest wins) so one merged push goes out
+    /// when the window ends.
     pub(crate) fn send(&self, target: Target) {
         let session = target.session_id;
         let mut windows = self.windows();
         match windows.get_mut(&session) {
-            Some(pending) => *pending = true,
+            Some(pending) => *pending = Some(target),
             None => {
-                windows.insert(session, false);
+                windows.insert(session, None);
                 drop(windows);
                 tokio::spawn(self.clone().run_window(target));
             }
@@ -121,9 +122,9 @@ impl Pusher {
             tokio::spawn(self.clone().deliver(session, first.take()));
             tokio::time::sleep(self.inner.coalesce).await;
             let mut windows = self.windows();
-            match windows.get_mut(&session) {
-                Some(pending) if *pending => *pending = false,
-                _ => {
+            match windows.get_mut(&session).and_then(Option::take) {
+                Some(next) => first = Some(next),
+                None => {
                     windows.remove(&session);
                     return;
                 }
@@ -131,7 +132,7 @@ impl Pusher {
         }
     }
 
-    fn windows(&self) -> std::sync::MutexGuard<'_, HashMap<i64, bool>> {
+    fn windows(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Option<Target>>> {
         self.inner.windows.lock().unwrap_or_else(|p| p.into_inner())
     }
 

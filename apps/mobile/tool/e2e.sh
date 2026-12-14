@@ -1011,10 +1011,6 @@ case "$SCENARIO" in
       /^  \}/ { if (name ~ /^ *"name": "Prio on /) print id }')"
     [ "$(grep -c . <<< "$PHONE_ID")" = 1 ] ||
       { cli devices >&2; fail "expected one session of the phone in prio devices"; }
-    # The server sends one push per device in a 5 s window and a revoke inside
-    # the window is not announced (it sends the window's last push to the
-    # registration, which the revoke has deleted), so let the window pass.
-    sleep 6
     adb_ logcat -c
     T0="$(date +%s)"
     cli devices revoke "$PHONE_ID" > /dev/null

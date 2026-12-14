@@ -313,3 +313,42 @@ async fn account_deletion_notifies_every_other_session() {
     a.assert_notified(&push).await;
     b.assert_notified(&push).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoke_inside_the_push_window_still_notifies() {
+    // A long window: the revoke's push is held until it ends, by which time
+    // the revoke has deleted the device's registration.
+    let window = Duration::from_millis(600);
+    let server = TestServer::start(|c| {
+        c.signup = SignupMode::Open;
+        c.coalesce = window;
+    })
+    .await;
+    let push = Endpoint::start().await;
+    let (caller, account, client) = signup(&server).await;
+    let mut victim = device(&server, &push, &account, "victim").await;
+
+    // An upload pushes the device and opens its window.
+    let base = server.s(&caller);
+    assert_eq!(add_version(&base, client, Uuid::nil()).await.status(), 200);
+    push.wait_for("victim", 1).await;
+
+    let resp = reqwest::Client::new()
+        .delete(format!(
+            "{}/account/api/sessions/{}",
+            server.base, victim.id
+        ))
+        .bearer_auth(&caller)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    push.wait_for("victim", 2).await;
+    let hits = push.hits("victim");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(
+        hits[1].decrypt(victim.receiver.take().unwrap()),
+        PUSH_BODY.as_bytes()
+    );
+}
