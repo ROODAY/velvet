@@ -68,8 +68,14 @@ void registerRustLicenses() {
   });
 }
 
-Future<void> main() async {
+Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // A push that arrives with the app's process dead starts this isolate with
+  // `--unifiedpush-bg` (see runPushBackgroundEntry): no UI, no runApp.
+  if (args.contains('--unifiedpush-bg')) {
+    await runPushBackgroundEntry();
+    return;
+  }
   registerRustLicenses();
   // A failed or timed-out bootstrap shows "Prio couldn't start" with a retry,
   // never a blank app.
@@ -136,12 +142,22 @@ Future<void> _start(Directory dir, String deviceZone) async {
     secrets: secrets,
     deviceName: () => name,
   );
+  // This isolate already holds the engine, settings and controller, so a push
+  // here syncs through the controller (a second BackgroundContext would
+  // re-initialise the notification plugin's tap handler). The background
+  // entry's isolate uses runPushSync instead.
+  late final ReminderScheduler reminders;
   final push = PushService(
     engine: engine,
     settings: settings,
     secrets: secrets,
     platform: const PlatformInfo(),
-  );
+    onForegroundPush: () => sync.syncNow(reason: 'push'),
+    onBackgroundPush: () async {
+      await sync.syncNow(reason: 'push');
+      await reminders.replan();
+    },
+  )..foreground = true;
   final accounts = AccountService(
     engine: engine,
     settings: settings,
@@ -204,7 +220,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
   );
   debugNotificationResponder = responder;
   final notifier = LocalNotifier(plugin);
-  final reminders = ReminderScheduler(
+  reminders = ReminderScheduler(
     engine,
     settings,
     notifier,
@@ -214,6 +230,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
 
   AppLifecycleListener(
     onResume: () async {
+      push.foreground = true;
       // A background run may have changed the reminder bookkeeping.
       try {
         await settings.reload();
@@ -230,6 +247,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
       unawaited(reminders.replan().catchError((_) {}));
     },
     onPause: sync.onPause,
+    onInactive: () => push.foreground = false,
   );
   // The app starts in the foreground and gets no resume event for that.
   sync.onResume();

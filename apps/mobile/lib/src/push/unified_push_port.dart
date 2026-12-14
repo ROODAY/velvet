@@ -25,10 +25,13 @@ class PushEndpointData {
 /// set by [initialize] (the plugin keeps one set per isolate).
 abstract class UnifiedPushPort {
   /// Sets the callbacks. True when a distributor is already saved.
+  /// [onMessage] is told a push arrived; its content is never passed on (a
+  /// push only means "sync now").
   Future<bool> initialize({
     required void Function(PushEndpointData endpoint) onNewEndpoint,
     required void Function() onRegistrationFailed,
     required void Function() onUnregistered,
+    void Function()? onMessage,
   });
 
   /// Uses the saved distributor or the system's default one; false when
@@ -59,6 +62,7 @@ class PluginUnifiedPush implements UnifiedPushPort {
     required void Function(PushEndpointData endpoint) onNewEndpoint,
     required void Function() onRegistrationFailed,
     required void Function() onUnregistered,
+    void Function()? onMessage,
   }) => UnifiedPush.initialize(
     onNewEndpoint: (e, _) => onNewEndpoint(
       PushEndpointData(
@@ -70,6 +74,7 @@ class PluginUnifiedPush implements UnifiedPushPort {
     ),
     onRegistrationFailed: (_, _) => onRegistrationFailed(),
     onUnregistered: (_) => onUnregistered(),
+    onMessage: onMessage == null ? null : (_, _) => onMessage(),
   );
 
   @override

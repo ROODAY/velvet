@@ -31,6 +31,9 @@ class SyncController extends ChangeNotifier {
   final Duration debounce;
   final Duration interval;
 
+  /// How long after a resume sync that found no server the one retry runs.
+  final Duration resumeRetry;
+
   /// A sync running longer than this is given up on (the HTTP calls end on
   /// their own within about 70 s; this only guards a wedged engine).
   final Duration syncLimit;
@@ -60,6 +63,7 @@ class SyncController extends ChangeNotifier {
   final StreamController<void> _synced = StreamController<void>.broadcast();
   Timer? _debounceTimer;
   Timer? _intervalTimer;
+  Timer? _retryTimer;
   Future<void>? _inFlight;
   int _holds = 0;
   bool _pending = false;
@@ -73,6 +77,7 @@ class SyncController extends ChangeNotifier {
     this._clock, {
     this.debounce = const Duration(seconds: 2),
     this.interval = const Duration(seconds: 60),
+    this.resumeRetry = const Duration(seconds: 5),
     this.syncLimit = const Duration(minutes: 3),
   }) : status = _settings.mode == DeviceMode.synced
            ? SyncStatus.idle
@@ -238,12 +243,25 @@ class SyncController extends ChangeNotifier {
       interval,
       (_) => syncNow(reason: 'interval'),
     );
-    syncNow(reason: 'resume');
+    _retryTimer?.cancel();
+    unawaited(syncNow(reason: 'resume').then((_) => _retryResume()));
+  }
+
+  /// A resume often finds the network not up yet (the radio wakes with the
+  /// screen). One more try a few seconds later; the retry's own outcome is
+  /// not retried, and a pause or dispose in between cancels it.
+  void _retryResume() {
+    if (_disposed || _intervalTimer == null) return;
+    if (status != SyncStatus.offline) return;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(resumeRetry, () => syncNow(reason: 'resume-retry'));
   }
 
   void onPause() {
     _intervalTimer?.cancel();
     _intervalTimer = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
   }
 
   /// Runs [body] with no sync starting. A sync in flight finishes first. An
@@ -287,6 +305,7 @@ class SyncController extends ChangeNotifier {
     _settings.removeListener(_modeChanged);
     _debounceTimer?.cancel();
     _intervalTimer?.cancel();
+    _retryTimer?.cancel();
     _synced.close();
     super.dispose();
   }

@@ -23,6 +23,7 @@ class FakeUnifiedPush implements UnifiedPushPort {
   void Function(PushEndpointData)? _onEndpoint;
   void Function()? _onFailed;
   void Function()? _onUnregistered;
+  void Function()? _onMessage;
 
   /// What [register] delivers by itself; null: nothing until a test does.
   PushEndpointData? autoEndpoint;
@@ -32,6 +33,7 @@ class FakeUnifiedPush implements UnifiedPushPort {
     required void Function(PushEndpointData endpoint) onNewEndpoint,
     required void Function() onRegistrationFailed,
     required void Function() onUnregistered,
+    void Function()? onMessage,
   }) async {
     calls.add('initialize');
     if (failInitializeOnce) {
@@ -41,6 +43,7 @@ class FakeUnifiedPush implements UnifiedPushPort {
     _onEndpoint = onNewEndpoint;
     _onFailed = onRegistrationFailed;
     _onUnregistered = onUnregistered;
+    _onMessage = onMessage;
     return defaultPackage != null;
   }
 
@@ -76,6 +79,9 @@ class FakeUnifiedPush implements UnifiedPushPort {
   void deliverEndpoint(PushEndpointData e) => _onEndpoint!(e);
   void deliverFailure() => _onFailed!();
   void deliverUnregistered() => _onUnregistered!();
+
+  /// A push arrives (the plugin's `onMessage`); a no-op without a handler.
+  void deliverMessage() => _onMessage?.call();
 }
 
 /// A [PushService] whose state a test sets; it talks to nothing.

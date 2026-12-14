@@ -11,6 +11,9 @@ import 'package:workmanager/workmanager.dart';
 
 import '../account/session_sync.dart';
 import '../core/engine.dart';
+import '../platform/platform_info.dart';
+import '../push/push_service.dart';
+import '../push/unified_push_port.dart';
 import '../reminders/notifier.dart';
 import '../reminders/reminder_scheduler.dart';
 import '../rust/api/types.dart';
@@ -110,6 +113,22 @@ class BackgroundContext {
     }
   }
 
+  /// Sends the push registration again when it is a day old (see
+  /// [PushService.refreshIfDue], which needs no plugin and no `start`).
+  /// Never throws; logs by type only.
+  Future<void> refreshPush() async {
+    try {
+      await PushService(
+        engine: engine,
+        settings: settings,
+        secrets: secrets,
+        platform: const PlatformInfo(),
+      ).refreshIfDue();
+    } on Object catch (e) {
+      debugPrint('background push refresh failed: ${e.runtimeType}');
+    }
+  }
+
   /// Plans and arms reminders; failures are logged by type only.
   Future<void> replan() async {
     try {
@@ -120,20 +139,114 @@ class BackgroundContext {
   }
 }
 
-/// One run of the `prio.sync` task: open the engine, sync when synced,
-/// replan. Always succeeds: an unreachable server posts nothing and returns
-/// success, so the retry comes at the next period.
-Future<bool> runSyncTask() async {
+/// The background sync in progress in this isolate (a worker run or a push),
+/// so a second one does not start. Dart statics are per isolate: this guards
+/// the runs of one isolate only (see [runPushSync]).
+Future<void>? _syncGuard;
+
+/// Runs [body] unless a background sync is in progress; true if it ran. The
+/// guard is held until [body] has finished, whatever happens to its caller.
+Future<bool> _exclusive(Future<void> Function() body) async {
+  if (_syncGuard != null) return false;
+  final run = body();
+  _syncGuard = run.then((_) {}, onError: (_) {});
   try {
-    final c = await BackgroundContext.open();
-    c.settings.lastBackgroundRun = DateTime.now().millisecondsSinceEpoch;
-    await replayPendingActions(c.engine, c.settings);
-    await c.syncIfSynced();
-    await c.replan();
+    await run;
+  } finally {
+    _syncGuard = null;
+  }
+  return true;
+}
+
+/// One run of the `prio.sync` task: open the engine, sync when synced,
+/// replan, and send the push registration again when it is a day old. Always
+/// succeeds: an unreachable server posts nothing and returns success, so the
+/// retry comes at the next period. Does nothing while a push sync runs.
+Future<bool> runSyncTask({
+  Future<BackgroundContext> Function() open = BackgroundContext.open,
+}) async {
+  try {
+    final ran = await _exclusive(() async {
+      final c = await open();
+      c.settings.lastBackgroundRun = DateTime.now().millisecondsSinceEpoch;
+      await replayPendingActions(c.engine, c.settings);
+      await c.syncIfSynced();
+      await c.refreshPush();
+      await c.replan();
+    });
+    if (!ran) debugPrint('background task skipped: a sync is running');
   } on Object catch (e) {
     debugPrint('background task failed: ${e.runtimeType}');
   }
   return true;
+}
+
+/// How long a push sync may run before its caller stops waiting.
+const pushSyncLimit = Duration(minutes: 2);
+
+/// A push arrived while the app is not on screen: replay kept actions, sync
+/// when synced, replan. The worker's path, bounded by [limit]. Returns at
+/// once when a push sync or the worker is already running in this isolate.
+///
+/// Limit: the guard is a Dart static, so a push in the plugin's own isolate
+/// and a worker run (another isolate of the same process) do not see each
+/// other; two syncs can overlap then. They are the same idempotent sync, and
+/// the next run converges.
+Future<void> runPushSync({
+  Future<BackgroundContext> Function() open = BackgroundContext.open,
+  Duration limit = pushSyncLimit,
+}) async {
+  try {
+    final ran = await bounded(
+      'push sync',
+      _exclusive(() async {
+        final c = await open();
+        await replayPendingActions(c.engine, c.settings);
+        await c.syncIfSynced();
+        await c.replan();
+      }),
+      limit,
+    );
+    if (!ran) debugPrint('push sync skipped: a sync is running');
+  } on Object catch (e) {
+    debugPrint('push sync failed: ${e.runtimeType}');
+  }
+}
+
+/// The Dart side of a push that starts the app's process with no UI.
+///
+/// What the unifiedpush plugin does (unifiedpush_android 3.4.1, read from
+/// `UnifiedPushService.kt`): when a push arrives and no plugin instance exists,
+/// it creates a new `FlutterEngine` and runs
+/// `DartEntrypoint.createDefault()`, which is the default `main`, with the
+/// argument list `["--unifiedpush-bg"]`. `main` must therefore take
+/// `List<String> args`; it needs no `@pragma('vm:entry-point')` (the default
+/// entry point is always kept). The engine registers the plugins itself. Once
+/// Dart has called `UnifiedPush.initialize`, the message is delivered to its
+/// `onMessage`. With an app engine already alive the push goes to that
+/// isolate's callbacks instead (see [PushService]).
+///
+/// Sets only the message handler (the callbacks are per isolate and replaced
+/// by `initialize`); endpoint changes arriving while the app is dead are
+/// picked up at the next app start, which registers again. Does not
+/// `runApp`.
+Future<void> runPushBackgroundEntry({
+  UnifiedPushPort port = const PluginUnifiedPush(),
+  Future<void> Function() sync = runPushSync,
+}) async {
+  try {
+    await port.initialize(
+      onNewEndpoint: (_) {},
+      onRegistrationFailed: () {},
+      onUnregistered: () {},
+      onMessage: () {
+        debugPrint('push: message (background entry)');
+        unawaited(sync());
+      },
+    );
+  } on Object catch (e) {
+    debugPrint('push background entry failed: ${e.runtimeType}');
+  }
 }
 
 /// "Mark completed" from the shade: complete the task, sync when synced, and
@@ -166,9 +279,13 @@ Future<void> runNotificationAction(
     return;
   }
   try {
+    // The completion itself always runs; only its sync waits for a push or
+    // worker sync in this isolate to end, so two do not overlap.
     await replayPendingActions(c.engine, c.settings);
     await c.engine.exec(CommandDto.complete(id: id));
-    await c.syncIfSynced();
+    while (!await _exclusive(() => c.syncIfSynced())) {
+      await _syncGuard;
+    }
     await c.replan();
   } on Object catch (e) {
     debugPrint('Mark completed failed: ${e.runtimeType}');

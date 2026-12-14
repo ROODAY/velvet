@@ -50,6 +50,8 @@ class PushService extends ChangeNotifier {
     required this.platform,
     this.port = const PluginUnifiedPush(),
     this.clock = const Clock(),
+    this.onForegroundPush,
+    this.onBackgroundPush,
   });
 
   final EngineApi engine;
@@ -58,6 +60,16 @@ class PushService extends ChangeNotifier {
   final PlatformInfo platform;
   final UnifiedPushPort port;
   final Clock clock;
+
+  /// What a push does while the app is on screen: sync through the app's
+  /// controller.
+  final Future<void> Function()? onForegroundPush;
+
+  /// What a push does when the app is not on screen.
+  final Future<void> Function()? onBackgroundPush;
+
+  /// The app sets this from its lifecycle: true while it is resumed.
+  bool foreground = false;
 
   InstantSyncState _state = InstantSyncState.hidden;
   String? _label;
@@ -110,12 +122,26 @@ class PushService extends ChangeNotifier {
         onNewEndpoint: (e) => unawaited(_onNewEndpoint(e)),
         onRegistrationFailed: () => unawaited(_onFailed()),
         onUnregistered: () => unawaited(_onFailed()),
+        onMessage: _onMessage,
       );
     } on Object {
       _initFuture = null;
       rethrow;
     }
   }();
+
+  /// A push arrived. Its content is ignored (decrypted or not): it only means
+  /// "something changed, sync". Logs the kind of path only.
+  void _onMessage() {
+    final run = foreground ? onForegroundPush : onBackgroundPush;
+    debugPrint('push: message (${foreground ? 'foreground' : 'background'})');
+    if (run == null) return;
+    unawaited(
+      run().catchError((Object e) {
+        debugPrint('push: sync failed: ${_kindOf(e)}');
+      }),
+    );
+  }
 
   /// Run once the session is known (app start, after a sign-in) and again to
   /// retry after a failure. Calls made while one runs share it.

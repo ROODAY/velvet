@@ -38,6 +38,7 @@ class Rig {
     bool moveCheckDue = false,
     SecretBackend? secretBackend,
     Duration debounce = const Duration(seconds: 2),
+    Duration resumeRetry = const Duration(seconds: 5),
   }) async {
     final synced = mode == DeviceMode.synced;
     final withAccount = synced;
@@ -59,7 +60,14 @@ class Rig {
       if (withAccount) 'encryptionKey': 'key',
     });
     secrets = SecretStore(secretBackend ?? backend);
-    sync = SyncController(engine, settings, secrets, clock, debounce: debounce);
+    sync = SyncController(
+      engine,
+      settings,
+      secrets,
+      clock,
+      debounce: debounce,
+      resumeRetry: resumeRetry,
+    );
   }
 
   /// Syncs through the session.
@@ -138,6 +146,84 @@ void main() {
       fa.elapse(const Duration(minutes: 10));
       fa.flushMicrotasks();
       expect(r.syncs, afterResume + 2);
+    });
+  });
+
+  group('resume retry', () {
+    test('an unreachable resume sync retries once after 5 s', () async {
+      final r = await rig(DeviceMode.synced);
+      r.engine.fail(
+        'syncSession',
+        const PrioException('sync_unreachable', 'down'),
+      );
+      fakeAsync((fa) {
+        r.sync.onResume();
+        fa.flushMicrotasks();
+        expect(r.syncs, 1);
+        expect(r.sync.status, SyncStatus.offline);
+        fa.elapse(const Duration(seconds: 4));
+        fa.flushMicrotasks();
+        expect(r.syncs, 1);
+        fa.elapse(const Duration(seconds: 1));
+        fa.flushMicrotasks();
+        expect(r.syncs, 2);
+        // Never chained: the retry failing does not start another.
+        fa.elapse(const Duration(seconds: 50));
+        fa.flushMicrotasks();
+        expect(r.syncs, 2);
+        r.sync.onPause();
+      });
+    });
+
+    test("a successful resume sync doesn't retry", () async {
+      final r = await rig(DeviceMode.synced);
+      fakeAsync((fa) {
+        r.sync.onResume();
+        fa.flushMicrotasks();
+        fa.elapse(const Duration(seconds: 30));
+        fa.flushMicrotasks();
+        expect(r.syncs, 1);
+        r.sync.onPause();
+      });
+    });
+
+    test('the retry is cancelled by a pause and by dispose', () async {
+      final r = await rig(DeviceMode.synced);
+      r.engine.fail(
+        'syncSession',
+        const PrioException('sync_unreachable', 'down'),
+      );
+      fakeAsync((fa) {
+        r.sync.onResume();
+        fa.flushMicrotasks();
+        r.sync.onPause();
+        fa.elapse(const Duration(seconds: 10));
+        fa.flushMicrotasks();
+        expect(r.syncs, 1);
+        r.sync.onResume();
+        fa.flushMicrotasks();
+        expect(r.syncs, 2);
+        r.sync.dispose();
+        fa.elapse(const Duration(seconds: 10));
+        fa.flushMicrotasks();
+        expect(r.syncs, 2);
+      });
+    });
+
+    test('only a resume sync retries, not the interval or an edit', () async {
+      final r = await rig(DeviceMode.synced);
+      await r.sync.syncNow();
+      r.engine.fail(
+        'syncSession',
+        const PrioException('sync_unreachable', 'down'),
+      );
+      fakeAsync((fa) {
+        r.sync.syncNow(reason: 'push');
+        fa.flushMicrotasks();
+        fa.elapse(const Duration(seconds: 10));
+        fa.flushMicrotasks();
+        expect(r.syncs, 2);
+      });
     });
   });
 
