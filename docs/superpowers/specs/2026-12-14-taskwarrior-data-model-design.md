@@ -1,11 +1,16 @@
-# Taskwarrior data model (Velvet's storage on Taskwarrior's terms)
+# Velvet: the rename and the Taskwarrior data model
 
 Date: 2026-12-14. Status: draft for the owner's review.
-Sources: the owner's product brief (kept outside the repo) (principle 4, "Taskwarrior feature coverage", "Import and export"), the [review against the brief](../reviews/2026-12-14-brief-review.md) (findings D1–D7), and the conversation of 2026-12-14. The product is now called **Velvet** (velvettasks.app). Code, crates and images still say "Prio"; renaming them is a separate spec. This spec only fixes the names of the data keys, because it migrates them anyway.
+Sources: the owner's product brief (kept outside the repo) (principle 4, "Taskwarrior feature coverage", "Import and export"), the [review against the brief](../reviews/2026-12-14-brief-review.md) (findings D1–D7), and the conversation of 2026-12-14. The product is now called **Velvet** (velvettasks.app). This spec covers two pieces of work that ship together as one release, so the owner migrates once:
+
+1. **The rename:** everything called Prio becomes Velvet (owner, 2026-12-14: "rename everything prio to velvet while we're here").
+2. **The Taskwarrior data model:** Velvet's storage on Taskwarrior's terms.
+
+They are planned as two plans, the rename first. Below, "Velvet" names the new code; paths like `crates/prio-core` are today's names.
 
 ## Intent
 
-Velvet's data should be Taskwarrior's data. Under the hood, every concept Velvet stores uses Taskwarrior's own fields and semantics wherever Taskwarrior has one, so a Taskwarrior 3 user and a Velvet user see the same tasks, and every Taskwarrior feature (priority, tags, annotations, dependencies, wait, until, UDAs, urgency, repeats) is already supported in the data and only needs exposing in the UI later. **The UI doesn't change in this spec:** it stays simple and Google Tasks-like. Easing people into Taskwarrior's power features is later work that this spec makes cheap.
+Velvet's data should be Taskwarrior's data. Under the hood, every concept Velvet stores uses Taskwarrior's own fields and semantics wherever Taskwarrior has one, so a Taskwarrior 3 user and a Velvet user see the same tasks, and every Taskwarrior feature (priority, tags, annotations, dependencies, wait, until, UDAs, urgency, repeats) is already supported in the data and only needs exposing in the UI later. **Apart from the name, the UI doesn't change in this spec:** it stays simple and Google Tasks-like. Easing people into Taskwarrior's power features is later work that this spec makes cheap.
 
 Why now: the data model gets harder to change with every user, and the owner is currently the only user, so breaking changes cost one migration of the owner's data and nothing else (owner, 2026-12-14).
 
@@ -17,13 +22,15 @@ Why now: the data model gets harder to change with every user, and the owner is 
 4. Velvet's own bookkeeping (lists, settings) stays out of Taskwarrior's everyday reports.
 5. An automated test suite proves 1–4 against a real Taskwarrior.
 6. The owner's existing data is migrated by Velvet, with a backup first.
+7. No "Prio" is left in code, builds, images, docs or the UI, except in history (changelogs, old specs, git) and in migration code that reads the old names.
 
 ## Non-goals
 
 - New UI for Taskwarrior features (priority, tags, annotations, dependencies, wait, until, start/stop, urgency, filters, the advanced view). Data support only.
-- The app rename (crate names, images, Android app id, the `prio` CLI name). A separate spec.
-- Keeping Taskwarrior 3.5 and older working with repeats (they can't; see "Older Taskwarrior").
-- Taskwarrior's legacy recurrence (`recur`, `mask`, templates) as a model Velvet writes. Velvet reads it and keeps it safe, nothing more.
+- Taskwarrior 3.5 and older. **Velvet supports Taskwarrior 3.6 and later** (owner, 2026-12-14).
+- Taskwarrior's legacy recurrence (`recur`, `mask`, templates). Velvet neither writes it nor shows it as repeating. The one thing kept is the list-rename safety fix (D2), so a Velvet rename can't split a Taskwarrior user's list (see "Legacy recurrence").
+- New branding (logo, colours, icon) or the public website. The rename changes names only.
+- The owner's infrastructure names (`prio.ts.rooday.com`, the compose repo's service names). Those are the owner's to change.
 - Other importers (Microsoft To Do and the rest of the brief's list) and other backends (S3, GCS).
 - Backward compatibility for other users' data: the owner is the only user (owner, 2026-12-14).
 
@@ -34,6 +41,57 @@ Why now: the data model gets harder to change with every user, and the owner is 
 - Repeats that pile up: a missed repeating task must never leave a stack of copies to clean up.
 - Velvet records showing up as tasks in Taskwarrior's everyday reports.
 - Touching the owner's real data in any test, or handling the sync key.
+
+# Part 1: the rename
+
+## Names
+
+**`velvet` everywhere a name only has to be unique inside the project. `velvettasks` where it has to be unique worldwide.** This is Claude's call; the owner asked whether plain `velvet` has issues. Plain `velvet` is fine for internal names:
+- the crates aren't published (`publish = false` in every crate);
+- the Dart package, TypeScript identifiers and data keys never leave the project.
+
+The global names are where clashes matter:
+- An Android app id must be unique on Google Play.
+- A URL scheme is shared by every app on a phone.
+- An apt or Homebrew package name is shared with every other package. From memory, not checked: Debian already has a package called `velvet`, the Velvet genome assembler, whose commands are `velveth` and `velvetg`, so a future `.deb` should be `velvet-tasks`. The command `velvet` itself doesn't clash with it.
+
+| Thing | Today | After |
+|---|---|---|
+| Product name in the UI, docs, README, CLA, About | Prio | Velvet. The app label is "Velvet"; About and store text say "Velvet Tasks" |
+| Crates | `prio-core`, `prio-cli`, `prio-server`, `prio-wasm`, `prio-strength` | `velvet-core`, `velvet-cli`, `velvet-server`, `velvet-wasm`, `velvet-strength` (Rust modules `velvet_core` etc.) |
+| CLI command | `prio` | `velvet` |
+| Server binary and its database | `prio-server`, `prio-server.sqlite3` | `velvet-server`, `velvet-server.sqlite3` |
+| Images | `ghcr.io/rooday/prio-server`, `prio-web` | `ghcr.io/rooday/velvet-server`, `velvet-web`. The old images stay published as they are |
+| Environment variables | `PRIO_*` (`PRIO_TOKEN`, `PRIO_DOMAIN`, `PRIO_SMTP_URL`, …) | `VELVET_*`. Only the new names are read |
+| Android app id and namespace | `app.prio` | `app.velvettasks`. This is a new app: it installs beside Prio rather than updating it. Same signing key; the version code continues |
+| Dart package | `prio` (check `pubspec.yaml`) | `velvet` |
+| URL scheme (setup codes, QR) | `prio://` | `velvettasks://` |
+| Web storage (IndexedDB) | `prio`, the settings database | `velvet`, … (fresh) |
+| CLI data folder | `%APPDATA%\prio-cli` and the Linux/macOS equivalents | `…\velvet-cli`, moved over automatically (below) |
+| Data keys | `prio.*` | `velvet_*` (Part 2). The list and settings statuses keep `prio-list` and `prio-meta`, because a status must start with `p` (Part 2) |
+| Repository | `ROODAY/prio` | `ROODAY/velvet`. The owner renames it in GitHub settings; GitHub redirects the old URL. Afterwards Claude updates the `public` remote and the links in the repo |
+
+## What survives the rename on each device
+
+- **CLI:** on first run, if `velvet-cli` doesn't exist and `prio-cli` does, the CLI moves the folder (one rename) and says so. The key, session and tasks come along, so nobody types the key. The `prio` binary in `~/.cargo/bin` is left alone; the runbook tells the owner to remove it.
+- **Web:** starts empty under the new storage names. The owner signs in again with a setup code from another device (the existing pairing flow). The tasks come from the server.
+- **Android:** the new app id is a fresh install. The owner pairs it by scanning the web's setup QR, checks it synced, then uninstalls Prio. Its exact-alarm and notification permissions are asked again.
+- **Server:** on start, if `velvet-server.sqlite3` is missing and `prio-server.sqlite3` exists in the data folder, the server renames it, along with its `-wal`/`-shm` files. The sync data folder keeps its layout. Sessions and devices survive, so a CLI that moved its folder keeps syncing.
+- **Push:** ntfy topics, UnifiedPush instance names and web push are re-registered by each device on its next start, as today. Builder: list any server-side name that includes "prio" and treat it like the database.
+
+## Deployment
+
+The release needs a compose change on the owner's server: the new image names, `VELVET_*` variables, and the same data volume. As always, Claude asks before opening that compose PR and before deploying. The runbook's order is:
+1. back up;
+2. deploy the new server;
+3. move the CLI;
+4. sign the web in again;
+5. install and pair the new Android app;
+6. let one device run the data migration (Part 2);
+7. check;
+8. uninstall Prio.
+
+# Part 2: the Taskwarrior data model
 
 ## What was verified (2026-12-14)
 
@@ -81,22 +139,22 @@ The owner chose 3 ("for iterative tasks, I'm leaning towards yes"; then "yes wri
 
 Each task is a TaskChampion task, a string-to-string map. **Velvet reads and writes only the keys below. Every other key is left exactly as it is, on every write path** (fix for D1: no path may rebuild a task from Velvet's typed record). Velvet's own keys move from the `prio.` prefix to `velvet_` with no dots, so Taskwarrior can filter on them and show them in reports.
 
-| Concept (UI) | Storage | Notes |
-|---|---|---|
-| Title | `description` | |
-| Details | `velvet_details` | Not annotations. Annotations (`annotation_<ts>`) are a separate, later feature; Velvet preserves them |
-| List | `project`; absent = My Tasks | As now. Hierarchical projects (`Home.Garden`) stay opaque list names |
-| Status | `status`: `pending`, `completed` (+`end`), `deleted` (+`end`), `iterative` (open repeating task) | Delete sets `end` if missing; complete sets `end` and removes `start`, as Taskwarrior does (D6). `waiting` reads as pending (Taskwarrior 2 data) |
-| Hidden until | `wait` | A task with `wait` in the future is hidden from Velvet's views until then, as in Taskwarrior. No UI to set it |
-| Date (Google's date, optional time) | `scheduled`. Date-only: `scheduled` = **local midnight** of that day, plus `velvet_allday` = `YYYY-MM-DD` | Midnight replaces today's noon, to match Taskwarrior. See "Date authority" |
-| Deadline (date only) | `due` = 23:59:59 local of that day (Taskwarrior's `eod`), plus `velvet_deadline` = `YYYY-MM-DD` | As now, renamed |
-| Repeat | `status: iterative`, `iter` = RRULE (no DTSTART), `iter_type` = `fixed+`, `iter_count` | See "Repeats". The anchor is `scheduled` (Velvet's date). Velvet's rule that a repeating task has a date and no deadline stays in the UI |
-| Starred | tag `starred` (`tag_starred`) plus `velvet_starred_at` | As now, renamed |
-| Subtask | `velvet_parent` = parent uuid, **and** the parent's `depends` includes the subtask | See "Subtasks" |
-| Manual order | `velvet_order` (fractional index, scoped to list and parent) | As now, renamed |
-| Completed-with link | today's `prio.completed_with` (renamed `velvet_completed_with`) | Kept as is |
-| Google import id | today's `prio.google_id` (renamed `velvet_google_id`) | Kept as is |
-| Priority, tags, annotations, `depends` (non-subtask), `until`, `start`, UDAs, unknown keys | Taskwarrior-native | Preserved on every write. Not shown in the UI. Readable and writable through the core for later UI |
+| Concept (UI)                                                                               | Storage                                                                                                   | Notes                                                                                                                                            |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Title                                                                                      | `description`                                                                                             |                                                                                                                                                  |
+| Details                                                                                    | `velvet_details`                                                                                          | Not annotations. Annotations (`annotation_<ts>`) are a separate, later feature; Velvet preserves them                                            |
+| List                                                                                       | `project`; absent = My Tasks                                                                              | As now. Hierarchical projects (`Home.Garden`) stay opaque list names                                                                             |
+| Status                                                                                     | `status`: `pending`, `completed` (+`end`), `deleted` (+`end`), `iterative` (open repeating task)          | Delete sets `end` if missing; complete sets `end` and removes `start`, as Taskwarrior does (D6). `waiting` reads as pending (Taskwarrior 2 data) |
+| Hidden until                                                                               | `wait`                                                                                                    | A task with `wait` in the future is hidden from Velvet's views until then, as in Taskwarrior. No UI to set it                                    |
+| Date (Google's date, optional time)                                                        | `scheduled`. Date-only: `scheduled` = **local midnight** of that day, plus `velvet_allday` = `YYYY-MM-DD` | Midnight replaces today's noon, to match Taskwarrior. See "Date authority"                                                                       |
+| Deadline (date only)                                                                       | `due` = 23:59:59 local of that day (Taskwarrior's `eod`), plus `velvet_deadline` = `YYYY-MM-DD`           | As now, renamed                                                                                                                                  |
+| Repeat                                                                                     | `status: iterative`, `iter` = RRULE (no DTSTART), `iter_type` = `fixed+`, `iter_count`                    | See "Repeats". The anchor is `scheduled` (Velvet's date). Velvet's rule that a repeating task has a date and no deadline stays in the UI         |
+| Starred                                                                                    | tag `starred` (`tag_starred`) plus `velvet_starred_at`                                                    | As now, renamed                                                                                                                                  |
+| Subtask                                                                                    | `velvet_parent` = parent uuid, **and** the parent's `depends` includes the subtask                        | See "Subtasks"                                                                                                                                   |
+| Manual order                                                                               | `velvet_order` (fractional index, scoped to list and parent)                                              | As now, renamed                                                                                                                                  |
+| Completed-with link                                                                        | today's `prio.completed_with` (renamed `velvet_completed_with`)                                           | Kept as is                                                                                                                                       |
+| Google import id                                                                           | today's `prio.google_id` (renamed `velvet_google_id`)                                                     | Kept as is                                                                                                                                       |
+| Priority, tags, annotations, `depends` (non-subtask), `until`, `start`, UDAs, unknown keys | Taskwarrior-native                                                                                        | Preserved on every write. Not shown in the UI. Readable and writable through the core for later UI                                               |
 
 The other `prio.*` keys in `crates/prio-core/src/keys.rs` follow the same rule (`prio.x` → `velvet_x`): `prio.auto_deleted`, `prio.sort`, `prio.schema`, `prio.my_tasks_name` and `prio.kind`. `prio.repeat`, `prio.repeat_count` and `prio.prev` go away (see Repeats and Migration). If the code has any key not listed here, the same rule applies, and the plan lists it.
 
@@ -104,7 +162,7 @@ The other `prio.*` keys in `crates/prio-core/src/keys.rs` follow the same rule (
 
 Velvet's day keys (`velvet_allday`, `velvet_deadline`) exist so a date-only task keeps its day across time zones. They only count while they agree with the timestamp; otherwise the timestamp wins, so a date changed in the Taskwarrior CLI shows up in Velvet.
 
-- **Agreement test:** the day key agrees with the timestamp if the timestamp is local midnight (for `scheduled`) or 23:59:59 (for `due`) of that day in *some* real UTC offset (−12:00 to +14:00). That allows a task written in another time zone.
+- **Agreement test:** the day key agrees with the timestamp if the timestamp is local midnight (for `scheduled`) or 23:59:59 (for `due`) of that day in _some_ real UTC offset (−12:00 to +14:00). That allows a task written in another time zone.
 - **No day key (Taskwarrior wrote it):** a `scheduled` or `due` at exactly local midnight on this device counts as date-only. A `due` at 23:59:59 local counts as a deadline on that day. Anything else counts as a timed date. Velvet doesn't write a day key on read; it writes one only when the user edits the date.
 - **A timed `due` from Taskwarrior** (not 23:59:59) has no place in Velvet's date-only deadline. Show it as a deadline on that local day, keep the stored value, and never rewrite it unless the user edits the deadline.
 
@@ -118,6 +176,7 @@ Velvet's day keys (`velvet_allday`, `velvet_deadline`) exist so a date-only task
   - but in Velvet's time zone (the core's `tz`).
 
   A parity test runs both paths on the same inputs in a fixed zone and requires identical results. The builder checks Android's `chrono::Local` in plan task 1.
+
 - **Reading** `iter_type: fixed` and `chained` series (made in Taskwarrior) works: Velvet shows them as repeating, and completion goes through the same path.
 - **Rules Velvet's dialog can't show** (an `iter` that is a Taskwarrior shorthand, an ISO duration, an English phrase, or an RRULE outside Velvet's dialog, such as hourly) show a read-only repeat line with the raw text. The rule stays untouched unless the user replaces it.
 - **Where the rule lives:** only on the live task, as in TaskChampion. A completed instance has no `iter`. It belongs to a series if a record with uuid `uuidv5(ITERATIVE_NAMESPACE, its uuid)` exists, deleted or not. Velvet adds no extra keys to either record, so its own successor path produces exactly TaskChampion's output; the parity test compares the full maps.
@@ -125,11 +184,10 @@ Velvet's day keys (`velvet_allday`, `velvet_deadline`) exist so a date-only task
 - **Subtasks:** Velvet's existing rules stay. A repeating task can't have subtasks, and a task with subtasks can't repeat (`store/tasks.rs:72, 172`), so a successor never needs to carry subtasks. A Taskwarrior-made iterative task with `velvet_parent` keeps it on the successor (TaskChampion copies it), so it stays under the same parent.
 - **Uncompleting** a completed instance (Google's uncheck): copy `iter`, `iter_type` and the predecessor's `iter_count` back from its successor record, whether that record is open or deleted. Reopen the instance as `iterative`, and delete the successor if it's still open. If no successor record exists (expired), reopen it as a one-off task. Instances completed before the migration use Velvet's old successor ids; unchecking one reopens it as a one-off task (see Migration). The successor's edits stay on its deleted record, which is today's behaviour (D5 is accepted, not changed). Completing again reuses the same successor uuid. The builder verifies what TaskChampion does when the successor uuid already exists as a deleted record, and makes Velvet reopen that record instead of failing.
 - **Deleting** a repeating task deletes the live instance, which ends the series (TaskChampion's rule). Velvet's "Delete" on a repeating task means "delete the series", which matches.
-- **Older Taskwarrior** (3.5 and earlier) can't read iterative tasks. `velvet taskwarrior` (today `prio taskwarrior`) checks `task --version` when it can run it. Below 3.6 it warns: "Repeating tasks need Taskwarrior 3.6 or later; with an older version, `task all` and `task export` fail once a repeating task exists." The setup still completes. `docs/self-hosting.md` says the same.
-- **Taskwarrior's legacy recurrence** (records with `status: recurring` and instances with `parent`/`imask`):
-  - Velvet shows the instances as ordinary tasks, labelled "Repeats (Taskwarrior)" read-only.
-  - It never generates instances, and it never deletes or rewrites templates.
-  - Renaming or deleting a list includes the templates with that `project` (D2). A rename sets their `project`. A delete sets their status to `deleted` with `end` (Taskwarrior's own delete of a template).
+- **Minimum Taskwarrior: 3.6.** `velvet taskwarrior` runs `task --version` when it can. Below 3.6 it stops with "Velvet needs Taskwarrior 3.6 or later (found 3.5.0)" and changes nothing. If it can't run `task` (Taskwarrior on another machine), it sets up and prints the requirement. `docs/self-hosting.md` and the README state the minimum.
+- **Legacy recurrence** (`recur`). Taskwarrior 3.6 still supports it, so a user can still have it:
+  - Velvet doesn't treat it as repeating. A template (`status: recurring`) stays hidden, as today. Its instances are ordinary pending tasks to Velvet, with no repeat shown.
+  - Velvet never generates instances, and never rewrites or deletes templates, with one exception: renaming or deleting a list also renames or deletes the templates with that `project` (D2). A rename sets their `project`. A delete sets their status to `deleted` with `end`, as Taskwarrior deletes a template. Without this, Taskwarrior keeps creating tasks under the old list name, and the list comes back.
 - **Upstream:** draft a small TaskChampion PR that lets the caller supply the time zone used for iterative scheduling on wasm (and in general). **Ask the owner before opening it.** Velvet keeps its own successor path until a released TaskChampion has the fix and Velvet upgrades.
 
 ### Subtasks
@@ -187,6 +245,7 @@ Every step is deterministic per record, so two devices migrating at once write t
 **Older clients:** 0.7 doesn't check for a newer schema. It refuses only schema 1 (`crates/prio-core/src/store/mod.rs:266`). After the migration it would also read list records without `prio.kind` wrongly, and would write `prio.*` keys again. So the runbook has the owner update **every** device (CLI, web, Pixel) before any device migrates, and no 0.7 client may sync afterwards. From this version on, a client that finds a schema newer than it knows stops writing and syncing for that account and says "Update Velvet to keep syncing". That covers the next migration.
 
 **The owner's migration:** a runbook in `docs/` tells the owner to:
+
 - back up the server folder (as before each release);
 - export a Velvet backup from one device;
 - update every device;
@@ -204,7 +263,7 @@ Claude never handles the sync key. A rehearsal runs the migration on a synthetic
   - assert that nothing changed except what the step changed;
   - repeats: create in each app, complete in the other, check one successor; complete on both before syncing, check they converge;
   - lists: `task all`, `task export all` and `task tags` don't show Velvet records; a damaged list record is repaired;
-  - Taskwarrior 3.5 in the same harness: `velvet taskwarrior` prints the version warning.
+  - Taskwarrior 3.5 in the same harness: `velvet taskwarrior` refuses with the minimum-version message and changes nothing.
 - **CI:** add the round-trip suite as a job. It changes `.github/workflows`, so the owner merges that PR. Cache the Taskwarrior image if the build is slow.
 - Wrap-up as always: the full suites, a manual pass in Chrome and the emulator, then the PR and green CI.
 
@@ -217,12 +276,17 @@ Claude never handles the sync key. A rehearsal runs the migration on a synthetic
 
 ## Calls made by Claude (for the owner to check)
 
-1. Velvet keys use the `velvet_` prefix now (not `prio_`), so the key migration happens once and the rename spec doesn't migrate again.
+1. Velvet keys use the `velvet_` prefix (not `velvettasks_`): short, and internal to the project.
 2. List and settings statuses stay `prio-list` and `prio-meta`, because a status must start with `p`.
 3. New repeats are always `fixed+`. Velvet's UI doesn't offer `fixed` or `chained`, but reads and completes them.
 4. The Taskwarrior JSON export excludes Velvet's records and deleted tasks; the full backup has everything.
-5. `velvet taskwarrior` on Taskwarrior 3.5 or older warns and still completes, rather than refusing.
+5. `velvet taskwarrior` refuses Taskwarrior 3.5 or older outright (the owner set 3.6 as the minimum). If it can't run `task`, it sets up anyway and prints the requirement.
 6. A timed `due` from Taskwarrior shows as a date-only deadline but is never rewritten unless edited.
 7. The repeat rule lives only on the live task, as in TaskChampion. Unchecking a completed instance takes the rule back from its successor; pre-migration history reopens as one-off tasks.
 8. The repeat anchor is TaskChampion's (`due`, then `scheduled`, then `wait`) in both successor paths.
 9. The migration converts date-only times in the migrating device's time zone.
+10. `velvet` for internal names; `velvettasks` for the Android app id (`app.velvettasks`) and the URL scheme (`velvettasks://`); `velvet-tasks` for any future OS package.
+11. The app label is "Velvet"; About and store text say "Velvet Tasks".
+12. Only the new `VELVET_*` variables are read: no fallback to `PRIO_*`.
+13. The web and Android start fresh and are paired again, while the CLI folder and the server database are moved automatically. Moving them keeps the CLI signed in without anyone typing the key.
+14. The rename and the data model ship as one release, so the owner migrates once.
