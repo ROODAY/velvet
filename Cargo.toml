@@ -6,6 +6,11 @@ members = ["crates/prio-core", "crates/prio-cli", "crates/prio-wasm", "crates/pr
 [profile.release.package.prio-mobile]
 opt-level = "s"
 
+# Line tables are enough for backtraces with file:line; full debug info roughly doubles target/debug, and every
+# worktree has its own.
+[profile.dev]
+debug = "line-tables-only"
+
 # A debug prio-server hashes passwords with Argon2 on every signup and login: unoptimized, that takes seconds (e2e
 # tests create an account each). Optimizing just these crates keeps debug builds fast to compile.
 [profile.dev.package.argon2]
