@@ -78,14 +78,15 @@ services:
       NTFY_LISTEN_HTTP: ":80"
       NTFY_BEHIND_PROXY: "true" # Caddy sets X-Forwarded-For
       NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
-      # Accounts: nobody reads or writes anything by default. After the first
-      # start, allow anonymous writes to the UnifiedPush topics (the phone's
-      # ntfy app reads them with its own subscription):
+      # Closed server: nobody reads or writes anything by default. After the
+      # first start, allow anonymous writes to the UnifiedPush topics, as
+      # ntfy's docs describe (docs.ntfy.sh/config, "UnifiedPush"):
       #   docker compose exec ntfy ntfy access '*' 'up*' write-only
+      # How the phone's ntfy app is allowed to read them: docs/self-hosting.md.
       NTFY_AUTH_FILE: /var/lib/ntfy/user.db
       NTFY_AUTH_DEFAULT_ACCESS: deny-all
-      # Count UnifiedPush messages against the phone that subscribes, not
-      # against prio-server's address.
+      # Subscriber-based rate limiting (ntfy's docs: needs read-write access
+      # to the topic). Not tested with this setup.
       NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING: "true"
     volumes:
       - ntfy-data:/var/lib/ntfy # keep this volume

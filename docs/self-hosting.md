@@ -283,32 +283,32 @@ only on your own network, if the phone is too):
 
 1. In `.env`: `PRIO_NTFY_DOMAIN=ntfy.example.com`,
    `COMPOSE_PROFILES=ntfy` and `PRIO_ENDPOINT_HOSTS=ntfy.example.com`.
-2. In the `Caddyfile`, uncomment the ntfy block at the bottom.
+2. In the `Caddyfile`, uncomment the ntfy block at the bottom (set
+   `PRIO_NTFY_DOMAIN` first: an empty one breaks Caddy's config).
 3. `docker compose up -d`. ntfy starts closed: nobody may read or write.
 4. Let prio-server publish to the UnifiedPush topics (all named `up…`):
    ```sh
    docker compose exec ntfy ntfy access '*' 'up*' write-only
    ```
-5. Make a user for the phone and let it read them, since a closed ntfy only
-   serves subscribers it knows:
-   ```sh
-   docker compose exec ntfy ntfy user add <name>
-   docker compose exec ntfy ntfy access <name> 'up*' read-write
-   ```
-   (ntfy's rate limits then count a push against the phone, not against your
-   server: the compose file sets `NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING`, which
-   needs that read-write access.)
-6. On the phone, install the ntfy app (F-Droid or Play), open its settings,
-   set the default server to `https://ntfy.example.com` and sign in as that
-   user.
+   This is ntfy's documented setup for a closed server
+   ([docs.ntfy.sh/config](https://docs.ntfy.sh/config/), "UnifiedPush"): the
+   application server needs anonymous write access to the `up*` prefix.
+5. On the phone, install the ntfy app (F-Droid or Play), open its settings and
+   set the default server to `https://ntfy.example.com`.
+
+**Untested, and not from ntfy's docs:** ntfy's docs don't say how the phone's
+app is allowed to read its topics on a closed server. `write-only` doesn't
+let anyone subscribe. This repository's phone test runs against an open ntfy,
+so it doesn't cover this either. A likely fix, if the app can't subscribe, is
+a user for the phone (`docker compose exec ntfy ntfy user add <name>`, then
+`ntfy access <name> 'up*' read-write`, and signing in to that user in the
+app). If that doesn't work for you, check ntfy's access-control docs. The
+compose file also sets `NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING`, which ntfy's
+docs say needs read-write access to the topic; that is untested here too, and
+you can remove the line.
 
 Then open Prio: Settings → Sync → Instant sync says "On, through ntfy". If
 more than one push app is installed, it offers to choose one.
-
-The two steps with ntfy accounts (4 and 5, and the app's sign-in) follow
-[ntfy's UnifiedPush guide](https://docs.ntfy.sh/config/#unifiedpush); the
-repository's own phone test runs against an open ntfy and doesn't exercise a
-closed one, so check this against your ntfy version.
 
 **`ENDPOINT_HOSTS`** is the list of push hosts a device may register,
 comma-separated, matching the host exactly (`.example.com` allows its
