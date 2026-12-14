@@ -30,6 +30,9 @@ mod push;
 mod push_store;
 mod ratelimit;
 mod register;
+// Task 2 wires this module into registration and the pusher.
+#[allow(dead_code)]
+mod webpush;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;

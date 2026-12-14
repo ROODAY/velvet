@@ -37,7 +37,7 @@ pub fn hash_token(token: &str) -> String {
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-fn base64url(bytes: &[u8]) -> String {
+pub(crate) fn base64url(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let n = chunk
@@ -50,6 +50,34 @@ fn base64url(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Decodes base64url without padding. `None` for padding, the standard
+/// alphabet's `+` and `/`, any other character, or an impossible length.
+pub(crate) fn base64url_decode(s: &str) -> Option<Vec<u8>> {
+    let bytes = s.as_bytes();
+    if bytes.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        let mut n = 0u32;
+        for &c in chunk {
+            let v = B64URL.iter().position(|&x| x == c)?;
+            n = n << 6 | v as u32;
+        }
+        // Left-align the sextets in 24 bits.
+        n <<= 6 * (4 - chunk.len());
+        let take = chunk.len() * 6 / 8;
+        for i in 0..take {
+            out.push((n >> (16 - 8 * i)) as u8);
+        }
+    }
+    // Reject non-canonical encodings (nonzero trailing bits).
+    if base64url(&out) != s {
+        return None;
+    }
+    Some(out)
 }
 
 /// A device or token name, trimmed: 1 to 100 characters, else
@@ -145,6 +173,20 @@ mod tests {
         assert_eq!(h.len(), 64);
         assert_eq!(h, hash_token(&a));
         assert_ne!(h, hash_token(&b));
+    }
+
+    #[test]
+    fn base64url_decode_round_trips_and_rejects_bad_input() {
+        for len in 0..40usize {
+            let data: Vec<u8> = (0..len).map(|i| (i * 37 + 250) as u8).collect();
+            assert_eq!(base64url_decode(&base64url(&data)), Some(data));
+        }
+        assert_eq!(base64url_decode("-_8"), Some(vec![0xfb, 0xff]));
+        for bad in [
+            "a", "ab=", "ab==", "a+b/", "a b!", "ab\n", "é", "AAAAA", "AB",
+        ] {
+            assert_eq!(base64url_decode(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
