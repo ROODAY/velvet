@@ -330,10 +330,23 @@ wait_marker() { # <log> <marker, E2E-NAME>
   in_shade() { local t; t="$(shade)"; grep -q "$1" <<< "$t"; }
   in_ui() { local t; t="$(ui)"; grep -q "$1" <<< "$t"; }
   # uiautomator now and then has no root node (an animation is running).
+  # A system "isn't responding" dialog (CI's emulator: the launcher, at any
+  # time in the first minutes) covers the screen until it is answered, so
+  # "Wait" is tapped and the screen read again.
   ui() {
+    local t b
     for _ in 1 2 3 4 5; do
       if adb_ shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; then
-        adb_ exec-out cat /sdcard/ui.xml
+        t="$(adb_ exec-out cat /sdcard/ui.xml)"
+        b="$(grep -o 'resource-id="android:id/aerr_wait"[^>]*bounds="[^"]*"' <<< "$t" | head -1 |
+          sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]"/\1 \2 \3 \4/')"
+        if [ -n "$b" ]; then
+          set -- $b
+          adb_ shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+          sleep 1
+          continue
+        fi
+        printf '%s\n' "$t"
         return 0
       fi
       sleep 1
@@ -463,13 +476,11 @@ ntfy_apk() {
   NTFY_APK="$(cygpath -m "$NTFY_APK" 2> /dev/null || echo "$NTFY_APK")"
 }
 # Waits (about 40 s) until the screen has a node whose attribute $1 is $2,
-# then taps it. A system "isn't responding" dialog (CI's emulator: the
-# launcher, after a cold boot) covers the screen until someone answers it, so
-# "Wait" is tapped when it shows. On failure the screen's labels go to stderr.
+# then taps it (ui answers an "isn't responding" dialog on the way). On
+# failure the screen's labels go to stderr.
 tap_when() { # <attribute> <value>
   for _ in $(seq 20); do
     tap_node "$1" "$2" && return 0
-    tap_node resource-id android:id/aerr_wait || true
     sleep 2
   done
   echo "the screen:" >&2
