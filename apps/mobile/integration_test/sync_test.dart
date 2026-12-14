@@ -123,11 +123,8 @@ void main() {
 
   _syncTest(
     'create_join_local_modes: merge',
-    (tester) => joinWith(JoinModeDto.merge, [
-      'CLI one',
-      'CLI two',
-      'Phone local',
-    ]),
+    (tester) =>
+        joinWith(JoinModeDto.merge, ['CLI one', 'CLI two', 'Phone local']),
   );
 
   _syncTest(
@@ -227,7 +224,15 @@ void main() {
     expect(r.open(), unorderedEquals(['CLI base', 'Phone A']));
 
     final a = _account();
-    await r.signUp(a.email, a.password, on: server2);
+    // The device's tasks last synced with the code's account: asked first,
+    // and "Add them" keeps them for the upload.
+    await r.signUp(
+      a.email,
+      a.password,
+      on: server2,
+      otherAccount: SignInChoice.addLocal,
+    );
+    expect(r.steps.first, isA<OtherAccountStep>());
     expect(r.settings.serverUrl, server2);
     expect(r.settings.account?.email, a.email);
     await r.sync.syncNow();
@@ -440,8 +445,12 @@ void main() {
     expect(r.sync.status, SyncStatus.idle);
 
     final other = 't-${DateTime.now().microsecondsSinceEpoch}@example.test';
-    final step = await r.accounts.signInOp(
+    final asked = await r.accounts.signInOp(
       () => r.signIn.signup(r.server, other, a.password, null),
+    );
+    expect(asked, OtherAccountStep(other: a.email, email: other));
+    final step = await r.accounts.signInOp(
+      () => r.signIn.continueWith(SignInChoice.addLocal),
     );
     expect(step, isA<WordsStep>());
     await marker('AT-WORDS');
@@ -474,10 +483,7 @@ void main() {
     await r.add('Phone offline edit');
     await marker('EDITED');
 
-    final code = await hostSignal(
-      'CODE',
-      within: const Duration(minutes: 3),
-    );
+    final code = await hostSignal('CODE', within: const Duration(minutes: 3));
     expect(code, isNotNull, reason: 'the host never sent a new code');
     release();
     await r.sync.syncNow();

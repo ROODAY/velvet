@@ -54,13 +54,15 @@ bool skipHostDriven(String what) {
 const e2eDeviceName = 'Prio e2e phone';
 
 /// Answers each step of a sign-in [start]ed (then [next]) until it is done:
-/// the words are saved, [choice] answers a question, an upload step
-/// uploads. Any other step (a key, a password, an unfinished upload) fails
-/// the test. [seen] gets every step on the way, the last one included.
+/// the words are saved, [choice] answers a question, [otherAccount] answers
+/// "this device has tasks from another account", an upload step uploads.
+/// Any other step (a key, a password, an unfinished upload) fails the test.
+/// [seen] gets every step on the way, the last one included.
 Future<DoneStep> answerSteps(
   Future<SignInStep> Function() start,
   Future<SignInStep> Function(SignInChoice choice) next, {
   SignInChoice? choice,
+  SignInChoice? otherAccount,
   List<SignInStep>? seen,
 }) async {
   var step = await start();
@@ -76,6 +78,9 @@ Future<DoneStep> answerSteps(
       case QuestionStep():
         expect(choice, isNotNull, reason: 'the sign-in asked: $step');
         step = await next(choice!);
+      case OtherAccountStep():
+        expect(otherAccount, isNotNull, reason: 'the sign-in asked: $step');
+        step = await next(otherAccount!);
       default:
         // Every step's toString is safe to print (WordsStep redacts).
         fail('the sign-in stopped at $step');
