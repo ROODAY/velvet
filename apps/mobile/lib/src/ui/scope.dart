@@ -4,6 +4,7 @@ import '../account/account_service.dart';
 import '../account/signin.dart';
 import '../core/engine.dart';
 import '../rust/api/types.dart';
+import '../platform/platform_info.dart';
 import '../reminders/permissions.dart';
 import '../state/clock.dart';
 import '../state/secret_store.dart';
@@ -104,6 +105,7 @@ class PrioScope extends InheritedWidget {
     required this.accounts,
     required this.signIn,
     this.io = const PlatformIo(),
+    this.platform = const PlatformInfo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
     this.permissions,
@@ -128,6 +130,9 @@ class PrioScope extends InheritedWidget {
 
   /// Camera, file picker and share sheet; tests replace it.
   final DeviceIo io;
+
+  /// The app's version and other installed apps' labels; tests replace it.
+  final PlatformInfo platform;
 
   /// Places later tasks plug into (see [AppHooks]).
   final AppHooks hooks;
@@ -154,6 +159,7 @@ class PrioScope extends InheritedWidget {
       accounts != old.accounts ||
       signIn != old.signIn ||
       io != old.io ||
+      platform != old.platform ||
       hooks != old.hooks ||
       actions != old.actions ||
       permissions != old.permissions;

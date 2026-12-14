@@ -20,6 +20,7 @@ import 'src/background/pending_actions.dart';
 import 'src/boot_guard.dart';
 import 'src/core/engine.dart';
 import 'src/debug_seed.dart';
+import 'src/platform/platform_info.dart';
 import 'src/reminders/notification_responder.dart';
 import 'src/reminders/notifier.dart';
 import 'src/reminders/permissions.dart';
@@ -278,6 +279,7 @@ class PrioApp extends StatefulWidget {
   final AccountService accounts;
   final SignIn signIn;
   final DeviceIo io;
+  final PlatformInfo platform;
   final AppHooks hooks;
   final TaskActions actions;
   final Permissions? permissions;
@@ -294,6 +296,7 @@ class PrioApp extends StatefulWidget {
     required this.accounts,
     required this.signIn,
     this.io = const PlatformIo(),
+    this.platform = const PlatformInfo(),
     this.hooks = const AppHooks(),
     this.actions = const TaskActions(),
     this.permissions,
@@ -488,6 +491,7 @@ class _PrioAppState extends State<PrioApp> {
             accounts: widget.accounts,
             signIn: widget.signIn,
             io: widget.io,
+            platform: widget.platform,
             hooks: widget.hooks,
             actions: widget.actions,
             permissions: widget.permissions,

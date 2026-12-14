@@ -35,8 +35,12 @@ after regenerating.
 From `apps/mobile`:
 
 ```
-flutter build apk --release --split-per-abi
+flutter build apk --release --split-per-abi --dart-define=PRIO_COMMIT=$(git rev-parse HEAD)
 ```
+
+`PRIO_COMMIT` is the commit shown as "Build" in Settings → About (shortened to
+7 characters; `dev` when left out, as in local debug builds). CI passes
+`${{ github.sha }}`.
 
 APKs land in `build/app/outputs/flutter-apk/` (`app-arm64-v8a-release.apk` for
 most phones, `app-x86_64-release.apk` for the emulator).

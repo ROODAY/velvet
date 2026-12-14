@@ -471,7 +471,7 @@ jobs:
       # 12 minutes; pull requests get the emulator job's debug build instead.
       - name: Build unsigned release APKs
         if: github.event_name == 'push'
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --release --split-per-abi --dart-define=PRIO_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
 
   android-release:
@@ -533,7 +533,7 @@ jobs:
       - run: flutter pub get
         working-directory: apps/mobile
       - name: Build signed release APKs
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --release --split-per-abi --dart-define=PRIO_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
       - name: Remove the signing config
         if: always()
@@ -678,7 +678,7 @@ jobs:
           restore-keys: |
             cargokit-android-debug-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
       - name: Build the debug app before the emulator starts
-        run: flutter build apk --debug --target-platform android-x64
+        run: flutter build apk --debug --target-platform android-x64 --dart-define=PRIO_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
       - name: Save the Android Rust build (main only)
         if: github.ref == 'refs/heads/main' && steps.cargokit-cache.outputs.cache-hit != 'true'

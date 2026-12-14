@@ -1,3 +1,4 @@
+import 'package:prio/src/platform/platform_info.dart';
 import 'package:prio/src/state/clock.dart';
 import 'package:prio/src/state/secret_store.dart';
 
@@ -46,4 +47,22 @@ class ThrowingSecretBackend implements SecretBackend {
 
   @override
   Future<void> delete(String name) async {}
+}
+
+/// A [PlatformInfo] with fixed answers; [labels] maps a package to its label.
+class FakePlatformInfo extends PlatformInfo {
+  FakePlatformInfo({
+    this.name = '0.7.0',
+    this.code = 6,
+    this.labels = const {},
+  });
+  final String name;
+  final int code;
+  final Map<String, String> labels;
+
+  @override
+  Future<({String name, int code})> version() async => (name: name, code: code);
+
+  @override
+  Future<String?> appLabel(String package) async => labels[package];
 }
