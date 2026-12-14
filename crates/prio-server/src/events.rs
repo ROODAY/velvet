@@ -288,6 +288,7 @@ async fn run(
                     if last_sent.is_some_and(|t| t + coalesce > Instant::now()) {
                         pending = true;
                     } else if alive().await && say(SYNC) {
+                        pending = false;
                         last_sent = Some(Instant::now());
                     } else {
                         break;

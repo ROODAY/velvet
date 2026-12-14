@@ -4,73 +4,14 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use common::{TestServer, add_version, now_ms, version_id};
+use common::{TestServer, add_version, connect, now_ms, open, version_id};
 use prio_server::accounts::db::{Account, SessionKind};
 use prio_server::accounts::scopes::Scopes;
 use prio_server::mail::MemoryMailer;
 use prio_server::{Config, ManualClock, PrioServer};
 use uuid::Uuid;
-
-/// An open event stream, read as it arrives.
-struct Stream {
-    resp: reqwest::Response,
-    text: String,
-    ended: bool,
-}
-
-async fn connect(server: &TestServer, token: &str) -> reqwest::Response {
-    reqwest::Client::new()
-        .get(format!("{}/push/events", server.base))
-        .bearer_auth(token)
-        .send()
-        .await
-        .unwrap()
-}
-
-async fn open(server: &TestServer, token: &str) -> Stream {
-    let resp = connect(server, token).await;
-    assert_eq!(resp.status(), 200);
-    assert_eq!(resp.headers()["content-type"], "text/event-stream");
-    assert_eq!(resp.headers()["cache-control"], "no-store");
-    assert_eq!(resp.headers()["x-accel-buffering"], "no");
-    let mut s = Stream {
-        resp,
-        text: String::new(),
-        ended: false,
-    };
-    // The comment that gets the headers flushed.
-    s.read_for(Duration::from_millis(200)).await;
-    assert!(s.text.starts_with(": k\n\n"), "{:?}", s.text);
-    s.text.clear();
-    s
-}
-
-impl Stream {
-    /// Reads for `dur` (or until the stream ends), appending to `text`.
-    async fn read_for(&mut self, dur: Duration) {
-        let deadline = tokio::time::Instant::now() + dur;
-        while !self.ended {
-            match tokio::time::timeout_at(deadline, self.resp.chunk()).await {
-                Err(_) => return,
-                Ok(Ok(Some(chunk))) => self.text.push_str(&String::from_utf8_lossy(&chunk)),
-                Ok(_) => self.ended = true,
-            }
-        }
-    }
-
-    /// The `sync` events seen so far.
-    fn syncs(&self) -> usize {
-        self.text.matches("event: sync\ndata:\n\n").count()
-    }
-
-    /// Waits up to `dur` for the stream to end.
-    async fn ends_within(&mut self, dur: Duration) -> bool {
-        self.read_for(dur).await;
-        self.ended
-    }
-}
 
 /// An account with two device sessions: `(account, token A, token B)`.
 async fn two_devices(server: &TestServer) -> (Account, String, String, Uuid) {
@@ -109,12 +50,12 @@ async fn uploads_in_the_window_are_coalesced() {
         assert_eq!(resp.status(), 200);
         parent = version_id(&resp);
     }
-    let start = Instant::now();
     from_b.read_for(Duration::from_millis(250)).await;
     assert_eq!(from_b.syncs(), 1, "one event at once: {:?}", from_b.text);
     from_b.read_for(Duration::from_millis(1500)).await;
     assert_eq!(from_b.syncs(), 2, "one more at the window's end");
-    assert!(start.elapsed() >= Duration::from_millis(400));
+    let gap = from_b.sync_times[1] - from_b.sync_times[0];
+    assert!(gap >= Duration::from_millis(400), "{gap:?}");
 }
 
 #[tokio::test]
@@ -238,4 +179,42 @@ async fn shutdown_closes_streams() {
         .expect("shutdown completes with a stream open")
         .unwrap();
     drop(resp);
+}
+
+#[tokio::test]
+async fn a_lone_late_sync_is_one_event() {
+    let server = TestServer::start(|c| c.coalesce = Duration::from_millis(200)).await;
+    let (_, a, b, client) = two_devices(&server).await;
+    let mut from_b = open(&server, &b).await;
+
+    let first = add_version(&server.s(&a), client, Uuid::nil()).await;
+    assert_eq!(first.status(), 200);
+    from_b.read_for(Duration::from_millis(500)).await;
+    assert_eq!(from_b.syncs(), 1);
+
+    // Well past the window: one event at once, and nothing after it.
+    let second = add_version(&server.s(&a), client, version_id(&first)).await;
+    assert_eq!(second.status(), 200);
+    from_b.read_for(Duration::from_millis(800)).await;
+    assert_eq!(from_b.syncs(), 2, "{:?}", from_b.text);
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_frees_its_slot() {
+    let server = TestServer::start(|c| c.limits.event_streams = 1).await;
+    let (_, _, b, _) = two_devices(&server).await;
+    let held = connect(&server, &b).await;
+    assert_eq!(held.status(), 200);
+    assert_eq!(connect(&server, &b).await.status(), 503);
+    drop(held);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let again = connect(&server, &b).await;
+        if again.status() == 200 {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "slot never freed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
