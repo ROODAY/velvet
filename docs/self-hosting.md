@@ -224,11 +224,125 @@ docker compose up -d
 
 - **prio-web and prio-server:** pick the newest version from
   [Releases](https://github.com/ROODAY/prio/releases), and take a backup first.
-  Use the same version for both. From 0.5, read
-  [Upgrading from 0.5](#upgrading-from-05) first; from 0.4, read
-  [Upgrading from 0.4](#upgrading-from-04) too.
+  Use the same version for both. From 0.6, read
+  [Upgrading from 0.6](#upgrading-from-06) first; from 0.5, read
+  [Upgrading from 0.5](#upgrading-from-05) too, and from 0.4,
+  [Upgrading from 0.4](#upgrading-from-04) as well.
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
+
+## Upgrading from 0.6
+
+0.7.0 moves the account database to schema version 5 on its first start (a
+server key for push messages, and the keys each device's push registration
+needs). That is one-way: 0.6.0 can't open it afterwards ("the database has
+schema version 5; this build knows up to 4").
+
+1. **Stop the server and back up the `sync-data` volume** (see
+   [Backups](#backups)). This is the way back: to roll back, restore the backup
+   and run 0.6.0 again. Changes made after the upgrade are lost then.
+2. **Change both image tags** in `docker-compose.yml` to `0.7.0`, then
+   `docker compose pull` and `docker compose up -d`.
+3. **Check:** `docker compose logs server` shows `prio-server listening` and no
+   error, `docker compose exec server prio-server admin list` shows your
+   accounts, and your devices sync.
+
+Nothing else changes unless you want [instant sync](#instant-sync): without a
+push server, devices sync as before. Push registrations a 0.6 device made
+before (there should be none) are dropped by the upgrade. 0.7.0 also shows the
+app's version and build in Settings → About.
+
+## Instant sync
+
+Without it, the Android app learns of a change made elsewhere when you open
+it, every minute while it is open, and about every 15 minutes in the
+background. With it, the server sends the phone a message with no content
+("sync now") after each upload, and the phone syncs within seconds. Signing a
+device out reaches it within seconds too.
+
+- **The web app** needs nothing: while a tab is visible it keeps a live
+  connection to the server (`GET /sync/push/events`) and syncs when told to.
+- **Android** needs a push app, a UnifiedPush distributor, installed on the
+  phone. [ntfy](https://ntfy.sh) is the one this guide covers. With no push
+  app, Settings → Sync says so and the phone syncs as before. Sync never
+  depends on push.
+- Messages are encrypted end to end between your server and the phone (RFC
+  8291) and carry no task data, so the push server sees only that something
+  happened.
+
+You need a push server that both prio-server and the phone can reach:
+
+**Option 1: the public ntfy.sh.** Nothing to run. On the server set
+`PRIO_ENDPOINT_HOSTS=ntfy.sh` in `.env` (the compose file passes it on as
+`ENDPOINT_HOSTS`). On the phone, install the ntfy app and keep its default
+server.
+
+**Option 2: your own ntfy.** The compose file has an optional `ntfy` service.
+Give it a host name of its own, with DNS pointing at this machine (or reachable
+only on your own network, if the phone is too):
+
+1. In `.env`: `PRIO_NTFY_DOMAIN=ntfy.example.com`,
+   `COMPOSE_PROFILES=ntfy` and `PRIO_ENDPOINT_HOSTS=ntfy.example.com`.
+2. In the `Caddyfile`, uncomment the ntfy block at the bottom.
+3. `docker compose up -d`. ntfy starts closed: nobody may read or write.
+4. Let prio-server publish to the UnifiedPush topics (all named `up…`):
+   ```sh
+   docker compose exec ntfy ntfy access '*' 'up*' write-only
+   ```
+5. Make a user for the phone and let it read them, since a closed ntfy only
+   serves subscribers it knows:
+   ```sh
+   docker compose exec ntfy ntfy user add <name>
+   docker compose exec ntfy ntfy access <name> 'up*' read-write
+   ```
+   (ntfy's rate limits then count a push against the phone, not against your
+   server: the compose file sets `NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING`, which
+   needs that read-write access.)
+6. On the phone, install the ntfy app (F-Droid or Play), open its settings,
+   set the default server to `https://ntfy.example.com` and sign in as that
+   user.
+
+Then open Prio: Settings → Sync → Instant sync says "On, through ntfy". If
+more than one push app is installed, it offers to choose one.
+
+The two steps with ntfy accounts (4 and 5, and the app's sign-in) follow
+[ntfy's UnifiedPush guide](https://docs.ntfy.sh/config/#unifiedpush); the
+repository's own phone test runs against an open ntfy and doesn't exercise a
+closed one, so check this against your ntfy version.
+
+**`ENDPOINT_HOSTS`** is the list of push hosts a device may register,
+comma-separated, matching the host exactly (`.example.com` allows its
+subdomains). Set it on a public deployment, so the server doesn't send to
+addresses of a user's choosing; empty allows any host. A registration with
+another host is refused, and the phone then says instant sync isn't
+available. Endpoints must be `https://`; `ALLOW_HTTP_ENDPOINTS=true` allows
+`http://` for testing only. If your ntfy runs on a private network, the server
+must be able to reach it: private and tailnet addresses aren't blocked.
+
+**Limits on the live connection.** Each open web tab uses one connection, held
+in memory (a restart drops them and tabs reconnect). Past a limit the oldest
+connection is closed:
+
+| Variable | Default | Meaning |
+| -------- | ------- | ------- |
+| `MAX_EVENT_STREAMS_PER_SESSION` | `10` | Open connections per signed-in device. |
+| `MAX_EVENT_STREAMS_PER_ACCOUNT` | `200` | Open connections per account. |
+| `MAX_EVENT_STREAMS` | `10000` | Open connections on the whole server. Past it a new one gets `503`. |
+
+`0` in any of them turns the live connection off (the web then syncs on
+focus and every minute, as before; phone pushes are unaffected).
+
+**Proxies.** The live connection is one long response that sends a short
+comment every 25 seconds. A reverse proxy must not buffer it or time it out
+while it is open. The Caddyfile in this repository sends it unbuffered
+(`flush_interval -1`). With another proxy, turn off response buffering and
+raise the read timeout for `/sync/push/events` (nginx: `proxy_buffering off`
+and a long `proxy_read_timeout`; Traefik streams it as is). If it is broken,
+nothing is lost: the web falls back to its one-minute sync.
+
+**Signing out.** After a revoke or a sign-out, the notice reaches a device up
+to about 5 seconds later: the server sends at most one message per device
+every 5 seconds.
 
 ## Upgrading from 0.5
 
@@ -458,7 +572,9 @@ The stack only needs two routes on one origin, so any proxy works:
 
 - `/sync/*` → prio-server on port 8080, **with the `/sync` prefix stripped**
   (or keep it and set `PREFIX=/sync` on the server; see
-  [`deploy/server/README.md`](../deploy/server/README.md#the-prefix));
+  [`deploy/server/README.md`](../deploy/server/README.md#the-prefix)), with
+  response buffering and read timeouts off for `/sync/push/events` (see
+  [Instant sync](#instant-sync));
 - everything else → prio-web on port 8080.
 
 Set `TRUST_FORWARDED=true` on the server only when the proxy sets

@@ -1,5 +1,7 @@
 # Instant sync: prio-push and UnifiedPush
 
+> **Superseded (2026-12-13)** by [`2026-12-13-instant-sync-b-design.md`](2026-12-13-instant-sync-b-design.md) for the phone, deployment and testing parts, and built as release 0.7.0. This one predates accounts; where the two disagree, the newer one wins. Kept for history.
+
 Design, 2026-12-07. Implements item 2 of `handoff-next.md`. Builds on v1 spec §8.2 and §8.3 and `handoff-phase4.md` §1–3, and settles the questions those left open.
 
 ## Why

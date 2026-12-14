@@ -64,7 +64,7 @@ class MainActivity : FlutterActivity() {
     /**
      * The installed app's version name and build number. A split-per-abi
      * release build gets its ABI-prefixed code from Flutter's Gradle plugin:
-     * abiVersionCode * 1000 + pubspec build number (so 2005 for 0.6.0+5
+     * abiVersionCode * 1000 + pubspec build number (so 2006 for 0.7.0+6
      * arm64). Show the pubspec number, hence `% 1000`.
      */
     private fun versionInfo(): Map<String, Any> {

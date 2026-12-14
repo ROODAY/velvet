@@ -7,6 +7,17 @@
 	# Caddy writes no access log unless you add a `log` directive. A log would
 	# record /sync/s/<token>/ paths, which are session tokens (see
 	# docs/self-hosting.md, "Access logs").
+	#
+	# The live channel is a long-lived response (server-sent events). Caddy
+	# has no read timeout by default; flush_interval -1 sends every byte at
+	# once, so the stream is never held back. Keep it before /sync/*.
+	handle /sync/push/events {
+		uri strip_prefix /sync
+		reverse_proxy server:8080 {
+			flush_interval -1
+		}
+	}
+
 	handle_path /sync/* {
 		reverse_proxy server:8080
 	}
@@ -23,4 +34,13 @@
 #
 # tasks.example.com {
 # 	redir https://new.example.com{uri} 308
+# }
+
+# Instant sync with your own ntfy (docs/self-hosting.md, "Instant sync"): its
+# own host name. Set PRIO_NTFY_DOMAIN in .env, enable the ntfy profile in
+# docker-compose.yml, and uncomment this block. ntfy's WebSocket and
+# long-lived requests go through reverse_proxy as they are.
+#
+# {$PRIO_NTFY_DOMAIN} {
+# 	reverse_proxy ntfy:80
 # }
