@@ -33,6 +33,7 @@ mod push;
 mod push_store;
 mod ratelimit;
 mod register;
+mod signout;
 mod webpush;
 
 use std::hash::{DefaultHasher, Hash, Hasher};

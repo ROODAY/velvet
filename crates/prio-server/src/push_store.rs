@@ -207,7 +207,6 @@ impl Store {
 
     /// The push targets of `sessions` that are registered and updated at or
     /// after `since`, oldest registration first.
-    #[allow(dead_code)] // the live channel's pushes use it (a later task)
     pub(crate) async fn targets_of(&self, sessions: &[i64], since: i64) -> Result<Vec<Target>> {
         let sessions = sessions.to_vec();
         self.run(move |conn| {

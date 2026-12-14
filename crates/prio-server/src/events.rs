@@ -147,7 +147,6 @@ impl Hub {
     }
 
     /// Says `sync` once on every stream of `sessions`, then closes them.
-    #[allow(dead_code)] // for sign-out (the next task)
     pub(crate) fn kick(&self, sessions: &[i64]) {
         let mut map = self.streams();
         for mine in map.values_mut() {
@@ -155,6 +154,9 @@ impl Hub {
                 if !sessions.contains(&e.session) {
                     return true;
                 }
+                // A full inbox still holds a `sync`; dropping the sender
+                // closes the stream either way, and the client's reconnect
+                // is answered `401`.
                 let _ = e.tx.try_send(Msg::Final);
                 false
             });
@@ -292,9 +294,8 @@ async fn run(
                     }
                 }
                 Some(Msg::Final) => {
-                    if alive().await {
-                        say(SYNC);
-                    }
+                    // The session is already revoked; this is its goodbye.
+                    say(SYNC);
                     break;
                 }
             },

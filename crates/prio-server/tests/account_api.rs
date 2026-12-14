@@ -815,11 +815,14 @@ async fn revoking_a_session_drops_its_push_registration() {
     assert_eq!(revoked.status, 204);
     assert!(s.registered(account.id).await.is_empty());
 
-    // Nobody is pushed any more.
+    // The revoked laptop was told to sync once; the phone signed itself
+    // out and got nothing. Uploads push neither.
+    tokio::time::sleep(SETTLE).await;
     let up = add_version(&s.s(&device), client, Uuid::nil()).await;
     assert_eq!(up.status(), 200);
     tokio::time::sleep(SETTLE).await;
-    assert_eq!(ep.count("ok-phone") + ep.count("ok-laptop"), 0);
+    assert_eq!(ep.count("ok-phone"), 0);
+    assert_eq!(ep.count("ok-laptop"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

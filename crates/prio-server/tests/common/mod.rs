@@ -437,3 +437,70 @@ impl StockServer {
         }
     }
 }
+
+/// An open event stream, read as it arrives.
+pub struct Stream {
+    resp: reqwest::Response,
+    pub text: String,
+    ended: bool,
+    /// When each `sync` was first seen.
+    pub sync_times: Vec<Instant>,
+}
+
+pub async fn connect(server: &TestServer, token: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(format!("{}/push/events", server.base))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+}
+
+pub async fn open(server: &TestServer, token: &str) -> Stream {
+    let resp = connect(server, token).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers()["content-type"], "text/event-stream");
+    assert_eq!(resp.headers()["cache-control"], "no-store");
+    assert_eq!(resp.headers()["x-accel-buffering"], "no");
+    let mut s = Stream {
+        resp,
+        text: String::new(),
+        ended: false,
+        sync_times: Vec::new(),
+    };
+    // The comment that gets the headers flushed.
+    s.read_for(Duration::from_millis(200)).await;
+    assert!(s.text.starts_with(": k\n\n"), "{:?}", s.text);
+    s.text.clear();
+    s
+}
+
+impl Stream {
+    /// Reads for `dur` (or until the stream ends), appending to `text`.
+    pub async fn read_for(&mut self, dur: Duration) {
+        let deadline = tokio::time::Instant::now() + dur;
+        while !self.ended {
+            match tokio::time::timeout_at(deadline, self.resp.chunk()).await {
+                Err(_) => return,
+                Ok(Ok(Some(chunk))) => {
+                    self.text.push_str(&String::from_utf8_lossy(&chunk));
+                    while self.sync_times.len() < self.syncs() {
+                        self.sync_times.push(Instant::now());
+                    }
+                }
+                Ok(_) => self.ended = true,
+            }
+        }
+    }
+
+    /// The `sync` events seen so far.
+    pub fn syncs(&self) -> usize {
+        self.text.matches("event: sync\ndata:\n\n").count()
+    }
+
+    /// Waits up to `dur` for the stream to end.
+    pub async fn ends_within(&mut self, dur: Duration) -> bool {
+        self.read_for(dur).await;
+        self.ended
+    }
+}
