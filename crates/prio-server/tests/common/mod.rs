@@ -11,16 +11,23 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use prio_server::accounts::db::{Account, Db, Session, SessionKind};
 use prio_server::accounts::scopes::Scopes;
+use prio_server::testing::Receiver;
 use prio_server::{Config, DB_FILE, PrioServer};
 use tempfile::TempDir;
 use uuid::Uuid;
 
 pub const SEGMENT: &str = "application/vnd.taskchampion.history-segment";
 pub const SNAPSHOT: &str = "application/vnd.taskchampion.snapshot";
+
+/// A valid subscription key pair (the RFC 8291 example's) whose private half
+/// nobody holds: registrations that never need reading.
+pub const TEST_P256DH: &str =
+    "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+pub const TEST_AUTH: &str = "BTBZMqHH6r4Tts7J_aSIgg";
 
 /// The test servers' `WEB_URL`.
 pub const WEB_URL: &str = "http://web.test";
@@ -141,12 +148,36 @@ impl TestServer {
         format!("{}/s/{token}", self.base)
     }
 
-    /// Registers `endpoint` for the session with `token`.
+    /// Registers `endpoint` for the session with `token`, with the fixed
+    /// subscription keys [`TEST_P256DH`] and [`TEST_AUTH`] (pushes to them
+    /// encrypt, but can't be read).
     pub async fn register(&self, token: &str, endpoint: &str) -> u16 {
-        let body = serde_json::json!({
+        self.register_keys(token, endpoint, Some((TEST_P256DH, TEST_AUTH)))
+            .await
+    }
+
+    /// Registers `endpoint` with a receiver's keys, so its pushes can be
+    /// decrypted.
+    pub async fn register_for(&self, token: &str, endpoint: &str, to: &Receiver) -> u16 {
+        self.register_keys(token, endpoint, Some((&to.p256dh(), &to.auth())))
+            .await
+    }
+
+    /// Registers with the given `(p256dh, auth)` body fields, or none.
+    pub async fn register_keys(
+        &self,
+        token: &str,
+        endpoint: &str,
+        keys: Option<(&str, &str)>,
+    ) -> u16 {
+        let mut body = serde_json::json!({
             "transport": "unifiedpush",
             "endpoint": endpoint,
         });
+        if let Some((p256dh, auth)) = keys {
+            body["p256dh"] = p256dh.into();
+            body["auth"] = auth.into();
+        }
         reqwest::Client::new()
             .post(format!("{}/push/register", self.base))
             .bearer_auth(token)
@@ -185,8 +216,42 @@ pub async fn serve(app: Router) -> SocketAddr {
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub name: String,
+    pub headers: HeaderMap,
     pub body: Bytes,
     pub at: Instant,
+}
+
+/// Decodes base64url without padding.
+pub fn b64url_decode(s: &str) -> Vec<u8> {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let (mut out, mut acc, mut bits) = (Vec::new(), 0u32, 0u32);
+    for c in s.bytes() {
+        acc = acc << 6 | A.iter().position(|&x| x == c).expect("base64url") as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
+impl Hit {
+    /// The header's value, or an empty string.
+    pub fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    }
+
+    /// The push's plaintext, for a hit sent to `receiver`'s keys.
+    pub fn decrypt(&self, receiver: Receiver) -> Vec<u8> {
+        receiver
+            .decrypt(&self.body)
+            .expect("a push for the receiver")
+    }
 }
 
 /// A fake UnifiedPush endpoint. The endpoint `<base>/<name>` answers by the
@@ -240,10 +305,12 @@ impl Endpoint {
 async fn record(
     State(hits): State<Arc<Mutex<Vec<Hit>>>>,
     Path(name): Path<String>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
     hits.lock().unwrap().push(Hit {
         name: name.clone(),
+        headers,
         body,
         at: Instant::now(),
     });

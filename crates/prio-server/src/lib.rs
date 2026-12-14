@@ -30,8 +30,6 @@ mod push;
 mod push_store;
 mod ratelimit;
 mod register;
-// Task 2 wires this module into registration and the pusher.
-#[allow(dead_code)]
 mod webpush;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -53,6 +51,68 @@ use sync::storage::SyncStorage;
 pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN, Limits, SignupMode};
 pub use push::PUSH_BODY;
 pub use push_store::Registration;
+
+/// For the integration tests only: a push receiver that decrypts what the
+/// server sends.
+#[doc(hidden)]
+pub mod testing {
+    use ring::{agreement, rand::SystemRandom};
+
+    use crate::accounts::secret::base64url;
+    use crate::webpush::PushKeys;
+
+    /// A subscription's receiving side. One message can be decrypted with
+    /// it (ring's ECDH keys are single-use).
+    pub struct Receiver {
+        private: agreement::EphemeralPrivateKey,
+        keys: PushKeys,
+    }
+
+    impl Default for Receiver {
+        fn default() -> Receiver {
+            Receiver::new()
+        }
+    }
+
+    impl Receiver {
+        pub fn new() -> Receiver {
+            let private = agreement::EphemeralPrivateKey::generate(
+                &agreement::ECDH_P256,
+                &SystemRandom::new(),
+            )
+            .expect("the system's random number generator failed");
+            let p256dh: [u8; 65] = private
+                .compute_public_key()
+                .expect("a public key")
+                .as_ref()
+                .try_into()
+                .expect("65 bytes");
+            Receiver {
+                private,
+                keys: PushKeys {
+                    p256dh,
+                    auth: [0x5a; 16],
+                },
+            }
+        }
+
+        /// The subscription's `p256dh`, base64url.
+        pub fn p256dh(&self) -> String {
+            base64url(&self.keys.p256dh)
+        }
+
+        /// The subscription's `auth`, base64url.
+        pub fn auth(&self) -> String {
+            base64url(&self.keys.auth)
+        }
+
+        /// The plaintext of a push body, or `None` if it isn't one for these
+        /// keys.
+        pub fn decrypt(self, body: &[u8]) -> Option<Vec<u8>> {
+            crate::webpush::decrypt(self.private, &self.keys, body)
+        }
+    }
+}
 
 /// File name of the database inside `DATA_DIR`.
 pub const DB_FILE: &str = "prio-server.sqlite3";
@@ -106,6 +166,8 @@ pub(crate) struct AppState {
     pub(crate) db: accounts::db::Db,
     pub(crate) store: push_store::Store,
     pub(crate) pusher: push::Pusher,
+    /// Signs the pushes (VAPID); its public half is in `info`.
+    pub(crate) vapid: Arc<webpush::VapidKey>,
     /// The sync protocol, on `sync_storage`.
     pub(crate) sync: Server,
     /// The sync core's storage (the same one; it is shared via an `Arc`).
@@ -220,7 +282,13 @@ impl PrioServer {
         let store = push_store::Store::new(&db);
         let sync_storage = SyncStorage::open(&cfg.data_dir)
             .map_err(|e| format!("opening the sync database failed: {e:#}"))?;
-        let pusher = push::Pusher::new(store.clone(), &cfg)
+        let vapid = db
+            .vapid_key()
+            .map_err(|e| format!("reading the push key failed: {e}"))?;
+        let vapid = webpush::VapidKey::from_pkcs8(&vapid)
+            .map_err(|_| "the stored push key is unusable".to_string())?;
+        let vapid = Arc::new(vapid);
+        let pusher = push::Pusher::new(store.clone(), &cfg, vapid.clone())
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
         let dummy_hash = accounts::secret::dummy_hash(&cfg.limits);
         let hash_permits = Arc::new(tokio::sync::Semaphore::new(
@@ -242,6 +310,7 @@ impl PrioServer {
                 db,
                 store,
                 pusher,
+                vapid,
                 sync: Server::new(ServerConfig::default(), sync_storage.clone()),
                 sync_storage,
             }),

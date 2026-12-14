@@ -10,12 +10,15 @@ mod common;
 
 use std::time::Duration;
 
-use common::{Endpoint, SEGMENT, SNAPSHOT, TestServer, add_version, post_raw, version_id};
+use common::{
+    Endpoint, SEGMENT, SNAPSHOT, TestServer, add_version, b64url_decode, post_raw, version_id,
+};
 use prio_core::engine::{Command, Engine, EngineConfig};
 use prio_core::test_support::{PlainClient, today};
 use prio_core::views::list_view;
 use prio_core::{ListKey, NewTask};
 use prio_server::PUSH_BODY;
+use prio_server::testing::Receiver;
 use uuid::Uuid;
 
 /// Longer than the tests' 300 ms coalescing window.
@@ -506,7 +509,8 @@ async fn upload_pushes_others_not_the_sender() {
     tokio::time::sleep(SETTLE).await;
     for name in ["ok-b", "ok-c"] {
         assert_eq!(ep.count(name), 1, "{name}");
-        assert_eq!(ep.hits(name)[0].body, PUSH_BODY.as_bytes());
+        // Encrypted: the header, a record and its tag, not the plain body.
+        assert!(ep.hits(name)[0].body.len() > 86 + PUSH_BODY.len());
     }
     assert_eq!(ep.count("ok-a"), 0);
 
@@ -747,4 +751,99 @@ async fn endpoint_hosts_limit_registration() {
         assert_eq!(server.register(token, endpoint).await, status, "{endpoint}");
     }
     assert_eq!(server.registered(account).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn registration_requires_push_keys() {
+    let server = TestServer::start(|_| {}).await;
+    let (_, devices) = sessions(&server, Uuid::new_v4(), 1).await;
+    let token = &devices[0].1;
+    let url = "https://push.example.com/up";
+    let good = Receiver::new();
+    let (p, a) = (good.p256dh(), good.auth());
+    // The key is 65 bytes starting 0x04, the auth 16 bytes; all base64url.
+    let short_auth = "AAAA";
+    let not_a_point = "A".repeat(87);
+    let padded = format!("{p}=");
+    for keys in [
+        None,
+        Some((p.as_str(), short_auth)),
+        Some((not_a_point.as_str(), a.as_str())),
+        Some((a.as_str(), p.as_str())),
+        Some((padded.as_str(), a.as_str())),
+        Some(("", "")),
+    ] {
+        assert_eq!(
+            server.register_keys(token, url, keys).await,
+            400,
+            "{keys:?}"
+        );
+    }
+    // One of the two missing.
+    let http = reqwest::Client::new();
+    let body = serde_json::json!({"transport": "unifiedpush", "endpoint": url, "p256dh": p});
+    let resp = http
+        .post(format!("{}/push/register", server.base))
+        .bearer_auth(token)
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 400);
+    assert_eq!(
+        resp.text().await.unwrap(),
+        "p256dh and auth must be the push keys"
+    );
+    assert_eq!(server.register_for(token, url, &good).await, 204);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_pushes_encrypted() {
+    let server = TestServer::start(|_| {}).await;
+    let ep = Endpoint::start().await;
+    let client = Uuid::new_v4();
+    let (_, devices) = sessions(&server, client, 2).await;
+    let receiver = Receiver::new();
+    assert_eq!(
+        server
+            .register_for(&devices[1].1, &ep.url("ok-b"), &receiver)
+            .await,
+        204
+    );
+    let resp = add_version(&server.s(&devices[0].1), client, Uuid::nil()).await;
+    assert_eq!(resp.status(), 200);
+    ep.wait_for("ok-b", 1).await;
+    let hit = &ep.hits("ok-b")[0];
+
+    assert_eq!(hit.header("content-encoding"), "aes128gcm");
+    assert_eq!(hit.header("ttl"), "3600");
+    assert_eq!(hit.header("urgency"), "high");
+
+    // `vapid t=<jwt>, k=<key>`: k is the key `info` publishes; aud is the
+    // endpoint's origin; sub the web app.
+    let info = reqwest::get(format!("{}/account/api/info", server.base))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let info: serde_json::Value = serde_json::from_str(&info).unwrap();
+    let auth = hit.header("authorization");
+    let rest = auth.strip_prefix("vapid t=").expect(auth);
+    let (jwt, k) = rest.split_once(", k=").expect(auth);
+    assert_eq!(k, info["vapid_public_key"].as_str().unwrap());
+    let parts: Vec<&str> = jwt.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    let claims: serde_json::Value = serde_json::from_slice(&b64url_decode(parts[1])).unwrap();
+    assert_eq!(claims["aud"], ep.base.as_str());
+    assert_eq!(claims["sub"], common::WEB_URL);
+    let exp = claims["exp"].as_i64().unwrap();
+    let now = common::now_ms() / 1000;
+    assert!(
+        (now + 11 * 3600..=now + 12 * 3600 + 5).contains(&exp),
+        "{exp}"
+    );
+
+    assert_eq!(hit.decrypt(receiver), PUSH_BODY.as_bytes());
 }

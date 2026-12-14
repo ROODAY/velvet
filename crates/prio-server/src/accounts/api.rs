@@ -453,6 +453,8 @@ async fn info(State(state): State<Arc<AppState>>) -> ApiResult {
             "smtp": state.mailer.is_some(),
             "email_confirmation": state.confirmation_on(),
             "version": env!("CARGO_PKG_VERSION"),
+            "push": true,
+            "vapid_public_key": state.vapid.public_key_b64(),
         }),
     )
 }

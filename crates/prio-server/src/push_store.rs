@@ -18,9 +18,33 @@ pub struct Registration {
     pub session_id: i64,
     pub transport: String,
     pub endpoint: String,
+    /// The subscription's public key (65 bytes) and auth secret (16 bytes).
+    pub p256dh: Vec<u8>,
+    pub auth: Vec<u8>,
     /// Unix milliseconds of the last registration.
     pub updated_at: i64,
 }
+
+/// Where and how to push one session: its endpoint and keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Target {
+    pub(crate) session_id: i64,
+    pub(crate) endpoint: String,
+    pub(crate) p256dh: Vec<u8>,
+    pub(crate) auth: Vec<u8>,
+}
+
+impl From<Registration> for Target {
+    fn from(r: Registration) -> Target {
+        Target {
+            session_id: r.session_id,
+            endpoint: r.endpoint,
+            p256dh: r.p256dh,
+            auth: r.auth,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Store {
     conn: Arc<Mutex<Connection>>,
@@ -79,11 +103,14 @@ impl Store {
         self.run(move |conn| {
             let tx = conn.transaction()?;
             tx.execute(
-                "INSERT INTO registrations (account_id, session_id, transport, endpoint, updated_at, seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations))
+                "INSERT INTO registrations
+                     (account_id, session_id, transport, endpoint, p256dh, auth, updated_at, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations))
                  ON CONFLICT (account_id, session_id) DO UPDATE SET
                      transport = excluded.transport,
                      endpoint = excluded.endpoint,
+                     p256dh = excluded.p256dh,
+                     auth = excluded.auth,
                      updated_at = excluded.updated_at,
                      seq = excluded.seq",
                 params![
@@ -91,6 +118,8 @@ impl Store {
                     reg.session_id,
                     reg.transport,
                     reg.endpoint,
+                    reg.p256dh,
+                    reg.auth,
                     reg.updated_at
                 ],
             )?;
@@ -135,7 +164,7 @@ impl Store {
     pub(crate) async fn list(&self, account_id: i64, since: i64) -> Result<Vec<Registration>> {
         self.run(move |conn| {
             let mut stmt = conn.prepare(
-                "SELECT session_id, transport, endpoint, updated_at FROM registrations
+                "SELECT session_id, transport, endpoint, p256dh, auth, updated_at FROM registrations
                  WHERE account_id = ?1 AND updated_at >= ?2 ORDER BY seq",
             )?;
             let rows = stmt.query_map(params![account_id, since], |r| {
@@ -143,7 +172,9 @@ impl Store {
                     session_id: r.get(0)?,
                     transport: r.get(1)?,
                     endpoint: r.get(2)?,
-                    updated_at: r.get(3)?,
+                    p256dh: r.get(3)?,
+                    auth: r.get(4)?,
+                    updated_at: r.get(5)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -151,18 +182,54 @@ impl Store {
         .await
     }
 
-    /// The session's endpoint, if it's registered and updated at or after
-    /// `since`.
-    pub(crate) async fn endpoint(&self, session_id: i64, since: i64) -> Result<Option<String>> {
+    /// The session's push target, if it's registered and updated at or
+    /// after `since`.
+    pub(crate) async fn target(&self, session_id: i64, since: i64) -> Result<Option<Target>> {
         self.run(move |conn| {
             Ok(conn
                 .query_row(
-                    "SELECT endpoint FROM registrations
+                    "SELECT endpoint, p256dh, auth FROM registrations
                      WHERE session_id = ?1 AND updated_at >= ?2",
                     params![session_id, since],
-                    |r| r.get(0),
+                    |r| {
+                        Ok(Target {
+                            session_id,
+                            endpoint: r.get(0)?,
+                            p256dh: r.get(1)?,
+                            auth: r.get(2)?,
+                        })
+                    },
                 )
                 .optional()?)
+        })
+        .await
+    }
+
+    /// The push targets of `sessions` that are registered and updated at or
+    /// after `since`, oldest registration first.
+    #[allow(dead_code)] // the live channel's pushes use it (a later task)
+    pub(crate) async fn targets_of(&self, sessions: &[i64], since: i64) -> Result<Vec<Target>> {
+        let sessions = sessions.to_vec();
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT endpoint, p256dh, auth FROM registrations
+                 WHERE session_id = ?1 AND updated_at >= ?2",
+            )?;
+            let mut found = Vec::new();
+            for session_id in sessions {
+                let row = stmt
+                    .query_row(params![session_id, since], |r| {
+                        Ok(Target {
+                            session_id,
+                            endpoint: r.get(0)?,
+                            p256dh: r.get(1)?,
+                            auth: r.get(2)?,
+                        })
+                    })
+                    .optional()?;
+                found.extend(row);
+            }
+            Ok(found)
         })
         .await
     }
@@ -221,6 +288,8 @@ mod tests {
             session_id,
             transport: "unifiedpush".into(),
             endpoint: endpoint.into(),
+            p256dh: vec![4; 65],
+            auth: vec![9; 16],
             updated_at: at,
         }
     }
@@ -292,12 +361,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(s.list(1, 150).await.unwrap().len(), 1);
-        assert_eq!(s.endpoint(old, 150).await.unwrap(), None);
+        assert_eq!(s.target(old, 150).await.unwrap(), None);
         assert_eq!(s.expire(150).await.unwrap(), 1);
-        assert_eq!(
-            s.endpoint(new, 0).await.unwrap().as_deref(),
-            Some("https://a.example/new")
-        );
+        let target = s.target(new, 0).await.unwrap().unwrap();
+        assert_eq!(target.endpoint, "https://a.example/new");
+        assert_eq!((target.p256dh, target.auth), (vec![4; 65], vec![9; 16]));
+        let both = s.targets_of(&[new, old, 999], 0).await.unwrap();
+        assert_eq!(both.len(), 1);
+        assert_eq!(both[0].session_id, new);
     }
 
     #[tokio::test]

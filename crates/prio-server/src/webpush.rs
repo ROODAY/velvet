@@ -112,6 +112,16 @@ impl PushKeys {
         }
         Ok(PushKeys { p256dh, auth })
     }
+
+    /// Keys as stored: the 65-byte public key and the 16-byte auth secret.
+    pub(crate) fn from_bytes(p256dh: &[u8], auth: &[u8]) -> Result<PushKeys, WebPushError> {
+        let p256dh: [u8; 65] = p256dh.try_into().map_err(|_| WebPushError::BadKey)?;
+        let auth: [u8; 16] = auth.try_into().map_err(|_| WebPushError::BadKey)?;
+        if p256dh[0] != 0x04 {
+            return Err(WebPushError::BadKey);
+        }
+        Ok(PushKeys { p256dh, auth })
+    }
 }
 
 /// Encrypts `plaintext` for the subscription with a fresh key and salt.
@@ -134,6 +144,34 @@ pub(crate) fn encrypt(keys: &PushKeys, plaintext: &[u8]) -> Result<Vec<u8>, WebP
     let mut salt = [0u8; 16];
     rng.fill(&mut salt).map_err(|_| WebPushError::Crypto)?;
     Ok(encrypt_with(&ecdh, &as_public, &salt, keys, plaintext))
+}
+
+/// The receiving side of [`encrypt`], for tests (see `crate::testing`).
+pub(crate) fn decrypt(
+    private: agreement::EphemeralPrivateKey,
+    keys: &PushKeys,
+    body: &[u8],
+) -> Option<Vec<u8>> {
+    let salt: [u8; 16] = body.get(..16)?.try_into().ok()?;
+    let as_public: [u8; 65] = body.get(21..86)?.try_into().ok()?;
+    let ecdh = agreement::agree_ephemeral(
+        private,
+        &agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, as_public),
+        |s| s.to_vec(),
+    )
+    .ok()?;
+    let (cek, nonce) = derive(&ecdh, &as_public, &salt, keys);
+    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_128_GCM, &cek).ok()?);
+    let mut record = body.get(86..)?.to_vec();
+    let plain = key
+        .open_in_place(
+            aead::Nonce::assume_unique_for_key(nonce),
+            aead::Aad::empty(),
+            &mut record,
+        )
+        .ok()?;
+    let end = plain.iter().rposition(|&b| b != 0)?;
+    (plain[end] == 0x02).then(|| plain[..end].to_vec())
 }
 
 /// Output length for `hkdf::Prk::expand`.

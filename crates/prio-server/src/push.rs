@@ -8,7 +8,8 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use tracing::{debug, info, warn};
 
-use crate::push_store::Store;
+use crate::push_store::{Store, Target};
+use crate::webpush::{PushKeys, VapidKey, encrypt};
 use crate::{Config, now_ms};
 
 /// The whole push: it says only "sync now".
@@ -16,6 +17,13 @@ pub const PUSH_BODY: &str = r#"{"t":"sync"}"#;
 
 /// Tries per push before it's dropped.
 const TRIES: u32 = 3;
+
+/// How long a push service keeps an undelivered push (seconds).
+const PUSH_TTL_SECS: u32 = 3600;
+
+/// A VAPID JWT lives this long, and is renewed when under an hour is left.
+const JWT_LIFETIME_SECS: i64 = 12 * 60 * 60;
+const JWT_RENEW_SECS: i64 = 60 * 60;
 
 #[derive(Clone)]
 pub(crate) struct Pusher {
@@ -28,13 +36,18 @@ struct Inner {
     coalesce: Duration,
     retry_backoff: Duration,
     ttl_ms: i64,
+    vapid: Arc<VapidKey>,
+    /// The JWT `sub`: the web app's address, when set.
+    sub: Option<String>,
+    /// VAPID JWTs by push service origin, with their expiry (unix seconds).
+    jwts: Mutex<HashMap<String, (String, i64)>>,
     /// Sessions inside their coalescing window. `true` means another push
     /// arrived in the window and is sent when it ends.
     windows: Mutex<HashMap<i64, bool>>,
 }
 
 impl Pusher {
-    pub(crate) fn new(store: Store, cfg: &Config) -> reqwest::Result<Pusher> {
+    pub(crate) fn new(store: Store, cfg: &Config, vapid: Arc<VapidKey>) -> reqwest::Result<Pusher> {
         let http = reqwest::Client::builder()
             .timeout(cfg.push_timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -46,6 +59,9 @@ impl Pusher {
                 coalesce: cfg.coalesce,
                 retry_backoff: cfg.retry_backoff,
                 ttl_ms: ttl_ms(cfg.registration_ttl),
+                vapid,
+                sub: Some(cfg.web_url.clone()).filter(|u| !u.is_empty()),
+                jwts: Mutex::new(HashMap::new()),
                 windows: Mutex::new(HashMap::new()),
             }),
         })
@@ -65,10 +81,10 @@ impl Pusher {
                     return;
                 }
             };
-            let targets: Vec<i64> = regs
+            let targets: Vec<Target> = regs
                 .into_iter()
-                .map(|r| r.session_id)
-                .filter(|&s| s != sender)
+                .filter(|r| r.session_id != sender)
+                .map(Target::from)
                 .collect();
             debug!(
                 account = account_id,
@@ -76,29 +92,33 @@ impl Pusher {
                 devices = targets.len(),
                 "upload"
             );
-            for session in targets {
-                this.schedule(session);
+            for target in targets {
+                this.send(target);
             }
         });
     }
 
-    /// Sends now if the session is outside its window, else marks the
-    /// window so one merged push goes out when it ends.
-    fn schedule(&self, session: i64) {
+    /// Sends "sync now" to `target` now if its session is outside its
+    /// window, else marks the window so one merged push goes out when it
+    /// ends (to the registration as it is then).
+    pub(crate) fn send(&self, target: Target) {
+        let session = target.session_id;
         let mut windows = self.windows();
         match windows.get_mut(&session) {
             Some(pending) => *pending = true,
             None => {
                 windows.insert(session, false);
                 drop(windows);
-                tokio::spawn(self.clone().run_window(session));
+                tokio::spawn(self.clone().run_window(target));
             }
         }
     }
 
-    async fn run_window(self, session: i64) {
+    async fn run_window(self, target: Target) {
+        let session = target.session_id;
+        let mut first = Some(target);
         loop {
-            tokio::spawn(self.clone().deliver(session));
+            tokio::spawn(self.clone().deliver(session, first.take()));
             tokio::time::sleep(self.inner.coalesce).await;
             let mut windows = self.windows();
             match windows.get_mut(&session) {
@@ -115,19 +135,70 @@ impl Pusher {
         self.inner.windows.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// One push to the session's current endpoint, with retries.
-    async fn deliver(self, session: i64) {
-        let since = now_ms() - self.inner.ttl_ms;
-        let endpoint = match self.inner.store.endpoint(session, since).await {
-            Ok(Some(endpoint)) => endpoint,
-            Ok(None) => return, // unregistered meanwhile
+    /// The JWT for the push service at `origin`, made or renewed as needed.
+    fn jwt(&self, origin: &str) -> String {
+        let now = now_ms() / 1000;
+        let mut jwts = self.inner.jwts.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((jwt, exp)) = jwts.get(origin)
+            && *exp - now >= JWT_RENEW_SECS
+        {
+            return jwt.clone();
+        }
+        let exp = now + JWT_LIFETIME_SECS;
+        let jwt = self.inner.vapid.jwt(origin, exp, self.inner.sub.as_deref());
+        jwts.insert(origin.to_string(), (jwt.clone(), exp));
+        jwt
+    }
+
+    /// One push to `target` (else the session's current registration), with
+    /// retries.
+    async fn deliver(self, session: i64, target: Option<Target>) {
+        let target = match target {
+            Some(target) => target,
+            None => {
+                let since = now_ms() - self.inner.ttl_ms;
+                match self.inner.store.target(session, since).await {
+                    Ok(Some(target)) => target,
+                    Ok(None) => return, // unregistered meanwhile
+                    Err(e) => {
+                        warn!(session, error = %e, "reading registration failed");
+                        return;
+                    }
+                }
+            }
+        };
+        let endpoint = target.endpoint;
+        let body = match PushKeys::from_bytes(&target.p256dh, &target.auth)
+            .and_then(|keys| encrypt(&keys, PUSH_BODY.as_bytes()))
+        {
+            Ok(body) => body,
             Err(e) => {
-                warn!(session, error = %e, "reading registration failed");
+                warn!(session, error = %e, "push dropped");
                 return;
             }
         };
+        let Ok(url) = reqwest::Url::parse(&endpoint) else {
+            warn!(session, "push dropped: the endpoint is not a URL");
+            return;
+        };
+        let authorization = format!(
+            "vapid t={}, k={}",
+            self.jwt(&url.origin().ascii_serialization()),
+            self.inner.vapid.public_key_b64()
+        );
         for attempt in 1..=TRIES {
-            let sent = self.inner.http.post(&endpoint).body(PUSH_BODY).send().await;
+            let sent = self
+                .inner
+                .http
+                .post(&endpoint)
+                .header("Content-Encoding", "aes128gcm")
+                .header("Content-Type", "application/octet-stream")
+                .header("TTL", PUSH_TTL_SECS)
+                .header("Urgency", "high")
+                .header("Authorization", &authorization)
+                .body(body.clone())
+                .send()
+                .await;
             match sent {
                 Ok(resp) if resp.status().is_success() => {
                     debug!(session, attempt, "push sent");

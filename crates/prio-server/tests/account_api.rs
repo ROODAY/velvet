@@ -771,6 +771,24 @@ async fn taskwarrior_switch_is_gone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn info_offers_push_with_the_vapid_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let key_of = |info: &Answer| {
+        assert_eq!(info.body["push"], json!(true));
+        info.body["vapid_public_key"].as_str().unwrap().to_string()
+    };
+    let first = {
+        let s = open_in(dir.path()).await;
+        key_of(&get(&s, "info", None).await)
+    };
+    let bytes = common::b64url_decode(&first);
+    assert_eq!((bytes.len(), bytes[0]), (65, 0x04));
+    // The same key after a restart on the same data dir.
+    let s = open_in(dir.path()).await;
+    assert_eq!(key_of(&get(&s, "info", None).await), first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn revoking_a_session_drops_its_push_registration() {
     let s = open().await;
     let ep = Endpoint::start().await;
