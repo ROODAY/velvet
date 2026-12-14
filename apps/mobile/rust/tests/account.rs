@@ -1,15 +1,15 @@
 //! The account API and session sync through the bridge, against a real
-//! prio-server. Skipped locally when the binary is missing (`cargo build -p
-//! prio-server`). One test: the bridge has one engine per process, so the
+//! velvet-server. Skipped locally when the binary is missing (`cargo build -p
+//! velvet-server`). One test: the bridge has one engine per process, so the
 //! steps run in order.
 
-use prio_core::engine::{Engine, EngineConfig};
-use prio_core::key::{KeyFormat, parse_raw};
-use prio_core::sync::{ServerUrl, Session, SyncConfig};
-use prio_core::{ListKey, views};
-use prio_mobile::api::account::*;
-use prio_mobile::api::engine::*;
-use prio_mobile::api::types::*;
+use velvet_core::engine::{Engine, EngineConfig};
+use velvet_core::key::{KeyFormat, parse_raw};
+use velvet_core::sync::{ServerUrl, Session, SyncConfig};
+use velvet_core::{ListKey, views};
+use velvet_mobile::api::account::*;
+use velvet_mobile::api::engine::*;
+use velvet_mobile::api::types::*;
 
 const PASSWORD: &str = "correct horse battery staple";
 
@@ -28,7 +28,7 @@ fn titles(e: &Engine) -> Vec<String> {
 
 #[tokio::test]
 async fn account_session_sync_and_rotation() {
-    let Some(srv) = prio_core::test_support::spawn_prio_server() else {
+    let Some(srv) = velvet_core::test_support::spawn_velvet_server() else {
         return;
     };
     let server = srv.url.clone();

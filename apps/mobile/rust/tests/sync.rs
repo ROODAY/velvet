@@ -1,15 +1,15 @@
-//! Session sync through the bridge against real prio-servers, beside a
+//! Session sync through the bridge against real velvet-servers, beside a
 //! second engine (what the CLI is) on the same account: both directions,
 //! the upload's refusal over data, and the history-mismatch recovery after
 //! the account moves. Skipped locally when the binary is missing (`cargo build -p
-//! prio-server`). One test: the bridge has one engine per process.
+//! velvet-server`). One test: the bridge has one engine per process.
 
-use prio_core::engine::{Command, CommandOutput, Engine, EngineConfig};
-use prio_core::test_support::Account;
-use prio_core::{ListKey, NewTask};
-use prio_mobile::api::account::probe_session;
-use prio_mobile::api::engine::*;
-use prio_mobile::api::types::*;
+use velvet_core::engine::{Command, CommandOutput, Engine, EngineConfig};
+use velvet_core::test_support::Account;
+use velvet_core::{ListKey, NewTask};
+use velvet_mobile::api::account::probe_session;
+use velvet_mobile::api::engine::*;
+use velvet_mobile::api::types::*;
 
 fn new_task(title: &str) -> NewTask {
     NewTask {
@@ -38,8 +38,8 @@ fn cfg_of(a: &Account) -> SessionConfigDto {
 #[tokio::test]
 async fn session_sync_with_a_second_engine() {
     let (Some(srv), Some(empty)) = (
-        prio_core::test_support::spawn_prio_server(),
-        prio_core::test_support::spawn_prio_server(),
+        velvet_core::test_support::spawn_velvet_server(),
+        velvet_core::test_support::spawn_velvet_server(),
     ) else {
         return;
     };
@@ -79,7 +79,7 @@ async fn session_sync_with_a_second_engine() {
     .await
     .unwrap();
     other.sync(cli.config(false)).await.expect("second sync");
-    let seen = prio_core::views::list_view(
+    let seen = velvet_core::views::list_view(
         &other.snapshot(),
         &ListKey::MyTasks,
         chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap(),

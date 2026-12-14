@@ -14,6 +14,6 @@ accepted = [
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 
-# Prio's own crates are `publish = false` and AGPL-3.0-only; they are not third-party notices.
+# Velvet's own crates are `publish = false` and AGPL-3.0-only; they are not third-party notices.
 [private]
 ignore = true

@@ -6,8 +6,8 @@ use crate::frb_generated::StreamSink;
 use chrono::NaiveTime;
 use futures::StreamExt;
 use once_cell::sync::OnceCell;
-use prio_core::engine::{Command, Engine, EngineConfig};
-use prio_core::{PrioError, views};
+use velvet_core::engine::{Command, Engine, EngineConfig};
+use velvet_core::{VelvetError, views};
 
 static ENGINE: OnceCell<Engine> = OnceCell::new();
 /// Serialises the first opens so racing callers open the store once.
@@ -31,7 +31,7 @@ fn engine() -> BridgeResult<Engine> {
     ENGINE
         .get()
         .cloned()
-        .ok_or_else(|| PrioError::Storage("engine not open".into()).into())
+        .ok_or_else(|| VelvetError::Storage("engine not open".into()).into())
 }
 
 /// Opens the engine over SQLite in `dir`, once per process. Later calls (any
@@ -165,14 +165,14 @@ where
     T: Send + 'static,
     Fut: std::future::Future<Output = BridgeResult<T>>,
 {
-    let failed = |m: &str| -> BridgeError { PrioError::Storage(m.into()).into() };
+    let failed = |m: &str| -> BridgeError { VelvetError::Storage(m.into()).into() };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| failed("cannot start runtime"))?;
     let (tx, rx) = futures::channel::oneshot::channel();
     std::thread::Builder::new()
-        .name("prio-server".into())
+        .name("velvet-server".into())
         .spawn(move || {
             let _ = tx.send(rt.block_on(make()));
         })
@@ -256,9 +256,9 @@ pub async fn rotate_prepare(
     let e = engine()?;
     let api = super::account::api(&c.server)?;
     on_own_thread(move || async move {
-        let p = prio_core::rotation::prepare(&e, &api, &c.session, &password, &c.sync)
+        let p = velvet_core::rotation::prepare(&e, &api, &c.session, &password, &c.sync)
             .await
-            .map_err(PrioError::from)?;
+            .map_err(VelvetError::from)?;
         Ok(p.pending.into())
     })
     .await
@@ -277,7 +277,7 @@ pub fn has_local_data() -> BridgeResult<bool> {
     Ok(idx
         .tasks
         .values()
-        .any(|t| t.status != prio_core::TaskStatus::Deleted)
+        .any(|t| t.status != velvet_core::TaskStatus::Deleted)
         || idx.lists.values().any(|l| !l.deleted))
 }
 

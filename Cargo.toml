@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/prio-core", "crates/prio-cli", "crates/prio-wasm", "crates/prio-strength", "crates/prio-server", "apps/mobile/rust"]
+members = ["crates/velvet-core", "crates/velvet-cli", "crates/velvet-wasm", "crates/velvet-strength", "crates/velvet-server", "apps/mobile/rust"]
 
 # Cargo cannot set lto/strip per package; those would apply workspace-wide.
-[profile.release.package.prio-mobile]
+[profile.release.package.velvet-mobile]
 opt-level = "s"
 
 # Line tables are enough for backtraces with file:line; full debug info roughly doubles target/debug, and every
@@ -11,7 +11,7 @@ opt-level = "s"
 [profile.dev]
 debug = "line-tables-only"
 
-# A debug prio-server hashes passwords with Argon2 on every signup and login: unoptimized, that takes seconds (e2e
+# A debug velvet-server hashes passwords with Argon2 on every signup and login: unoptimized, that takes seconds (e2e
 # tests create an account each). Optimizing just these crates keeps debug builds fast to compile.
 [profile.dev.package.argon2]
 opt-level = 3

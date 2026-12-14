@@ -3,13 +3,13 @@
 //! strings. Conversions into core types are fallible (`invalid_input`).
 
 use chrono::{DateTime, NaiveDate, Utc};
-use prio_core as core;
-use prio_core::PrioError;
-use prio_core::engine::{Command, CommandOutput};
 use std::str::FromStr;
+use velvet_core as core;
+use velvet_core::VelvetError;
+use velvet_core::engine::{Command, CommandOutput};
 
 /// The error every fallible bridge function returns. `kind` is
-/// `PrioError::kind()`. `code` tells refusals apart (as the web's error
+/// `VelvetError::kind()`. `code` tells refusals apart (as the web's error
 /// body does): the server's code on an `account` error (`wrong_password`,
 /// `account_disabled`, `http_404`, ...), and `other_tasks`, `no_tasks` or
 /// `choose_join` for the core's rejoin and join refusals.
@@ -28,10 +28,10 @@ impl std::fmt::Display for BridgeError {
 
 impl std::error::Error for BridgeError {}
 
-impl From<PrioError> for BridgeError {
-    fn from(e: PrioError) -> Self {
+impl From<VelvetError> for BridgeError {
+    fn from(e: VelvetError) -> Self {
         let code = match &e {
-            PrioError::Account { code, .. } => Some(code.clone()),
+            VelvetError::Account { code, .. } => Some(code.clone()),
             e if core::rejoin::is_other_tasks(e) => Some("other_tasks".to_string()),
             e if core::rejoin::is_no_tasks(e) => Some("no_tasks".to_string()),
             e if core::engine::is_choose_join(e) => Some("choose_join".to_string()),
@@ -48,7 +48,7 @@ impl From<PrioError> for BridgeError {
 pub type BridgeResult<T> = Result<T, BridgeError>;
 
 pub(crate) fn invalid(msg: impl std::fmt::Display) -> BridgeError {
-    PrioError::InvalidInput(msg.to_string()).into()
+    VelvetError::InvalidInput(msg.to_string()).into()
 }
 
 pub(crate) fn parse_date(s: &str) -> BridgeResult<NaiveDate> {
@@ -847,7 +847,7 @@ pub struct SyncResultDto {
     pub changed: bool,
 }
 
-/// What a server holds for an account ([`prio_core::sync::probe`]).
+/// What a server holds for an account ([`velvet_core::sync::probe`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ServerProbeDto {
     HasData,
@@ -857,9 +857,9 @@ pub enum ServerProbeDto {
     Unreachable,
 }
 
-impl From<prio_core::sync::ServerProbe> for ServerProbeDto {
-    fn from(p: prio_core::sync::ServerProbe) -> Self {
-        use prio_core::sync::ServerProbe as P;
+impl From<velvet_core::sync::ServerProbe> for ServerProbeDto {
+    fn from(p: velvet_core::sync::ServerProbe) -> Self {
+        use velvet_core::sync::ServerProbe as P;
         match p {
             P::HasData => ServerProbeDto::HasData,
             P::NoData => ServerProbeDto::NoData,
@@ -1279,7 +1279,7 @@ impl From<core::sync::KeyCheck> for KeyFoundDto {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prio_core as core;
+    use velvet_core as core;
 
     fn rule_nth() -> RepeatRuleDto {
         RepeatRuleDto {

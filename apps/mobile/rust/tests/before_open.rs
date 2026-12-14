@@ -1,8 +1,8 @@
 //! Its own test binary: the engine singleton is process-wide, and nothing
 //! here ever opens it.
 
-use prio_mobile::api::engine::*;
-use prio_mobile::api::types::*;
+use velvet_mobile::api::engine::*;
+use velvet_mobile::api::types::*;
 
 fn assert_not_open<T: std::fmt::Debug>(r: Result<T, BridgeError>) {
     let e = r.unwrap_err();

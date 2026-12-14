@@ -2,7 +2,7 @@
 
 use super::engine::on_own_thread;
 use super::types::*;
-use prio_core::sync::ServerUrl;
+use velvet_core::sync::ServerUrl;
 
 /// The canonical form of a server URL (trimmed, no trailing slash), or
 /// `invalid_input` with the reason.
@@ -20,7 +20,7 @@ pub async fn check_moved_session(cfg: SessionConfigDto) -> BridgeResult<Option<S
     let c = super::account::session_config(cfg)?;
     on_own_thread(move || async move {
         Ok(
-            prio_core::sync::check_moved_session(&c.server, &c.session, c.sync.client_id)
+            velvet_core::sync::check_moved_session(&c.server, &c.session, c.sync.client_id)
                 .await?
                 .map(|u| u.as_str().to_string()),
         )
@@ -52,7 +52,7 @@ mod tests {
         }
     }
 
-    fn cfg_of(server: &str, a: &prio_core::test_support::Account) -> SessionConfigDto {
+    fn cfg_of(server: &str, a: &velvet_core::test_support::Account) -> SessionConfigDto {
         SessionConfigDto {
             server: server.to_string(),
             token: a.session.as_str().to_string(),
@@ -68,7 +68,7 @@ mod tests {
             server: "nope".into(),
             token: "t".repeat(43),
             client_id: uuid::Uuid::new_v4().to_string(),
-            key: prio_core::key::EncryptionKey::generate().to_raw(),
+            key: velvet_core::key::EncryptionKey::generate().to_raw(),
             key_format: 2,
         };
         assert_eq!(
@@ -79,32 +79,34 @@ mod tests {
 
     #[tokio::test]
     async fn check_moved_session_follows_a_move_to_a_server_with_data() {
-        let Some(new) = prio_core::test_support::spawn_prio_server() else {
+        let Some(new) = velvet_core::test_support::spawn_velvet_server() else {
             return;
         };
         // An account with data on the new server, through its session.
-        let a = prio_core::test_support::Account::new(&new).await;
+        let a = velvet_core::test_support::Account::new(&new).await;
         let dir = tempfile::tempdir().unwrap();
-        let e = prio_core::engine::Engine::open_sqlite(
+        let e = velvet_core::engine::Engine::open_sqlite(
             dir.path().to_path_buf(),
-            prio_core::engine::EngineConfig { tz: chrono_tz::UTC },
+            velvet_core::engine::EngineConfig { tz: chrono_tz::UTC },
         )
         .await
         .unwrap();
-        e.exec(prio_core::engine::Command::AddTask(prio_core::NewTask {
-            list: prio_core::ListKey::MyTasks,
-            parent: None,
-            title: "moved".into(),
-            details: String::new(),
-            when: None,
-            deadline: None,
-            starred: false,
-            repeat: None,
-        }))
+        e.exec(velvet_core::engine::Command::AddTask(
+            velvet_core::NewTask {
+                list: velvet_core::ListKey::MyTasks,
+                parent: None,
+                title: "moved".into(),
+                details: String::new(),
+                when: None,
+                deadline: None,
+                starred: false,
+                repeat: None,
+            },
+        ))
         .await
         .unwrap();
         e.sync(a.config(true)).await.unwrap();
-        let old = prio_core::test_support::redirect_server(&new.url);
+        let old = velvet_core::test_support::redirect_server(&new.url);
         assert_eq!(
             check_moved_session(cfg_of(&old, &a))
                 .await
