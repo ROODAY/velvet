@@ -489,9 +489,21 @@ ntfy_phone() {
   tap_when text Settings
   tap_when text "Default server"
   tap_when resource-id "$NTFY_PKG:id/default_server_dialog_url"
-  sleep 1
-  adb_ shell input text "http://127.0.0.1:$NTFY_PORT"
-  sleep 1
+  # Typing before the field has focus loses the text (CI's slow emulator), so
+  # type only into the focused field, then check it holds the URL.
+  local url="http://127.0.0.1:$NTFY_PORT"
+  local field="resource-id=\"$NTFY_PKG:id/default_server_dialog_url\""
+  for _ in $(seq 10); do
+    sleep 2
+    in_ui "text=\"$url\" $field" && break
+    if in_ui "$field[^>]*focused=\"true\""; then
+      adb_ shell input keyevent KEYCODE_MOVE_END $(printf 'KEYCODE_DEL %.0s' $(seq 40))
+      adb_ shell input text "$url"
+    else
+      tap_node resource-id "$NTFY_PKG:id/default_server_dialog_url" || true
+    fi
+  done
+  in_ui "text=\"$url\" $field" || fail "couldn't type the server into the ntfy app"
   tap_when resource-id "$NTFY_PKG:id/default_server_dialog_action_save"
   sleep 2
   in_ui "http://127.0.0.1:$NTFY_PORT" || fail "the ntfy app did not take its default server"
