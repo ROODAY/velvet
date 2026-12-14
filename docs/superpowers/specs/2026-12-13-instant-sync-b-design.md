@@ -15,6 +15,7 @@ Today the phone syncs on open, every 60 s while open and about every 15 minutes 
 3. **A live channel for the web.** While a tab is open, the web's shared worker holds a server-sent-events stream from prio-server and syncs when told to.
 4. **Faster sign-out.** Before prio-server revokes a session, it tells that device to sync (push and live channel), so the device sees "signed out" within seconds. The phone also retries once, a few seconds after a sync on resume fails as unreachable.
 5. **Deployment.** ntfy as an optional service in `deploy/docker-compose.yml` and `docs/self-hosting.md`; the owner's compose PR adds a self-hosted ntfy on the tailnet and sets `ENDPOINT_HOSTS`.
+6. **Version and build in Settings → About** (web and Android).
 
 ## Non-goals
 
@@ -77,7 +78,7 @@ For the web channel: **server-sent events** read with `fetch` streaming in the w
 - `GET <prefix>/push/events` with `Authorization: Bearer <session>` (scope `sync`) answers `text/event-stream`. Each event is `event: sync` with empty data. A comment line every 25 s keeps proxies from closing it.
 - An upload sends `sync` to every open stream of the account but the uploading session's own (same rule as the push), coalesced per stream like pushes.
 - When a session is revoked, its streams get `sync` and are closed.
-- Limits: at most 10 open streams per session and 200 per account (oldest closed first), and a server-wide cap (default 10,000, env `MAX_EVENT_STREAMS`); past it, `503 busy`. Streams live in memory only; a restart drops them and clients reconnect.
+- Limits, all operator settings (owner, 2026-12-13): `MAX_EVENT_STREAMS_PER_SESSION` (default 10) and `MAX_EVENT_STREAMS_PER_ACCOUNT` (default 200), past which the oldest stream is closed, and `MAX_EVENT_STREAMS` server-wide (default 10,000), past which a new stream gets `503 busy`. `0` turns the live channel off (`info`'s `push` then still covers phone pushes; a client whose stream is refused falls back to the timer). Documented in `deploy/server/README.md` and `docs/self-hosting.md`. Streams live in memory only; a restart drops them and clients reconnect.
 - Logs: the session id and account id, never the token.
 - **A stream never outlives its session** (my call): besides revoke, it closes when the session expires (token expiry or idle expiry), checked when the stream would send and by a periodic check (once a minute); the sweeper's expiry deletes close streams too.
 - **Middleware and shutdown** (my call): the route is exempt from request timeouts; it counts against the rate limits only on (re)connect, with a limit loose enough for the web's backoff; on shutdown every stream is closed first so the server stops promptly.
@@ -110,6 +111,15 @@ Every path that revokes sessions in the running server first reads the registrat
 - On a dropped stream: reconnect with backoff (1 s, doubling to 60 s, with jitter). A `401` on (re)connect runs one sync, which shows "signed out" the usual way, and stops reconnecting until the next sign-in.
 - The 60 s timer stays. No settings UI on the web.
 - CSP: same origin, unchanged. A web app on another origin than its server is already unsupported.
+
+### About: version and build (owner, 2026-12-13)
+
+Settings → About (web and Android) gains, above Source code and Open-source licenses:
+- **Version:** the release, e.g. `0.7.0`; on Android with the build number, `0.7.0 (6)`.
+- **Build:** the short git commit the app was built from; `dev` for a local build without it.
+- **Server:** the server's version from `info` (`0.7.0`), when signed in; nothing in local-only mode.
+
+How (my calls, no new dependency): Android reads `versionName`/`versionCode` from `PackageManager` over a small platform channel (no `package_info_plus`), and the commit from a `--dart-define=PRIO_COMMIT=<sha>` that the release and CI builds pass. The web gets both from Vite `define` constants set at build time (the release version from the workspace's crate version, so there's one number; the commit from the image build's git state). Each is covered by a unit or widget test, and the settings goldens and visual snapshots are updated. This closes plan 1's deferral "The About section has no version line".
 
 ### Deployment
 
