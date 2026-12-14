@@ -950,6 +950,22 @@ impl Db {
         .await
     }
 
+    /// The ids of the sessions [`Db::delete_dead_rows`] would delete for
+    /// having expired at `now_ms`.
+    pub async fn expired_session_ids(&self, now_ms: i64) -> Result<Vec<i64>> {
+        self.run(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM sessions
+                 WHERE kind IN ('token', 'device') AND expires_ms IS NOT NULL AND expires_ms < ?1",
+            )?;
+            let ids = stmt
+                .query_map([now_ms], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            Ok(ids)
+        })
+        .await
+    }
+
     /// The accounts with an unverified address created before `before_ms`.
     pub async fn unverified_before(&self, before_ms: i64) -> Result<Vec<Account>> {
         self.run(move |conn| {

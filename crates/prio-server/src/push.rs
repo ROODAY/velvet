@@ -25,6 +25,19 @@ const PUSH_TTL_SECS: u32 = 3600;
 const JWT_LIFETIME_SECS: i64 = 12 * 60 * 60;
 const JWT_RENEW_SECS: i64 = 60 * 60;
 
+/// Most origins whose JWT is kept (registrations may name any host when
+/// `ENDPOINT_HOSTS` is not set).
+const JWT_CACHE_MAX: usize = 1000;
+
+/// Drops the JWTs that have expired, and everything when the cache is still
+/// at its limit.
+fn prune_jwts(jwts: &mut HashMap<String, (String, i64)>, now: i64) {
+    jwts.retain(|_, (_, exp)| *exp > now);
+    if jwts.len() >= JWT_CACHE_MAX {
+        jwts.clear();
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Pusher {
     inner: Arc<Inner>,
@@ -145,6 +158,7 @@ impl Pusher {
         {
             return jwt.clone();
         }
+        prune_jwts(&mut jwts, now);
         let exp = now + JWT_LIFETIME_SECS;
         let jwt = self.inner.vapid.jwt(origin, exp, self.inner.sub.as_deref());
         jwts.insert(origin.to_string(), (jwt.clone(), exp));
@@ -232,4 +246,37 @@ impl Pusher {
 
 pub(crate) fn ttl_ms(ttl: Duration) -> i64 {
     i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX / 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(exp: i64) -> (String, i64) {
+        ("jwt".to_string(), exp)
+    }
+
+    #[test]
+    fn expired_jwts_are_dropped() {
+        let mut jwts = HashMap::from([
+            ("https://old.example".to_string(), entry(99)),
+            ("https://now.example".to_string(), entry(100)),
+            ("https://live.example".to_string(), entry(101)),
+        ]);
+        prune_jwts(&mut jwts, 100);
+        assert_eq!(jwts.len(), 1);
+        assert!(jwts.contains_key("https://live.example"));
+    }
+
+    #[test]
+    fn the_jwt_cache_is_capped() {
+        let mut jwts: HashMap<_, _> = (0..JWT_CACHE_MAX)
+            .map(|i| (format!("https://h{i}.example"), entry(1_000)))
+            .collect();
+        prune_jwts(&mut jwts, 10);
+        assert!(jwts.is_empty(), "a full cache starts over");
+        jwts.insert("https://a.example".to_string(), entry(1_000));
+        prune_jwts(&mut jwts, 10);
+        assert_eq!(jwts.len(), 1, "a cache under the cap keeps live entries");
+    }
 }

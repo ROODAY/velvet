@@ -421,6 +421,13 @@ impl PrioServer {
             Ok(n) => info!(removed = n, "expired decoy sessions removed"),
             Err(e) => warn!(error = %e, "removing decoy sessions failed"),
         }
+        // The streams of the sessions about to expire are closed (their
+        // reconnect is answered 401), as a revoke does.
+        match state.db.expired_session_ids(state.now_ms()).await {
+            Ok(ids) if !ids.is_empty() => state.events.kick(&ids),
+            Ok(_) => {}
+            Err(e) => warn!(error = %e, "reading expired sessions failed"),
+        }
         match state
             .db
             .delete_dead_rows(state.now_ms(), ms(DEAD_ROW_KEEP_USED))

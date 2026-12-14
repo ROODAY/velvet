@@ -389,3 +389,34 @@ async fn a_new_registration_inside_the_push_window_gets_the_trailing_push() {
     assert_eq!(hits[0].decrypt(receiver), PUSH_BODY.as_bytes());
     dev.receiver = None;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sweeper_closes_the_streams_of_expired_sessions() {
+    use prio_server::accounts::db::SessionKind;
+    use prio_server::accounts::scopes::Scopes;
+    let server = server().await;
+    let (_caller, account, _) = signup(&server).await;
+    let now = common::now_ms();
+    let (_, token) = server
+        .db
+        .create_session(
+            account.id,
+            SessionKind::Token,
+            "short",
+            Scopes::ALL,
+            Some(now + 1500),
+            now,
+        )
+        .await
+        .unwrap();
+    let mut stream = open(&server, &token).await;
+    server.service.sweep().await;
+    assert!(
+        !stream.ends_within(Duration::from_millis(300)).await,
+        "not expired yet: the stream stays open"
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    server.service.sweep().await;
+    assert!(stream.ends_within(Duration::from_secs(2)).await);
+    assert_eq!(stream.syncs(), 1, "{:?}", stream.text);
+}
