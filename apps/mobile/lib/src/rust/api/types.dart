@@ -644,12 +644,16 @@ class ServerInfoDto {
   final bool smtp;
   final bool emailConfirmation;
   final String version;
+  final bool push;
+  final String? vapidPublicKey;
 
   const ServerInfoDto({
     required this.signup,
     required this.smtp,
     required this.emailConfirmation,
     required this.version,
+    required this.push,
+    this.vapidPublicKey,
   });
 
   @override
@@ -657,7 +661,9 @@ class ServerInfoDto {
       signup.hashCode ^
       smtp.hashCode ^
       emailConfirmation.hashCode ^
-      version.hashCode;
+      version.hashCode ^
+      push.hashCode ^
+      vapidPublicKey.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -667,7 +673,9 @@ class ServerInfoDto {
           signup == other.signup &&
           smtp == other.smtp &&
           emailConfirmation == other.emailConfirmation &&
-          version == other.version;
+          version == other.version &&
+          push == other.push &&
+          vapidPublicKey == other.vapidPublicKey;
 }
 
 /// What a server holds for an account ([`prio_core::sync::probe`]).

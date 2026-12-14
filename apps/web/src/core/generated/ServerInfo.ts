@@ -7,4 +7,12 @@ export type ServerInfo = {
 /**
  * `closed`, `invite` or `open`.
  */
-signup: string, smtp: boolean, email_confirmation: boolean, version: string, };
+signup: string, smtp: boolean, email_confirmation: boolean, version: string, 
+/**
+ * Whether the server sends pushes (0.7 and later).
+ */
+push: boolean, 
+/**
+ * The server's VAPID public key, base64url (`None` from an older server).
+ */
+vapid_public_key: string | null, };

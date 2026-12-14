@@ -127,6 +127,30 @@ pub async fn revoke_session(server: String, token: String, id: i64) -> BridgeRes
     on_own_thread(move || async move { Ok(api.revoke(&s, id).await?) }).await
 }
 
+/// Registers this session for UnifiedPush pushes at `endpoint`, encrypted to
+/// the subscription keys (`p256dh`, `auth`: base64url).
+pub async fn push_register(
+    server: String,
+    token: String,
+    endpoint: String,
+    p256dh: String,
+    auth: String,
+) -> BridgeResult<()> {
+    let api = server_api(&server)?;
+    let s = session(token)?;
+    on_own_thread(
+        move || async move { Ok(api.push_register(&s, &endpoint, &p256dh, &auth).await?) },
+    )
+    .await
+}
+
+/// Removes this session's push registration.
+pub async fn push_unregister(server: String, token: String) -> BridgeResult<()> {
+    let api = server_api(&server)?;
+    let s = session(token)?;
+    on_own_thread(move || async move { Ok(api.push_unregister(&s).await?) }).await
+}
+
 /// A new agent token with `scopes`, shown once.
 pub async fn create_token(
     server: String,

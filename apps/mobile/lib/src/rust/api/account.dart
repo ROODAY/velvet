@@ -76,6 +76,29 @@ Future<void> revokeSession({
   id: id,
 );
 
+/// Registers this session for UnifiedPush pushes at `endpoint`, encrypted to
+/// the subscription keys (`p256dh`, `auth`: base64url).
+Future<void> pushRegister({
+  required String server,
+  required String token,
+  required String endpoint,
+  required String p256Dh,
+  required String auth,
+}) => RustLib.instance.api.crateApiAccountPushRegister(
+  server: server,
+  token: token,
+  endpoint: endpoint,
+  p256Dh: p256Dh,
+  auth: auth,
+);
+
+/// Removes this session's push registration.
+Future<void> pushUnregister({required String server, required String token}) =>
+    RustLib.instance.api.crateApiAccountPushUnregister(
+      server: server,
+      token: token,
+    );
+
 /// A new agent token with `scopes`, shown once.
 Future<NewTokenDto> createToken({
   required String server,
