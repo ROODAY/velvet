@@ -129,6 +129,8 @@ Future<void> _start(Directory dir, String deviceZone) async {
   const clock = Clock();
   final views = ViewsController(engine, clock);
   final sync = SyncController(engine, settings, secrets, clock);
+  // For the on-device scenario: a sync that brought changes (no content).
+  sync.synced.listen((_) => debugPrint('sync: changed'));
   // Asked now, awaited only when a sign-in starts: the channel must never
   // hold up the first frame.
   final name = bounded(

@@ -117,13 +117,13 @@ impl Pusher {
 
     async fn run_window(self, target: Target) {
         let session = target.session_id;
-        let mut first = Some(target);
+        let mut target = target;
         loop {
-            tokio::spawn(self.clone().deliver(session, first.take()));
+            tokio::spawn(self.clone().deliver(session, target));
             tokio::time::sleep(self.inner.coalesce).await;
             let mut windows = self.windows();
             match windows.get_mut(&session).and_then(Option::take) {
-                Some(next) => first = Some(next),
+                Some(next) => target = next,
                 None => {
                     windows.remove(&session);
                     return;
@@ -151,21 +151,17 @@ impl Pusher {
         jwt
     }
 
-    /// One push to `target` (else the session's current registration), with
-    /// retries.
-    async fn deliver(self, session: i64, target: Option<Target>) {
-        let target = match target {
-            Some(target) => target,
-            None => {
-                let since = now_ms() - self.inner.ttl_ms;
-                match self.inner.store.target(session, since).await {
-                    Ok(Some(target)) => target,
-                    Ok(None) => return, // unregistered meanwhile
-                    Err(e) => {
-                        warn!(session, error = %e, "reading registration failed");
-                        return;
-                    }
-                }
+    /// One push, with retries: to the session's registration as it is now
+    /// (a device may have registered again meanwhile), else to `target` (a
+    /// revoke deletes the registration but its notice must still go out).
+    async fn deliver(self, session: i64, target: Target) {
+        let since = now_ms() - self.inner.ttl_ms;
+        let target = match self.inner.store.target(session, since).await {
+            Ok(Some(fresh)) => fresh,
+            Ok(None) => target,
+            Err(e) => {
+                warn!(session, error = %e, "reading registration failed");
+                target
             }
         };
         let endpoint = target.endpoint;

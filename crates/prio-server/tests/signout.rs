@@ -7,7 +7,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{Endpoint, Stream, TestServer, add_version, open};
+use common::{Endpoint, Stream, TestServer, add_version, open, version_id};
 use prio_server::accounts::db::{Account, EmailPurpose};
 use prio_server::testing::Receiver;
 use prio_server::{PUSH_BODY, SignupMode};
@@ -351,4 +351,41 @@ async fn a_revoke_inside_the_push_window_still_notifies() {
         hits[1].decrypt(victim.receiver.take().unwrap()),
         PUSH_BODY.as_bytes()
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_registration_inside_the_push_window_gets_the_trailing_push() {
+    let window = Duration::from_millis(600);
+    let server = TestServer::start(|c| {
+        c.signup = SignupMode::Open;
+        c.coalesce = window;
+    })
+    .await;
+    let push = Endpoint::start().await;
+    let (caller, account, client) = signup(&server).await;
+    let mut dev = device(&server, &push, &account, "old").await;
+
+    let base = server.s(&caller);
+    let first = add_version(&base, client, Uuid::nil()).await;
+    assert_eq!(first.status(), 200);
+    push.wait_for("old", 1).await;
+
+    // Another upload lands in the window (its target is the old endpoint),
+    // then the device registers again with another endpoint and new keys.
+    let parent = version_id(&first);
+    assert_eq!(add_version(&base, client, parent).await.status(), 200);
+    let receiver = Receiver::new();
+    assert_eq!(
+        server
+            .register_for(&dev.token, &push.url("new"), &receiver)
+            .await,
+        204
+    );
+
+    push.wait_for("new", 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(push.count("old"), 1, "nothing more to the old endpoint");
+    let hits = push.hits("new");
+    assert_eq!(hits[0].decrypt(receiver), PUSH_BODY.as_bytes());
+    dev.receiver = None;
 }

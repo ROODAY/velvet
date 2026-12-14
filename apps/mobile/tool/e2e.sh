@@ -516,7 +516,8 @@ phone_signin_ui() {
   sleep 2
   tap_when class android.widget.EditText
   sleep 1
-  # Typed, not passed to the app another way: the code stays out of the logs.
+  # Typed through adb: it stays out of the app's logs, but it is visible in
+  # the host's process list while it is typed (a one-time, throwaway code).
   adb_ shell "input text '$PHONE_CODE'"
   sleep 1
   tap_when content-desc Continue
@@ -994,7 +995,8 @@ case "$SCENARIO" in
     T0="$(date +%s)"
     cli add "Pushed in background" > /dev/null
     cli sync > /dev/null
-    wait_log 'push: background sync idle|background sync: idle \(changed\)' $((T0 + 10)) ||
+    # The sync must have brought the task: a sync that changed something.
+    wait_log 'sync: changed|background sync: idle \(changed\)' $((T0 + 10)) ||
       fail "the backgrounded app did not sync the CLI's task within 10 s"
     echo "instant_sync: backgrounded ok ($(($(date +%s) - T0)) s)"
     for m in 'push: message \(background\)' 'push: message \(background entry\)'; do
