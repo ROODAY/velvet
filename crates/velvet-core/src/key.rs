@@ -4,6 +4,7 @@
 //! Error messages never contain any part of the input, only positions.
 
 use crate::error::{Result, VelvetError};
+use crate::pairing::SCHEME;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 
@@ -130,8 +131,10 @@ pub fn parse_raw(input: &str) -> Result<EncryptionKey> {
 /// Accepts the 43-character raw key or 24 words.
 pub fn parse_key(input: &str) -> Result<ParsedKey> {
     let t = input.trim();
-    if t.get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("prio://"))
+    if t.get(..SCHEME.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(SCHEME))
+        || t.get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("prio://"))
     {
         return Err(bad(
             "this is a pairing code: use it to set up the device, not as a key",
@@ -235,7 +238,7 @@ mod tests {
             "prio1:qwertyuiopasdf".to_string(),
             "qwertyuiopasdfghjkl".to_string(),
             format!("{}!", key(9).to_raw()),
-            "prio://pair?server=zzzzqqqq&grant=g&key=abcdefghij".into(),
+            "velvettasks://pair?server=zzzzqqqq&grant=g&key=abcdefghij".into(),
         ];
         for input in inputs {
             let e = err(&input);
@@ -275,8 +278,8 @@ mod tests {
 
     #[test]
     fn pairing_code_in_key_prompt_is_explained() {
-        assert!(err("PRIO://pair?server=x").contains("this is a pairing code"));
-        let e = err("prio://pair?server=x&grant=y&key=z");
+        assert!(err("VELVETTASKS://pair?server=x").contains("this is a pairing code"));
+        let e = err("velvettasks://pair?server=x&grant=y&key=z");
         assert_eq!(
             e,
             "invalid key: this is a pairing code: use it to set up the device, not as a key"
@@ -305,7 +308,11 @@ mod tests {
 
     #[test]
     fn a_join_link_is_just_a_link() {
-        for input in ["prio://join?key=x", " Prio://JOIN?key=x\n", "prio://join"] {
+        for input in [
+            "velvettasks://join?key=x",
+            " Velvettasks://JOIN?key=x\n",
+            "velvettasks://join",
+        ] {
             let e = err(input);
             assert!(!e.contains("0.3"), "{input}: {e}");
             assert!(e.contains("this is a pairing code"), "{input}: {e}");

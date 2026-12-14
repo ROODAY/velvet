@@ -26,7 +26,7 @@ const MIN_ID_PREFIX: usize = 6;
 #[command(name = "velvet", version, about = "Velvet development CLI")]
 struct Cli {
     /// Data directory.
-    #[arg(long, env = "PRIO_DATA", global = true)]
+    #[arg(long, env = "VELVET_DATA", global = true)]
     data: Option<PathBuf>,
     /// Print view models and outputs as JSON.
     #[arg(long, global = true)]
@@ -130,7 +130,7 @@ enum Cmd {
     ListDelete {
         list: String,
     },
-    /// Sync with the server, through this device's session (or `PRIO_TOKEN`).
+    /// Sync with the server, through this device's session (or `VELVET_TOKEN`).
     Sync {
         /// After "this server's tasks don't match": take the server's tasks
         /// and add this device's unsynced changes on top.
@@ -249,7 +249,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<DevicesCmd>,
     },
-    /// Create or remove agent tokens (for `PRIO_TOKEN`).
+    /// Create or remove agent tokens (for `VELVET_TOKEN`).
     Token {
         #[command(subcommand)]
         cmd: TokenCmd,
@@ -394,7 +394,25 @@ fn data_dir(cli: &Cli) -> Result<PathBuf> {
         return Ok(d.clone());
     }
     let dirs = directories::BaseDirs::new().context("cannot determine the platform data dir")?;
-    Ok(dirs.data_dir().join("velvet-cli"))
+    let root = dirs.data_dir();
+    let (old, new) = (root.join("prio-cli"), root.join("velvet-cli"));
+    match files::migrate_from_prio(&old, &new)
+        .with_context(|| format!("moving {} to {}", old.display(), new.display()))?
+    {
+        files::MigrateOutcome::Moved => eprintln!(
+            "Moved your data from {} to {}.",
+            old.display(),
+            new.display()
+        ),
+        files::MigrateOutcome::BothExist => eprintln!(
+            "Found both {} and {}; using {}.",
+            old.display(),
+            new.display(),
+            new.display()
+        ),
+        files::MigrateOutcome::NothingToMove => {}
+    }
+    Ok(new)
 }
 
 fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {

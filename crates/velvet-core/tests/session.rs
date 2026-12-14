@@ -1,5 +1,5 @@
 //! Syncing through sessions on a real velvet-server (`target/debug/velvet-server`,
-//! or `PRIO_SERVER_BIN`): devices, the key check, signed-out and rotation
+//! or `VELVET_SERVER_BIN`): devices, the key check, signed-out and rotation
 //! errors. Skipped locally when the binary is missing.
 #![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 

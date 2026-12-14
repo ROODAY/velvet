@@ -1,4 +1,4 @@
-//! Pairing codes: `prio://pair?server=..&grant=..&key=..`.
+//! Pairing codes: `velvettasks://pair?server=..&grant=..&key=..`.
 
 use crate::error::{Result, VelvetError};
 use crate::key::EncryptionKey;
@@ -12,6 +12,12 @@ pub enum PairCode {
         key: EncryptionKey,
     },
 }
+
+/// What a pairing code starts with.
+pub const SCHEME: &str = "velvettasks://";
+
+/// The refusal of a code made by Prio, before the rename.
+const OLD_CODE: &str = "This setup code is from Prio. Make a new one in Velvet.";
 
 fn bad(msg: &str) -> VelvetError {
     VelvetError::InvalidInput(format!("invalid pairing code: {msg}"))
@@ -55,7 +61,7 @@ fn decode_component(s: &str) -> Option<String> {
 impl PairCode {
     pub fn pair_link(server: &ServerUrl, grant: &str, key: &EncryptionKey) -> String {
         format!(
-            "prio://pair?server={}&grant={}&key={}",
+            "{SCHEME}pair?server={}&grant={}&key={}",
             encode_component(server.as_str()),
             encode_component(grant),
             key.to_raw()
@@ -64,12 +70,17 @@ impl PairCode {
 
     pub fn parse(input: &str) -> Result<PairCode> {
         let t: String = input.split_whitespace().collect();
+        if t.get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("prio://"))
+        {
+            return Err(VelvetError::InvalidInput(OLD_CODE.into()));
+        }
         let Some(rest) = t
-            .get(..7)
-            .filter(|p| p.eq_ignore_ascii_case("prio://"))
-            .map(|_| &t[7..])
+            .get(..SCHEME.len())
+            .filter(|p| p.eq_ignore_ascii_case(SCHEME))
+            .map(|_| &t[SCHEME.len()..])
         else {
-            return Err(bad("expected a prio:// link"));
+            return Err(bad("expected a velvettasks:// link"));
         };
         let (head, query) = rest.split_once('?').unwrap_or((rest, ""));
         let kind = head.trim_end_matches('/').to_ascii_lowercase();
@@ -123,7 +134,7 @@ mod tests {
         assert_eq!(
             link,
             format!(
-                "prio://pair?server=https%3A%2F%2Ftasks.example.com%3A8443%2Fsync%2Fa%2Fb&grant=grant_abc-123&key={}",
+                "velvettasks://pair?server=https%3A%2F%2Ftasks.example.com%3A8443%2Fsync%2Fa%2Fb&grant=grant_abc-123&key={}",
                 key.to_raw()
             )
         );
@@ -142,7 +153,7 @@ mod tests {
         );
         // Order and unknown parameters don't matter; whitespace is dropped.
         let shuffled = format!(
-            "prio://pair?x=1&key={}&grant=g&server=https%3A%2F%2Fa.example\n",
+            "velvettasks://pair?x=1&key={}&grant=g&server=https%3A%2F%2Fa.example\n",
             key.to_raw()
         );
         assert!(matches!(
@@ -155,25 +166,28 @@ mod tests {
     fn a_join_link_or_velvet1_key_gets_the_generic_error() {
         for (input, want) in [
             (
-                "prio://join?key=x",
+                "velvettasks://join?key=x",
                 "invalid pairing code: unknown kind of link",
             ),
             (
-                "Prio://JOIN?key=x",
+                "Velvettasks://JOIN?key=x",
                 "invalid pairing code: unknown kind of link",
             ),
             (
-                "prio://join?server=https%3A%2F%2Fa.b&key=prio1:abc",
+                "velvettasks://join?server=https%3A%2F%2Fa.b&key=prio1:abc",
                 "invalid pairing code: unknown kind of link",
             ),
             (
-                " prio://join\n",
+                " velvettasks://join\n",
                 "invalid pairing code: unknown kind of link",
             ),
-            ("prio1:abc", "invalid pairing code: expected a prio:// link"),
+            (
+                "prio1:abc",
+                "invalid pairing code: expected a velvettasks:// link",
+            ),
             (
                 " PRIO1:abc\n",
-                "invalid pairing code: expected a prio:// link",
+                "invalid pairing code: expected a velvettasks:// link",
             ),
         ] {
             match PairCode::parse(input) {
@@ -184,14 +198,40 @@ mod tests {
     }
 
     #[test]
+    fn pairing_code_uses_velvettasks_scheme() {
+        let server = ServerUrl::parse("https://a.example").unwrap();
+        let link = PairCode::pair_link(&server, "g", &EncryptionKey::generate());
+        assert!(link.starts_with("velvettasks://pair?"), "{link}");
+    }
+
+    #[test]
+    fn old_prio_code_is_refused_clearly() {
+        let key = EncryptionKey::generate().to_raw();
+        for input in [
+            format!("prio://pair?server=https%3A%2F%2Fa.b&grant=g&key={key}"),
+            format!(" PRIO://Pair?server=x&grant=g&key={key}\n"),
+        ] {
+            match PairCode::parse(&input) {
+                Err(VelvetError::InvalidInput(m)) => {
+                    assert_eq!(m, "This setup code is from Prio. Make a new one in Velvet.")
+                }
+                other => panic!("expected InvalidInput, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn missing_parameters_are_named() {
         let key = EncryptionKey::generate().to_raw();
         let e = |s: &str| PairCode::parse(s).unwrap_err().to_string();
-        assert!(e(&format!("prio://pair?grant=g&key={key}")).contains("missing server"));
+        assert!(e(&format!("velvettasks://pair?grant=g&key={key}")).contains("missing server"));
         assert!(
-            e(&format!("prio://pair?server=https%3A%2F%2Fa.b&key={key}")).contains("missing grant")
+            e(&format!(
+                "velvettasks://pair?server=https%3A%2F%2Fa.b&key={key}"
+            ))
+            .contains("missing grant")
         );
-        assert!(e("prio://pair?server=https%3A%2F%2Fa.b&grant=g").contains("missing key"));
+        assert!(e("velvettasks://pair?server=https%3A%2F%2Fa.b&grant=g").contains("missing key"));
     }
 
     #[test]
@@ -200,7 +240,7 @@ mod tests {
             "",
             "hello",
             "https://tasks.example.com/sync",
-            "prio://other?key=abc",
+            "velvettasks://other?key=abc",
             "prio2:abc",
         ] {
             assert!(
@@ -209,9 +249,10 @@ mod tests {
             );
         }
         // A bad key never shows up in the error.
-        let e = PairCode::parse("prio://pair?server=https%3A%2F%2Fa.b&grant=g&key=secretsecret")
-            .unwrap_err()
-            .to_string();
+        let e =
+            PairCode::parse("velvettasks://pair?server=https%3A%2F%2Fa.b&grant=g&key=secretsecret")
+                .unwrap_err()
+                .to_string();
         assert!(!e.contains("secretsecret"));
     }
 
@@ -222,7 +263,7 @@ mod tests {
             assert_eq!(decode_component(bad), None, "{bad}");
         }
         let key = EncryptionKey::generate().to_raw();
-        let link = format!("prio://pair?server=https%3A%2F%2Fa.b&grant=g%+f&key={key}");
+        let link = format!("velvettasks://pair?server=https%3A%2F%2Fa.b&grant=g%+f&key={key}");
         assert!(PairCode::parse(&link).is_err());
     }
 
@@ -255,10 +296,13 @@ mod tests {
             k.to_words().replace(' ', "%20"),
             encode_component(&format!("x{}", k.to_raw())),
         ] {
-            let link = format!("prio://pair?server={server}&grant=g&key={key}");
+            let link = format!("velvettasks://pair?server={server}&grant=g&key={key}");
             assert!(PairCode::parse(&link).is_err(), "{link}");
         }
-        let ok = format!("prio://pair?server={server}&grant=g&key={}", k.to_raw());
+        let ok = format!(
+            "velvettasks://pair?server={server}&grant=g&key={}",
+            k.to_raw()
+        );
         assert!(PairCode::parse(&ok).is_ok());
     }
 
@@ -266,7 +310,7 @@ mod tests {
     fn the_scheme_and_kind_ignore_case() {
         let key = EncryptionKey::generate();
         let link = format!(
-            "PRIO://Pair?server=https%3A%2F%2Fa.b&grant=g&key={}",
+            "VELVETTASKS://Pair?server=https%3A%2F%2Fa.b&grant=g&key={}",
             key.to_raw()
         );
         assert!(matches!(PairCode::parse(&link), Ok(PairCode::Pair { .. })));
@@ -276,7 +320,7 @@ mod tests {
     fn a_server_with_a_query_is_not_a_valid_server() {
         let key = EncryptionKey::generate().to_raw();
         let link = format!(
-            "prio://pair?server={}&grant=g&key={key}",
+            "velvettasks://pair?server={}&grant=g&key={key}",
             encode_component("https://a.b/x?y=1")
         );
         assert!(PairCode::parse(&link).is_err());

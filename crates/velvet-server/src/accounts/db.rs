@@ -1,4 +1,4 @@
-//! velvet-server's own database, `prio-server.sqlite3`: accounts, sessions,
+//! velvet-server's own database, `velvet-server.sqlite3`: accounts, sessions,
 //! invites, email tokens, pairing grants, pending rotations and push
 //! registrations (`push_store`, on the same connection).
 //!
@@ -503,6 +503,30 @@ fn use_invite(conn: &Connection, hash: &str, now_ms: i64) -> Result<()> {
         return Err(DbError::InviteInvalid);
     }
     Ok(())
+}
+
+/// The database's file name before the rename to Velvet.
+const LEGACY_DB_FILE: &str = "prio-server.sqlite3";
+
+/// Moves a database left under the old Prio name to the new one, with its
+/// `-wal` and `-shm` files. Returns whether it moved anything: not when
+/// there is no old database, or when the new one already exists (then
+/// nothing is touched). The side files go first and the main file last, so
+/// a crash half way leaves the old name in place and the next start finishes.
+pub fn rename_legacy_db(data_dir: &Path) -> std::io::Result<bool> {
+    let new = data_dir.join(crate::DB_FILE);
+    let old = data_dir.join(LEGACY_DB_FILE);
+    if new.exists() || !old.exists() {
+        return Ok(false);
+    }
+    for suffix in ["-wal", "-shm"] {
+        let from = data_dir.join(format!("{LEGACY_DB_FILE}{suffix}"));
+        if from.exists() {
+            std::fs::rename(&from, data_dir.join(format!("{}{suffix}", crate::DB_FILE)))?;
+        }
+    }
+    std::fs::rename(&old, &new)?;
+    Ok(true)
 }
 
 impl Db {
@@ -2103,7 +2127,7 @@ mod tests {
     #[tokio::test]
     async fn reopening_keeps_the_data_and_the_schema_version() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prio-server.sqlite3");
+        let path = dir.path().join("velvet-server.sqlite3");
         // A velvet-push database: only `registrations`, no schema version.
         {
             let conn = Connection::open(&path).unwrap();
@@ -2198,7 +2222,7 @@ mod tests {
     #[tokio::test]
     async fn v2_database_climbs_to_v3_intact() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prio-server.sqlite3");
+        let path = dir.path().join("velvet-server.sqlite3");
         v2_database(&path, 2);
         let db = Db::open(&path).unwrap();
 
@@ -2266,7 +2290,7 @@ mod tests {
     #[test]
     fn v3_refuses_a_format_1_account() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prio-server.sqlite3");
+        let path = dir.path().join("velvet-server.sqlite3");
         v2_database(&path, 1);
         let err = Db::open(&path).err().expect("refused").to_string();
         assert!(err.contains("key format 1"), "{err}");
@@ -2289,7 +2313,7 @@ mod tests {
     #[tokio::test]
     async fn upgrade_from_4_adds_push_keys_and_drops_registrations() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prio-server.sqlite3");
+        let path = dir.path().join("velvet-server.sqlite3");
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(&format!(
@@ -2325,7 +2349,7 @@ mod tests {
     #[tokio::test]
     async fn vapid_key_is_created_once() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prio-server.sqlite3");
+        let path = dir.path().join("velvet-server.sqlite3");
         let db = Db::open(&path).unwrap();
         let first = db.vapid_key().unwrap();
         assert_eq!(db.vapid_key().unwrap(), first);
@@ -2338,7 +2362,7 @@ mod tests {
     #[tokio::test]
     async fn upgrade_from_3_gives_every_account_a_distinct_uid() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prio-server.sqlite3");
+        let path = dir.path().join("velvet-server.sqlite3");
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(&format!(
@@ -2393,7 +2417,7 @@ mod tests {
     #[tokio::test]
     async fn v1_database_climbs_to_v3() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prio-server.sqlite3");
+        let path = dir.path().join("velvet-server.sqlite3");
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(&format!(
@@ -2437,7 +2461,7 @@ mod tests {
     #[test]
     fn a_newer_schema_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prio-server.sqlite3");
+        let path = dir.path().join("velvet-server.sqlite3");
         Db::open(&path).unwrap();
         Connection::open(&path)
             .unwrap()

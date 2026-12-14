@@ -12,12 +12,12 @@ use std::path::Path;
 /// (`velvet taskwarrior` also reads `HOME` and `USERPROFILE`: its tests point
 /// them at temp dirs.)
 pub const ENV: [&str; 8] = [
-    "PRIO_DATA",
-    "PRIO_TOKEN",
-    "PRIO_KEY",
-    "PRIO_SERVER",
-    "PRIO_CLIENT_ID",
-    "PRIO_KEY_FORMAT",
+    "VELVET_DATA",
+    "VELVET_TOKEN",
+    "VELVET_KEY",
+    "VELVET_SERVER",
+    "VELVET_CLIENT_ID",
+    "VELVET_KEY_FORMAT",
     "TASKRC",
     "XDG_CONFIG_HOME",
 ];
@@ -114,7 +114,7 @@ pub fn run_allowing(
     }
     for (k, v) in env {
         cmd.env(k, v);
-        if matches!(*k, "PRIO_TOKEN" | "PRIO_KEY") {
+        if matches!(*k, "VELVET_TOKEN" | "VELVET_KEY") {
             secrets.push(v.to_string());
         }
     }

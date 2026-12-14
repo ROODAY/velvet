@@ -423,12 +423,12 @@ fn needs_a_device_session() {
     let d = d.path();
     let home = Home::with_taskrc("");
     let mut env = home.env();
-    env.push(("PRIO_TOKEN", acct.session.as_str().to_string()));
-    env.push(("PRIO_SERVER", srv.url.clone()));
+    env.push(("VELVET_TOKEN", acct.session.as_str().to_string()));
+    env.push(("VELVET_SERVER", srv.url.clone()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let out = run_env(d, &["taskwarrior", "--yes"], "", &env);
     assert_eq!(out.code, 1, "{}", out.all());
-    assert!(out.stderr.contains("unset PRIO_TOKEN"), "{}", out.all());
+    assert!(out.stderr.contains("unset VELVET_TOKEN"), "{}", out.all());
     assert!(taskwarrior_tokens(&acct).is_empty());
     assert_eq!(home.taskrc_text(), "");
 }

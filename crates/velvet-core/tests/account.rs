@@ -1,5 +1,5 @@
 //! The account API client against a real velvet-server (`target/debug/velvet-server`,
-//! or `PRIO_SERVER_BIN`). Skipped locally when the binary is missing.
+//! or `VELVET_SERVER_BIN`). Skipped locally when the binary is missing.
 #![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 
 use std::collections::BTreeSet;

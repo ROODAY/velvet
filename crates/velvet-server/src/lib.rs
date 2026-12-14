@@ -119,7 +119,7 @@ pub mod testing {
 }
 
 /// File name of the database inside `DATA_DIR`.
-pub const DB_FILE: &str = "prio-server.sqlite3";
+pub const DB_FILE: &str = "velvet-server.sqlite3";
 
 /// A configured velvet-server: its databases, the sync core and its pusher.
 #[derive(Clone)]
@@ -166,7 +166,7 @@ pub(crate) struct AppState {
     pub(crate) clock: Arc<dyn Clock>,
     /// Sends email; `None` without SMTP settings.
     pub(crate) mailer: Option<Arc<dyn mail::Mailer>>,
-    /// Accounts, sessions and the rest of `prio-server.sqlite3`.
+    /// Accounts, sessions and the rest of `velvet-server.sqlite3`.
     pub(crate) db: accounts::db::Db,
     pub(crate) store: push_store::Store,
     pub(crate) pusher: push::Pusher,
@@ -283,6 +283,11 @@ impl VelvetServer {
         cfg.check()?;
         std::fs::create_dir_all(&cfg.data_dir)
             .map_err(|e| format!("creating DATA_DIR failed: {e}"))?;
+        match accounts::db::rename_legacy_db(&cfg.data_dir) {
+            Ok(true) => info!("renamed the Prio database to {DB_FILE}"),
+            Ok(false) => {}
+            Err(e) => return Err(format!("renaming the old database failed: {e}")),
+        }
         let db = accounts::db::Db::open(&cfg.data_dir.join(DB_FILE))
             .map_err(|e| format!("opening the database failed: {e}"))?;
         let store = push_store::Store::new(&db);

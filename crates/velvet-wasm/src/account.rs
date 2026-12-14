@@ -374,7 +374,7 @@ impl VelvetWasm {
         Ok(v.to_string())
     }
 
-    /// A `prio://pair` code for `grant` and the raw key `key`.
+    /// A `velvettasks://pair` code for `grant` and the raw key `key`.
     #[wasm_bindgen(js_name = pairLink)]
     pub fn pair_link(server: String, grant: String, key: String) -> Res<String> {
         let server = ServerUrl::parse(&server).map_err(js_err)?;

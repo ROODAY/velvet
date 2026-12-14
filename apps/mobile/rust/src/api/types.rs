@@ -1193,7 +1193,7 @@ impl std::fmt::Debug for ParsedKeyDto {
     }
 }
 
-/// A pairing code: a `prio://pair` grant. `Debug` hides the grant and the
+/// A pairing code: a `velvettasks://pair` grant. `Debug` hides the grant and the
 /// key, and so does Dart's `toString` (freezed would print them).
 #[derive(Clone, PartialEq)]
 #[flutter_rust_bridge::frb(dart_code = "

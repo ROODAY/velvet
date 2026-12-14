@@ -129,7 +129,7 @@ fn login_merge_flag_merges() {
 #[test]
 fn join_flags_are_mutually_exclusive() {
     let a = tempfile::tempdir().unwrap();
-    let key = "prio://pair?server=x";
+    let key = "velvettasks://pair?server=x";
     for pair in [
         ["--merge", "--keep-local"],
         ["--keep-local", "--keep-server"],

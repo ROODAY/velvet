@@ -1095,12 +1095,12 @@ mod tests {
     }
 
     /// Aggregate-only check against a private Takeout file:
-    /// `PRIO_REAL_TAKEOUT=<path> cargo test -p velvet-core --release real_takeout -- --ignored --nocapture`
+    /// `VELVET_REAL_TAKEOUT=<path> cargo test -p velvet-core --release real_takeout -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
     async fn real_takeout_aggregates() {
-        let Ok(path) = std::env::var("PRIO_REAL_TAKEOUT") else {
-            eprintln!("PRIO_REAL_TAKEOUT not set; skipping");
+        let Ok(path) = std::env::var("VELVET_REAL_TAKEOUT") else {
+            eprintln!("VELVET_REAL_TAKEOUT not set; skipping");
             return;
         };
         let json = std::fs::read_to_string(path).unwrap();

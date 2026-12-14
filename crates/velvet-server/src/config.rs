@@ -287,7 +287,7 @@ impl Limits {
 /// Default `LISTEN`.
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
 /// Default `DATA_DIR`.
-pub const DEFAULT_DATA_DIR: &str = "/var/lib/prio-server";
+pub const DEFAULT_DATA_DIR: &str = "/var/lib/velvet-server";
 
 impl Config {
     /// The spec's defaults for everything but the data directory.
@@ -476,7 +476,7 @@ mod tests {
         let cfg = from(&[]).unwrap();
         assert_eq!(cfg.listen, "0.0.0.0:8080");
         assert_eq!(cfg.prefix, "");
-        assert_eq!(cfg.data_dir, PathBuf::from("/var/lib/prio-server"));
+        assert_eq!(cfg.data_dir, PathBuf::from("/var/lib/velvet-server"));
         assert!(!cfg.allow_http_endpoints);
         assert_eq!(cfg.endpoint_hosts, None);
         assert_eq!(cfg.coalesce, Duration::from_secs(5));

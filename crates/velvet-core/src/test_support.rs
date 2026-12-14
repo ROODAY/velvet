@@ -95,9 +95,9 @@ impl Drop for VelvetServer {
     }
 }
 
-/// `PRIO_SERVER_BIN`, else `<workspace>/target/debug/velvet-server[.exe]`.
+/// `VELVET_SERVER_BIN`, else `<workspace>/target/debug/velvet-server[.exe]`.
 fn velvet_server_bin() -> std::path::PathBuf {
-    if let Some(bin) = std::env::var_os("PRIO_SERVER_BIN").filter(|b| !b.is_empty()) {
+    if let Some(bin) = std::env::var_os("VELVET_SERVER_BIN").filter(|b| !b.is_empty()) {
         return bin.into();
     }
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -160,7 +160,7 @@ pub fn spawn_velvet_server() -> Option<VelvetServer> {
 
 /// The account database's file name in a velvet-server's `DATA_DIR`
 /// (`velvet_server::DB_FILE`). The sync data is in another file.
-const ACCOUNT_DB: &str = "prio-server.sqlite3";
+const ACCOUNT_DB: &str = "velvet-server.sqlite3";
 
 /// [`spawn_velvet_server`], with `DATA_DIR` holding a copy of `from`'s
 /// account database and no sync data: a server the accounts moved to,

@@ -22,6 +22,30 @@ use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+/// What [`migrate_from_prio`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MigrateOutcome {
+    /// The old folder was renamed to the new one.
+    Moved,
+    /// There is no old folder, or the folder is the new one already.
+    NothingToMove,
+    /// Both exist: nothing was touched.
+    BothExist,
+}
+
+/// Renames the data folder Prio used (`old`) to the Velvet one (`new`), when
+/// only the old one exists. No copying: the files stay as they are.
+pub fn migrate_from_prio(old: &Path, new: &Path) -> std::io::Result<MigrateOutcome> {
+    match (old.exists(), new.exists()) {
+        (false, _) => Ok(MigrateOutcome::NothingToMove),
+        (true, true) => Ok(MigrateOutcome::BothExist),
+        (true, false) => {
+            std::fs::rename(old, new)?;
+            Ok(MigrateOutcome::Moved)
+        }
+    }
+}
 use velvet_core::key::{EncryptionKey, parse_key};
 use velvet_core::sync::{ServerUrl, Session};
 

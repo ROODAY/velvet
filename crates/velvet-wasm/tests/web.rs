@@ -214,7 +214,7 @@ fn parse_key_forms() {
     assert_eq!(v, serde_json::json!({"key": raw}));
 
     // A pairing code is refused, and the message says why.
-    let e = VelvetWasm::parse_key(format!("prio://pair?server=x&grant=g&key={raw}"))
+    let e = VelvetWasm::parse_key(format!("velvettasks://pair?server=x&grant=g&key={raw}"))
         .expect_err("pair code refused");
     let msg = err_message(e);
     assert!(msg.contains("pairing code"), "{msg}");
@@ -229,19 +229,19 @@ fn pair_code_round_trip() {
     let raw = VelvetWasm::new_key();
     let server = "https://tasks.example.com/sync";
     let link = VelvetWasm::pair_link(server.into(), "grant_1".into(), raw.clone()).expect("link");
-    assert!(link.starts_with("prio://pair?"), "{link}");
+    assert!(link.starts_with("velvettasks://pair?"), "{link}");
     let v = json(&VelvetWasm::parse_pair_code(link.clone()).expect("parse"));
     assert_eq!(
         v,
         serde_json::json!({"kind": "pair", "server": server, "grant": "grant_1", "key": raw})
     );
     // Upper case scheme and kind are accepted.
-    let upper = link.replacen("prio://pair", "PRIO://PAIR", 1);
+    let upper = link.replacen("velvettasks://pair", "VELVETTASKS://PAIR", 1);
     let v = json(&VelvetWasm::parse_pair_code(upper).expect("upper"));
     assert_eq!(v["kind"], "pair");
 
     // Any other kind of link is an invalid code.
-    let join = "prio://join?server=https%3A%2F%2Fold.example.com&key=x".to_string();
+    let join = "velvettasks://join?server=https%3A%2F%2Fold.example.com&key=x".to_string();
     let e = VelvetWasm::parse_pair_code(join.clone()).expect_err("join");
     assert_eq!(err_kind(e), "invalid_input");
     let e = VelvetWasm::parse_pair_code(join).expect_err("join");

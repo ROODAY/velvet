@@ -383,7 +383,7 @@ fn pairing_code_at_the_key_prompt_points_to_join() {
     let a = a.path();
     let raw = EncryptionKey::generate().to_raw();
     remember_secret(&raw);
-    let code = format!("PRIO://pair?server=https%3A%2F%2Fa.example&grant=g123&key={raw}");
+    let code = format!("VELVETTASKS://pair?server=https%3A%2F%2Fa.example&grant=g123&key={raw}");
     let out = login(a, &srv.url, &acct.email, &[&code], &[]);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
@@ -605,9 +605,9 @@ fn velvet_token_env_syncs_without_files() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
     let env = [
-        ("PRIO_TOKEN", full.as_str()),
-        ("PRIO_KEY", words.as_str()),
-        ("PRIO_SERVER", srv.url.as_str()),
+        ("VELVET_TOKEN", full.as_str()),
+        ("VELVET_KEY", words.as_str()),
+        ("VELVET_SERVER", srv.url.as_str()),
     ];
     let out = run_env(a, &["sync"], "", &env);
     assert_eq!(out.code, 0, "{}", out.all());
@@ -621,29 +621,29 @@ fn velvet_token_env_syncs_without_files() {
     let sync_only = token(&["sync"]);
     let b = tempfile::tempdir().unwrap();
     let env = [
-        ("PRIO_TOKEN", sync_only.as_str()),
-        ("PRIO_KEY", words.as_str()),
-        ("PRIO_SERVER", srv.url.as_str()),
+        ("VELVET_TOKEN", sync_only.as_str()),
+        ("VELVET_KEY", words.as_str()),
+        ("VELVET_SERVER", srv.url.as_str()),
     ];
     let out = run_env(b.path(), &["sync"], "", &env);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
         out.stderr
-            .contains("set PRIO_CLIENT_ID, or give the token the account:read scope"),
+            .contains("set VELVET_CLIENT_ID, or give the token the account:read scope"),
         "{}",
         out.all()
     );
     let id = acct.client_id.to_string();
     let mut env = env.to_vec();
-    env.push(("PRIO_CLIENT_ID", id.as_str()));
-    env.push(("PRIO_KEY_FORMAT", "2"));
+    env.push(("VELVET_CLIENT_ID", id.as_str()));
+    env.push(("VELVET_KEY_FORMAT", "2"));
     let out = run_env(b.path(), &["sync"], "", &env);
     assert_eq!(out.code, 0, "{}", out.all());
     assert_eq!(cli_titles(b.path()), ["for the agent"]);
 }
 
 /// An agent token without `account:read`, the account's key and the
-/// environment for `velvet sync`, without `PRIO_KEY_FORMAT`.
+/// environment for `velvet sync`, without `VELVET_KEY_FORMAT`.
 fn sync_only_env(srv: &VelvetServer) -> (Account, String, String) {
     let acct = new_account(srv);
     let e = engine();
@@ -669,10 +669,10 @@ fn key_format_env_defaults_to_2() {
     let id = acct.client_id.to_string();
     let a = tempfile::tempdir().unwrap();
     let env = [
-        ("PRIO_TOKEN", token.as_str()),
-        ("PRIO_KEY", words.as_str()),
-        ("PRIO_SERVER", srv.url.as_str()),
-        ("PRIO_CLIENT_ID", id.as_str()),
+        ("VELVET_TOKEN", token.as_str()),
+        ("VELVET_KEY", words.as_str()),
+        ("VELVET_SERVER", srv.url.as_str()),
+        ("VELVET_CLIENT_ID", id.as_str()),
     ];
     let out = run_env(a.path(), &["sync"], "", &env);
     assert_eq!(out.code, 0, "{}", out.all());
@@ -690,16 +690,16 @@ fn key_format_env_1_is_refused() {
     for (format, msg) in [
         (
             "1",
-            "PRIO_KEY_FORMAT 1 is no longer supported (Velvet 0.5); use 2 or leave it unset",
+            "VELVET_KEY_FORMAT 1 is no longer supported (Velvet 0.5); use 2 or leave it unset",
         ),
-        ("3", "PRIO_KEY_FORMAT must be 2"),
+        ("3", "VELVET_KEY_FORMAT must be 2"),
     ] {
         let env = [
-            ("PRIO_TOKEN", token.as_str()),
-            ("PRIO_KEY", words.as_str()),
-            ("PRIO_SERVER", srv.url.as_str()),
-            ("PRIO_CLIENT_ID", id.as_str()),
-            ("PRIO_KEY_FORMAT", format),
+            ("VELVET_TOKEN", token.as_str()),
+            ("VELVET_KEY", words.as_str()),
+            ("VELVET_SERVER", srv.url.as_str()),
+            ("VELVET_CLIENT_ID", id.as_str()),
+            ("VELVET_KEY_FORMAT", format),
         ];
         let out = run_env(a.path(), &["sync"], "", &env);
         assert_eq!(out.code, 1, "{format}: {}", out.all());
@@ -1010,7 +1010,7 @@ fn pair_code_sets_up_a_second_cli_device() {
     let code = out
         .stdout
         .lines()
-        .find(|l| l.starts_with("prio://pair?"))
+        .find(|l| l.starts_with("velvettasks://pair?"))
         .expect("the code")
         .trim()
         .to_string();
@@ -1249,7 +1249,7 @@ fn token_create_prints_once_and_syncs_with_velvet_token() {
     let line = out
         .stdout
         .lines()
-        .find(|l| l.starts_with("PRIO_SERVER="))
+        .find(|l| l.starts_with("VELVET_SERVER="))
         .expect("the settings line");
     let vars: Vec<(&str, &str)> = line
         .split_whitespace()
@@ -1259,16 +1259,16 @@ fn token_create_prints_once_and_syncs_with_velvet_token() {
     assert_eq!(
         vars,
         [
-            ("PRIO_SERVER", srv.url.as_str()),
-            ("PRIO_CLIENT_ID", id.as_str()),
-            ("PRIO_KEY_FORMAT", "2")
+            ("VELVET_SERVER", srv.url.as_str()),
+            ("VELVET_CLIENT_ID", id.as_str()),
+            ("VELVET_KEY_FORMAT", "2")
         ]
     );
     // A sync-only token syncs a fresh dir with those settings and the key.
     let b = tempfile::tempdir().unwrap();
     let mut env = vars.clone();
-    env.push(("PRIO_TOKEN", &token));
-    env.push(("PRIO_KEY", &words));
+    env.push(("VELVET_TOKEN", &token));
+    env.push(("VELVET_KEY", &words));
     let out = run_env(b.path(), &["sync"], "", &env);
     assert_eq!(out.code, 0, "{}", out.all());
     assert_eq!(cli_titles(b.path()), ["for the agent"]);
@@ -1448,7 +1448,7 @@ fn key_rotate_end_to_end() {
     assert_eq!(cli_titles(a), ["from B", "other"]);
 }
 
-/// With `PRIO_KEY` set, the old key would override the new one after a
+/// With `VELVET_KEY` set, the old key would override the new one after a
 /// rotation: refused before anything happens.
 #[test]
 fn key_rotate_refuses_while_velvet_key_is_set() {
@@ -1462,12 +1462,12 @@ fn key_rotate_refuses_while_velvet_key_is_set() {
         a,
         &["key", "rotate", "--yes"],
         &password_line(),
-        &[("PRIO_KEY", &raw_of(&words))],
+        &[("VELVET_KEY", &raw_of(&words))],
     );
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
         out.stderr
-            .contains("Unset PRIO_KEY first: after the rotation it would override the new key."),
+            .contains("Unset VELVET_KEY first: after the rotation it would override the new key."),
         "{}",
         out.all()
     );
@@ -1782,8 +1782,8 @@ fn token_commands_without_account_read_change_nothing() {
     let other_id = own_session_id(&other).to_string();
     let dw = agent_token(&acct, &["devices:write"]);
     let env = [
-        ("PRIO_TOKEN", dw.as_str()),
-        ("PRIO_SERVER", srv.url.as_str()),
+        ("VELVET_TOKEN", dw.as_str()),
+        ("VELVET_SERVER", srv.url.as_str()),
     ];
     let out = run_env(d, &["token", "rm", &other_id], "", &env);
     assert_eq!(out.code, 1, "{}", out.all());

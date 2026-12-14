@@ -271,7 +271,7 @@ pub fn parse_key(text: String) -> BridgeResult<ParsedKeyDto> {
     })
 }
 
-/// A `prio://pair` code.
+/// A `velvettasks://pair` code.
 #[flutter_rust_bridge::frb(sync)]
 pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
     Ok(match PairCode::parse(&text)? {
@@ -283,7 +283,7 @@ pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
     })
 }
 
-/// A `prio://pair` code for `grant` and the raw key `key`.
+/// A `velvettasks://pair` code for `grant` and the raw key `key`.
 #[flutter_rust_bridge::frb(sync)]
 pub fn pair_link(server: String, grant: String, key: String) -> BridgeResult<String> {
     let server = ServerUrl::parse(&server)?;
@@ -387,10 +387,10 @@ mod tests {
             key: raw.clone(),
         };
         assert_eq!(parse_pair_code(link.clone()).unwrap(), want);
-        let upper = link.replacen("prio://pair", "PRIO://PAIR", 1);
+        let upper = link.replacen("velvettasks://pair", "VELVETTASKS://PAIR", 1);
         assert_eq!(parse_pair_code(upper).unwrap(), want);
         // Any other kind of link is an invalid code.
-        let join = "prio://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
+        let join = "velvettasks://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
         let e = parse_pair_code(join).unwrap_err();
         assert_eq!(e.kind, "invalid_input");
         assert_eq!(e.message, "invalid pairing code: unknown kind of link");

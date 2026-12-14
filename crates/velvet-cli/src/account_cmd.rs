@@ -1,8 +1,8 @@
 //! Signing in (`velvet login`), syncing through the session, signing out.
 //!
 //! Secrets never reach a message: the session token stays in
-//! `session.token` (or `PRIO_TOKEN`), the key in `encryption.key` (or
-//! `PRIO_KEY`), and every sync error the core returns is already redacted.
+//! `session.token` (or `VELVET_TOKEN`), the key in `encryption.key` (or
+//! `VELVET_KEY`), and every sync error the core returns is already redacted.
 
 use crate::files::{
     self, AccountFile, LastAccount, read_last_account, read_last_client, read_server,
@@ -20,7 +20,7 @@ use velvet_core::account::{
 use velvet_core::engine::Engine;
 use velvet_core::join::JoinMode;
 use velvet_core::key::{EncryptionKey, KeyFormat, parse_key};
-use velvet_core::pairing::PairCode;
+use velvet_core::pairing::{PairCode, SCHEME};
 use velvet_core::rotation::{self, Committed, PendingOutcome, pending_outcome};
 use velvet_core::sync::{
     KeyCheck, ServerProbe, ServerUrl, Session, SyncConfig, SyncOutcome, check_key,
@@ -33,7 +33,7 @@ const SAVE_THESE: &str =
 const CONFIRM_OR_PASSWORD: &str =
     "Couldn't sign in. Check your password, or confirm your email first.";
 const SIGNED_OUT: &str = "Signed out. Sign in again to keep syncing. Run `velvet login`.";
-const NO_ACCOUNT_READ: &str = "set PRIO_CLIENT_ID, or give the token the account:read scope";
+const NO_ACCOUNT_READ: &str = "set VELVET_CLIENT_ID, or give the token the account:read scope";
 fn api(server: &ServerUrl) -> Result<AccountApi<ReqwestHttp>> {
     Ok(AccountApi::new(server.clone(), ReqwestHttp::new()?))
 }
@@ -292,7 +292,7 @@ enum KeySource {
     Generated,
 }
 
-/// The key for `signed`'s account: a preset one, `PRIO_KEY` or a saved key
+/// The key for `signed`'s account: a preset one, `VELVET_KEY` or a saved key
 /// of the same client id, else the prompt.
 fn pick_key(
     dir: &Path,
@@ -305,10 +305,13 @@ fn pick_key(
         let parsed = parse_key(text).map_err(|e| {
             // A pairing code pasted where the key goes: the core says so,
             // the CLI says what to run.
+            let text = text.trim();
             let pair = text
-                .trim()
-                .get(..7)
-                .is_some_and(|p| p.eq_ignore_ascii_case("prio://"));
+                .get(..SCHEME.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(SCHEME))
+                || text
+                    .get(..7)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("prio://"));
             if pair {
                 anyhow!("{e}. Run `velvet join <code>` instead.")
             } else {
@@ -326,7 +329,7 @@ fn pick_key(
     {
         return Ok((p.key, KeySource::Given));
     }
-    if let Some(k) = env("PRIO_KEY") {
+    if let Some(k) = env("VELVET_KEY") {
         return Ok((for_account(&k)?, KeySource::Given));
     }
     let account = files::read_account(dir);
@@ -597,14 +600,16 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
-/// `PRIO_KEY_FORMAT`, which is optional: 2, the only format, when unset.
+/// `VELVET_KEY_FORMAT`, which is optional: 2, the only format, when unset.
 fn env_key_format() -> Result<KeyFormat> {
-    match env("PRIO_KEY_FORMAT").as_deref().map(str::trim) {
+    match env("VELVET_KEY_FORMAT").as_deref().map(str::trim) {
         None | Some("2") => Ok(KeyFormat::Raw),
         Some("1") => {
-            bail!("PRIO_KEY_FORMAT 1 is no longer supported (Velvet 0.5); use 2 or leave it unset")
+            bail!(
+                "VELVET_KEY_FORMAT 1 is no longer supported (Velvet 0.5); use 2 or leave it unset"
+            )
         }
-        Some(_) => bail!("PRIO_KEY_FORMAT must be 2"),
+        Some(_) => bail!("VELVET_KEY_FORMAT must be 2"),
     }
 }
 
@@ -615,7 +620,7 @@ pub struct SessionSync {
     client_id: Uuid,
     format: KeyFormat,
     key: EncryptionKey,
-    /// From `PRIO_TOKEN`: nothing about the session is saved or deleted.
+    /// From `VELVET_TOKEN`: nothing about the session is saved or deleted.
     from_env: bool,
     /// When the server was last asked whether it moved.
     checked: Option<chrono::DateTime<Utc>>,
@@ -624,15 +629,15 @@ pub struct SessionSync {
     finish_rotation: bool,
 }
 
-/// The session to sync with, if there is one: `PRIO_TOKEN`, else
-/// `session.token`. With `PRIO_TOKEN` the server is `PRIO_SERVER` and the
-/// account `PRIO_CLIENT_ID` (and `PRIO_KEY_FORMAT`), else the files, else
-/// `me`. The key is `PRIO_KEY`, else `encryption.key`.
+/// The session to sync with, if there is one: `VELVET_TOKEN`, else
+/// `session.token`. With `VELVET_TOKEN` the server is `VELVET_SERVER` and the
+/// account `VELVET_CLIENT_ID` (and `VELVET_KEY_FORMAT`), else the files, else
+/// `me`. The key is `VELVET_KEY`, else `encryption.key`.
 pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
-    let (session, from_env) = match env("PRIO_TOKEN") {
+    let (session, from_env) = match env("VELVET_TOKEN") {
         Some(t) => (
             Session::new(t.trim().to_string())
-                .map_err(|_| anyhow!("PRIO_TOKEN isn't a valid token"))?,
+                .map_err(|_| anyhow!("VELVET_TOKEN isn't a valid token"))?,
             true,
         ),
         None => match files::read_session(dir)? {
@@ -641,23 +646,23 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
         },
     };
     let setting = read_server(dir);
-    let env_server = if from_env { env("PRIO_SERVER") } else { None };
+    let env_server = if from_env { env("VELVET_SERVER") } else { None };
     let (server, checked) = match (env_server, setting) {
         (Some(s), _) => (ServerUrl::parse(s.trim())?, None),
         (None, Some(s)) => (s.url, s.checked),
         (None, None) => match files::read_account(dir) {
             Some(a) => (ServerUrl::parse(&a.server)?, None),
-            None => bail!("no server set: set PRIO_SERVER, or run `velvet login --server <url>`"),
+            None => bail!("no server set: set VELVET_SERVER, or run `velvet login --server <url>`"),
         },
     };
     // A `velvet key rotate` that didn't learn its commit's outcome.
     let finish_rotation = !from_env && settle_for_sync(dir, &server, &session).await?;
     let account = files::read_account(dir);
     let from_vars = if from_env {
-        match env("PRIO_CLIENT_ID") {
+        match env("VELVET_CLIENT_ID") {
             Some(id) => {
                 let id = Uuid::parse_str(id.trim())
-                    .map_err(|_| anyhow!("PRIO_CLIENT_ID isn't a client id"))?;
+                    .map_err(|_| anyhow!("VELVET_CLIENT_ID isn't a client id"))?;
                 Some((id, env_key_format()?))
             }
             None => None,
@@ -682,10 +687,10 @@ pub async fn session_sync(dir: &Path) -> Result<Option<SessionSync>> {
             Err(e) => return Err(e.into()),
         },
     };
-    let key = match env("PRIO_KEY") {
+    let key = match env("VELVET_KEY") {
         Some(k) => parse_key(&k)?.key,
         None => files::read_encryption_key(dir)?.ok_or_else(|| {
-            anyhow!("No encryption key on this device. Run `velvet login`, or set PRIO_KEY.")
+            anyhow!("No encryption key on this device. Run `velvet login`, or set VELVET_KEY.")
         })?,
     };
     Ok(Some(SessionSync {
@@ -1041,8 +1046,7 @@ pub fn shown_server(dir: &Path) -> Option<ServerUrl> {
 // the key (show, rotate) and deleting the account.
 
 const NOT_SIGNED_IN: &str = "Not signed in. Run `velvet login`.";
-const DEVICE_ONLY: &str =
-    "This needs this device's own session (`velvet login`), not an agent token: unset PRIO_TOKEN.";
+const DEVICE_ONLY: &str = "This needs this device's own session (`velvet login`), not an agent token: unset VELVET_TOKEN.";
 const PAIR_WARNING: &str = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
 const BARE_KEY: &str =
     "Use `velvet login` with a key, or paste a pairing code from another device's Settings.";
@@ -1058,8 +1062,8 @@ pub const SCOPES: [&str; 5] = [
     "pair",
 ];
 
-/// This device's session, for the account API: `PRIO_TOKEN` (its server is
-/// `PRIO_SERVER`, else the saved one), else `session.token`.
+/// This device's session, for the account API: `VELVET_TOKEN` (its server is
+/// `VELVET_SERVER`, else the saved one), else `session.token`.
 struct Signed {
     server: ServerUrl,
     session: Session,
@@ -1068,10 +1072,10 @@ struct Signed {
 }
 
 fn signed(dir: &Path) -> Result<Signed> {
-    let (session, from_env) = match env("PRIO_TOKEN") {
+    let (session, from_env) = match env("VELVET_TOKEN") {
         Some(t) => (
             Session::new(t.trim().to_string())
-                .map_err(|_| anyhow!("PRIO_TOKEN isn't a valid token"))?,
+                .map_err(|_| anyhow!("VELVET_TOKEN isn't a valid token"))?,
             true,
         ),
         None => match files::read_session(dir)? {
@@ -1079,12 +1083,12 @@ fn signed(dir: &Path) -> Result<Signed> {
             None => bail!(NOT_SIGNED_IN),
         },
     };
-    let env_server = if from_env { env("PRIO_SERVER") } else { None };
+    let env_server = if from_env { env("VELVET_SERVER") } else { None };
     let server = match (env_server, saved_server(dir)) {
         (Some(s), _) => ServerUrl::parse(s.trim())?,
         (None, Some(s)) => s,
         (None, None) => {
-            bail!("no server set: set PRIO_SERVER, or run `velvet login --server <url>`")
+            bail!("no server set: set VELVET_SERVER, or run `velvet login --server <url>`")
         }
     };
     Ok(Signed {
@@ -1129,7 +1133,7 @@ impl Signed {
     }
 
     /// The account's client id and key format: `me`, else `account.json`.
-    /// With `PRIO_TOKEN`: `me`, else `PRIO_CLIENT_ID` (and `PRIO_KEY_FORMAT`).
+    /// With `VELVET_TOKEN`: `me`, else `VELVET_CLIENT_ID` (and `VELVET_KEY_FORMAT`).
     async fn client(&self, dir: &Path) -> Result<(Uuid, u8)> {
         let e = match self.api.me(&self.session).await {
             Ok(me) => return Ok((me.client_id, me.key_format)),
@@ -1139,9 +1143,9 @@ impl Signed {
             return Err(self.err(dir, e));
         }
         if self.from_env {
-            if let Some(id) = env("PRIO_CLIENT_ID") {
+            if let Some(id) = env("VELVET_CLIENT_ID") {
                 let id = Uuid::parse_str(id.trim())
-                    .map_err(|_| anyhow!("PRIO_CLIENT_ID isn't a client id"))?;
+                    .map_err(|_| anyhow!("VELVET_CLIENT_ID isn't a client id"))?;
                 return Ok((id, env_key_format()? as u8));
             }
             if matches!(&e, VelvetError::Account { code, .. } if code == "missing_scope") {
@@ -1154,12 +1158,12 @@ impl Signed {
     }
 }
 
-/// This device's key: `PRIO_KEY`, else `encryption.key`.
+/// This device's key: `VELVET_KEY`, else `encryption.key`.
 fn local_key(dir: &Path) -> Result<EncryptionKey> {
-    match env("PRIO_KEY") {
+    match env("VELVET_KEY") {
         Some(k) => Ok(parse_key(&k)?.key),
         None => files::read_encryption_key(dir)?.ok_or_else(|| {
-            anyhow!("No encryption key on this device. Run `velvet login`, or set PRIO_KEY.")
+            anyhow!("No encryption key on this device. Run `velvet login`, or set VELVET_KEY.")
         }),
     }
 }
@@ -1542,11 +1546,11 @@ pub async fn token_create(
     }
     println!("{}", t.token.as_str());
     println!(
-        "PRIO_SERVER={} PRIO_CLIENT_ID={client_id} PRIO_KEY_FORMAT={format}",
+        "VELVET_SERVER={} VELVET_CLIENT_ID={client_id} VELVET_KEY_FORMAT={format}",
         s.server
     );
     eprintln!(
-        "Token {} ({name}) is shown only this once: set it as PRIO_TOKEN. The agent also needs PRIO_KEY (`velvet key show --yes-show-key`).",
+        "Token {} ({name}) is shown only this once: set it as VELVET_TOKEN. The agent also needs VELVET_KEY (`velvet key show --yes-show-key`).",
         t.id
     );
     Ok(())
@@ -2014,8 +2018,8 @@ fn report_adopted(json: bool, applied: usize) -> Result<()> {
 /// stays unknown the pending key stays, and the next `velvet sync`, `velvet key
 /// rotate` or `velvet key rotate --abort` settles it ([`settle_pending_key`]).
 pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> Result<()> {
-    if env("PRIO_KEY").is_some() {
-        bail!("Unset PRIO_KEY first: after the rotation it would override the new key.");
+    if env("VELVET_KEY").is_some() {
+        bail!("Unset VELVET_KEY first: after the rotation it would override the new key.");
     }
     let s = signed(dir)?;
     s.device_only()?;
