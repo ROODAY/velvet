@@ -181,8 +181,8 @@ void main() {
       findsOneWidget,
     );
     // Changing server is signing out and in elsewhere; the key is in
-    // Account and devices.
-    expect(find.text('Server'), findsNothing);
+    // Account and devices. The one "Server" is About's version line.
+    expect(find.text('Server'), findsOneWidget);
     expect(find.text('Change'), findsNothing);
     expect(find.text('Show key'), findsNothing);
     expect(find.text('Turn off sync on this device'), findsNothing);
