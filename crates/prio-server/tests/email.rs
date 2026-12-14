@@ -275,6 +275,25 @@ async fn unconfirmed_sessions_cannot_sync_until_the_link_is_opened() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn decoy_signups_answer_a_random_uid() {
+    let m = mailing(true, true).await;
+    let s = &m.server;
+    let real = signup(s, "ana@example.com").await;
+    assert_eq!(real.status, 201, "{}", real.body);
+    let uid = |a: &Answer| Uuid::parse_str(a.body["uid"].as_str().unwrap()).unwrap();
+    let (one, two) = (
+        signup(s, "ana@example.com").await,
+        signup(s, "ana@example.com").await,
+    );
+    assert_eq!((one.status, two.status), (201, 201));
+    let all = [uid(&real), uid(&one), uid(&two)];
+    assert!(
+        all[0] != all[1] && all[0] != all[2] && all[1] != all[2],
+        "{all:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn signup_for_a_taken_address_looks_identical() {
     let m = mailing(true, true).await;
     let s = &m.server;
@@ -413,6 +432,54 @@ async fn confirmation_off_or_no_smtp_keeps_409_email_taken() {
         let sent = m.sent().await;
         assert_eq!(sent.len(), usize::from(smtp), "{sent:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sweeper_removes_expired_sessions_and_links() {
+    use prio_server::accounts::db::SessionKind;
+    use prio_server::accounts::scopes::Scopes;
+    let m = mailing(false, false).await;
+    let s = &m.server;
+    let account = s.account(Uuid::new_v4()).await;
+    let now = now_ms();
+    let hour = 60 * 60 * 1000;
+    let (dead, _) =
+        s.db.create_session(
+            account.id,
+            SessionKind::Token,
+            "t",
+            Scopes::SYNC,
+            Some(now + hour),
+            now,
+        )
+        .await
+        .unwrap();
+    s.db.create_invite(None, now + hour, now).await.unwrap();
+    s.db.create_email_token(account.id, EmailPurpose::Verify, now + hour, now)
+        .await
+        .unwrap();
+    s.service.sweep().await;
+    assert!(
+        s.db.sessions(account.id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|x| x.id == dead.id)
+    );
+    m.clock.advance(HOUR * 2);
+    s.service.sweep().await;
+    assert!(
+        s.db.sessions(account.id)
+            .await
+            .unwrap()
+            .iter()
+            .all(|x| x.id != dead.id)
+    );
+    let again = s.db.delete_dead_rows(now + 3 * hour, 0).await.unwrap();
+    assert_eq!(
+        (again.sessions, again.invites, again.email_tokens),
+        (0, 0, 0)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

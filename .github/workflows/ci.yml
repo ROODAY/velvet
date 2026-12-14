@@ -65,6 +65,17 @@ jobs:
       # accounts; CI is set, so a missing binary fails them.
       - run: cargo build -p prio-server
       - run: cargo test --workspace
+      # Third-party Rust license notices (web and Android) must match the
+      # committed files. cargo-about is pinned; keep the version in step with
+      # tool/licenses/generate.sh.
+      - name: Install cargo-about
+        run: |
+          cargo about --version 2>/dev/null | grep -qx 'cargo-about 0.9.3' ||
+            cargo install cargo-about --version 0.9.3 --locked --features cli --force
+      - name: Check license notices are up to date
+        run: |
+          bash tool/licenses/generate.sh
+          git diff --exit-code
 
   wasm:
     # Tags only publish the images; main already tested the commit.
@@ -589,7 +600,7 @@ jobs:
     # scenarios at 600 s = 2400 s (40 min) in the worst case. Plus 30 min for
     # setup (debug build, toolchains), the emulator boot and one boot retry:
     # 70 min. The others are shorter (smoke-reminders 25 min, sync-a 29 min,
-    # sync-b 32 min, accounts 32 min, perf 30 min, integration 15 min).
+    # sync-b 32 min, accounts 32 min, perf 30 min, integration 25 min).
     timeout-minutes: 70
     strategy:
       fail-fast: false

@@ -269,6 +269,18 @@ pub async fn clear() -> BridgeResult<()> {
     Ok(engine()?.clear().await?)
 }
 
+/// Whether this replica holds a live task or list (the cross-account
+/// question's "has local data").
+#[flutter_rust_bridge::frb(sync)]
+pub fn has_local_data() -> BridgeResult<bool> {
+    let idx = engine()?.snapshot();
+    Ok(idx
+        .tasks
+        .values()
+        .any(|t| t.status != prio_core::TaskStatus::Deleted)
+        || idx.lists.values().any(|l| !l.deleted))
+}
+
 /// The server an unfinished `upload_session` is for (normalized), if any.
 /// While there is one, syncs and joins to it retry the upload; to any other
 /// server they fail with `upload_pending`, except a `KeepRemote` join.
@@ -331,6 +343,7 @@ mod tests {
         };
         let found = task(id).unwrap().expect("task visible");
         assert_eq!(found.title, "one store");
+        assert!(has_local_data().unwrap(), "a live task is local data");
         assert!(!lists("2026-12-04".into()).unwrap().is_empty());
     }
 

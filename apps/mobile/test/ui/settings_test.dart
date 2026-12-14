@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prio/src/core/engine.dart';
@@ -30,6 +31,31 @@ Future<void> _openSettings(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('rust_licenses_asset_is_bundled', (tester) async {
+    final text = await tester.runAsync(
+      () => rootBundle.loadString('assets/licenses-rust.txt'),
+    );
+    expect(text, contains('Apache License'));
+  });
+
+  testWidgets('about_tiles_show_version_source_and_licenses', (tester) async {
+    final io = FakeDeviceIo();
+    await pumpPrio(tester, _engine(), mode: DeviceMode.local, io: io);
+    await _openSettings(tester);
+    final source = find.text('Source code');
+    final licenses = find.text('Open-source licenses');
+    await tester.scrollUntilVisible(licenses, 200);
+    expect(source, findsOneWidget);
+
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    expect(io.opened, [Uri.parse('https://github.com/ROODAY/prio')]);
+
+    await tester.tap(licenses);
+    await tester.pumpAndSettle();
+    expect(find.byType(LicensePage), findsOneWidget);
+  });
+
   testWidgets('local_mode_shows_turn_on_sync_and_no_sync_ui', (tester) async {
     final engine = _engine();
     await pumpPrio(tester, engine, mode: DeviceMode.local);

@@ -18,6 +18,9 @@ export type SettingsMap = {
   encryptionKey: string;
   /** The client id this replica last synced with. */
   lastClientId: string;
+  /** The account (server uid) and email this device last signed in to; plain sign-out keeps them. */
+  lastUid: string;
+  lastEmail: string;
   pendingKey: PendingKey;
   /** Welcome's "Use on this device only". */
   mode: "local";
@@ -50,6 +53,8 @@ const valid: { [K in SettingName]: (v: unknown) => v is SettingsMap[K] } = {
   session: isString,
   encryptionKey: isString,
   lastClientId: isString,
+  lastUid: isString,
+  lastEmail: isString,
   mode: (v): v is "local" => v === "local",
   account: (v): v is AccountRecord =>
     isObject(v) && isString(v.email) && isString(v.clientId) && v.keyFormat === 2,

@@ -1,2 +1,7 @@
 # check.sh runs in WSL from a Windows checkout (core.autocrlf=true): keep it LF.
 tool/taskwarrior/*.sh text eol=lf
+
+# License notices are generated on Linux in CI: keep them (and their generator) LF.
+tool/licenses/* text eol=lf
+apps/web/public/licenses-rust.txt text eol=lf
+apps/mobile/assets/licenses-rust.txt text eol=lf

@@ -25,6 +25,7 @@ pub mod sync;
 
 mod config;
 mod gate;
+mod locks;
 mod push;
 mod push_store;
 mod ratelimit;
@@ -106,17 +107,24 @@ pub(crate) struct AppState {
     pub(crate) sync: Server,
     /// The sync core's storage (the same one; it is shared via an `Arc`).
     pub(crate) sync_storage: SyncStorage,
-    /// Orders sync writes against key rotation. An add-version or
-    /// add-snapshot holds it shared while it re-checks that its client id
-    /// still takes writes and writes; `rotate/*` hold it exclusively while
-    /// they change the rotation and purge, so no write that passed the gate
-    /// earlier lands on an id after it was blocked or purged.
-    pub(crate) sync_writes: tokio::sync::RwLock<()>,
+    /// Orders sync writes against key rotation, purges and deletion, per
+    /// client id. An add-version or add-snapshot holds its id shared while it
+    /// re-checks that the id still takes writes and writes; `rotate/*`,
+    /// delete and the sweeper hold the account's ids (its client id and any
+    /// pending rotation id) exclusively while they change the rotation and
+    /// purge, so no write that passed the gate earlier lands on an id after
+    /// it was blocked or purged. Taken after the write budget, never before.
+    pub(crate) sync_writes: locks::ClientLocks,
     /// The account API's rate limits.
     pub(crate) limiter: ratelimit::RateLimiter,
     /// Verified against when signing in to an unknown address
     /// (`accounts::secret::dummy_hash`).
     pub(crate) dummy_hash: String,
+    /// One permit per concurrent password hash (`HASH_CONCURRENCY`).
+    pub(crate) hash_permits: Arc<tokio::sync::Semaphore>,
+    /// One permit per MiB of sync write bodies in memory
+    /// (`SYNC_WRITE_BUDGET_MIB`).
+    pub(crate) write_budget: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -143,10 +151,34 @@ impl AppState {
         };
         tokio::spawn(async move {
             if let Err(e) = mailer.send(&to, subject, &body).await {
-                warn!(error = %e, subject, "sending email failed");
+                // Transport errors can echo the address; keep it out of logs.
+                let redacted = redact_recipient(&format!("{e:#}"), &to);
+                warn!(error = %redacted, subject, "sending email failed");
             }
         });
     }
+}
+
+/// How long the sweeper keeps used invites, email tokens and pairing grants.
+const DEAD_ROW_KEEP_USED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// `text` with every occurrence of the address `to` (ASCII case-insensitive)
+/// replaced by `<recipient>`.
+fn redact_recipient(text: &str, to: &str) -> String {
+    if to.is_empty() {
+        return text.to_string();
+    }
+    // ASCII lowercasing keeps byte offsets, so matches map back onto `text`.
+    let (hay, needle) = (text.to_ascii_lowercase(), to.to_ascii_lowercase());
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(i) = hay[at..].find(&needle) {
+        out.push_str(&text[at..at + i]);
+        out.push_str("<recipient>");
+        at += i + needle.len();
+    }
+    out.push_str(&text[at..]);
+    out
 }
 
 impl PrioServer {
@@ -188,14 +220,22 @@ impl PrioServer {
         let pusher = push::Pusher::new(store.clone(), &cfg)
             .map_err(|e| format!("building the HTTP client failed: {e}"))?;
         let dummy_hash = accounts::secret::dummy_hash(&cfg.limits);
+        let hash_permits = Arc::new(tokio::sync::Semaphore::new(
+            cfg.limits.hash_concurrency as usize,
+        ));
+        let write_budget = Arc::new(tokio::sync::Semaphore::new(
+            cfg.limits.sync_write_budget_mib as usize,
+        ));
         Ok(PrioServer {
             state: Arc::new(AppState {
+                hash_permits,
+                write_budget,
                 cfg,
                 clock,
                 mailer,
                 dummy_hash,
                 limiter: ratelimit::RateLimiter::new(),
-                sync_writes: tokio::sync::RwLock::new(()),
+                sync_writes: locks::ClientLocks::default(),
                 db,
                 store,
                 pusher,
@@ -203,6 +243,27 @@ impl PrioServer {
                 sync_storage,
             }),
         })
+    }
+
+    /// Test hook: the next `n` sync purges fail.
+    #[doc(hidden)]
+    pub fn fail_next_purges(&self, n: usize) {
+        self.state.sync_storage.fail_purges(n);
+    }
+
+    /// Test hook: takes every hashing permit, holds them for `hold`, and
+    /// returns once they are taken.
+    #[doc(hidden)]
+    pub async fn hold_hash_permit(&self, hold: Duration) {
+        let state = self.state.clone();
+        let (taken, ready) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let n = state.cfg.limits.hash_concurrency;
+            let _permits = state.hash_permits.acquire_many(n).await.unwrap();
+            let _ = taken.send(());
+            tokio::time::sleep(hold).await;
+        });
+        let _ = ready.await;
     }
 
     /// The HTTP app.
@@ -250,7 +311,8 @@ impl PrioServer {
         });
     }
 
-    /// Deletes expired registrations, decoys older than `UNCONFIRMED_DAYS`,
+    /// Deletes expired registrations, expired sessions, invites, email tokens
+    /// and pairing grants that expired or were used over 7 days ago, decoys older than `UNCONFIRMED_DAYS`,
     /// and, while confirmation is on, accounts whose address is still
     /// unconfirmed that long (freeing the address), with the data of a
     /// rotation it left pending. An unconfirmed account that has sync data
@@ -270,6 +332,25 @@ impl PrioServer {
             Ok(n) => info!(removed = n, "expired decoy sessions removed"),
             Err(e) => warn!(error = %e, "removing decoy sessions failed"),
         }
+        match state
+            .db
+            .delete_dead_rows(state.now_ms(), ms(DEAD_ROW_KEEP_USED))
+            .await
+        {
+            Ok(d) => {
+                if d.sessions + d.invites + d.email_tokens + d.grants > 0 {
+                    info!(
+                        sessions = d.sessions,
+                        invites = d.invites,
+                        email_tokens = d.email_tokens,
+                        grants = d.grants,
+                        "expired sessions and used or expired links removed"
+                    );
+                }
+            }
+            Err(e) => warn!(error = %e, "removing expired sessions and links failed"),
+        }
+        self.retry_purges().await;
         if !state.confirmation_on() {
             return;
         }
@@ -284,10 +365,40 @@ impl PrioServer {
         }
     }
 
-    /// Like the account API's `delete`: under the write lock, with the
-    /// account read again under it, its client id and pending rotation id
-    /// are purged (both attempted, each failure logged), and only then is
-    /// the account deleted, so a failed purge is retried at the next sweep.
+    /// Purges every client id in `pending_purges` (a purge that failed when
+    /// an account was deleted or a rotation ended), each under its own
+    /// exclusive lock, and forgets the ones that worked.
+    async fn retry_purges(&self) {
+        let state = &self.state;
+        let pending = match state.db.pending_purges().await {
+            Ok(p) => p,
+            Err(e) => return warn!(error = %e, "listing pending purges failed"),
+        };
+        for client in pending {
+            let _guard = state.sync_writes.exclusive(&[client]).await;
+            let storage = state.sync_storage.clone();
+            let purged = match tokio::task::spawn_blocking(move || storage.purge(client)).await {
+                Ok(r) => r,
+                Err(e) => Err(e.into()),
+            };
+            match purged {
+                Ok(()) => match state.db.remove_pending_purge(client).await {
+                    Ok(()) => info!(client = %short(&client), "pending purge done"),
+                    Err(e) => warn!(error = %e, "forgetting a pending purge failed"),
+                },
+                Err(e) => warn!(
+                    client = %short(&client),
+                    error = %format!("{e:#}"),
+                    "pending purge failed again"
+                ),
+            }
+        }
+    }
+
+    /// Like the account API's `delete`: under the account's locks, with the
+    /// account read again under them, its client id and pending rotation id
+    /// are purged (both attempted; a failure is noted in `pending_purges` and
+    /// retried by every sweep), and then the account is deleted.
     async fn sweep_unconfirmed(&self, account: &accounts::db::Account) -> anyhow::Result<()> {
         let state = &self.state;
         // Accounts with data are kept, so look before pausing every write.
@@ -296,7 +407,9 @@ impl PrioServer {
         if tokio::task::spawn_blocking(move || storage.has_versions(client)).await?? {
             return Ok(());
         }
-        let _writes = state.sync_writes.write().await;
+        let _writes = accounts::rotation::lock_account(state, account.id)
+            .await
+            .map_err(|_| anyhow::anyhow!("reading the account failed"))?;
         let Some(account) = state
             .db
             .account_by_id(account.id)
@@ -311,11 +424,11 @@ impl PrioServer {
         if has_data {
             return Ok(());
         }
-        if accounts::rotation::purge_account_data(state, &account)
+        if accounts::rotation::purge_account_data(state, &account, "unconfirmed")
             .await
             .is_err()
         {
-            anyhow::bail!("purging its sync data failed");
+            anyhow::bail!("noting its sync data for purging failed");
         }
         if state.db.delete_unverified_account(account.id).await? {
             info!(account = account.id, "unconfirmed account removed");
@@ -377,6 +490,22 @@ mod tests {
     use super::*;
 
     const DEV: &str = "6f1c3c1e-4b7a-4b8e-9d0a-1c2b3d4e5f60";
+
+    #[test]
+    fn redact_recipient_replaces_every_occurrence_ignoring_case() {
+        assert_eq!(
+            redact_recipient(
+                "bad rcpt Ana@Example.com; ana@example.COM gone",
+                "ana@example.com"
+            ),
+            "bad rcpt <recipient>; <recipient> gone"
+        );
+        assert_eq!(
+            redact_recipient("no address", "ana@example.com"),
+            "no address"
+        );
+        assert_eq!(redact_recipient("x", ""), "x");
+    }
 
     #[test]
     fn short_hides_the_id() {

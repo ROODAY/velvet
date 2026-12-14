@@ -261,6 +261,53 @@ async fn rotation_end_to_end() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn me_and_login_answer_the_accounts_uid() {
+    let dir = TempDir::new().unwrap();
+    let s = start_in(dir.path()).await;
+    let made = post(
+        &s,
+        "signup",
+        None,
+        json!({ "email": "ana@example.com", "password": PASSWORD, "device_name": "phone" }),
+    )
+    .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let (token, old, uid) = (made.text("token"), made.uuid("client_id"), made.uuid("uid"));
+    assert_eq!(uid.get_version_num(), 4);
+
+    let me = get(&s, "me", &token).await;
+    assert_eq!(me.uuid("uid"), uid);
+    let login = post(
+        &s,
+        "login",
+        None,
+        json!({ "email": "ana@example.com", "password": PASSWORD, "device_name": "laptop" }),
+    )
+    .await;
+    assert_eq!(login.uuid("uid"), uid);
+    let grant = post(&s, "pair", Some(&token), json!({})).await;
+    assert_eq!(grant.status, 201, "{}", grant.body);
+    let redeemed = post(
+        &s,
+        "pair/redeem",
+        None,
+        json!({ "grant": grant.text("grant"), "device_name": "tablet" }),
+    )
+    .await;
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    assert_eq!(redeemed.uuid("uid"), uid);
+
+    // A rotation changes the client id, not the uid.
+    let pending = begin(&s, &token).await;
+    assert_eq!(sync(&s, &token, pending, Uuid::nil()).await.0, 200);
+    assert_eq!(rotate(&s, "commit", &token).await.status, 200);
+    let after = get(&s, "me", &token).await;
+    assert_eq!(after.uuid("client_id"), pending);
+    assert_ne!(pending, old);
+    assert_eq!(after.uuid("uid"), uid);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn commit_before_upload_is_409() {
     let dir = TempDir::new().unwrap();
     let s = start_in(dir.path()).await;

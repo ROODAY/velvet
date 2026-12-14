@@ -5,7 +5,7 @@ mod files;
 mod prompt;
 mod taskrc;
 
-use account_cmd::{LoginArgs, LoginMode, SyncMode};
+use account_cmd::{LocalTasks, LoginArgs, LoginMode, SyncMode};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
@@ -175,6 +175,14 @@ enum Cmd {
         /// device's unsynced changes on top.
         #[arg(long)]
         rejoin: bool,
+        /// Another account than this device's last: add this device's tasks
+        /// to it, without asking.
+        #[arg(long, conflicts_with = "remove_local_tasks")]
+        add_local_tasks: bool,
+        /// Another account than this device's last: remove this device's tasks
+        /// first, without asking.
+        #[arg(long, conflicts_with_all = ["upload", "merge", "keep_local", "rejoin"])]
+        remove_local_tasks: bool,
     },
     /// Sign out: revokes this device's session. The tasks and the key stay,
     /// so signing back in needs only the password.
@@ -209,6 +217,14 @@ enum Cmd {
         /// device's unsynced changes on top.
         #[arg(long)]
         rejoin: bool,
+        /// Another account than this device's last: add this device's tasks
+        /// to it, without asking.
+        #[arg(long, conflicts_with = "remove_local_tasks")]
+        add_local_tasks: bool,
+        /// Another account than this device's last: remove this device's tasks
+        /// first, without asking.
+        #[arg(long, conflicts_with_all = ["merge", "keep_local", "rejoin"])]
+        remove_local_tasks: bool,
     },
     /// Show a pairing code for setting up another device (`prio join`
     /// there). It carries the encryption key and works once, for 10 minutes.
@@ -707,6 +723,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             keep_local,
             keep_server,
             rejoin,
+            add_local_tasks,
+            remove_local_tasks,
         } => {
             let mode = if upload {
                 Some(LoginMode::Upload)
@@ -729,6 +747,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 mode,
                 key: None,
                 paired: false,
+                local: local_tasks(add_local_tasks, remove_local_tasks),
             };
             account_cmd::login(engine, dir, json, args).await?;
         }
@@ -739,6 +758,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             keep_local,
             keep_server,
             rejoin,
+            add_local_tasks,
+            remove_local_tasks,
         } => {
             let mode = if merge {
                 Some(JoinMode::Merge)
@@ -751,7 +772,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             } else {
                 None
             };
-            account_cmd::join(engine, dir, json, code, device_name, mode).await?;
+            let local = local_tasks(add_local_tasks, remove_local_tasks);
+            account_cmd::join(engine, dir, json, code, device_name, mode, local).await?;
         }
         Cmd::Key {
             cmd: KeyCmd::Rotate { abort: false, yes },
@@ -909,6 +931,17 @@ fn strict_date(s: &str) -> Option<NaiveDate> {
 
 fn parse_deadline(s: &str) -> Result<NaiveDate> {
     strict_date(s).ok_or_else(|| anyhow!("invalid deadline; use YYYY-MM-DD (zero-padded)"))
+}
+
+/// `--add-local-tasks` / `--remove-local-tasks` (clap keeps them exclusive).
+fn local_tasks(add: bool, remove: bool) -> Option<LocalTasks> {
+    if add {
+        Some(LocalTasks::Add)
+    } else if remove {
+        Some(LocalTasks::Remove)
+    } else {
+        None
+    }
 }
 
 fn resolve_list(idx: &Index, arg: &str) -> Result<ListKey> {

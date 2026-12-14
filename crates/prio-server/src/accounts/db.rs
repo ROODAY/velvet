@@ -22,7 +22,7 @@ use super::scopes::Scopes;
 use super::secret::{hash_token, new_token, normalize_email};
 
 /// The schema this build creates and understands.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Version 1. `registrations` is prio-push's table, kept as it was (and kept
 /// with its rows when an older database is opened); version 2 rekeys it to
@@ -131,6 +131,27 @@ const SCHEMA_V3: &str = "
     ALTER TABLE accounts DROP COLUMN allow_taskwarrior;
 ";
 
+/// Version 4 (hosted): every account gets a `uid`, a random UUID that stays
+/// the same across key rotations (unlike `client_id`); existing rows are
+/// filled with a fresh version 4 UUID each. `sessions_decoy` goes (no lookup
+/// uses it). `pending_purges` lists client ids whose rows still have to be
+/// deleted.
+const SCHEMA_V4: &str = "
+    ALTER TABLE accounts ADD COLUMN uid TEXT;
+    UPDATE accounts SET uid =
+        lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
+        substr(lower(hex(randomblob(2))), 2) || '-' ||
+        substr('89ab', abs(random()) % 4 + 1, 1) ||
+        substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)));
+    CREATE UNIQUE INDEX accounts_uid ON accounts (uid);
+    DROP INDEX sessions_decoy;
+    CREATE TABLE pending_purges (
+        client_id TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        created_ms INTEGER NOT NULL
+    );
+";
+
 /// The key format every account is on (the only one since 0.5).
 pub const KEY_FORMAT: u8 = 2;
 
@@ -147,6 +168,8 @@ pub struct Account {
     pub email_verified: bool,
     /// Argon2id PHC string.
     pub password_hash: String,
+    /// Stable for the account's life; `client_id` changes on key rotation.
+    pub uid: Uuid,
     pub client_id: Uuid,
     /// How TaskChampion gets the key: always [`KEY_FORMAT`].
     pub key_format: u8,
@@ -161,6 +184,7 @@ impl std::fmt::Debug for Account {
             .field("email", &self.email)
             .field("email_verified", &self.email_verified)
             .field("password_hash", &"<redacted>")
+            .field("uid", &self.uid)
             .field("client_id", &self.client_id)
             .field("key_format", &self.key_format)
             .field("disabled", &self.disabled)
@@ -330,7 +354,16 @@ pub struct Db {
 }
 
 const ACCOUNT: &str = "a.id, a.email, a.email_verified, a.password_hash, a.client_id, \
-                       a.key_format, a.disabled, a.created_ms";
+                       a.key_format, a.disabled, a.created_ms, a.uid";
+/// What [`Db::delete_dead_rows`] deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeadRows {
+    pub sessions: usize,
+    pub invites: usize,
+    pub email_tokens: usize,
+    pub grants: usize,
+}
+
 const SESSION: &str = "s.id, s.account_id, s.kind, s.name, s.scopes, s.expires_ms, \
                        s.created_ms, s.last_used_ms";
 /// Columns read by [`session_row`].
@@ -356,6 +389,7 @@ fn account_row(r: &Row<'_>, at: usize) -> rusqlite::Result<Account> {
         key_format: r.get(at + 5)?,
         disabled: r.get(at + 6)?,
         created_ms: r.get(at + 7)?,
+        uid: uuid_at(r, at + 8)?,
     })
 }
 
@@ -393,15 +427,17 @@ fn insert_account(
     client_id: Uuid,
     now_ms: i64,
 ) -> Result<Account> {
+    let uid = super::api::new_client_id();
     let inserted = conn.execute(
-        "INSERT INTO accounts (email, password_hash, client_id, key_format, created_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO accounts (email, password_hash, client_id, key_format, created_ms, uid)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             email,
             password_hash,
             client_id.to_string(),
             KEY_FORMAT,
-            now_ms
+            now_ms,
+            uid.to_string()
         ],
     );
     match inserted {
@@ -416,6 +452,7 @@ fn insert_account(
             key_format: KEY_FORMAT,
             disabled: false,
             created_ms: now_ms,
+            uid,
         }),
     }
 }
@@ -513,6 +550,9 @@ impl Db {
             if version < 3 {
                 tx.execute_batch(SCHEMA_V3)?;
                 drop_taskwarrior_scope(&tx)?;
+            }
+            if version < 4 {
+                tx.execute_batch(SCHEMA_V4)?;
             }
             tx.execute("DELETE FROM schema_version", [])?;
             tx.execute(
@@ -837,6 +877,35 @@ impl Db {
                 "DELETE FROM sessions WHERE kind = 'decoy' AND created_ms < ?1",
                 [before_ms],
             )?)
+        })
+        .await
+    }
+
+    /// Deletes what can no longer be used: `token` and `device` sessions that
+    /// expired before `now_ms` (their registrations and grants go with them
+    /// by `ON DELETE CASCADE`), and invites, email tokens and pairing grants
+    /// that expired, or were used more than `keep_used_ms` ago. Decoys are
+    /// left to [`Db::delete_decoys`].
+    pub async fn delete_dead_rows(&self, now_ms: i64, keep_used_ms: i64) -> Result<DeadRows> {
+        self.run(move |conn| {
+            let used_before = now_ms - keep_used_ms;
+            let sessions = conn.execute(
+                "DELETE FROM sessions
+                 WHERE kind IN ('token', 'device') AND expires_ms IS NOT NULL AND expires_ms < ?1",
+                [now_ms],
+            )?;
+            let dead = |table: &str| {
+                conn.execute(
+                    &format!("DELETE FROM {table} WHERE expires_ms < ?1 OR used_ms < ?2"),
+                    params![now_ms, used_before],
+                )
+            };
+            Ok(DeadRows {
+                sessions,
+                invites: dead("invites")?,
+                email_tokens: dead("email_tokens")?,
+                grants: dead("pairing_grants")?,
+            })
         })
         .await
     }
@@ -1260,6 +1329,51 @@ impl Db {
         .await
     }
 
+    // Purges that failed and are retried by the sweeper.
+
+    /// Notes that `client`'s sync rows still have to be deleted (`reason`:
+    /// `delete`, `rotation` or `unconfirmed`). Noting it twice keeps the
+    /// first.
+    pub async fn add_pending_purge(
+        &self,
+        client: Uuid,
+        reason: &'static str,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.run(move |conn| {
+            conn.execute(
+                "INSERT INTO pending_purges (client_id, reason, created_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (client_id) DO NOTHING",
+                params![client.to_string(), reason, now_ms],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The client ids whose purge is pending, oldest first.
+    pub async fn pending_purges(&self) -> Result<Vec<Uuid>> {
+        self.run(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT client_id FROM pending_purges ORDER BY created_ms, client_id")?;
+            let rows = stmt.query_map([], |r| uuid_at(r, 0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    /// Forgets a pending purge once it has been done.
+    pub async fn remove_pending_purge(&self, client: Uuid) -> Result<()> {
+        self.run(move |conn| {
+            conn.execute(
+                "DELETE FROM pending_purges WHERE client_id = ?1",
+                [client.to_string()],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     // The operator CLI.
 
     /// Every account with its sessions, by email address.
@@ -1273,8 +1387,8 @@ impl Db {
             let rows = stmt.query_map([], |r| {
                 Ok(AccountSummary {
                     account: account_row(r, 0)?,
-                    sessions: r.get(8)?,
-                    last_used_ms: r.get(9)?,
+                    sessions: r.get(9)?,
+                    last_used_ms: r.get(10)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1398,6 +1512,117 @@ mod tests {
         assert_eq!(db.delete_decoys(NOW).await.unwrap(), 0);
         assert_eq!(db.delete_decoys(NOW + 1).await.unwrap(), 1);
         assert_eq!(db.lookup_session(&decoy_token, NOW).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn sweep_deletes_expired_tokens_and_used_links() {
+        const DAY: i64 = 24 * 60 * MIN;
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let mk = |expires: Option<i64>| {
+            db.create_session(a.id, SessionKind::Token, "t", Scopes::SYNC, expires, NOW)
+        };
+        let (dead, _) = mk(Some(NOW + MIN)).await.unwrap();
+        let (live, live_token) = mk(Some(NOW + 10 * DAY)).await.unwrap();
+        let (forever, _) = mk(None).await.unwrap();
+        let (device, _) = device(&db, a.id).await;
+        for s in [dead.id, live.id] {
+            db.run(move |c| {
+                c.execute(
+                    "INSERT INTO registrations
+                         (account_id, session_id, transport, endpoint, updated_at, seq)
+                     VALUES (1, ?1, 'unifiedpush', 'https://push.example.com/x', 0, 0)",
+                    [s],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        let now = NOW + 9 * DAY;
+        let week = 7 * DAY;
+        let (_, old_invite) = db
+            .create_invite(Some(a.id), NOW + 30 * DAY, NOW)
+            .await
+            .unwrap();
+        let (_, new_invite) = db
+            .create_invite(Some(a.id), NOW + 30 * DAY, NOW)
+            .await
+            .unwrap();
+        let (_, unused) = db
+            .create_invite(Some(a.id), NOW + 30 * DAY, NOW)
+            .await
+            .unwrap();
+        db.run({
+            let (o, n) = (hash_token(&old_invite), hash_token(&new_invite));
+            move |c| {
+                use_invite(c, &o, NOW)?;
+                use_invite(c, &n, now - DAY)
+            }
+        })
+        .await
+        .unwrap();
+        db.create_email_token(a.id, EmailPurpose::Verify, NOW + MIN, NOW)
+            .await
+            .unwrap();
+        let (g, _) = db
+            .create_pairing_grant(a.id, live.id, NOW + MIN, NOW)
+            .await
+            .unwrap();
+
+        let d = db.delete_dead_rows(now, week).await.unwrap();
+        assert_eq!(
+            d,
+            DeadRows {
+                sessions: 1,
+                invites: 1,
+                email_tokens: 1,
+                grants: 1
+            }
+        );
+        let kept: Vec<i64> = db
+            .sessions(a.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        assert!(kept.contains(&live.id) && kept.contains(&forever.id) && kept.contains(&device.id));
+        assert!(!kept.contains(&dead.id));
+        assert!(
+            db.session_by_token(&live_token, now)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        // The dead token's registration is gone with it, the live one's stays.
+        let regs: Vec<i64> = db
+            .run(|c| {
+                let mut st = c.prepare("SELECT session_id FROM registrations")?;
+                Ok(st
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(regs, vec![live.id]);
+        // Invites: the 1-day-old used one and the unused one remain.
+        let left: i64 = db
+            .run(|c| Ok(c.query_row("SELECT COUNT(*) FROM invites", [], |r| r.get(0))?))
+            .await
+            .unwrap();
+        assert_eq!(left, 2);
+        let _ = (unused, g);
+        // Nothing more to delete.
+        assert_eq!(
+            db.delete_dead_rows(now, week).await.unwrap(),
+            DeadRows {
+                sessions: 0,
+                invites: 0,
+                email_tokens: 0,
+                grants: 0
+            }
+        );
     }
 
     #[tokio::test]
@@ -1954,7 +2179,7 @@ mod tests {
         let conn = db.conn.clone();
         tokio::task::spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), 3);
+            assert_eq!(schema_version(&conn), SCHEMA_VERSION);
             let columns = account_columns(&conn);
             assert!(
                 !columns.iter().any(|c| c == "allow_taskwarrior"),
@@ -2006,6 +2231,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upgrade_from_3_gives_every_account_a_distinct_uid() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prio-server.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "{SCHEMA_V1}{SCHEMA_V2}{SCHEMA_V3}
+                 CREATE TABLE schema_version (version INTEGER NOT NULL);
+                 INSERT INTO schema_version (version) VALUES (3);
+                 INSERT INTO accounts (id, email, password_hash, client_id, key_format, created_ms)
+                     VALUES (1, 'ana@example.com', 'h', '{}', 2, 0),
+                            (2, 'bo@example.com', 'h', '{}', 2, 0);",
+                client(1),
+                client(2),
+            ))
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let a = db.account_by_id(1).await.unwrap().expect("ana");
+        let b = db.account_by_id(2).await.unwrap().expect("bo");
+        assert_ne!(a.uid, b.uid);
+        assert_eq!(a.uid.get_version_num(), 4);
+        let conn = db.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            assert_eq!(schema_version(&conn), 4);
+            let names = |kind: &str| -> Vec<String> {
+                let mut stmt = conn
+                    .prepare("SELECT name FROM sqlite_master WHERE type = ?1")
+                    .unwrap();
+                stmt.query_map([kind], |r| r.get::<_, String>(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap()
+            };
+            assert!(!names("index").contains(&"sessions_decoy".to_string()));
+            assert!(names("index").contains(&"accounts_uid".to_string()));
+            assert!(names("table").contains(&"pending_purges".to_string()));
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn new_accounts_get_a_uid() {
+        let db = Db::in_memory().unwrap();
+        let a = account(&db, "ana@example.com", 1).await;
+        let b = account(&db, "bo@example.com", 2).await;
+        assert_ne!(a.uid, b.uid);
+        assert_ne!(a.uid, a.client_id);
+        let again = db.account_by_id(a.id).await.unwrap().unwrap();
+        assert_eq!(again.uid, a.uid);
+    }
+
+    #[tokio::test]
     async fn v1_database_climbs_to_v3() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prio-server.sqlite3");
@@ -2038,7 +2318,7 @@ mod tests {
         let conn = db.conn.clone();
         tokio::task::spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            assert_eq!(schema_version(&conn), 3);
+            assert_eq!(schema_version(&conn), SCHEMA_VERSION);
             assert!(
                 !account_columns(&conn)
                     .iter()

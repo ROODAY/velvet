@@ -8,14 +8,20 @@
 //! - The device uploads everything under the pending id.
 //! - `POST rotate/commit {password}` → `{client_id, key_format}`, by the
 //!   session that began it: the account takes the pending id, every other
-//!   session is revoked, and the old id's rows are purged. `409 no_rotation` if this session has no pending
-//!   rotation, `409 rotation_incomplete` if nothing was uploaded.
+//!   session is revoked, and the old id's rows are purged. `409 no_rotation`
+//!   if this session has no pending rotation, `409 rotation_incomplete` if
+//!   nothing was uploaded.
 //! - `POST rotate/abort {password}` → `204`, from any device of the
 //!   account: purges the pending id's rows and forgets the rotation.
 //!
-//! Each holds [`AppState::sync_writes`] exclusively while it changes the
+//! Each holds the account's client id and its pending rotation id exclusively
+//! ([`lock_account`], on [`AppState::sync_writes`]) while it changes the
 //! rotation and purges, so a sync write that passed the gate earlier can't
-//! land on an id afterwards (`sync::api` re-checks under the shared lock).
+//! land on either id afterwards (`sync::api` re-checks under the id's shared
+//! lock). Writes to other accounts go on meanwhile.
+//!
+//! A purge that fails after the account has moved on (commit, abort, delete)
+//! is noted in `pending_purges` and retried by every sweep ([`purge_or_defer`]).
 
 use std::sync::Arc;
 
@@ -23,6 +29,7 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::OwnedRwLockWriteGuard;
 use tracing::error;
 use uuid::Uuid;
 
@@ -57,6 +64,62 @@ async fn purge(state: &AppState, client: Uuid) -> Result<(), ApiError> {
     })
 }
 
+/// Like [`purge`], for an id nothing owns any more: if the purge fails, the
+/// id goes into `pending_purges` (`reason`: `delete`, `rotation` or
+/// `unconfirmed`) for the sweeper to retry, and this succeeds. An error only
+/// if the id can't be noted either.
+async fn purge_or_defer(
+    state: &AppState,
+    client: Uuid,
+    reason: &'static str,
+) -> Result<(), ApiError> {
+    if purge(state, client).await.is_err() {
+        state
+            .db
+            .add_pending_purge(client, reason, state.now_ms())
+            .await?;
+    }
+    Ok(())
+}
+
+/// The ids an account's operations touch: its client id and its pending
+/// rotation id, sorted. Empty if the account is gone.
+async fn account_ids(state: &AppState, account_id: i64) -> Result<Vec<Uuid>, ApiError> {
+    let Some(account) = state.db.account_by_id(account_id).await? else {
+        return Ok(Vec::new());
+    };
+    let mut ids = vec![account.client_id];
+    ids.extend(
+        state
+            .db
+            .rotation(account_id)
+            .await?
+            .map(|r| r.pending_client_id),
+    );
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// Exclusive locks on the account's client id and pending rotation id, for
+/// rotation, delete and the sweeper. The ids are read, locked, and read
+/// again; if a rotation moved them meanwhile the lock is retried, so the
+/// guards held are the ids the account has now. Every operation that changes
+/// the ids takes the account's client id, so they run one at a time. No
+/// guards if the account is gone. Take no other client lock first.
+pub(crate) async fn lock_account(
+    state: &AppState,
+    account_id: i64,
+) -> Result<Vec<OwnedRwLockWriteGuard<()>>, ApiError> {
+    loop {
+        let ids = account_ids(state, account_id).await?;
+        let guards = state.sync_writes.exclusive(&ids).await;
+        if account_ids(state, account_id).await? == ids {
+            return Ok(guards);
+        }
+    }
+}
+
 async fn has_versions(state: &AppState, client: Uuid) -> Result<bool, ApiError> {
     let storage = state.sync_storage.clone();
     blocking(move || storage.has_versions(client))
@@ -67,7 +130,7 @@ async fn has_versions(state: &AppState, client: Uuid) -> Result<bool, ApiError> 
         })
 }
 
-/// Under the write lock: the account as it is now, if it still exists and
+/// Under the account's locks: the account as it is now, if it still exists and
 /// the caller's session is still one of its sessions and it is not disabled
 /// (`403 account_disabled`; the caller check already refuses that, this is
 /// defence in depth for an account disabled meanwhile). A rotation commit that
@@ -98,7 +161,7 @@ fn conflict(code: &'static str) -> ApiError {
 pub(super) async fn begin(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let caller = authorize(&state, req).await?;
     let account = caller.account.id;
-    let _writes = state.sync_writes.write().await;
+    let _writes = lock_account(&state, account).await?;
     current(&state, &caller).await?;
     // The replaced rotation's rows go first: if purging fails, its row
     // stays, and the next begin or an abort purges again.
@@ -111,7 +174,7 @@ pub(super) async fn begin(State(state): State<Arc<AppState>>, req: Request) -> A
         .db
         .begin_rotation(account, pending, caller.session.id, state.now_ms())
         .await?;
-    // Under the lock nothing else can begin; purged above.
+    // Under the locks nothing else can begin; purged above.
     debug_assert_eq!(previous, replaced.map(|r| r.pending_client_id));
     json(StatusCode::OK, json!({ "pending_client_id": pending }))
 }
@@ -119,7 +182,7 @@ pub(super) async fn begin(State(state): State<Arc<AppState>>, req: Request) -> A
 pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let caller = authorize(&state, req).await?;
     let account = caller.account.id;
-    let _writes = state.sync_writes.write().await;
+    let _writes = lock_account(&state, account).await?;
     current(&state, &caller).await?;
     let rotation = state
         .db
@@ -133,13 +196,13 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
     let committed = state.db.commit_rotation(account, caller.session.id).await?;
     let Some((old, new)) = committed else {
         // Refused: no rotation, or the rotating session was revoked after
-        // `current()` (revokes don't take the lock).
+        // `current()` (revokes don't take the locks).
         current(&state, &caller).await?;
         return Err(conflict("no_rotation"));
     };
-    // The account has moved; a failed purge is logged (`purge`), not
-    // undone, and the answer stays a success so the device moves too.
-    let _ = purge(&state, old).await;
+    // The account has moved; a failed purge is retried by the sweeper, and
+    // the answer stays a success so the device moves too.
+    let _ = purge_or_defer(&state, old, "rotation").await;
     json(
         StatusCode::OK,
         json!({ "client_id": new, "key_format": KEY_FORMAT }),
@@ -149,11 +212,12 @@ pub(super) async fn commit(State(state): State<Arc<AppState>>, req: Request) -> 
 pub(super) async fn abort(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let caller = authorize(&state, req).await?;
     let account = caller.account.id;
-    let _writes = state.sync_writes.write().await;
+    let _writes = lock_account(&state, account).await?;
     current(&state, &caller).await?;
     if let Some(r) = state.db.rotation(account).await? {
-        // Purged before the row goes, so a failure can be retried.
-        purge(&state, r.pending_client_id).await?;
+        // A failed purge is noted before the row goes, and retried by the
+        // sweeper.
+        purge_or_defer(&state, r.pending_client_id, "rotation").await?;
         state.db.delete_rotation(account).await?;
     }
     no_content()
@@ -161,42 +225,45 @@ pub(super) async fn abort(State(state): State<Arc<AppState>>, req: Request) -> A
 
 /// `POST delete {password}` -> `204`, from a device. Purges the account's
 /// client id and any pending rotation id (both attempted), then deletes the
-/// account and with it its sessions, registrations and tokens. If a purge
-/// fails the account stays and the call can be retried.
+/// account and with it its sessions, registrations and tokens. A purge that
+/// fails is noted in `pending_purges` and retried by the sweeper; the
+/// account is deleted either way.
 pub(super) async fn delete(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let caller = authorize(&state, req).await?;
-    let _writes = state.sync_writes.write().await;
+    let _writes = lock_account(&state, caller.account.id).await?;
     let fresh = current(&state, &caller).await?;
     purge_and_delete(&state, &fresh).await?;
     no_content()
 }
 
 /// Purges `account`'s client id and any pending rotation id (both
-/// attempted), then deletes the account. If a purge fails the account stays,
-/// so it can be retried. Call it holding [`AppState::sync_writes`]
-/// exclusively, with `account` read under it (the API's `delete`, the
-/// operator's `admin delete`).
+/// attempted), then deletes the account. A purge that fails is noted in
+/// `pending_purges` for the sweeper, not left to the caller. Call it holding
+/// [`lock_account`]'s guards, with `account` read under them (the API's
+/// `delete`, the operator's `admin delete`).
 pub(crate) async fn purge_and_delete(state: &AppState, account: &Account) -> Result<(), ApiError> {
-    purge_account_data(state, account).await?;
+    purge_account_data(state, account, "delete").await?;
     state.db.delete_account(account.id).await?;
     Ok(())
 }
 
 /// Purges `account`'s client id and any pending rotation id, attempting
-/// both; an error if either failed. Under [`AppState::sync_writes`]
-/// exclusively, as [`purge_and_delete`].
+/// both through [`purge_or_defer`] (`reason` is what a pending purge is
+/// noted as); an error only if a failed purge couldn't be noted. Under
+/// [`lock_account`]'s guards, as [`purge_and_delete`].
 pub(crate) async fn purge_account_data(
     state: &AppState,
     account: &Account,
+    reason: &'static str,
 ) -> Result<(), ApiError> {
     let pending = state
         .db
         .rotation(account.id)
         .await?
         .map(|r| r.pending_client_id);
-    let current = purge(state, account.client_id).await;
+    let current = purge_or_defer(state, account.client_id, reason).await;
     let pending = match pending {
-        Some(id) => purge(state, id).await,
+        Some(id) => purge_or_defer(state, id, reason).await,
         None => Ok(()),
     };
     current.and(pending)

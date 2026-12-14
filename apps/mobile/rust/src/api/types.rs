@@ -945,6 +945,8 @@ impl std::fmt::Debug for SessionConfigDto {
 #[derive(Clone, PartialEq)]
 pub struct SignedInDto {
     pub token: String,
+    /// The account's stable id; null from a server older than 0.6.
+    pub uid: Option<String>,
     pub client_id: String,
     pub key_format: u8,
 }
@@ -953,6 +955,7 @@ impl std::fmt::Debug for SignedInDto {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SignedInDto")
             .field("token", &"<redacted>")
+            .field("uid", &self.uid)
             .field("client_id", &self.client_id)
             .field("key_format", &self.key_format)
             .finish()
@@ -963,6 +966,7 @@ impl From<core::account::SignedIn> for SignedInDto {
     fn from(s: core::account::SignedIn) -> Self {
         SignedInDto {
             token: s.session.as_str().to_string(),
+            uid: s.uid.map(|u| u.to_string()),
             client_id: s.client_id.to_string(),
             key_format: s.key_format as u8,
         }
@@ -994,6 +998,8 @@ impl From<core::account::ServerInfo> for ServerInfoDto {
 pub struct MeDto {
     pub email: String,
     pub email_verified: bool,
+    /// The account's stable id; null from a server older than 0.6.
+    pub uid: Option<String>,
     pub client_id: String,
     pub key_format: u8,
 }
@@ -1003,6 +1009,7 @@ impl From<core::account::Me> for MeDto {
         MeDto {
             email: m.email,
             email_verified: m.email_verified,
+            uid: m.uid.map(|u| u.to_string()),
             client_id: m.client_id.to_string(),
             key_format: m.key_format,
         }

@@ -53,6 +53,9 @@ abstract class EngineApi {
   /// other server fail with `upload_pending` (except a keep-remote join).
   Future<String?> pendingUpload();
 
+  /// Whether this device holds a live task or list.
+  bool hasLocalData();
+
   /// The canonical form of a server URL. Throws [PrioException]
   /// (`invalid_input`) with the reason.
   String normalizeServer(String url);
@@ -262,6 +265,9 @@ class RustEngineApi implements EngineApi {
   @override
   Future<CommandOutputDto> exec(CommandDto cmd) =>
       _guardAsync(() => rust.exec(cmd: cmd));
+
+  @override
+  bool hasLocalData() => _guard(rust.hasLocalData);
 
   @override
   List<ListSummaryDto> lists(String today) =>

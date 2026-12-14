@@ -683,4 +683,35 @@ void main() {
     );
     expect(app.settings.mode, DeviceMode.synced);
   });
+
+  testWidgets('other_account_dialog_shows_the_copy', (tester) async {
+    final engine = _engine()..hasLocalDataResult = true;
+    final app = await pumpPrio(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      lastClientId: '33333333-3333-4333-8333-333333333333',
+    );
+    app.settings.lastEmail = 'first@example.test';
+    await _tapText(tester, 'Sign in');
+    await _fill(tester, email: 'me@example.com');
+    await _tap(tester, _submit);
+    expect(find.text('This device has tasks from another account'), findsOne);
+    expect(
+      find.text(
+        'The tasks on this device last synced with first@example.test. '
+        'What should happen to them before you sign in to me@example.com?',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Add them to me@example.com'), findsOneWidget);
+    expect(find.text('Remove them from this device'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    // Nothing was checked or cleared before the answer.
+    expect(engine.callsTo('checkSessionKey'), isEmpty);
+    expect(engine.callsTo('clear'), isEmpty);
+    await _tapText(tester, 'Cancel');
+    expect(engine.callsTo('logout'), hasLength(1));
+    expect(app.settings.mode, DeviceMode.welcome);
+  });
 }

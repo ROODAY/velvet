@@ -66,6 +66,8 @@ zero or an unparsable value is a start-up error naming the variable.
 | `ARGON2_M_KIB`               | `19456` | Argon2id memory cost; can't be set below the default. |
 | `ARGON2_T`                   | `2`     | Argon2id iterations; can't be set below the default. |
 | `ARGON2_P`                   | `1`     | Argon2id parallelism; can't be set below the default. |
+| `HASH_CONCURRENCY`           | CPU count, at least `2` | Password hashes running at once; each needs `ARGON2_M_KIB` of memory. A request that waits over 5 seconds for a slot gets `503` with `Retry-After: 5`; sign-in and password changes then show a "busy" message to try again. |
+| `SYNC_WRITE_BUDGET_MIB`      | `256`   | Memory, in MiB, that sync uploads (add-version, add-snapshot) may hold at once. An upload takes about its size, or all of it when it declares none; one that waits over 5 seconds gets `503` with `Retry-After: 5`; periodic sync tries again on its own. |
 | `REQUIRE_EMAIL_CONFIRMATION` | `true`  | `true`/`false`. Only meaningful with SMTP: an account must confirm its address before it signs in or syncs. |
 
 Raising the Argon2 costs never breaks existing passwords: each hash carries its own parameters.
@@ -192,6 +194,10 @@ install upgrades through prio-server 0.4.x first, as described
 [in the v0.4.0 guide](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
 
 ### Upgrading the account database
+
+0.6.0 moves it to schema version 4 (a stable id per account). After that, 0.5.0 refuses the
+database ("the database has schema version 4; this build knows up to 3"), so take a backup first.
+Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-05).
 
 0.5.0 moves `prio-server.sqlite3` to schema version 3 on its first start. It refuses to start if
 an account is still on key format 1 ("the database has accounts on key format 1; upgrade through

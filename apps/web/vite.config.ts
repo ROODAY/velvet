@@ -1,4 +1,6 @@
 import react from "@vitejs/plugin-react";
+import license from "rollup-plugin-license";
+import path from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
@@ -21,7 +23,19 @@ const devCsp: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [react(), devCsp],
+  plugins: [
+    react(),
+    devCsp,
+    // Third-party JavaScript notices for the bundle, served next to the app (linked from Settings > About).
+    {
+      ...license({
+        thirdParty: {
+          output: { file: path.join(import.meta.dirname, "dist", "licenses-npm.txt") },
+        },
+      }),
+      apply: "build",
+    },
+  ],
   worker: { format: "es" },
   // The CSP has no data: in font-src, so never inline assets.
   build: { assetsInlineLimit: 0, target: "es2022" },

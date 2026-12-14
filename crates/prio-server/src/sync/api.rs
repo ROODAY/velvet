@@ -11,8 +11,9 @@
 //! the gate (`crate::gate`) in front of them decides which ids get that far,
 //! and marks writes it refuses with [`WriteBlocked`]. Writes for an account
 //! re-check that decision once the body is in (`gate::recheck_write`),
-//! holding `AppState::sync_writes` shared until they are written, since key
-//! rotation may have changed it meanwhile.
+//! holding their client id's lock (`AppState::sync_writes`) shared until they
+//! are written, since key rotation may have changed it meanwhile. The memory
+//! budget is taken before that lock, never after.
 //!
 //! The core's storage transactions are `!Send`, so its calls can't be awaited
 //! in an axum handler. Each runs on a blocking thread, driven there by
@@ -127,6 +128,10 @@ async fn add_version(
     if content_type(&headers) != HISTORY_SEGMENT_CONTENT_TYPE {
         return bad_request("Bad content-type");
     }
+    let budget = match write_budget(&state, &headers).await {
+        Ok(permits) => permits,
+        Err(resp) => return resp,
+    };
     let body = match read_body(body).await {
         Ok(body) => body,
         Err(resp) => return resp,
@@ -134,7 +139,7 @@ async fn add_version(
     if body.is_empty() {
         return bad_request("Empty body");
     }
-    let _writes = state.sync_writes.read().await;
+    let writes = state.sync_writes.write_for(client_id).await;
     // Pushed after the upload: the account's other sessions, unless this is
     // a rotation's pending id, which only the rotating device uses.
     let push = match recheck_write(&state, account, sender, client_id).await {
@@ -143,7 +148,7 @@ async fn add_version(
     };
 
     let core = state.clone();
-    let result = on_core(move || async move {
+    let result = on_core_holding((budget, writes), move || async move {
         let server = &core.sync;
         loop {
             return match server
@@ -262,6 +267,10 @@ async fn add_snapshot(
     if content_type(&headers) != SNAPSHOT_CONTENT_TYPE {
         return bad_request("Bad content-type");
     }
+    let budget = match write_budget(&state, &headers).await {
+        Ok(permits) => permits,
+        Err(resp) => return resp,
+    };
     let body = match read_body(body).await {
         Ok(body) => body,
         Err(_) => return bad_request("Snapshot over maximum allowed size"),
@@ -269,12 +278,12 @@ async fn add_snapshot(
     if body.is_empty() {
         return bad_request("No snapshot supplied");
     }
-    let _writes = state.sync_writes.read().await;
+    let writes = state.sync_writes.write_for(client_id).await;
     if let Err(resp) = recheck_write(&state, account, sender, client_id).await {
         return resp;
     }
     let core = state.clone();
-    let result = on_core(move || async move {
+    let result = on_core_holding((budget, writes), move || async move {
         core.sync
             .add_snapshot(client_id, version_id, body.to_vec())
             .await
@@ -325,6 +334,24 @@ where
         .map_err(|e| ServerError::Other(anyhow::anyhow!("sync task failed: {e}")))?
 }
 
+/// [`on_core`] with `held` (the write's budget permit and client lock) moved
+/// into the blocking call: dropped only when the write ends, even if the
+/// request is dropped first, so a rotation or delete waiting on the client's
+/// lock can't purge under a write that is still running.
+async fn on_core_holding<G, F, Fut, T>(held: G, f: F) -> Result<T, ServerError>
+where
+    G: Send + 'static,
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, ServerError>>,
+    T: Send + 'static,
+{
+    on_core(move || async move {
+        let _held = held;
+        f().await
+    })
+    .await
+}
+
 /// The media type without parameters, as actix-web's `content_type()`; `""`
 /// if missing.
 fn content_type(headers: &HeaderMap) -> &str {
@@ -334,6 +361,39 @@ fn content_type(headers: &HeaderMap) -> &str {
         .and_then(|v| v.split(';').next())
         .map(str::trim)
         .unwrap_or("")
+}
+
+/// Takes a write's share of `SYNC_WRITE_BUDGET_MIB` before its body is read:
+/// one permit per MiB of `Content-Length` (at least one, at most the whole
+/// budget), or the whole budget when the length isn't declared. `503 busy`
+/// with `Retry-After: 5` if they don't come free within `permit_wait`.
+async fn write_budget(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<tokio::sync::OwnedSemaphorePermit, Response> {
+    const MIB: u64 = 1024 * 1024;
+    let budget = state.cfg.limits.sync_write_budget_mib;
+    let declared = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    let permits = match declared {
+        Some(len) => u32::try_from(len.div_ceil(MIB).max(1))
+            .unwrap_or(u32::MAX)
+            .min(budget),
+        None => budget,
+    };
+    let wait = state.cfg.limits.permit_wait;
+    match tokio::time::timeout(wait, state.write_budget.clone().acquire_many_owned(permits)).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) => Err(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Err(_) => {
+            let mut resp = (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response();
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            Err(resp)
+        }
+    }
 }
 
 /// The whole body, or a `400` past [`MAX_SIZE`] (or if reading it fails).
@@ -375,6 +435,41 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::CONTENT_TYPE, HeaderValue::from_static(v));
         h
+    }
+
+    /// A dropped request must not free its client's lock while the blocking
+    /// write still runs: rotation and delete would purge under it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_write_still_holds_the_clients_lock_until_it_ends() {
+        use std::time::Duration;
+        let locks = Arc::new(crate::locks::ClientLocks::default());
+        let client = Uuid::new_v4();
+        let guard = locks.write_for(client).await;
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
+        let request = tokio::spawn(on_core_holding(guard, move || async move {
+            let _ = started_tx.send(());
+            let _ = wait.await;
+            Ok(())
+        }));
+        started.await.unwrap();
+        // The request is dropped (the client went away) mid-write.
+        request.abort();
+        let _ = request.await;
+        let l = locks.clone();
+        let mut rotation = tokio::spawn(async move { l.exclusive(&[client]).await.len() });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), &mut rotation)
+                .await
+                .is_err(),
+            "exclusive got the id while the write still ran"
+        );
+        release.send(()).unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(5), rotation)
+            .await
+            .expect("exclusive proceeds once the write ends")
+            .unwrap();
+        assert_eq!(got, 1);
     }
 
     #[test]

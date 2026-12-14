@@ -97,21 +97,27 @@ class Rig {
   Future<DoneStep> _signIn(
     Future<SignInStep> Function() start,
     SignInChoice? choice,
+    SignInChoice? otherAccount,
   ) {
     steps.clear();
     return answerSteps(
       () => accounts.signInOp(start),
       (c) => accounts.signInOp(() => signIn.continueWith(c)),
       choice: choice,
+      otherAccount: otherAccount,
       seen: steps,
     );
   }
 
   /// Signs in with a setup [code] as the Sign in screen does
   /// (`SignIn.redeemCode`), answering each step: the words are saved,
-  /// [choice] answers a question, an upload step uploads.
-  Future<DoneStep> signInWithCode(String code, {SignInChoice? choice}) =>
-      _signIn(() => signIn.redeemCode(code), choice);
+  /// [choice] answers a question, [otherAccount] answers "this device has
+  /// tasks from another account", an upload step uploads.
+  Future<DoneStep> signInWithCode(
+    String code, {
+    SignInChoice? choice,
+    SignInChoice? otherAccount,
+  }) => _signIn(() => signIn.redeemCode(code), choice, otherAccount);
 
   /// Signs up on [on] (default [server]), likewise.
   Future<DoneStep> signUp(
@@ -119,9 +125,11 @@ class Rig {
     String password, {
     String? on,
     SignInChoice? choice,
+    SignInChoice? otherAccount,
   }) => _signIn(
     () => signIn.signup(on ?? server, email, password, null),
     choice,
+    otherAccount,
   );
 
   /// Signs in with a password on [server], likewise.
@@ -129,7 +137,12 @@ class Rig {
     String email,
     String password, {
     SignInChoice? choice,
-  }) => _signIn(() => signIn.login(server, email, password), choice);
+    SignInChoice? otherAccount,
+  }) => _signIn(
+    () => signIn.login(server, email, password),
+    choice,
+    otherAccount,
+  );
 
   /// One sync through the stored session, as the bridge reports it.
   Future<SyncResultDto> syncSession() =>

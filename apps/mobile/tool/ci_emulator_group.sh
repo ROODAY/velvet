@@ -36,7 +36,7 @@ tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
     # The whole directory (tests that need the CLI skip without a key; perf
     # only runs in its own group).
     integration)
-      run 900 flutter test -r expanded integration_test --dart-define=SYNC_URL=http://10.0.2.2:8080
+      run 1500 flutter test -r expanded integration_test --dart-define=SYNC_URL=http://10.0.2.2:8080
       ;;
     smoke-reminders)
       scenario 600 smoke

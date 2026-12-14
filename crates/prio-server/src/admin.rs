@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::accounts::api::new_client_id;
 use crate::accounts::db::{Account, DbError, EmailPurpose};
-use crate::accounts::rotation::purge_and_delete;
+use crate::accounts::rotation::{lock_account, purge_and_delete};
 use crate::accounts::secret::{dummy_hash, normalize_email};
 use crate::{AppState, Config, PrioServer, SignupMode, mail, ms, now_ms};
 
@@ -193,13 +193,19 @@ async fn delete(
             account.email
         ));
     }
-    // The running server's `sync_writes` lock is in its own process and
-    // doesn't order this against its writes; SQLite's locking does. Each
+    // The running server's `sync_writes` locks are in its own process and
+    // don't order this against its writes (they only order this against
+    // itself); SQLite's locking does. Each
     // purge is one `BEGIN IMMEDIATE` transaction, which waits (busy timeout)
     // for a write in progress to commit, so no write lands half-purged. A
     // write the server lets through between the purges and the account's
     // deletion can still leave rows under the old id: `orphans` lists them.
-    let _writes = state.sync_writes.write().await;
+    let _writes = lock_account(state, account.id).await.map_err(|_| {
+        format!(
+            "Deleting {} failed (see the error above); run it again.",
+            account.email
+        )
+    })?;
     // Read again under the lock, as the API's delete does.
     let account = find(state, &account.email).await?;
     purge_and_delete(state, &account).await.map_err(|_| {

@@ -115,7 +115,10 @@ docker compose exec server prio-server admin <command>
 | `orphans` | Ids with sync data that no account owns. |
 
 [`deploy/server/README.md`](../deploy/server/README.md) has every option and
-setting, including rate limits and link lifetimes.
+setting, including rate limits, link lifetimes and the memory bounds
+`HASH_CONCURRENCY` (password hashes at once) and `SYNC_WRITE_BUDGET_MIB`
+(memory for sync uploads, 256 MiB by default). Past them, requests wait up to
+5 seconds and then get `503`.
 
 ## Add devices
 
@@ -221,10 +224,35 @@ docker compose up -d
 
 - **prio-web and prio-server:** pick the newest version from
   [Releases](https://github.com/ROODAY/prio/releases), and take a backup first.
-  Use the same version for both. From 0.4, read
-  [Upgrading from 0.4](#upgrading-from-04) first.
+  Use the same version for both. From 0.5, read
+  [Upgrading from 0.5](#upgrading-from-05) first; from 0.4, read
+  [Upgrading from 0.4](#upgrading-from-04) too.
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
+
+## Upgrading from 0.5
+
+0.6.0 moves the account database to schema version 4 (each account gets a
+stable id) on its first start. That is one-way: 0.5.0 can't open it afterwards
+("the database has schema version 4; this build knows up to 3").
+
+1. **Stop the server and back up the `sync-data` volume** (see
+   [Backups](#backups)). This is the way back: to roll back, restore the backup
+   and run 0.5.0 again. Changes made after the upgrade are lost then.
+2. **Change both image tags** in `docker-compose.yml` to `0.6.0`, then
+   `docker compose pull` and `docker compose up -d`.
+3. **Check:** `docker compose logs server` shows `prio-server listening` and no
+   error, `docker compose exec server prio-server admin list` shows your
+   accounts, and your devices sync. 0.6.0 only adds fields to its replies (an
+   account's `uid`), so a 0.5 client reads them fine; that hasn't been
+   exercised against real 0.5 devices, so update your devices along with the
+   server.
+
+0.6.0 also adds two memory limits, `HASH_CONCURRENCY` and
+`SYNC_WRITE_BUDGET_MIB` (see [Run your server](#run-your-server)). Past them a
+request waits up to 5 seconds, then gets `503` with `Retry-After: 5`. Periodic
+sync tries again on its own; an account action (signing in, changing a
+password) shows a "busy" message and you try again.
 
 ## Upgrading from 0.4
 

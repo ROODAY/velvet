@@ -17,7 +17,7 @@
 //! email_unconfirmed` everywhere but `logout` and `verify/resend`, and
 //! signing in to an unconfirmed account answers as a wrong password.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,6 +49,8 @@ use crate::{AppState, mail, ms};
 /// Most bytes in a request body.
 pub const MAX_BODY: usize = 16 * 1024;
 
+/// The key format every account is on; re-exported so the handlers (and
+/// `rotation`) answer with it without reaching into `db`.
 pub(crate) use super::db::KEY_FORMAT;
 
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
@@ -137,6 +139,7 @@ fn message(code: &str) -> &'static str {
         "token_invalid" => "The link is invalid, used or expired.",
         "body_too_large" => "The request body is too large.",
         "bad_request" => "The request body isn't valid JSON for this call.",
+        "busy" => "The server is busy. Try again in a few seconds.",
         _ => "The server failed.",
     }
 }
@@ -251,7 +254,9 @@ pub(super) async fn read_json<T: DeserializeOwned>(body: Body) -> Result<T, ApiE
 }
 
 /// The client's IP for rate limits: the rightmost `X-Forwarded-For` entry
-/// with `TRUST_FORWARDED`, else the socket peer.
+/// with `TRUST_FORWARDED`, else the socket peer. IPv6 addresses are keyed by
+/// their /64 (`2001:db8:1:2::/64`), IPv4-mapped ones as IPv4; a forwarded
+/// value that isn't an IP is kept as it is.
 pub(super) fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extensions) -> String {
     if trust_forwarded {
         let forwarded = headers
@@ -263,12 +268,28 @@ pub(super) fn client_ip(trust_forwarded: bool, headers: &HeaderMap, ext: &Extens
             .map(str::trim)
             .filter(|ip| !ip.is_empty());
         if let Some(ip) = forwarded {
-            return ip.to_string();
+            return ip
+                .parse::<IpAddr>()
+                .map_or_else(|_| ip.to_string(), rate_limit_key);
         }
     }
     ext.get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(addr)| addr.ip().to_string())
+        .map(|ConnectInfo(addr)| rate_limit_key(addr.ip()))
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// IPv4 as is; IPv4-mapped IPv6 as its IPv4; other IPv6 as its /64.
+fn rate_limit_key(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let masked = Ipv6Addr::from(u128::from(v6) & (!0u128 << 64));
+                format!("{masked}/64")
+            }
+        },
+    }
 }
 
 /// Counts a try against `key`: `429 rate_limited` past `limit` per `window`.
@@ -297,18 +318,47 @@ pub(super) async fn blocking<T: Send + 'static>(
     })
 }
 
-async fn hash(state: &AppState, password: String) -> Result<String, ApiError> {
-    let limits = state.cfg.limits.clone();
-    blocking(move || hash_password(&password, &limits))
-        .await?
-        .map_err(|e| {
-            error!(error = %e, "account API: hashing failed");
-            ApiError::internal()
-        })
+/// `503 busy` with `Retry-After: 5`, for when no permit came free in time.
+fn busy() -> ApiError {
+    ApiError {
+        retry_after: Some(5),
+        ..ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "busy")
+    }
 }
 
-async fn verify(password: String, phc: String) -> Result<bool, ApiError> {
-    blocking(move || verify_password(&password, &phc)).await
+/// Waits for a hashing permit for up to `Limits::permit_wait`. The permit is
+/// owned so it can move into the blocking task: it must outlive a cancelled
+/// request, since the Argon2 run (and its memory) does.
+async fn hash_permit(state: &AppState) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
+    let acquire = state.hash_permits.clone().acquire_owned();
+    match tokio::time::timeout(state.cfg.limits.permit_wait, acquire).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) => Err(ApiError::internal()),
+        Err(_) => Err(busy()),
+    }
+}
+
+async fn hash(state: &AppState, password: String) -> Result<String, ApiError> {
+    let limits = state.cfg.limits.clone();
+    let permit = hash_permit(state).await?;
+    blocking(move || {
+        let _permit = permit; // released when the hash is done, not when the request is
+        hash_password(&password, &limits)
+    })
+    .await?
+    .map_err(|e| {
+        error!(error = %e, "account API: hashing failed");
+        ApiError::internal()
+    })
+}
+
+async fn verify(state: &AppState, password: String, phc: String) -> Result<bool, ApiError> {
+    let permit = hash_permit(state).await?;
+    blocking(move || {
+        let _permit = permit;
+        verify_password(&password, &phc)
+    })
+    .await
 }
 
 /// `400` with the password rule `password` breaks.
@@ -358,13 +408,13 @@ pub(super) async fn check_password(
     let ip = client_ip(state.cfg.trust_forwarded, &parts.headers, &parts.extensions);
     let key = format!("login:{ip}:{}", account.email);
     limit(state, &key, state.cfg.limits.rate_login_per_min, MINUTE)?;
-    if !verify(password, account.password_hash.clone()).await? {
+    if !verify(state, password, account.password_hash.clone()).await? {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_password"));
     }
     Ok(())
 }
 
-/// `{token, client_id, key_format}` for a new device session.
+/// `{token, uid, client_id, key_format}` for a new device session.
 pub(super) async fn device_session(
     state: &AppState,
     account: &Account,
@@ -386,6 +436,7 @@ pub(super) async fn device_session(
         status,
         json!({
             "token": token,
+            "uid": account.uid,
             "client_id": account.client_id,
             "key_format": account.key_format,
         }),
@@ -493,7 +544,13 @@ async fn decoy_signup(
     }
     json(
         StatusCode::CREATED,
-        json!({ "token": token, "client_id": decoy.client_id, "key_format": KEY_FORMAT }),
+        json!({
+            "token": token,
+            // Random per answer and not stored: a decoy has no account.
+            "uid": new_client_id(),
+            "client_id": decoy.client_id,
+            "key_format": KEY_FORMAT,
+        }),
     )
 }
 
@@ -544,7 +601,7 @@ async fn login(State(state): State<Arc<AppState>>, req: Request) -> ApiResult {
     let phc = account
         .as_ref()
         .map_or_else(|| state.dummy_hash.clone(), |a| a.password_hash.clone());
-    let matched = verify(body.password, phc).await?;
+    let matched = verify(&state, body.password, phc).await?;
     // An unconfirmed account answers as a wrong password.
     let Some(account) = account.filter(|a| matched && !state.unconfirmed(a)) else {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong_credentials"));
@@ -573,6 +630,7 @@ async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult
         json!({
             "email": a.email,
             "email_verified": a.email_verified,
+            "uid": a.uid,
             "client_id": a.client_id,
             "key_format": a.key_format,
             // 0.4 clients require this field; remove at 1.0.
@@ -738,6 +796,18 @@ fn token_invalid() -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, "token_invalid")
 }
 
+/// Marks the account's address confirmed, holding its client id's lock
+/// shared (not across Argon2), so the sweeper's exclusive section can't
+/// interleave.
+async fn confirm_address(state: &AppState, account_id: i64) -> Result<(), ApiError> {
+    let _writes = match state.db.account_by_id(account_id).await? {
+        Some(account) => Some(state.sync_writes.write_for(account.client_id).await),
+        None => None,
+    };
+    state.db.set_verified(account_id, true).await?;
+    Ok(())
+}
+
 /// `POST verify {token}`: the verification link confirms the address.
 async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResult {
     let body: TokenOnly = read_json(body).await?;
@@ -746,11 +816,7 @@ async fn verify_email(State(state): State<Arc<AppState>>, body: Body) -> ApiResu
         .take_email_token(&body.token, EmailPurpose::Verify, state.now_ms())
         .await?
         .ok_or_else(token_invalid)?;
-    {
-        // Shared, so the sweeper's exclusive section can't interleave.
-        let _writes = state.sync_writes.read().await;
-        state.db.set_verified(taken.account_id, true).await?;
-    }
+    confirm_address(&state, taken.account_id).await?;
     no_content()
 }
 
@@ -832,11 +898,7 @@ async fn reset_confirm(State(state): State<Arc<AppState>>, body: Body) -> ApiRes
         .ok_or_else(token_invalid)?;
     let phc = hash(&state, body.new_password).await?;
     state.db.set_password(taken.account_id, &phc).await?;
-    {
-        // Shared (not across Argon2), so the sweeper can't interleave.
-        let _writes = state.sync_writes.read().await;
-        state.db.set_verified(taken.account_id, true).await?;
-    }
+    confirm_address(&state, taken.account_id).await?;
     state.db.revoke_sessions(taken.account_id, None).await?;
     state
         .db
@@ -872,10 +934,54 @@ mod tests {
         let h = forwarded(&["1.1.1.1", "3.3.3.3 "]);
         assert_eq!(client_ip(true, &h, &peer("10.0.0.1")), "3.3.3.3");
         // Trusted but missing: the peer.
-        assert_eq!(client_ip(true, &HeaderMap::new(), &peer("::1")), "::1");
+        assert_eq!(client_ip(true, &HeaderMap::new(), &peer("::1")), "::/64");
         assert_eq!(
             client_ip(false, &HeaderMap::new(), &Extensions::new()),
             "unknown"
+        );
+    }
+
+    #[test]
+    fn ipv6_peers_share_a_key_per_64() {
+        let a = client_ip(false, &HeaderMap::new(), &peer("2001:db8:1:2::1"));
+        assert_eq!(a, "2001:db8:1:2::/64");
+        assert_eq!(
+            client_ip(false, &HeaderMap::new(), &peer("2001:db8:1:2:ffff::9")),
+            a
+        );
+        assert_ne!(
+            client_ip(false, &HeaderMap::new(), &peer("2001:db8:1:3::1")),
+            a
+        );
+        let none = Extensions::new();
+        assert_eq!(
+            client_ip(true, &forwarded(&["2001:db8:1:2::1"]), &none),
+            "2001:db8:1:2::/64"
+        );
+        assert_eq!(
+            client_ip(true, &forwarded(&["1.1.1.1, 2001:db8:1:2:ffff::9"]), &none),
+            "2001:db8:1:2::/64"
+        );
+        assert_eq!(
+            client_ip(true, &forwarded(&["2001:db8:1:3::1"]), &none),
+            "2001:db8:1:3::/64"
+        );
+        // Unparseable forwarded values are kept as they are.
+        assert_eq!(
+            client_ip(true, &forwarded(&["not-an-ip"]), &none),
+            "not-an-ip"
+        );
+    }
+
+    #[test]
+    fn ipv4_mapped_peers_are_keyed_as_ipv4() {
+        assert_eq!(
+            client_ip(false, &HeaderMap::new(), &peer("::ffff:192.0.2.1")),
+            "192.0.2.1"
+        );
+        assert_eq!(
+            client_ip(true, &forwarded(&["::ffff:192.0.2.1"]), &Extensions::new()),
+            "192.0.2.1"
         );
     }
 

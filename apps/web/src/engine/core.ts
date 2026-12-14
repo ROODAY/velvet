@@ -168,6 +168,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     rejoin,
     uploadSession: (cfg) => prio.uploadSession(J(cfg)),
     pendingUpload,
+    hasLocalData: () => Promise.resolve(prio.hasLocalData()),
+    clear: () => prio.clear(),
   });
 
   async function syncOnce() {

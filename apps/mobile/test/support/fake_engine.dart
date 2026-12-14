@@ -180,6 +180,15 @@ class FakeEngineApi implements EngineApi {
     });
   }
 
+  /// [hasLocalData]'s answer.
+  bool hasLocalDataResult = false;
+
+  @override
+  bool hasLocalData() {
+    calls.add('hasLocalData');
+    return hasLocalDataResult;
+  }
+
   @override
   List<ListSummaryDto> lists(String today) {
     calls.add('lists:$today');

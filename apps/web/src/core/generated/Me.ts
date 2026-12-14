@@ -3,4 +3,8 @@
 /**
  * `GET me`.
  */
-export type Me = { email: string, email_verified: boolean, client_id: string, key_format: number, };
+export type Me = { email: string, email_verified: boolean, 
+/**
+ * The account's stable id (`None` from a server older than 0.6).
+ */
+uid?: string, client_id: string, key_format: number, };

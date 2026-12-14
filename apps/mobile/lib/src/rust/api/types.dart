@@ -294,12 +294,16 @@ class ListViewDto {
 class MeDto {
   final String email;
   final bool emailVerified;
+
+  /// The account's stable id; null from a server older than 0.6.
+  final String? uid;
   final String clientId;
   final int keyFormat;
 
   const MeDto({
     required this.email,
     required this.emailVerified,
+    this.uid,
     required this.clientId,
     required this.keyFormat,
   });
@@ -308,6 +312,7 @@ class MeDto {
   int get hashCode =>
       email.hashCode ^
       emailVerified.hashCode ^
+      uid.hashCode ^
       clientId.hashCode ^
       keyFormat.hashCode;
 
@@ -318,6 +323,7 @@ class MeDto {
           runtimeType == other.runtimeType &&
           email == other.email &&
           emailVerified == other.emailVerified &&
+          uid == other.uid &&
           clientId == other.clientId &&
           keyFormat == other.keyFormat;
 }
@@ -758,17 +764,22 @@ class SessionInfoDto {
 /// A new device session (`signup`, `login`, `redeem`). `Debug` hides the token.
 class SignedInDto {
   final String token;
+
+  /// The account's stable id; null from a server older than 0.6.
+  final String? uid;
   final String clientId;
   final int keyFormat;
 
   const SignedInDto({
     required this.token,
+    this.uid,
     required this.clientId,
     required this.keyFormat,
   });
 
   @override
-  int get hashCode => token.hashCode ^ clientId.hashCode ^ keyFormat.hashCode;
+  int get hashCode =>
+      token.hashCode ^ uid.hashCode ^ clientId.hashCode ^ keyFormat.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -776,6 +787,7 @@ class SignedInDto {
       other is SignedInDto &&
           runtimeType == other.runtimeType &&
           token == other.token &&
+          uid == other.uid &&
           clientId == other.clientId &&
           keyFormat == other.keyFormat;
 }

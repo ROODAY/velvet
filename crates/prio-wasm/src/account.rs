@@ -70,6 +70,7 @@ fn signed_in(s: SignedIn) -> String {
         "token": s.session.as_str(),
         "client_id": s.client_id,
         "key_format": format_number(s.key_format),
+        "uid": s.uid,
     })
     .to_string()
 }

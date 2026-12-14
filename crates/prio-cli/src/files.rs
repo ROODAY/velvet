@@ -5,6 +5,9 @@
 //! - `account.json`: `{server, email, client_id, key_format}`, no secrets.
 //! - `server.url`: the sync server, then the time of the last move check.
 //! - `last_client_id`: the account this replica last synced with.
+//! - `last_account.json`: `{uid, email}` of the account this device last
+//!   signed in to (`uid` is absent when its server sent none), for the
+//!   cross-account question.
 //! - `encryption.key.pending`: during `prio key rotate`, from just before
 //!   the commit until its outcome is known, the new key and the client ids
 //!   (secret).
@@ -23,6 +26,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const LAST_CLIENT_FILE: &str = "last_client_id";
+/// `{uid, email}`: the account this device last signed in to.
+pub const LAST_ACCOUNT_FILE: &str = "last_account.json";
 /// The server setting: its URL, then the time of the last move check.
 pub const SERVER_FILE: &str = "server.url";
 pub const SESSION_FILE: &str = "session.token";
@@ -35,12 +40,13 @@ pub const TASKWARRIOR_RC_FILE: &str = "taskwarrior.rc";
 pub const TASKWARRIOR_FILE: &str = "taskwarrior.json";
 
 /// Every file of the CLI's own in the data dir.
-pub const CLI_FILES: [&str; 8] = [
+pub const CLI_FILES: [&str; 9] = [
     SESSION_FILE,
     ENCRYPTION_KEY_FILE,
     PENDING_KEY_FILE,
     ACCOUNT_FILE,
     LAST_CLIENT_FILE,
+    LAST_ACCOUNT_FILE,
     SERVER_FILE,
     TASKWARRIOR_RC_FILE,
     TASKWARRIOR_FILE,
@@ -114,6 +120,30 @@ pub fn read_last_client(dir: &Path) -> Option<uuid::Uuid> {
 pub fn write_last_client(dir: &Path, id: uuid::Uuid) {
     if let Err(e) = std::fs::write(dir.join(LAST_CLIENT_FILE), id.to_string()) {
         eprintln!("warning: cannot write {LAST_CLIENT_FILE}: {:?}", e.kind());
+    }
+}
+
+/// `last_account.json`: the account this device last signed in to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastAccount {
+    /// Absent when the server sent none (a 0.5 server).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<uuid::Uuid>,
+    pub email: String,
+}
+
+pub fn read_last_account(dir: &Path) -> Option<LastAccount> {
+    let text = std::fs::read_to_string(dir.join(LAST_ACCOUNT_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Best effort, like [`write_last_client`].
+pub fn write_last_account(dir: &Path, a: &LastAccount) {
+    let written = serde_json::to_string(a)
+        .map_err(|e| anyhow!("{e}"))
+        .and_then(|t| write_private(dir, LAST_ACCOUNT_FILE, "last account file", &t));
+    if let Err(e) = written {
+        eprintln!("warning: {e}");
     }
 }
 

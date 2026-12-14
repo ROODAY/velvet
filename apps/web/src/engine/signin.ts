@@ -12,7 +12,20 @@ import { type SessionConfig, pendingOutcome } from "./session";
 import type { AccountRecord, Settings } from "./settings";
 
 /** A new session, as the core's `signup`, `login` and `redeem` give it. */
-export type Signed = { token: string; client_id: string; key_format: number };
+export type Signed = { token: string; client_id: string; key_format: number; uid?: string | null };
+
+/**
+ * Whether to ask what happens to this device's tasks before signing in to another account (the CLI's
+ * `asks_about_other_account`): only when the device has local data; both uids known: they differ; else the last
+ * client id differs from the account's, unless `sameEmailAndServer` (the stored account's email, ignoring case, and
+ * server are the ones being signed in to: a key replacement elsewhere changed the client id, not the account). A
+ * never-synced device never asks.
+ */
+export function asksAboutOtherAccount(hasLocal: boolean, lastUid: string | null, lastClient: string | null, uid: string | null, clientId: string, sameEmailAndServer: boolean): boolean {
+  if (!hasLocal) return false;
+  if (lastUid !== null && uid !== null) return lastUid !== uid;
+  return !sameEmailAndServer && lastClient !== null && lastClient !== clientId;
+}
 
 /** What `parsePairCode` reads: a pairing code. */
 export type PairCode = { kind: "pair"; server: string; grant: string; key: string };
@@ -40,6 +53,10 @@ export type SignInDeps = {
   rejoin(cfg: SessionConfig): Promise<{ applied: number }>;
   uploadSession(cfg: SessionConfig): Promise<unknown>;
   pendingUpload(): Promise<string | null>;
+  /** This device holds a live task or list. */
+  hasLocalData(): Promise<boolean>;
+  /** Empties this device's tasks (what sign-out with removal does). */
+  clear(): Promise<void>;
 };
 
 /** "N changes from this device were added after the key change." */
@@ -70,6 +87,14 @@ type Pending = {
   email: string;
   signed: Signed;
   signup: boolean;
+  /** The account's id on the server, when it sent one. */
+  uid: string | null;
+  /** "Remove them from this device" was chosen: cleared once the key is verified. */
+  removeLocal?: boolean;
+  /** The pairing code's key, kept while the other-account question waits. */
+  given?: string | null;
+  /** This device's tasks were cleared by this sign-in. */
+  cleared?: boolean;
   /** The server requires a confirmed address (`info.email_confirmation`); only asked on signup. */
   confirmation: boolean;
   /** The account as stored before this sign-in (`same_account` compares with it). */
@@ -172,9 +197,12 @@ export function createSignIn(deps: SignInDeps) {
     } catch (e) {
       throw await sessionError(e, server);
     }
+    let uid = signed.uid ?? null;
     if (email === null) {
       try {
-        email = (await deps.me(server, signed.token)).email;
+        const me = await deps.me(server, signed.token);
+        email = me.email;
+        uid = uid ?? me.uid ?? null;
       } catch (e) {
         await revoke(server, signed.token);
         throw e;
@@ -185,8 +213,18 @@ export function createSignIn(deps: SignInDeps) {
       await revoke(server, signed.token);
       throw coreError("invalid_input", CANCELLED);
     }
-    pending = { server, email, signed, signup, confirmation, before, step: null };
-    return run((p) => pickKey(p, given));
+    pending = { server, email, signed, signup, uid, confirmation, before, step: null };
+    return run(async (p) => {
+      // Before the key step, and before anything is uploaded or cleared: this device's tasks belong to another account.
+      const lastEmail = await s.get("lastEmail");
+      const sameEmailAndServer = lastEmail !== null && lastEmail.trim().toLowerCase() === p.email.trim().toLowerCase() && (await s.get("server")) === p.server;
+      const ask = asksAboutOtherAccount(await deps.hasLocalData(), await s.get("lastUid"), await lastClientId(), p.uid, signed.client_id, sameEmailAndServer);
+      if (ask) {
+        p.given = given;
+        return { step: "other_account", other: (await s.get("lastEmail")) ?? null, email: p.email };
+      }
+      return pickKey(p, given);
+    });
   }
 
   /** Rule 2: the key, first that applies. */
@@ -282,11 +320,16 @@ export function createSignIn(deps: SignInDeps) {
     // Rule 5: an unfinished upload to another server.
     const upload = await deps.pendingUpload();
     if (upload !== null && upload !== p.server) return { step: "upload_pending", server: upload };
+    // "Remove them from this device": the key is verified and nothing is pending, so clear right before joining.
+    if (p.removeLocal && !p.cleared) {
+      await deps.clear();
+      p.cleared = true;
+    }
     return mode(p);
   }
 
   /** The account this replica last synced with. */
-  const lastClientId = () => s.get("lastClientId");
+  const lastClientId = async () => (await s.get("lastClientId")) ?? null;
 
   /** Whether this device synced this server before (its last account, and the server setting). */
   async function syncedHere(p: Pending, last: string | null): Promise<boolean> {
@@ -296,7 +339,7 @@ export function createSignIn(deps: SignInDeps) {
   /** Rule 6: how this device's tasks meet the account's, when nothing was chosen. */
   async function mode(p: Pending): Promise<SignInStep> {
     const id = p.signed.client_id;
-    const last = await lastClientId();
+    const last = p.cleared ? null : await lastClientId();
     if (last === id) {
       // This replica synced this account before: a server without its data needs the upload, not a sync.
       if (p.found === "no_data") return { step: "upload" };
@@ -314,7 +357,7 @@ export function createSignIn(deps: SignInDeps) {
   /** Joins (rule 7 maps its refusals to steps), then stores (rule 8). */
   async function join(p: Pending, mode: JoinMode | "upload" | null): Promise<SignInStep> {
     const cfg = cfgOf(p);
-    const last = await lastClientId();
+    const last = p.cleared ? null : await lastClientId();
     let applied = 0;
     try {
       if (mode === "upload") await deps.uploadSession(cfg);
@@ -346,6 +389,9 @@ export function createSignIn(deps: SignInDeps) {
     await s.put("encryptionKey", p.key!);
     await s.put("account", { email: p.email, clientId: id, keyFormat: keyFormat(p.signed.key_format) });
     if (joined) await s.put("lastClientId", id);
+    await s.put("lastEmail", p.email);
+    if (p.uid !== null) await s.put("lastUid", p.uid);
+    else await s.del("lastUid");
     await s.put("server", p.server);
     await s.put("session", p.signed.token);
     // Signed in from here on: what's left only warns.
@@ -363,18 +409,22 @@ export function createSignIn(deps: SignInDeps) {
   }
 
   /** `signInContinue`: what each step accepts. */
-  async function next(p: Pending, choice: "words_saved" | "upload" | JoinMode): Promise<SignInStep> {
+  async function next(p: Pending, choice: "words_saved" | "upload" | "add_local" | "remove_local" | JoinMode): Promise<SignInStep> {
     const refuse = () => new Stay(coreError("invalid_input", `${choice} doesn't answer this step`));
     const step = p.step;
     switch (step?.step) {
+      case "other_account":
+        if (choice !== "add_local" && choice !== "remove_local") throw refuse();
+        p.removeLocal = choice === "remove_local";
+        return pickKey(p, p.given ?? null);
       case "words":
         if (choice !== "words_saved") throw refuse();
         return wordsSaved(p);
       case "question":
-        if (choice === "words_saved" || choice === "upload" || (choice === "Rejoin" && !step.rejoin)) throw refuse();
+        if (choice === "words_saved" || choice === "upload" || choice === "add_local" || choice === "remove_local" || (choice === "Rejoin" && !step.rejoin)) throw refuse();
         return join(p, choice);
       case "upload":
-        if (choice === "words_saved") throw refuse();
+        if (choice === "words_saved" || choice === "add_local" || choice === "remove_local") throw refuse();
         return join(p, choice);
       case "upload_pending":
         if (choice !== "KeepRemote") throw refuse();
@@ -416,7 +466,7 @@ export function createSignIn(deps: SignInDeps) {
       });
     },
 
-    continue(choice: "words_saved" | "upload" | JoinMode): Promise<SignInStep> {
+    continue(choice: "words_saved" | "upload" | "add_local" | "remove_local" | JoinMode): Promise<SignInStep> {
       return run((p) => next(p, choice));
     },
 

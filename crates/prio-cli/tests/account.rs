@@ -266,7 +266,9 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
         ..acct.clone()
     };
     // Still empty: the rejoin is refused with the command to run.
-    let out = login(b, &srv.url, &acct.email, &[""], &[]);
+    // A new account has another uid, so the device asks too: answered by
+    // the flag, the rest is the older question.
+    let out = login(b, &srv.url, &acct.email, &[""], &["--add-local-tasks"]);
     assert_eq!(out.code, 1, "{}", out.all());
     assert!(
         out.stderr.contains(&format!(
@@ -282,7 +284,10 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
     block_on(other.sync(again.config(false))).unwrap();
 
     let words = again.key.to_words();
-    for extra in [&[][..], &["--rejoin"][..]] {
+    for extra in [
+        &["--add-local-tasks"][..],
+        &["--add-local-tasks", "--rejoin"][..],
+    ] {
         let out = login(b, &srv.url, &acct.email, &[&words], extra);
         assert_eq!(out.code, 1, "{extra:?}: {}", out.all());
         let err = &out.stderr;
@@ -309,7 +314,13 @@ fn login_to_a_recreated_account_asks_instead_of_rejoining() {
         assert_eq!(titles(&check), ["new account's"], "{extra:?}");
     }
     // The choices it names work: merge keeps both.
-    login_ok(b, &srv.url, &acct.email, &[&words], &["--merge"]);
+    login_ok(
+        b,
+        &srv.url,
+        &acct.email,
+        &[&words],
+        &["--merge", "--add-local-tasks"],
+    );
     assert_eq!(cli_titles(b), ["mine", "new account's", "offline"]);
 }
 
@@ -508,6 +519,7 @@ fn logout_keeps_data_and_remove_data_removes_it() {
         "encryption.key",
         "account.json",
         "last_client_id",
+        "last_account.json",
         "server.url",
         "taskchampion.sqlite3",
     ]
@@ -1934,4 +1946,376 @@ fn a_pending_key_with_the_old_id_waits_for_an_abort() {
     };
     block_on(e.sync(old.config(false))).unwrap();
     assert_eq!(titles(&e), ["blocked", "kept"]);
+}
+
+// --- The cross-account question (a device with tasks signs in to another
+// account). Off a terminal there is no prompt: a flag answers it, else the
+// login is refused.
+
+const ADD_FLAG: &str = "--add-local-tasks";
+const REMOVE_FLAG: &str = "--remove-local-tasks";
+
+/// A CLI device signed in to account A with one synced task, then signed out
+/// (its data kept).
+fn signed_out_device_with_task(srv: &PrioServer, title: &str) -> (tempfile::TempDir, Account) {
+    let (d, acct, _) = cli_device(srv);
+    ok(d.path(), &["add", title]);
+    ok(d.path(), &["sync"]);
+    ok(d.path(), &["logout"]);
+    (d, acct)
+}
+
+/// What account `b` holds, read with `key`.
+fn server_titles(b: &Account, key: &EncryptionKey) -> Vec<String> {
+    let check = engine();
+    let acct = Account {
+        key: key.clone(),
+        ..b.clone()
+    };
+    block_on(check.sync(acct.config(false))).unwrap();
+    titles(&check)
+}
+
+/// The refusal of a login that needed the answer.
+fn assert_asked(out: &Out) {
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        out.stderr
+            .contains("This device has tasks from another account")
+            && out
+                .stderr
+                .contains("The tasks on this device last synced with")
+            && out.stderr.contains(ADD_FLAG)
+            && out.stderr.contains(REMOVE_FLAG),
+        "{}",
+        out.all()
+    );
+}
+
+#[test]
+fn login_to_another_account_asks_before_adding_tasks() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let (a, acct_a) = signed_out_device_with_task(&srv, "mine");
+    let a = a.path();
+    let b = new_account(&srv);
+    let before = account_json(a);
+    let out = login(a, &srv.url, &b.email, &[""], &[]);
+    assert_asked(&out);
+    assert!(out.stderr.contains(&acct_a.email), "{}", out.all());
+    // Nothing was signed in, saved or uploaded; B's server is still empty.
+    assert!(!a.join("session.token").exists());
+    assert_eq!(account_json(a), before);
+    assert_eq!(cli_titles(a), ["mine"]);
+    assert!(server_titles(&b, &b.key).is_empty());
+    let sessions = block_on(api(&b).sessions(&b.session)).unwrap();
+    assert_eq!(sessions.len(), 1, "the new session isn't left behind");
+    // The same account again needs no answer.
+    login_ok(a, &srv.url, &acct_a.email, &[], &[]);
+    assert_eq!(cli_titles(a), ["mine"]);
+}
+
+#[test]
+fn add_local_tasks_flag_uploads_them() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let (a, _) = signed_out_device_with_task(&srv, "mine");
+    let a = a.path();
+    let b = new_account(&srv);
+    let out = login_ok(a, &srv.url, &b.email, &[""], &[ADD_FLAG]);
+    let key = parse_key(&words_in(&out.stdout)).unwrap().key;
+    assert_eq!(server_titles(&b, &key), ["mine"]);
+    assert_eq!(cli_titles(a), ["mine"]);
+    // The account's uid and email are what the device stored.
+    let uid = block_on(api(&b).me(&b.session)).unwrap().uid;
+    assert!(uid.is_some());
+    let last: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(a.join("last_account.json")).unwrap())
+            .unwrap();
+    assert_eq!(last["uid"], uid.unwrap().to_string());
+    assert_eq!(last["email"], b.email);
+}
+
+#[test]
+fn remove_local_tasks_flag_clears_then_signs_in() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let (a, _) = signed_out_device_with_task(&srv, "mine");
+    let a = a.path();
+    let b = new_account(&srv);
+    let out = login_ok(a, &srv.url, &b.email, &[""], &[REMOVE_FLAG]);
+    let key = parse_key(&words_in(&out.stdout)).unwrap().key;
+    assert!(server_titles(&b, &key).is_empty());
+    assert!(cli_titles(a).is_empty());
+    assert!(a.join("session.token").exists());
+    assert_eq!(account_json(a)["email"], b.email);
+}
+
+#[test]
+fn remove_local_tasks_keeps_them_when_an_upload_is_pending_elsewhere() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let (a, _) = signed_out_device_with_task(&srv, "mine");
+    let a = a.path();
+    // An unfinished upload to another server: the local tasks are the only copy.
+    std::fs::write(
+        a.join("upload-pending.json"),
+        r#"{"url":"http://other.example.com/"}"#,
+    )
+    .unwrap();
+    let b = new_account(&srv);
+    let out = login(a, &srv.url, &b.email, &[""], &[REMOVE_FLAG]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert_eq!(cli_titles(a), ["mine"], "{}", out.all());
+    assert!(!a.join("session.token").exists());
+}
+
+#[test]
+fn remove_local_tasks_excludes_the_flags_that_keep_them() {
+    let d = tempfile::tempdir().unwrap();
+    for other in ["--upload", "--merge", "--keep-local", "--rejoin"] {
+        let out = run(
+            d.path(),
+            &[
+                "login",
+                "--server",
+                "http://127.0.0.1:1",
+                REMOVE_FLAG,
+                other,
+            ],
+            "",
+        );
+        assert_ne!(out.code, 0, "{other}");
+        assert!(
+            out.stderr.contains("cannot be used with"),
+            "{other}: {}",
+            out.all()
+        );
+    }
+    for other in ["--merge", "--keep-local", "--rejoin"] {
+        let out = run(d.path(), &["join", "x", REMOVE_FLAG, other], "");
+        assert_ne!(out.code, 0, "{other}");
+        assert!(
+            out.stderr.contains("cannot be used with"),
+            "{other}: {}",
+            out.all()
+        );
+    }
+}
+
+#[test]
+fn the_two_local_task_flags_exclude_each_other() {
+    let d = tempfile::tempdir().unwrap();
+    let out = run(
+        d.path(),
+        &[
+            "login",
+            "--server",
+            "http://127.0.0.1:1",
+            ADD_FLAG,
+            REMOVE_FLAG,
+        ],
+        "",
+    );
+    assert_ne!(out.code, 0);
+    assert!(out.stderr.contains("cannot be used with"), "{}", out.all());
+    let out = run(d.path(), &["join", "x", ADD_FLAG, REMOVE_FLAG], "");
+    assert_ne!(out.code, 0);
+    assert!(out.stderr.contains("cannot be used with"), "{}", out.all());
+}
+
+#[test]
+fn same_account_after_key_rotation_does_not_ask() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let acct = new_account(&srv);
+    let ea = engine();
+    add(&ea, "shared");
+    block_on(ea.sync(acct.config(false))).unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    login_ok(b, &srv.url, &acct.email, &[&acct.key.to_words()], &[]);
+    assert_eq!(cli_titles(b), ["shared"]);
+    // Another device replaces the key: the client id changes, the uid not.
+    let pending = block_on(api(&acct).rotate_begin(&acct.session, &acct.password)).unwrap();
+    let new_key = EncryptionKey::generate();
+    let up = SyncConfig::session(
+        &acct.server,
+        &acct.session,
+        pending,
+        &new_key,
+        KeyFormat::Raw,
+        false,
+    );
+    block_on(ea.upload_to_server(up)).unwrap();
+    block_on(api(&acct).rotate_commit(&acct.session, &acct.password)).unwrap();
+    let out = login_ok(b, &srv.url, &acct.email, &[&new_key.to_words()], &[]);
+    assert!(
+        !out.all().contains("tasks from another account"),
+        "{}",
+        out.all()
+    );
+    assert_eq!(cli_titles(b), ["shared"]);
+}
+
+#[test]
+fn local_only_device_never_asks() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let d = tempfile::tempdir().unwrap();
+    let d = d.path();
+    ok(d, &["add", "local"]);
+    let b = new_account(&srv);
+    let out = login_ok(d, &srv.url, &b.email, &[""], &[]);
+    assert!(!out.all().contains("another account"), "{}", out.all());
+    let key = parse_key(&words_in(&out.stdout)).unwrap().key;
+    assert_eq!(server_titles(&b, &key), ["local"]);
+}
+
+/// A reverse proxy to `upstream` (a server URL) that drops `"uid"` from
+/// every JSON answer: a 0.5 server, for a test. Returns the proxy's URL.
+fn proxy_without_uid(upstream: &str) -> String {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    let up_host = host(upstream);
+    let path = upstream
+        .split_once("://")
+        .map_or("", |(_, r)| r.find('/').map_or("", |i| &r[i..]))
+        .to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}{path}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let up_host = up_host.clone();
+            std::thread::spawn(move || {
+                let mut client = client;
+                // The request: head, then Content-Length bytes.
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let end = loop {
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                    match client.read(&mut chunk) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                while buf.len() < end + len {
+                    match client.read(&mut chunk) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let mut req = String::new();
+                for (i, l) in head.trim_end().lines().enumerate() {
+                    let lower = l.to_ascii_lowercase();
+                    if i > 0 && (lower.starts_with("connection:") || lower.starts_with("host:")) {
+                        continue;
+                    }
+                    req.push_str(l);
+                    req.push_str("\r\n");
+                }
+                req.push_str(&format!("Host: {up_host}\r\nConnection: close\r\n\r\n"));
+                let Ok(mut up) = TcpStream::connect(&up_host) else {
+                    return;
+                };
+                let _ = up.write_all(req.as_bytes());
+                let _ = up.write_all(&buf[end..end + len]);
+                let mut resp = Vec::new();
+                let _ = up.read_to_end(&mut resp);
+                let Some(split) = resp
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .map(|i| i + 4)
+                else {
+                    return;
+                };
+                let (rhead, body) = resp.split_at(split);
+                let rhead = String::from_utf8_lossy(rhead).to_string();
+                let json_body = serde_json::from_slice::<serde_json::Value>(body)
+                    .ok()
+                    .filter(|v| {
+                        v.get("uid").is_some() && !rhead.to_ascii_lowercase().contains("chunked")
+                    });
+                let out = match json_body {
+                    Some(mut v) => {
+                        v.as_object_mut().unwrap().remove("uid");
+                        let body = serde_json::to_vec(&v).unwrap();
+                        let mut h = String::new();
+                        for l in rhead.trim_end().lines() {
+                            if !l.to_ascii_lowercase().starts_with("content-length:") {
+                                h.push_str(l);
+                                h.push_str("\r\n");
+                            }
+                        }
+                        h.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+                        [h.into_bytes(), body].concat()
+                    }
+                    None => resp.clone(),
+                };
+                let _ = client.write_all(&out);
+            });
+        }
+    });
+    url
+}
+
+#[test]
+fn missing_uid_from_an_old_server_falls_back() {
+    let Some(srv) = spawn_prio_server() else {
+        return;
+    };
+    let old = proxy_without_uid(&srv.url);
+    // Sanity: the proxy really hides the uid.
+    let acct_a = new_account(&srv);
+    let me = block_on(
+        AccountApi::new(
+            prio_core::sync::ServerUrl::parse(&old).unwrap(),
+            ReqwestHttp::new().unwrap(),
+        )
+        .me(&acct_a.session),
+    )
+    .unwrap();
+    assert_eq!(me.uid, None);
+
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    login_ok(a, &old, &acct_a.email, &[""], &[]);
+    let last: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(a.join("last_account.json")).unwrap())
+            .unwrap();
+    assert!(last.get("uid").is_none(), "{last}");
+    ok(a, &["add", "mine"]);
+    ok(a, &["sync"]);
+    ok(a, &["logout"]);
+    // The same account: its client id matches, so no question.
+    login_ok(a, &old, &acct_a.email, &[], &[]);
+    ok(a, &["logout"]);
+    // Another account: the client id differs, so it asks.
+    let b = new_account(&srv);
+    assert_asked(&login(a, &old, &b.email, &[""], &[]));
+    assert_eq!(cli_titles(a), ["mine"]);
+    assert!(server_titles(&b, &b.key).is_empty());
+    // A device upgraded from 0.5 has no last_account.json, only its client
+    // id and account.json: the same fallback, naming account.json's email.
+    std::fs::remove_file(a.join("last_account.json")).unwrap();
+    let out = login(a, &srv.url, &b.email, &[""], &[]);
+    assert_asked(&out);
+    assert!(out.stderr.contains(&acct_a.email), "{}", out.all());
 }

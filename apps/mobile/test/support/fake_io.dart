@@ -7,6 +7,7 @@ class FakeDeviceIo implements DeviceIo {
   String? picked;
   Object? pickError;
   final List<({String name, String json})> shared = [];
+  final List<Uri> opened = [];
 
   @override
   Future<String?> scanQr(BuildContext context) async => scanned;
@@ -21,4 +22,7 @@ class FakeDeviceIo implements DeviceIo {
   @override
   Future<void> shareFile(String fileName, String json) async =>
       shared.add((name: fileName, json: json));
+
+  @override
+  Future<void> openUrl(Uri url) async => opened.add(url);
 }

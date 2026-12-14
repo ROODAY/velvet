@@ -273,6 +273,17 @@ impl PrioWasm {
         self.engine.clear().await.map_err(js_err)
     }
 
+    /// Whether this replica holds a live task or list (the cross-account
+    /// question's "has local data"; the CLI's `has_local_data`).
+    #[wasm_bindgen(js_name = hasLocalData)]
+    pub fn has_local_data(&self) -> bool {
+        let idx = self.engine.snapshot();
+        idx.tasks
+            .values()
+            .any(|t| t.status != prio_core::TaskStatus::Deleted)
+            || idx.lists.values().any(|l| !l.deleted)
+    }
+
     /// The server an unfinished `uploadToServer` is for, or null. While set,
     /// syncs and joins to it retry the upload, and to any other server throw
     /// `upload_pending` (only a `KeepRemote` join goes anywhere).

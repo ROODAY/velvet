@@ -142,6 +142,15 @@ pub struct Limits {
     pub argon2_p: u32,
     /// `REQUIRE_EMAIL_CONFIRMATION` [true]: only meaningful with SMTP.
     pub require_email_confirmation: bool,
+    /// `HASH_CONCURRENCY` [available parallelism, at least 2]: password
+    /// hashes (Argon2) running at once; each holds `argon2_m_kib` of memory.
+    pub hash_concurrency: u32,
+    /// `SYNC_WRITE_BUDGET_MIB` [256]: body memory, in MiB, that sync writes
+    /// may hold at once; a write takes about its `Content-Length`.
+    pub sync_write_budget_mib: u32,
+    /// How long a request waits for hashing or write-budget permits before
+    /// it gets `503 busy`. No environment variable; tests shorten it.
+    pub permit_wait: Duration,
 }
 
 const MINUTE: u64 = 60;
@@ -169,6 +178,11 @@ impl Default for Limits {
             argon2_t: 2,
             argon2_p: 1,
             require_email_confirmation: true,
+            hash_concurrency: std::thread::available_parallelism()
+                .map_or(2, |n| n.get())
+                .clamp(2, u32::MAX as usize) as u32,
+            sync_write_budget_mib: 256,
+            permit_wait: Duration::from_secs(5),
         }
     }
 }
@@ -219,6 +233,9 @@ impl Limits {
                     parse_bool(&v).ok_or("REQUIRE_EMAIL_CONFIRMATION must be true or false")?
                 }
             },
+            hash_concurrency: num("HASH_CONCURRENCY", d.hash_concurrency, 1)?,
+            sync_write_budget_mib: num("SYNC_WRITE_BUDGET_MIB", d.sync_write_budget_mib, 1)?,
+            permit_wait: d.permit_wait,
         };
         // Each is above its floor; Argon2 also limits them together.
         argon2::Params::new(limits.argon2_m_kib, limits.argon2_t, limits.argon2_p, None)
@@ -510,6 +527,14 @@ mod tests {
         assert_eq!(l.password_min_length, 8);
         assert_eq!((l.argon2_m_kib, l.argon2_t, l.argon2_p), (19456, 2, 1));
         assert!(l.require_email_confirmation);
+        assert!(l.hash_concurrency >= 2);
+        assert_eq!(l.sync_write_budget_mib, 256);
+        assert_eq!(l.permit_wait, Duration::from_secs(5));
+
+        let l = from(&[("HASH_CONCURRENCY", "1"), ("SYNC_WRITE_BUDGET_MIB", "8")])
+            .unwrap()
+            .limits;
+        assert_eq!((l.hash_concurrency, l.sync_write_budget_mib), (1, 8));
 
         let l = from(&[
             ("PAIRING_MINUTES", "5"),
@@ -536,6 +561,8 @@ mod tests {
             ("INVITE_DAYS", "0"),
             ("VERIFY_LINK_DAYS", "seven"),
             ("RATE_PAIR_PER_MIN", "-1"),
+            ("HASH_CONCURRENCY", "0"),
+            ("SYNC_WRITE_BUDGET_MIB", "lots"),
             ("REQUIRE_EMAIL_CONFIRMATION", "maybe"),
         ] {
             let err = from(&[(k, v)]).expect_err(k);

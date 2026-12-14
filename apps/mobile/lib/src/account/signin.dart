@@ -6,7 +6,7 @@
 // revoked.
 //
 // Android differences: `store` writes the secrets to `SecretStore` and the
-// account, the server and `lastClientId` to `AppSettings`, then sets the mode
+// account, the server, `lastClientId`, `lastUid` and `lastEmail` to `AppSettings`, then sets the mode
 // synced.
 
 import 'package:flutter/foundation.dart';
@@ -21,6 +21,28 @@ import 'session_sync.dart' show PendingOutcome, pendingOutcome;
 @immutable
 sealed class SignInStep {
   const SignInStep();
+}
+
+/// This device's tasks last synced with another account ([other]: its email,
+/// or null when none is stored): [SignInChoice.addLocal] or
+/// [SignInChoice.removeLocal] before signing in to [email]. Asked before
+/// anything is checked, uploaded or cleared; cancel stores nothing.
+final class OtherAccountStep extends SignInStep {
+  final String? other;
+  final String email;
+  const OtherAccountStep({required this.other, required this.email});
+
+  @override
+  bool operator ==(Object other) =>
+      other is OtherAccountStep &&
+      other.other == this.other &&
+      other.email == email;
+
+  @override
+  int get hashCode => Object.hash(OtherAccountStep, other, email);
+
+  @override
+  String toString() => 'OtherAccountStep(other: $other, email: $email)';
 }
 
 /// The account has tasks: enter its 24 words or its key. [rotated]: its key
@@ -141,7 +163,7 @@ final class DoneStep extends SignInStep {
 }
 
 /// What [SignIn.continueWith] answers a step with: [wordsSaved], [upload],
-/// or a join mode ([SignInChoice.join]).
+/// [addLocal], [removeLocal], or a join mode ([SignInChoice.join]).
 @immutable
 sealed class SignInChoice {
   const SignInChoice();
@@ -151,6 +173,14 @@ sealed class SignInChoice {
 
   /// Upload this device's tasks (the upload step).
   static const upload = UploadChoice();
+
+  /// Add this device's tasks to the account being signed in to (the
+  /// other-account step).
+  static const addLocal = AddLocalChoice();
+
+  /// Remove this device's tasks before signing in (the other-account step):
+  /// they are cleared once the key is verified, right before joining.
+  static const removeLocal = RemoveLocalChoice();
 
   /// How this device's tasks meet the account's (the question, upload and
   /// upload-pending steps).
@@ -171,6 +201,20 @@ final class UploadChoice extends SignInChoice {
   String toString() => 'upload';
 }
 
+final class AddLocalChoice extends SignInChoice {
+  const AddLocalChoice();
+
+  @override
+  String toString() => 'add_local';
+}
+
+final class RemoveLocalChoice extends SignInChoice {
+  const RemoveLocalChoice();
+
+  @override
+  String toString() => 'remove_local';
+}
+
 final class JoinChoice extends SignInChoice {
   final JoinModeDto mode;
   const JoinChoice(this.mode);
@@ -183,6 +227,26 @@ final class JoinChoice extends SignInChoice {
 
   @override
   String toString() => mode.name;
+}
+
+/// Whether to ask what happens to this device's tasks before signing in to
+/// another account (the CLI's `asks_about_other_account`): only when the
+/// device has local data; both uids known: they differ; else the last client
+/// id differs from the account's, unless [sameEmailAndServer] (the stored
+/// account's email, ignoring case, and server are the ones being signed in
+/// to: a key replacement elsewhere changed the client id, not the account).
+/// A never-synced device never asks.
+bool asksAboutOtherAccount({
+  required bool hasLocal,
+  required String? lastUid,
+  required String? lastClient,
+  required String? uid,
+  required String clientId,
+  required bool sameEmailAndServer,
+}) {
+  if (!hasLocal) return false;
+  if (lastUid != null && uid != null) return lastUid != uid;
+  return !sameEmailAndServer && lastClient != null && lastClient != clientId;
 }
 
 /// "N changes from this device were added after the key change."
@@ -219,6 +283,19 @@ class _Pending {
   final SignedInDto signed;
   final bool signup;
 
+  /// The account's id on the server, when it sent one.
+  final String? uid;
+
+  /// "Remove them from this device" was chosen: cleared once the key is
+  /// verified.
+  bool removeLocal = false;
+
+  /// The pairing code's key, kept while the other-account question waits.
+  String? given;
+
+  /// This device's tasks were cleared by this sign-in.
+  bool cleared = false;
+
   /// The server requires a confirmed address (`info.email_confirmation`);
   /// only asked on signup.
   final bool confirmation;
@@ -238,6 +315,7 @@ class _Pending {
     required this.email,
     required this.signed,
     required this.signup,
+    required this.uid,
     required this.confirmation,
     required this.before,
   });
@@ -375,9 +453,12 @@ class SignIn {
     } on Object catch (e) {
       throw await _sessionError(e, server);
     }
+    var uid = signed.uid;
     if (email == null) {
       try {
-        email = (await engine.me(server, signed.token)).email;
+        final me = await engine.me(server, signed.token);
+        email = me.email;
+        uid ??= me.uid;
       } on Object {
         await _revoke(server, signed.token);
         rethrow;
@@ -393,10 +474,31 @@ class SignIn {
       email: email,
       signed: signed,
       signup: signup,
+      uid: uid,
       confirmation: confirmation,
       before: before,
     );
-    return _run((p) => _pickKey(p, given));
+    return _run((p) async {
+      // Before the key step, and before anything is uploaded or cleared:
+      // this device's tasks belong to another account.
+      final lastEmail = settings.lastEmail;
+      final ask = asksAboutOtherAccount(
+        hasLocal: engine.hasLocalData(),
+        lastUid: settings.lastUid,
+        lastClient: settings.lastClientId,
+        uid: p.uid,
+        clientId: signed.clientId,
+        sameEmailAndServer:
+            lastEmail != null &&
+            lastEmail.trim().toLowerCase() == p.email.trim().toLowerCase() &&
+            settings.serverUrl == p.server,
+      );
+      if (ask) {
+        p.given = given;
+        return OtherAccountStep(other: settings.lastEmail, email: p.email);
+      }
+      return _pickKey(p, given);
+    });
   }
 
   /// Rule 2: the key, first that applies.
@@ -514,6 +616,12 @@ class SignIn {
     // Rule 5: an unfinished upload to another server.
     final upload = await engine.pendingUpload();
     if (upload != null && upload != p.server) return UploadPendingStep(upload);
+    // "Remove them from this device": the key is verified and nothing is
+    // pending, so clear right before joining.
+    if (p.removeLocal && !p.cleared) {
+      await engine.clear();
+      p.cleared = true;
+    }
     return _mode(p);
   }
 
@@ -527,7 +635,7 @@ class SignIn {
   Future<SignInStep> _mode(_Pending p) async {
     final id = p.signed.clientId;
     // The account this replica last synced with.
-    final last = settings.lastClientId;
+    final last = p.cleared ? null : settings.lastClientId;
     if (last == id) {
       // This replica synced this account before: a server without its data
       // needs the upload, not a sync.
@@ -556,7 +664,7 @@ class SignIn {
     bool upload = false,
   }) async {
     final cfg = _cfgOf(p);
-    final last = settings.lastClientId;
+    final last = p.cleared ? null : settings.lastClientId;
     var applied = 0;
     try {
       if (upload) {
@@ -610,6 +718,8 @@ class SignIn {
       keyFormat: format,
     );
     if (joined) settings.lastClientId = id;
+    settings.lastEmail = p.email;
+    settings.lastUid = p.uid;
     settings.serverUrl = p.server;
     // Cancelled while the key was written: the session is revoked, so it
     // isn't stored, and a session stored before (another account's) goes
@@ -647,6 +757,12 @@ class SignIn {
     );
     final step = p.step;
     switch (step) {
+      case OtherAccountStep():
+        if (choice is! AddLocalChoice && choice is! RemoveLocalChoice) {
+          throw refuse();
+        }
+        p.removeLocal = choice is RemoveLocalChoice;
+        return _pickKey(p, p.given);
       case WordsStep():
         if (choice is! WordsSavedChoice) throw refuse();
         return _wordsSaved(p);
@@ -658,7 +774,7 @@ class SignIn {
         return _join(p, choice.mode);
       case UploadStep():
         switch (choice) {
-          case WordsSavedChoice():
+          case WordsSavedChoice() || AddLocalChoice() || RemoveLocalChoice():
             throw refuse();
           case UploadChoice():
             return _join(p, null, upload: true);

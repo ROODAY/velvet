@@ -393,7 +393,8 @@ async fn token_scopes_are_enforced() {
             "client_id",
             "email",
             "email_verified",
-            "key_format"
+            "key_format",
+            "uid"
         ]
     );
     // 0.4 clients require `allow_taskwarrior`; it stays `false` until 1.0.
@@ -932,4 +933,112 @@ async fn delete_during_rotation_purges_both() {
     assert!(!has_versions(dir.path(), client).await);
     assert!(!has_versions(dir.path(), pending).await);
     assert!(s.db.account_by_client_id(client).await.unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_purge_is_retried_by_the_sweeper() {
+    let dir = TempDir::new().unwrap();
+    let s = open_in(dir.path()).await;
+    let made = signup(&s, "ana@example.com").await;
+    let device = token_of(&made);
+    let client = uuid_of(&made, "client_id");
+    let resp = add_version(&s.s(&device), client, Uuid::nil()).await;
+    assert_eq!(resp.status(), 200);
+    assert!(has_versions(dir.path(), client).await);
+
+    // The purge fails once: the delete still answers 204 and the account is
+    // gone, with the client id noted for the sweeper.
+    s.service.fail_next_purges(1);
+    let gone = post(&s, "delete", Some(&device), json!({ "password": PASSWORD })).await;
+    assert_eq!(gone.status, 204, "{}", gone.body);
+    assert!(s.db.account_by_client_id(client).await.unwrap().is_none());
+    assert!(has_versions(dir.path(), client).await);
+    assert_eq!(s.db.pending_purges().await.unwrap(), vec![client]);
+
+    s.service.sweep().await;
+    assert!(!has_versions(dir.path(), client).await);
+    assert!(s.db.pending_purges().await.unwrap().is_empty());
+}
+
+/// A device signed up with one version stored under its client id, and a
+/// rotation begun with data uploaded to the pending id. Returns the account's
+/// token, its old client id and the pending one.
+async fn rotation_with_data(s: &TestServer, dir: &Path) -> (String, Uuid, Uuid) {
+    let made = signup(s, "ana@example.com").await;
+    let device = token_of(&made);
+    let client = uuid_of(&made, "client_id");
+    let url = s.s(&device);
+    let e = synced_engine(client, &url).await;
+    let begun = post(
+        s,
+        "rotate/begin",
+        Some(&device),
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(begun.status, 200, "{}", begun.body);
+    let pending = uuid_of(&begun, "pending_client_id");
+    let key = PlainClient {
+        client_id: pending,
+        ..PlainClient::new(&url)
+    };
+    e.upload_to_server(key.config(false)).await.unwrap();
+    assert!(has_versions(dir, client).await);
+    assert!(has_versions(dir, pending).await);
+    (device, client, pending)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_purge_after_a_rotation_commit_is_retried_by_the_sweeper() {
+    let dir = TempDir::new().unwrap();
+    let s = open_in(dir.path()).await;
+    let (device, old, pending) = rotation_with_data(&s, dir.path()).await;
+
+    // The old id's purge fails once: the commit still succeeds, and the old
+    // id is noted for the sweeper.
+    s.service.fail_next_purges(1);
+    let done = post(
+        &s,
+        "rotate/commit",
+        Some(&device),
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(uuid_of(&done, "client_id"), pending);
+    assert!(has_versions(dir.path(), old).await);
+    assert!(has_versions(dir.path(), pending).await);
+    assert_eq!(s.db.pending_purges().await.unwrap(), vec![old]);
+
+    s.service.sweep().await;
+    assert!(!has_versions(dir.path(), old).await);
+    assert!(has_versions(dir.path(), pending).await);
+    assert!(s.db.pending_purges().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_purge_after_a_rotation_abort_is_retried_by_the_sweeper() {
+    let dir = TempDir::new().unwrap();
+    let s = open_in(dir.path()).await;
+    let (device, old, pending) = rotation_with_data(&s, dir.path()).await;
+
+    // The pending id's purge fails once: the abort still answers 204, and the
+    // pending id is noted for the sweeper.
+    s.service.fail_next_purges(1);
+    let aborted = post(
+        &s,
+        "rotate/abort",
+        Some(&device),
+        json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(aborted.status, 204, "{}", aborted.body);
+    assert!(has_versions(dir.path(), pending).await);
+    assert!(has_versions(dir.path(), old).await);
+    assert_eq!(s.db.pending_purges().await.unwrap(), vec![pending]);
+
+    s.service.sweep().await;
+    assert!(!has_versions(dir.path(), pending).await);
+    assert!(has_versions(dir.path(), old).await);
+    assert!(s.db.pending_purges().await.unwrap().is_empty());
 }

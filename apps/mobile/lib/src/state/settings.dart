@@ -131,6 +131,15 @@ class AppSettings extends ChangeNotifier {
   String? get lastClientId => _prefs.getString('lastClientId');
   set lastClientId(String? v) => _put('lastClientId', v);
 
+  /// The account id (`uid`) and email this device last signed in to; null
+  /// when the server sent no uid (older than 0.6), or before any sign-in.
+  /// They tell the cross-account question which account the tasks are from.
+  String? get lastUid => _prefs.getString('lastUid');
+  set lastUid(String? v) => _put('lastUid', v);
+
+  String? get lastEmail => _prefs.getString('lastEmail');
+  set lastEmail(String? v) => _put('lastEmail', v);
+
   /// The sync server this device's account is on (normalized).
   String? get serverUrl => _prefs.getString('serverUrl');
   set serverUrl(String? v) => _put('serverUrl', v);

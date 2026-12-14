@@ -4,6 +4,7 @@ import { usePrefs, type Prefs } from "../state/prefs";
 import { ImportExport } from "./ImportExport";
 import { useDeviceMode } from "../state/useDeviceMode";
 import { SyncPanel, SyncedPanel } from "./SyncPanel";
+import { AboutLinks } from "./AboutLinks";
 
 const clock = (minutes: number): string => {
   const h = Math.floor(minutes / 60);
@@ -62,6 +63,9 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): vo
         </Section>
         <Section title="Data">
           <ImportExport />
+        </Section>
+        <Section title="About">
+          <AboutLinks />
         </Section>
       </DialogContent>
       <DialogActions>

@@ -125,6 +125,8 @@ pub struct ServerInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedIn {
     pub session: Session,
+    /// The account's stable id (`None` from a server older than 0.6).
+    pub uid: Option<Uuid>,
     pub client_id: Uuid,
     pub key_format: KeyFormat,
 }
@@ -135,6 +137,10 @@ pub struct SignedIn {
 pub struct Me {
     pub email: String,
     pub email_verified: bool,
+    /// The account's stable id (`None` from a server older than 0.6).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub uid: Option<Uuid>,
     pub client_id: Uuid,
     pub key_format: u8,
 }
@@ -317,6 +323,8 @@ fn parse<T: DeserializeOwned>(resp: &HttpResponse) -> Result<T> {
 #[derive(Deserialize)]
 struct SignedInBody {
     token: String,
+    #[serde(default)]
+    uid: Option<Uuid>,
     client_id: Uuid,
     key_format: u8,
 }
@@ -325,6 +333,7 @@ fn signed_in(resp: &HttpResponse) -> Result<SignedIn> {
     let b: SignedInBody = parse(resp)?;
     Ok(SignedIn {
         session: Session::new(b.token).map_err(|_| bad_answer(resp.status))?,
+        uid: b.uid,
         client_id: b.client_id,
         key_format: KeyFormat::from_u8(b.key_format).map_err(|_| bad_answer(resp.status))?,
     })
@@ -813,17 +822,33 @@ mod tests {
     }
 
     #[test]
+    fn me_without_uid_parses() {
+        let body = json!({
+            "email": "a@example.test",
+            "email_verified": true,
+            "client_id": Uuid::nil().to_string(),
+            "key_format": 2,
+        });
+        let me: Me = serde_json::from_value(body).unwrap();
+        assert_eq!(me.uid, None);
+    }
+
+    #[test]
     fn account_types_serialize_for_the_web() {
         let me = Me {
             email: "a@example.test".into(),
             email_verified: true,
+            uid: None,
             client_id: Uuid::nil(),
             key_format: 2,
         };
         let v = serde_json::to_value(&me).unwrap();
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["client_id", "email", "email_verified", "key_format"]);
+        assert_eq!(
+            keys,
+            ["client_id", "email", "email_verified", "key_format", "uid"]
+        );
         assert_eq!(v["key_format"], json!(2));
         assert_eq!(v["client_id"], json!(Uuid::nil().to_string()));
 

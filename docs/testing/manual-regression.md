@@ -40,6 +40,7 @@ Record each run in the PR description, using the table at the end.
 | A6 | `prio devices`, then `prio devices revoke <device 2>`. | Device 2's next sync says "Signed out." |
 | A7 | `prio logout`, then `prio show`. | Tasks are still shown locally. Sync asks you to sign in. |
 | A8 | Taskwarrior. In WSL, run `tool/taskwarrior/check.sh` against the branch's server image ([taskwarrior-3.4.md](taskwarrior-3.4.md)). Then, on Windows, with `TASKRC` set to a temp file (never your own taskrc): `prio taskwarrior`, decline the prompt; `prio taskwarrior --print`; `prio devices`. | `check.sh` ends with `PASS`. The prompt shows the `include` line, and declining says "<taskrc> wasn't changed. Add the line above to it, then run `task sync`." `--print` prints `sync.server.url=…/s/<token>/` (ending in `/`), `sync.server.client_id=…` and `sync.encryption_secret=…`. `prio devices` lists one token named Taskwarrior, scope `sync`: the earlier one is gone. |
+| A9 | With a dir signed in to account 1 and holding tasks, run `prio login` for a different account (a second throwaway email). Then repeat with `--remove-local-tasks`, and again with `--add-local-tasks` after signing out. | Without a flag it stops with "This device has tasks from another account" and names both flags, and nothing is signed in. `--remove-local-tasks` signs in to the new account with this device's tasks gone. `--add-local-tasks` adds them to the new account. |
 
 ## B. Web (Chrome)
 
@@ -64,6 +65,7 @@ The web keeps the default server on the sign-in form, `http://localhost:5173/syn
 | B15 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). On the second browser, sign in again with the new words. | Show gives the 24 words. Replace shows new words once; the second browser is signed out, is asked for the key ("This account's encryption key was replaced on another device: enter the new one." when it held the old one), and syncs with the new words. |
 | B16 | `wsl -e docker exec prio-regress prio-server admin reset-link <email>`, open the printed `#/reset` link in Chrome, set a new password. | The page sets the password; signing in with it works on both browsers. |
 | B17 | Settings → Account and devices → Taskwarrior → Set up Taskwarrior (before B14 and B15), then Hide. Look at the panel again after B14 and after B15. | The password prompt, then the three settings, each with Copy; the URL ends in `/`. Devices lists a token named Taskwarrior. After B14: "Taskwarrior was signed out. Set it up again here." After B15: "Taskwarrior was signed out. To set it up again: sync it first if you can, then move ~/.task/taskchampion.sqlite3 aside, set it up here again, and run task sync." |
+| B18 | Sign out of an account that holds tasks, then sign in (or create an account) as a different one. Choose "Remove them from this device", then repeat and choose "Add them to <email>". Open Settings and look at About. | The dialog "This device has tasks from another account" shows before the sign-in finishes. Remove leaves only the new account's tasks; Add puts this device's tasks in the new account. About shows Source code and Open-source licenses, and both links open (no version line). |
 
 ## C. Android (emulator)
 
@@ -86,6 +88,7 @@ Always a full pass on the emulator, even when the change is web-only: prio-core 
 | C13 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). In the web, which is signed in on this account, run a sync. | Show gives the 24 words. Replace shows new words once. The web is signed out, signs in with the new words, and syncs. |
 | C14 | Revoke the app's session from the web (Devices → Revoke), then open the app or tap Sync now. | The app reads "Signed out" and keeps its tasks. Signing in again works. |
 | C15 | Settings → Account and devices → Taskwarrior → Set up Taskwarrior (before C12 and C13). Look at the section again after C12 and after C13. | As B17: the password prompt, the three settings with Copy, a token named Taskwarrior in the devices list, and the same two notices after the password change and the key replacement. |
+| C16 | Sign out of an account that holds tasks, then sign in as a different one. Choose "Remove them from this device", then repeat and choose "Add them to <email>". Open Settings and look at About. | The dialog "This device has tasks from another account" shows before the sign-in finishes, and the two choices act as named. About shows Source code and Open-source licenses (the licenses page lists packages and Rust crates), and Source code opens the repository. |
 
 ## D. Cross-client
 
