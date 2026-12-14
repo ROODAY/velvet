@@ -1,15 +1,19 @@
 # Handoff: next session
 
-Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, 2026-12-12 when plan 5 (deployment and migration) was done, 2026-12-13 after v0.4.0 shipped and the owner migrated, 2026-12-13 again when plan 6 (the cleanup, release 0.5.0) was built on its branch, 2026-12-13 once more when it merged as #28, 2026-12-14 when plan 1 of the hosted service (0.6.0) merged as #30, and 2026-12-14 again when instant sync (B, release 0.7.0) was built on `feat/instant-sync`, for the next agent, who starts with a clean context. It covers where things stand and the next items. **D (accounts) and the cleanup are done; the owner chose billing next.** The hosted-service spec is approved and split into three plans; plan 1 is merged; **billing waits on the owner's business setup; instant sync (B) is built, so next is shipping it (0.7.0)** (below). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
+Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, 2026-12-12 when plan 5 (deployment and migration) was done, 2026-12-13 after v0.4.0 shipped and the owner migrated, 2026-12-13 again when plan 6 (the cleanup, release 0.5.0) was built on its branch, 2026-12-13 once more when it merged as #28, 2026-12-14 when plan 1 of the hosted service (0.6.0) merged as #30, 2026-12-14 again when instant sync (B, release 0.7.0) was built on `feat/instant-sync`, and 2026-12-14 once more when 0.7.0 shipped (tagged, released, deployed, on the owner's Pixel), for the next agent, who starts with a clean context. It covers where things stand and the next items. **D (accounts) and the cleanup are done; the owner chose billing next.** The hosted-service spec is approved and split into three plans; plan 1 is merged; **billing waits on the owner's business setup; instant sync (B) shipped as 0.7.0.** **Before choosing what's next, read the owner's brief `C:\Users\<you>\Downloads\velvet-tasks-brief.md`** (see "Start here" below). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
 
-## Next: ship 0.7.0 (instant sync); billing waits
+## Start here: read the owner's brief first
+
+**Before anything else, read `C:\Users\<you>\Downloads\velvet-tasks-brief.md`** (outside the repo, on the owner's machine). It may change the direction: a rename, other features to put first, or a different order. Work out the next steps from it together with the list below, then put your proposed order to the owner and confirm it before starting. Where the brief and this handoff disagree, the brief is newer; ask the owner about anything it leaves unclear.
+
+## Next: after 0.7.0; billing waits
 
 **Plan 1 (hosted readiness, 0.6.0) merged as #30.** **Spec:** [`specs/2026-12-13-hosted-billing-design.md`](specs/2026-12-13-hosted-billing-design.md) (approved; it covers all three plans). **Plan 1:** [`plans/2026-12-13-hosted-1-readiness.md`](plans/2026-12-13-hosted-1-readiness.md). It built: schema 4 (account `uid`, `pending_purges`), `HASH_CONCURRENCY` and `SYNC_WRITE_BUDGET_MIB` with a 503 `busy` answer, IPv6 /64 rate-limit keys, a sweeper for expired sessions, used links and pending purges, per-client write locks held for the whole write, the cross-account question on the CLI, web and Android ("This device has tasks from another account": Remove or Add; never asked for the same email and server), and license notices with an About section (Source code, Open-source licenses). As of 0.6.0 the versions are 0.6.0 (app `0.6.0+5`).
 
 What's next, in order:
-1. **Instant sync (B) is built; ship it as 0.7.0** once its PR is merged (spec [`specs/2026-12-13-instant-sync-b-design.md`](specs/2026-12-13-instant-sync-b-design.md), plan [`plans/2026-12-13-instant-sync-b.md`](plans/2026-12-13-instant-sync-b.md)). What it added: encrypted UnifiedPush pushes (RFC 8291, VAPID) from prio-server and the Android app (a ntfy or other distributor), the web's live `GET push/events` channel, a "sync now" notice before any revoke so a signed-out device finds out within seconds (up to ~5 s with coalescing), and Version, Build and Server lines in Settings → About. Schema 5 is one-way. Needs the owner (ask; don't assume): approve tagging `v0.7.0`; the compose PR (images `0.7.0`, a self-hosted ntfy and `ENDPOINT_HOSTS` for it); back up the sync data before deploying, since schema 5 is one-way (`docs/self-hosting.md` → "Upgrading from 0.6"); install the ntfy app on the Pixel and point it at that server; then the Pixel check (below, "Done means").
-2. **Then the smaller themes:** sync robustness and UX bugs, and hygiene (plan 1's deferrals below, the deferred and loose-end lists, the test-suite speed and web download size passes).
+1. **Done: instant sync (B) shipped as 0.7.0** (#34, merge `59967c7`; see "State of the world" and B below).
+2. **The smaller themes:** sync robustness and UX bugs, and hygiene (plan 1's deferrals below, the deferred and loose-end lists, the test-suite speed and web download size passes).
 3. **Scroll smoothness (C below).**
 4. **Billing (plans 2 and 3 of the hosted service) waits** until the owner has an LLC, a business address and a business phone for Stripe (owner, 2026-12-14), so Stripe never shows personal details. Don't start it until the owner says so. When it resumes:
    - **Plan 2, billing on the server:** written from the spec's "Plan 2" section with superpowers:writing-plans. It carries Stripe Managed Payments at $1/month or $10/year (configurable), a 7-day trial in Stripe with no card (require a card if Stripe won't allow that), comps as Stripe coupons, everything off by default for self-hosters; the lapse (30 days read-only, then 30 days with no sync, then the server's data is deleted, with an email at each stage; the account and email are kept; coming back after a deletion is silent and keeps the client id); and a first task that pins what an emptied history answers a device's old base version (spec, "What an emptied history answers").
@@ -36,7 +40,15 @@ Confirm the order with the owner before starting.
 
 ## State of the world
 
-- **Built, not yet merged: 0.7.0** (instant sync, B, branch `feat/instant-sync`; see Next).
+- **Released and deployed: v0.7.0** (instant sync, B, #34, merge `59967c7`), 2026-12-14. The signed tag is at the merge; the GitHub release has the three signed APKs, and the images `prio-server` and `prio-web` `0.7.0` are published. The owner's compose PR ROODAY/docker-compose#128 is merged and deployed after a backup (`/mnt/docker/prio-sync.bak-0.6`; `.bak-0.5` is still there too; the owner deletes them). The account database is on schema 5. The Pixel runs 0.7.0 (version code 2006).
+  - **The owner's push setup (in #128's `intimidator/prio.yaml`):**
+    - `ntfy` (`binwiederhier/ntfy:v2.38.4`, pinned by digest) runs at `https://ntfy.intimidator.ts.rooday.com` through traefik-ts. It's tailnet-only, so open (anyone on the tailnet may publish and read), with an in-memory cache.
+    - It uses that name because `*.intimidator.ts.rooday.com` is a wildcard DNS record; `ntfy.ts.rooday.com` doesn't exist.
+    - prio-server has `ENDPOINT_HOSTS=ntfy.intimidator.ts.rooday.com`.
+    - **Containers on intimidator can't reach tailnet (100.x) addresses**, so prio-server couldn't post to ntfy's tailnet name. `ntfy-relay` (`traefik:v3.8.2`) holds that name as an alias on the `private` network and passes TLS through unopened to `tailscale:443` (traefik-ts), so the real certificate is used. `network-infra.yaml` is untouched.
+    - The Pixel's ntfy app has its default server set to that URL, is exempt from battery optimisation, and Prio's Settings → Sync says "On, through ntfy".
+  - **Checked on the owner's deployment:** a reminder created on the web for 2 minutes ahead fired on the Pixel with Prio fully closed. ntfy delivered the push to the phone at once, the background engine synced, the exact alarm was set, and the notification posted on time. About shows 0.7.0 (6), Build `59967c7`, Server 0.7.0.
+  - **Not checked there:** revoking the Pixel from the web (it would sign the owner's phone out), and the web's live channel through traefik-ts. Both are covered by the local manual pass and CI.
 - **Released and deployed: v0.6.0** (hosted service plan 1, #30, merge `671b9dd`): tagged, GitHub release published, the owner's compose PR merged and deployed, and the owner's phone runs it. #31 (smaller debug builds) merged after it.
 - **Released: v0.4.0** (2026-12-13), the signed tag on `main` at the merge of #26 (`404359a`). CI published `ghcr.io/rooday/prio-server` and `ghcr.io/rooday/prio-web` as `0.4.0`, `0.4` and `latest`, and the GitHub release has the signed APKs. The signed tag `migrate-from-0.3` marks the last commit whose CLI signs in with a 0.3 key (only the owner's migration needed it).
 - **Released: v0.5.0** (plan 6, #28), the signed tag at #28's merge `2b40dab`. The GitHub release has the APKs, and the images are `0.5.0`, `0.5` and `latest`. The owner's compose PR ROODAY/docker-compose#122 (prio-server and prio-web `0.5.0`) is merged; whether it's deployed is the owner's to say, so check before relying on it.
@@ -141,7 +153,7 @@ Done:
 **Owner rollout:** the owner holds their compose update until D is done, so there's one account move. When it's deployed, existing devices fill their server from their key and keep syncing with no action.
 
 ### B. Instant sync (built as 0.7.0)
-**Spec:** [`specs/2026-12-13-instant-sync-b-design.md`](specs/2026-12-13-instant-sync-b-design.md) (the 2026-12-07 one is superseded). **Plan:** [`plans/2026-12-13-instant-sync-b.md`](plans/2026-12-13-instant-sync-b.md). Built and tested (server, web, Android emulator scenario `instant_sync` in `apps/mobile/tool/e2e.sh`, which has its own CI group); the owner's tag, compose PR, deploy and Pixel check are what's left (see "Next").
+**Spec:** [`specs/2026-12-13-instant-sync-b-design.md`](specs/2026-12-13-instant-sync-b-design.md) (the 2026-12-07 one is superseded). **Plan:** [`plans/2026-12-13-instant-sync-b.md`](plans/2026-12-13-instant-sync-b.md). Shipped as 0.7.0 and deployed (see "State of the world" for the owner's ntfy and relay setup). Tests: server, web, and the Android emulator scenario `instant_sync` in `apps/mobile/tool/e2e.sh`, which has its own CI group.
 
 **Done means (Pixel):** with the app in the background, an edit on the web shows up within seconds, and a reminder set on the web for 2 minutes ahead fires on time; revoking the Pixel from the web shows it signed out within seconds; an open web tab shows a CLI edit within seconds.
 
@@ -152,6 +164,13 @@ Done:
 - Server: the live-channel count is O(accounts) on connect; a login racing a password reset isn't notified (its stream closes on the liveness check); `prio-server admin` revokes and deletes don't push; a password change can still fail between setting the password and revoking (no transaction, as before); an expired registration inside the coalescing window still gets one push.
 - Tests: several are regression guards rather than strict (the goodbye ordering, one time-based absence assert, no `main.dart` lambda tests); the About tests check text loosely.
 - Not built, by decision: Google push (FCM) and Apple push, until the Play release and the iOS app.
+- **CI's emulator is slow and noisy, and the `instant_sync` scenario is built for it** (it took five CI rounds):
+  - Every `ui()` read answers the launcher's "isn't responding" dialog.
+  - Text is typed again until the field holds it, because the keyboard can come up 4–9 s after the tap.
+  - Fields are cleared with select-all plus delete (`clear_field`), because a run of DEL key events loses some in a Flutter field.
+  - The screen dump writes `&` as `&amp;`.
+  - Keep these in any new uiautomator steps.
+- **Flaky core test:** `signup_for_a_taken_address_looks_identical` (`crates/prio-server/tests/email.rs`, timing) failed once on a loaded runner; a rerun passed.
 
 ### C. Scroll smoothness
 **The miss:**
