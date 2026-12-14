@@ -89,7 +89,7 @@ test("export downloads json", async ({ freshPage: page }) => {
   await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Exported task", details: "", when: null, deadline: null, starred: false, repeat: null } });
   const dialog = await openSettings(page);
   const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Export" }).click()]);
-  expect(download.suggestedFilename()).toMatch(/^prio-export-\d{4}-\d{2}-\d{2}\.json$/);
+  expect(download.suggestedFilename()).toMatch(/^velvet-export-\d{4}-\d{2}-\d{2}\.json$/);
   const file = await download.path();
   const text = readFileSync(file, "utf8");
   expect(() => JSON.parse(text)).not.toThrow();
@@ -103,7 +103,7 @@ test("reminder time and theme are saved per device", async ({ freshPage: page })
   await page.getByRole("option", { name: "Off" }).click();
   await dialog.getByRole("combobox", { name: "Theme" }).click();
   await page.getByRole("option", { name: "Dark" }).click();
-  const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem("prio.prefs")!) as { reminderMinutes: number | null; theme: string });
+  const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem("velvet.prefs")!) as { reminderMinutes: number | null; theme: string });
   expect(prefs).toMatchObject({ reminderMinutes: null, theme: "dark" });
 });
 

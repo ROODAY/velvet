@@ -14,6 +14,8 @@ describe("deleteLegacyDatabases", () => {
     const req: { onerror?: () => void } = {};
     const failing = { deleteDatabase: () => req } as unknown as IDBFactory;
     expect(() => deleteLegacyDatabases(failing)).not.toThrow();
+    expect(req.onerror).toBeTypeOf("function");
+    expect(() => req.onerror!()).not.toThrow();
   });
 
   it("does nothing without IndexedDB", () => {

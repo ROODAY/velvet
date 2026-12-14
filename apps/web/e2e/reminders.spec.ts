@@ -82,7 +82,7 @@ test("timed task notifies at its time", async ({ freshPage: page }) => {
 test("date-only task notifies at reminder time", async ({ freshPage: page }) => {
   await stubNotifications(page, { permission: "granted" });
   // The reminder time is the device setting: 10:00 here, not the 9:00 default.
-  await page.addInitScript(() => localStorage.setItem("prio.prefs", JSON.stringify({ reminderMinutes: 600 })));
+  await page.addInitScript(() => localStorage.setItem("velvet.prefs", JSON.stringify({ reminderMinutes: 600 })));
   await startAt(page, new Date(2026, 11, 10, 8, 0));
   await openApp(page);
   await addTask(page, "Water plants", { AllDay: "2026-12-10" });
@@ -180,10 +180,10 @@ test("banner can be dismissed for good, and shows even when reminders are Off", 
   await expect(page.getByRole("button", { name: "Turn on reminders" })).toHaveCount(0);
   expect(await page.evaluate(() => window.__asked)).toBe(0);
 
-  await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ remindersBannerDismissed: false })));
+  await page.evaluate(() => localStorage.setItem("velvet.prefs", JSON.stringify({ remindersBannerDismissed: false })));
   await page.reload();
   await expect(page.getByRole("button", { name: "Turn on reminders" })).toBeVisible();
-  await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ reminderMinutes: null })));
+  await page.evaluate(() => localStorage.setItem("velvet.prefs", JSON.stringify({ reminderMinutes: null })));
   await page.reload();
   await page.getByTestId("list-card").first().waitFor();
   // Off only disables date-only reminders: timed ones still need the permission, so the banner stays.
@@ -209,8 +209,8 @@ test("clicking a notification opens the task in its list, even a hidden one", as
   await expect(page).toHaveURL(/\/starred/);
   await page.evaluate((key) => {
     const hidden = [JSON.stringify(key)];
-    localStorage.setItem("prio.prefs", JSON.stringify({ hiddenLists: hidden }));
-    window.dispatchEvent(new StorageEvent("storage", { key: "prio.prefs" }));
+    localStorage.setItem("velvet.prefs", JSON.stringify({ hiddenLists: hidden }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "velvet.prefs" }));
   }, errands);
   await settle(page);
   await page.clock.runFor(11 * MIN);

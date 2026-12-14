@@ -17,14 +17,14 @@ Re-create these repeats by hand: ${r.repeats.join(", ")}`
     : summary;
 }
 
-/** Downloads every list and task as JSON (`prio-export-<date>.json`). */
+/** Downloads every list and task as JSON (`velvet-export-<date>.json`). */
 export async function downloadExport(engine: EngineClient): Promise<void> {
   const out = await engine.call<CommandOutput>({ op: "exec", command: "ExportJson" });
   if (typeof out !== "object" || !("Export" in out)) throw new Error("Export failed");
   const url = URL.createObjectURL(new Blob([out.Export], { type: "application/json" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = `prio-export-${todayYmd(new Date(), localTz())}.json`;
+  a.download = `velvet-export-${todayYmd(new Date(), localTz())}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();

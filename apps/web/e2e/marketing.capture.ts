@@ -143,7 +143,7 @@ for (const theme of THEMES) {
       try {
         await page.addInitScript((t) => {
           localStorage.setItem(
-            "prio.prefs",
+            "velvet.prefs",
             JSON.stringify({ theme: t, remindersBannerDismissed: true })
           );
         }, theme);

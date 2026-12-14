@@ -101,7 +101,7 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
       const page = await context.newPage();
       try {
         await page.addInitScript((t) => {
-          localStorage.setItem("prio.prefs", JSON.stringify({ theme: t, remindersBannerDismissed: true }));
+          localStorage.setItem("velvet.prefs", JSON.stringify({ theme: t, remindersBannerDismissed: true }));
         }, theme);
         await page.clock.setFixedTime(NOW);
         await openApp(page, { paired: opts.paired });

@@ -213,7 +213,7 @@ test("sign out and remove data shows welcome", async ({ freshPage: page }) => {
   await expect(confirm.getByText("Tasks that haven't synced are lost.")).toBeVisible();
   // Export first is offered.
   const [download] = await Promise.all([page.waitForEvent("download"), confirm.getByRole("button", { name: "Export" }).click()]);
-  expect(download.suggestedFilename()).toMatch(/^prio-export-/);
+  expect(download.suggestedFilename()).toMatch(/^velvet-export-/);
   await confirm.getByRole("button", { name: "Sign out and remove data" }).click();
   await expect(page.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
   expect(await account(page)).toBeNull();

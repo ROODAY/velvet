@@ -92,10 +92,10 @@ test("theme follows system and can be forced", async ({ freshPage: page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await expect.poll(() => bodyBg(page)).toBe("rgb(248, 250, 253)");
   // Force dark while the system is light.
-  await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ theme: "dark" })));
+  await page.evaluate(() => localStorage.setItem("velvet.prefs", JSON.stringify({ theme: "dark" })));
   await page.reload();
   await expect.poll(() => bodyBg(page)).toBe("rgb(31, 31, 31)");
-  await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ theme: "light" })));
+  await page.evaluate(() => localStorage.setItem("velvet.prefs", JSON.stringify({ theme: "light" })));
   await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();
   await expect.poll(() => bodyBg(page)).toBe("rgb(248, 250, 253)");
