@@ -10,6 +10,8 @@ accepted = [
     "CC0-1.0",
     "Unicode-3.0",
     "CDLA-Permissive-2.0",
+    # text2rrule (iterative repeats, through TaskChampion); file-level copyleft, GPL-compatible.
+    "MPL-2.0",
 ]
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
