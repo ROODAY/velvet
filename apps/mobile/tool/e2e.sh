@@ -429,7 +429,32 @@ docker_() {
 }
 NTFY_STARTED=
 NTFY_KEEP=
+# On CI's emulator the keyboard app sometimes swallows `input text` for good
+# (bound to the field, never shown), so the scenario types with no input
+# method enabled: native and Flutter fields then take the key events
+# themselves. They must be off before a field takes focus (a Flutter field
+# focused with one keeps that session), and they are checked again before
+# each typing step. The cleanup turns them back on.
+IME_OFF=
+IME_DEFAULT=
+ime_off() {
+  local on i
+  on="$(adb_ shell ime list -s | tr -d '\r')" || on=
+  [ -n "$IME_DEFAULT" ] || IME_DEFAULT="$(adb_ shell settings get secure default_input_method | tr -d '\r')"
+  for i in $on; do
+    case " $IME_OFF " in *" $i "*) ;; *) IME_OFF="$IME_OFF $i" ;; esac
+    adb_ shell ime disable "$i" > /dev/null
+  done
+  [ -z "$(adb_ shell ime list -s | tr -d '\r')" ] || fail "couldn't turn the input methods off"
+}
+ime_restore() {
+  local i
+  for i in $IME_OFF; do "$ADB" -s "$DEVICE" shell ime enable "$i" > /dev/null 2>&1 || true; done
+  case "$IME_DEFAULT" in "" | null) ;; *) "$ADB" -s "$DEVICE" shell ime set "$IME_DEFAULT" > /dev/null 2>&1 || true ;; esac
+  return 0
+}
 instant_sync_cleanup() {
+  ime_restore
   [ -z "$NTFY_STARTED" ] || docker_ rm -f "$NTFY_NAME" > /dev/null 2>&1 || true
   [ -z "$NTFY_KEEP" ] || kill "$NTFY_KEEP" > /dev/null 2>&1 || true
   [ -z "$NTFY_STARTED" ] || "$ADB" -s "$DEVICE" reverse --remove "tcp:$NTFY_PORT" > /dev/null 2>&1 || true
@@ -521,6 +546,7 @@ ntfy_phone() {
     sleep 3
   done
   [ -n "$opened" ] || fail "the ntfy app's Default server dialog didn't open"
+  ime_off
   tap_when resource-id "$NTFY_PKG:id/default_server_dialog_url"
   # Text typed before the field has focus is lost (CI's slow emulator: the
   # keyboard came up 4-9 s after the tap), so: tap, wait, clear, type, check,
@@ -528,14 +554,6 @@ ntfy_phone() {
   local url="http://127.0.0.1:$NTFY_PORT"
   local field="resource-id=\"$NTFY_PKG:id/default_server_dialog_url\""
   local typed=
-  # On CI the keyboard app sometimes swallows `input text` for good (bound to
-  # the field but never shown), so type with no input method at all: the
-  # field then takes the key events itself. Restored once the URL is saved.
-  local imes
-  imes="$(adb_ shell ime list -s | tr -d '\r')"
-  local ime_default
-  ime_default="$(adb_ shell settings get secure default_input_method | tr -d '\r')"
-  for i in $imes; do adb_ shell ime disable "$i" > /dev/null; done
   for _ in $(seq 10); do
     sleep 3
     # Typing reaches the field only once the keyboard serves it; on CI's slow
@@ -564,8 +582,6 @@ ntfy_phone() {
     ! in_ui "$field" && in_ui "$url" && { saved=1; break; }
   done
   [ -n "$saved" ] || fail "the ntfy app did not take its default server"
-  for i in $imes; do adb_ shell ime enable "$i" > /dev/null; done
-  [ -z "$ime_default" ] || [ "$ime_default" = null ] || adb_ shell ime set "$ime_default" > /dev/null
   adb_ shell input keyevent HOME
 }
 
@@ -590,6 +606,7 @@ phone_signin_ui() {
   phone_code
   tap_when content-desc "Set up with a code"
   sleep 2
+  ime_off
   tap_when class android.widget.EditText
   # Typed through adb: it stays out of the app's logs, but it is visible in
   # the host's process list while it is typed (a one-time, throwaway code).
@@ -1020,8 +1037,10 @@ case "$SCENARIO" in
     SERVER_URL=http://127.0.0.1:8190
     PHONE_URL=http://10.0.2.2:8190
     new_account "$SERVER_URL"
+    ime_off
     ntfy_start
     ntfy_phone
+    echo "instant_sync: ntfy app set up"
     APK="${VELVET_APK:-}"
     if [ -z "$APK" ]; then
       (cd "$HERE" && flutter build apk --debug --target-platform android-x64 > /dev/null)
@@ -1033,6 +1052,7 @@ case "$SCENARIO" in
     adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS
     adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
     phone_signin_ui
+    echo "instant_sync: signed in"
     # Settings shows what the registration came to.
     tap_when content-desc Settings
     for _ in $(seq 15); do in_ui 'On, through ntfy' && break; sleep 2; done
