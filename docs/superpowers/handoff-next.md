@@ -420,7 +420,7 @@ Minor items from plan 3's reviews, left for later (details in `.superpowers/sdd/
 
 Same as `handoff-phase4.md` → "Standing rules", plus:
 - **Keep `Prio-Client` on `main` and clean;** the owner uses it. `git pull` there is fine. Do branch work in worktrees under `C:\Users\<you>\Code\worktrees\`. Never use Agent `isolation: "worktree"` (it nests inside Prio-Client).
-- **Push only to `public`** (github.com/ROODAY/prio), never to `origin` (the archived Prio-App/prio).
+- **Push only to `origin`** (github.com/ROODAY/prio; `public` is an alias for it), never to `archive` (the archived Prio-App/prio).
 - **Commits are signed.** Don't push unsigned commits.
 - **New dependencies need the owner's OK.**
 - **Never handle the sync key.**
