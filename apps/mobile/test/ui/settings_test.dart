@@ -1,3 +1,4 @@
+import 'package:dynamic_color/test_utils.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:velvet/src/state/settings.dart';
 import 'package:velvet/src/state/sync_controller.dart';
 import 'package:velvet/src/ui/device_io.dart';
 import 'package:velvet/src/ui/settings/settings_screen.dart';
+import 'package:velvet/src/ui/theme.dart';
 
 import '../support/fake_engine.dart';
 import '../support/fake_io.dart';
@@ -179,6 +181,38 @@ void main() {
     await tester.tap(find.text('Dark'));
     await tester.pumpAndSettle();
     expect(app.settings.theme, ThemeChoice.dark);
+  });
+
+  testWidgets('wallpaper_colors_are_off_until_turned_on', (tester) async {
+    // A red wallpaper.
+    DynamicColorTestingUtils.setMockDynamicColors(
+      corePalette: generateCorePalette((_) => 0xFFB3261E),
+    );
+    final app = await pumpVelvet(tester, _engine());
+    await _openSettings(tester);
+    Color accent() =>
+        Theme.of(tester.element(find.text('Theme'))).colorScheme.primary;
+    expect(accent(), seedColor);
+
+    final row = find.widgetWithText(SettingsTile, 'Wallpaper colors');
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(app.settings.wallpaperColors, isTrue);
+    expect(accent(), isNot(seedColor));
+
+    await tester.tap(find.descendant(of: row, matching: find.byType(Switch)));
+    await tester.pumpAndSettle();
+    expect(app.settings.wallpaperColors, isFalse);
+    expect(accent(), seedColor);
+  });
+
+  testWidgets('no_wallpaper_colors_row_when_the_device_has_none', (
+    tester,
+  ) async {
+    await pumpVelvet(tester, _engine());
+    await _openSettings(tester);
+    expect(find.text('Theme'), findsOneWidget);
+    expect(find.text('Wallpaper colors'), findsNothing);
   });
 
   testWidgets('permissions_row_calls_hook', (tester) async {

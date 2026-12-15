@@ -2,30 +2,30 @@ import { createTheme, type Theme } from "@mui/material/styles";
 
 const fontFamily = '"Roboto", "Helvetica", "Arial", sans-serif';
 
-/** Dark follows Google Tasks' dark theme; light follows the Tasks panel in Gmail (light), the same Material 3 colours. */
+/** The accent is the app icon's lavender in dark and the brand mark's deeper violet in light (lavender is too faint on white), on neutrals laid out like Google Tasks' light and dark themes. */
 export function makeTheme(mode: "light" | "dark"): Theme {
   const dark = mode === "dark";
   const menuSurface = dark ? "rgb(40,42,44)" : "#ffffff";
   const dialogSurface = dark ? "rgb(30,31,32)" : "#ffffff";
-  const fieldBg = dark ? "rgb(51,53,55)" : "#edf1f7";
-  const fieldHover = dark ? "rgb(60,62,64)" : "#e3e9f2";
+  const fieldBg = dark ? "rgb(51,53,55)" : "#f1edf7";
+  const fieldHover = dark ? "rgb(60,62,64)" : "#e9e3f2";
   return createTheme({
     palette: {
       mode,
-      primary: { main: dark ? "#a8c7fa" : "#0b57d0" },
-      background: { default: dark ? "#1f1f1f" : "#f8fafd", paper: dark ? "#2b2b2b" : "#ffffff" },
+      primary: { main: dark ? "#a78bfa" : "#7c3aed" },
+      background: { default: dark ? "#1f1f1f" : "#faf8fd", paper: dark ? "#2b2b2b" : "#ffffff" },
       text: { primary: dark ? "#e3e3e3" : "#1f1f1f", secondary: dark ? "#c4c7c5" : "#444746" },
       divider: dark ? "#444746" : "#c4c7c5",
-      // Google's light hover/selected row colour (Tasks panel in Gmail); dark keeps MUI's default.
-      ...(dark ? {} : { action: { hover: "#f0f4f9" } }),
+      // A light violet hover/selected row; dark keeps MUI's default.
+      ...(dark ? {} : { action: { hover: "#f4f0f9" } }),
     },
     typography: { fontFamily },
     shape: { borderRadius: 12 },
     custom: {
       card: dark ? "#131313" : "#ffffff",
-      navSelected: dark ? "#004a77" : "#d3e3fd",
-      navSelectedText: dark ? "#c2e7ff" : "#001d35",
-      createButton: dark ? "rgb(55,57,59)" : "#e9eef6",
+      navSelected: dark ? "#4c3d7a" : "#e9ddff",
+      navSelectedText: dark ? "#e9ddff" : "#22005d",
+      createButton: dark ? "rgb(55,57,59)" : "#efe9f6",
       neutralCheck: dark ? "rgb(196,199,197)" : "#444746",
       field: fieldBg,
       fieldHover,

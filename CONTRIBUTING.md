@@ -56,7 +56,7 @@ Tests, from `apps/web`:
 
 - `npm test`: vitest unit tests. `npm run lint` and `npm run typecheck` are part of the check.
 - `npm run e2e`: Playwright in Chromium, Firefox and WebKit (`npx playwright install` once). It builds the app, starts its own velvet-server on 127.0.0.1:8080 (`cargo build -p velvet-server` first; `VELVET_SERVER_BIN` overrides the binary, and `VELVET_SYNC_TARGET` points it at an already running velvet-server instead), and uses the `velvet` CLI binary (`cargo build -p velvet-cli` first). Port 4173 must be free or already serving this build.
-- The `visual` project compares Chromium screenshots with the baselines in `e2e/__screenshots__/`. It runs by default only on Windows outside CI, or anywhere with `VELVET_VISUAL=1`. To regenerate after an intended UI change: `npx playwright test --project=visual --update-snapshots`, then review the changed images.
+- The `visual` project compares Chromium screenshots with the baselines in `e2e/__screenshots__/`. It runs by default only on Windows outside CI, or anywhere with `VELVET_VISUAL=1`. To regenerate after an intended UI change: `npx playwright test --project=visual --update-snapshots=all` (without `=all`, images that differ only slightly keep their old version), then review the changed images.
 
 ## Mobile app (Android)
 

@@ -1,15 +1,23 @@
 import 'package:flutter/material.dart';
 
-/// Close to Google Tasks' periwinkle blue; used when the device offers no
-/// dynamic (wallpaper) colours.
-const seedColor = Color(0xFF4A5FB5);
+/// Velvet's violet (docs/brand); used unless the person turned on dynamic
+/// (wallpaper) colours in Settings. It is the accent in light; dark uses the app icon's
+/// lavender, which is too faint on white.
+const seedColor = Color(0xFF7C3AED);
+const _darkAccent = Color(0xFFA78BFA);
 
-/// Material 3 theme. [dynamic] is the device's scheme, when it has one.
+/// Material 3 theme. [dynamic] is the device's scheme, when it is
+/// wanted and the device has one.
 ThemeData buildTheme(Brightness brightness, ColorScheme? dynamic) {
+  final dark = brightness == Brightness.dark;
   final scheme = dynamic != null && dynamic.brightness == brightness
       ? _withSurfaceTones(dynamic)
-      : ColorScheme.fromSeed(seedColor: seedColor, brightness: brightness);
-  final dark = brightness == Brightness.dark;
+      : ColorScheme.fromSeed(
+          seedColor: seedColor,
+          brightness: brightness,
+          primary: dark ? _darkAccent : seedColor,
+          onPrimary: dark ? const Color(0xFF22005D) : Colors.white,
+        );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,

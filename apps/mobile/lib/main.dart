@@ -508,8 +508,14 @@ class _VelvetAppState extends State<VelvetApp> {
         builder: (context, _) => MaterialApp.router(
           scaffoldMessengerKey: _messenger,
           title: 'Velvet',
-          theme: buildTheme(Brightness.light, light),
-          darkTheme: buildTheme(Brightness.dark, dark),
+          theme: buildTheme(
+            Brightness.light,
+            widget.settings.wallpaperColors ? light : null,
+          ),
+          darkTheme: buildTheme(
+            Brightness.dark,
+            widget.settings.wallpaperColors ? dark : null,
+          ),
           themeMode: switch (widget.settings.theme) {
             ThemeChoice.system => ThemeMode.system,
             ThemeChoice.light => ThemeMode.light,

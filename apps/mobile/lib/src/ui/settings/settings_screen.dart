@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -144,10 +145,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// the server can't be reached.
   String? _serverVersion;
 
+  /// The device offers wallpaper colours (Android 12 and later).
+  bool _hasWallpaperColors = false;
+
   @override
   void initState() {
     super.initState();
     unawaited(_readAbout());
+    unawaited(_readWallpaperColors());
     // A move found since Settings was last open is told once, here.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -156,6 +161,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         showNote(ScaffoldMessenger.of(context), movedText(host));
       }
     });
+  }
+
+  Future<void> _readWallpaperColors() async {
+    try {
+      final palette = await DynamicColorPlugin.getCorePalette();
+      if (mounted) setState(() => _hasWallpaperColors = palette != null);
+    } on Object {
+      // None to offer; the switch stays out.
+    }
   }
 
   Future<void> _readAbout() async {
@@ -325,6 +339,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (picked != null) scope.settings.theme = picked;
         },
       ),
+      if (_hasWallpaperColors)
+        SettingsTile(
+          title: 'Wallpaper colors',
+          subtitle: "Use your wallpaper's colors instead of Velvet's",
+          trailing: Switch(
+            value: scope.settings.wallpaperColors,
+            onChanged: (on) => scope.settings.wallpaperColors = on,
+          ),
+          onTap: () =>
+              scope.settings.wallpaperColors = !scope.settings.wallpaperColors,
+        ),
     ];
   }
 

@@ -165,6 +165,10 @@ class AppSettings extends ChangeNotifier {
       _enum(ThemeChoice.values, 'theme', ThemeChoice.system);
   set theme(ThemeChoice v) => _put('theme', v.name);
 
+  /// Use the device's dynamic (wallpaper) colours instead of Velvet's.
+  bool get wallpaperColors => _prefs.getBool('wallpaperColors') ?? false;
+  set wallpaperColors(bool v) => _put('wallpaperColors', v);
+
   Map<String, int> get shownReminders {
     final raw = _prefs.getString('shownReminders');
     if (raw == null) return {};

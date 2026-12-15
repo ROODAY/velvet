@@ -51,7 +51,7 @@ export function SnackProvider({ children }: { children: ReactNode }) {
           message={toast?.message}
           action={
             toast?.undo ? (
-              <Button size="small" onClick={undo} sx={(t) => ({ color: t.palette.mode === "dark" ? "#0b57d0" : "#a8c7fa", textTransform: "none", fontWeight: 500 })}>
+              <Button size="small" onClick={undo} sx={(t) => ({ color: t.palette.mode === "dark" ? "#6d28d9" : "#a78bfa", textTransform: "none", fontWeight: 500 })}>
                 Undo
               </Button>
             ) : undefined

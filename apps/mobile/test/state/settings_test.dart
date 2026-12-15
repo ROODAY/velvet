@@ -16,6 +16,7 @@ void main() {
     expect(s.mode, DeviceMode.welcome);
     expect(s.reminderMinutes, 540);
     expect(s.theme, ThemeChoice.system);
+    expect(s.wallpaperColors, isFalse);
     expect(s.lastClientId, isNull);
     expect(s.shownReminders, isEmpty);
     expect(s.askedExactAlarm, isFalse);
@@ -46,6 +47,7 @@ void main() {
     final s = await load();
     s.mode = DeviceMode.local;
     s.theme = ThemeChoice.dark;
+    s.wallpaperColors = true;
     s.lastClientId = 'abc';
     s.askedExactAlarm = true;
     s.askedBatteryOpt = true;
@@ -55,6 +57,7 @@ void main() {
     final again = await AppSettings.load();
     expect(again.mode, DeviceMode.local);
     expect(again.theme, ThemeChoice.dark);
+    expect(again.wallpaperColors, isTrue);
     expect(again.lastClientId, 'abc');
     expect(
       again.askedExactAlarm &&
