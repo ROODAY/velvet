@@ -246,9 +246,20 @@ impl<S: Storage> Store<S> {
             rec.repeat = repeat;
         }
         // Only validate what this patch sets; stored state may have been
-        // changed by another device.
+        // changed by another device. "No deadline" is Velvet's rule for its
+        // own edits: setting a deadline on a repeat, or making a task with a
+        // deadline repeat. A stored `due` (a Taskwarrior repeat's anchor)
+        // stays, and counts as the date a repeat needs.
         if touches_schedule && let Some(rule) = &rec.repeat {
-            check_schedule(rule, rec.when.as_ref(), rec.deadline)?;
+            let sets_deadline = matches!(p.deadline, Some(Some(_)));
+            let starts_repeating = prev.repeat.is_none() && repeat_patched;
+            rule.validate()?;
+            if (sets_deadline || starts_repeating) && rec.deadline.is_some() {
+                return invalid("a repeating task can't have a deadline");
+            }
+            if rec.when.is_none() && rec.deadline.is_none() {
+                return invalid("a repeating task needs a date");
+            }
         }
         if repeat_patched && !self.subtasks_of(id).is_empty() {
             return invalid("a task with subtasks can't repeat");
@@ -1787,6 +1798,140 @@ mod tests {
         assert_eq!(after["description"], "renamed");
         let item = views::task(s.index(), id).unwrap();
         assert_eq!(item.repeat_text.as_deref(), Some("every monday"));
+    }
+
+    /// Velvet's "no deadline on a repeat" rule is for its own edits: a
+    /// Taskwarrior repeat anchored on `due` takes date, rule and title edits.
+    #[tokio::test]
+    async fn taskwarrior_repeat_with_due_is_editable() {
+        let mut s = mem_store(TZ).await;
+        let due = secs(2099, 1, 5, 12);
+        let id = put_raw(
+            &mut s,
+            &[
+                ("description", "rent"),
+                ("status", "iterative"),
+                ("iter", "FREQ=DAILY;INTERVAL=1"),
+                ("iter_type", "fixed+"),
+                ("due", &due),
+            ],
+        )
+        .await;
+        assert!(s.index().task(id).unwrap().deadline.is_some());
+        let edit = |p: TaskPatch| p;
+        for (what, patch) in [
+            (
+                "title",
+                edit(TaskPatch {
+                    title: Some("pay rent".into()),
+                    ..Default::default()
+                }),
+            ),
+            (
+                "rule",
+                edit(TaskPatch {
+                    repeat: Some(Some(weekly())),
+                    ..Default::default()
+                }),
+            ),
+            (
+                "date",
+                edit(TaskPatch {
+                    when: Some(Some(fut(7))),
+                    ..Default::default()
+                }),
+            ),
+            (
+                "date cleared, due still anchors",
+                edit(TaskPatch {
+                    when: Some(None),
+                    ..Default::default()
+                }),
+            ),
+        ] {
+            s.update_task(id, patch)
+                .await
+                .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        }
+        let m = map_of(&mut s, id).await;
+        assert_eq!(m["due"], due);
+        assert_eq!(m["status"], "iterative");
+        assert_eq!(m["description"], "pay rent");
+        // Clearing the only anchor still needs a date.
+        let err = s
+            .update_task(
+                id,
+                TaskPatch {
+                    deadline: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, VelvetError::InvalidInput(m) if m.contains("needs a date")),
+            "{err:?}"
+        );
+        // Setting a deadline on a repeat is still refused, here too.
+        let err = s
+            .update_task(
+                id,
+                TaskPatch {
+                    deadline: Some(Some(NaiveDate::from_ymd_opt(2099, 2, 1).unwrap())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, VelvetError::InvalidInput(m) if m.contains("deadline")),
+            "{err:?}"
+        );
+        assert_eq!(map_of(&mut s, id).await["due"], due);
+    }
+
+    #[tokio::test]
+    async fn velvet_repeat_still_cant_get_a_deadline() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let deadline = Some(Some(NaiveDate::from_ymd_opt(2099, 2, 1).unwrap()));
+        let err = s
+            .update_task(
+                id,
+                TaskPatch {
+                    deadline,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, VelvetError::InvalidInput(m) if m.contains("deadline")),
+            "{err:?}"
+        );
+        // Nor can a task with a deadline start repeating.
+        let one_off = s
+            .add_task(NewTask {
+                when: Some(fut(5)),
+                deadline: Some(NaiveDate::from_ymd_opt(2099, 2, 1).unwrap()),
+                ..new("one-off")
+            })
+            .await
+            .unwrap();
+        let err = s
+            .update_task(
+                one_off,
+                TaskPatch {
+                    repeat: Some(Some(daily(RepeatEnd::Never))),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, VelvetError::InvalidInput(m) if m.contains("deadline")),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]
