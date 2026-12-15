@@ -1,13 +1,13 @@
-# Prio brand sources
+# Velvet brand sources
 
 The owner's icon and mark. The SVGs have the C2PA `<metadata>` block and `xmlns:c2pa` attribute removed; the PNGs are re-saved with pixel data only.
 
 | File | What | Used for |
 | --- | --- | --- |
-| `prio-icon.svg` | Rounded dark tile (`#1E1533`) with the mark in `#A78BFA` and white at 55% | `apps/web/public/icon.svg` (copy, linked from `index.html`); geometry reference for the render script |
-| `prio-icon-1024.png` | The same, rasterised | Reference for the rounded icon (not shipped directly) |
-| `prio-icon-square-1024.png` | The same, unrounded | Reference for the square icon, used for iOS and the apple-touch icon |
-| `prio-mark.svg` | The mark alone on 36x36, accent `#7C3AED`, other rows `#17171C` at 40% | Geometry for the web top bar `Logo()` in `apps/web/src/app/TopBar.tsx` |
+| `velvet-icon.svg` | Rounded dark tile (`#1E1533`) with the mark in `#A78BFA` and white at 55% | `apps/web/public/icon.svg` (copy, linked from `index.html`); geometry reference for the render script |
+| `velvet-icon-1024.png` | The same, rasterised | Reference for the rounded icon (not shipped directly) |
+| `velvet-icon-square-1024.png` | The same, unrounded | Reference for the square icon, used for iOS and the apple-touch icon |
+| `velvet-mark.svg` | The mark alone on 36x36, accent `#7C3AED`, other rows `#17171C` at 40% | Geometry for the web top bar `Logo()` in `apps/web/src/app/TopBar.tsx` |
 
 ## Generated from the geometry
 

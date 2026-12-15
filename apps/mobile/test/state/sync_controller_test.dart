@@ -324,7 +324,7 @@ void main() {
     );
   });
 
-  test('non_prio_error_sets_error_and_does_not_throw', () async {
+  test('non_legacy_error_sets_error_and_does_not_throw', () async {
     final r = await rig(DeviceMode.synced);
     r.engine.failNextRaw = Exception('platform said prio1:secret');
     await r.sync.syncNow();

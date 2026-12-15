@@ -25,7 +25,7 @@ import '../state/device_tz.dart';
 import 'pending_actions.dart';
 
 /// The Workmanager task name and the unique name of the periodic request.
-const syncTaskName = 'prio.sync';
+const syncTaskName = 'velvet.sync';
 
 /// Everything a background isolate needs, built without any Flutter UI state:
 /// the settings from SharedPreferences, the secret store, the process-wide
@@ -159,7 +159,7 @@ Future<bool> _exclusive(Future<void> Function() body) async {
   return true;
 }
 
-/// One run of the `prio.sync` task: open the engine, sync when synced,
+/// One run of the `velvet.sync` task: open the engine, sync when synced,
 /// replan, and send the push registration again when it is a day old. Always
 /// succeeds: an unreachable server posts nothing and returns success, so the
 /// retry comes at the next period. Does nothing while a push sync runs.

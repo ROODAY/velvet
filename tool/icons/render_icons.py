@@ -1,4 +1,4 @@
-"""Render every app icon from the Prio mark geometry (see docs/brand/README.md).
+"""Render every app icon from the Velvet mark geometry (see docs/brand/README.md).
 
 Run from the repo root:  python -I tool/icons/render_icons.py
 Needs Pillow. Draws at 4x and downsamples with LANCZOS. Idempotent.

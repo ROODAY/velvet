@@ -14,7 +14,7 @@ import '../support/fake_engine.dart';
 import '../support/fake_push.dart';
 import '../support/fakes.dart';
 
-const _server = 'https://prio.example.com';
+const _server = 'https://velvet.example.com';
 const _endpoint = PushEndpointData(
   'https://push.example.com/abc',
   pubKey: 'pub-key_',

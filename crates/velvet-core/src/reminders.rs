@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn key_is_task_id_then_fire_at_as_serialized() {
-        // Pinned: clients persist these strings (web: localStorage `prio.shown`).
+        // Pinned: clients persist these strings (web: localStorage `velvet.shown`).
         let r = Reminder {
             task: TaskId(Uuid::from_u128(0x1234)),
             title: "x".into(),

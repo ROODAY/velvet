@@ -17,7 +17,7 @@ import '../support/fake_push.dart';
 import '../support/fake_reminders.dart';
 import '../support/fakes.dart';
 
-const _server = 'https://prio.example.com';
+const _server = 'https://velvet.example.com';
 const _info = ServerInfoDto(
   signup: 'open',
   smtp: false,

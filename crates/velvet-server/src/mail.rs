@@ -140,22 +140,22 @@ mod tests {
 
     #[test]
     fn links_point_at_the_web_app() {
-        let web = "https://prio.example.com";
+        let web = "https://velvet.example.com";
         assert_eq!(
             verify_link(web, "t"),
-            "https://prio.example.com/#/verify?token=t"
+            "https://velvet.example.com/#/verify?token=t"
         );
         assert_eq!(
             reset_link(web, "t"),
-            "https://prio.example.com/#/reset?token=t"
+            "https://velvet.example.com/#/reset?token=t"
         );
         assert_eq!(
             invite_link(web, "c"),
-            "https://prio.example.com/#/signup?invite=c"
+            "https://velvet.example.com/#/signup?invite=c"
         );
         let (subject, body) = reset_mail(web, "t");
         assert_eq!(subject, "Reset your Velvet password");
-        assert!(body.contains("https://prio.example.com/#/reset?token=t\n"));
+        assert!(body.contains("https://velvet.example.com/#/reset?token=t\n"));
         assert!(body.trim_end().ends_with(IGNORE));
     }
 

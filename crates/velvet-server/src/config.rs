@@ -378,7 +378,7 @@ pub(crate) fn parse_hosts(s: &str) -> Option<Vec<String>> {
 /// host, the trailing `/` removed.
 pub(crate) fn normalize_web_url(s: &str) -> Result<String, String> {
     const BAD: &str =
-        "WEB_URL must be the web app's http(s):// address, such as https://prio.example.com";
+        "WEB_URL must be the web app's http(s):// address, such as https://velvet.example.com";
     let s = s.trim();
     if s.is_empty() {
         return Err("WEB_URL is required: the web app's address, used in emailed links".into());
@@ -432,8 +432,8 @@ mod tests {
 
     #[test]
     fn web_url_is_required_and_smtp_comes_in_pairs() {
-        let cfg = from(&[("WEB_URL", " https://prio.example.com/app/ ")]).unwrap();
-        assert_eq!(cfg.web_url, "https://prio.example.com/app");
+        let cfg = from(&[("WEB_URL", " https://velvet.example.com/app/ ")]).unwrap();
+        assert_eq!(cfg.web_url, "https://velvet.example.com/app");
         assert_eq!((cfg.smtp_url, cfg.smtp_from), (None, None));
         assert_eq!(
             from(&[("WEB_URL", "http://localhost:8080")])

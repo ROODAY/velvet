@@ -58,6 +58,8 @@ jobs:
         with:
           path: ~/.cargo/bin/taskchampion-sync-server
           key: taskchampion-sync-server-0.7.1
+      - name: No leftover Prio names
+        run: tool/check-no-prio.sh
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The sync tests of velvet-core, the CLI and the mobile bridge each start
