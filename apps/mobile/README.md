@@ -35,10 +35,10 @@ after regenerating.
 From `apps/mobile`:
 
 ```
-flutter build apk --release --split-per-abi --dart-define=PRIO_COMMIT=$(git rev-parse HEAD)
+flutter build apk --release --split-per-abi --dart-define=VELVET_COMMIT=$(git rev-parse HEAD)
 ```
 
-`PRIO_COMMIT` is the commit shown as "Build" in Settings → About (shortened to
+`VELVET_COMMIT` is the commit shown as "Build" in Settings → About (shortened to
 7 characters; `dev` when left out, as in local debug builds). CI passes
 `${{ github.sha }}`.
 
@@ -85,9 +85,9 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
    timed reminder fires and Mark completed works.
 3. Tag `main` and push the tag (`git tag -s vX.Y.Z -m vX.Y.Z && git push public
    vX.Y.Z`). CI then:
-   - publishes the web image `ghcr.io/rooday/prio-web:X.Y.Z`;
+   - publishes the web image `ghcr.io/rooday/velvet-web:X.Y.Z`;
    - builds the signed APKs and attaches them to the tag's GitHub release as
-     `prio-X.Y.Z-<abi>.apk` (job `android-release`). It fails if the tag
+     `velvet-X.Y.Z-<abi>.apk` (job `android-release`). It fails if the tag
      doesn't match `version` in `pubspec.yaml`.
 
    Phones install from the release page, or track it with Obtainium.
@@ -105,8 +105,8 @@ fails without them rather than publish debug-signed APKs:
 | `ANDROID_KEY_ALIAS` | `keyAlias` |
 | `ANDROID_KEY_PASSWORD` | `keyPassword` |
 
-With `gh`: `gh secret set ANDROID_KEY_ALIAS -R ROODAY/prio` prompts for the
-value; `gh secret set ANDROID_KEYSTORE_BASE64 -R ROODAY/prio < release.jks.b64`
+With `gh`: `gh secret set ANDROID_KEY_ALIAS -R ROODAY/velvet` prompts for the
+value; `gh secret set ANDROID_KEYSTORE_BASE64 -R ROODAY/velvet < release.jks.b64`
 reads it from a file.
 
 ### Back up the keystore

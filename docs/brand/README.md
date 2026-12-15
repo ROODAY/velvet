@@ -19,7 +19,7 @@ The owner's icon and mark. The SVGs have the C2PA `<metadata>` block and `xmlns:
 
 Hand-written vector drawables (not generated; same geometry, all rows opaque white):
 
-- `apps/mobile/android/app/src/main/res/drawable/ic_stat_prio.xml`: the notification small icon (alpha-only silhouette, 24 dp, mark scaled 0.72 with a margin);
+- `apps/mobile/android/app/src/main/res/drawable/ic_stat_velvet.xml`: the notification small icon (alpha-only silhouette, 24 dp, mark scaled 0.72 with a margin);
 - `drawable/ic_launcher_monochrome.xml`: the Android 13 themed-icon layer, referenced by `<monochrome>` in `mipmap-anydpi-v26/ic_launcher.xml` (108 dp canvas, mark in the 66 dp safe zone).
 
 Regenerate from the repo root:

@@ -28,12 +28,12 @@ header() {
 }
 
 out=apps/web/public/licenses-rust.txt
-header "the Prio web app (WebAssembly)" > "$out"
-section "prio-wasm" crates/prio-wasm/Cargo.toml wasm32-unknown-unknown
-section "prio-strength" crates/prio-strength/Cargo.toml wasm32-unknown-unknown
+header "the Velvet web app (WebAssembly)" > "$out"
+section "velvet-wasm" crates/velvet-wasm/Cargo.toml wasm32-unknown-unknown
+section "velvet-strength" crates/velvet-strength/Cargo.toml wasm32-unknown-unknown
 
 out=apps/mobile/assets/licenses-rust.txt
 mkdir -p "$(dirname "$out")"
-header "the Prio Android app" > "$out"
-section "prio-mobile" apps/mobile/rust/Cargo.toml \
+header "the Velvet Android app" > "$out"
+section "velvet-mobile" apps/mobile/rust/Cargo.toml \
   aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android

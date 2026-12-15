@@ -60,10 +60,10 @@ jobs:
           key: taskchampion-sync-server-0.7.1
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # The sync tests of prio-core, the CLI and the mobile bridge each start
-      # their own prio-server from target/debug (test_support), with seeded
+      # The sync tests of velvet-core, the CLI and the mobile bridge each start
+      # their own velvet-server from target/debug (test_support), with seeded
       # accounts; CI is set, so a missing binary fails them.
-      - run: cargo build -p prio-server
+      - run: cargo build -p velvet-server
       - run: cargo test --workspace
       # Third-party Rust license notices (web and Android) must match the
       # committed files. cargo-about is pinned; keep the version in step with
@@ -94,15 +94,15 @@ jobs:
       - uses: jetli/wasm-pack-action@v0.4.0
         with:
           version: v0.15.1
-      - run: wasm-pack test --headless --chrome crates/prio-core --no-default-features --features web,test-support
+      - run: wasm-pack test --headless --chrome crates/velvet-core --no-default-features --features web,test-support
         env:
           CC_wasm32_unknown_unknown: clang
           AR_wasm32_unknown_unknown: llvm-ar
-      - run: wasm-pack test --headless --chrome crates/prio-wasm
+      - run: wasm-pack test --headless --chrome crates/velvet-wasm
         env:
           CC_wasm32_unknown_unknown: clang
           AR_wasm32_unknown_unknown: llvm-ar
-      - run: wasm-pack test --headless --chrome crates/prio-strength
+      - run: wasm-pack test --headless --chrome crates/velvet-strength
         env:
           CC_wasm32_unknown_unknown: clang
           AR_wasm32_unknown_unknown: llvm-ar
@@ -121,7 +121,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --release -p prio-core --test perf -- --ignored --nocapture | tee perf.log
+          cargo test --release -p velvet-core --test perf -- --ignored --nocapture | tee perf.log
           grep -Eq 'test result: ok\. [1-9][0-9]* passed' perf.log
 
   web:
@@ -146,9 +146,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - run: cargo build -p prio-cli
+      - run: cargo build -p velvet-cli
       - name: Check generated types are current
-        run: cargo test -p prio-core --features ts export_bindings && git diff --exit-code apps/web/src/core/generated && test -z "$(git status --porcelain apps/web/src/core/generated)"
+        run: cargo test -p velvet-core --features ts export_bindings && git diff --exit-code apps/web/src/core/generated && test -z "$(git status --porcelain apps/web/src/core/generated)"
       - run: npm ci
         working-directory: apps/web
       - name: Build the wasm package (needed by typecheck)
@@ -193,9 +193,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - run: cargo build -p prio-cli
-      # The Playwright fixture starts target/debug/prio-server.
-      - run: cargo build -p prio-server
+      - run: cargo build -p velvet-cli
+      # The Playwright fixture starts target/debug/velvet-server.
+      - run: cargo build -p velvet-server
       - run: npm ci
         working-directory: apps/web
       # The lock file pins the @playwright/test version, so the browser
@@ -235,7 +235,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/rooday/prio-web
+      IMAGE: ghcr.io/rooday/velvet-web
     steps:
       - uses: actions/checkout@v4
       # Release tags vX.Y.Z publish X.Y.Z, X.Y and latest (semver, so Renovate
@@ -259,15 +259,15 @@ jobs:
           file: deploy/web/Dockerfile
           load: true
           push: false
-          tags: prio-web:ci
-          build-args: PRIO_COMMIT=${{ github.sha }}
+          tags: velvet-web:ci
+          build-args: VELVET_COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke test the image
         shell: bash
         run: |
           set -euo pipefail
-          docker run -d --name prio-web -p 8080:8080 prio-web:ci
+          docker run -d --name velvet-web -p 8080:8080 velvet-web:ci
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1 && break
             sleep 1
@@ -307,14 +307,14 @@ jobs:
           case "$(header_of http://127.0.0.1:8080/assets/missing.js Cache-Control)" in *immutable*) echo 'immutable on a 404'; exit 1;; esac
 
           # The wasm file is served as application/wasm and cached as immutable.
-          wasm="$(docker exec prio-web sh -c 'cd /usr/share/nginx/html && ls assets/*.wasm')"
+          wasm="$(docker exec velvet-web sh -c 'cd /usr/share/nginx/html && ls assets/*.wasm')"
           wasm="$(head -n1 <<< "$wasm")"
           test -n "$wasm"
           test "$(header_of "http://127.0.0.1:8080/$wasm" Content-Type)" = application/wasm
           test "$(header_of "http://127.0.0.1:8080/$wasm" Cache-Control)" = "public, max-age=31536000, immutable"
       - name: Container log
         if: always()
-        run: docker logs prio-web || true
+        run: docker logs velvet-web || true
       - uses: docker/login-action@v3
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         with:
@@ -330,7 +330,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: PRIO_COMMIT=${{ github.sha }}
+          build-args: VELVET_COMMIT=${{ github.sha }}
           cache-from: type=gha
 
   server-image:
@@ -339,10 +339,10 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/rooday/prio-server
+      IMAGE: ghcr.io/rooday/velvet-server
     steps:
       - uses: actions/checkout@v4
-      # Same tags as prio-web: release tags vX.Y.Z publish X.Y.Z, X.Y and
+      # Same tags as velvet-web: release tags vX.Y.Z publish X.Y.Z, X.Y and
       # latest; pushes to main publish only `main` and `sha-<short>`.
       - name: Image tags
         id: meta
@@ -363,24 +363,24 @@ jobs:
           file: deploy/server/Dockerfile
           load: true
           push: false
-          tags: prio-server:ci
-          cache-from: type=gha,scope=prio-server
-          cache-to: type=gha,mode=max,scope=prio-server
+          tags: velvet-server:ci
+          cache-from: type=gha,scope=velvet-server
+          cache-to: type=gha,mode=max,scope=velvet-server
       # The crate's tests run in the core job; this checks the image itself.
       - name: Smoke test the image
         shell: bash
         run: |
           set -euo pipefail
-          docker run -d --name prio-server -p 8080:8080 -e PREFIX=/sync -e WEB_URL=http://localhost prio-server:ci
+          docker run -d --name velvet-server -p 8080:8080 -e PREFIX=/sync -e WEB_URL=http://localhost velvet-server:ci
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1 && break
             sleep 1
           done
           test "$(curl -s http://127.0.0.1:8080/healthz)" = ok
-          docker exec prio-server /usr/local/bin/prio-server healthcheck
+          docker exec velvet-server /usr/local/bin/velvet-server healthcheck
           code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           id=00000000-0000-4000-8000-000000000001
-          curl -fsS http://127.0.0.1:8080/sync/ | grep -q '^Prio server v'
+          curl -fsS http://127.0.0.1:8080/sync/ | grep -q '^Velvet server v'
           # No such session, a session URL without its token, or 0.4's plain
           # route: refused. Outside the prefix: not served.
           test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/s/no-such-token/v1/client/snapshot)" = 401
@@ -388,14 +388,14 @@ jobs:
           test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/sync/v1/client/snapshot)" = 401
           test "$(code -H "X-Client-Id: $id" http://127.0.0.1:8080/v1/client/snapshot)" = 404
           # The operator CLI runs in the container: no accounts yet.
-          accounts="$(docker exec prio-server /usr/local/bin/prio-server admin list)"
+          accounts="$(docker exec velvet-server /usr/local/bin/velvet-server admin list)"
           test "$accounts" = 'EMAIL  VERIFIED  CLIENT ID  SESSIONS  LAST SYNC'
           # It started, as the unprivileged user.
-          docker logs prio-server 2>&1 | grep -q 'prio-server listening'
-          test "$(docker inspect -f '{{.Config.User}}' prio-server:ci)" = nonroot
+          docker logs velvet-server 2>&1 | grep -q 'velvet-server listening'
+          test "$(docker inspect -f '{{.Config.User}}' velvet-server:ci)" = nonroot
       - name: Container log
         if: always()
-        run: docker logs prio-server || true
+        run: docker logs velvet-server || true
       - uses: docker/login-action@v3
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         with:
@@ -411,7 +411,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=prio-server
+          cache-from: type=gha,scope=velvet-server
 
   mobile:
     # Tags only publish the images; main already tested the commit.
@@ -462,7 +462,7 @@ jobs:
           git diff --exit-code -- .
           test -z "$(git status --porcelain -- .)"
         working-directory: apps/mobile
-      - run: cargo build -p prio-mobile
+      - run: cargo build -p velvet-mobile
       - run: flutter analyze
         working-directory: apps/mobile
       # Goldens are generated on Windows; font rendering differs on Linux.
@@ -471,12 +471,12 @@ jobs:
       # 12 minutes; pull requests get the emulator job's debug build instead.
       - name: Build unsigned release APKs
         if: github.event_name == 'push'
-        run: flutter build apk --release --split-per-abi --dart-define=PRIO_COMMIT=${{ github.sha }}
+        run: flutter build apk --release --split-per-abi --dart-define=VELVET_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
 
   android-release:
     # A release tag (vX.Y.Z) builds the signed APKs and attaches them to the
-    # tag's GitHub release as prio-X.Y.Z-<abi>.apk. The keystore comes from
+    # tag's GitHub release as velvet-X.Y.Z-<abi>.apk. The keystore comes from
     # repository secrets; without them the job fails instead of publishing
     # debug-signed APKs, which could not update a signed install.
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -533,7 +533,7 @@ jobs:
       - run: flutter pub get
         working-directory: apps/mobile
       - name: Build signed release APKs
-        run: flutter build apk --release --split-per-abi --dart-define=PRIO_COMMIT=${{ github.sha }}
+        run: flutter build apk --release --split-per-abi --dart-define=VELVET_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
       - name: Remove the signing config
         if: always()
@@ -546,13 +546,13 @@ jobs:
           mkdir dist
           for f in apps/mobile/build/app/outputs/flutter-apk/app-*-release.apk; do
             abi="$(basename "$f" | sed 's/^app-\(.*\)-release\.apk$/\1/')"
-            cp "$f" "dist/prio-$ver-$abi.apk"
+            cp "$f" "dist/velvet-$ver-$abi.apk"
           done
           ls -l dist
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/*.apk --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/*.apk --title "Prio $ver" --generate-notes --verify-tag
+            gh release create "$GITHUB_REF_NAME" dist/*.apk --title "Velvet $ver" --generate-notes --verify-tag
           fi
 
   # Whether the Android app could be affected, for the emulator job. Pushes
@@ -642,17 +642,17 @@ jobs:
           cache: true
       # Open to signups with the rate limits raised: tool/e2e.sh signs up
       # throwaway accounts.
-      - name: Build and start prio-server (the emulator reaches it as 10.0.2.2:8080)
+      - name: Build and start velvet-server (the emulator reaches it as 10.0.2.2:8080)
         run: |
-          cargo build -p prio-server
-          mkdir -p "$RUNNER_TEMP/prio-server"
-          LISTEN=127.0.0.1:8080 DATA_DIR="$RUNNER_TEMP/prio-server" WEB_URL=http://web.test LOG_LEVEL=info \
+          cargo build -p velvet-server
+          mkdir -p "$RUNNER_TEMP/velvet-server"
+          LISTEN=127.0.0.1:8080 DATA_DIR="$RUNNER_TEMP/velvet-server" WEB_URL=http://web.test LOG_LEVEL=info \
             SIGNUP=open RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 \
-            nohup target/debug/prio-server > "$RUNNER_TEMP/prio-server.log" 2>&1 &
-          for _ in $(seq 30); do curl -s http://127.0.0.1:8080/ | grep -q '^Prio server v' && exit 0; sleep 1; done
-          cat "$RUNNER_TEMP/prio-server.log"; exit 1
+            nohup target/debug/velvet-server > "$RUNNER_TEMP/velvet-server.log" 2>&1 &
+          for _ in $(seq 30); do curl -s http://127.0.0.1:8080/ | grep -q '^Velvet server v' && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/velvet-server.log"; exit 1
       - name: Build the CLI (the second device in the sync scenarios)
-        run: cargo build -p prio-cli
+        run: cargo build -p velvet-cli
       - run: flutter pub get
         working-directory: apps/mobile
       - name: Enable KVM
@@ -677,18 +677,18 @@ jobs:
         id: cargokit-cache
         uses: actions/cache/restore@v4
         with:
-          path: apps/mobile/build/rust_lib_prio/build
+          path: apps/mobile/build/rust_lib_velvet/build
           key: cargokit-android-debug-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**', 'apps/mobile/rust/**') }}
           restore-keys: |
             cargokit-android-debug-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
       - name: Build the debug app before the emulator starts
-        run: flutter build apk --debug --target-platform android-x64 --dart-define=PRIO_COMMIT=${{ github.sha }}
+        run: flutter build apk --debug --target-platform android-x64 --dart-define=VELVET_COMMIT=${{ github.sha }}
         working-directory: apps/mobile
       - name: Save the Android Rust build (main only)
         if: github.ref == 'refs/heads/main' && steps.cargokit-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: apps/mobile/build/rust_lib_prio/build
+          path: apps/mobile/build/rust_lib_velvet/build
           key: ${{ steps.cargokit-cache.outputs.cache-primary-key }}
       # The documented AVD snapshot cache of android-emulator-runner: the
       # first run on a cache miss creates and boots the AVD once and saves its
@@ -781,7 +781,7 @@ jobs:
           exit 1
       - name: Server log
         if: always()
-        run: cat "$RUNNER_TEMP/prio-server.log" || true
+        run: cat "$RUNNER_TEMP/velvet-server.log" || true
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -789,7 +789,7 @@ jobs:
           path: |
             ${{ runner.temp }}/logcat.txt
             ${{ runner.temp }}/test.log
-            ${{ runner.temp }}/prio-server.log
+            ${{ runner.temp }}/velvet-server.log
           if-no-files-found: ignore
 
   ios:
@@ -813,15 +813,15 @@ jobs:
           flutter-version: 3.38.6
           channel: stable
           cache: true
-      - name: Build and start prio-server
+      - name: Build and start velvet-server
         run: |
-          cargo build -p prio-server
-          mkdir -p "$RUNNER_TEMP/prio-server"
-          LISTEN=127.0.0.1:8080 DATA_DIR="$RUNNER_TEMP/prio-server" WEB_URL=http://web.test LOG_LEVEL=info \
+          cargo build -p velvet-server
+          mkdir -p "$RUNNER_TEMP/velvet-server"
+          LISTEN=127.0.0.1:8080 DATA_DIR="$RUNNER_TEMP/velvet-server" WEB_URL=http://web.test LOG_LEVEL=info \
             SIGNUP=open RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 \
-            nohup target/debug/prio-server > "$RUNNER_TEMP/prio-server.log" 2>&1 &
-          for _ in $(seq 30); do curl -s http://127.0.0.1:8080/ | grep -q '^Prio server v' && exit 0; sleep 1; done
-          cat "$RUNNER_TEMP/prio-server.log"; exit 1
+            nohup target/debug/velvet-server > "$RUNNER_TEMP/velvet-server.log" 2>&1 &
+          for _ in $(seq 30); do curl -s http://127.0.0.1:8080/ | grep -q '^Velvet server v' && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/velvet-server.log"; exit 1
       - run: flutter pub get
         working-directory: apps/mobile
       - name: Boot an iOS simulator
@@ -847,4 +847,4 @@ jobs:
         working-directory: apps/mobile
       - name: Server log
         if: always()
-        run: cat "$RUNNER_TEMP/prio-server.log" || true
+        run: cat "$RUNNER_TEMP/velvet-server.log" || true

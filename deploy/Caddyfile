@@ -1,7 +1,7 @@
-# Prio on one domain. Caddy gets and renews the HTTPS certificate by itself.
-# The domain comes from PRIO_DOMAIN in .env.
-{$PRIO_DOMAIN} {
-	# The apps sync with <this origin>/sync. prio-server expects its own
+# Velvet on one domain. Caddy gets and renews the HTTPS certificate by itself.
+# The domain comes from VELVET_DOMAIN in .env.
+{$VELVET_DOMAIN} {
+	# The apps sync with <this origin>/sync. velvet-server expects its own
 	# paths at the root, so strip the /sync prefix.
 	#
 	# Caddy writes no access log unless you add a `log` directive. A log would
@@ -37,10 +37,10 @@
 # }
 
 # Instant sync with your own ntfy (docs/self-hosting.md, "Instant sync"): its
-# own host name. Set PRIO_NTFY_DOMAIN in .env, enable the ntfy profile in
+# own host name. Set VELVET_NTFY_DOMAIN in .env, enable the ntfy profile in
 # docker-compose.yml, and uncomment this block. ntfy's WebSocket and
 # long-lived requests go through reverse_proxy as they are.
 #
-# {$PRIO_NTFY_DOMAIN} {
+# {$VELVET_NTFY_DOMAIN} {
 # 	reverse_proxy ntfy:80
 # }
