@@ -1132,7 +1132,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn successor_hidden_until_its_day() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let id = s
@@ -1169,7 +1168,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn successor_reminds_on_its_day_whatever_day_the_window_starts() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let id = s
@@ -1195,7 +1193,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn successor_reminder_fires_on_time() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let t = |d: u32, h: u32, m: u32| Utc.with_ymd_and_hms(2026, 6, d, h, m, 0).unwrap();

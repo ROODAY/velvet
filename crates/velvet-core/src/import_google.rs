@@ -707,8 +707,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn non_google_fields_survive_a_reimport() {
         let mut s = mem_store(TZ).await;
         s.import_google(TAKEOUT).await.unwrap();
@@ -722,6 +720,21 @@ mod tests {
         )
         .await
         .unwrap();
+        let before = s.index().clone();
+        let r = s.import_google(TAKEOUT).await.unwrap();
+        assert_eq!(
+            (r.lists_created, r.tasks_created, r.tasks_updated),
+            (0, 0, 0)
+        );
+        assert_eq!(*s.index(), before);
+        assert_eq!(s.index().task(tid("t-notes")).unwrap().deadline, Some(dl));
+    }
+
+    #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+    async fn repeat_survives_a_reimport() {
+        let mut s = mem_store(TZ).await;
+        s.import_google(TAKEOUT).await.unwrap();
         let rule = RepeatRule {
             freq: Freq::Weekly,
             interval: 1,
@@ -739,13 +752,8 @@ mod tests {
         .await
         .unwrap();
         let before = s.index().clone();
-        let r = s.import_google(TAKEOUT).await.unwrap();
-        assert_eq!(
-            (r.lists_created, r.tasks_created, r.tasks_updated),
-            (0, 0, 0)
-        );
+        s.import_google(TAKEOUT).await.unwrap();
         assert_eq!(*s.index(), before);
-        assert_eq!(s.index().task(tid("t-notes")).unwrap().deadline, Some(dl));
         assert_eq!(s.index().task(tid("t-allday")).unwrap().repeat, Some(rule));
     }
 
@@ -1028,7 +1036,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn reimport_keeps_deadline_on_repeating_task() {
         let mut s = mem_store(LA).await;
         s.import_google(TAKEOUT_2026).await.unwrap();

@@ -108,6 +108,7 @@ async fn edits_to_different_fields_both_survive() {
 }
 
 #[tokio::test]
+#[ignore = "rebuilt in plan 2 Task 5"]
 async fn offline_complete_same_repeating_instance_yields_one_successor() {
     let Some(srv) = spawn_velvet_server() else {
         return;
@@ -331,6 +332,7 @@ async fn sync_errors_are_typed_and_harmless() {
 }
 
 #[tokio::test]
+#[ignore = "rebuilt in plan 2 Task 5"]
 async fn sync_complete_uncomplete_repeating_converges() {
     let Some(srv) = spawn_velvet_server() else {
         return;

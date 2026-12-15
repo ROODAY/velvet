@@ -576,14 +576,28 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn add_validation() {
         let mut s = mem_store(TZ).await;
         assert!(matches!(
             s.add_task(new("   ")).await,
             Err(VelvetError::InvalidInput(_))
         ));
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s.add_task(sub(p, "c")).await.unwrap();
+        assert!(matches!(
+            s.add_task(sub(c, "gc")).await,
+            Err(VelvetError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            s.add_task(sub(TaskId(Uuid::new_v4()), "x")).await,
+            Err(VelvetError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+    async fn add_validation_repeat() {
+        let mut s = mem_store(TZ).await;
         let r = s
             .add_task(NewTask {
                 repeat: Some(daily(RepeatEnd::Never)),
@@ -604,12 +618,6 @@ mod tests {
             .await;
         assert!(matches!(r, Err(VelvetError::InvalidInput(_))));
 
-        let p = s.add_task(new("p")).await.unwrap();
-        let c = s.add_task(sub(p, "c")).await.unwrap();
-        assert!(matches!(
-            s.add_task(sub(c, "gc")).await,
-            Err(VelvetError::InvalidInput(_))
-        ));
         let rep = s
             .add_task(NewTask {
                 repeat: Some(daily(RepeatEnd::Never)),
@@ -622,10 +630,6 @@ mod tests {
         assert!(matches!(
             s.add_task(sub(rep, "x")).await,
             Err(VelvetError::InvalidInput(_))
-        ));
-        assert!(matches!(
-            s.add_task(sub(TaskId(Uuid::new_v4()), "x")).await,
-            Err(VelvetError::NotFound(_))
         ));
     }
 
@@ -658,7 +662,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn repeat_complete_creates_deterministic_successor() {
         let mut s = mem_store(TZ).await;
         s.create_list("Work").await.unwrap();
@@ -707,7 +710,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn repeat_count_ends_series() {
         let mut s = mem_store(TZ).await;
         let id = s
@@ -845,8 +847,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn update_patches_and_rules() {
         let mut s = mem_store(TZ).await;
         let a = s.add_task(new("a")).await.unwrap();
@@ -876,6 +876,29 @@ mod tests {
             Err(VelvetError::InvalidInput(_))
         ));
 
+        s.update_task(
+            a,
+            TaskPatch {
+                when: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(s.index().task(a).unwrap().when, None);
+    }
+
+    #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+    async fn update_repeat_rules() {
+        let mut s = mem_store(TZ).await;
+        let a = s
+            .add_task(NewTask {
+                when: Some(day(3)),
+                ..new("a")
+            })
+            .await
+            .unwrap();
         // Repeat on, then clearing the date is rejected; clearing repeat is fine.
         let rep = |r| TaskPatch {
             repeat: Some(r),
@@ -960,7 +983,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn undo_reverts_complete_including_successor() {
         let mut s = mem_store(TZ).await;
         let id = s
@@ -1074,7 +1096,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn undo_reverts_uncomplete_including_the_removed_successor() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1147,7 +1168,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn deleted_successor_is_not_recreated_by_another_complete_or_undo() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1244,8 +1264,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn deadline_rules() {
         let mut s = mem_store(TZ).await;
         let dl = NaiveDate::from_ymd_opt(2026, 1, 20).unwrap();
@@ -1263,7 +1281,18 @@ mod tests {
         assert_eq!(s.index().task(a).unwrap().deadline, None);
         let data = s.load_data(a.0).await.unwrap().unwrap();
         assert!(data.get("velvet_deadline").is_none() && data.get("due").is_none());
+    }
 
+    #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+    async fn deadline_repeat_rules() {
+        let mut s = mem_store(TZ).await;
+        let dl = NaiveDate::from_ymd_opt(2026, 1, 20).unwrap();
+        let a = s.add_task(new("a")).await.unwrap();
+        let set = |d| TaskPatch {
+            deadline: Some(d),
+            ..Default::default()
+        };
         // Deadline then repeat, and repeat then deadline, are both rejected.
         s.update_task(a, set(Some(dl))).await.unwrap();
         let rep = TaskPatch {
@@ -1333,7 +1362,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn uncomplete_repeating_deletes_successor() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1349,7 +1377,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn uncomplete_keeps_a_completed_successor() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1362,7 +1389,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn reopen_successor_keeps_its_edits() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1390,7 +1416,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn user_deleted_successor_not_reopened() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1432,7 +1457,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn subtasks_cannot_repeat() {
         let mut s = mem_store(TZ).await;
         let p = s.add_task(new("p")).await.unwrap();
@@ -1477,7 +1501,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn complete_twice_returns_existing_successor() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1537,7 +1560,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn expired_successor_is_created_again() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1552,7 +1574,6 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "rebuilt in plan 2 Task 5"]
-
     async fn chain_survives_an_expired_user_deleted_successor() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();

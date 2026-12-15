@@ -697,8 +697,29 @@ mod tests {
         }
         let mut next = rec.clone();
         next.title = "new".into();
-        write_task_fields(&mut d, &next, Some(&rec), LA, &mut ops);
+        let mut write_ops = Operations::new();
+        write_task_fields(&mut d, &next, Some(&rec), LA, &mut write_ops);
+        // Op level: the write is exactly one update of `description`.
+        let touched: Vec<String> = write_ops
+            .iter()
+            .map(|o| match o {
+                taskchampion::Operation::Update { property, .. } => property.clone(),
+                other => panic!("unexpected op {other:?}"),
+            })
+            .collect();
+        assert_eq!(touched, ["description"]);
         assert_eq!(d.get("description"), Some("new"));
+        for (k, v) in others {
+            assert_eq!(d.get(k), Some(v), "{k}");
+        }
+        // Even a write with no previous record (every field) never touches them.
+        let mut full_ops = Operations::new();
+        write_task_fields(&mut d, &next, None, LA, &mut full_ops);
+        for o in full_ops.iter() {
+            if let taskchampion::Operation::Update { property, .. } = o {
+                assert!(!others.iter().any(|(k, _)| k == property), "{property}");
+            }
+        }
         for (k, v) in others {
             assert_eq!(d.get(k), Some(v), "{k}");
         }
