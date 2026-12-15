@@ -12,7 +12,7 @@ Before a contribution can be merged, you need to agree to the [Contributor Licen
 
 - Build and run the checks described under [Development](#development), for the parts you touched: Rust, web or Android.
 - Keep pull requests focused: one change per PR, with tests for behaviour changes.
-- The user experience follows Google Tasks closely. Where Velvet deliberately differs, it is recorded in `docs/superpowers/phase2-differences.md` (web) and `phase3-differences.md` (Android). Please don't change look or behaviour without discussing it first.
+- The user experience follows Google Tasks closely. Where Velvet deliberately differs, it is recorded in [`docs/differences-from-google-tasks/`](docs/differences-from-google-tasks/) (`web.md` and `android.md`). Please don't change look or behaviour without discussing it first.
 - Never commit real personal data, such as a Google Takeout export, a sync key, or a keystore. Tests use synthetic fixtures only.
 
 ## Layout
@@ -72,7 +72,7 @@ Prerequisites: Flutter 3.38.6 stable (the version CI uses), the Android SDK with
    - **Real pairing between devices** ("Set up with a code" in the app, `velvet pair` and `velvet join` on the CLI) needs a server URL every device can reach, such as a [self-hosted](docs/self-hosting.md) `https://tasks.example.com/sync`.
 4. Tests, from `apps/mobile`: `flutter analyze` and `flutter test --exclude-tags golden`. The golden screenshots are generated on Windows only (`flutter test --tags golden`; CI excludes them). On-device scenarios run through `bash tool/e2e.sh <scenario>` (for example `smoke`) against a running emulator and a sync server on 8080.
 
-Release builds, signing and installing the APK are in [`apps/mobile/README.md`](apps/mobile/README.md). Where the app deliberately differs from Google Tasks: [`docs/superpowers/phase3-differences.md`](docs/superpowers/phase3-differences.md).
+Release builds, signing and installing the APK are in [`apps/mobile/README.md`](apps/mobile/README.md). Where the app deliberately differs from Google Tasks: [`docs/differences-from-google-tasks/android.md`](docs/differences-from-google-tasks/android.md).
 
 ## Screenshots
 

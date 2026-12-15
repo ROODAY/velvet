@@ -3,7 +3,6 @@
 # writes, `task` reads, and the other way round, over a local velvet-server.
 # Every check prints `ok <name>` or `FAIL <name>`; the script exits non-zero
 # when any failed. Builds on check.sh (see there for the setup this repeats).
-# See docs/superpowers/specs/2026-12-14-taskwarrior-data-model-design.md.
 #
 # The checks:
 #   - every field of the data model, plus priority, tags, an annotation,

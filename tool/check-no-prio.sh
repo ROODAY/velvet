@@ -26,7 +26,7 @@ ALLOW=(
   # The CI step and the eol rule that name this script.
   '^(\.gitattributes|\.github/workflows/ci\.yml)$|||check-no-prio'
   # History and the upgrade guide describe the old name on purpose.
-  '^docs/superpowers/|||.'
+  '^docs/differences-from-google-tasks/|||.'
   '^docs/upgrading-from-prio\.md$|||.'
   # Generated third-party text; only an unchangeable upstream name could appear here.
   '(^|/)(Cargo\.lock|package-lock\.json|pubspec\.lock)$|||.'

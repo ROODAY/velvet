@@ -1,4 +1,4 @@
-# Phase 3 (Android): differences from Google Tasks
+# Android app: differences from Google Tasks
 
 What the Flutter app (`apps/mobile`) still does differently from Google Tasks for Android, and why. Reference: the
 observed checklist and screenshots from 2026-12-04 (emulator, API 36). Each line is what Google does / what Prio does /

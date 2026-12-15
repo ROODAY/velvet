@@ -2,9 +2,6 @@
 //! SQLite storage, plus a content-free "sync now" push to an account's other
 //! devices after each successful upload.
 //!
-//! Design: `docs/superpowers/specs/2026-12-10-accounts-design.md` and
-//! `docs/superpowers/specs/2026-12-07-instant-sync-design.md`.
-//!
 //! Routes, under the configured prefix (`PREFIX`, default empty):
 //! - `GET <prefix>/`: `Velvet server v<version>`;
 //! - `<prefix>/s/{token}/v1/client/*`: the sync protocol (`sync::api`) for a

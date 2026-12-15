@@ -4,9 +4,7 @@
 TaskChampion sync protocol (upstream `taskchampion-sync-server` 0.7.1's, in-process, on the same
 SQLite database) behind accounts, serves the account API the apps sign in with, and after each
 successful upload sends a content-free "sync now" message (encrypted Web Push, for UnifiedPush) to
-the account's other devices and to their open live connections. There is no separate sync server. Design:
-`docs/superpowers/specs/2026-12-10-accounts-design.md` and
-`docs/superpowers/specs/2026-12-13-instant-sync-b-design.md`.
+the account's other devices and to their open live connections. There is no separate sync server.
 
 The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no shell, runs as
 `nonroot`.
