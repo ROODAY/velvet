@@ -4,12 +4,14 @@
 //! MIT license, (c) Dustin J. Mitchell and contributors): `Task::spawn_successor`
 //! and the tail of `Task::set_iterative_completed` in `src/task/task.rs`. The
 //! successor's id, the keys it copies and drops, and the dates it shifts are
-//! the same; `tests/iter_parity.rs` compares the two maps key for key.
+//! the same; `tests/iter_parity.rs` compares the two maps key for key. The one
+//! addition is Velvet's: its day keys move with the dates (`move_day_keys`).
 
 use crate::error::{Result, VelvetError as Error};
 use crate::iter::{IterType, next_anchor, shift_date};
-use crate::keys::ITERATIVE_NAMESPACE;
-use chrono::{DateTime, TimeZone, Utc};
+use crate::keys::{ALLDAY, DEADLINE, ITERATIVE_NAMESPACE, decode_deadline, decode_when};
+use crate::model::When;
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -114,6 +116,7 @@ pub fn complete_iterative(
             }
             map.insert("entry".into(), now_secs.timestamp().to_string());
             map.insert("modified".into(), now_secs.timestamp().to_string());
+            move_day_keys(completed, &mut map, tz);
             Some((successor_id(uuid), map))
         }
     };
@@ -127,6 +130,56 @@ pub fn complete_iterative(
         ],
         successor,
     })
+}
+
+/// Velvet's own addition to TaskChampion's successor: the day keys
+/// (`velvet_allday`, `velvet_deadline`) move with the dates they describe.
+/// A key copied unchanged would name the completed instance's day, and in
+/// UTC+12 to +14 it can still agree with the new timestamp and win.
+///
+/// A key moves by as many local days as its timestamp did, and only when it
+/// was the day the completed task showed; a key that no longer agreed is
+/// left as TaskChampion copies it.
+fn move_day_keys(
+    completed: &HashMap<String, String>,
+    successor: &mut HashMap<String, String>,
+    tz: chrono_tz::Tz,
+) {
+    let get = |m: &HashMap<String, String>, k: &str| m.get(k).map(String::clone);
+    let day = |s: &str| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok();
+    let local = |m: &HashMap<String, String>, k: &str| {
+        date(m, k).map(|t| t.with_timezone(&tz).date_naive())
+    };
+    let moved = |key: &str, stamp: &str, shown: Option<NaiveDate>| {
+        let old = get(completed, key).as_deref().and_then(day)?;
+        if shown != Some(old) {
+            return None;
+        }
+        let by = local(successor, stamp)? - local(completed, stamp)?;
+        Some((old + by).format("%Y-%m-%d").to_string())
+    };
+    let shown_when = match decode_when(
+        get(completed, "scheduled").as_deref(),
+        get(completed, ALLDAY).as_deref(),
+        tz,
+    ) {
+        Some(When::AllDay(d)) => Some(d),
+        _ => None,
+    };
+    let shown_deadline = decode_deadline(
+        get(completed, "due").as_deref(),
+        get(completed, DEADLINE).as_deref(),
+        tz,
+    );
+    let updates = [
+        (ALLDAY, moved(ALLDAY, "scheduled", shown_when)),
+        (DEADLINE, moved(DEADLINE, "due", shown_deadline)),
+    ];
+    for (key, value) in updates {
+        if let Some(v) = value {
+            successor.insert(key.into(), v);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -203,6 +256,86 @@ mod test {
         assert_eq!(s["wait"], t.to_string());
         assert_eq!(s["until"], (t + 6 * DAY).to_string());
         assert!(!s.contains_key("due"));
+    }
+
+    fn local(tz: chrono_tz::Tz, y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> String {
+        tz.with_ymd_and_hms(y, mo, d, h, mi, s)
+            .unwrap()
+            .timestamp()
+            .to_string()
+    }
+
+    fn daily_on(tz: chrono_tz::Tz, extra: &[(&str, &str)]) -> HashMap<String, String> {
+        let mut map = m(&[
+            ("status", "iterative"),
+            ("iter", "FREQ=DAILY;INTERVAL=1"),
+            ("iter_type", "fixed+"),
+            ("iter_count", "1"),
+        ]);
+        let sched = local(tz, 2099, 1, 5, 0, 0, 0);
+        map.insert("scheduled".into(), sched);
+        map.insert("velvet_allday".into(), "2099-01-05".into());
+        for (k, v) in extra {
+            map.insert(k.to_string(), v.to_string());
+        }
+        map
+    }
+
+    fn successor_in(map: &HashMap<String, String>, tz: chrono_tz::Tz) -> HashMap<String, String> {
+        let now = tz
+            .with_ymd_and_hms(2099, 1, 5, 9, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        complete_iterative(map, Uuid::new_v4(), now, tz)
+            .unwrap()
+            .successor
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn day_keys_move_with_the_dates_in_auckland() {
+        let tz = chrono_tz::Pacific::Auckland;
+        let s = successor_in(&daily_on(tz, &[]), tz);
+        assert_eq!(s["scheduled"], local(tz, 2099, 1, 6, 0, 0, 0));
+        assert_eq!(s["velvet_allday"], "2099-01-06");
+        assert_eq!(
+            decode_when(Some(&s["scheduled"]), Some(&s["velvet_allday"]), tz),
+            Some(When::AllDay(NaiveDate::from_ymd_opt(2099, 1, 6).unwrap()))
+        );
+    }
+
+    #[test]
+    fn day_keys_move_with_the_dates_in_new_york() {
+        let tz = chrono_tz::America::New_York;
+        let due = local(tz, 2099, 1, 9, 23, 59, 59);
+        let s = successor_in(
+            &daily_on(tz, &[("due", &due), ("velvet_deadline", "2099-01-09")]),
+            tz,
+        );
+        // Anchored on `due`: both dates move a day, and so do both keys.
+        assert_eq!(s["velvet_allday"], "2099-01-06");
+        assert_eq!(s["velvet_deadline"], "2099-01-10");
+        assert_eq!(s["due"], local(tz, 2099, 1, 10, 23, 59, 59));
+    }
+
+    #[test]
+    fn a_day_written_in_another_zone_moves_by_its_own_day() {
+        // Written as a Tokyo date, completed in New York: the key stays the
+        // day it named, a day on.
+        let map = daily_on(chrono_tz::Asia::Tokyo, &[]);
+        let s = successor_in(&map, chrono_tz::America::New_York);
+        assert_eq!(s["velvet_allday"], "2099-01-06");
+    }
+
+    #[test]
+    fn a_key_that_no_longer_agrees_is_copied_as_is() {
+        let tz = chrono_tz::America::New_York;
+        let mut map = daily_on(tz, &[]);
+        map.insert("scheduled".into(), local(tz, 2099, 1, 5, 9, 30, 0));
+        map.insert("velvet_allday".into(), "2099-03-01".into());
+        let s = successor_in(&map, tz);
+        assert_eq!(s["velvet_allday"], "2099-03-01");
     }
 
     #[test]

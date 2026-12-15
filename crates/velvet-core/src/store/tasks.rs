@@ -1800,6 +1800,55 @@ mod tests {
         assert_eq!(item.repeat_text.as_deref(), Some("every monday"));
     }
 
+    /// In UTC+12 to +14, the next instance of a daily repeat shows the next
+    /// day, both when Velvet spawned it and when Taskwarrior did (copying the
+    /// day key unchanged).
+    #[tokio::test]
+    async fn daily_repeat_moves_a_day_in_auckland() {
+        let tz = chrono_tz::Pacific::Auckland;
+        let mut s = mem_store(tz).await;
+        let id = s
+            .add_task(NewTask {
+                when: Some(fut(5)),
+                ..repeating("r")
+            })
+            .await
+            .unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(s.index().task(succ).unwrap().when, Some(fut(6)));
+        assert_eq!(map_of(&mut s, succ).await["velvet_allday"], "2099-01-06");
+
+        let midnight = |d| {
+            tz.with_ymd_and_hms(2099, 1, d, 0, 0, 0)
+                .unwrap()
+                .timestamp()
+                .to_string()
+        };
+        let by_taskwarrior = put_raw(
+            &mut s,
+            &[
+                ("description", "spawned by Taskwarrior"),
+                ("status", "iterative"),
+                ("iter", "FREQ=DAILY;INTERVAL=1"),
+                ("iter_type", "fixed+"),
+                ("iter_count", "2"),
+                ("scheduled", &midnight(6)),
+                ("velvet_allday", "2099-01-05"),
+            ],
+        )
+        .await;
+        assert_eq!(s.index().task(by_taskwarrior).unwrap().when, Some(fut(6)));
+    }
+
+    #[tokio::test]
+    async fn daily_repeat_moves_a_day_in_new_york() {
+        let mut s = mem_store(chrono_tz::America::New_York).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(s.index().task(succ).unwrap().when, Some(fut(6)));
+        assert_eq!(map_of(&mut s, succ).await["velvet_allday"], "2099-01-06");
+    }
+
     /// Velvet's "no deadline on a repeat" rule is for its own edits: a
     /// Taskwarrior repeat anchored on `due` takes date, rule and title edits.
     #[tokio::test]

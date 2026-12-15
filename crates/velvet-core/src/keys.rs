@@ -133,19 +133,24 @@ pub fn encode_when(when: &When, tz: Tz) -> (String, Option<String>) {
 /// `scheduled` is the authority: a day key counts only while it agrees with the
 /// timestamp in some offset. Otherwise a bare local midnight is date-only and
 /// anything else is timed.
+///
+/// A timestamp at exactly local midnight is that local day, whatever the key
+/// says: a client that shifts the date without knowing the key (Taskwarrior
+/// spawning or moving a repeat) leaves it a step behind, and in UTC+12 to +14
+/// the stale key can still agree with the new midnight in some offset.
 pub fn decode_when(scheduled: Option<&str>, allday: Option<&str>, tz: Tz) -> Option<When> {
     let key = allday.and_then(|a| NaiveDate::parse_from_str(a.trim(), "%Y-%m-%d").ok());
     let Some(ts) = scheduled.and_then(decode_ts) else {
         return key.map(When::AllDay);
     };
+    let local = ts.with_timezone(&tz).date_naive();
+    if local_midnight(local, tz) == ts {
+        return Some(When::AllDay(local));
+    }
     if let Some(d) = key
         && day_agrees(ts, d, midnight())
     {
         return Some(When::AllDay(d));
-    }
-    let local = ts.with_timezone(&tz).date_naive();
-    if local_midnight(local, tz) == ts {
-        return Some(When::AllDay(local));
     }
     Some(When::At(ts))
 }
@@ -161,18 +166,24 @@ pub fn encode_deadline(d: NaiveDate, tz: Tz) -> (String, String) {
 
 /// `due` is the authority: the day key counts only while it agrees with `due` at
 /// 23:59:59 in some offset; otherwise the deadline is the local day of `due` in `tz`
-/// (which covers a bare end-of-day `due` and a timed one).
+/// (which covers a bare end-of-day `due` and a timed one). A `due` at exactly
+/// 23:59:59 local is that local day, whatever the key says (see
+/// [`decode_when`]).
 pub fn decode_deadline(due: Option<&str>, deadline: Option<&str>, tz: Tz) -> Option<NaiveDate> {
     let key = deadline.and_then(|a| NaiveDate::parse_from_str(a.trim(), "%Y-%m-%d").ok());
     let Some(ts) = due.and_then(decode_ts) else {
         return key;
     };
+    let local = ts.with_timezone(&tz).date_naive();
+    if local_eod(local, tz) == ts {
+        return Some(local);
+    }
     if let Some(d) = key
         && day_agrees(ts, d, eod())
     {
         return Some(d);
     }
-    Some(ts.with_timezone(&tz).date_naive())
+    Some(local)
 }
 
 fn midnight() -> NaiveTime {
@@ -475,6 +486,109 @@ mod tests {
             decode_deadline(Some(&due), Some("2026-03-05"), NY),
             Some(d(2026, 3, 5))
         );
+    }
+
+    const AUCKLAND: Tz = chrono_tz::Pacific::Auckland;
+
+    /// A successor spawned by a plain TaskChampion client (Taskwarrior, or an
+    /// older Velvet) keeps the day key it copied, one step behind its dates.
+    /// In UTC+12 to +14 the new local midnight still "agrees" with that day in
+    /// some offset; local midnight here must win.
+    #[test]
+    fn local_midnight_beats_a_copied_day_key_in_auckland() {
+        let s = local_ts(AUCKLAND, 2099, 1, 6, 0, 0, 0);
+        assert!(day_agrees(
+            decode_ts(&s).unwrap(),
+            d(2099, 1, 5),
+            midnight()
+        ));
+        assert_eq!(
+            decode_when(Some(&s), Some("2099-01-05"), AUCKLAND),
+            Some(When::AllDay(d(2099, 1, 6)))
+        );
+        let due = local_ts(AUCKLAND, 2099, 1, 6, 23, 59, 59);
+        assert_eq!(
+            decode_deadline(Some(&due), Some("2099-01-05"), AUCKLAND),
+            Some(d(2099, 1, 6))
+        );
+        // The matching key still reads as itself.
+        assert_eq!(
+            decode_when(Some(&s), Some("2099-01-06"), AUCKLAND),
+            Some(When::AllDay(d(2099, 1, 6)))
+        );
+    }
+
+    #[test]
+    fn local_midnight_beats_a_copied_day_key_in_new_york() {
+        let s = local_ts(NY, 2099, 1, 6, 0, 0, 0);
+        assert_eq!(
+            decode_when(Some(&s), Some("2099-01-05"), NY),
+            Some(When::AllDay(d(2099, 1, 6)))
+        );
+        let due = local_ts(NY, 2099, 1, 6, 23, 59, 59);
+        assert_eq!(
+            decode_deadline(Some(&due), Some("2099-01-05"), NY),
+            Some(d(2099, 1, 6))
+        );
+    }
+
+    /// The day key still wins where the timestamp is not this device's
+    /// midnight: a date written at midnight in another zone, and schema 2's
+    /// noon (read before the migration moves it).
+    #[test]
+    fn day_key_still_wins_off_local_midnight() {
+        let tokyo = local_ts(TOKYO, 2099, 1, 6, 0, 0, 0);
+        assert_eq!(
+            decode_when(Some(&tokyo), Some("2099-01-06"), AUCKLAND),
+            Some(When::AllDay(d(2099, 1, 6)))
+        );
+        let auckland = local_ts(AUCKLAND, 2099, 1, 6, 0, 0, 0);
+        assert_eq!(
+            decode_when(Some(&auckland), Some("2099-01-06"), NY),
+            Some(When::AllDay(d(2099, 1, 6)))
+        );
+        let noon = local_ts(NY, 2026, 1, 20, 12, 0, 0);
+        assert_eq!(
+            decode_when(Some(&noon), Some("2026-01-20"), NY),
+            Some(When::At(decode_ts(&noon).unwrap()))
+        );
+        let eod_tokyo = local_ts(TOKYO, 2099, 3, 5, 23, 59, 59);
+        assert_eq!(
+            decode_deadline(Some(&eod_tokyo), Some("2099-03-05"), AUCKLAND),
+            Some(d(2099, 3, 5))
+        );
+    }
+
+    /// `day_agrees` accepts exactly the offsets -12:00 to +14:00, in
+    /// 15-minute steps.
+    #[test]
+    fn day_agrees_bounds() {
+        let day = d(2099, 1, 5);
+        let at = |minutes_east: i64, local: NaiveTime| {
+            day.and_time(local).and_utc() - Duration::minutes(minutes_east)
+        };
+        for (local, name) in [(midnight(), "00:00"), (eod(), "23:59:59")] {
+            for (minutes_east, agrees) in [
+                (0, true),
+                (-12 * 60, true),
+                (-12 * 60 - 15, false),
+                (14 * 60, true),
+                (14 * 60 + 15, false),
+                (5 * 60 + 45, true),
+                (5 * 60 + 30, true),
+                (5 * 60 + 50, false),
+                (-(9 * 60 + 30), true),
+                (-1, false),
+            ] {
+                assert_eq!(
+                    day_agrees(at(minutes_east, local), day, local),
+                    agrees,
+                    "{name} at {minutes_east} minutes east"
+                );
+            }
+        }
+        // Another day never agrees, at any offset.
+        assert!(!day_agrees(at(0, midnight()), d(2099, 1, 7), midnight()));
     }
 
     #[test]

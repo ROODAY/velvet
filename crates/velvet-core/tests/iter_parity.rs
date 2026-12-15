@@ -332,6 +332,27 @@ mod unix {
                 ny(2019, 12, 1, 9, 0),
                 None,
             ),
+            // Velvet's day keys, agreeing with their dates: ours move them
+            // (see `check_full`), the rest of the map must still match.
+            FullCase {
+                extras: vec![
+                    ("description".to_string(), "day keys".to_string()),
+                    (
+                        "scheduled".to_string(),
+                        ny(2026, 3, 4, 0, 0).timestamp().to_string(),
+                    ),
+                    ("velvet_allday".to_string(), "2026-03-04".to_string()),
+                    ("velvet_deadline".to_string(), "2026-03-06".to_string()),
+                ],
+                ..full(
+                    "full_velvet_day_keys",
+                    "daily",
+                    "fixed+",
+                    None,
+                    ny(2026, 3, 6, 23, 59) + Duration::seconds(59),
+                    None,
+                )
+            },
             FullCase {
                 extras: Vec::new(),
                 ..full(
@@ -393,6 +414,11 @@ mod unix {
     /// Compare TaskChampion's successor map and the completed task's changes
     /// with `complete_iterative`'s. `entry` and `modified` are not compared;
     /// `end` may differ by the seconds the call took.
+    ///
+    /// Velvet's own day keys, `velvet_allday` and `velvet_deadline`, are not
+    /// compared either: TaskChampion copies them unchanged, while Velvet moves
+    /// them with the dates (they are Velvet's keys, so this is Velvet's call).
+    /// Instead, each must name the local day of its date in the successor.
     fn check_full(rt: &tokio::runtime::Runtime, c: &FullCase) -> Result<(), String> {
         let t0 = Utc::now();
         let (before, after, theirs, uuid) = rt.block_on(tc_full(c));
@@ -409,8 +435,18 @@ mod unix {
                     let mut m = m.clone();
                     m.remove("entry");
                     m.remove("modified");
+                    m.remove("velvet_allday");
+                    m.remove("velvet_deadline");
                     m
                 };
+                for (key, date) in [("velvet_allday", "scheduled"), ("velvet_deadline", "due")] {
+                    let Some(day) = ours.get(key) else { continue };
+                    let at: i64 = ours[date].parse().unwrap();
+                    let local = utc_timestamp(at).with_timezone(&New_York).date_naive();
+                    if *day != local.format("%Y-%m-%d").to_string() {
+                        return Err(format!("{key} {day} is not the day of {date} ({local})"));
+                    }
+                }
                 if strip(tc) != strip(ours) {
                     return Err(format!(
                         "successor maps differ\n  tc:    {:?}\n  ours:  {:?}",
