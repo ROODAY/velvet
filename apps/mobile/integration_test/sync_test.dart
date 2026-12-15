@@ -180,21 +180,33 @@ void main() {
   // ---- completed_repeating_one_successor: the CLI added "Repeater" (daily,
   // two days ago), synced, then completed it offline. The phone, which has
   // the open task from the server, completes it too and syncs; the host then
-  // syncs the CLI and counts the open "Repeater" tasks.
+  // syncs the CLI and counts the pending "Repeater" tasks. A `fixed+` repeat
+  // skips the missed days, so the successor is tomorrow's, hidden from today's
+  // lists until its day: the checks look at tomorrow's view.
   _syncTest('completed_repeating_one_successor', (tester) async {
     final r = await bootRig();
     await r.signInWithCode(_code());
     expect(r.open(), ['Repeater']);
     await r.engine.exec(CommandDto.complete(id: r.idOfOpen('Repeater')));
     await r.syncSession();
-    // The completed task's successor (yesterday) is the one open task.
-    expect(r.open(), ['Repeater']);
+    final tomorrow = DateTime.now()
+        .add(const Duration(days: 1))
+        .toIso8601String()
+        .substring(0, 10);
+    List<String> openTomorrow() => [
+      for (final n
+          in r.engine.listView(const ListKeyDto.myTasks(), tomorrow).open)
+        n.task.title,
+    ];
+    // The completed task's successor (tomorrow) is the one open task.
+    expect(r.open(), isEmpty);
+    expect(openTomorrow(), ['Repeater']);
     expect(r.completed(), ['Repeater']);
     await marker('PHONE-COMPLETED');
     // Give the host time to sync the CLI, then see its side merged too.
     final merged = await eventually(() async {
       await r.syncSession();
-      return r.open().length == 1 && r.completed().length == 1;
+      return openTomorrow().length == 1 && r.completed().length == 1;
     }, within: const Duration(seconds: 20));
     expect(merged, isTrue);
   });

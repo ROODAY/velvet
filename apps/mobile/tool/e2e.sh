@@ -502,8 +502,19 @@ ntfy_phone() {
   adb_ install -r "$NTFY_APK" > /dev/null
   adb_ shell pm grant "$NTFY_PKG" android.permission.POST_NOTIFICATIONS > /dev/null
   adb_ shell am start -n "$NTFY_PKG/.ui.MainActivity" > /dev/null
-  tap_when content-desc "More options"
-  tap_when text Settings
+  # On CI's slow emulator the overflow menu sometimes drops the tap on
+  # Settings, so tap (reopening the menu if it closed) until it opens.
+  local opened=
+  for _ in $(seq 5); do
+    in_ui 'text="Settings"' || tap_when content-desc "More options"
+    tap_when text Settings
+    for _ in $(seq 5); do
+      sleep 2
+      in_ui 'text="Default server"' && { opened=1; break; }
+    done
+    [ -n "$opened" ] && break
+  done
+  [ -n "$opened" ] || fail "the ntfy app's Settings didn't open"
   tap_when text "Default server"
   tap_when resource-id "$NTFY_PKG:id/default_server_dialog_url"
   # Text typed before the field has focus is lost (CI's slow emulator: the
@@ -863,8 +874,9 @@ case "$SCENARIO" in
     TEST=$!
     wait_marker "$LOG" E2E-PHONE-COMPLETED
     cli sync > /dev/null
-    OPEN="$(cli show | awk '/^Completed/ { exit } { print }' | grep -c "Repeater" || true)"
-    [ "$OPEN" = 1 ] || { cli show >&2; fail "expected one open Repeater, got $OPEN"; }
+    # The successor is tomorrow's, so `show` hides it: count pending records.
+    OPEN="$(cli export --taskwarrior | grep '"description":"Repeater"' | grep -c '"status":"pending"' || true)"
+    [ "$OPEN" = 1 ] || { cli export --taskwarrior >&2; fail "expected one pending Repeater, got $OPEN"; }
     wait "$TEST" || { cat "$LOG" >&2; fail "completed_repeating_one_successor"; }
     echo "completed_repeating_one_successor: ok"
     ;;
