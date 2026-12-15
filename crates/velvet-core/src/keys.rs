@@ -39,6 +39,9 @@ pub const LIST_NAME: &str = "velvet_name";
 /// Taskwarrior's own keys that Velvet reads or writes for waiting and repeats.
 pub const WAIT: &str = "wait";
 pub const START: &str = "start";
+/// Taskwarrior's dependency keys: `depends` lists the uuids, `dep_<uuid>` marks each.
+pub const DEPENDS: &str = "depends";
+pub const DEP_PREFIX: &str = "dep_";
 pub const ITER: &str = "iter";
 pub const ITER_TYPE: &str = "iter_type";
 pub const ITER_COUNT: &str = "iter_count";

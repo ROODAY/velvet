@@ -5,7 +5,7 @@ use super::lists::assign_orders;
 use crate::error::{Result, VelvetError};
 use crate::model::*;
 use crate::order::key_between;
-use crate::keys::{STATUS, STATUS_ITERATIVE};
+use crate::keys::{DEP_PREFIX, DEPENDS, START, STATUS, STATUS_ITERATIVE};
 use crate::record::write_task_fields;
 use crate::repeat::check_schedule;
 use crate::successor::{complete_iterative, successor_id};
@@ -91,6 +91,57 @@ impl<S: Storage> Store<S> {
             .await?
             .ok_or_else(|| VelvetError::Corrupt(format!("task {} vanished", prev.id)))?;
         write_task_fields(&mut data, rec, Some(prev), self.tz, ops);
+        // Taskwarrior's `done` stops the clock.
+        if rec.status == TaskStatus::Completed
+            && prev.status != TaskStatus::Completed
+            && data.has(START)
+        {
+            data.update(START, None, ops);
+        }
+        Ok(())
+    }
+
+    /// Adds or removes the dependency Taskwarrior writes for
+    /// `task <parent> modify depends:<child>`: `dep_<child>` = `x` and the
+    /// child's uuid in the comma-separated `depends`. Only Velvet's own
+    /// subtask changes call this; a mirror the user removed is not re-added.
+    async fn mirror(
+        &mut self,
+        ops: &mut Operations,
+        parent: TaskId,
+        child: TaskId,
+        add: bool,
+    ) -> Result<()> {
+        let Some(mut data) = self.load_data(parent.0).await? else {
+            return Ok(());
+        };
+        let key = format!("{DEP_PREFIX}{}", child.0);
+        let child = child.0.to_string();
+        let mut ids: Vec<String> = data
+            .get(DEPENDS)
+            .unwrap_or("")
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if add {
+            if data.get(&key) != Some("x") {
+                data.update(key, Some("x".to_string()), ops);
+            }
+            if !ids.contains(&child) {
+                ids.push(child);
+            }
+        } else {
+            if data.has(&key) {
+                data.update(key, None, ops);
+            }
+            ids.retain(|s| *s != child);
+        }
+        let joined = ids.join(",");
+        let want = (!joined.is_empty()).then_some(joined);
+        if data.get(DEPENDS) != want.as_deref() && (want.is_some() || data.has(DEPENDS)) {
+            data.update(DEPENDS, want, ops);
+        }
         Ok(())
     }
 
@@ -146,6 +197,9 @@ impl<S: Storage> Store<S> {
         let mut ops = self.begin();
         let mut data = TaskData::create(id.0, &mut ops);
         write_task_fields(&mut data, &rec, None, self.tz, &mut ops);
+        if let Some(p) = parent {
+            self.mirror(&mut ops, p, id, true).await?;
+        }
         self.commit(ops).await?;
         Ok(id)
     }
@@ -257,6 +311,14 @@ impl<S: Storage> Store<S> {
         rec.parent = to.parent;
         rec.order = inserted;
         self.put(&mut ops, &prev, &rec).await?;
+        if prev.parent != to.parent {
+            if let Some(old) = prev.parent {
+                self.mirror(&mut ops, old, id, false).await?;
+            }
+            if let Some(new) = to.parent {
+                self.mirror(&mut ops, new, id, true).await?;
+            }
+        }
         for child in self.subtasks_of(id) {
             let mut c = child.clone();
             c.list = list.clone();
@@ -335,7 +397,11 @@ impl<S: Storage> Store<S> {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             let done = complete_iterative(&map, id.0, now, self.tz)?;
-            for (k, v) in done.completed {
+            // TaskChampion's changes, plus what Taskwarrior's `done` does: it
+            // stops the clock.
+            let mut changes = done.completed;
+            changes.push((START.to_string(), None));
+            for (k, v) in changes {
                 if data.get(&k) != v.as_deref() && (v.is_some() || data.has(&k)) {
                     data.update(k, v, &mut ops);
                 }
@@ -387,6 +453,9 @@ impl<S: Storage> Store<S> {
             .and_then(|p| self.index.task(p))
             .is_some_and(|p| p.status == TaskStatus::Completed);
         if parent_done {
+            if let Some(p) = prev.parent {
+                self.mirror(&mut ops, p, id, false).await?;
+            }
             rec.parent = None;
             let siblings = self.open_siblings(&prev.list, None);
             rec.order = Some(key_between(
@@ -432,10 +501,17 @@ impl<S: Storage> Store<S> {
     pub async fn delete_task(&mut self, id: TaskId) -> Result<()> {
         let prev = self.live_task(id)?;
         let mut ops = self.begin();
+        let now = Utc::now();
         for old in std::iter::once(prev.clone()).chain(self.subtasks_of(id)) {
             let mut rec = old.clone();
             rec.status = TaskStatus::Deleted;
+            // Taskwarrior stamps `end` on delete when it is missing.
+            rec.completed_at.get_or_insert(now);
             self.put(&mut ops, &old, &rec).await?;
+        }
+        // A deleted subtask leaves its parent's dependencies.
+        if let Some(p) = prev.parent {
+            self.mirror(&mut ops, p, id, false).await?;
         }
         self.commit(ops).await
     }
@@ -1866,5 +1942,175 @@ mod tests {
         assert_eq!(s.complete(id).await.unwrap(), Some(first));
         assert_eq!(status(&s, first), TaskStatus::Open);
         assert_eq!(open_instances(&s), vec![first]);
+    }
+
+    // ---- subtask mirror and Taskwarrior end/start ----
+
+    fn dep(c: TaskId) -> String {
+        format!("dep_{}", c.0)
+    }
+
+    /// Writes (or removes, with `None`) one raw key, as another client would.
+    async fn set_raw(s: &mut Store<InMemoryStorage>, id: TaskId, k: &str, v: Option<&str>) {
+        let mut ops = taskchampion::Operations::new();
+        let mut d = s.load_data(id.0).await.unwrap().unwrap();
+        d.update(k, v.map(str::to_string), &mut ops);
+        s.replica.commit_operations(ops).await.unwrap();
+        s.refresh().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_subtask_mirrors_dependency() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s.add_task(sub(p, "c")).await.unwrap();
+        let m = map_of(&mut s, p).await;
+        assert_eq!(m.get(&dep(c)).map(String::as_str), Some("x"));
+        assert_eq!(m["depends"], c.0.to_string());
+        let c2 = s.add_task(sub(p, "c2")).await.unwrap();
+        let m = map_of(&mut s, p).await;
+        assert_eq!(m["depends"], format!("{},{}", c.0, c2.0));
+        assert!(m.contains_key(&dep(c2)));
+    }
+
+    #[tokio::test]
+    async fn outdent_and_delete_remove_mirror() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s.add_task(sub(p, "c")).await.unwrap();
+        s.move_task(c, move_to(ListKey::MyTasks, None, None))
+            .await
+            .unwrap();
+        let m = map_of(&mut s, p).await;
+        assert!(!m.contains_key(&dep(c)) && !m.contains_key("depends"));
+        s.move_task(c, move_to(ListKey::MyTasks, Some(p), None))
+            .await
+            .unwrap();
+        assert!(map_of(&mut s, p).await.contains_key(&dep(c)));
+        s.delete_task(c).await.unwrap();
+        let m = map_of(&mut s, p).await;
+        assert!(!m.contains_key(&dep(c)) && !m.contains_key("depends"));
+    }
+
+    #[tokio::test]
+    async fn outdent_keeps_other_dependencies() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s.add_task(sub(p, "c")).await.unwrap();
+        set_raw(&mut s, p, "dep_other", Some("x")).await;
+        set_raw(&mut s, p, "depends", Some(&format!("other,{}", c.0))).await;
+        s.move_task(c, move_to(ListKey::MyTasks, None, None))
+            .await
+            .unwrap();
+        let m = map_of(&mut s, p).await;
+        assert_eq!(m["depends"], "other");
+        assert!(m.contains_key("dep_other"));
+    }
+
+    #[tokio::test]
+    async fn user_removed_mirror_not_readded() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s.add_task(sub(p, "c")).await.unwrap();
+        set_raw(&mut s, p, &dep(c), None).await;
+        set_raw(&mut s, p, "depends", None).await;
+        s.update_task(
+            p,
+            TaskPatch {
+                title: Some("renamed".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let m = map_of(&mut s, p).await;
+        assert!(!m.contains_key(&dep(c)) && !m.contains_key("depends"));
+    }
+
+    #[tokio::test]
+    async fn plain_dependency_is_not_a_subtask() {
+        let mut s = mem_store(TZ).await;
+        let b = put_raw(&mut s, &[("description", "b"), ("status", "pending")]).await;
+        let dkey = dep(b);
+        let b_str = b.0.to_string();
+        put_raw(
+            &mut s,
+            &[
+                ("description", "a"),
+                ("status", "pending"),
+                (dkey.as_str(), "x"),
+                ("depends", b_str.as_str()),
+            ],
+        )
+        .await;
+        let mut titles = open_titles(&s, &ListKey::MyTasks);
+        titles.sort();
+        assert_eq!(titles, ["a", "b"]);
+        assert_eq!(sub_titles(&s, &ListKey::MyTasks), vec![Vec::<String>::new(); 2]);
+    }
+
+    #[tokio::test]
+    async fn complete_sets_end_and_clears_start() {
+        let mut s = mem_store(TZ).await;
+        let id = put_raw(
+            &mut s,
+            &[("description", "t"), ("status", "pending"), ("start", "1700000000")],
+        )
+        .await;
+        s.complete(id).await.unwrap();
+        let m = map_of(&mut s, id).await;
+        assert!(m.contains_key("end") && !m.contains_key("start"));
+    }
+
+    #[tokio::test]
+    async fn complete_repeating_clears_start() {
+        let mut s = mem_store(TZ).await;
+        let due = secs(2099, 1, 5, 12);
+        let id = put_raw(
+            &mut s,
+            &[
+                ("description", "r"),
+                ("status", "iterative"),
+                ("iter", "FREQ=DAILY;INTERVAL=1"),
+                ("iter_type", "fixed+"),
+                ("due", &due),
+                ("start", "1700000000"),
+            ],
+        )
+        .await;
+        s.complete(id).await.unwrap();
+        let m = map_of(&mut s, id).await;
+        assert!(m.contains_key("end") && !m.contains_key("start"));
+    }
+
+    #[tokio::test]
+    async fn delete_sets_end_only_when_missing() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(new("t")).await.unwrap();
+        s.delete_task(id).await.unwrap();
+        let m = map_of(&mut s, id).await;
+        assert_eq!(m["status"], "deleted");
+        assert!(m.contains_key("end"));
+        let done = put_raw(
+            &mut s,
+            &[("description", "d"), ("status", "completed"), ("end", "1700000000")],
+        )
+        .await;
+        s.delete_task(done).await.unwrap();
+        assert_eq!(map_of(&mut s, done).await["end"], "1700000000");
+    }
+
+    #[tokio::test]
+    async fn move_carries_mirror() {
+        let mut s = mem_store(TZ).await;
+        let l = s.create_list("Work").await.unwrap();
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s.add_task(sub(p, "c")).await.unwrap();
+        s.move_task(p, move_to(l, None, None))
+            .await
+            .unwrap();
+        let m = map_of(&mut s, p).await;
+        assert_eq!(m.get(&dep(c)).map(String::as_str), Some("x"));
+        assert_eq!(m["depends"], c.0.to_string());
     }
 }
