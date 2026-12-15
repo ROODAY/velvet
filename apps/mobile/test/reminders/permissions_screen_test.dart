@@ -34,6 +34,7 @@ void main() {
     );
     GoRouter.of(key.currentContext!).push('/settings');
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Permissions'), 200);
     await tester.tap(find.text('Permissions'));
     await tester.pumpAndSettle();
 

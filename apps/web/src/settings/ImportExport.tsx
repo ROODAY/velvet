@@ -169,8 +169,8 @@ export function ImportExport() {
               {twFile.preview.unreadable.length > 0 && (
                 <details>
                   <summary>Unreadable</summary>
-                  {twFile.preview.unreadable.map((u) => (
-                    <Typography key={u} variant="body2">
+                  {twFile.preview.unreadable.map((u, i) => (
+                    <Typography key={i} variant="body2">
                       {u}
                     </Typography>
                   ))}

@@ -150,5 +150,23 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('custom_picker_blocks_repeat_for_a_taskwarrior_repeat', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        task: item('Water', id: 'x', repeatText: 'every monday'),
+      );
+      await tester.tap(find.text('Custom'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ListTile>(find.widgetWithText(ListTile, 'Repeat'))
+            .enabled,
+        isFalse,
+      );
+      expect(find.text('Repeats: every monday'), findsOneWidget);
+    });
   });
 }

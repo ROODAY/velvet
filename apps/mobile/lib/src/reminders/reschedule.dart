@@ -47,6 +47,8 @@ WhenDto _shifted(WhenDto? current, String ymd, DateTime now, tz.Location loc) {
 
 /// Why [task] can't be given a repeat (null when it can), for the date picker.
 String? _repeatBlockedFor(VelvetScope scope, TaskItemDto task) {
+  // A repeat Velvet can't edit (Taskwarrior's `every monday`) stays as it is.
+  if (task.repeatText != null) return 'Repeats: ${task.repeatText}';
   var hasSubtasks = false;
   try {
     hasSubtasks = taskHasSubtasks(scope.views.viewOf(task.list), task.id);

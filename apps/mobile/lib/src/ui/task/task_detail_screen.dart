@@ -356,13 +356,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       context,
       when: _when,
       repeat: _repeat,
-      repeatBlocked: repeatBlocked(
-        isSubtask: _isSubtask,
-        hasSubtasks: _hasSubtasks(VelvetScope.of(context)),
-        deadline: _deadline,
-        // The repeat as saved, not the draft: adding one here doesn't block it.
-        repeating: _task?.repeat != null,
-      ),
+      // A repeat Velvet can't edit (Taskwarrior's `every monday`) stays as it is.
+      repeatBlocked: _task?.repeatText != null
+          ? 'Repeats: ${_task!.repeatText}'
+          : repeatBlocked(
+              isSubtask: _isSubtask,
+              hasSubtasks: _hasSubtasks(VelvetScope.of(context)),
+              deadline: _deadline,
+              // The repeat as saved, not the draft: adding one here doesn't block it.
+              repeating: _task?.repeat != null,
+            ),
       deadline: _deadline,
     );
     if (pick == null || !mounted) return;

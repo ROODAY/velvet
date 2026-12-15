@@ -870,6 +870,21 @@ void main() {
     await check('Pay rent', 'Remove the deadline to repeat this task.');
   });
 
+  testWidgets('date_dialog_blocks_repeat_for_a_taskwarrior_repeat', (
+    tester,
+  ) async {
+    final engine = _setup(
+      extra: [item('Water plants', id: 'tw', repeatText: 'every monday')],
+    );
+    await pumpVelvet(tester, engine);
+    await _openDetail(tester, 'Water plants');
+    await tester.tap(find.text('Add date/time'));
+    await tester.pumpAndSettle();
+    final tile = find.widgetWithText(ListTile, 'Repeat');
+    expect(tester.widget<ListTile>(tile).enabled, isFalse);
+    expect(find.text('Repeats: every monday'), findsWidgets);
+  });
+
   testWidgets('move_to_list_sends_move_task', (tester) async {
     final engine = _setup();
     await pumpVelvet(tester, engine);
