@@ -20,6 +20,7 @@ import 'src/background/pending_actions.dart';
 import 'src/boot_guard.dart';
 import 'src/core/engine.dart';
 import 'src/debug_seed.dart';
+import 'src/debug_sign_in.dart';
 import 'src/platform/platform_info.dart';
 import 'src/push/push_service.dart';
 import 'src/reminders/notification_responder.dart';
@@ -144,6 +145,9 @@ Future<void> _start(Directory dir, String deviceZone) async {
     secrets: secrets,
     deviceName: () => name,
   );
+  if (const bool.fromEnvironment('VELVET_E2E_SIGNIN')) {
+    await signInForE2e(signIn.redeemCode, dir.parent);
+  }
   // This isolate already holds the engine, settings and controller, so a push
   // here syncs through the controller (a second BackgroundContext would
   // re-initialise the notification plugin's tap handler). The background

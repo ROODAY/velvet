@@ -4,8 +4,8 @@ name: CI
 # started by hand (workflow_dispatch); iOS work is deferred.
 on:
   # No path filter here: `ci-ok` is a required check, so it must report on
-  # every pull request. Ones that change only documentation or CI files skip
-  # the test jobs (`changes`). After a risky CI edit, run everything on the
+  # every pull request. Each runs only the jobs that its changes need
+  # (tool/ci_changes.sh; none for documentation and CI files). After a risky CI edit, run everything on the
   # branch by hand: Actions → CI → Run workflow.
   pull_request:
   push:
@@ -28,10 +28,48 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Which jobs the change needs (the rules are in tool/ci_changes.sh). Pushes
+  # to main and manual runs need all of them. Also the quick checks that every
+  # pull request gets.
+  changes:
+    # Tags only publish the images; main already tested the commit.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.rules.outputs.core }}
+      licenses: ${{ steps.rules.outputs.licenses }}
+      web: ${{ steps.rules.outputs.web }}
+      server: ${{ steps.rules.outputs.server }}
+      web_image: ${{ steps.rules.outputs.web_image }}
+      mobile: ${{ steps.rules.outputs.mobile }}
+      app: ${{ steps.rules.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Self-tests of the CI scripts
+        run: |
+          tool/ci_changes.sh --selftest
+          tool/ci_ok.sh --selftest
+          apps/mobile/tool/ci_emulator.sh --selftest
+      - name: Check for the old product name
+        run: tool/check-no-prio.sh
+      - name: What does the change need?
+        id: rules
+        shell: bash
+        run: |
+          # A pull request's commit is its merge into the base (the first parent).
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            tool/ci_changes.sh --diff HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+          else
+            tool/ci_changes.sh --all | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # Rust: lint, unit and integration tests, perf budgets.
   core:
     needs: changes
     # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.core == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,8 +100,6 @@ jobs:
         with:
           path: ~/.cargo/bin/taskchampion-sync-server
           key: taskchampion-sync-server-0.7.1
-      - name: Check for the old product name
-        run: tool/check-no-prio.sh
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The sync tests of velvet-core, the CLI and the mobile bridge each start
@@ -71,71 +107,31 @@ jobs:
       # accounts; CI is set, so a missing binary fails them.
       - run: cargo build -p velvet-server
       - run: cargo test --workspace
-      # Third-party Rust license notices (web and Android) must match the
-      # committed files. cargo-about is pinned; keep the version in step with
-      # tool/licenses/generate.sh.
-      - name: Install cargo-about
-        run: |
-          cargo about --version 2>/dev/null | grep -qx 'cargo-about 0.9.3' ||
-            cargo install cargo-about --version 0.9.3 --locked --features cli --force
-      - name: Check license notices are up to date
-        run: |
-          bash tool/licenses/generate.sh
-          git diff --exit-code
-
-  wasm:
-    needs: changes
-    # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: sudo apt-get update && sudo apt-get install -y clang llvm
-      # Pinned: the action's "latest" lookup can fail and fall back to v0.9.1.
-      - uses: jetli/wasm-pack-action@v0.4.0
-        with:
-          version: v0.15.1
-      - run: wasm-pack test --headless --chrome crates/velvet-core --no-default-features --features web,test-support
-        env:
-          CC_wasm32_unknown_unknown: clang
-          AR_wasm32_unknown_unknown: llvm-ar
-      - run: wasm-pack test --headless --chrome crates/velvet-wasm
-        env:
-          CC_wasm32_unknown_unknown: clang
-          AR_wasm32_unknown_unknown: llvm-ar
-      - run: wasm-pack test --headless --chrome crates/velvet-strength
-        env:
-          CC_wasm32_unknown_unknown: clang
-          AR_wasm32_unknown_unknown: llvm-ar
-
-  perf:
-    needs: changes
-    # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Perf budgets (fails when no perf test ran)
         shell: bash
         run: |
           set -o pipefail
           cargo test --release -p velvet-core --test perf -- --ignored --nocapture | tee perf.log
           grep -Eq 'test result: ok\. [1-9][0-9]* passed' perf.log
+      # Third-party Rust license notices (web and Android) must match the
+      # committed files. cargo-about is pinned; keep the version in step with
+      # tool/licenses/generate.sh.
+      - name: Install cargo-about
+        if: needs.changes.outputs.licenses == 'true'
+        run: |
+          cargo about --version 2>/dev/null | grep -qx 'cargo-about 0.9.3' ||
+            cargo install cargo-about --version 0.9.3 --locked --features cli --force
+      - name: Check license notices are up to date
+        if: needs.changes.outputs.licenses == 'true'
+        run: |
+          bash tool/licenses/generate.sh
+          git diff --exit-code
 
+  # The web app and its wasm crates: lint, types, unit tests.
   web:
     needs: changes
     # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.web == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -155,7 +151,6 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - run: cargo build -p velvet-cli
       - name: Check generated types are current
         run: cargo test -p velvet-core --features ts export_bindings && git diff --exit-code apps/web/src/core/generated && test -z "$(git status --porcelain apps/web/src/core/generated)"
       - run: npm ci
@@ -172,19 +167,21 @@ jobs:
         working-directory: apps/web
       - run: npm test
         working-directory: apps/web
+      - name: Tests of the wasm crates (headless Chrome)
+        run: |
+          wasm-pack test --headless --chrome crates/velvet-core --no-default-features --features web,test-support
+          wasm-pack test --headless --chrome crates/velvet-wasm
+          wasm-pack test --headless --chrome crates/velvet-strength
+        env:
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
 
-  # The browser e2e: one runner per browser (the three used to run serially in
-  # one worker, 21 of the web job's 25 minutes). The web job above keeps the
-  # fast checks.
-  web-e2e:
+  # Builds what the browser tests run, once: the app, the CLI and the server.
+  web-build:
     needs: changes
-    # Tags only publish the web image; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
+    # Tags only publish the images; main already tested the commit.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.web == 'true' }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -203,16 +200,57 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - run: cargo build -p velvet-cli
-      # The Playwright fixture starts target/debug/velvet-server.
-      - run: cargo build -p velvet-server
+      - run: cargo build -p velvet-cli -p velvet-server
+      - run: npm ci
+        working-directory: apps/web
+      - name: Build the app for the tests
+        run: npm run build
+        working-directory: apps/web
+        env:
+          # As playwright.config.ts: the worker honours the tests' clock.
+          VITE_E2E: "1"
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
+      # A tar keeps the executable bits.
+      - run: tar -czf web-e2e.tar.gz apps/web/dist target/debug/velvet target/debug/velvet-server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-e2e-build
+          path: web-e2e.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  # The browser tests: every browser, each divided over runners (one worker per
+  # runner: the tests share its sync server).
+  web-e2e:
+    needs: [changes, web-build]
+    # Tags only publish the images; main already tested the commit.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.web == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+        # Keep the total in `--shard` below in step.
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-e2e-build
+      - run: tar -xzf web-e2e.tar.gz
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
         working-directory: apps/web
       # The lock file pins the @playwright/test version, so the browser
-      # revisions change only when it changes.
-      - name: Cache the Playwright browser
+      # revisions change only when it changes. Saved on main only.
+      - name: Restore the Playwright browser
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ hashFiles('apps/web/package-lock.json') }}
@@ -224,17 +262,21 @@ jobs:
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: npx playwright install ${{ matrix.browser }}
         working-directory: apps/web
-      # playwright test builds the app itself (webServer in playwright.config.ts).
-      - run: npm run e2e -- --project=${{ matrix.browser }}
+      - name: Save the Playwright browser (main only)
+        if: github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.pw-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.pw-cache.outputs.cache-primary-key }}
+      - run: npm run e2e -- --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
         working-directory: apps/web
         env:
           CI: "true"
-          CC_wasm32_unknown_unknown: clang
-          AR_wasm32_unknown_unknown: llvm-ar
+          VELVET_E2E_PREBUILT: "1"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report-${{ matrix.browser }}
+          name: playwright-report-${{ matrix.browser }}-${{ matrix.shard }}
           path: |
             apps/web/playwright-report
             apps/web/test-results
@@ -242,7 +284,7 @@ jobs:
   web-image:
     needs: changes
     # Tags skip `changes` but still publish the image.
-    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || needs.changes.outputs.web_image == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -275,7 +317,8 @@ jobs:
           tags: velvet-web:ci
           build-args: VELVET_COMMIT=${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Layers are saved on main only; pull requests read them.
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
       - name: Smoke test the image
         shell: bash
         run: |
@@ -349,7 +392,7 @@ jobs:
   server-image:
     needs: changes
     # Tags skip `changes` but still publish the image.
-    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || needs.changes.outputs.server == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -381,7 +424,8 @@ jobs:
           push: false
           tags: velvet-server:ci
           cache-from: type=gha,scope=velvet-server
-          cache-to: type=gha,mode=max,scope=velvet-server
+          # Layers are saved on main only; pull requests read them.
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=velvet-server' || '' }}
       # The crate's tests run in the core job; this checks the image itself.
       - name: Smoke test the image
         shell: bash
@@ -412,6 +456,44 @@ jobs:
       - name: Container log
         if: always()
         run: docker logs velvet-server || true
+      # A real Taskwarrior 3.6 against this image: what Velvet writes `task`
+      # reads, and the other way round (tool/taskwarrior/roundtrip.sh). Needs
+      # no secrets: the account is throwaway, on a server in the job. Tags skip
+      # it: main already tested the commit.
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The Taskwarrior images build from upstream's Dockerfile (slow), so
+      # they are kept as a tarball, keyed by the Taskwarrior version.
+      - name: Restore the Taskwarrior images
+        id: tw-cache
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/tw-images
+          key: tw-3.6.0
+      - name: Round-trip against Taskwarrior 3.6
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        shell: bash
+        run: |
+          if [ -f ~/tw-images/tw.tar ]; then docker load -i ~/tw-images/tw.tar; fi
+          cargo build -p velvet-cli --locked
+          VELVET_CHECK_PASSWORD="$(openssl rand -hex 16)" \
+            tool/taskwarrior/roundtrip.sh velvet-server:ci
+      - name: Export the Taskwarrior images (main only)
+        if: github.ref == 'refs/heads/main' && steps.tw-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/tw-images
+          docker save -o ~/tw-images/tw.tar velvet-tw:3.6.0 velvet-tw:3.5
+      - name: Save the Taskwarrior images (main only)
+        if: github.ref == 'refs/heads/main' && steps.tw-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/tw-images
+          key: tw-3.6.0
       - uses: docker/login-action@v3
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         with:
@@ -429,56 +511,13 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=velvet-server
 
-  # A real Taskwarrior 3.6 against the local server image: what Velvet writes
-  # `task` reads, and the other way round (tool/taskwarrior/roundtrip.sh).
-  # Needs no secrets: the account is throwaway, on a server in the job.
-  taskwarrior-roundtrip:
-    needs: changes
-    # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The Taskwarrior images build from upstream's Dockerfile (slow), so
-      # they are kept as a tarball, keyed by the Taskwarrior version.
-      - name: Restore the Taskwarrior images
-        id: tw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/tw-images
-          key: tw-3.6.0
-      - name: Load the Taskwarrior images
-        if: steps.tw-cache.outputs.cache-hit == 'true'
-        run: docker load -i ~/tw-images/tw.tar
-      - run: cargo build -p velvet-cli --locked
-      - run: docker build -f deploy/server/Dockerfile -t velvet-server:dev .
-      - name: Round-trip against Taskwarrior 3.6
-        shell: bash
-        run: |
-          VELVET_CHECK_PASSWORD="$(openssl rand -hex 16)" \
-            tool/taskwarrior/roundtrip.sh velvet-server:dev
-      - name: Save the Taskwarrior images for the cache
-        if: steps.tw-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/tw-images
-          docker save -o ~/tw-images/tw.tar velvet-tw:3.6.0 velvet-tw:3.5
-
+  # The Android app: bindings, analysis, unit and widget tests.
   mobile:
     needs: changes
     # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.mobile == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      # Rust for four Android targets plus the release APKs exhaust the
-      # runner's free disk.
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/share/powershell /usr/share/swift /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -486,16 +525,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-          cache: gradle
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.38.6
-          channel: stable
-          cache: true
+      - uses: ./.github/actions/android-setup
       - name: Cache frb codegen
         id: frb-cache
         uses: actions/cache@v4
@@ -610,53 +640,6 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/*.apk --title "Velvet $ver" --generate-notes --verify-tag
           fi
 
-  # `code`: whether anything but documentation and CI files (.github/) changed,
-  # for all the test jobs.
-  # `app`: whether the Android app could be affected, for the emulator job.
-  # Pushes and manual runs always say yes; a pull request only when its merge
-  # commit differs from the base (the merge's first parent) in those paths.
-  changes:
-    # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    runs-on: ubuntu-latest
-    outputs:
-      app: ${{ steps.diff.outputs.app }}
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
-        with:
-          fetch-depth: 2
-      - name: What does the change touch?
-        id: diff
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # A failed diff runs the jobs rather than skipping them. Without
-          # --no-renames, code moved into docs/ would look like documentation.
-          if ! changed="$(git diff --name-only --no-renames HEAD^1 HEAD)"; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "$changed"
-          if grep -Eq '^(apps/mobile/|crates/|Cargo\.(lock|toml)$|rust-toolchain\.toml$)' <<< "$changed"; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "app=false" >> "$GITHUB_OUTPUT"
-          fi
-          if [ -z "$changed" ] || grep -Evq '^(docs|\.github)/|\.md$' <<< "$changed"; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-
   # The only check of a CI-only pull request, so it always runs. shellcheck is
   # off: the scripts here weren't written against it.
   workflow-lint:
@@ -674,31 +657,18 @@ jobs:
     # requests that leave the app alone skip it (see `changes`).
     if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-latest
-    # The scenarios run in parallel groups (tool/ci_emulator_group.sh holds
-    # each group's commands and timeouts). The largest is `workers`: four
-    # scenarios at 600 s = 2400 s (40 min) in the worst case. Plus 30 min for
-    # setup (debug build, toolchains), the emulator boot and one boot retry:
-    # 70 min. The others are shorter (smoke-reminders 25 min, sync-a 29 min,
-    # sync-b 32 min, accounts 32 min, instant-sync 20 min, perf 30 min,
-    # integration 25 min). instant-sync runs ntfy in a container that the
-    # scenario starts itself (tool/e2e.sh, pinned image) and downloads the
-    # pinned ntfy Android app (SHA-256 checked there); it uses the debug app
-    # built above.
+    # The scenarios are divided over the shards, each with its own timeout
+    # (apps/mobile/tool/ci_emulator.sh holds the list). An emulator runs one
+    # test at a time, so more at once takes more runners. This limit is for a
+    # shard where several hang.
     timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         # The emulator perf budgets (three profile builds) run on pushes to
-        # main only; the host `perf` job still runs everywhere.
-        group: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["integration","smoke-reminders","sync-a","sync-b","accounts","instant-sync","workers","perf"]' || '["integration","smoke-reminders","sync-a","sync-b","accounts","instant-sync","workers"]') }}
+        # main only; the host's perf test (core) runs everywhere.
+        shard: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["1 5","2 5","3 5","4 5","5 5","perf"]' || '["1 5","2 5","3 5","4 5","5 5"]') }}
     steps:
-      # The emulator image, the NDK, the Rust builds and Gradle together
-      # can exhaust the runner's free disk, which kills the runner mid-build.
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/local/share/powershell /usr/share/swift /opt/hostedtoolcache/CodeQL
-          df -h /
-          free -m
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         id: rust
@@ -707,16 +677,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-          cache: gradle
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.38.6
-          channel: stable
-          cache: true
+      - uses: ./.github/actions/android-setup
       # Open to signups with the rate limits raised: tool/e2e.sh signs up
       # throwaway accounts.
       - name: Build and start velvet-server (the emulator reaches it as 10.0.2.2:8080)
@@ -737,15 +698,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # The runner has 8 GB of RAM and the emulator runs alongside every
-      # build in the scenarios below; the project's 8 GB Gradle heap would
-      # get the runner killed.
+      # The runner has 16 GB of RAM and 4 cores. The emulator (4 GB, 2 cores:
+      # with 4 it was slower) runs alongside every build in the scenarios
+      # below, so Gradle gets less than the project's 8 GB heap.
       - name: Cap build memory
         run: |
           mkdir -p ~/.gradle
-          echo 'org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G' >> ~/.gradle/gradle.properties
-          echo 'kotlin.daemon.jvmargs=-Xmx1G' >> ~/.gradle/gradle.properties
-          echo CARGO_BUILD_JOBS=2 >> "$GITHUB_ENV"
+          echo 'org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G' >> ~/.gradle/gradle.properties
+          echo 'kotlin.daemon.jvmargs=-Xmx2G' >> ~/.gradle/gradle.properties
       # The Rust core for the debug app, built by cargokit with its own
       # target dir (apps/mobile/build/<plugin>/build; the rust-cache above
       # covers only the host build). A changed crate falls back to the
@@ -759,18 +719,38 @@ jobs:
           restore-keys: |
             cargokit-android-debug-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
       - name: Build the debug app before the emulator starts
-        run: flutter build apk --debug --target-platform android-x64 --dart-define=VELVET_COMMIT=${{ github.sha }}
+        # instant_sync installs this one; the copy is kept because the tests
+        # build over it. VELVET_E2E_SIGNIN: see lib/src/debug_sign_in.dart.
+        run: |
+          flutter build apk --debug --target-platform android-x64 --dart-define=VELVET_COMMIT=${{ github.sha }} --dart-define=VELVET_E2E_SIGNIN=true
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/velvet-e2e.apk"
+          echo "VELVET_APK=$RUNNER_TEMP/velvet-e2e.apk" >> "$GITHUB_ENV"
         working-directory: apps/mobile
+      # What the debug build downloaded, for every job that builds the app
+      # (.github/actions/android-setup reads it).
+      - name: Save the Gradle cache (main only)
+        if: github.ref == 'refs/heads/main' && matrix.shard == '1 5'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/pubspec.lock') }}
       - name: Save the Android Rust build (main only)
         if: github.ref == 'refs/heads/main' && steps.cargokit-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: apps/mobile/build/rust_lib_velvet/build
           key: ${{ steps.cargokit-cache.outputs.cache-primary-key }}
+      # google_atd is Android's image for automated tests: no launcher, system
+      # UI, keyboard or Settings app. It settles in half the time, and the
+      # launcher that hung and took the input focus is gone.
       # The documented AVD snapshot cache of android-emulator-runner: the
       # first run on a cache miss creates and boots the AVD once and saves its
       # snapshot, so later runs boot from it quickly.
-      # (About 3 GB: saved on main only, read by pull requests.)
+      # (About 3 GB: saved on main only, read by pull requests. A pull request
+      # that misses the cache boots the emulator without a snapshot.)
       - name: Restore the AVD and its snapshot
         id: avd-cache
         uses: actions/cache/restore@v4
@@ -778,50 +758,62 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-34-x86_64-google_apis-pixel_6
-      - name: Create the AVD snapshot (cache miss only)
-        if: steps.avd-cache.outputs.cache-hit != 'true'
+          key: avd-34-x86_64-google_atd-pixel_6-2c4g
+      # The emulator can hang when it is shut down right after booting, so this
+      # has a time limit, and the tests then start from a new AVD.
+      - name: Create the AVD snapshot (main only, on a cache miss)
+        id: avd-create
+        if: github.ref == 'refs/heads/main' && steps.avd-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 8
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: google_atd
           profile: pixel_6
-          ram-size: 2048M
+          cores: 2
+          ram-size: 4096M
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: false
           script: echo "Generated AVD snapshot for caching."
       - name: Save the AVD and its snapshot (main only)
-        if: github.ref == 'refs/heads/main' && steps.avd-cache.outputs.cache-hit != 'true'
+        if: steps.avd-create.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-34-x86_64-google_apis-pixel_6
-      # Each group's commands and timeouts are in tool/ci_emulator_group.sh
+          key: avd-34-x86_64-google_atd-pixel_6-2c4g
+      - name: Clear a failed AVD
+        if: steps.avd-create.outcome == 'failure'
+        run: |
+          pkill -9 -f qemu-system || true
+          rm -rf ~/.android/avd/*
+      # The scenarios and timeouts are in tool/ci_emulator.sh
       # (the runner executes every script line as its own `sh -c`). The marker
       # proves the emulator booted and the script started: only a run without
       # it is retried, so a test failure is never run twice. The step does not
       # fail the job itself; the last step of the job does.
-      - name: Integration tests, group ${{ matrix.group }} (API 34 emulator)
+      - name: Integration tests, shard ${{ matrix.shard }} (API 34 emulator)
         id: test
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: google_atd
           profile: pixel_6
-          ram-size: 2048M
+          cores: 2
+          ram-size: 4096M
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: apps/mobile
           script: |
             touch "$RUNNER_TEMP/emulator-booted"
-            bash tool/ci_emulator_group.sh ${{ matrix.group }}
+            bash tool/ci_emulator.sh ${{ matrix.shard }}
       - name: Did the emulator boot?
         id: booted
         if: steps.test.outcome == 'failure'
@@ -833,7 +825,7 @@ jobs:
             echo "retry=true" >> "$GITHUB_OUTPUT"
             echo "::warning::The emulator did not boot; retrying once."
           fi
-      - name: Integration tests, group ${{ matrix.group }} (retry after a failed boot)
+      - name: Integration tests, shard ${{ matrix.shard }} (retry after a failed boot)
         id: retry
         if: steps.booted.outputs.retry == 'true'
         continue-on-error: true
@@ -841,20 +833,21 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: google_atd
           profile: pixel_6
-          ram-size: 2048M
+          cores: 2
+          ram-size: 4096M
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: apps/mobile
           script: |
             touch "$RUNNER_TEMP/emulator-booted"
-            bash tool/ci_emulator_group.sh ${{ matrix.group }}
+            bash tool/ci_emulator.sh ${{ matrix.shard }}
       - name: Fail the job if the tests failed
         if: steps.retry.outcome == 'failure' || (steps.test.outcome == 'failure' && steps.booted.outputs.retry != 'true')
         run: |
-          echo "The ${{ matrix.group }} group failed (see the logs artifact)."
+          echo "Shard ${{ matrix.shard }} failed (see the logs artifact)."
           exit 1
       - name: Server log
         if: always()
@@ -862,7 +855,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: android-logs-${{ matrix.group }}
+          name: android-logs-${{ strategy.job-index }}
           path: |
             ${{ runner.temp }}/logcat.txt
             ${{ runner.temp }}/test.log
@@ -870,25 +863,17 @@ jobs:
           if-no-files-found: ignore
 
   # The one check that the ruleset on main requires. Add every new test job to
-  # `needs`. A skipped job passes only when `changes` said to skip it.
+  # `needs`, and to tool/ci_ok.sh when the rules may skip it.
   ci-ok:
-    needs: [changes, workflow-lint, core, wasm, perf, web, web-e2e, web-image, server-image, taskwarrior-roundtrip, mobile, android-emulator]
+    needs: [changes, workflow-lint, core, web, web-build, web-e2e, web-image, server-image, mobile, android-emulator]
     if: ${{ always() && !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Did every needed job pass?
-        shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          jq -e '
-            .changes.outputs as $c
-            | to_entries
-            | all(.value.result == "success"
-                or (.value.result == "skipped" and .key != "changes" and .key != "workflow-lint"
-                  and ($c.code == "false" or (.key == "android-emulator" and $c.app == "false"))))
-          ' <<< "$NEEDS"
+        run: tool/ci_ok.sh <<< "$NEEDS"
 
   ios:
     # Manual only (Actions → CI → Run workflow): macOS minutes cost 10×, and

@@ -8,3 +8,7 @@ apps/mobile/assets/licenses-rust.txt text eol=lf
 
 # The old-name gate runs in bash locally and in CI: keep it LF.
 tool/check-no-prio.sh text eol=lf
+
+# The CI scripts, also run locally: keep them LF.
+tool/ci_*.sh text eol=lf
+apps/mobile/tool/*.sh text eol=lf

@@ -8,13 +8,16 @@ export default defineConfig({
   testDir: "e2e",
   // One baseline per screenshot name and project, whatever the platform.
   snapshotPathTemplate: "{testDir}/__screenshots__/{arg}{ext}",
-  fullyParallel: false,
+  // One worker, so nothing runs in parallel here. This makes --shard (CI) divide the tests evenly, not whole files.
+  fullyParallel: true,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: [["list"], ["html", { open: "never" }]],
   use: { baseURL: "http://127.0.0.1:4173", trace: "retain-on-failure" },
   webServer: {
-    command: "npm run build && npm run preview -- --port 4173 --strictPort",
+    // CI builds the app once for all its runners (VELVET_E2E_PREBUILT=1: serve the dist/ that is there).
+    command:
+      (process.env.VELVET_E2E_PREBUILT === "1" ? "" : "npm run build && ") + "npm run preview -- --port 4173 --strictPort",
     // The e2e build only: it makes the worker honour the test-only `testNow` request.
     env: { VITE_E2E: "1" },
     url: "http://127.0.0.1:4173",

@@ -31,9 +31,12 @@
 #  - the ntfy Android app (F-Droid build, NTFY_APK_VERSION) is downloaded from
 #    its GitHub release into tool/.cache (git-ignored, never committed),
 #    checked against NTFY_APK_SHA256, installed, and its default server is set
-#    to the local ntfy through its Settings screen with uiautomator (it has no
-#    intent or file for that). Nothing is left to do by hand.
-#  - the debug app is built here unless VELVET_APK names a built one (CI does).
+#    to the local ntfy in its preferences file (needs `su` on the emulator:
+#    any image but the Play Store ones). Nothing is left to do by hand.
+#  - the debug app is built here unless VELVET_APK names a built one (CI does),
+#    with VELVET_E2E_SIGNIN=true: it signs in with the setup code this script
+#    leaves in its files (lib/src/debug_sign_in.dart). Nothing is typed: a
+#    slow emulator loses text.
 # The steps: sign in with a setup code; Settings says "On, through ntfy"; the
 # app's process is killed and a CLI edit reaches it within 10 s through the
 # background engine the push starts; the same with the app open (the list
@@ -454,11 +457,13 @@ ntfy_start() {
   docker_ run -d --name "$NTFY_NAME" -p "127.0.0.1:$NTFY_PORT:80" \
     -v "$cfg:/etc/ntfy/server.yml:ro" "$NTFY_IMAGE" serve > /dev/null ||
     fail "couldn't start the ntfy server"
+  local health=
   for _ in $(seq 30); do
-    curl -s -m 2 "http://127.0.0.1:$NTFY_PORT/v1/health" | grep -q '"healthy":true' && break
+    health="$(curl -s -m 2 "http://127.0.0.1:$NTFY_PORT/v1/health")" || health=
+    [[ "$health" == *'"healthy":true'* ]] && break
     sleep 1
   done
-  curl -s -m 2 "http://127.0.0.1:$NTFY_PORT/v1/health" | grep -q '"healthy":true' ||
+  [[ "$health" == *'"healthy":true'* ]] ||
     { docker_ logs "$NTFY_NAME" >&2 || true; fail "the ntfy server never became healthy"; }
   adb_ reverse "tcp:$NTFY_PORT" "tcp:$NTFY_PORT" > /dev/null
 }
@@ -487,97 +492,33 @@ tap_when() { # <attribute> <value>
   ui | grep -o -E '(text|content-desc|resource-id)="[^"]+"' >&2 || true
   fail "nothing with $1=\"$2\" on the screen"
 }
-# Waits (about 30 s) until the window with input focus is package $1's. On
-# CI's emulator the launcher hangs: it keeps raising "isn't responding"
-# dialogs, or keeps the input focus itself under the app on screen, and text
-# typed then goes to it, not to the field (answering "Wait" leaves it hung).
-# Another app's dialog, or the launcher holding the focus, is ended by
-# force-stopping that app; the launcher restarts when it is next needed.
-focus_on() { # <package>
-  local w p home
-  home="$(adb_ shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
-    -c android.intent.category.HOME | tail -1 | cut -d/ -f1 | tr -d '\r')" || home=
-  for _ in $(seq 30); do
-    w="$(adb_ shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')" || w=
-    case "$w" in
-      *"Not Responding: $1"*) ;;
-      *"Not Responding: "*)
-        p="$(sed -E 's/.*Not Responding: ([A-Za-z0-9_.]+).*/\1/' <<< "$w")"
-        adb_ shell am force-stop "$p" > /dev/null 2>&1 || true
-        ;;
-      *" $1/"*) return 0 ;;
-      *)
-        p="$(sed -nE 's#.* u0 ([A-Za-z0-9_.]+)/.*#\1#p' <<< "$w")"
-        [ -z "$home" ] || [ "$p" != "$home" ] || adb_ shell am force-stop "$home" > /dev/null 2>&1 || true
-        ;;
-    esac
-    sleep 1
-  done
-  echo "the input focus: $w" >&2
-  return 1
-}
-# Empties the focused text field: select all, delete (a run of DEL key
-# events loses some of them in a Flutter field).
-clear_field() {
-  adb_ shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_A
-  adb_ shell input keyevent KEYCODE_DEL
-}
 # Installs the ntfy app on the phone with its default server set to the local
-# ntfy (the app's Settings, through uiautomator: the app has no intent or
-# file for it), and the notification permission.
+# ntfy, and the notification permission. The app has no intent for the server,
+# so this writes the file its Settings screen writes (checked for
+# NTFY_APK_VERSION: Repository.kt, MainPreferences and DefaultBaseURL), before
+# the app first runs.
 ntfy_phone() {
   ntfy_apk
   adb_ uninstall "$NTFY_PKG" > /dev/null 2>&1 || true
   adb_ install -r "$NTFY_APK" > /dev/null
   adb_ shell pm grant "$NTFY_PKG" android.permission.POST_NOTIFICATIONS > /dev/null
-  adb_ shell am start -n "$NTFY_PKG/.ui.MainActivity" > /dev/null
-  # On CI's slow emulator a tap on the overflow menu, or on its Settings
-  # item, is sometimes dropped, so act on what the screen shows until the
-  # app's Settings are open.
-  local opened=
-  for _ in $(seq 20); do
-    if in_ui 'text="Default server"'; then opened=1; break
-    elif in_ui 'resource-id="io.heckel.ntfy:id/title"'; then tap_node text Settings || true
-    else tap_node content-desc "More options" || true
-    fi
-    sleep 2
-  done
-  [ -n "$opened" ] || fail "the ntfy app's Settings didn't open"
-  opened=
+  local url="http://127.0.0.1:$NTFY_PORT" data="/data/data/$NTFY_PKG"
+  printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" \
+    "<map><string name=\"DefaultBaseURL\">$url</string></map>" |
+    adb_ shell "su 0 sh -c 'set -e; cd $data; mkdir -p shared_prefs; cat > shared_prefs/MainPreferences.xml; \
+      chown -R \$(stat -c %u:%g .) shared_prefs; chmod 771 shared_prefs; chmod 660 shared_prefs/MainPreferences.xml; \
+      restorecon -R shared_prefs 2> /dev/null'" > /dev/null || fail "couldn't write the ntfy app's preferences"
+  adb_ shell am start -W -n "$NTFY_PKG/.ui.MainActivity" > /dev/null
+  # The app rewrites the file as it starts, so wait for it. Read whole before
+  # the check: under pipefail, a `grep -q` that stops reading early fails the
+  # command before it.
+  local prefs= kept=
   for _ in $(seq 10); do
-    in_ui "resource-id=\"$NTFY_PKG:id/default_server_dialog_url\"" && { opened=1; break; }
-    tap_node text "Default server" || true
-    sleep 3
+    prefs="$(adb_ shell "su 0 cat $data/shared_prefs/MainPreferences.xml")" || prefs=
+    [[ "$prefs" == *"$url"* ]] && { kept=1; break; }
+    sleep 1
   done
-  [ -n "$opened" ] || fail "the ntfy app's Default server dialog didn't open"
-  tap_when resource-id "$NTFY_PKG:id/default_server_dialog_url"
-  # Text typed before the field has focus is lost (CI's slow emulator: the
-  # keyboard came up 4-9 s after the tap), so: tap, wait, clear, type, check,
-  # and again until the field holds the URL.
-  local url="http://127.0.0.1:$NTFY_PORT"
-  local field="resource-id=\"$NTFY_PKG:id/default_server_dialog_url\""
-  local typed=
-  for _ in $(seq 8); do
-    sleep 3
-    focus_on "$NTFY_PKG" || true
-    clear_field
-    adb_ shell input text "$url"
-    sleep 2
-    in_ui "text=\"$url\" $field" && { typed=1; break; }
-    tap_node resource-id "$NTFY_PKG:id/default_server_dialog_url" || true
-  done
-  if [ -z "$typed" ]; then
-    echo "the screen:" >&2
-    ui | grep -o -E '(text|content-desc|resource-id|focused)="[^"]+"' >&2 || true
-    fail "couldn't type the server into the ntfy app"
-  fi
-  local saved=
-  for _ in $(seq 10); do
-    tap_node resource-id "$NTFY_PKG:id/default_server_dialog_action_save" || true
-    sleep 2
-    ! in_ui "$field" && in_ui "$url" && { saved=1; break; }
-  done
-  [ -n "$saved" ] || fail "the ntfy app did not take its default server"
+  [ -n "$kept" ] || { echo "the ntfy app's preferences: $prefs" >&2; fail "the ntfy app did not keep its default server"; }
   adb_ shell input keyevent HOME
 }
 
@@ -596,35 +537,18 @@ ntfy_service_up() {
   done
   fail "the ntfy app's subscriber service never started"
 }
-# Signs the phone in through the Welcome page with a new setup code, then
-# waits for Home.
-phone_signin_ui() {
+# Starts the app, signed in with a new setup code handed over in a file
+# (through stdin: no process list shows it), and waits for Home.
+phone_signin_file() {
   phone_code
-  tap_when content-desc "Set up with a code"
-  sleep 2
-  tap_when class android.widget.EditText
-  # Typed through adb: it stays out of the app's logs, but it is visible in
-  # the host's process list while it is typed (a one-time, throwaway code).
-  # Text sent before the field has focus is lost (CI's slow emulator), so it
-  # is typed again until the field holds it; the screen is checked, never
-  # printed, since it holds the code. The dump writes & as &amp;.
-  local typed= t want="text=\"${PHONE_CODE//&/&amp;}\""
-  for _ in $(seq 8); do
-    sleep 3
-    focus_on "$APP_ID" || true
-    clear_field
-    adb_ shell "input text '$PHONE_CODE'"
-    sleep 2
-    t="$(ui)" || true
-    grep -qF -- "$want" <<< "$t" && { typed=1; break; }
-    tap_node class android.widget.EditText || true
-  done
-  [ -n "$typed" ] || fail "couldn't type the setup code into the phone"
-  tap_when content-desc Continue
+  printf '%s' "$PHONE_CODE" |
+    adb_ shell run-as "$APP_ID" sh -c "'mkdir -p files && cat > files/e2e-setup-code'"
+  adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
   for _ in $(seq 30); do
     in_ui 'content-desc="Create new task"' && return 0
     sleep 2
   done
+  adb_ logcat -d | grep -E 'flutter.*e2e sign-in' >&2 || echo "no e2e sign-in in the log: is the app built with VELVET_E2E_SIGNIN=true?" >&2
   fail "the phone never reached Home after the setup code"
 }
 # True when the device log (since the last `logcat -c`) matches the regex $1.
@@ -1038,15 +962,14 @@ case "$SCENARIO" in
     echo "instant_sync: ntfy app set up"
     APK="${VELVET_APK:-}"
     if [ -z "$APK" ]; then
-      (cd "$HERE" && flutter build apk --debug --target-platform android-x64 > /dev/null)
+      (cd "$HERE" && flutter build apk --debug --target-platform android-x64 --dart-define=VELVET_E2E_SIGNIN=true > /dev/null)
       APK="$HERE/build/app/outputs/flutter-apk/app-debug.apk"
     fi
     APK="$(cygpath -m "$APK" 2>/dev/null || echo "$APK")"
     adb_ uninstall "$APP_ID" > /dev/null 2>&1 || true
     adb_ install -r "$APK" > /dev/null
     adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS
-    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
-    phone_signin_ui
+    phone_signin_file
     echo "instant_sync: signed in"
     # Settings shows what the registration came to.
     tap_when content-desc Settings

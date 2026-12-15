@@ -1,0 +1,37 @@
+name: Android build setup
+description: Java, Flutter, the Gradle cache and the NDK, for the jobs that build the Android app.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 17
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: 3.38.6
+        channel: stable
+        cache: true
+    # Over 2 GB of the repository's 10 GB of caches: saved by one emulator shard on main only, read by everyone.
+    - name: Restore the Gradle cache
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/pubspec.lock') }}
+        restore-keys: gradle-${{ runner.os }}-
+    # Gradle would download it in the middle of the build, with no retry: a corrupt download failed the job.
+    - name: Install Flutter's NDK
+      shell: bash
+      run: |
+        version="$(sed -n 's/^ *val ndkVersion: String = "\(.*\)"$/\1/p' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")"
+        test -n "$version"
+        ndk="$ANDROID_HOME/ndk/$version"
+        for try in 1 2 3; do
+          if [ -f "$ndk/source.properties" ]; then echo "NDK $version is installed"; exit 0; fi
+          rm -rf "$ndk"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" > /dev/null ||
+            echo "::warning::NDK download failed (try $try of 3)"
+        done
+        test -f "$ndk/source.properties"

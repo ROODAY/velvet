@@ -18,3 +18,8 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# taskchampion derives each account's encryption key with 600,000 rounds of PBKDF2 (ring), on every sync. Unoptimized,
+# that is most of the sync tests' time.
+[profile.dev.package.ring]
+opt-level = 3
