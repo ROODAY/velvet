@@ -1688,16 +1688,28 @@ pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Resu
     if let Some(p) = &found {
         let text = std::fs::read_to_string(p)
             .map_err(|e| anyhow!("cannot read {}: {:?}", p.display(), e.kind()))?;
-        if taskrc::has_include(&text, &line) {
-            included = true;
-        } else if yes
-            || (!json
-                && prompt::ask_about(&format!("Add this line to {}?", p.display()), &line)
-                    .unwrap_or(false))
+        included = taskrc::has_include(&text, &line);
+        // Prio 0.7's include points at a folder the upgrade moved: it is
+        // replaced in place, not left beside the new one.
+        let question = match taskrc::prio_include(&text) {
+            Some(old) => Some(format!(
+                "Replace the old Prio line `{old}` in {} with this line?",
+                p.display()
+            )),
+            None if included => None,
+            None => Some(format!("Add this line to {}?", p.display())),
+        };
+        if let Some(question) = question
+            && (yes || (!json && prompt::ask_about(&question, &line).unwrap_or(false)))
         {
             taskrc::replace(p, &taskrc::with_include(&text, &line))?;
             changed = true;
             included = true;
+        } else if let Some(old) = taskrc::prio_include(&text) {
+            eprintln!(
+                "{} still has `{old}`. Taskwarrior won't run until that line is removed.",
+                p.display()
+            );
         }
     }
     if json {

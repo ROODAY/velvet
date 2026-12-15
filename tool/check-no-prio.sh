@@ -46,6 +46,8 @@ ALLOW=(
   '^crates/velvet-server/(src/accounts/db\.rs|src/lib\.rs|tests/db_rename\.rs)$|||prio-server\.sqlite3|Prio'
   '^apps/web/src/engine/legacyDb(\.test)?\.ts$|||.'
   '^apps/web/src/(lib/migrateKey(\.test)?|state/prefs|reminders/shown(\.test)?)\.ts$|||prio\.(prefs|shown)|Prio-era'
+  # `velvet taskwarrior` replaces the include line Prio 0.7 wrote (`# Prio sync`, `.../prio-cli/taskwarrior.rc`).
+  '^crates/velvet-cli/(src/(taskrc|account_cmd)|tests/taskwarrior)\.rs$|||prio-cli|Prio|prio_include|PRIO_INCLUDE|prio taskwarrior'
   # Old-code refusal: the prio:// scheme check, its message, and the rejected prio1:/prio2: key prefixes.
   '^crates/velvet-(core|cli)/src/(key|pairing|account_cmd)\.rs$|||prio://|PRIO://|prio[12]:|PRIO1:|from Prio|old_prio_code|made by Prio'
   '^apps/mobile/(lib|test)/.*\.dart$|||prio[12]:|Prio 0\.4'

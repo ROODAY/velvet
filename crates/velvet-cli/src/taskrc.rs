@@ -46,17 +46,67 @@ pub fn has_include(taskrc: &str, line: &str) -> bool {
     taskrc.lines().any(|l| l.trim() == line)
 }
 
-/// `taskrc` with `line` appended on its own line, with [`INCLUDE_COMMENT`]
-/// above it. The existing text is kept byte for byte.
+/// The comment Prio 0.7's `prio taskwarrior` wrote above its include line.
+pub const PRIO_INCLUDE_COMMENT: &str = "# Prio sync (prio taskwarrior)";
+
+/// Whether `l` includes Prio 0.7's settings file, `…/prio-cli/taskwarrior.rc`.
+/// The upgrade moves that folder to `velvet-cli`, and Taskwarrior refuses to
+/// run with an include it can't read.
+fn is_prio_include(l: &str) -> bool {
+    let Some(path) = l.trim().strip_prefix("include") else {
+        return false;
+    };
+    path.starts_with(char::is_whitespace)
+        && path
+            .trim()
+            .replace('\\', "/")
+            .ends_with("/prio-cli/taskwarrior.rc")
+}
+
+/// The first line of `taskrc` that includes Prio 0.7's settings file, if any.
+pub fn prio_include(taskrc: &str) -> Option<&str> {
+    taskrc.lines().map(str::trim).find(|l| is_prio_include(l))
+}
+
+/// `taskrc` with `line` on its own line, with [`INCLUDE_COMMENT`] above it.
+///
+/// It takes the place of Prio 0.7's include line (and of the
+/// [`PRIO_INCLUDE_COMMENT`] right above it), or is appended when there is
+/// none; any further Prio include goes. When `taskrc` has `line` already,
+/// only the Prio lines go. Everything else is kept byte for byte.
 pub fn with_include(taskrc: &str, line: &str) -> String {
-    let mut out = taskrc.to_string();
-    if !out.is_empty() && !out.ends_with('\n') {
+    let mut placed = has_include(taskrc, line);
+    let lines: Vec<&str> = taskrc.split_inclusive('\n').collect();
+    let mut out = String::with_capacity(taskrc.len() + line.len() + INCLUDE_COMMENT.len() + 2);
+    for (i, l) in lines.iter().enumerate() {
+        let body = l.trim_end_matches(['\n', '\r']);
+        if body.trim() == PRIO_INCLUDE_COMMENT
+            && lines.get(i + 1).is_some_and(|next| is_prio_include(next))
+        {
+            continue;
+        }
+        if is_prio_include(body) {
+            if !placed {
+                let eol = &l[body.len()..];
+                out.push_str(INCLUDE_COMMENT);
+                out.push_str(if eol.is_empty() { "\n" } else { eol });
+                out.push_str(line.trim());
+                out.push_str(eol);
+                placed = true;
+            }
+            continue;
+        }
+        out.push_str(l);
+    }
+    if !placed {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(INCLUDE_COMMENT);
+        out.push('\n');
+        out.push_str(line.trim());
         out.push('\n');
     }
-    out.push_str(INCLUDE_COMMENT);
-    out.push('\n');
-    out.push_str(line.trim());
-    out.push('\n');
     out
 }
 
@@ -181,6 +231,44 @@ mod tests {
             with_include("x=1", line),
             format!("x=1\n{INCLUDE_COMMENT}\n{line}\n")
         );
+    }
+
+    #[test]
+    fn prio_include_is_replaced_in_place() {
+        let line = "include /home/me/.local/share/velvet-cli/taskwarrior.rc";
+        let old = "include /home/me/.local/share/prio-cli/taskwarrior.rc";
+        let before = format!("a=1\n{PRIO_INCLUDE_COMMENT}\n{old}\nb=2\n");
+        assert_eq!(prio_include(&before), Some(old));
+        let after = with_include(&before, line);
+        assert_eq!(after, format!("a=1\n{INCLUDE_COMMENT}\n{line}\nb=2\n"));
+        assert_eq!(prio_include(&after), None);
+        // Again: nothing changes.
+        assert_eq!(with_include(&after, line), after);
+
+        // No comment, CRLF, a Windows path, no final newline.
+        let win_old = r"include C:\Users\me\AppData\Roaming\prio-cli\taskwarrior.rc";
+        let before = format!("a=1\r\n  {win_old}");
+        assert_eq!(prio_include(&before), Some(win_old));
+        assert_eq!(
+            with_include(&before, line),
+            format!("a=1\r\n{INCLUDE_COMMENT}\n{line}")
+        );
+
+        // Already set up (an earlier run appended the line): the Prio lines go.
+        let before = format!("{PRIO_INCLUDE_COMMENT}\n{old}\nx=1\n{INCLUDE_COMMENT}\n{line}\n");
+        assert_eq!(
+            with_include(&before, line),
+            format!("x=1\n{INCLUDE_COMMENT}\n{line}\n")
+        );
+
+        // A second Prio include goes too; a lookalike stays.
+        let keep = "include /x/prio-cli/taskwarrior.rc.bak\n# include /x/prio-cli/taskwarrior.rc\n";
+        let before = format!("{old}\n{keep}{old}\n");
+        assert_eq!(
+            with_include(&before, line),
+            format!("{INCLUDE_COMMENT}\n{line}\n{keep}")
+        );
+        assert_eq!(prio_include(keep), None);
     }
 
     #[test]
