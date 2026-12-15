@@ -1,8 +1,9 @@
 //! Browser (wasm32) checks of the repeat engine through the public API.
 #![cfg(target_arch = "wasm32")]
 
-use chrono::{NaiveDate, TimeZone, Utc, Weekday};
-use velvet_core::{Freq, MonthlyBy, RepeatEnd, RepeatRule, When, next_when};
+use chrono::{TimeZone, Utc, Weekday};
+use velvet_core::iter::{IterType, next_anchor};
+use velvet_core::{Freq, MonthlyBy, RepeatEnd, RepeatRule};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -35,12 +36,17 @@ fn weekly_two_days_across_dst() {
         .unwrap()
         .with_timezone(&Utc);
     assert_eq!(want.to_rfc3339(), "2026-03-16T16:00:00+00:00");
-    assert_eq!(next_when(&r, &When::At(cur), 1, LA), Some(When::At(want)));
+    let next = next_anchor(&r.to_iter(LA), IterType::Fixed, cur, cur, 1, LA).unwrap();
+    assert_eq!(next, Some(want));
 }
 
 #[wasm_bindgen_test]
 fn monthly_nth_weekday() {
-    let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+    let at = |m, day| {
+        LA.with_ymd_and_hms(2026, m, day, 9, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc)
+    };
     let r = RepeatRule {
         monthly: Some(MonthlyBy::NthWeekday {
             n: 2,
@@ -48,10 +54,9 @@ fn monthly_nth_weekday() {
         }),
         ..rule(Freq::Monthly)
     };
-    assert_eq!(
-        next_when(&r, &When::AllDay(d(2026, 1, 13)), 1, LA),
-        Some(When::AllDay(d(2026, 2, 10)))
-    );
+    let cur = at(1, 13);
+    let next = next_anchor(&r.to_iter(LA), IterType::Fixed, cur, cur, 1, LA).unwrap();
+    assert_eq!(next, Some(at(2, 10)));
 }
 
 #[wasm_bindgen_test]
