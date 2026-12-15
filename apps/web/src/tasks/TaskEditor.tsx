@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Box, ButtonBase, IconButton, InputBase } from "@mui/material";
+import { Box, ButtonBase, IconButton, InputBase, Typography } from "@mui/material";
 import type { RepeatRule } from "../core/generated/RepeatRule";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { When } from "../core/generated/When";
@@ -10,6 +10,7 @@ import { RepeatDialog } from "../dialogs/RepeatDialog";
 import { checkRepeat } from "../dialogs/checkRepeat";
 import { useEngine } from "../state/EngineProvider";
 import { repeatBlocked } from "./repeatBlocked";
+import { repeatLine } from "./repeatText";
 import { DateChip, DeadlineChip } from "./DateChip";
 
 /** How a save ends: close the editor, open a new one below (Enter while adding), or open a subtask editor (Ctrl+Alt+Enter). */
@@ -132,7 +133,9 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
     set({ when: sameWhen(values.when, w) ? null : w });
     titleInput.current?.focus(); // so Enter still saves
   };
-  const blocked = repeatBlocked({ isSubtask, hasSubtasks, deadline: values.deadline, repeating: base.repeat !== null }); // the saved repeat, not the draft
+  const textLine = initial ? repeatLine(initial) : null;
+  // The saved repeat, not the draft. A repeat Velvet can't edit blocks adding its own, with the line as the reason.
+  const blocked = textLine ?? repeatBlocked({ isSubtask, hasSubtasks, deadline: values.deadline, repeating: base.repeat !== null });
   const customWhen = values.when !== null && !sameWhen(values.when, todayWhen) && !sameWhen(values.when, tomorrowWhen);
 
   return (
@@ -199,13 +202,20 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
           )}
           {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
           <Box sx={{ flex: 1 }} />
-          {!isSubtask && (
-            // A disabled button gets no pointer events, so the span shows the reason (MUI's pattern).
-            <span title={blocked ?? undefined} style={{ display: "inline-flex" }}>
-              <IconButton size="small" aria-label="Repeat" disabled={blocked !== null} onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
-                <Icon name="repeat" size={18} />
-              </IconButton>
-            </span>
+          {textLine ? (
+            // A repeat Velvet can't edit (Taskwarrior's `every monday`): a line instead of the editor control.
+            <Typography variant="caption" color="text.secondary" data-testid="repeat-text">
+              {textLine}
+            </Typography>
+          ) : (
+            !isSubtask && (
+              // A disabled button gets no pointer events, so the span shows the reason (MUI's pattern).
+              <span title={blocked ?? undefined} style={{ display: "inline-flex" }}>
+                <IconButton size="small" aria-label="Repeat" disabled={blocked !== null} onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
+                  <Icon name="repeat" size={18} />
+                </IconButton>
+              </span>
+            )
           )}
         </Box>
       </Box>

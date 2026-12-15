@@ -550,6 +550,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                   clearTooltip: 'Clear date',
                 ),
         ),
+        // A repeat Velvet can't show as its own rule (Taskwarrior's `every
+        // monday`): a line, not a chip, so nothing edits or ends it here.
+        if (_repeat == null && task.repeatText != null)
+          _Row(icon: Icons.repeat, child: Text('Repeats: ${task.repeatText}')),
         if (_repeat != null)
           _Row(
             icon: Icons.repeat,

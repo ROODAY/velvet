@@ -115,13 +115,17 @@ void main() {
     expect(find.textContaining('Offline'), findsNothing);
     expect(find.textContaining('no key'), findsNothing);
     expect(engine.calls.where((c) => c.startsWith('sync')), isEmpty);
-    // The rest is there in the brief's order.
+    // The rest is there in the brief's order (a tall screen builds every row).
+    tester.view.physicalSize = const Size(800, 3600);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpAndSettle();
     final ys = [
       for (final t in [
         'Reminder time for tasks without a time',
         'Theme',
         'Import Google Tasks',
-        'Export',
+        'Velvet backup',
+        'Taskwarrior JSON',
         'Permissions',
       ])
         tester.getTopLeft(find.text(t)).dy,
@@ -185,6 +189,7 @@ void main() {
       hooks: AppHooks(onOpenPermissions: () => taps++),
     );
     await _openSettings(tester);
+    await tester.scrollUntilVisible(find.text('Permissions'), 200);
     await tester.tap(find.text('Permissions'));
     await tester.pump();
     expect(taps, 1);
@@ -196,7 +201,7 @@ void main() {
       ..execResult = const CommandOutputDto.export_('{"lists":[]}');
     await pumpVelvet(tester, engine, io: io);
     await _openSettings(tester);
-    await tester.tap(find.text('Export'));
+    await tester.tap(find.text('Velvet backup'));
     await tester.pumpAndSettle();
     expect(engine.commands.single, const CommandDto.exportJson());
     expect(io.shared, hasLength(1));
@@ -209,10 +214,84 @@ void main() {
     final engine = _engine()..failNext = const VelvetException('storage', 'x');
     await pumpVelvet(tester, engine, io: io);
     await _openSettings(tester);
-    await tester.tap(find.text('Export'));
+    await tester.tap(find.text('Velvet backup'));
     await tester.pumpAndSettle();
     expect(find.text("Couldn't export"), findsOneWidget);
     expect(io.shared, isEmpty);
+  });
+
+  testWidgets('export_taskwarrior_shares_json', (tester) async {
+    final io = FakeDeviceIo();
+    final engine = _engine()..execResult = const CommandOutputDto.export_('[]');
+    await pumpVelvet(tester, engine, io: io);
+    await _openSettings(tester);
+    await tester.tap(find.text('Taskwarrior JSON'));
+    await tester.pumpAndSettle();
+    expect(engine.commands.single, const CommandDto.exportTaskwarrior());
+    expect(io.shared.single.name, 'velvet-taskwarrior-2026-12-04.json');
+    expect(io.shared.single.json, '[]');
+  });
+
+  testWidgets('import_taskwarrior_previews_then_adds', (tester) async {
+    final io = FakeDeviceIo()..picked = '[]';
+    final engine = _engine()
+      ..execResult = const CommandOutputDto.twPreview(
+        TwImportPreviewDto(
+          newTasks: 2,
+          alreadyPresent: 1,
+          unreadable: ['entry 3: bad'],
+        ),
+      );
+    await pumpVelvet(tester, engine, io: io);
+    await _openSettings(tester);
+    await tester.tap(find.text('Import Taskwarrior JSON'));
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.single,
+      const CommandDto.previewTaskwarriorImport(json: '[]'),
+    );
+    expect(find.text('2 new, 1 already here, 1 unreadable'), findsOneWidget);
+    await tester.tap(find.text('Import'));
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.last,
+      const CommandDto.importTaskwarrior(json: '[]'),
+    );
+    expect(find.text('Added 2 tasks'), findsOneWidget);
+  });
+
+  testWidgets('import_taskwarrior_with_nothing_new_disables_import', (
+    tester,
+  ) async {
+    final io = FakeDeviceIo()..picked = '[]';
+    final engine = _engine()
+      ..execResult = const CommandOutputDto.twPreview(
+        TwImportPreviewDto(newTasks: 0, alreadyPresent: 3, unreadable: []),
+      );
+    await pumpVelvet(tester, engine, io: io);
+    await _openSettings(tester);
+    await tester.tap(find.text('Import Taskwarrior JSON'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 new, 3 already here, 0 unreadable'), findsOneWidget);
+    final button = find.widgetWithText(TextButton, 'Import');
+    expect(tester.widget<TextButton>(button).onPressed, isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(engine.commands, hasLength(1));
+  });
+
+  testWidgets('import_taskwarrior_shows_the_engine_error', (tester) async {
+    final io = FakeDeviceIo()..picked = '[]';
+    final engine = _engine()
+      ..failNext = const VelvetException(
+        'update_required',
+        'Update Velvet to keep syncing',
+      );
+    await pumpVelvet(tester, engine, io: io);
+    await _openSettings(tester);
+    await tester.tap(find.text('Import Taskwarrior JSON'));
+    await tester.pumpAndSettle();
+    expect(find.text('Update Velvet to keep syncing'), findsOneWidget);
   });
 
   testWidgets('import_reports_counts', (tester) async {

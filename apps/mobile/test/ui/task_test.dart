@@ -65,6 +65,7 @@ extension on TaskItemDto {
     completedAt: completedAt,
     repeat: repeat,
     next: next,
+    repeatText: repeatText,
   );
 }
 
@@ -103,6 +104,23 @@ void main() {
       find.descendant(of: title, matching: find.byType(EditableText)),
     );
     expect(titleEditable.widget.focusNode.hasFocus, isFalse);
+  });
+
+  testWidgets('a repeat Velvet cannot edit shows as a read-only line', (
+    tester,
+  ) async {
+    final tw = item(
+      'Water plants',
+      id: 'tw',
+      when: const WhenDto.allDay('2026-12-07'),
+      repeatText: 'every monday',
+    );
+    final engine = _setup(extra: [tw]);
+    await pumpVelvet(tester, engine);
+    await _openDetail(tester, 'Water plants');
+    expect(find.text('Repeats: every monday'), findsOneWidget);
+    // Not a chip: nothing ends or edits it.
+    expect(find.byTooltip('End repeating'), findsNothing);
   });
 
   testWidgets('add_sheet_creates_task_at_top', (tester) async {

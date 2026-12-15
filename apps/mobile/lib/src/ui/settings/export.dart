@@ -4,21 +4,28 @@ import '../../rust/api/types.dart';
 import '../common/undo_snackbar.dart';
 import '../scope.dart';
 
-/// Export: every task as a .json file, through the share sheet. A failure
-/// is a snackbar on [messenger].
+/// Export: every task as a .json file, through the share sheet: the Velvet
+/// backup, or with [taskwarrior] a Taskwarrior JSON export. A failure is a
+/// snackbar on [messenger].
 Future<void> exportTasks(
   VelvetScope scope,
-  ScaffoldMessengerState messenger,
-) async {
+  ScaffoldMessengerState messenger, {
+  bool taskwarrior = false,
+}) async {
   try {
-    final out = await scope.engine.exec(const CommandDto.exportJson());
+    final out = await scope.engine.exec(
+      taskwarrior
+          ? const CommandDto.exportTaskwarrior()
+          : const CommandDto.exportJson(),
+    );
     if (out is! CommandOutputDto_Export) {
       showNote(messenger, "Couldn't export");
       return;
     }
     final d = scope.clock.now();
     String two(int n) => n.toString().padLeft(2, '0');
-    final name = 'velvet-export-${d.year}-${two(d.month)}-${two(d.day)}.json';
+    final stem = taskwarrior ? 'velvet-taskwarrior' : 'velvet-export';
+    final name = '$stem-${d.year}-${two(d.month)}-${two(d.day)}.json';
     await scope.io.shareFile(name, out.field0);
   } on Object {
     showNote(messenger, "Couldn't export");

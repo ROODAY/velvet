@@ -75,6 +75,7 @@ TaskItemDto item(
   int? completedAt,
   RepeatRuleDto? repeat,
   WhenDto? next,
+  String? repeatText,
 }) => TaskItemDto(
   id: id ?? title,
   title: title,
@@ -87,6 +88,7 @@ TaskItemDto item(
   completedAt: completedAt,
   repeat: repeat,
   next: next,
+  repeatText: repeatText,
 );
 
 TaskNodeDto node(TaskItemDto t, [List<TaskItemDto> subs = const []]) =>

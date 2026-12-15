@@ -22,6 +22,7 @@ import '../common/undo_snackbar.dart';
 import '../home/sync_indicator.dart' show needsAction, syncText;
 import '../onboarding/mismatch_choices.dart';
 import '../scope.dart';
+import '../error_text.dart';
 import '../theme.dart';
 import 'export.dart';
 import 'instant_sync_row.dart';
@@ -40,6 +41,51 @@ String importReportText(ImportReportDto r) {
   return r.repeats.isEmpty
       ? summary
       : '$summary\nRe-create these repeats by hand: ${r.repeats.join(', ')}';
+}
+
+/// What importing a Taskwarrior export would do: the counts, the unreadable
+/// entries collapsed, and Import (off when nothing is new) or Cancel.
+class _TwPreviewDialog extends StatelessWidget {
+  const _TwPreviewDialog({required this.preview});
+  final TwImportPreviewDto preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = preview;
+    return AlertDialog(
+      title: const Text('Import Taskwarrior JSON'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${p.newTasks} new, ${p.alreadyPresent} already here, '
+              '${p.unreadable.length} unreadable',
+            ),
+            if (p.unreadable.isNotEmpty)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Unreadable'),
+                children: [for (final u in p.unreadable) Text(u)],
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: p.newTasks == 0
+              ? null
+              : () => Navigator.pop(context, true),
+          child: const Text('Import'),
+        ),
+      ],
+    );
+  }
 }
 
 /// A settings row: the text starts at 72dp (under the app-bar title), the
@@ -324,13 +370,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
       onTap: () => _import(scope),
     ),
     SettingsTile(
+      icon: Icons.file_upload_outlined,
+      title: 'Import Taskwarrior JSON',
+      subtitle: 'From a Taskwarrior export',
+      enabled: !_busy,
+      onTap: () => _importTaskwarrior(scope),
+    ),
+    SettingsTile(
       icon: Icons.file_download_outlined,
-      title: 'Export',
-      subtitle: 'All tasks as a .json file',
+      title: 'Velvet backup',
+      subtitle: 'Export all tasks as a .json file',
       enabled: !_busy,
       onTap: () => _export(scope),
     ),
+    SettingsTile(
+      icon: Icons.file_download_outlined,
+      title: 'Taskwarrior JSON',
+      subtitle: 'Export all tasks for Taskwarrior',
+      enabled: !_busy,
+      onTap: () => _export(scope, taskwarrior: true),
+    ),
   ];
+
+  /// Pick a Taskwarrior export, show what it would add, and add it on "Import".
+  Future<void> _importTaskwarrior(VelvetScope scope) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      final String? json;
+      try {
+        json = await scope.io.pickJson();
+      } on Object {
+        showNote(messenger, "Couldn't open that file");
+        return;
+      }
+      if (json == null) return;
+      final preview = await runCommand(
+        scope,
+        CommandDto.previewTaskwarriorImport(json: json),
+        failed: (f) => showNote(messenger, failureSentence(f)),
+      );
+      if (preview is! CommandOutputDto_TwPreview || !mounted) return;
+      final p = preview.field0;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (context) => _TwPreviewDialog(preview: p),
+      );
+      if (go != true) return;
+      final out = await runCommand(
+        scope,
+        CommandDto.importTaskwarrior(json: json),
+        failed: (f) => showNote(messenger, failureSentence(f)),
+      );
+      if (out is CommandOutputDto_TwPreview) {
+        showNote(messenger, 'Added ${_plural(out.field0.newTasks, 'task')}');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _import(VelvetScope scope) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -357,11 +455,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _export(VelvetScope scope) async {
+  Future<void> _export(VelvetScope scope, {bool taskwarrior = false}) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
-      await exportTasks(scope, messenger);
+      await exportTasks(scope, messenger, taskwarrior: taskwarrior);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

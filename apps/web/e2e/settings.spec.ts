@@ -88,12 +88,43 @@ test("export downloads json", async ({ freshPage: page }) => {
   await openApp(page);
   await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Exported task", details: "", when: null, deadline: null, starred: false, repeat: null } });
   const dialog = await openSettings(page);
-  const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Export" }).click()]);
+  const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Velvet backup" }).click()]);
   expect(download.suggestedFilename()).toMatch(/^velvet-export-\d{4}-\d{2}-\d{2}\.json$/);
   const file = await download.path();
   const text = readFileSync(file, "utf8");
   expect(() => JSON.parse(text)).not.toThrow();
   expect(text).toContain("Exported task");
+});
+
+test("Taskwarrior JSON exports and imports into a fresh profile with the counts shown", async ({ freshPage: page, browser }) => {
+  await openApp(page);
+  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Carried task", details: "", when: null, deadline: null, starred: false, repeat: null } });
+  const dialog = await openSettings(page);
+  const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Taskwarrior JSON", exact: true }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^velvet-taskwarrior-\d{4}-\d{2}-\d{2}\.json$/);
+  const text = readFileSync(await download.path(), "utf8");
+  expect(text).toContain("Carried task");
+
+  // A second, fresh profile (its own storage).
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await openApp(other);
+  const d2 = await openSettings(other);
+  await d2.getByLabel("Taskwarrior export file").setInputFiles({ name: "tw.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  const preview = other.getByRole("dialog", { name: "Import Taskwarrior JSON" });
+  await expect(preview.getByTestId("tw-preview")).toHaveText("1 new, 0 already here, 0 unreadable");
+  await preview.getByRole("button", { name: "Import" }).click();
+  await expect(d2.getByTestId("import-added")).toHaveText("Added 1 task");
+  await other.keyboard.press("Escape");
+  await expect(other.getByTestId("task-title").filter({ hasText: "Carried task" })).toBeVisible();
+
+  // Importing the same file again finds nothing new: Import is off.
+  const d3 = await openSettings(other);
+  await d3.getByLabel("Taskwarrior export file").setInputFiles({ name: "tw.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  const again = other.getByRole("dialog", { name: "Import Taskwarrior JSON" });
+  await expect(again.getByTestId("tw-preview")).toHaveText("0 new, 1 already here, 0 unreadable");
+  await expect(again.getByRole("button", { name: "Import" })).toBeDisabled();
+  await context.close();
 });
 
 test("reminder time and theme are saved per device", async ({ freshPage: page }) => {
