@@ -72,8 +72,13 @@ pub(crate) fn migrate_record(_uuid: Uuid, data: &HashMap<String, String>, tz: Tz
         }
     }
     for (old, new) in RENAMES {
-        if let Some(v) = data.get(old).filter(|v| !v.is_empty()) {
-            put(&mut out, data, new, v.clone());
+        match data.get(old) {
+            Some(v) if !v.is_empty() => put(&mut out, data, new, v.clone()),
+            // An older device cleared the value: its twin goes too.
+            Some(_) if data.contains_key(new) => {
+                out.insert(new.to_string(), None);
+            }
+            _ => {}
         }
     }
 
@@ -86,10 +91,13 @@ pub(crate) fn migrate_record(_uuid: Uuid, data: &HashMap<String, String>, tz: Tz
 
     if is_list {
         put(&mut out, data, KIND, KIND_LIST.to_string());
-        // Schema 2 kept the name in `description`.
-        let name = get(LIST_NAME)
-            .filter(|n| !n.is_empty())
-            .or(get(DESCRIPTION))
+        // Schema 2 kept the name in `description`, so a `description` without
+        // the schema 3 prefix is a rename by an older device, newer than any
+        // `velvet_name` the record holds.
+        let name = get(DESCRIPTION)
+            .filter(|d| !d.is_empty() && !d.starts_with(LIST_DESCRIPTION_PREFIX))
+            .or(get(LIST_NAME).filter(|n| !n.is_empty()))
+            .or(get(DESCRIPTION).and_then(|d| d.strip_prefix(LIST_DESCRIPTION_PREFIX)))
             .unwrap_or("")
             .to_string();
         put(
@@ -404,6 +412,49 @@ mod tests {
         );
         assert_no_legacy(&meta);
         assert_eq!(meta["velvet_schema"], "3");
+    }
+
+    #[test]
+    fn a_newer_rename_by_an_older_device_beats_the_stale_name() {
+        let m = migrated(
+            &[
+                ("status", "prio-list"),
+                (legacy::KIND, "list"),
+                // Renamed by a 0.7 device, which writes the bare name.
+                ("description", "Renamed"),
+                ("velvet_name", "Old name"),
+            ],
+            NY,
+        );
+        assert_eq!(m["velvet_name"], "Renamed");
+        assert_eq!(m["description"], "Velvet list: Renamed");
+        // Already prefixed (a half-migrated record): the name stays.
+        let kept = migrated(
+            &[
+                ("status", "prio-list"),
+                (legacy::KIND, "list"),
+                ("description", "Velvet list: Kept"),
+                ("velvet_name", "Kept"),
+            ],
+            NY,
+        );
+        assert_eq!(kept["velvet_name"], "Kept");
+    }
+
+    #[test]
+    fn a_cleared_legacy_value_clears_its_twin() {
+        let m = migrated(
+            &[
+                ("status", "pending"),
+                ("velvet_details", "old notes"),
+                (legacy::DETAILS, ""),
+                (legacy::GOOGLE_ID, ""),
+            ],
+            NY,
+        );
+        assert!(!m.contains_key("velvet_details"));
+        assert!(!m.contains_key("velvet_google_id"));
+        assert_no_legacy(&m);
     }
 
     #[test]
@@ -777,6 +828,8 @@ mod tests {
         end: Option<i64>,
         prev: Option<u128>,
         auto_deleted: bool,
+        /// Keys Velvet doesn't own (UDAs, annotations, tags, `wait`): never touched.
+        extra: &'static [(&'static str, &'static str)],
     }
 
     fn at(tz: Tz, (y, m, d): (i32, u32, u32), h: u32, mi: u32, s: u32) -> String {
@@ -852,6 +905,9 @@ mod tests {
         if let Some(g) = f.google {
             put(legacy::GOOGLE_ID, g.to_string());
         }
+        for (k, v) in f.extra {
+            put(k, v.to_string());
+        }
         m
     }
 
@@ -898,7 +954,7 @@ mod tests {
             put("velvet_starred_at", t.to_string());
         }
         if let Some(r) = f.repeat
-            && f.status == "pending"
+            && matches!(f.status, "pending" | "waiting")
         {
             put("status", "iterative".to_string());
             put("iter", RepeatRule::from_rrule(r, tz).unwrap().to_iter(tz));
@@ -913,6 +969,9 @@ mod tests {
         }
         if let Some(g) = f.google {
             put("velvet_google_id", g.to_string());
+        }
+        for (k, v) in f.extra {
+            put(k, v.to_string());
         }
         m
     }
@@ -1052,6 +1111,33 @@ mod tests {
             at: Some(1_770_150_600),
             repeat: Some("FREQ=DAILY;INTERVAL=1;WKST=MO"),
             ..t(39, "timed repeat")
+        });
+        // Waiting tasks, and keys that belong to Taskwarrior and its users.
+        rows.push(Fx {
+            status: "waiting",
+            day,
+            extra: &[("wait", "1893456000")],
+            ..t(45, "waiting")
+        });
+        rows.push(Fx {
+            status: "waiting",
+            day,
+            repeat: Some("FREQ=WEEKLY;INTERVAL=1;BYDAY=TH;WKST=MO"),
+            extra: &[("wait", "1893456000")],
+            ..t(46, "waiting repeat")
+        });
+        rows.push(Fx {
+            star: Some(1_700_000_100),
+            deadline: Some((2026, 4, 1)),
+            extra: &[
+                ("priority", "H"),
+                ("estimate", "PT2H"),
+                ("annotation_1700000000", "called them"),
+                ("annotation_1700000900", "sent the form"),
+                ("tag_home", ""),
+                ("project_x_uda", "yes"),
+            ],
+            ..t(47, "taskwarrior keys")
         });
         // A completed instance, its open successor, and a deleted successor.
         rows.push(Fx {
@@ -1359,9 +1445,44 @@ mod tests {
             assert_eq!(idx.meta.schema, 3);
             assert_eq!(idx.meta.my_tasks_name.as_deref(), Some("Inbox"));
 
-            // And a second open finds nothing left to do.
-            let before = migrated.export_all().await.unwrap().len();
-            assert_eq!(before, got.len());
+            // Taskwarrior's own keys came through untouched.
+            let tw: HashMap<String, String> =
+                got.iter().find(|(id, _)| *id == u(47)).unwrap().1.clone();
+            assert_eq!(tw["annotation_1700000900"], "sent the form");
+            assert_eq!(tw["priority"], "H");
+            assert_eq!(tw["tag_home"], "");
+            let waiting = &got.iter().find(|(id, _)| *id == u(46)).unwrap().1;
+            assert_eq!(waiting["wait"], "1893456000");
+            assert_eq!(waiting["status"], "iterative");
+
+            // And a second open finds nothing left to do: no operation at all.
+            let ops = migrated.num_local_operations().await.unwrap();
+            drop(migrated);
+            let mut again = crate::store::Store::open(
+                taskchampion::SqliteStorage::new(
+                    _a.path().to_path_buf(),
+                    taskchampion::storage::AccessMode::ReadWrite,
+                    true,
+                )
+                .await
+                .unwrap(),
+                tz,
+            )
+            .await
+            .unwrap();
+            assert_eq!(again.num_local_operations().await.unwrap(), ops);
+            assert!(
+                plan(
+                    &again
+                        .export_all()
+                        .await
+                        .unwrap()
+                        .into_iter()
+                        .collect::<HashMap<_, _>>(),
+                    tz
+                )
+                .is_empty()
+            );
         }
     }
 }
