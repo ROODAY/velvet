@@ -359,11 +359,13 @@ mod tests {
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,
-            repeat_count: 1,
+            iter: None,
+            iter_type: None,
+            iter_count: 1,
+            wait: None,
             entry: None,
             completed_at: None,
             completed_with: None,
-            prev: None,
             google_id: None,
         };
         write_task_fields(&mut data, &rec, None, TZ, &mut ops);

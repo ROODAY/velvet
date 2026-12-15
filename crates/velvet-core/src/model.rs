@@ -101,14 +101,19 @@ pub struct TaskRecord {
     pub deadline: Option<NaiveDate>,
     pub starred_at: Option<DateTime<Utc>>,
     pub status: TaskStatus,
+    /// Derived from `iter` when Velvet can represent it.
     pub repeat: Option<RepeatRule>,
-    /// 1 when absent.
-    pub repeat_count: u32,
+    /// Taskwarrior's `iter`: the RRULE (or shorthand) text, as stored.
+    pub iter: Option<String>,
+    /// Taskwarrior's `iter_type`: `fixed`, `fixed+` or `chained`, as stored.
+    pub iter_type: Option<String>,
+    /// Taskwarrior's `iter_count`, the 1-based index of this instance; 1 when absent.
+    pub iter_count: u32,
+    /// Taskwarrior's `wait`: the task is hidden until then.
+    pub wait: Option<DateTime<Utc>>,
     pub entry: Option<DateTime<Utc>>,
     pub completed_at: Option<DateTime<Utc>>,
     pub completed_with: Option<TaskId>,
-    /// The repeating task this one was spawned from.
-    pub prev: Option<TaskId>,
     pub google_id: Option<String>,
 }
 
@@ -167,6 +172,10 @@ pub struct TaskItem {
     pub completed: bool,
     pub completed_at: Option<DateTime<Utc>>,
     pub repeat: Option<RepeatRule>,
+    /// The raw `iter` text of an open repeating task whose rule Velvet can't
+    /// represent (a Taskwarrior shorthand such as `every monday`); `repeat` is
+    /// `None` then.
+    pub repeat_text: Option<String>,
     /// On a completed repeating task: the date of its successor while that is open.
     pub next: Option<When>,
 }

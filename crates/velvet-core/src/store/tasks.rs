@@ -3,17 +3,22 @@
 use super::Store;
 use super::lists::assign_orders;
 use crate::error::{Result, VelvetError};
-use crate::keys::successor_id;
 use crate::model::*;
 use crate::order::key_between;
+use crate::keys::{STATUS, STATUS_ITERATIVE};
 use crate::record::write_task_fields;
-use crate::repeat::{check_schedule, next_when};
+use crate::repeat::check_schedule;
+use crate::successor::{complete_iterative, successor_id};
 use crate::views::{my_order, my_tasks_norm, norm_with};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
+use std::collections::HashMap;
 use taskchampion::Operations;
 use taskchampion::TaskData;
 use taskchampion::storage::Storage;
 use uuid::Uuid;
+
+/// The `iter_type` Velvet gives the repeats it creates.
+const FIXED_PLUS: &str = "fixed+";
 
 fn invalid<T>(msg: &str) -> Result<T> {
     Err(VelvetError::InvalidInput(msg.to_string()))
@@ -68,7 +73,7 @@ impl<S: Storage> Store<S> {
         if p.parent.is_some() {
             return invalid("subtasks are only one level deep");
         }
-        if p.repeat.is_some() {
+        if p.iter.is_some() {
             return invalid("a repeating task can't have subtasks");
         }
         Ok(p)
@@ -113,6 +118,10 @@ impl<S: Storage> Store<S> {
         };
         let now = Utc::now();
         let id = TaskId(Uuid::new_v4());
+        let (iter, iter_type) = match &t.repeat {
+            Some(rule) => (Some(rule.to_iter(self.tz)), Some(FIXED_PLUS.to_string())),
+            None => (None, None),
+        };
         let rec = TaskRecord {
             id,
             title,
@@ -125,11 +134,13 @@ impl<S: Storage> Store<S> {
             starred_at: t.starred.then_some(now),
             status: TaskStatus::Open,
             repeat: t.repeat,
-            repeat_count: 1,
+            iter,
+            iter_type,
+            iter_count: 1,
+            wait: None,
             entry: Some(now),
             completed_at: None,
             completed_with: None,
-            prev: None,
             google_id: None,
         };
         let mut ops = self.begin();
@@ -161,6 +172,21 @@ impl<S: Storage> Store<S> {
         }
         let repeat_patched = matches!(p.repeat, Some(Some(_)));
         if let Some(repeat) = p.repeat {
+            match &repeat {
+                // A new or edited rule rewrites `iter`; `iter_type` and
+                // `iter_count` stay (a new series starts at 1).
+                Some(rule) => {
+                    if rec.iter.is_none() {
+                        rec.iter_count = 1;
+                    }
+                    rec.iter = Some(rule.to_iter(self.tz));
+                    rec.iter_type.get_or_insert_with(|| FIXED_PLUS.to_string());
+                }
+                None => {
+                    rec.iter = None;
+                    rec.iter_type = None;
+                }
+            }
             rec.repeat = repeat;
         }
         // Only validate what this patch sets; stored state may have been
@@ -196,7 +222,7 @@ impl<S: Storage> Store<S> {
                 if !self.subtasks_of(id).is_empty() {
                     return invalid("a task with subtasks can't become a subtask");
                 }
-                if prev.repeat.is_some() {
+                if prev.iter.is_some() {
                     return invalid("a repeating task can't become a subtask");
                 }
                 self.check_parent(p)?.list
@@ -239,100 +265,52 @@ impl<S: Storage> Store<S> {
         self.commit(ops).await
     }
 
-    /// The live (not deleted) next instance of repeating task `id`. The first
-    /// successor id is deterministic; when the user deleted that one, the
-    /// replacement's id derives from it in turn.
-    fn live_successor(&self, id: TaskId) -> Option<TaskRecord> {
-        let mut sid = successor_id(id);
-        while let Some(t) = self.index.task(sid) {
-            if t.status != TaskStatus::Deleted {
-                return Some(t.clone());
-            }
-            sid = successor_id(sid);
-        }
-        self.past_gap(id)
-            .into_iter()
-            .find(|t| t.status != TaskStatus::Deleted)
+    /// The open next instance of the completed repeating task `id`, if it has one.
+    fn open_successor(&self, id: TaskId) -> Option<TaskId> {
+        let sid = TaskId(successor_id(id.0));
+        self.index
+            .task(sid)
+            .filter(|t| t.status == TaskStatus::Open && t.iter.is_some())
+            .map(|t| t.id)
     }
 
-    /// The instances that follow `id` (`prev`), in uuid order. The chain
-    /// of ids has a gap where a deleted instance expired (TaskChampion removes
-    /// deleted records after 180 days); the instances past it still carry `prev`.
-    fn past_gap(&self, id: TaskId) -> Vec<TaskRecord> {
-        let mut v: Vec<TaskRecord> = self
-            .index
-            .tasks
-            .values()
-            .filter(|t| t.prev == Some(id) && t.id != id)
-            .cloned()
-            .collect();
-        v.sort_by_key(|t| t.id.0);
-        v
-    }
-
-    /// Adds the next instance of repeating task `prev` to `ops`, unless one
-    /// exists already or the series has ended. A successor that `uncomplete`
-    /// deleted is reopened (keeping the user's edits to it); one the user
-    /// deleted stays deleted and a new successor is created instead.
-    async fn push_successor(
+    /// Adds the successor `complete_iterative` built to `ops`: a new record, or
+    /// the deleted one at the same id brought back as exactly this map (what
+    /// TaskChampion would have spawned). A live record there is left as it is.
+    async fn spawn_successor(
         &mut self,
         ops: &mut Operations,
-        prev: &TaskRecord,
-        now: DateTime<Utc>,
-    ) -> Result<Option<TaskId>> {
-        let (Some(rule), Some(when)) = (&prev.repeat, &prev.when) else {
-            return Ok(None);
-        };
-        let Some(next) = next_when(rule, when, prev.repeat_count, self.tz) else {
-            return Ok(None);
-        };
-        let mut sid = successor_id(prev.id);
-        loop {
-            let Some(old) = self.index.task(sid).cloned() else {
-                if self.load_data(sid.0).await?.is_none() {
-                    // A gap: an earlier instance expired. Use what follows it.
-                    let after = self.past_gap(prev.id);
-                    if let Some(t) = after.iter().find(|t| t.status != TaskStatus::Deleted) {
-                        return Ok(Some(t.id));
-                    }
-                    let mut reopen = None;
-                    for t in &after {
-                        if self.load_data(t.id.0).await?.is_some_and(|_| false)
-                        // plan 2 Task 5
-                        {
-                            reopen = Some(t.id);
-                            break;
-                        }
-                    }
-                    if let Some(t) = reopen {
-                        sid = t;
-                        continue;
-                    }
-                    let s = TaskRecord {
-                        id: sid,
-                        when: Some(next),
-                        deadline: None,
-                        repeat_count: prev.repeat_count + 1,
-                        prev: Some(prev.id),
-                        entry: Some(now),
-                        status: TaskStatus::Open,
-                        completed_at: None,
-                        completed_with: None,
-                        google_id: None,
-                        ..prev.clone()
-                    };
-                    let mut data = TaskData::create(sid.0, ops);
-                    write_task_fields(&mut data, &s, None, self.tz, ops);
+        sid: Uuid,
+        map: HashMap<String, String>,
+    ) -> Result<()> {
+        let mut keys: Vec<&String> = map.keys().collect();
+        keys.sort();
+        match self.load_data(sid).await? {
+            None => {
+                let mut data = TaskData::create(sid, ops);
+                for k in keys {
+                    data.update(k.clone(), Some(map[k].clone()), ops);
                 }
-                return Ok(Some(sid));
-            };
-            if old.status != TaskStatus::Deleted {
-                return Ok(Some(sid));
             }
-            // plan 2 Task 5: no auto-deleted marker; a deleted successor stays deleted.
-            sid = successor_id(sid);
-            continue;
+            Some(mut data) if data.get(STATUS) == Some("deleted") => {
+                for k in keys {
+                    if data.get(k) != Some(map[k].as_str()) {
+                        data.update(k.clone(), Some(map[k].clone()), ops);
+                    }
+                }
+                let mut stale: Vec<String> = data
+                    .iter()
+                    .map(|(k, _)| k.clone())
+                    .filter(|k| !map.contains_key(k))
+                    .collect();
+                stale.sort();
+                for k in stale {
+                    data.update(k, None, ops);
+                }
+            }
+            Some(_) => {}
         }
+        Ok(())
     }
 
     /// Completes a task (and its open subtasks). Returns the id of the next
@@ -340,17 +318,38 @@ impl<S: Storage> Store<S> {
     pub async fn complete(&mut self, id: TaskId) -> Result<Option<TaskId>> {
         let prev = self.live_task(id)?;
         if prev.status == TaskStatus::Completed {
-            return Ok(prev
-                .repeat
-                .as_ref()
-                .and_then(|_| self.live_successor(id).map(|t| t.id)));
+            return Ok(self.open_successor(id));
         }
         let now = Utc::now();
         let mut ops = self.begin();
-        let mut rec = prev.clone();
-        rec.status = TaskStatus::Completed;
-        rec.completed_at = Some(now);
-        self.put(&mut ops, &prev, &rec).await?;
+        let mut successor = None;
+        let mut data = self
+            .load_data(id.0)
+            .await?
+            .ok_or_else(|| VelvetError::Corrupt(format!("task {id} vanished")))?;
+        if data.get(STATUS) == Some(STATUS_ITERATIVE) {
+            // Only the keys TaskChampion changes on completion are written;
+            // everything else on the record stays as it is.
+            let map: HashMap<String, String> = data
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let done = complete_iterative(&map, id.0, now, self.tz)?;
+            for (k, v) in done.completed {
+                if data.get(&k) != v.as_deref() && (v.is_some() || data.has(&k)) {
+                    data.update(k, v, &mut ops);
+                }
+            }
+            if let Some((sid, smap)) = done.successor {
+                self.spawn_successor(&mut ops, sid, smap).await?;
+                successor = Some(TaskId(sid));
+            }
+        } else {
+            let mut rec = prev.clone();
+            rec.status = TaskStatus::Completed;
+            rec.completed_at = Some(now);
+            self.put(&mut ops, &prev, &rec).await?;
+        }
         for child in self.subtasks_of(id) {
             if child.status != TaskStatus::Open {
                 continue;
@@ -361,18 +360,22 @@ impl<S: Storage> Store<S> {
             c.completed_with = Some(id);
             self.put(&mut ops, &child, &c).await?;
         }
-
-        let successor = self.push_successor(&mut ops, &prev, now).await?;
         self.commit(ops).await?;
         Ok(successor)
     }
 
     /// Reopens a completed task and the subtasks that completed with it.
+    ///
+    /// A repeating task takes its rule back from its open successor, which is
+    /// deleted. When the successor is gone, deleted, completed or no longer
+    /// repeats, the task reopens as a one-off: the series lives on (or ended)
+    /// without it.
     pub async fn uncomplete(&mut self, id: TaskId) -> Result<()> {
         let prev = self.live_task(id)?;
         if prev.status != TaskStatus::Completed {
             return Ok(());
         }
+        let now = Utc::now();
         let mut ops = self.begin();
         let mut rec = prev.clone();
         rec.status = TaskStatus::Open;
@@ -391,18 +394,27 @@ impl<S: Storage> Store<S> {
                 siblings.iter().filter_map(|s| s.order.as_deref()).min(),
             ));
         }
+        let successor = self
+            .index
+            .task(TaskId(successor_id(id.0)))
+            .filter(|t| t.status == TaskStatus::Open && t.iter.is_some())
+            .cloned();
+        if let Some(succ) = &successor {
+            rec.iter = succ.iter.clone();
+            rec.iter_type = succ
+                .iter_type
+                .clone()
+                .or_else(|| Some(FIXED_PLUS.to_string()));
+            rec.iter_count = succ.iter_count.saturating_sub(1).max(1);
+            rec.repeat = succ.repeat.clone();
+        }
         self.put(&mut ops, &prev, &rec).await?;
-        // The next instance of a repeating task goes away if nobody touched it.
-        if prev.repeat.is_some()
-            && let Some(succ) = self
-                .live_successor(id)
-                .filter(|t| t.status == TaskStatus::Open)
-        {
+        if let Some(succ) = successor {
+            // Deleted as Taskwarrior deletes: the status and an end time.
             let mut gone = succ.clone();
             gone.status = TaskStatus::Deleted;
+            gone.completed_at = Some(now);
             self.put(&mut ops, &succ, &gone).await?;
-            // Mark it as deleted by us, so completing again reopens it.
-            // plan 2 Task 5: the auto-deleted marker is gone.
         }
         for child in self.subtasks_of(id) {
             if child.status == TaskStatus::Completed && child.completed_with == Some(id) {
@@ -455,13 +467,15 @@ impl<S: Storage> Store<S> {
 #[cfg(test)]
 mod tests {
     use crate::error::VelvetError;
-    use crate::keys::VELVET_NAMESPACE;
     use crate::model::*;
     use crate::store::Store;
+    use crate::successor::successor_id;
     use crate::test_support::mem_store;
+    use std::collections::HashMap;
     use crate::views;
-    use chrono::NaiveDate;
+    use chrono::{NaiveDate, TimeZone};
     use chrono_tz::Tz;
+    use taskchampion::TaskData;
     use taskchampion::storage::inmemory::InMemoryStorage;
     use uuid::Uuid;
 
@@ -595,7 +609,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn add_validation_repeat() {
         let mut s = mem_store(TZ).await;
         let r = s
@@ -626,7 +639,7 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(s.index().task(rep).unwrap().repeat_count, 1);
+        assert_eq!(s.index().task(rep).unwrap().iter_count, 1);
         assert!(matches!(
             s.add_task(sub(rep, "x")).await,
             Err(VelvetError::InvalidInput(_))
@@ -658,70 +671,6 @@ mod tests {
             assert_eq!(t.completed_with, None);
         }
         assert_eq!(status(&s, c), TaskStatus::Completed);
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn repeat_complete_creates_deterministic_successor() {
-        let mut s = mem_store(TZ).await;
-        s.create_list("Work").await.unwrap();
-        let id = s
-            .add_task(NewTask {
-                list: ListKey::Named("Work".into()),
-                details: "d".into(),
-                when: Some(day(5)),
-                starred: true,
-                repeat: Some(daily(RepeatEnd::Never)),
-                ..new("water")
-            })
-            .await
-            .unwrap();
-        let succ = s.complete(id).await.unwrap().unwrap();
-        assert_eq!(succ.0, Uuid::new_v5(&VELVET_NAMESPACE, id.0.as_bytes()));
-        let t = s.index().task(succ).unwrap();
-        assert_eq!(t.when, Some(day(6)));
-        assert_eq!(t.repeat_count, 2);
-        assert_eq!(t.status, TaskStatus::Open);
-        assert_eq!(t.title, "water");
-        assert_eq!(t.details, "d");
-        assert_eq!(t.list, ListKey::Named("Work".into()));
-        assert!(t.starred_at.is_some());
-        assert_eq!(t.order, s.index().task(id).unwrap().order);
-        assert_eq!(t.parent, None);
-        let view = views::list_view(
-            s.index(),
-            &ListKey::Named("Work".into()),
-            crate::test_support::today(),
-        )
-        .unwrap();
-        assert!(view.open.iter().any(|n| n.task.id == succ));
-
-        s.uncomplete(id).await.unwrap();
-        let again = s.complete(id).await.unwrap();
-        assert_eq!(again, Some(succ));
-        let count = s
-            .index()
-            .tasks
-            .values()
-            .filter(|t| t.title == "water")
-            .count();
-        assert_eq!(count, 2, "no second successor");
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn repeat_count_ends_series() {
-        let mut s = mem_store(TZ).await;
-        let id = s
-            .add_task(NewTask {
-                when: Some(day(5)),
-                repeat: Some(daily(RepeatEnd::After(2))),
-                ..new("r")
-            })
-            .await
-            .unwrap();
-        let second = s.complete(id).await.unwrap().unwrap();
-        assert_eq!(s.complete(second).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -889,7 +838,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn update_repeat_rules() {
         let mut s = mem_store(TZ).await;
         let a = s
@@ -979,25 +927,6 @@ mod tests {
         assert_eq!(status(&s, a), TaskStatus::Deleted);
         assert_eq!(s.delete_completed(&ListKey::MyTasks).await.unwrap(), 0);
         assert_eq!(open_titles(&s, &ListKey::MyTasks), ["c"]);
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn undo_reverts_complete_including_successor() {
-        let mut s = mem_store(TZ).await;
-        let id = s
-            .add_task(NewTask {
-                when: Some(day(5)),
-                repeat: Some(daily(RepeatEnd::Never)),
-                ..new("r")
-            })
-            .await
-            .unwrap();
-        let succ = s.complete(id).await.unwrap().unwrap();
-        assert!(s.undo().await.unwrap());
-        assert_eq!(status(&s, id), TaskStatus::Open);
-        assert!(views::task(s.index(), succ).is_none());
-        assert_eq!(s.index().tasks.len(), 1);
     }
 
     #[tokio::test]
@@ -1095,25 +1024,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn undo_reverts_uncomplete_including_the_removed_successor() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(repeating("r")).await.unwrap();
-        let succ = s.complete(id).await.unwrap().unwrap();
-        let completed = s.index().clone();
-        s.uncomplete(id).await.unwrap();
-        assert_eq!(status(&s, succ), TaskStatus::Deleted);
-        assert!(s.undo().await.unwrap());
-        assert_eq!(*s.index(), completed);
-        assert_eq!(status(&s, id), TaskStatus::Completed);
-        assert_eq!(status(&s, succ), TaskStatus::Open);
-        // The undone uncomplete left no "we deleted it" marker behind: a later
-        // uncomplete and complete still behave.
-        s.uncomplete(id).await.unwrap();
-        assert_eq!(s.complete(id).await.unwrap(), Some(succ));
-    }
-
-    #[tokio::test]
     async fn undo_reverts_cascaded_completion() {
         let mut s = mem_store(TZ).await;
         let p = s.add_task(new("p")).await.unwrap();
@@ -1164,24 +1074,6 @@ mod tests {
         // Undo still reverts the last good command, not a phantom one.
         assert!(s.undo().await.unwrap());
         assert_eq!(s.index().tasks.len(), 1);
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn deleted_successor_is_not_recreated_by_another_complete_or_undo() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(repeating("r")).await.unwrap();
-        let succ = s.complete(id).await.unwrap().unwrap();
-        s.delete_task(succ).await.unwrap();
-        let n = s.index().tasks.len();
-        // Completing the already completed task finds no live successor and makes none.
-        assert_eq!(s.complete(id).await.unwrap(), None);
-        assert_eq!(s.index().tasks.len(), n);
-        assert_eq!(status(&s, succ), TaskStatus::Deleted);
-        // Undoing the delete brings back that same successor, not a copy.
-        assert!(s.undo().await.unwrap());
-        assert_eq!(s.index().tasks.len(), n);
-        assert_eq!(status(&s, succ), TaskStatus::Open);
     }
 
     #[tokio::test]
@@ -1284,7 +1176,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn deadline_repeat_rules() {
         let mut s = mem_store(TZ).await;
         let dl = NaiveDate::from_ymd_opt(2026, 1, 20).unwrap();
@@ -1352,87 +1243,17 @@ mod tests {
         v
     }
 
+    /// A date far enough ahead that a successor is the next day whatever the clock says.
+    fn fut(d: u32) -> When {
+        When::AllDay(NaiveDate::from_ymd_opt(2099, 1, d).unwrap())
+    }
+
     fn repeating(title: &str) -> NewTask {
         NewTask {
-            when: Some(day(5)),
+            when: Some(fut(5)),
             repeat: Some(daily(RepeatEnd::Never)),
             ..new(title)
         }
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn uncomplete_repeating_deletes_successor() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(repeating("r")).await.unwrap();
-        let succ = s.complete(id).await.unwrap().unwrap();
-        assert_eq!(s.index().task(succ).unwrap().prev, Some(id));
-        s.uncomplete(id).await.unwrap();
-        assert_eq!(open_instances(&s), [id]);
-        assert_eq!(status(&s, succ), TaskStatus::Deleted);
-        // Completing again brings the same successor back.
-        assert_eq!(s.complete(id).await.unwrap(), Some(succ));
-        assert_eq!(status(&s, succ), TaskStatus::Open);
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn uncomplete_keeps_a_completed_successor() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(repeating("r")).await.unwrap();
-        let succ = s.complete(id).await.unwrap().unwrap();
-        let third = s.complete(succ).await.unwrap().unwrap();
-        s.uncomplete(id).await.unwrap();
-        assert_eq!(status(&s, succ), TaskStatus::Completed);
-        assert_eq!(status(&s, third), TaskStatus::Open);
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn reopen_successor_keeps_its_edits() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(repeating("r")).await.unwrap();
-        let succ = s.complete(id).await.unwrap().unwrap();
-        s.update_task(
-            succ,
-            TaskPatch {
-                title: Some("edited".into()),
-                details: Some("notes".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        s.uncomplete(id).await.unwrap();
-        assert_eq!(status(&s, succ), TaskStatus::Deleted);
-        assert_eq!(s.complete(id).await.unwrap(), Some(succ));
-        let t = s.index().task(succ).unwrap();
-        assert_eq!(t.status, TaskStatus::Open);
-        assert_eq!(t.title, "edited");
-        assert_eq!(t.details, "notes");
-        assert_eq!(t.prev, Some(id));
-        assert_eq!(t.when, Some(day(6)));
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn user_deleted_successor_not_reopened() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(repeating("r")).await.unwrap();
-        let succ = s.complete(id).await.unwrap().unwrap();
-        s.delete_task(succ).await.unwrap();
-        s.uncomplete(id).await.unwrap();
-        let again = s.complete(id).await.unwrap().unwrap();
-        assert_ne!(again, succ);
-        assert_eq!(status(&s, succ), TaskStatus::Deleted);
-        assert_eq!(status(&s, again), TaskStatus::Open);
-        assert_eq!(s.index().task(again).unwrap().prev, Some(id));
-        // The replacement is the live successor: uncomplete removes it and
-        // completing again brings it back.
-        s.uncomplete(id).await.unwrap();
-        assert_eq!(status(&s, again), TaskStatus::Deleted);
-        assert_eq!(s.complete(id).await.unwrap(), Some(again));
-        assert_eq!(status(&s, succ), TaskStatus::Deleted);
     }
 
     #[tokio::test]
@@ -1456,7 +1277,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn subtasks_cannot_repeat() {
         let mut s = mem_store(TZ).await;
         let p = s.add_task(new("p")).await.unwrap();
@@ -1500,18 +1320,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn complete_twice_returns_existing_successor() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(repeating("r")).await.unwrap();
-        let first = s.complete(id).await.unwrap().unwrap();
-        assert_eq!(s.complete(id).await.unwrap(), Some(first));
-        let plain = s.add_task(new("plain")).await.unwrap();
-        assert_eq!(s.complete(plain).await.unwrap(), None);
-        assert_eq!(s.complete(plain).await.unwrap(), None);
-    }
-
-    #[tokio::test]
     async fn legacy_repeating_subtask_gets_no_successor_on_cascade() {
         let mut s = mem_store(TZ).await;
         let p = s.add_task(new("p")).await.unwrap();
@@ -1525,14 +1333,15 @@ mod tests {
         // Older synced data may hold a repeating subtask; write one directly.
         let prev = s.index().task(c).unwrap().clone();
         let mut rec = prev.clone();
-        rec.repeat = Some(daily(RepeatEnd::Never));
+        rec.iter = Some("FREQ=DAILY;INTERVAL=1".into());
+        rec.iter_type = Some("fixed+".into());
         let mut ops = s.begin();
         s.put(&mut ops, &prev, &rec).await.unwrap();
         s.commit(ops).await.unwrap();
 
         s.complete(p).await.unwrap();
         assert_eq!(status(&s, c), TaskStatus::Completed);
-        assert!(s.index().task(crate::keys::successor_id(c)).is_none());
+        assert!(s.index().task(TaskId(successor_id(c.0))).is_none());
         s.uncomplete(p).await.unwrap();
         assert_eq!(open_instances(&s), {
             let mut v = vec![p, c];
@@ -1558,8 +1367,495 @@ mod tests {
         assert!(s.load_data(id.0).await.unwrap().is_none(), "expired");
     }
 
+
+    // ---- repeats are TaskChampion iterative tasks ----
+
+    fn sid(id: TaskId) -> TaskId {
+        TaskId(successor_id(id.0))
+    }
+
+    async fn map_of(s: &mut Store<InMemoryStorage>, id: TaskId) -> HashMap<String, String> {
+        s.load_data(id.0)
+            .await
+            .unwrap()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    /// A task as another Taskwarrior client wrote it: exactly these keys.
+    async fn put_raw(s: &mut Store<InMemoryStorage>, pairs: &[(&str, &str)]) -> TaskId {
+        let id = Uuid::new_v4();
+        let mut ops = taskchampion::Operations::new();
+        let mut d = TaskData::create(id, &mut ops);
+        for (k, v) in pairs {
+            d.update(*k, Some(v.to_string()), &mut ops);
+        }
+        s.replica.commit_operations(ops).await.unwrap();
+        s.refresh().await.unwrap();
+        TaskId(id)
+    }
+
+    fn secs(y: i32, m: u32, d: u32, h: u32) -> String {
+        chrono::Utc
+            .with_ymd_and_hms(y, m, d, h, 0, 0)
+            .unwrap()
+            .timestamp()
+            .to_string()
+    }
+
+    fn weekly() -> RepeatRule {
+        RepeatRule {
+            freq: Freq::Weekly,
+            ..daily(RepeatEnd::Never)
+        }
+    }
+
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
+    async fn add_repeating_writes_iterative() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let m = map_of(&mut s, id).await;
+        assert_eq!(m["status"], "iterative");
+        assert_eq!(m["iter"], "FREQ=DAILY;INTERVAL=1");
+        assert_eq!(m["iter_type"], "fixed+");
+        assert_eq!(m["iter_count"], "1");
+        assert!(m.keys().all(|k| !k.contains("repeat")), "{m:?}");
+        let t = s.index().task(id).unwrap();
+        assert_eq!(t.status, TaskStatus::Open);
+        assert_eq!(t.repeat, Some(daily(RepeatEnd::Never)));
+        let item = views::task(s.index(), id).unwrap();
+        assert_eq!((item.repeat, item.repeat_text), (t.repeat.clone(), None));
+    }
+
+    #[tokio::test]
+    async fn complete_repeating_creates_one_successor() {
+        let mut s = mem_store(TZ).await;
+        s.create_list("Work").await.unwrap();
+        let id = s
+            .add_task(NewTask {
+                list: ListKey::Named("Work".into()),
+                details: "d".into(),
+                starred: true,
+                ..repeating("water")
+            })
+            .await
+            .unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(succ, sid(id));
+        let t = s.index().task(succ).unwrap().clone();
+        assert_eq!(t.status, TaskStatus::Open);
+        assert_eq!(t.when, Some(fut(6)));
+        assert_eq!(t.iter_count, 2);
+        assert_eq!(t.iter_type.as_deref(), Some("fixed+"));
+        assert_eq!(t.iter.as_deref(), Some("FREQ=DAILY;INTERVAL=1"));
+        assert_eq!(t.title, "water");
+        assert_eq!(t.details, "d");
+        assert_eq!(t.list, ListKey::Named("Work".into()));
+        assert!(t.starred_at.is_some());
+        assert_eq!(t.order, s.index().task(id).unwrap().order);
+        assert_eq!(t.parent, None);
+        let done = map_of(&mut s, id).await;
+        assert_eq!(done["status"], "completed");
+        assert!(done.contains_key("end"));
+        assert!(!done.contains_key("iter") && !done.contains_key("iter_type"));
+        assert_eq!(status(&s, id), TaskStatus::Completed);
+        assert_eq!(s.index().tasks.len(), 2, "one successor");
+        let view = views::list_view(
+            s.index(),
+            &ListKey::Named("Work".into()),
+            crate::test_support::today(),
+        )
+        .unwrap();
+        assert!(view.open.iter().any(|n| n.task.id == succ));
+        assert_eq!(view.completed[0].next, Some(fut(6)));
+    }
+
+    #[tokio::test]
+    async fn complete_twice_returns_same_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let first = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(s.complete(id).await.unwrap(), Some(first));
+        assert_eq!(s.index().tasks.len(), 2);
+        let plain = s.add_task(new("plain")).await.unwrap();
+        assert_eq!(s.complete(plain).await.unwrap(), None);
+        assert_eq!(s.complete(plain).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn complete_twice_same_successor() {
+        // Two devices start from the same operations and each complete the task.
+        let mut a = mem_store(TZ).await;
+        let id = a.add_task(repeating("r")).await.unwrap();
+        let base = a.unsynced_operations().await.unwrap();
+        let mut b = Store::open_bare(InMemoryStorage::new(), TZ).await.unwrap();
+        b.replica.commit_operations(base.clone()).await.unwrap();
+        b.refresh().await.unwrap();
+        let sa = a.complete(id).await.unwrap().unwrap();
+        let sb = b.complete(id).await.unwrap().unwrap();
+        assert_eq!(sa, sb, "the successor id is the same on every device");
+        let after_base = |all: Vec<taskchampion::Operation>| all[base.len()..].to_vec();
+        let a_ops = after_base(a.unsynced_operations().await.unwrap());
+        let b_ops = after_base(b.unsynced_operations().await.unwrap());
+
+        // Merge both into one store, as a sync does: a second `Create` of the
+        // same record is dropped, its updates apply over the first's.
+        let mut c = Store::open_bare(InMemoryStorage::new(), TZ).await.unwrap();
+        c.replica.commit_operations(base).await.unwrap();
+        c.replica.commit_operations(a_ops.clone()).await.unwrap();
+        let created: Vec<Uuid> = a_ops
+            .iter()
+            .filter_map(|o| match o {
+                taskchampion::Operation::Create { uuid } => Some(*uuid),
+                _ => None,
+            })
+            .collect();
+        let rest = b_ops
+            .into_iter()
+            .filter(|o| !matches!(o, taskchampion::Operation::Create { uuid } if created.contains(uuid)))
+            .collect();
+        c.replica.commit_operations(rest).await.unwrap();
+        c.refresh().await.unwrap();
+        assert_eq!(open_instances(&c), [sa]);
+        assert_eq!(status(&c, id), TaskStatus::Completed);
+        assert_eq!(c.index().task(sa).unwrap().iter_count, 2);
+    }
+
+    #[tokio::test]
+    async fn repeat_count_ends_series() {
+        let mut s = mem_store(TZ).await;
+        let id = s
+            .add_task(NewTask {
+                repeat: Some(daily(RepeatEnd::After(2))),
+                ..repeating("r")
+            })
+            .await
+            .unwrap();
+        let second = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(s.complete(second).await.unwrap(), None);
+        assert_eq!(s.index().tasks.len(), 2);
+        assert_eq!(status(&s, second), TaskStatus::Completed);
+    }
+
+    #[tokio::test]
+    async fn uncomplete_restores_rule_from_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        // The rule was changed on the next instance; the original gets that rule.
+        s.update_task(
+            succ,
+            TaskPatch {
+                repeat: Some(Some(weekly())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        s.uncomplete(id).await.unwrap();
+        let m = map_of(&mut s, id).await;
+        assert_eq!(m["status"], "iterative");
+        assert_eq!(m["iter"], "FREQ=WEEKLY;INTERVAL=1");
+        assert_eq!(m["iter_type"], "fixed+");
+        assert_eq!(m["iter_count"], "1");
+        assert!(!m.contains_key("end"));
+        let gone = map_of(&mut s, succ).await;
+        assert_eq!(gone["status"], "deleted");
+        assert!(gone.contains_key("end"));
+        assert_eq!(open_instances(&s), [id]);
+        assert_eq!(s.index().task(id).unwrap().repeat, Some(weekly()));
+    }
+
+    #[tokio::test]
+    async fn uncomplete_then_complete_reopens_deleted_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        s.update_task(
+            succ,
+            TaskPatch {
+                title: Some("edited".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        // The same successor comes back, as TaskChampion would have spawned it.
+        assert_eq!(s.complete(id).await.unwrap(), Some(succ));
+        let m = map_of(&mut s, succ).await;
+        assert_eq!(m["status"], "iterative");
+        assert_eq!(m["iter_count"], "2");
+        assert_eq!(m["description"], "r");
+        assert!(!m.contains_key("end"));
+        assert_eq!(s.index().task(succ).unwrap().when, Some(fut(6)));
+        assert_eq!(open_instances(&s), [succ]);
+        assert_eq!(s.index().tasks.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn uncomplete_without_successor_is_one_off() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        s.delete_task(succ).await.unwrap();
+        expire(&mut s, succ).await;
+        s.uncomplete(id).await.unwrap();
+        let m = map_of(&mut s, id).await;
+        assert_eq!(m["status"], "pending");
+        assert!(!m.contains_key("iter") && !m.contains_key("iter_type"));
+        assert_eq!(s.index().task(id).unwrap().repeat, None);
+        assert_eq!(open_instances(&s), [id]);
+    }
+
+    #[tokio::test]
+    async fn uncomplete_when_successor_completed_is_one_off() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        let third = s.complete(succ).await.unwrap().unwrap();
+        s.uncomplete(id).await.unwrap();
+        // The series lives on in the later instances.
+        let m = map_of(&mut s, id).await;
+        assert_eq!(m["status"], "pending");
+        assert!(!m.contains_key("iter"));
+        assert_eq!(status(&s, succ), TaskStatus::Completed);
+        assert_eq!(status(&s, third), TaskStatus::Open);
+        assert_eq!(open_instances(&s).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn delete_repeating_ends_series() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        s.delete_task(id).await.unwrap();
+        assert_eq!(status(&s, id), TaskStatus::Deleted);
+        assert!(s.index().task(sid(id)).is_none());
+        assert_eq!(s.index().tasks.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn taskwarrior_shorthand_shows_repeat_text() {
+        let mut s = mem_store(TZ).await;
+        let due = secs(2099, 1, 5, 12);
+        let id = put_raw(
+            &mut s,
+            &[
+                ("description", "weekly thing"),
+                ("status", "iterative"),
+                ("iter", "every monday"),
+                ("iter_type", "fixed+"),
+                ("due", &due),
+                ("priority", "H"),
+            ],
+        )
+        .await;
+        let before = map_of(&mut s, id).await;
+        let item = views::task(s.index(), id).unwrap();
+        assert_eq!(item.repeat, None);
+        assert_eq!(item.repeat_text.as_deref(), Some("every monday"));
+        s.update_task(
+            id,
+            TaskPatch {
+                title: Some("renamed".into()),
+                starred: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let after = map_of(&mut s, id).await;
+        for k in ["iter", "iter_type", "iter_count", "status", "due", "priority"] {
+            assert_eq!(after.get(k), before.get(k), "{k}");
+        }
+        assert_eq!(after["description"], "renamed");
+        let item = views::task(s.index(), id).unwrap();
+        assert_eq!(item.repeat_text.as_deref(), Some("every monday"));
+    }
+
+    #[tokio::test]
+    async fn repeating_with_due_anchors_on_due() {
+        let mut s = mem_store(TZ).await;
+        let (due, scheduled) = (secs(2099, 1, 10, 12), secs(2099, 1, 8, 12));
+        let id = put_raw(
+            &mut s,
+            &[
+                ("description", "both"),
+                ("status", "iterative"),
+                ("iter", "FREQ=DAILY;INTERVAL=1"),
+                ("iter_type", "fixed+"),
+                ("due", &due),
+                ("scheduled", &scheduled),
+            ],
+        )
+        .await;
+        let succ = s.complete(id).await.unwrap().unwrap();
+        let m = map_of(&mut s, succ).await;
+        assert_eq!(m["due"], secs(2099, 1, 11, 12));
+        assert_eq!(m["scheduled"], secs(2099, 1, 9, 12));
+        assert_eq!(m["iter_count"], "2");
+    }
+
+    #[tokio::test]
+    async fn other_keys_survive_complete_uncomplete_and_edits() {
+        let mut s = mem_store(TZ).await;
+        let due = secs(2099, 1, 5, 12);
+        let extras = [
+            ("priority", "H"),
+            ("tag_work", ""),
+            ("annotation_1700000000", "a note"),
+            ("depends", "6ab813ab-3ff5-56f4-820e-31ada24844af"),
+            ("dep_6ab813ab-3ff5-56f4-820e-31ada24844af", "x"),
+            ("myuda", "v"),
+        ];
+        let mut pairs = vec![
+            ("description", "t"),
+            ("status", "iterative"),
+            ("iter", "FREQ=DAILY;INTERVAL=1"),
+            ("iter_type", "fixed+"),
+            ("due", due.as_str()),
+        ];
+        pairs.extend(extras);
+        let id = put_raw(&mut s, &pairs).await;
+        let check = |m: &HashMap<String, String>| {
+            for (k, v) in extras {
+                assert_eq!(m.get(k).map(String::as_str), Some(v), "{k}");
+            }
+        };
+        s.update_task(
+            id,
+            TaskPatch {
+                details: Some("d".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        check(&map_of(&mut s, id).await);
+        let succ = s.complete(id).await.unwrap().unwrap();
+        check(&map_of(&mut s, id).await);
+        // TaskChampion's successor keeps the rest but not annotations or dep_ keys.
+        let m = map_of(&mut s, succ).await;
+        for (k, v) in extras {
+            let dropped = k.starts_with("annotation_") || k.starts_with("dep_");
+            assert_eq!(m.get(k).map(String::as_str), (!dropped).then_some(v), "{k}");
+        }
+        s.uncomplete(id).await.unwrap();
+        check(&map_of(&mut s, id).await);
+        s.complete(id).await.unwrap();
+        s.uncomplete(id).await.unwrap();
+        check(&map_of(&mut s, id).await);
+    }
+
+    #[tokio::test]
+    async fn complete_repeating_without_a_date_errors_and_changes_nothing() {
+        let mut s = mem_store(TZ).await;
+        let id = put_raw(
+            &mut s,
+            &[
+                ("description", "t"),
+                ("status", "iterative"),
+                ("iter", "FREQ=DAILY;INTERVAL=1"),
+                ("iter_type", "fixed+"),
+            ],
+        )
+        .await;
+        let before = s.index().clone();
+        assert!(matches!(
+            s.complete(id).await,
+            Err(VelvetError::InvalidInput(_))
+        ));
+        assert_eq!(*s.index(), before);
+        assert_eq!(status(&s, id), TaskStatus::Open);
+    }
+
+    #[tokio::test]
+    async fn editing_the_rule_keeps_iter_type_and_count() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        s.update_task(
+            succ,
+            TaskPatch {
+                repeat: Some(Some(RepeatRule {
+                    interval: 2,
+                    ..daily(RepeatEnd::Never)
+                })),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let m = map_of(&mut s, succ).await;
+        assert_eq!(m["iter"], "FREQ=DAILY;INTERVAL=2");
+        assert_eq!(m["iter_type"], "fixed+");
+        assert_eq!(m["iter_count"], "2");
+        assert_eq!(m["status"], "iterative");
+        // Clearing the repeat makes it a plain pending task.
+        s.update_task(
+            succ,
+            TaskPatch {
+                repeat: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let m = map_of(&mut s, succ).await;
+        assert_eq!(m["status"], "pending");
+        assert!(!m.contains_key("iter") && !m.contains_key("iter_type"));
+    }
+
+    #[tokio::test]
+    async fn undo_reverts_complete_including_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        assert!(s.undo().await.unwrap());
+        assert_eq!(status(&s, id), TaskStatus::Open);
+        assert!(views::task(s.index(), succ).is_none());
+        assert_eq!(s.index().tasks.len(), 1);
+        assert_eq!(map_of(&mut s, id).await["status"], "iterative");
+    }
+
+    #[tokio::test]
+    async fn undo_reverts_uncomplete_including_the_removed_successor() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        let completed = s.index().clone();
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        assert!(s.undo().await.unwrap());
+        assert_eq!(*s.index(), completed);
+        assert_eq!(status(&s, id), TaskStatus::Completed);
+        assert_eq!(status(&s, succ), TaskStatus::Open);
+        // A later uncomplete and complete still behave.
+        s.uncomplete(id).await.unwrap();
+        assert_eq!(s.complete(id).await.unwrap(), Some(succ));
+    }
+
+    #[tokio::test]
+    async fn deleted_successor_is_not_recreated_by_another_complete_or_undo() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(repeating("r")).await.unwrap();
+        let succ = s.complete(id).await.unwrap().unwrap();
+        s.delete_task(succ).await.unwrap();
+        let n = s.index().tasks.len();
+        // Completing the already completed task finds no live successor and makes none.
+        assert_eq!(s.complete(id).await.unwrap(), None);
+        assert_eq!(s.index().tasks.len(), n);
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        // Undoing the delete brings back that same successor, not a copy.
+        assert!(s.undo().await.unwrap());
+        assert_eq!(s.index().tasks.len(), n);
+        assert_eq!(status(&s, succ), TaskStatus::Open);
+    }
+
+    #[tokio::test]
     async fn expired_successor_is_created_again() {
         let mut s = mem_store(TZ).await;
         let id = s.add_task(repeating("r")).await.unwrap();
@@ -1570,28 +1866,5 @@ mod tests {
         assert_eq!(s.complete(id).await.unwrap(), Some(first));
         assert_eq!(status(&s, first), TaskStatus::Open);
         assert_eq!(open_instances(&s), vec![first]);
-    }
-
-    #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
-    async fn chain_survives_an_expired_user_deleted_successor() {
-        let mut s = mem_store(TZ).await;
-        let id = s.add_task(repeating("r")).await.unwrap();
-        let first = s.complete(id).await.unwrap().unwrap();
-        // The user deletes the next instance; completing again makes another.
-        s.delete_task(first).await.unwrap();
-        s.uncomplete(id).await.unwrap();
-        let second = s.complete(id).await.unwrap().unwrap();
-        assert_eq!(second, crate::keys::successor_id(first));
-        expire(&mut s, first).await;
-        // Still found past the gap: completing again returns it ...
-        assert_eq!(s.complete(id).await.unwrap(), Some(second));
-        // ... uncompleting removes it ...
-        s.uncomplete(id).await.unwrap();
-        assert_eq!(status(&s, second), TaskStatus::Deleted);
-        assert_eq!(open_instances(&s), vec![id]);
-        // ... and completing reopens it, with no second open instance.
-        assert_eq!(s.complete(id).await.unwrap(), Some(second));
-        assert_eq!(open_instances(&s), vec![second]);
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
-use crate::keys::successor_id;
+use crate::successor::successor_id;
 use crate::model::*;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
@@ -143,18 +143,13 @@ fn when_date(when: &When, tz: Tz) -> NaiveDate {
     }
 }
 
-/// An open repeat successor whose predecessor is not open (completed, deleted,
-/// or expired out of the index) and whose day has not come yet. Un-completing
-/// the predecessor deletes the successor, so a successor of an open one is a
-/// stray and shows.
+/// A later instance of a repeating task (`iter_count` past 1) whose day has not
+/// come yet. Completing an instance creates the next one at once; it stays out
+/// of the lists until its day. The first instance shows whatever its date.
 fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate) -> bool {
     t.status == TaskStatus::Open
-        && t.prev.is_some_and(|p| {
-            index
-                .tasks
-                .get(&p)
-                .is_none_or(|p| p.status != TaskStatus::Open)
-        })
+        && t.iter.is_some()
+        && t.iter_count > 1
         && t.when
             .as_ref()
             .is_some_and(|w| when_date(w, index.tz) > today)
@@ -185,14 +180,15 @@ pub fn lists(index: &Index, today: NaiveDate) -> Vec<ListSummary> {
         .collect()
 }
 
-/// The date of a completed repeating task's successor while that is open.
-/// Successors created before `prev` existed have no `prev` and are never hidden.
+/// The date of a completed repeating task's successor while that is open and
+/// still repeating. A completed task has no `iter` any more, so the successor's
+/// id (derived from the task's) is looked up for every completed task.
 fn next_of(index: &Index, t: &TaskRecord) -> Option<When> {
-    if t.status != TaskStatus::Completed || t.repeat.is_none() {
+    if t.status != TaskStatus::Completed {
         return None;
     }
-    let s = index.tasks.get(&successor_id(t.id))?;
-    (s.status == TaskStatus::Open && s.prev == Some(t.id))
+    let s = index.tasks.get(&TaskId(successor_id(t.id.0)))?;
+    (s.status == TaskStatus::Open && s.iter.is_some())
         .then(|| s.when.clone())
         .flatten()
 }
@@ -210,6 +206,10 @@ fn item(index: &Index, t: &TaskRecord) -> TaskItem {
         completed: t.status == TaskStatus::Completed,
         completed_at: t.completed_at,
         repeat: t.repeat.clone(),
+        repeat_text: match (&t.repeat, &t.iter) {
+            (None, Some(text)) if t.status == TaskStatus::Open => Some(text.clone()),
+            _ => None,
+        },
         next: next_of(index, t),
     }
 }
@@ -459,11 +459,13 @@ mod tests {
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,
-            repeat_count: 1,
+            iter: None,
+            iter_type: None,
+            iter_count: 1,
+            wait: None,
             entry: None,
             completed_at: None,
             completed_with: None,
-            prev: None,
             google_id: None,
         }
     }
@@ -1083,55 +1085,42 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
     }
 
-    fn successor_fixture(pred: Option<TaskStatus>) -> Index {
-        let mut succ = task(2, "water", ListKey::MyTasks);
-        succ.prev = Some(TaskId(u(1)));
-        succ.when = Some(When::AllDay(date(10)));
-        let mut tasks = vec![succ];
-        if let Some(status) = pred {
-            let mut p = task(1, "water", ListKey::MyTasks);
-            p.status = status;
-            tasks.push(p);
-        }
-        build(tasks, vec![], None)
+    /// A day far ahead, so a repeat's next date doesn't depend on the clock.
+    fn far(d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2099, 12, d).unwrap()
+    }
+
+    /// A later instance (the second) of a repeating task, dated `date(10)`.
+    fn later_instance(iter: Option<&str>, count: u32) -> Index {
+        let mut t = task(2, "water", ListKey::MyTasks);
+        t.iter = iter.map(String::from);
+        t.iter_count = count;
+        t.when = Some(When::AllDay(date(10)));
+        build(vec![t], vec![], None)
+    }
+
+    fn open_count(idx: &Index, today: NaiveDate) -> usize {
+        list_view(idx, &ListKey::MyTasks, today).unwrap().open.len()
     }
 
     #[test]
-    fn successor_of_deleted_predecessor_stays_hidden() {
-        let idx = successor_fixture(Some(TaskStatus::Deleted));
-        assert!(
-            list_view(&idx, &ListKey::MyTasks, date(5))
-                .unwrap()
-                .open
-                .is_empty()
-        );
+    fn later_instance_hidden_until_its_day() {
+        let idx = later_instance(Some("FREQ=DAILY;INTERVAL=1"), 2);
+        assert_eq!(open_count(&idx, date(9)), 0);
+        assert_eq!(lists(&idx, date(9))[0].open_count, 0);
+        assert_eq!(open_count(&idx, date(10)), 1);
     }
 
     #[test]
-    fn successor_of_missing_predecessor_stays_hidden() {
-        let idx = successor_fixture(None);
-        assert!(
-            list_view(&idx, &ListKey::MyTasks, date(5))
-                .unwrap()
-                .open
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn successor_of_open_predecessor_shows() {
-        let idx = successor_fixture(Some(TaskStatus::Open));
-        assert_eq!(
-            list_view(&idx, &ListKey::MyTasks, date(5))
-                .unwrap()
-                .open
-                .len(),
-            2
-        );
+    fn first_instance_and_plain_tasks_show_whatever_their_date() {
+        let first = later_instance(Some("FREQ=DAILY;INTERVAL=1"), 1);
+        assert_eq!(open_count(&first, date(5)), 1);
+        // Without an `iter` the count means nothing.
+        let plain = later_instance(None, 2);
+        assert_eq!(open_count(&plain, date(5)), 1);
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn successor_hidden_until_its_day() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let id = s
@@ -1140,7 +1129,7 @@ mod tests {
                 parent: None,
                 title: "water".into(),
                 details: String::new(),
-                when: Some(When::AllDay(date(3))),
+                when: Some(When::AllDay(far(3))),
                 deadline: None,
                 starred: true,
                 repeat: Some(daily()),
@@ -1149,25 +1138,24 @@ mod tests {
             .unwrap();
         let succ = s.complete(id).await.unwrap().unwrap();
 
-        let v = list_view(s.index(), &ListKey::MyTasks, date(3)).unwrap();
+        let v = list_view(s.index(), &ListKey::MyTasks, far(3)).unwrap();
         assert!(v.open.is_empty());
         assert_eq!(v.list.open_count, 0);
-        assert_eq!(lists(s.index(), date(3))[0].open_count, 0);
-        assert!(starred_view(s.index(), date(3)).is_empty());
+        assert_eq!(lists(s.index(), far(3))[0].open_count, 0);
+        assert!(starred_view(s.index(), far(3)).is_empty());
         assert_eq!(v.completed.len(), 1);
-        assert_eq!(v.completed[0].next, Some(When::AllDay(date(4))));
+        assert_eq!(v.completed[0].next, Some(When::AllDay(far(4))));
         // The successor itself is still reachable by id.
         assert_eq!(task_lookup_id(s.index(), succ).unwrap().next, None);
 
-        let v = list_view(s.index(), &ListKey::MyTasks, date(4)).unwrap();
+        let v = list_view(s.index(), &ListKey::MyTasks, far(4)).unwrap();
         assert_eq!(v.open.len(), 1);
         assert_eq!(v.open[0].task.id, succ);
         assert_eq!(v.list.open_count, 1);
-        assert_eq!(starred_view(s.index(), date(4)).len(), 1);
+        assert_eq!(starred_view(s.index(), far(4)).len(), 1);
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn successor_reminds_on_its_day_whatever_day_the_window_starts() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let id = s
@@ -1176,7 +1164,7 @@ mod tests {
                 parent: None,
                 title: "water".into(),
                 details: String::new(),
-                when: Some(When::AllDay(date(3))),
+                when: Some(When::AllDay(far(3))),
                 deadline: None,
                 starred: false,
                 repeat: Some(daily()),
@@ -1185,17 +1173,16 @@ mod tests {
             .unwrap();
         s.complete(id).await.unwrap();
         let nine = NaiveTime::from_hms_opt(9, 0, 0);
-        let at = |d: u32, h: u32| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let at = |d: u32, h: u32| Utc.with_ymd_and_hms(2099, 12, d, h, 0, 0).unwrap();
         // The successor (4th, 9:00) reminds on time whatever day the window starts.
         assert_eq!(reminders(s.index(), at(3, 0), at(5, 0), nine).len(), 1);
         assert_eq!(reminders(s.index(), at(4, 0), at(5, 0), nine).len(), 1);
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn successor_reminder_fires_on_time() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
-        let t = |d: u32, h: u32, m: u32| Utc.with_ymd_and_hms(2026, 6, d, h, m, 0).unwrap();
+        let t = |d: u32, h: u32, m: u32| Utc.with_ymd_and_hms(2099, 6, d, h, m, 0).unwrap();
         let id = s
             .add_task(NewTask {
                 list: ListKey::MyTasks,
@@ -1210,10 +1197,25 @@ mod tests {
             .await
             .unwrap();
         s.complete(id).await.unwrap();
-        // The successor fires 2026-06-02 00:15; `from` is on the previous day.
+        // The successor fires 2099-06-02 00:15; `from` is on the previous day.
         let r = reminders(s.index(), t(1, 23, 30), t(2, 12, 0), None);
         assert_eq!(r.len(), 1, "{r:?}");
         assert_eq!(r[0].fire_at, t(2, 0, 15));
+    }
+
+    #[test]
+    fn repeat_text_only_for_open_shorthand() {
+        let mut t = task(1, "x", ListKey::MyTasks);
+        t.iter = Some("every monday".into());
+        let mut done = task(2, "y", ListKey::MyTasks);
+        done.iter = Some("every monday".into());
+        done.status = TaskStatus::Completed;
+        let idx = build(vec![t, done], vec![], None);
+        assert_eq!(
+            super::task(&idx, TaskId(u(1))).unwrap().repeat_text.as_deref(),
+            Some("every monday")
+        );
+        assert_eq!(super::task(&idx, TaskId(u(2))).unwrap().repeat_text, None);
     }
 
     fn task_lookup_id(idx: &Index, id: TaskId) -> Option<TaskItem> {

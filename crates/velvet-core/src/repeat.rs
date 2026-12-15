@@ -1,11 +1,10 @@
-//! Repeat rules: RRULE text mapping and DST-correct next occurrence.
+//! Repeat rules: the mapping between `RepeatRule` and the `iter` RRULE text.
+//! The next occurrence is `iter::next_anchor`'s job.
 
 use crate::error::{Result, VelvetError};
 use crate::model::*;
-use crate::views::local_instant;
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
 use chrono_tz::Tz;
-use rrule::RRuleSet;
 use std::collections::HashSet;
 
 fn bad(msg: impl Into<String>) -> VelvetError {
@@ -81,10 +80,10 @@ impl RepeatRule {
         Ok(())
     }
 
-    /// RRULE text. `UNTIL` is the plain end date (local); `next_when` derives
-    /// the true UTC instant from it and the user's timezone. Older versions
-    /// wrote `YYYYMMDDT235959Z`, which `from_rrule` still reads.
-    pub fn to_rrule(&self) -> String {
+    /// The `iter` value Velvet stores: an RRULE without DTSTART. `UNTIL` is
+    /// the UTC instant of 23:59:59 local on the end date in `tz`
+    /// (`YYYYMMDDTHHMMSSZ`); `COUNT` is kept, as `iter_count` indexes into it.
+    pub fn to_iter(&self, tz: Tz) -> String {
         let freq = match self.freq {
             Freq::Daily => "DAILY",
             Freq::Weekly => "WEEKLY",
@@ -105,11 +104,24 @@ impl RepeatRule {
         }
         match &self.end {
             RepeatEnd::Never => {}
-            RepeatEnd::On(d) => s.push_str(&format!(";UNTIL={}", d.format("%Y%m%d"))),
+            RepeatEnd::On(d) => {
+                let eod = d.and_time(NaiveTime::from_hms_opt(23, 59, 59).expect("valid time"));
+                let until = tz
+                    .from_local_datetime(&eod)
+                    .latest()
+                    .map_or(eod.and_utc(), |t| t.with_timezone(&Utc));
+                s.push_str(&format!(";UNTIL={}", until.format("%Y%m%dT%H%M%SZ")));
+            }
             RepeatEnd::After(n) => s.push_str(&format!(";COUNT={n}")),
         }
-        s.push_str(";WKST=MO");
         s
+    }
+
+    /// The rule an `iter` value stands for, if Velvet can represent it: what
+    /// `to_iter` writes, plus the older `UNTIL=YYYYMMDD` form. Shorthand such
+    /// as `every monday`, or anything else `from_rrule` rejects, is `None`.
+    pub fn from_iter(s: &str, tz: Tz) -> Option<RepeatRule> {
+        RepeatRule::from_rrule(s, tz).ok()
     }
 
     /// Parses RRULE text, stored or foreign. `UNTIL` is exactly `YYYYMMDD`,
@@ -211,74 +223,6 @@ fn parse_until(v: &str, tz: Tz) -> Result<NaiveDate> {
     )
 }
 
-fn local_noon() -> NaiveTime {
-    NaiveTime::from_hms_opt(12, 0, 0).expect("valid time")
-}
-
-/// The next occurrence strictly after `current`, keeping local wall-clock time
-/// in `tz`. `repeat_count` is the 1-based index of the current occurrence.
-///
-/// Returns `None` when the rule is invalid, when the series has ended (the
-/// COUNT is reached or the next date is past UNTIL), or when the rule text
-/// can't be evaluated.
-///
-/// The dates come from the rule alone; the wall-clock time of a `When::At` is
-/// applied afterwards, so a start time inside a DST gap or fold can't break
-/// the rule. A time in a gap moves an hour later and a time in a fold takes
-/// the earlier instant, as everywhere else (`views::local_instant`). Only the
-/// current instant is known, so after a gap the series continues from the
-/// shifted time.
-pub fn next_when(rule: &RepeatRule, current: &When, repeat_count: u32, tz: Tz) -> Option<When> {
-    if rule.validate().is_err() {
-        return None;
-    }
-    if let RepeatEnd::After(n) = rule.end
-        && repeat_count >= n
-    {
-        return None;
-    }
-    let (start_date, time) = match current {
-        When::AllDay(d) => (*d, local_noon()),
-        When::At(t) => {
-            let local = t.with_timezone(&tz).naive_local();
-            (local.date(), local.time())
-        }
-    };
-    let start = start_date.and_time(local_noon());
-    // COUNT is tracked by the caller, so strip it; UNTIL gets its true UTC instant.
-    let mut body = RepeatRule {
-        end: RepeatEnd::Never,
-        ..rule.clone()
-    }
-    .to_rrule();
-    if let RepeatEnd::On(d) = &rule.end {
-        let eod = d.and_hms_opt(23, 59, 59)?;
-        let until = tz.from_local_datetime(&eod).latest()?.with_timezone(&Utc);
-        body.push_str(&format!(";UNTIL={}", until.format("%Y%m%dT%H%M%SZ")));
-    }
-    let text = format!(
-        "DTSTART;TZID={}:{}
-RRULE:{}",
-        tz.name(),
-        start.format("%Y%m%dT%H%M%S"),
-        body
-    );
-    let set: RRuleSet = text.parse().ok()?;
-    // DTSTART is the first result when it matches the rule, and nothing comes
-    // before it, so at most one of the results is not after `start`. Asking for
-    // 3 leaves a spare.
-    let found = set
-        .all(3)
-        .dates
-        .into_iter()
-        .map(|o| o.date_naive())
-        .find(|date| *date > start_date)?;
-    Some(match current {
-        When::AllDay(_) => When::AllDay(found),
-        When::At(_) => When::At(local_instant(found, time, tz)?),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,100 +289,19 @@ mod tests {
             },
         ];
         for r in rules {
-            let text = r.to_rrule();
-            assert!(text.ends_with(";WKST=MO"), "{text}");
-            assert_eq!(RepeatRule::from_rrule(&text, LA).unwrap(), r, "{text}");
+            let text = r.to_iter(LA);
+            assert!(!text.contains("DTSTART") && !text.contains("WKST"), "{text}");
+            assert_eq!(RepeatRule::from_iter(&text, LA), Some(r), "{text}");
+            // TaskChampion's own parser takes what Velvet writes.
+            crate::iter::parse_iter(&text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
         }
         assert_eq!(
-            weekly_mo_we().to_rrule(),
-            "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;WKST=MO"
+            weekly_mo_we().to_iter(LA),
+            "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"
         );
+        assert_eq!(rule(Freq::Daily).to_iter(LA), "FREQ=DAILY;INTERVAL=1");
     }
 
-    #[test]
-    fn weekly_two_days_across_dst() {
-        let cur = at(LA, 2026, 3, 4, 9, 0);
-        assert_eq!(cur.to_rfc3339(), "2026-03-04T17:00:00+00:00");
-        let next = next_when(&weekly_mo_we(), &When::At(cur), 1, LA).unwrap();
-        assert_eq!(next, When::At(at(LA, 2026, 3, 16, 9, 0)));
-        let When::At(t) = next else { panic!() };
-        assert_eq!(t.to_rfc3339(), "2026-03-16T16:00:00+00:00");
-    }
-
-    /// The UTC instant of `h:m` local time on the given date in `tz`.
-    fn at(tz: Tz, y: i32, m: u32, day: u32, h: u32, min: u32) -> chrono::DateTime<Utc> {
-        tz.with_ymd_and_hms(y, m, day, h, min, 0)
-            .unwrap()
-            .with_timezone(&Utc)
-    }
-
-    #[test]
-    fn daily_allday_stays_allday() {
-        let n = next_when(&rule(Freq::Daily), &When::AllDay(d(2026, 3, 7)), 1, LA);
-        assert_eq!(n, Some(When::AllDay(d(2026, 3, 8))));
-    }
-
-    #[test]
-    fn monthly_nth_weekday() {
-        let second_tue = RepeatRule {
-            monthly: Some(MonthlyBy::NthWeekday {
-                n: 2,
-                weekday: Weekday::Tue,
-            }),
-            ..rule(Freq::Monthly)
-        };
-        assert_eq!(
-            next_when(&second_tue, &When::AllDay(d(2026, 1, 13)), 1, LA),
-            Some(When::AllDay(d(2026, 2, 10)))
-        );
-        let last_fri = RepeatRule {
-            monthly: Some(MonthlyBy::NthWeekday {
-                n: -1,
-                weekday: Weekday::Fri,
-            }),
-            ..rule(Freq::Monthly)
-        };
-        assert_eq!(
-            next_when(&last_fri, &When::AllDay(d(2026, 1, 30)), 1, LA),
-            Some(When::AllDay(d(2026, 2, 27)))
-        );
-    }
-
-    #[test]
-    fn monthly_day31_skips_short_months() {
-        let r = RepeatRule {
-            monthly: Some(MonthlyBy::DayOfMonth(31)),
-            ..rule(Freq::Monthly)
-        };
-        assert_eq!(
-            next_when(&r, &When::AllDay(d(2026, 1, 31)), 1, LA),
-            Some(When::AllDay(d(2026, 3, 31)))
-        );
-    }
-
-    #[test]
-    fn count_end() {
-        let r = RepeatRule {
-            end: RepeatEnd::After(3),
-            ..rule(Freq::Daily)
-        };
-        let cur = When::AllDay(d(2026, 3, 7));
-        assert_eq!(next_when(&r, &cur, 3, LA), None);
-        assert!(next_when(&r, &cur, 2, LA).is_some());
-    }
-
-    #[test]
-    fn until_end() {
-        let r = RepeatRule {
-            end: RepeatEnd::On(d(2026, 3, 10)),
-            ..rule(Freq::Daily)
-        };
-        assert_eq!(next_when(&r, &When::AllDay(d(2026, 3, 10)), 1, LA), None);
-        assert_eq!(
-            next_when(&r, &When::AllDay(d(2026, 3, 9)), 1, LA),
-            Some(When::AllDay(d(2026, 3, 10)))
-        );
-    }
 
     #[test]
     fn check_schedule_applies_the_save_rules() {
@@ -478,8 +341,6 @@ mod tests {
         }));
         // Weekly with no weekdays is allowed (DTSTART weekday).
         assert!(rule(Freq::Weekly).validate().is_ok());
-        let n = next_when(&rule(Freq::Weekly), &When::AllDay(d(2026, 3, 4)), 1, LA);
-        assert_eq!(n, Some(When::AllDay(d(2026, 3, 11))));
     }
 
     #[test]
@@ -556,148 +417,37 @@ mod tests {
     #[test]
     fn rrule_utc_until_converted_to_local() {
         let parse = |text: &str, tz: Tz| RepeatRule::from_rrule(text, tz).unwrap();
-        let last_date = |r: &RepeatRule, tz: Tz, start: NaiveDate| {
-            let mut cur = When::AllDay(start);
-            let mut last = start;
-            for n in 1.. {
-                match next_when(r, &cur, n, tz) {
-                    Some(When::AllDay(next)) => {
-                        last = next;
-                        cur = When::AllDay(next);
-                    }
-                    _ => break,
-                }
-            }
-            last
-        };
         let la = parse("FREQ=DAILY;UNTIL=20270102T050000Z", LA);
         assert_eq!(la.end, RepeatEnd::On(d(2027, 1, 1)));
-        assert_eq!(last_date(&la, LA, d(2026, 12, 30)), d(2027, 1, 1));
-
         let nz = chrono_tz::Pacific::Auckland;
         let au = parse("FREQ=DAILY;UNTIL=20270101T120000Z", nz);
         assert_eq!(au.end, RepeatEnd::On(d(2027, 1, 2)));
-        assert_eq!(last_date(&au, nz, d(2026, 12, 30)), d(2027, 1, 2));
         // Local (no Z) UNTIL values are taken as the date.
         let local = parse("FREQ=DAILY;UNTIL=20270101T230000", nz);
         assert_eq!(local.end, RepeatEnd::On(d(2027, 1, 1)));
     }
 
     #[test]
-    fn until_written_as_plain_date_and_legacy_marker_read() {
+    fn to_iter_until_is_utc_end_of_day() {
+        let ny = chrono_tz::America::New_York;
         let r = RepeatRule {
-            end: RepeatEnd::On(d(2026, 6, 30)),
+            end: RepeatEnd::On(d(2027, 1, 31)),
             ..rule(Freq::Daily)
         };
-        assert_eq!(r.to_rrule(), "FREQ=DAILY;INTERVAL=1;UNTIL=20260630;WKST=MO");
+        assert_eq!(r.to_iter(ny), "FREQ=DAILY;INTERVAL=1;UNTIL=20270201T045959Z");
         let nz = chrono_tz::Pacific::Auckland;
-        for tz in [LA, nz] {
-            assert_eq!(RepeatRule::from_rrule(&r.to_rrule(), tz).unwrap(), r);
-            // Legacy storage form keeps its date in any zone.
-            let legacy = "FREQ=DAILY;INTERVAL=1;UNTIL=20260630T235959Z;WKST=MO";
-            assert_eq!(RepeatRule::from_rrule(legacy, tz).unwrap(), r);
+        for tz in [ny, LA, nz] {
+            assert_eq!(RepeatRule::from_iter(&r.to_iter(tz), tz), Some(r.clone()));
+            // The older plain-date form still reads.
+            let plain = "FREQ=DAILY;INTERVAL=1;UNTIL=20270131";
+            assert_eq!(RepeatRule::from_iter(plain, tz), Some(r.clone()));
         }
     }
 
     #[test]
-    fn dst_gap_timed_repeat() {
-        let ny = chrono_tz::America::New_York;
-        let r = rule(Freq::Daily);
-        let cur = When::At(at(ny, 2027, 3, 13, 2, 30));
-        // 2027-03-14 02:30 does not exist in New York: it moves an hour later,
-        // to 03:30 EDT (07:30Z), like `views::local_instant`.
-        let next = next_when(&r, &cur, 1, ny);
-        assert_eq!(next, Some(When::At(at(ny, 2027, 3, 14, 3, 30))));
-        let Some(When::At(t)) = next else { panic!() };
-        // Known limitation: only the current instant is stored, so the series
-        // carries on from the shifted 03:30 rather than returning to 02:30.
-        assert_eq!(
-            next_when(&r, &When::At(t), 2, ny),
-            Some(When::At(at(ny, 2027, 3, 15, 3, 30)))
-        );
-    }
-
-    #[test]
-    fn dst_ambiguous_timed_repeat() {
-        let ny = chrono_tz::America::New_York;
-        let r = rule(Freq::Daily);
-        // 01:30 on 2027-11-07 happens twice; the earlier (EDT) one is used.
-        let cur = When::At(at(ny, 2027, 11, 6, 1, 30));
-        let next = next_when(&r, &cur, 1, ny);
-        assert_eq!(
-            next,
-            Some(When::At(
-                ny.from_local_datetime(&d(2027, 11, 7).and_hms_opt(1, 30, 0).unwrap())
-                    .earliest()
-                    .unwrap()
-                    .with_timezone(&Utc)
-            ))
-        );
-        let Some(When::At(t)) = next else { panic!() };
-        assert_eq!(t.to_rfc3339(), "2027-11-07T05:30:00+00:00");
-        let after = next_when(&r, &When::At(t), 2, ny);
-        assert_eq!(after, Some(When::At(at(ny, 2027, 11, 8, 1, 30))));
-    }
-
-    #[test]
-    fn yearly_feb_29() {
-        // RFC 5545 skips years without a Feb 29.
-        let r = rule(Freq::Yearly);
-        assert_eq!(
-            next_when(&r, &When::AllDay(d(2028, 2, 29)), 1, LA),
-            Some(When::AllDay(d(2032, 2, 29)))
-        );
-    }
-
-    #[test]
-    fn interval_gt_1() {
-        let r = RepeatRule {
-            interval: 2,
-            weekdays: vec![Weekday::Mon, Weekday::Thu],
-            ..rule(Freq::Weekly)
-        };
-        // 2026-03-02 is a Monday.
-        let mut cur = d(2026, 3, 2);
-        let mut seen = vec![];
-        for n in 1..=4 {
-            let Some(When::AllDay(next)) = next_when(&r, &When::AllDay(cur), n, LA) else {
-                panic!()
-            };
-            seen.push(next);
-            cur = next;
-        }
-        assert_eq!(
-            seen,
-            [
-                d(2026, 3, 5),
-                d(2026, 3, 16),
-                d(2026, 3, 19),
-                d(2026, 3, 30)
-            ]
-        );
-    }
-
-    #[test]
-    fn timed_with_count_and_until() {
-        let t0 = at(LA, 2026, 3, 1, 9, 0);
-        let counted = RepeatRule {
-            end: RepeatEnd::After(3),
-            ..rule(Freq::Daily)
-        };
-        let second = next_when(&counted, &When::At(t0), 1, LA).unwrap();
-        assert_eq!(second, When::At(at(LA, 2026, 3, 2, 9, 0)));
-        let third = next_when(&counted, &second, 2, LA).unwrap();
-        assert_eq!(third, When::At(at(LA, 2026, 3, 3, 9, 0)));
-        assert_eq!(next_when(&counted, &third, 3, LA), None);
-
-        let until = RepeatRule {
-            end: RepeatEnd::On(d(2026, 3, 2)),
-            ..rule(Freq::Daily)
-        };
-        assert_eq!(
-            next_when(&until, &When::At(t0), 1, LA),
-            Some(When::At(at(LA, 2026, 3, 2, 9, 0)))
-        );
-        assert_eq!(next_when(&until, &second, 2, LA), None);
+    fn from_iter_is_none_for_shorthand() {
+        assert_eq!(RepeatRule::from_iter("every monday", LA), None);
+        assert_eq!(RepeatRule::from_iter("P1D", LA), None);
+        assert_eq!(RepeatRule::from_iter("", LA), None);
     }
 }

@@ -61,13 +61,14 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         });
     }
     let status = match status {
-        "pending" | "waiting" => TaskStatus::Open,
+        "pending" | "waiting" | STATUS_ITERATIVE => TaskStatus::Open,
         "completed" => TaskStatus::Completed,
         "deleted" => TaskStatus::Deleted,
         _ => return Record::Ignored,
     };
     let ts = |k: &str| nonempty(data, k).and_then(decode_ts);
     let entry = ts(ENTRY);
+    let iter = nonempty(data, ITER).map(str::to_string);
     // Starred iff `velvet_starred_at` decodes. A bare `tag_starred` (set by
     // another Taskwarrior client) counts as starred at `entry`, or the Unix epoch.
     let starred_at = ts(STARRED_AT).or_else(|| {
@@ -88,12 +89,18 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         deadline: decode_deadline(nonempty(data, DUE), nonempty(data, DEADLINE), tz),
         starred_at,
         status,
-        repeat: None,    // plan 2 Task 5
-        repeat_count: 1, // plan 2 Task 5
+        repeat: iter
+            .as_deref()
+            .and_then(|text| crate::model::RepeatRule::from_iter(text, tz)),
+        iter,
+        iter_type: nonempty(data, ITER_TYPE).map(str::to_string),
+        iter_count: nonempty(data, ITER_COUNT)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1),
+        wait: ts(WAIT),
         entry,
         completed_at: ts(END),
         completed_with: task_id(data, COMPLETED_WITH),
-        prev: None, // plan 2 Task 5
         google_id: nonempty(data, GOOGLE_ID).map(str::to_string),
     })
 }
@@ -125,6 +132,7 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
             STATUS,
             Some(
                 match r.status {
+                    TaskStatus::Open if r.iter.is_some() => STATUS_ITERATIVE,
                     TaskStatus::Open => "pending",
                     TaskStatus::Completed => "completed",
                     TaskStatus::Deleted => "deleted",
@@ -153,6 +161,16 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
         (END, r.completed_at.map(encode_ts)),
         (COMPLETED_WITH, r.completed_with.map(|p| p.to_string())),
         (GOOGLE_ID, r.google_id.clone().filter(|s| !s.is_empty())),
+        (ITER, r.iter.clone().filter(|s| !s.is_empty())),
+        (ITER_TYPE, r.iter_type.clone().filter(|s| !s.is_empty())),
+        // `iter_count` goes with `iter`: it counts the instances of a series.
+        (
+            ITER_COUNT,
+            r.iter
+                .as_ref()
+                .filter(|s| !s.is_empty())
+                .map(|_| r.iter_count.to_string()),
+        ),
     ]
 }
 
@@ -308,11 +326,13 @@ mod tests {
             starred_at: Some(ts(1_700_000_100)),
             status: TaskStatus::Completed,
             repeat: None,
-            repeat_count: 1,
+            iter: None,
+            iter_type: None,
+            iter_count: 1,
+            wait: None,
             entry: Some(ts(1_700_000_000)),
             completed_at: Some(ts(1_700_000_200)),
             completed_with: Some(TaskId(u(3))),
-            prev: None,
             google_id: Some("g123".into()),
         }
     }
@@ -343,13 +363,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     fn stored_repeat_until_is_read_in_the_record_tz() {
         let until = |rule: &str, tz: Tz| {
             let m = map(&[
                 ("description", "t"),
-                ("status", "pending"),
-                ("repeat", rule),
+                ("status", "iterative"),
+                ("iter", rule),
+                ("iter_type", "fixed+"),
             ]);
             let Record::Task(t) = parse_record(u(1), &m, tz) else {
                 panic!("expected task")
@@ -424,9 +444,62 @@ mod tests {
             parse_record(u(9), &map(&[("status", "prio-meta")]), LA),
             Record::Meta(_)
         ));
-        for s in ["recurring", "iterative", "", "whatever"] {
+        assert_eq!(task_status("iterative"), TaskStatus::Open);
+        for s in ["recurring", "", "whatever"] {
             assert_eq!(st(s), Record::Ignored, "{s}");
         }
+    }
+
+    #[test]
+    fn iterative_task_reads_its_rule_and_count() {
+        let rec = |pairs: &[(&str, &str)]| {
+            let mut all = vec![("description", "t"), ("status", "iterative")];
+            all.extend_from_slice(pairs);
+            let Record::Task(t) = parse_record(u(1), &map(&all), LA) else {
+                panic!("expected task")
+            };
+            t
+        };
+        let t = rec(&[
+            ("iter", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"),
+            ("iter_type", "fixed+"),
+            ("iter_count", "4"),
+            ("wait", "1700000000"),
+        ]);
+        assert_eq!(t.status, TaskStatus::Open);
+        assert_eq!(t.iter.as_deref(), Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"));
+        assert_eq!(t.iter_type.as_deref(), Some("fixed+"));
+        assert_eq!(t.iter_count, 4);
+        assert_eq!(t.wait, Some(ts(1_700_000_000)));
+        assert_eq!(t.repeat.as_ref().unwrap().interval, 2);
+        // Shorthand is kept as text; no typed rule. A bad count reads as 1.
+        let t = rec(&[("iter", "every monday"), ("iter_count", "x")]);
+        assert_eq!(t.iter.as_deref(), Some("every monday"));
+        assert_eq!((t.repeat, t.iter_count), (None, 1));
+    }
+
+    #[test]
+    fn open_task_with_iter_is_written_iterative() {
+        let mut ops = Operations::new();
+        let mut d = TaskData::create(u(1), &mut ops);
+        let mut rec = full_record();
+        rec.status = TaskStatus::Open;
+        rec.completed_at = None;
+        rec.iter = Some("FREQ=DAILY;INTERVAL=1".into());
+        rec.iter_type = Some("fixed+".into());
+        rec.iter_count = 3;
+        write_task_fields(&mut d, &rec, None, LA, &mut ops);
+        assert_eq!(d.get("status"), Some("iterative"));
+        assert_eq!(d.get("iter"), Some("FREQ=DAILY;INTERVAL=1"));
+        assert_eq!(d.get("iter_type"), Some("fixed+"));
+        assert_eq!(d.get("iter_count"), Some("3"));
+        // Dropping the rule makes it pending again and drops the series keys.
+        let mut one_off = rec.clone();
+        one_off.iter = None;
+        one_off.iter_type = None;
+        write_task_fields(&mut d, &one_off, Some(&rec), LA, &mut ops);
+        assert_eq!(d.get("status"), Some("pending"));
+        assert!(!d.has("iter") && !d.has("iter_type") && !d.has("iter_count"));
     }
 
     #[test]
@@ -482,11 +555,13 @@ mod tests {
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,
-            repeat_count: 1,
+            iter: None,
+            iter_type: None,
+            iter_count: 1,
+            wait: None,
             entry: None,
             completed_at: None,
             completed_with: None,
-            prev: None,
             google_id: None,
         };
         let mut ops = Operations::new();
@@ -700,11 +775,13 @@ mod tests {
             starred_at: None,
             status: TaskStatus::Open,
             repeat: None,
-            repeat_count: 1,
+            iter: None,
+            iter_type: None,
+            iter_count: 1,
+            wait: None,
             entry: None,
             completed_at: None,
             completed_with: None,
-            prev: None,
             google_id: None,
         };
         let others = [

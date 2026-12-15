@@ -377,11 +377,13 @@ impl<S: Storage> Store<S> {
                     starred_at: None,
                     status: TaskStatus::Open,
                     repeat: None,
-                    repeat_count: 1,
+                    iter: None,
+                    iter_type: None,
+                    iter_count: 1,
+                    wait: None,
                     entry: Some(p.created.unwrap_or(now)),
                     completed_at: None,
                     completed_with: None,
-                    prev: None,
                     google_id: None,
                 },
             };
@@ -394,7 +396,7 @@ impl<S: Storage> Store<S> {
             // Google's deadline overwrites ours only when it has one (a deadline set in
             // Velvet survives a re-import), and never on a repeating task: the core
             // rejects that combination.
-            if rec.repeat.is_none() && p.deadline.is_some() {
+            if rec.iter.is_none() && p.deadline.is_some() {
                 rec.deadline = p.deadline;
             }
             rec.starred_at = starred_at;
@@ -731,7 +733,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn repeat_survives_a_reimport() {
         let mut s = mem_store(TZ).await;
         s.import_google(TAKEOUT).await.unwrap();
@@ -1035,7 +1036,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "rebuilt in plan 2 Task 5"]
     async fn reimport_keeps_deadline_on_repeating_task() {
         let mut s = mem_store(LA).await;
         s.import_google(TAKEOUT_2026).await.unwrap();

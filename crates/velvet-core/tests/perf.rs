@@ -129,12 +129,14 @@ async fn generate(dir: &std::path::Path) {
             } else {
                 TaskStatus::Open
             },
+            iter: repeat.as_ref().map(|r| r.to_iter(TZ)),
+            iter_type: repeat.as_ref().map(|_| "fixed+".to_string()),
             repeat,
-            repeat_count: 1,
+            iter_count: 1,
+            wait: None,
             entry: Some(at),
             completed_at: completed.then_some(at),
             completed_with: None,
-            prev: None,
             google_id: None,
         };
         let mut data = TaskData::create(id.0, &mut ops);

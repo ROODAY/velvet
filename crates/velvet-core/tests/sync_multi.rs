@@ -108,7 +108,6 @@ async fn edits_to_different_fields_both_survive() {
 }
 
 #[tokio::test]
-#[ignore = "rebuilt in plan 2 Task 5"]
 async fn offline_complete_same_repeating_instance_yields_one_successor() {
     let Some(srv) = spawn_velvet_server() else {
         return;
@@ -118,7 +117,7 @@ async fn offline_complete_same_repeating_instance_yields_one_successor() {
     let id = a
         .store
         .add_task(NewTask {
-            when: Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 5, 4).unwrap())),
+            when: Some(When::AllDay(NaiveDate::from_ymd_opt(2099, 5, 4).unwrap())),
             repeat: Some(RepeatRule {
                 freq: Freq::Daily,
                 interval: 1,
@@ -332,7 +331,6 @@ async fn sync_errors_are_typed_and_harmless() {
 }
 
 #[tokio::test]
-#[ignore = "rebuilt in plan 2 Task 5"]
 async fn sync_complete_uncomplete_repeating_converges() {
     let Some(srv) = spawn_velvet_server() else {
         return;
@@ -342,7 +340,7 @@ async fn sync_complete_uncomplete_repeating_converges() {
     let id = a
         .store
         .add_task(NewTask {
-            when: Some(When::AllDay(NaiveDate::from_ymd_opt(2026, 5, 4).unwrap())),
+            when: Some(When::AllDay(NaiveDate::from_ymd_opt(2099, 5, 4).unwrap())),
             repeat: Some(RepeatRule {
                 freq: Freq::Daily,
                 interval: 1,

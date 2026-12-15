@@ -29,7 +29,6 @@ pub mod views;
 
 pub use error::{Result, VelvetError};
 pub use model::*;
-pub use repeat::next_when;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
