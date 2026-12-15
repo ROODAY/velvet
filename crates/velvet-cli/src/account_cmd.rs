@@ -1629,6 +1629,17 @@ fn home_dir() -> Option<PathBuf> {
 /// `--json` and `--yes`), the earlier token
 /// removed, and an `include` line for `taskwarrior.rc` in the taskrc.
 pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Result<()> {
+    // Before anything is made or written: Taskwarrior older than 3.6 stops here.
+    let version = task_version();
+    if let Some(out) = &version {
+        taskwarrior::check_task_version(out).map_err(|e| anyhow!(e))?;
+    }
+    // Without a `task` to ask (Taskwarrior on another machine), or one that
+    // doesn't answer with a version, the setup goes ahead and the
+    // requirement is printed.
+    let unverified = version
+        .as_deref()
+        .is_none_or(|v| taskwarrior::parse_task_version(v).is_none());
     let s = signed(dir)?;
     s.device_only()?;
     let key = local_key(dir)?;
@@ -1639,11 +1650,13 @@ pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Resu
         .await
         .map_err(|e| s.err(dir, e))?;
     let settings = taskwarrior::settings(&s.server, &t.token, &client_id.to_string(), &key);
+    let existing_filter = task_all_filter();
+    let taskrc_text = settings.taskrc_with(existing_filter.as_deref());
     let path = dir.join(files::TASKWARRIOR_RC_FILE);
     // With `--print`, a `taskwarrior.rc` already here gets the new token
     // too (one token per CLI), so the local Taskwarrior keeps working.
     if !print || path.exists() {
-        let text = format!("{TASKWARRIOR_RC_FIRST_LINE}\n{}", settings.taskrc());
+        let text = format!("{TASKWARRIOR_RC_FIRST_LINE}\n{taskrc_text}");
         let written = files::write_private(
             dir,
             files::TASKWARRIOR_RC_FILE,
@@ -1661,7 +1674,10 @@ pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Resu
     replace_taskwarrior_token(dir, &s, t.id).await?;
     if print {
         // `--print` conflicts with `--json`.
-        print!("{}", settings.taskrc());
+        print!("{taskrc_text}");
+        if unverified {
+            eprintln!("{}", taskwarrior::MIN_VERSION_TEXT);
+        }
         return Ok(());
     }
     let rc_file = std::path::absolute(&path).unwrap_or(path);
@@ -1693,6 +1709,37 @@ pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Resu
             "taskrc_changed": changed,
         }));
     }
+    let result = taskwarrior_report(found, included, &line);
+    if unverified {
+        println!("{}", taskwarrior::MIN_VERSION_TEXT);
+    }
+    result
+}
+
+/// `task --version`'s output, or `None` when `task` can't be run.
+fn task_version() -> Option<String> {
+    let out = std::process::Command::new("task")
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The user's own `report.all.filter`, from `task _get rc.report.all.filter`
+/// (which reads the same `$TASKRC`). `None` when it can't be read.
+fn task_all_filter() -> Option<String> {
+    let out = std::process::Command::new("task")
+        .args(["_get", "rc.report.all.filter"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// What `velvet taskwarrior` says at the end.
+fn taskwarrior_report(found: Option<PathBuf>, included: bool, line: &str) -> Result<()> {
     match found {
         None => {
             println!(

@@ -13,6 +13,9 @@ use velvet_core::test_support::{Account, VelvetServer, spawn_velvet_server};
 
 const DONE: &str = "Taskwarrior is set up. Run `task sync`.";
 const FIRST_LINE: &str = "# Written by velvet taskwarrior. Run it again to replace this file.";
+/// The lines that hide Velvet's records, after the three sync settings.
+const HIDING: &str = "uda.velvet_kind.type=string\nuda.velvet_kind.label=Velvet\nreport.all.filter=velvet_kind.none:\n";
+const REQUIREMENT: &str = "Velvet needs Taskwarrior 3.6 or later";
 const STRONG: &str = "vX9#qL2!mZ7$wR4@tK8%";
 const STRONG_TOO: &str = "pQ7&nW3^kD9*hJ5!yB2(";
 
@@ -74,6 +77,8 @@ impl Home {
             ("USERPROFILE", s(&self.home)),
             ("XDG_CONFIG_HOME", s(&self.xdg)),
             ("TASKRC", s(&taskrc)),
+            // No `task` unless a test puts a fake one here (`fake_task`).
+            ("PATH", s(&self.home.join("bin"))),
         ]
     }
 
@@ -162,7 +167,7 @@ fn writes_rc_and_include_with_yes() {
     assert_eq!(
         rc,
         format!(
-            "{FIRST_LINE}\nsync.server.url={}/s/{token}/\nsync.server.client_id={}\nsync.encryption_secret={raw}\n",
+            "{FIRST_LINE}\nsync.server.url={}/s/{token}/\nsync.server.client_id={}\nsync.encryption_secret={raw}\n{HIDING}",
             srv.url, acct.client_id
         )
     );
@@ -295,7 +300,7 @@ fn print_writes_no_file() {
     let out = run_allowing(d, &["taskwarrior", "--print"], "", &env, &[&raw]);
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
-    assert_eq!(lines.len(), 3, "{}", out.all());
+    assert_eq!(lines.len(), 6, "{}", out.all());
     let url = lines[0].strip_prefix("sync.server.url=").unwrap();
     assert!(url.starts_with(&format!("{}/s/", srv.url)) && url.ends_with('/'));
     assert_eq!(
@@ -303,6 +308,8 @@ fn print_writes_no_file() {
         format!("sync.server.client_id={}", acct.client_id)
     );
     assert_eq!(lines[2], format!("sync.encryption_secret={raw}"));
+    assert_eq!(format!("{}\n", lines[3..].join("\n")), HIDING);
+    assert!(out.stderr.contains(REQUIREMENT), "{}", out.all());
     assert!(!rc_file(d).exists());
     assert_eq!(home.taskrc_text(), "");
     let id = taskwarrior_tokens(&acct);
@@ -510,4 +517,81 @@ fn signed_out(a: &Account) -> bool {
         block_on(api.me(&a.session)),
         Err(velvet_core::VelvetError::SignedOut)
     )
+}
+
+/// Puts a fake `task` on `home`'s PATH: `--version` prints `version`, and
+/// `_get rc.report.all.filter` prints `filter` (exit 1 when `None`). Unix
+/// only: on Windows `Command::new("task")` only finds `task.exe`.
+#[cfg(unix)]
+fn fake_task(home: &Home, version: &str, filter: Option<&str>) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = home.home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let get = match filter {
+        Some(f) => format!("echo '{f}'"),
+        None => "exit 1".to_string(),
+    };
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo '{version}' ;;\n  _get) {get} ;;\n  *) exit 1 ;;\nesac\n"
+    );
+    let p = bin.join("task");
+    std::fs::write(&p, script).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_taskwarrior_below_3_6() {
+    // The check comes before anything else, so no server or account.
+    let d = tempfile::tempdir().unwrap();
+    let home = Home::with_taskrc("x=1\n");
+    fake_task(&home, "3.5.0", None);
+    let out = tw(d.path(), &home, &["--yes"], "");
+    assert_ne!(out.code, 0, "{}", out.all());
+    assert!(
+        out.all()
+            .contains("Velvet needs Taskwarrior 3.6 or later (found 3.5.0)"),
+        "{}",
+        out.all()
+    );
+    assert!(!rc_file(d.path()).exists());
+    assert_eq!(home.taskrc_text(), "x=1\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn taskwarrior_3_6_goes_ahead_and_merges_the_filter() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (d, _acct, _) = cli_device(&srv);
+    let d = d.path();
+    let home = Home::with_taskrc("x=1\n");
+    fake_task(&home, "3.6.0", Some("project:Home"));
+    let out = tw_ok(d, &home, &["--yes"]);
+    assert!(out.stdout.contains(DONE), "{}", out.all());
+    assert!(!out.all().contains(REQUIREMENT), "{}", out.all());
+    let rc = std::fs::read_to_string(rc_file(d)).unwrap();
+    assert!(
+        rc.ends_with("report.all.filter=(project:Home) velvet_kind.none:\n"),
+        "{rc}"
+    );
+}
+
+#[test]
+fn without_task_it_sets_up_and_prints_the_requirement() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (d, _acct, _) = cli_device(&srv);
+    let d = d.path();
+    let home = Home::with_taskrc("x=1\n");
+    let out = tw_ok(d, &home, &["--yes"]);
+    assert!(out.stdout.contains(DONE), "{}", out.all());
+    assert!(out.stdout.contains(REQUIREMENT), "{}", out.all());
+    assert!(
+        std::fs::read_to_string(rc_file(d))
+            .unwrap()
+            .ends_with(HIDING)
+    );
 }

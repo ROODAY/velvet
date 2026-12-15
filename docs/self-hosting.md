@@ -410,6 +410,12 @@ makes a token named **Taskwarrior** that can only sync, and gives Taskwarrior
 three settings: the server URL (with the token in it), the account's client id
 and the encryption key. Keep them private, like your password.
 
+Velvet needs **Taskwarrior 3.6 or later**: its repeats are Taskwarrior's
+iterative tasks, which older versions can't read. `velvet taskwarrior` runs
+`task --version` and stops, changing nothing, when it finds an older one. When
+it can't run `task` (Taskwarrior is on another machine), it sets up and prints
+the requirement.
+
 **On the command line**, on the machine where Taskwarrior runs:
 
 ```sh
@@ -420,6 +426,13 @@ It writes the settings to `taskwarrior.rc` in the CLI's data folder and offers
 to add an `include` line for that file to your taskrc (`$TASKRC`, else
 `~/.taskrc`, else `~/.config/task/taskrc`). `--yes` adds it without asking.
 Then run `task sync`.
+
+The settings file also hides Velvet's own records (one per list, and one for
+settings) from `task all`, `task export all` and `task tags`: it defines the
+attribute `velvet_kind` and sets `report.all.filter=velvet_kind.none:`. If your
+taskrc already sets `report.all.filter`, it is kept:
+`report.all.filter=(<yours>) velvet_kind.none:`. A bare `task export`,
+`task count`, `task stats` and `task summary` still count those records.
 
 `velvet taskwarrior --print` prints the three settings instead, for a
 Taskwarrior on another machine. Use it in WSL too: a Windows `velvet` writes a

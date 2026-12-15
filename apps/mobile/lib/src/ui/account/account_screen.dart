@@ -622,8 +622,9 @@ class _TaskwarriorPanelState extends State<_TaskwarriorPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Use Taskwarrior 3 with this account. Setting it up adds a device '
-          'named Taskwarrior, which you can sign out from the devices list.',
+          'Use Taskwarrior 3 with this account. Needs Taskwarrior 3.6 or later. '
+          'Setting it up adds a device named Taskwarrior, which you can sign out '
+          'from the devices list.',
           style: TextStyle(
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),

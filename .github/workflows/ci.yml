@@ -415,6 +415,43 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=velvet-server
 
+  # A real Taskwarrior 3.6 against the local server image: what Velvet writes
+  # `task` reads, and the other way round (tool/taskwarrior/roundtrip.sh).
+  # Needs no secrets: the account is throwaway, on a server in the job.
+  taskwarrior-roundtrip:
+    # Tags only publish the images; main already tested the commit.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The Taskwarrior images build from upstream's Dockerfile (slow), so
+      # they are kept as a tarball, keyed by the Taskwarrior version.
+      - name: Restore the Taskwarrior images
+        id: tw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tw-images
+          key: tw-3.6.0
+      - name: Load the Taskwarrior images
+        if: steps.tw-cache.outputs.cache-hit == 'true'
+        run: docker load -i ~/tw-images/tw.tar
+      - run: cargo build -p velvet-cli --locked
+      - run: docker build -f deploy/server/Dockerfile -t velvet-server:dev .
+      - name: Round-trip against Taskwarrior 3.6
+        shell: bash
+        run: |
+          VELVET_CHECK_PASSWORD="$(openssl rand -hex 16)" \
+            tool/taskwarrior/roundtrip.sh velvet-server:dev
+      - name: Save the Taskwarrior images for the cache
+        if: steps.tw-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/tw-images
+          docker save -o ~/tw-images/tw.tar velvet-tw:3.6.0 velvet-tw:3.5
+
   mobile:
     # Tags only publish the images; main already tested the commit.
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}

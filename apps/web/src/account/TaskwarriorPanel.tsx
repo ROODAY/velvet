@@ -46,7 +46,7 @@ export function TaskwarriorPanel({ ready, confirmed, notice, onSetUp }: { ready:
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       <Typography variant="body2" color="text.secondary">
-        Use Taskwarrior 3 with this account. Setting it up adds a device named Taskwarrior, which you can sign out from the devices list.
+        Use Taskwarrior 3 with this account. Needs Taskwarrior 3.6 or later. Setting it up adds a device named Taskwarrior, which you can sign out from the devices list.
       </Typography>
       {notice !== null && shown === null && <Alert severity="info">{notice}</Alert>}
       {shown === null ? (

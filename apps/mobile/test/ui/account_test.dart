@@ -629,8 +629,9 @@ void main() {
     await _openAccount(tester);
     expect(
       find.text(
-        'Use Taskwarrior 3 with this account. Setting it up adds a device '
-        'named Taskwarrior, which you can sign out from the devices list.',
+        'Use Taskwarrior 3 with this account. Needs Taskwarrior 3.6 or later. '
+        'Setting it up adds a device named Taskwarrior, which you can sign out '
+        'from the devices list.',
       ),
       findsOneWidget,
     );

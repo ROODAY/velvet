@@ -400,7 +400,7 @@ test("set up Taskwarrior adds a device and shows the settings", async ({ freshPa
   const dialog = await openAccount(page);
   const section = dialog.getByRole("region", { name: "Taskwarrior" });
   await expect(
-    section.getByText("Use Taskwarrior 3 with this account. Setting it up adds a device named Taskwarrior, which you can sign out from the devices list."),
+    section.getByText("Use Taskwarrior 3 with this account. Needs Taskwarrior 3.6 or later. Setting it up adds a device named Taskwarrior, which you can sign out from the devices list."),
   ).toBeVisible();
   await expect(taskwarriorRows(dialog)).toHaveCount(0);
 
