@@ -514,7 +514,13 @@ ntfy_phone() {
     sleep 2
   done
   [ -n "$opened" ] || fail "the ntfy app's Settings didn't open"
-  tap_when text "Default server"
+  opened=
+  for _ in $(seq 10); do
+    in_ui "resource-id=\"$NTFY_PKG:id/default_server_dialog_url\"" && { opened=1; break; }
+    tap_node text "Default server" || true
+    sleep 3
+  done
+  [ -n "$opened" ] || fail "the ntfy app's Default server dialog didn't open"
   tap_when resource-id "$NTFY_PKG:id/default_server_dialog_url"
   # Text typed before the field has focus is lost (CI's slow emulator: the
   # keyboard came up 4-9 s after the tap), so: tap, wait, clear, type, check,
@@ -535,9 +541,13 @@ ntfy_phone() {
     ui | grep -o -E '(text|content-desc|resource-id|focused)="[^"]+"' >&2 || true
     fail "couldn't type the server into the ntfy app"
   fi
-  tap_when resource-id "$NTFY_PKG:id/default_server_dialog_action_save"
-  sleep 2
-  in_ui "http://127.0.0.1:$NTFY_PORT" || fail "the ntfy app did not take its default server"
+  local saved=
+  for _ in $(seq 10); do
+    tap_node resource-id "$NTFY_PKG:id/default_server_dialog_action_save" || true
+    sleep 2
+    ! in_ui "$field" && in_ui "$url" && { saved=1; break; }
+  done
+  [ -n "$saved" ] || fail "the ntfy app did not take its default server"
   adb_ shell input keyevent HOME
 }
 
