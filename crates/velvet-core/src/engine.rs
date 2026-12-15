@@ -2211,8 +2211,8 @@ mod tests {
         let scheduled = crate::keys::decode_ts(rec["data"]["scheduled"].as_str().unwrap());
         assert_eq!(
             scheduled,
-            Some(Utc.with_ymd_and_hms(2026, 12, 10, 3, 0, 0).unwrap()),
-            "local noon in Tokyo, not noon UTC"
+            Some(Utc.with_ymd_and_hms(2026, 12, 9, 15, 0, 0).unwrap()),
+            "local midnight in Tokyo, not midnight UTC"
         );
         assert_eq!(fire(&e).len(), 2);
     }

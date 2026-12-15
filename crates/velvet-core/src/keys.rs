@@ -1,14 +1,14 @@
 //! TaskChampion key names and value codecs.
 
 use crate::model::{SortMode, When};
-use chrono::{DateTime, LocalResult, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, LocalResult, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use uuid::Uuid;
 
 pub const DESCRIPTION: &str = "description";
 pub const STATUS: &str = "status";
 pub const PROJECT: &str = "project";
-/// Mirror of `velvet_deadline` (end of that day, local) for Taskwarrior; never read back.
+/// A deadline is 23:59:59 local on its day, with `velvet_deadline` holding the date.
 pub const DUE: &str = "due";
 pub const SCHEDULED: &str = "scheduled";
 pub const END: &str = "end";
@@ -97,48 +97,103 @@ pub fn decode_ts(s: &str) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(s.trim().parse::<i64>().ok()?, 0)
 }
 
-/// All-day dates: `velvet_allday` holds the `YYYY-MM-DD` date and is authoritative;
-/// `scheduled` is written as 12:00 local in `tz`, for Taskwarrior's benefit.
+/// Date-only `scheduled` is local midnight on the day, with `velvet_allday` holding
+/// the `YYYY-MM-DD` date. If midnight does not exist that day (a DST gap at 00:00)
+/// the first valid instant of the day is used.
 pub fn encode_when(when: &When, tz: Tz) -> (String, Option<String>) {
     match when {
         When::At(t) => (encode_ts(*t), None),
         When::AllDay(d) => (
-            encode_ts(local_noon(*d, tz)),
+            encode_ts(local_midnight(*d, tz)),
             Some(d.format("%Y-%m-%d").to_string()),
         ),
     }
 }
 
-pub fn decode_when(scheduled: Option<&str>, allday: Option<&str>, _tz: Tz) -> Option<When> {
-    if let Some(d) = allday.and_then(|a| NaiveDate::parse_from_str(a.trim(), "%Y-%m-%d").ok()) {
+/// `scheduled` is the authority: a day key counts only while it agrees with the
+/// timestamp in some offset. Otherwise a bare local midnight is date-only and
+/// anything else is timed.
+pub fn decode_when(scheduled: Option<&str>, allday: Option<&str>, tz: Tz) -> Option<When> {
+    let key = allday.and_then(|a| NaiveDate::parse_from_str(a.trim(), "%Y-%m-%d").ok());
+    let Some(ts) = scheduled.and_then(decode_ts) else {
+        return key.map(When::AllDay);
+    };
+    if let Some(d) = key
+        && day_agrees(ts, d, midnight())
+    {
         return Some(When::AllDay(d));
     }
-    decode_ts(scheduled?).map(When::At)
+    let local = ts.with_timezone(&tz).date_naive();
+    if local_midnight(local, tz) == ts {
+        return Some(When::AllDay(local));
+    }
+    Some(When::At(ts))
 }
 
 /// Returns `(due, velvet_deadline)`: `due` is 23:59:59 local on `d` in `tz`;
-/// `velvet_deadline` (the `YYYY-MM-DD` date) is authoritative.
+/// `velvet_deadline` is the `YYYY-MM-DD` date.
 pub fn encode_deadline(d: NaiveDate, tz: Tz) -> (String, String) {
-    let eod = d.and_hms_opt(23, 59, 59).expect("23:59:59 is valid");
-    let due = match tz.from_local_datetime(&eod) {
+    (
+        encode_ts(local_eod(d, tz)),
+        d.format("%Y-%m-%d").to_string(),
+    )
+}
+
+/// `due` is the authority: the day key counts only while it agrees with `due` at
+/// 23:59:59 in some offset; otherwise the deadline is the local day of `due` in `tz`
+/// (which covers a bare end-of-day `due` and a timed one).
+pub fn decode_deadline(due: Option<&str>, deadline: Option<&str>, tz: Tz) -> Option<NaiveDate> {
+    let key = deadline.and_then(|a| NaiveDate::parse_from_str(a.trim(), "%Y-%m-%d").ok());
+    let Some(ts) = due.and_then(decode_ts) else {
+        return key;
+    };
+    if let Some(d) = key
+        && day_agrees(ts, d, eod())
+    {
+        return Some(d);
+    }
+    Some(ts.with_timezone(&tz).date_naive())
+}
+
+fn midnight() -> NaiveTime {
+    NaiveTime::from_hms_opt(0, 0, 0).expect("00:00:00 is valid")
+}
+
+fn eod() -> NaiveTime {
+    NaiveTime::from_hms_opt(23, 59, 59).expect("23:59:59 is valid")
+}
+
+/// True if `ts` is `day` at `local` in some UTC offset from -12:00 to +14:00
+/// (15-minute steps cover every real zone).
+fn day_agrees(ts: DateTime<Utc>, day: NaiveDate, local: NaiveTime) -> bool {
+    let naive = day.and_time(local).and_utc();
+    (-12 * 4..=14 * 4).any(|q| naive - Duration::minutes(q * 15) == ts)
+}
+
+fn local_midnight(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
+    let mid = d.and_time(midnight());
+    match tz.from_local_datetime(&mid) {
+        LocalResult::Single(t) => t.with_timezone(&Utc),
+        LocalResult::Ambiguous(t, _) => t.with_timezone(&Utc),
+        // A DST gap at 00:00: the first valid instant of the day.
+        LocalResult::None => (1..24 * 60)
+            .find_map(
+                |m| match tz.from_local_datetime(&(mid + Duration::minutes(m))) {
+                    LocalResult::Single(t) => Some(t.with_timezone(&Utc)),
+                    LocalResult::Ambiguous(t, _) => Some(t.with_timezone(&Utc)),
+                    LocalResult::None => None,
+                },
+            )
+            .unwrap_or_else(|| mid.and_utc()),
+    }
+}
+
+fn local_eod(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
+    let eod = d.and_time(eod());
+    match tz.from_local_datetime(&eod) {
         LocalResult::Single(t) => t.with_timezone(&Utc),
         LocalResult::Ambiguous(t, _) => t.with_timezone(&Utc),
         LocalResult::None => eod.and_utc(),
-    };
-    (encode_ts(due), d.format("%Y-%m-%d").to_string())
-}
-
-pub fn decode_deadline(deadline: Option<&str>) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(deadline?.trim(), "%Y-%m-%d").ok()
-}
-
-fn local_noon(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
-    let noon = d.and_hms_opt(12, 0, 0).expect("12:00:00 is valid");
-    match tz.from_local_datetime(&noon) {
-        LocalResult::Single(t) => t.with_timezone(&Utc),
-        LocalResult::Ambiguous(t, _) => t.with_timezone(&Utc),
-        // Noon never falls in a DST gap in practice; fall back to UTC noon.
-        LocalResult::None => noon.and_utc(),
     }
 }
 
@@ -182,16 +237,17 @@ mod tests {
         let (s, ad) = encode_when(&When::AllDay(mar8()), LA);
         assert_eq!(
             s,
-            Utc.with_ymd_and_hms(2026, 3, 8, 19, 0, 0)
+            Utc.with_ymd_and_hms(2026, 3, 8, 8, 0, 0)
                 .unwrap()
                 .timestamp()
                 .to_string()
         );
         assert_eq!(ad.as_deref(), Some("2026-03-08"));
         let other = encode_ts(Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap());
+        // A timestamp that no longer agrees with the day key wins.
         assert_eq!(
             decode_when(Some(&other), ad.as_deref(), LA),
-            Some(When::AllDay(mar8()))
+            Some(When::At(decode_ts(&other).unwrap()))
         );
         let t = Utc.with_ymd_and_hms(2026, 5, 1, 13, 45, 10).unwrap();
         let (s, ad) = encode_when(&When::At(t), LA);
@@ -199,12 +255,12 @@ mod tests {
     }
 
     #[test]
-    fn allday_roundtrip_uses_local_noon() {
+    fn allday_roundtrip_uses_local_midnight() {
         let (s, ad) = encode_when(&When::AllDay(mar8()), LA);
         assert_eq!(ad.as_deref(), Some("2026-03-08"));
         assert_eq!(
             decode_ts(&s).unwrap(),
-            Utc.with_ymd_and_hms(2026, 3, 8, 19, 0, 0).unwrap()
+            Utc.with_ymd_and_hms(2026, 3, 8, 8, 0, 0).unwrap()
         );
         assert_eq!(
             decode_when(Some(&s), ad.as_deref(), LA),
@@ -227,10 +283,11 @@ mod tests {
     }
 
     #[test]
-    fn allday_value_is_authoritative() {
+    fn allday_value_counts_only_while_it_agrees() {
         let other_day = encode_ts(Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap());
+        let same_day = encode_ts(Utc.with_ymd_and_hms(2026, 3, 8, 8, 0, 0).unwrap());
         assert_eq!(
-            decode_when(Some(&other_day), Some("2026-03-08"), LA),
+            decode_when(Some(&same_day), Some("2026-03-08"), TOKYO),
             Some(When::AllDay(mar8()))
         );
         // Unparseable allday falls back to timed.
@@ -311,8 +368,122 @@ mod tests {
                 .with_timezone(&Utc)
         );
         assert_eq!(dl, "2026-03-08");
-        assert_eq!(decode_deadline(Some(&dl)), Some(mar8()));
-        assert_eq!(decode_deadline(Some("bad")), None);
-        assert_eq!(decode_deadline(None), None);
+        assert_eq!(decode_deadline(Some(&due), Some(&dl), LA), Some(mar8()));
+        assert_eq!(decode_deadline(None, Some("bad"), LA), None);
+        assert_eq!(decode_deadline(None, None, LA), None);
+    }
+
+    const NY: Tz = chrono_tz::America::New_York;
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    fn local_ts(tz: Tz, y: i32, mo: u32, da: u32, h: u32, mi: u32, s: u32) -> String {
+        let t = tz.with_ymd_and_hms(y, mo, da, h, mi, s).unwrap();
+        encode_ts(t.with_timezone(&Utc))
+    }
+
+    #[test]
+    fn date_only_is_local_midnight() {
+        let (s, ad) = encode_when(&When::AllDay(d(2026, 1, 20)), NY);
+        assert_eq!(s, "1768885200");
+        assert_eq!(ad.as_deref(), Some("2026-01-20"));
+    }
+
+    #[test]
+    fn allday_kept_when_written_elsewhere() {
+        let s = local_ts(TOKYO, 2026, 1, 20, 0, 0, 0);
+        assert_eq!(
+            decode_when(Some(&s), Some("2026-01-20"), NY),
+            Some(When::AllDay(d(2026, 1, 20)))
+        );
+    }
+
+    #[test]
+    fn taskwarrior_moved_date_wins() {
+        let s = local_ts(NY, 2026, 1, 25, 0, 0, 0);
+        assert_eq!(
+            decode_when(Some(&s), Some("2026-01-20"), NY),
+            Some(When::AllDay(d(2026, 1, 25)))
+        );
+    }
+
+    #[test]
+    fn bare_local_midnight_is_date_only() {
+        let s = local_ts(NY, 2026, 2, 1, 0, 0, 0);
+        assert_eq!(
+            decode_when(Some(&s), None, NY),
+            Some(When::AllDay(d(2026, 2, 1)))
+        );
+    }
+
+    #[test]
+    fn bare_other_time_is_timed() {
+        let s = local_ts(NY, 2026, 2, 1, 9, 30, 0);
+        assert_eq!(
+            decode_when(Some(&s), None, NY),
+            Some(When::At(decode_ts(&s).unwrap()))
+        );
+    }
+
+    #[test]
+    fn deadline_from_taskwarrior_eod() {
+        let due = local_ts(NY, 2026, 3, 5, 23, 59, 59);
+        assert_eq!(decode_deadline(Some(&due), None, NY), Some(d(2026, 3, 5)));
+    }
+
+    #[test]
+    fn deadline_timed_due_shows_local_day() {
+        let due = local_ts(NY, 2026, 3, 5, 15, 0, 0);
+        assert_eq!(decode_deadline(Some(&due), None, NY), Some(d(2026, 3, 5)));
+    }
+
+    #[test]
+    fn deadline_key_disagrees_due_wins() {
+        let due = local_ts(NY, 2026, 3, 9, 23, 59, 59);
+        assert_eq!(
+            decode_deadline(Some(&due), Some("2026-03-05"), NY),
+            Some(d(2026, 3, 9))
+        );
+    }
+
+    #[test]
+    fn deadline_key_kept_when_written_elsewhere() {
+        let due = local_ts(TOKYO, 2026, 3, 5, 23, 59, 59);
+        assert_eq!(
+            decode_deadline(Some(&due), Some("2026-03-05"), NY),
+            Some(d(2026, 3, 5))
+        );
+    }
+
+    #[test]
+    fn midnight_in_a_dst_gap_is_the_first_valid_instant() {
+        // Cuba springs forward at 00:00 on 2026-03-08, so local midnight does not exist.
+        let havana = chrono_tz::America::Havana;
+        let day = d(2026, 3, 8);
+        let mid = day.and_hms_opt(0, 0, 0).unwrap();
+        assert!(matches!(
+            havana.from_local_datetime(&mid),
+            LocalResult::None
+        ));
+        let (s, ad) = encode_when(&When::AllDay(day), havana);
+        // 01:00 CDT (UTC-4) is the first valid instant.
+        assert_eq!(s, "1772946000");
+        assert_eq!(
+            decode_ts(&s).unwrap().to_rfc3339(),
+            "2026-03-08T05:00:00+00:00"
+        );
+        let ts = decode_ts(&s).unwrap();
+        assert!(day_agrees(
+            ts,
+            day,
+            NaiveTime::from_hms_opt(0, 0, 0).unwrap()
+        ));
+        assert_eq!(
+            decode_when(Some(&s), ad.as_deref(), havana),
+            Some(When::AllDay(day))
+        );
+        assert_eq!(decode_when(Some(&s), None, havana), Some(When::AllDay(day)));
     }
 }

@@ -904,7 +904,7 @@ mod tests {
           {"id":"e","title":"early","status":"needsAction","scheduled_time":[
               {"current":true,"start":"2026-04-01T00:00:00.000Z"},
               {"current":true,"start":"2026-04-02T10:00:00.500Z"}]},
-          {"id":"f","title":"frac","status":"needsAction","due":"2026-05-01T00:00:00.5Z"},
+          {"id":"f","title":"frac","status":"needsAction","due":"2026-05-01T09:00:00.5Z"},
           {"id":"d1","title":"done","status":"completed","updated":"2026-01-09T01:02:03Z"},
           {"id":"stale","title":"stale","status":"needsAction","scheduled_time":[{"current":false,"start":"2026-04-01T00:00:00Z"}]}
         ]}]}"#;

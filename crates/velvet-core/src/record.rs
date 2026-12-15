@@ -85,7 +85,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         parent: task_id(data, PARENT),
         order,
         when: decode_when(nonempty(data, SCHEDULED), nonempty(data, ALLDAY), tz),
-        deadline: decode_deadline(nonempty(data, DEADLINE)),
+        deadline: decode_deadline(nonempty(data, DUE), nonempty(data, DEADLINE), tz),
         starred_at,
         status,
         repeat: None,    // plan 2 Task 5
@@ -327,7 +327,7 @@ mod tests {
             ("description", "Buy milk"),
             ("status", "completed"),
             ("project", "Home"),
-            ("scheduled", "1772985600"),
+            ("scheduled", "1772956800"),
             ("entry", "1700000000"),
             ("end", "1700000200"),
             ("tag_starred", ""),
@@ -496,6 +496,33 @@ mod tests {
         keys.sort();
         assert_eq!(keys, ["description", "scheduled", "status"]);
         assert_eq!(parse_record(u(1), &to_map(&d), LA), Record::Task(rec));
+    }
+
+    #[test]
+    fn timed_due_is_not_rewritten_by_an_unrelated_edit() {
+        // 2026-03-05 15:00 in Los Angeles (UTC-8).
+        let due = Utc
+            .with_ymd_and_hms(2026, 3, 5, 23, 0, 0)
+            .unwrap()
+            .timestamp()
+            .to_string();
+        let m = map(&[("description", "t"), ("status", "pending"), ("due", &due)]);
+        let Record::Task(prev) = parse_record(u(1), &m, LA) else {
+            panic!("expected task")
+        };
+        assert_eq!(prev.deadline, NaiveDate::from_ymd_opt(2026, 3, 5));
+        let mut ops = Operations::new();
+        let mut d = TaskData::create(u(1), &mut ops);
+        for (k, v) in &m {
+            d.update(k, Some(v.clone()), &mut ops);
+        }
+        let mut next = prev.clone();
+        next.title = "renamed".into();
+        let mut ops2 = Operations::new();
+        write_task_fields(&mut d, &next, Some(&prev), LA, &mut ops2);
+        assert_eq!(d.get("due"), Some(due.as_str()));
+        assert_eq!(d.get("velvet_deadline"), None);
+        assert_eq!(d.get("description"), Some("renamed"));
     }
 
     #[test]
