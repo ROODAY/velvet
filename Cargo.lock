@@ -2339,6 +2339,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "taskchampion"
 version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2354,12 +2363,14 @@ dependencies = [
  "log",
  "reqwest",
  "ring",
+ "rrule",
  "rusqlite",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
  "strum",
  "strum_macros",
+ "text2rrule",
  "thiserror",
  "tokio",
  "url",
@@ -2411,6 +2422,17 @@ name = "termtree"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
+
+[[package]]
+name = "text2rrule"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91525d6ce517e51341955c5f99fb2a21aef3f1efafc60e619c343633374e8eee"
+dependencies = [
+ "chrono",
+ "sys-locale",
+ "tracing",
+]
 
 [[package]]
 name = "thiserror"
@@ -2766,6 +2788,7 @@ dependencies = [
  "serde_json",
  "taskchampion",
  "tempfile",
+ "text2rrule",
  "thiserror",
  "tokio",
  "ts-rs",

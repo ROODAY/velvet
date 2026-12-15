@@ -6,6 +6,7 @@ pub mod error;
 pub mod export;
 pub mod import_google;
 pub mod index;
+pub mod iter;
 pub mod join;
 pub mod key;
 pub mod keys;
