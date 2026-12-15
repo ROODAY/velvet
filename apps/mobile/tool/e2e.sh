@@ -488,12 +488,15 @@ tap_when() { # <attribute> <value>
   fail "nothing with $1=\"$2\" on the screen"
 }
 # Waits (about 30 s) until the window with input focus is package $1's. On
-# CI's emulator the launcher hangs and keeps raising "isn't responding"
-# dialogs; one takes the input focus, so text typed then goes to it, not to
-# the field (and answering "Wait" leaves the launcher hung). Another app's
-# dialog is ended by force-stopping that app; it restarts when needed.
+# CI's emulator the launcher hangs: it keeps raising "isn't responding"
+# dialogs, or keeps the input focus itself under the app on screen, and text
+# typed then goes to it, not to the field (answering "Wait" leaves it hung).
+# Another app's dialog, or the launcher holding the focus, is ended by
+# force-stopping that app; the launcher restarts when it is next needed.
 focus_on() { # <package>
-  local w p
+  local w p home
+  home="$(adb_ shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
+    -c android.intent.category.HOME | tail -1 | cut -d/ -f1 | tr -d '\r')" || home=
   for _ in $(seq 30); do
     w="$(adb_ shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')" || w=
     case "$w" in
@@ -502,7 +505,11 @@ focus_on() { # <package>
         p="$(sed -E 's/.*Not Responding: ([A-Za-z0-9_.]+).*/\1/' <<< "$w")"
         adb_ shell am force-stop "$p" > /dev/null 2>&1 || true
         ;;
-      *"$1"*) return 0 ;;
+      *" $1/"*) return 0 ;;
+      *)
+        p="$(sed -nE 's#.* u0 ([A-Za-z0-9_.]+)/.*#\1#p' <<< "$w")"
+        [ -z "$home" ] || [ "$p" != "$home" ] || adb_ shell am force-stop "$home" > /dev/null 2>&1 || true
+        ;;
     esac
     sleep 1
   done
