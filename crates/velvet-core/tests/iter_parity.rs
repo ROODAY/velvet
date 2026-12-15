@@ -23,10 +23,12 @@ fn main() {
 mod unix {
     use chrono::{DateTime, Duration, TimeZone, Utc};
     use chrono_tz::America::New_York;
+    use std::collections::HashMap;
     use taskchampion::storage::inmemory::InMemoryStorage;
     use taskchampion::{Operations, Replica, Status, Uuid, utc_timestamp};
     use velvet_core::iter::{IterType, next_anchor, shift_date};
     use velvet_core::keys::ITERATIVE_NAMESPACE;
+    use velvet_core::successor::complete_iterative;
 
     struct Case {
         name: &'static str,
@@ -235,6 +237,241 @@ mod unix {
         Some((succ.get_due(), succ.get_scheduled(), succ.get_wait(), count))
     }
 
+    /// A task with a full set of keys, for the whole-map comparison.
+    struct FullCase {
+        name: &'static str,
+        iter: &'static str,
+        iter_type: &'static str,
+        iter_count: Option<u32>,
+        due: DateTime<Utc>,
+        until: Option<DateTime<Utc>>,
+        extras: Vec<(String, String)>,
+    }
+
+    fn full_cases() -> Vec<FullCase> {
+        let now = secs(Utc::now());
+        let dep = Uuid::new_v4();
+        let rich = || {
+            vec![
+                ("description".to_string(), "pay rent".to_string()),
+                ("priority".to_string(), "H".to_string()),
+                ("tag_x".to_string(), "".to_string()),
+                ("project".to_string(), "home".to_string()),
+                ("myuda".to_string(), "v".to_string()),
+                ("velvet_details".to_string(), "some details".to_string()),
+                ("annotation_1700000000".to_string(), "a note".to_string()),
+                (format!("dep_{dep}"), "".to_string()),
+                ("depends".to_string(), dep.to_string()),
+                ("start".to_string(), "1700000100".to_string()),
+                ("end".to_string(), "1700000200".to_string()),
+                (
+                    "scheduled".to_string(),
+                    (now - Duration::days(9)).timestamp().to_string(),
+                ),
+                (
+                    "wait".to_string(),
+                    (now - Duration::days(10)).timestamp().to_string(),
+                ),
+            ]
+        };
+        let full = |name, iter, iter_type, count, due, until| FullCase {
+            name,
+            iter,
+            iter_type,
+            iter_count: count,
+            due,
+            until,
+            extras: rich(),
+        };
+        vec![
+            full(
+                "full_fixed",
+                "daily",
+                "fixed",
+                None,
+                now - Duration::days(8),
+                Some(now + Duration::days(30)),
+            ),
+            full(
+                "full_fixed_plus",
+                "weekly",
+                "fixed+",
+                Some(4),
+                now - Duration::days(24),
+                None,
+            ),
+            full(
+                "full_chained",
+                "FREQ=WEEKLY;BYDAY=MO,WE,FR",
+                "chained",
+                None,
+                now - Duration::days(3),
+                Some(now + Duration::days(4)),
+            ),
+            full(
+                "full_dst_shift",
+                "weekly",
+                "fixed",
+                None,
+                ny(2026, 3, 6, 12, 0),
+                Some(ny(2026, 3, 20, 12, 0)),
+            ),
+            full(
+                "full_series_end",
+                "FREQ=DAILY;COUNT=3",
+                "fixed",
+                Some(3),
+                now - Duration::days(1),
+                None,
+            ),
+            full(
+                "full_until_passed",
+                "FREQ=DAILY;UNTIL=20200101T000000Z",
+                "fixed",
+                None,
+                ny(2019, 12, 1, 9, 0),
+                None,
+            ),
+            FullCase {
+                extras: Vec::new(),
+                ..full(
+                    "full_bare",
+                    "daily",
+                    "fixed",
+                    None,
+                    now - Duration::days(2),
+                    None,
+                )
+            },
+        ]
+    }
+
+    /// Complete the task through TaskChampion; return its map before and after,
+    /// the successor's map, and the clock bounds around the call.
+    #[allow(deprecated)] // get_taskmap: the replacement returns TaskData, not the map
+    async fn tc_full(
+        c: &FullCase,
+    ) -> (
+        HashMap<String, String>,
+        HashMap<String, String>,
+        Option<HashMap<String, String>>,
+        Uuid,
+    ) {
+        let mut replica = Replica::new(InMemoryStorage::new());
+        let mut ops = Operations::new();
+        let uuid = Uuid::new_v4();
+        let mut task = replica.create_task(uuid, &mut ops).await.unwrap();
+        task.set_value("iter", Some(c.iter.to_string()), &mut ops)
+            .unwrap();
+        task.set_value("iter_type", Some(c.iter_type.to_string()), &mut ops)
+            .unwrap();
+        if let Some(n) = c.iter_count {
+            task.set_value("iter_count", Some(n.to_string()), &mut ops)
+                .unwrap();
+        }
+        for (k, v) in &c.extras {
+            task.set_value(k.as_str(), Some(v.clone()), &mut ops)
+                .unwrap();
+        }
+        task.set_due(Some(c.due), &mut ops).unwrap();
+        if let Some(u) = c.until {
+            task.set_timestamp("until", Some(u), &mut ops).unwrap();
+        }
+        task.set_status(Status::Iterative, &mut ops).unwrap();
+        let before = task.get_taskmap().clone();
+        task.done(&mut ops).unwrap();
+        let after = task.get_taskmap().clone();
+        replica.commit_operations(ops).await.unwrap();
+        let succ = replica
+            .get_task(Uuid::new_v5(&ITERATIVE_NAMESPACE, uuid.as_bytes()))
+            .await
+            .unwrap()
+            .map(|t| t.get_taskmap().clone());
+        (before, after, succ, uuid)
+    }
+
+    /// Compare TaskChampion's successor map and the completed task's changes
+    /// with `complete_iterative`'s. `entry` and `modified` are not compared;
+    /// `end` may differ by the seconds the call took.
+    fn check_full(rt: &tokio::runtime::Runtime, c: &FullCase) -> Result<(), String> {
+        let t0 = Utc::now();
+        let (before, after, theirs, uuid) = rt.block_on(tc_full(c));
+        let t1 = Utc::now();
+        let r = complete_iterative(&before, uuid, t0, New_York).map_err(|e| format!("{e}"))?;
+
+        match (&theirs, &r.successor) {
+            (None, None) => {}
+            (Some(tc), Some((id, ours))) => {
+                if *id != Uuid::new_v5(&ITERATIVE_NAMESPACE, uuid.as_bytes()) {
+                    return Err(format!("successor id {id}"));
+                }
+                let strip = |m: &HashMap<String, String>| {
+                    let mut m = m.clone();
+                    m.remove("entry");
+                    m.remove("modified");
+                    m
+                };
+                if strip(tc) != strip(ours) {
+                    return Err(format!(
+                        "successor maps differ\n  tc:    {:?}\n  ours:  {:?}",
+                        sorted(&strip(tc)),
+                        sorted(&strip(ours))
+                    ));
+                }
+                let entry: i64 = ours["entry"].parse().unwrap();
+                if entry < t0.timestamp() - 1 || entry > t1.timestamp() + 1 {
+                    return Err(format!("entry {entry} not near now"));
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "successor presence: tc {} ours {}",
+                    theirs.is_some(),
+                    r.successor.is_some()
+                ));
+            }
+        }
+
+        // The completed task: apply our changes to its map and compare.
+        let mut applied = before.clone();
+        for (k, v) in &r.completed {
+            match v {
+                Some(v) => applied.insert(k.clone(), v.clone()),
+                None => applied.remove(k),
+            };
+        }
+        let mut tc_after = after.clone();
+        applied.remove("modified");
+        tc_after.remove("modified");
+        let end_tc: i64 = tc_after
+            .remove("end")
+            .ok_or("tc set no end")?
+            .parse()
+            .unwrap();
+        let end_ours: i64 = applied
+            .remove("end")
+            .ok_or("ours set no end")?
+            .parse()
+            .unwrap();
+        if (end_tc - end_ours).abs() > 2 {
+            return Err(format!("end differs: tc {end_tc} ours {end_ours}"));
+        }
+        if applied != tc_after {
+            return Err(format!(
+                "completed maps differ\n  tc:    {:?}\n  ours:  {:?}",
+                sorted(&tc_after),
+                sorted(&applied)
+            ));
+        }
+        Ok(())
+    }
+
+    fn sorted(m: &HashMap<String, String>) -> Vec<(&String, &String)> {
+        let mut v: Vec<_> = m.iter().collect();
+        v.sort();
+        v
+    }
+
     pub fn run() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -269,6 +506,15 @@ mod unix {
                     c.name
                 );
                 failures.push(c.name);
+            }
+        }
+        for c in full_cases() {
+            match check_full(&rt, &c) {
+                Ok(()) => println!("ok   {:<36} (full map)", c.name),
+                Err(e) => {
+                    println!("FAIL {:<36}\n  {e}", c.name);
+                    failures.push(c.name);
+                }
             }
         }
         if !failures.is_empty() {

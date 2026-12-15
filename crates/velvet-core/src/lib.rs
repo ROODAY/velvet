@@ -20,6 +20,7 @@ pub mod repeat;
 pub mod rotation;
 pub mod store;
 pub mod strength;
+pub mod successor;
 pub mod sync;
 pub mod taskwarrior;
 #[cfg(feature = "ts")]
