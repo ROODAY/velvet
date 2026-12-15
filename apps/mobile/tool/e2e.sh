@@ -528,6 +528,14 @@ ntfy_phone() {
   local url="http://127.0.0.1:$NTFY_PORT"
   local field="resource-id=\"$NTFY_PKG:id/default_server_dialog_url\""
   local typed=
+  # On CI the keyboard app sometimes swallows `input text` for good (bound to
+  # the field but never shown), so type with no input method at all: the
+  # field then takes the key events itself. Restored once the URL is saved.
+  local imes
+  imes="$(adb_ shell ime list -s | tr -d '\r')"
+  local ime_default
+  ime_default="$(adb_ shell settings get secure default_input_method | tr -d '\r')"
+  for i in $imes; do adb_ shell ime disable "$i" > /dev/null; done
   for _ in $(seq 10); do
     sleep 3
     # Typing reaches the field only once the keyboard serves it; on CI's slow
@@ -556,6 +564,8 @@ ntfy_phone() {
     ! in_ui "$field" && in_ui "$url" && { saved=1; break; }
   done
   [ -n "$saved" ] || fail "the ntfy app did not take its default server"
+  for i in $imes; do adb_ shell ime enable "$i" > /dev/null; done
+  [ -z "$ime_default" ] || [ "$ime_default" = null ] || adb_ shell ime set "$ime_default" > /dev/null
   adb_ shell input keyevent HOME
 }
 
