@@ -2,7 +2,7 @@
 
 use super::Store;
 use crate::error::{Result, VelvetError};
-use crate::keys::META_UUID;
+use crate::keys::{END, META_UUID, PROJECT, STATUS, encode_ts};
 use crate::model::*;
 use crate::order::key_between;
 use crate::record::{write_list_fields, write_meta_fields, write_task_fields};
@@ -123,6 +123,25 @@ impl<S: Storage> Store<S> {
         Ok(())
     }
 
+    /// Taskwarrior's legacy recurring templates (`status=recurring`) of the
+    /// list `name`: the index ignores them, so they come from the raw records.
+    /// Velvet never touches them except to follow a list rename or delete, as
+    /// Taskwarrior's `modify` and `delete` on a project do.
+    async fn recurring_templates(&mut self, name: &str) -> Result<Vec<(Uuid, TaskData)>> {
+        let want = norm(name);
+        let mut found: Vec<(Uuid, TaskData)> = self
+            .all_data()
+            .await?
+            .into_iter()
+            .filter(|(_, d)| {
+                d.get(STATUS) == Some("recurring")
+                    && d.get(PROJECT).is_some_and(|p| norm(p) == want)
+            })
+            .collect();
+        found.sort_by_key(|(uuid, _)| *uuid);
+        Ok(found)
+    }
+
     /// Edits the meta record (My Tasks' name, order and sort).
     pub(crate) async fn update_meta(
         &mut self,
@@ -241,6 +260,9 @@ impl<S: Storage> Store<S> {
             rec.list = ListKey::Named(name.clone());
             write_task_fields(&mut data, &rec, Some(&prev), self.tz, &mut ops);
         }
+        for (_, mut data) in self.recurring_templates(old).await? {
+            data.update(PROJECT, Some(name.clone()), &mut ops);
+        }
         self.commit(ops).await?;
         Ok(ListKey::Named(name))
     }
@@ -276,6 +298,14 @@ impl<S: Storage> Store<S> {
             let mut rec = prev.clone();
             rec.status = TaskStatus::Deleted;
             write_task_fields(&mut data, &rec, Some(&prev), self.tz, &mut ops);
+        }
+        let now = encode_ts(chrono::Utc::now());
+        for (_, mut data) in self.recurring_templates(name).await? {
+            data.update(STATUS, Some("deleted".to_string()), &mut ops);
+            // Taskwarrior stamps `end` on delete when it is missing.
+            if !data.has(END) {
+                data.update(END, Some(now.clone()), &mut ops);
+            }
         }
         self.commit(ops).await
     }
@@ -500,6 +530,199 @@ mod tests {
         assert!(s.undo().await.unwrap());
         assert_eq!(s.index().task(a).unwrap().status, TaskStatus::Open);
         assert_eq!(names(&s), ["My Tasks", "Work"]);
+    }
+
+    /// Writes a raw record as another Taskwarrior client would.
+    async fn add_raw(store: &mut Store<InMemoryStorage>, pairs: &[(&str, &str)]) -> Uuid {
+        let uuid = Uuid::new_v4();
+        let mut ops = store.begin();
+        let mut data = TaskData::create(uuid, &mut ops);
+        for (k, v) in pairs {
+            data.update(*k, Some((*v).to_string()), &mut ops);
+        }
+        store.commit(ops).await.unwrap();
+        uuid
+    }
+
+    async fn raw(store: &mut Store<InMemoryStorage>, uuid: Uuid) -> Vec<(String, String)> {
+        let mut v: Vec<_> = store
+            .load_data(uuid)
+            .await
+            .unwrap()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn template(project: &str) -> Vec<(&str, &str)> {
+        vec![
+            ("status", "recurring"),
+            ("description", "water plants"),
+            ("project", project),
+            ("recur", "weekly"),
+            ("due", "1700000000"),
+            ("entry", "1690000000"),
+            ("mask", "-"),
+        ]
+    }
+
+    /// `after` is `before` with `changes` applied (`None` removes a key).
+    fn with(
+        before: &[(String, String)],
+        changes: &[(&str, Option<&str>)],
+    ) -> Vec<(String, String)> {
+        let mut m: std::collections::BTreeMap<String, String> = before.iter().cloned().collect();
+        for (k, v) in changes {
+            match v {
+                Some(v) => m.insert(k.to_string(), v.to_string()),
+                None => m.remove(*k),
+            };
+        }
+        m.into_iter().collect()
+    }
+
+    #[tokio::test]
+    async fn rename_list_renames_recurring_template() {
+        let mut s = mem_store(TZ).await;
+        let k = s.create_list("Old").await.unwrap();
+        let t = add_raw(&mut s, &template("old")).await;
+        let before = raw(&mut s, t).await;
+        s.rename_list(&k, "New").await.unwrap();
+        let after = raw(&mut s, t).await;
+        assert_eq!(
+            after
+                .iter()
+                .filter(|(k, _)| k != "modified")
+                .cloned()
+                .collect::<Vec<_>>(),
+            with(&before, &[("project", Some("New"))])
+                .into_iter()
+                .filter(|(k, _)| k != "modified")
+                .collect::<Vec<_>>()
+        );
+        // One undo restores the list, its tasks and the template.
+        assert!(s.undo().await.unwrap());
+        assert_eq!(raw(&mut s, t).await, before);
+    }
+
+    #[tokio::test]
+    async fn delete_list_deletes_recurring_template() {
+        let mut s = mem_store(TZ).await;
+        let k = s.create_list("Old").await.unwrap();
+        let t = add_raw(&mut s, &template("Old")).await;
+        let ended = add_raw(
+            &mut s,
+            &[
+                ("status", "recurring"),
+                ("project", "Old"),
+                ("recur", "daily"),
+                ("end", "1600000000"),
+            ],
+        )
+        .await;
+        let before = raw(&mut s, t).await;
+        s.delete_list(&k).await.unwrap();
+        let after = raw(&mut s, t).await;
+        let end = after.iter().find(|(k, _)| k == "end").unwrap().1.clone();
+        assert!(end.parse::<i64>().unwrap() > 1_700_000_000);
+        let strip = |v: Vec<(String, String)>| -> Vec<(String, String)> {
+            v.into_iter().filter(|(k, _)| k != "modified").collect()
+        };
+        assert_eq!(
+            strip(after),
+            strip(with(
+                &before,
+                &[("status", Some("deleted")), ("end", Some(&end))]
+            ))
+        );
+        // An existing `end` is kept.
+        let m = raw(&mut s, ended).await;
+        assert!(m.contains(&("status".into(), "deleted".into())));
+        assert!(m.contains(&("end".into(), "1600000000".into())));
+        assert!(s.undo().await.unwrap());
+        assert_eq!(raw(&mut s, t).await, before);
+    }
+
+    #[tokio::test]
+    async fn templates_of_other_lists_untouched() {
+        let mut s = mem_store(TZ).await;
+        let k = s.create_list("Old").await.unwrap();
+        let other = add_raw(&mut s, &template("Other")).await;
+        let none = add_raw(
+            &mut s,
+            &[("status", "recurring"), ("recur", "daily"), ("mask", "-")],
+        )
+        .await;
+        let sub = add_raw(&mut s, &template("Old.sub")).await;
+        let done = add_raw(
+            &mut s,
+            &[
+                ("status", "completed"),
+                ("project", "Old"),
+                ("description", "x"),
+            ],
+        )
+        .await;
+        let snap = (
+            raw(&mut s, other).await,
+            raw(&mut s, none).await,
+            raw(&mut s, sub).await,
+        );
+        let k = s.rename_list(&k, "New").await.unwrap();
+        s.delete_list(&k).await.unwrap();
+        assert_eq!(
+            snap,
+            (
+                raw(&mut s, other).await,
+                raw(&mut s, none).await,
+                raw(&mut s, sub).await
+            )
+        );
+        let _ = done;
+    }
+
+    #[tokio::test]
+    async fn recurring_instance_follows_list_and_keeps_its_keys() {
+        let mut s = mem_store(TZ).await;
+        let k = s.create_list("Old").await.unwrap();
+        let tpl = add_raw(&mut s, &template("Old")).await;
+        let tpl_id = tpl.to_string();
+        let inst = add_raw(
+            &mut s,
+            &[
+                ("status", "pending"),
+                ("description", "water plants"),
+                ("project", "Old"),
+                ("parent", tpl_id.as_str()),
+                ("imask", "0"),
+                ("recur", "weekly"),
+                ("due", "1700000000"),
+                ("entry", "1690000000"),
+            ],
+        )
+        .await;
+        let before = raw(&mut s, inst).await;
+        let strip = |v: Vec<(String, String)>| -> Vec<(String, String)> {
+            v.into_iter().filter(|(k, _)| k != "modified").collect()
+        };
+        let k = s.rename_list(&k, "New").await.unwrap();
+        assert_eq!(
+            strip(raw(&mut s, inst).await),
+            strip(with(&before, &[("project", Some("New"))]))
+        );
+        s.delete_list(&k).await.unwrap();
+        let after = raw(&mut s, inst).await;
+        for key in ["parent", "imask", "recur", "due"] {
+            assert_eq!(
+                after.iter().find(|(k, _)| k == key),
+                before.iter().find(|(k, _)| k == key),
+                "{key}"
+            );
+        }
+        assert!(after.contains(&("status".into(), "deleted".into())));
     }
 
     #[tokio::test]
