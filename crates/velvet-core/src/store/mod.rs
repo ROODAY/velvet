@@ -391,7 +391,9 @@ impl<S: Storage> Store<S> {
     /// migration (an undo of the migration would put schema 2 keys under
     /// schema 3). It does not set `modified`: the migration is not an edit.
     ///
-    /// `at_epoch`: stamp every change with the Unix epoch instead of now.
+    /// `at_epoch`: stamp every change with the Unix epoch instead of now,
+    /// except what this replica's own unsynced 0.7 edits decide: that takes
+    /// the time of the edit (see [`crate::migrate::plan_at_epoch`]).
     /// TaskChampion resolves two updates of one property by the later
     /// timestamp (and, on a tie with different values, takes the server's), so
     /// a stale replica's migration never beats a later edit made elsewhere,
@@ -413,20 +415,47 @@ impl<S: Storage> Store<S> {
             })
             .collect();
         let mut ops = Operations::new();
-        for (uuid, changes) in crate::migrate::plan(&maps, self.tz) {
-            let Some(data) = all.get_mut(&uuid) else {
-                continue;
-            };
-            for (key, value) in changes {
-                if at_epoch {
+        if at_epoch {
+            // This replica's unsynced operations are all 0.7's: its settings
+            // are still schema 2, so no Velvet ever wrote here.
+            let mut local = crate::migrate::LocalWrites::new();
+            for op in self.unsynced_operations().await? {
+                if let Operation::Update {
+                    uuid,
+                    property,
+                    value,
+                    timestamp,
+                    ..
+                } = op
+                {
+                    let slot = local
+                        .entry((uuid, property))
+                        .or_insert((timestamp, value.clone()));
+                    if timestamp >= slot.0 {
+                        *slot = (timestamp, value);
+                    }
+                }
+            }
+            for (uuid, changes) in crate::migrate::plan_at_epoch(&maps, self.tz, &local) {
+                let Some(data) = all.get(&uuid) else {
+                    continue;
+                };
+                for (key, value, timestamp) in changes {
                     ops.push(Operation::Update {
                         uuid,
                         old_value: data.get(&key).map(String::from),
                         property: key,
                         value,
-                        timestamp: chrono::DateTime::UNIX_EPOCH,
+                        timestamp,
                     });
-                } else {
+                }
+            }
+        } else {
+            for (uuid, changes) in crate::migrate::plan(&maps, self.tz) {
+                let Some(data) = all.get_mut(&uuid) else {
+                    continue;
+                };
+                for (key, value) in changes {
                     data.update(key, value, &mut ops);
                 }
             }
@@ -1392,6 +1421,98 @@ mod tests {
             assert!(!has_legacy_key(&data), "{who}");
         }
         // Both ended with the same records.
+        let mut ra = a.export_all().await.unwrap();
+        let mut rb = b.export_all().await.unwrap();
+        ra.sort_by_key(|(u, _)| *u);
+        rb.sort_by_key(|(u, _)| *u);
+        assert_eq!(ra, rb);
+    }
+
+    /// A 0.7 replica's unsynced edits to renamed keys survive when another
+    /// device migrated at the epoch first: B's own epoch pass stamps each new
+    /// key with the time of the 0.7 edit to its legacy twin, so it beats the
+    /// other device's epoch-stamped copy. A removal (an unstar) carries over
+    /// the same way.
+    #[tokio::test]
+    async fn stale_replica_keeps_its_unsynced_07_edits() {
+        use crate::keys::{META_UUID, legacy};
+        use crate::model::TaskId;
+        let shared = Rc::new(RefCell::new(Shared::default()));
+        let mut s_old: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+        let mut s_a: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+        let mut s_b: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+        let (t_details, t_star, t_kept) =
+            (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let mut p_star = legacy_task("star");
+        p_star.push(("tag_starred", String::new()));
+        p_star.push((legacy::STARRED_AT, "1700000100".into()));
+        let mut old =
+            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
+                .await
+                .unwrap();
+        commit_legacy(
+            &mut old,
+            &[
+                (META_UUID, &legacy_meta()),
+                (t_details, &as_refs(&legacy_task("details"))),
+                (t_star, &as_refs(&p_star)),
+                (t_kept, &as_refs(&legacy_task("kept"))),
+            ],
+        )
+        .await;
+        old.sync_with(&mut s_old, false).await.unwrap();
+
+        // Two 0.7 replicas pull it. B then edits offline, as 0.7 writes.
+        let stale = || async {
+            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
+                .await
+                .unwrap()
+        };
+        let mut a = stale().await;
+        a.replica.sync(&mut s_a, false).await.unwrap();
+        let mut b = stale().await;
+        b.replica.sync(&mut s_b, false).await.unwrap();
+        let mut ops = vec![Operation::UndoPoint];
+        let mut d = b.load_data(t_details).await.unwrap().unwrap();
+        d.update(legacy::DETAILS, Some("edited on B".into()), &mut ops);
+        let mut s = b.load_data(t_star).await.unwrap().unwrap();
+        s.update("tag_starred", None, &mut ops);
+        s.update(legacy::STARRED_AT, None, &mut ops);
+        b.replica.commit_operations(ops).await.unwrap();
+        b.refresh().await.unwrap();
+        assert_eq!(b.index().meta.schema, 2);
+
+        // A upgrades first: it migrates at the epoch and syncs.
+        a.ensure_schema().await.unwrap();
+        a.refresh().await.unwrap();
+        a.sync_with(&mut s_a, false).await.unwrap();
+
+        // B upgrades, then both sync.
+        b.ensure_schema().await.unwrap();
+        b.refresh().await.unwrap();
+        b.sync_with(&mut s_b, false).await.unwrap();
+        a.sync_with(&mut s_a, false).await.unwrap();
+
+        for (who, s) in [("B", &mut b), ("A", &mut a)] {
+            let ix = s.index();
+            assert_eq!(
+                ix.task(TaskId(t_details)).unwrap().details,
+                "edited on B",
+                "{who}"
+            );
+            assert!(
+                ix.task(TaskId(t_star)).unwrap().starred_at.is_none(),
+                "{who}"
+            );
+            assert_eq!(ix.task(TaskId(t_kept)).unwrap().details, "notes", "{who}");
+            for uuid in [t_details, t_star, t_kept] {
+                let data = s.load_data(uuid).await.unwrap().unwrap();
+                assert!(!has_legacy_key(&data), "{who}");
+            }
+        }
+        // What B didn't touch is still at the epoch.
+        let t = stamps(&mut b, t_kept).await;
+        assert_eq!(t["velvet_details"], chrono::DateTime::UNIX_EPOCH);
         let mut ra = a.export_all().await.unwrap();
         let mut rb = b.export_all().await.unwrap();
         ra.sort_by_key(|(u, _)| *u);

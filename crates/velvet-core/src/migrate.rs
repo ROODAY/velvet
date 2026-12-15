@@ -15,7 +15,7 @@ use crate::keys::{
     STATUS_META, WAIT, decode_ts, encode_deadline, encode_ts, legacy,
 };
 use crate::model::RepeatRule;
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
@@ -24,7 +24,7 @@ use uuid::Uuid;
 pub(crate) type Changes = Vec<(String, Option<String>)>;
 
 /// The keys that move to a new name with their value unchanged.
-const RENAMES: [(&str, &str); 8] = [
+static RENAMES: [(&str, &str); 8] = [
     (legacy::DETAILS, keys::DETAILS),
     (legacy::PARENT, keys::PARENT),
     (legacy::ORDER, keys::ORDER),
@@ -273,6 +273,137 @@ pub(crate) fn plan(all: &HashMap<Uuid, HashMap<String, String>>, tz: Tz) -> Vec<
     changes.into_iter().collect()
 }
 
+/// The latest unsynced local write of each record's key: when, and the value
+/// it left (`None`: removed).
+pub(crate) type LocalWrites = HashMap<(Uuid, String), (DateTime<Utc>, Option<String>)>;
+
+/// One key change with the time to stamp it with.
+pub(crate) type StampedChanges = Vec<(String, Option<String>, DateTime<Utc>)>;
+
+/// The schema 2 keys whose value decides `key` when the migration writes it
+/// (besides `key` itself).
+fn sources(key: &str) -> &'static [&'static str] {
+    if let Some((old, _)) = RENAMES.iter().find(|(_, new)| *new == key) {
+        return std::slice::from_ref(old);
+    }
+    match key {
+        keys::ALLDAY | SCHEDULED => &[legacy::ALLDAY],
+        DEADLINE | DUE => &[legacy::DEADLINE],
+        STATUS | ITER | ITER_TYPE | ITER_COUNT => &[legacy::REPEAT, legacy::REPEAT_COUNT],
+        KIND => &[legacy::KIND],
+        // A list's name: 0.7 renamed a list by writing `description`.
+        LIST_NAME => &[DESCRIPTION],
+        SCHEMA => &[legacy::SCHEMA],
+        _ => &[],
+    }
+}
+
+/// The keys a schema 2 key's removal clears in schema 3. Removing `prio.repeat`
+/// also ends the iterative status, which [`plan_at_epoch`] handles itself.
+fn twins_of_removed(old: &str) -> &'static [&'static str] {
+    if let Some((_, new)) = RENAMES.iter().find(|(o, _)| *o == old) {
+        return std::slice::from_ref(new);
+    }
+    match old {
+        legacy::ALLDAY => &[keys::ALLDAY],
+        legacy::DEADLINE => &[DEADLINE],
+        legacy::REPEAT => &[ITER, ITER_TYPE, ITER_COUNT],
+        _ => &[],
+    }
+}
+
+/// [`plan`] for a replica still on schema 2 that may hold unsynced 0.7 edits
+/// (the open of such a replica, `Store::migrate(at_epoch = true)`).
+///
+/// Every change is stamped with the time of the latest unsynced local write
+/// to a key that decides it (its schema 2 twin, or the key itself), else with
+/// the Unix epoch. So the replica's own 0.7 edits keep their rank against a
+/// copy another device migrated at the epoch, and everything else loses to
+/// any real edit.
+///
+/// A 0.7 edit that removed a schema 2 key (unstarring, clearing notes or a
+/// date, stopping a repeat) leaves no key to rename. For each one, the
+/// schema 3 twins are removed at the same time, so a twin another device
+/// migrated before the removal reached it doesn't come back.
+pub(crate) fn plan_at_epoch(
+    all: &HashMap<Uuid, HashMap<String, String>>,
+    tz: Tz,
+    local: &LocalWrites,
+) -> Vec<(Uuid, StampedChanges)> {
+    let epoch = DateTime::<Utc>::UNIX_EPOCH;
+    let latest = |uuid: Uuid, key: &str| local.get(&(uuid, key.to_string())).map(|(t, _)| *t);
+    let stamp = |uuid: Uuid, key: &str| {
+        let mut at = latest(uuid, key);
+        for src in sources(key) {
+            at = at.max(latest(uuid, src));
+        }
+        // A subtask's dependency mirror goes with the child's parent edit.
+        if let Some(kid) = key
+            .strip_prefix(DEP_PREFIX)
+            .and_then(|k| Uuid::parse_str(k).ok())
+        {
+            at = at.max(latest(kid, legacy::PARENT));
+        }
+        at
+    };
+    let mut out: BTreeMap<Uuid, StampedChanges> = BTreeMap::new();
+    for (uuid, changes) in plan(all, tz) {
+        let mut stamped: StampedChanges = Vec::new();
+        let mut deps = None;
+        for (key, value) in &changes {
+            let at = stamp(uuid, key);
+            if key.starts_with(DEP_PREFIX) {
+                deps = deps.max(at);
+            }
+            stamped.push((key.clone(), value.clone(), at.unwrap_or(epoch)));
+        }
+        // `depends` lists every `dep_` key: it is as new as the newest.
+        for (key, _, at) in stamped.iter_mut() {
+            if key == DEPENDS
+                && let Some(d) = deps
+            {
+                *at = (*at).max(d);
+            }
+        }
+        out.insert(uuid, stamped);
+    }
+
+    let mut removed: Vec<(&(Uuid, String), &DateTime<Utc>)> = local
+        .iter()
+        .filter(|((uuid, key), (_, value))| {
+            legacy::ALL.contains(&key.as_str())
+                && value.as_deref().is_none_or(str::is_empty)
+                && all
+                    .get(uuid)
+                    .is_some_and(|d| d.get(key).is_none_or(String::is_empty))
+        })
+        .map(|(k, (at, _))| (k, at))
+        .collect();
+    removed.sort();
+    for ((uuid, key), at) in removed {
+        let data = &all[uuid];
+        let entry = out.entry(*uuid).or_default();
+        let mut clear: Vec<(&str, Option<String>)> = twins_of_removed(key)
+            .iter()
+            .map(|twin| (*twin, None))
+            .collect();
+        // A stopped repeat is a plain task again.
+        if key == legacy::REPEAT
+            && let Some(status @ ("pending" | "waiting")) = data.get(STATUS).map(String::as_str)
+        {
+            clear.push((STATUS, Some(status.to_string())));
+        }
+        for (twin, value) in clear {
+            if entry.iter().any(|(k, _, _)| k == twin) {
+                continue;
+            }
+            entry.push((twin.to_string(), value, *at));
+        }
+        entry.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    out.into_iter().filter(|(_, c)| !c.is_empty()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,6 +443,133 @@ mod tests {
         for k in legacy::ALL {
             assert!(!m.contains_key(k), "{k} left in {m:?}");
         }
+    }
+
+    fn at_secs(secs: i64) -> DateTime<Utc> {
+        Utc.timestamp_opt(secs, 0).unwrap()
+    }
+
+    fn writes(w: &[(Uuid, &str, i64, Option<&str>)]) -> LocalWrites {
+        w.iter()
+            .map(|(u, k, t, v)| ((*u, k.to_string()), (at_secs(*t), v.map(String::from))))
+            .collect()
+    }
+
+    fn stamped(
+        got: &[(Uuid, StampedChanges)],
+        uuid: Uuid,
+        key: &str,
+    ) -> Option<(Option<String>, i64)> {
+        got.iter()
+            .find(|(u, _)| *u == uuid)?
+            .1
+            .iter()
+            .find(|(k, _, _)| k == key)
+            .map(|(_, v, t)| (v.clone(), t.timestamp()))
+    }
+
+    #[test]
+    fn epoch_plan_stamps_with_the_local_legacy_edit() {
+        let all = HashMap::from([(
+            u(1),
+            map(&[
+                ("description", "t"),
+                ("status", "pending"),
+                (legacy::DETAILS, "mine"),
+                (legacy::ORDER, "a0"),
+                (legacy::ALLDAY, "2026-01-20"),
+                ("scheduled", NOON_NY),
+            ]),
+        )]);
+        let local = writes(&[
+            (u(1), legacy::DETAILS, 500, Some("mine")),
+            (u(1), legacy::ALLDAY, 700, Some("2026-01-20")),
+        ]);
+        let got = plan_at_epoch(&all, NY, &local);
+        assert_eq!(
+            stamped(&got, u(1), keys::DETAILS),
+            Some((Some("mine".into()), 500))
+        );
+        assert_eq!(stamped(&got, u(1), legacy::DETAILS), Some((None, 500)));
+        // Untouched here: the epoch.
+        assert_eq!(
+            stamped(&got, u(1), keys::ORDER),
+            Some((Some("a0".into()), 0))
+        );
+        assert_eq!(stamped(&got, u(1), legacy::ORDER), Some((None, 0)));
+        // The day's keys go with the day.
+        assert_eq!(stamped(&got, u(1), keys::ALLDAY).unwrap().1, 700);
+        assert_eq!(stamped(&got, u(1), SCHEDULED).unwrap().1, 700);
+        // With no local writes, it is `plan` at the epoch.
+        let none = plan_at_epoch(&all, NY, &LocalWrites::new());
+        let plain = plan(&all, NY);
+        assert_eq!(none.len(), plain.len());
+        for ((u1, c1), (u2, c2)) in none.iter().zip(&plain) {
+            assert_eq!(u1, u2);
+            let c1: Changes = c1
+                .iter()
+                .map(|(k, v, t)| {
+                    assert_eq!(t.timestamp(), 0);
+                    (k.clone(), v.clone())
+                })
+                .collect();
+            assert_eq!(&c1, c2);
+        }
+    }
+
+    #[test]
+    fn epoch_plan_carries_local_removals_to_the_new_keys() {
+        // Unstarred, notes cleared and repeat stopped on this 0.7 replica.
+        let all = HashMap::from([
+            (u(1), map(&[("description", "t"), ("status", "pending")])),
+            (u(9), map(&[("status", "prio-meta"), (legacy::SCHEMA, "2")])),
+        ]);
+        let local = writes(&[
+            (u(1), legacy::STARRED_AT, 300, None),
+            (u(1), legacy::DETAILS, 400, Some("")),
+            (u(1), legacy::REPEAT, 500, None),
+            (u(1), legacy::REPEAT_COUNT, 500, None),
+            // A removal later undone by a set leaves nothing to clear.
+            (u(1), legacy::ORDER, 600, Some("a0")),
+        ]);
+        let got = plan_at_epoch(&all, NY, &local);
+        assert_eq!(stamped(&got, u(1), keys::STARRED_AT), Some((None, 300)));
+        assert_eq!(stamped(&got, u(1), keys::DETAILS), Some((None, 400)));
+        for k in [ITER, ITER_TYPE, ITER_COUNT] {
+            assert_eq!(stamped(&got, u(1), k), Some((None, 500)), "{k}");
+        }
+        assert_eq!(
+            stamped(&got, u(1), STATUS),
+            Some((Some("pending".into()), 500))
+        );
+        assert_eq!(stamped(&got, u(1), keys::ORDER), None);
+    }
+
+    #[test]
+    fn epoch_plan_stamps_the_dependency_mirror_with_the_childs_parent_edit() {
+        let parent = u(1);
+        let kid = u(2);
+        let all = HashMap::from([
+            (parent, map(&[("description", "p"), ("status", "pending")])),
+            (
+                kid,
+                map(&[
+                    ("description", "k"),
+                    ("status", "pending"),
+                    (legacy::PARENT, &parent.to_string()),
+                ]),
+            ),
+        ]);
+        let local = writes(&[(kid, legacy::PARENT, 800, Some(&parent.to_string()))]);
+        let got = plan_at_epoch(&all, NY, &local);
+        assert_eq!(stamped(&got, kid, keys::PARENT).unwrap().1, 800);
+        assert_eq!(
+            stamped(&got, parent, &format!("{DEP_PREFIX}{kid}"))
+                .unwrap()
+                .1,
+            800
+        );
+        assert_eq!(stamped(&got, parent, DEPENDS).unwrap().1, 800);
     }
 
     /// 2026-01-20 12:00 and 00:00 in New York.
