@@ -145,32 +145,26 @@ fn move_day_keys(
     successor: &mut HashMap<String, String>,
     tz: chrono_tz::Tz,
 ) {
-    let get = |m: &HashMap<String, String>, k: &str| m.get(k).map(String::clone);
+    fn get<'a>(m: &'a HashMap<String, String>, k: &str) -> Option<&'a str> {
+        m.get(k).map(String::as_str)
+    }
     let day = |s: &str| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok();
     let local = |m: &HashMap<String, String>, k: &str| {
         date(m, k).map(|t| t.with_timezone(&tz).date_naive())
     };
     let moved = |key: &str, stamp: &str, shown: Option<NaiveDate>| {
-        let old = get(completed, key).as_deref().and_then(day)?;
+        let old = get(completed, key).and_then(day)?;
         if shown != Some(old) {
             return None;
         }
         let by = local(successor, stamp)? - local(completed, stamp)?;
         Some((old + by).format("%Y-%m-%d").to_string())
     };
-    let shown_when = match decode_when(
-        get(completed, "scheduled").as_deref(),
-        get(completed, ALLDAY).as_deref(),
-        tz,
-    ) {
+    let shown_when = match decode_when(get(completed, "scheduled"), get(completed, ALLDAY), tz) {
         Some(When::AllDay(d)) => Some(d),
         _ => None,
     };
-    let shown_deadline = decode_deadline(
-        get(completed, "due").as_deref(),
-        get(completed, DEADLINE).as_deref(),
-        tz,
-    );
+    let shown_deadline = decode_deadline(get(completed, "due"), get(completed, DEADLINE), tz);
     let updates = [
         (ALLDAY, moved(ALLDAY, "scheduled", shown_when)),
         (DEADLINE, moved(DEADLINE, "due", shown_deadline)),

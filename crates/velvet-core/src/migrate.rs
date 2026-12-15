@@ -298,7 +298,7 @@ fn sources(key: &str) -> &'static [&'static str] {
     }
 }
 
-/// The keys a schema 2 key's removal clears in schema 3. Removing `prio.repeat`
+/// The keys a schema 2 key's removal clears in schema 3. Removing the repeat rule
 /// also ends the iterative status, which [`plan_at_epoch`] handles itself.
 fn twins_of_removed(old: &str) -> &'static [&'static str] {
     if let Some((_, new)) = RENAMES.iter().find(|(o, _)| *o == old) {
