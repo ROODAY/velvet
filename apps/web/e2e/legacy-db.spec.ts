@@ -9,7 +9,7 @@ const META = "541ba0fa-68a3-541e-8651-0ff9a98bcca1";
 const FROM_PRIO = "00000000-0000-4000-8000-000000000001";
 const ALREADY = "00000000-0000-4000-8000-000000000002";
 
-type Seed = { prio?: boolean; settings?: boolean; wipePending?: boolean; velvet?: boolean };
+type Seed = { prio?: boolean; settings?: boolean; wipePending?: boolean; velvet?: boolean; velvetReplicaOnly?: boolean };
 
 /** Writes 0.7-era databases (and optionally a Velvet one) from a same-origin page the app doesn't run on. */
 async function seed(page: Page, what: Seed) {
@@ -102,8 +102,10 @@ async function seed(page: Page, what: Seed) {
             ALREADY,
           ),
         );
-        const s = await open("velvet-settings", (db) => db.createObjectStore("kv"));
-        await write(s, ["kv"], (tx) => tx.objectStore("kv").put("local", "mode"));
+        if (!what.velvetReplicaOnly) {
+          const s = await open("velvet-settings", (db) => db.createObjectStore("kv"));
+          await write(s, ["kv"], (tx) => tx.objectStore("kv").put("local", "mode"));
+        }
       }
     },
     { what, META, FROM_PRIO, ALREADY },
@@ -168,4 +170,29 @@ test("an old database is kept when Velvet already holds data", async ({ freshPag
   const names = await databases(page);
   expect(names).toContain("prio");
   expect(names).toContain("prio-settings");
+});
+
+test("the old settings stay with an old replica that is kept", async ({ freshPage: page }) => {
+  await seed(page, { prio: true, settings: true, velvet: true, velvetReplicaOnly: true });
+  await openApp(page, { paired: false });
+  await expect.poll(() => openTasks(page), { timeout: 15_000 }).toEqual([["already in Velvet", ""]]);
+  const names = await databases(page);
+  expect(names).toContain("prio");
+  expect(names).toContain("prio-settings");
+  // Not copied: the new settings database is the one the engine created, not the old settings.
+  const old = await page.evaluate(
+    () =>
+      new Promise<unknown>((resolve, reject) => {
+        const r = indexedDB.open("prio-settings");
+        r.onerror = () => reject(r.error);
+        r.onsuccess = () => {
+          const g = r.result.transaction("kv").objectStore("kv").get("mode");
+          g.onsuccess = () => {
+            r.result.close();
+            resolve(g.result);
+          };
+        };
+      }),
+  );
+  expect(old).toBe("local");
 });

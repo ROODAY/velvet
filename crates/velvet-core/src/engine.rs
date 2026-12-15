@@ -675,7 +675,6 @@ async fn run_owner<S, F, Fut, W, WFut>(
     }
 }
 
-/// Handles messages in arrival order until every `Engine` handle is gone.
 /// What to log about the migration after a sync: the failure when it is new
 /// (`logged` is the one logged last), a note when it has cleared, else nothing.
 fn migration_note(now: Option<&str>, logged: &mut Option<String>) -> Option<String> {
@@ -706,6 +705,7 @@ fn log_warning(text: &str) {
     eprintln!("{text}");
 }
 
+/// Handles messages in arrival order until every `Engine` handle is gone.
 async fn owner_loop<S, F, Fut, W, WFut>(
     mut store: Store<S>,
     mut rx: mpsc::UnboundedReceiver<Msg>,

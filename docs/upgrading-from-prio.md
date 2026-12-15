@@ -26,6 +26,8 @@ step 3. After that, these copies are the only way back to Prio 0.7.
    - Android: open the Prio app and wait until it shows synced.
    - Web: open each browser tab that has Prio, check that it shows synced,
      then close every Prio tab.
+   - Taskwarrior: run `task sync` on every machine whose Taskwarrior replica
+     is synced to Prio.
 
    From here on, make no changes on a Prio 0.7 device. A change that isn't
    synced yet when another device opens Velvet can be overwritten by the
@@ -123,8 +125,9 @@ included.
    missing. `velvet taskwarrior` replaces that line, and its comment, with
    the new one. It asks first; `--yes` skips the question. It also writes the
    settings that hide Velvet's lists and settings from Taskwarrior's reports.
-3. Run `task diag`. It must run without a "Could not read include file"
-   error, and the include it lists must be the one in `velvet-cli`.
+3. Check the include: `grep include ~/.taskrc` (or your taskrc path) must show
+   the one in `velvet-cli`, and `task diag` must run without "Could not read
+   include file".
 
 Then open the data. This is the first migrating open, so step 1 must be done:
 
@@ -166,10 +169,10 @@ copies that browser's Prio data (tasks and sign-in) to Velvet's own names,
 checks the copy, and only then deletes the Prio copy. A browser that was
 signed in to Prio normally stays signed in.
 
-If it shows the welcome screen instead, sign in again: choose **Sign in** and
-use your password and the 24 words, or **Set up with a code** from another
-signed-in device (**Settings -> Account and devices -> Set up another
-device**). Check that the lists match what the other devices show.
+If it shows the welcome screen instead, choose **Set up with a code** and use
+a setup code from another signed-in device (**Settings -> Account and devices
+-> Set up another device**, or `velvet pair`). Check that the lists match what
+the other devices show.
 
 ## 5. Install and pair the new Android app
 

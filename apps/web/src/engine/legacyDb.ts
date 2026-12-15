@@ -254,7 +254,8 @@ export async function migrateLegacyDatabases(idb: IDBFactory | undefined = globa
     return;
   }
   const replica = await moveDatabase(idb, PRIO, "velvet");
-  await moveDatabase(idb, PRIO_SETTINGS, "velvet-settings");
+  // The settings belong to the replica: when the old replica is kept, the old settings stay with it.
+  if (replica !== "kept") await moveDatabase(idb, PRIO_SETTINGS, "velvet-settings");
   // Without the flag, the backup is a settled wipe's leftover (0.7 deleted those at its next open).
   if (replica !== "kept") await deleteDb(idb, PRIO_WIPE_BAK);
 }
