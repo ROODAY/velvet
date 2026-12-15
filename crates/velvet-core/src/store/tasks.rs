@@ -109,14 +109,12 @@ impl<S: Storage> Store<S> {
         &mut self,
         ops: &mut Operations,
         parent: TaskId,
-        child: TaskId,
+        children: &[TaskId],
         add: bool,
     ) -> Result<()> {
         let Some(mut data) = self.load_data(parent.0).await? else {
             return Ok(());
         };
-        let key = format!("{DEP_PREFIX}{}", child.0);
-        let child = child.0.to_string();
         let mut ids: Vec<String> = data
             .get(DEPENDS)
             .unwrap_or("")
@@ -124,18 +122,22 @@ impl<S: Storage> Store<S> {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .collect();
-        if add {
-            if data.get(&key) != Some("x") {
-                data.update(key, Some("x".to_string()), ops);
+        for child in children {
+            let key = format!("{DEP_PREFIX}{}", child.0);
+            let child = child.0.to_string();
+            if add {
+                if data.get(&key) != Some("x") {
+                    data.update(key, Some("x".to_string()), ops);
+                }
+                if !ids.contains(&child) {
+                    ids.push(child);
+                }
+            } else {
+                if data.has(&key) {
+                    data.update(key, None, ops);
+                }
+                ids.retain(|s| *s != child);
             }
-            if !ids.contains(&child) {
-                ids.push(child);
-            }
-        } else {
-            if data.has(&key) {
-                data.update(key, None, ops);
-            }
-            ids.retain(|s| *s != child);
         }
         let joined = ids.join(",");
         let want = (!joined.is_empty()).then_some(joined);
@@ -198,7 +200,7 @@ impl<S: Storage> Store<S> {
         let mut data = TaskData::create(id.0, &mut ops);
         write_task_fields(&mut data, &rec, None, self.tz, &mut ops);
         if let Some(p) = parent {
-            self.mirror(&mut ops, p, id, true).await?;
+            self.mirror(&mut ops, p, &[id], true).await?;
         }
         self.commit(ops).await?;
         Ok(id)
@@ -313,10 +315,10 @@ impl<S: Storage> Store<S> {
         self.put(&mut ops, &prev, &rec).await?;
         if prev.parent != to.parent {
             if let Some(old) = prev.parent {
-                self.mirror(&mut ops, old, id, false).await?;
+                self.mirror(&mut ops, old, &[id], false).await?;
             }
             if let Some(new) = to.parent {
-                self.mirror(&mut ops, new, id, true).await?;
+                self.mirror(&mut ops, new, &[id], true).await?;
             }
         }
         for child in self.subtasks_of(id) {
@@ -454,7 +456,7 @@ impl<S: Storage> Store<S> {
             .is_some_and(|p| p.status == TaskStatus::Completed);
         if parent_done {
             if let Some(p) = prev.parent {
-                self.mirror(&mut ops, p, id, false).await?;
+                self.mirror(&mut ops, p, &[id], false).await?;
             }
             rec.parent = None;
             let siblings = self.open_siblings(&prev.list, None);
@@ -502,6 +504,7 @@ impl<S: Storage> Store<S> {
         let prev = self.live_task(id)?;
         let mut ops = self.begin();
         let now = Utc::now();
+        // A deleted parent keeps its own dep_*/depends, as in Taskwarrior.
         for old in std::iter::once(prev.clone()).chain(self.subtasks_of(id)) {
             let mut rec = old.clone();
             rec.status = TaskStatus::Deleted;
@@ -511,7 +514,7 @@ impl<S: Storage> Store<S> {
         }
         // A deleted subtask leaves its parent's dependencies.
         if let Some(p) = prev.parent {
-            self.mirror(&mut ops, p, id, false).await?;
+            self.mirror(&mut ops, p, &[id], false).await?;
         }
         self.commit(ops).await
     }
@@ -534,6 +537,20 @@ impl<S: Storage> Store<S> {
             let mut rec = old.clone();
             rec.status = TaskStatus::Deleted;
             self.put(&mut ops, old, &rec).await?;
+        }
+        // Completed subtasks of a surviving parent leave its dependencies.
+        let gone: Vec<TaskId> = done.iter().map(|t| t.id).collect();
+        let mut by_parent: Vec<(TaskId, Vec<TaskId>)> = Vec::new();
+        for old in &done {
+            if let Some(p) = old.parent.filter(|p| !gone.contains(p)) {
+                match by_parent.iter_mut().find(|(q, _)| *q == p) {
+                    Some((_, v)) => v.push(old.id),
+                    None => by_parent.push((p, vec![old.id])),
+                }
+            }
+        }
+        for (p, kids) in by_parent {
+            self.mirror(&mut ops, p, &kids, false).await?;
         }
         self.commit(ops).await?;
         Ok(done.len())
@@ -2112,5 +2129,42 @@ mod tests {
         let m = map_of(&mut s, p).await;
         assert_eq!(m.get(&dep(c)).map(String::as_str), Some("x"));
         assert_eq!(m["depends"], c.0.to_string());
+    }
+
+    #[tokio::test]
+    async fn delete_completed_removes_mirror() {
+        let mut s = mem_store(TZ).await;
+        let p = s.add_task(new("p")).await.unwrap();
+        let c = s.add_task(sub(p, "c")).await.unwrap();
+        let c2 = s.add_task(sub(p, "c2")).await.unwrap();
+        set_raw(&mut s, p, "dep_other", Some("x")).await;
+        let d = map_of(&mut s, p).await["depends"].clone();
+        set_raw(&mut s, p, "depends", Some(&format!("other,{d}"))).await;
+        s.complete(c).await.unwrap();
+        s.complete(c2).await.unwrap();
+        assert_eq!(s.delete_completed(&ListKey::MyTasks).await.unwrap(), 2);
+        let m = map_of(&mut s, p).await;
+        assert!(!m.contains_key(&dep(c)) && !m.contains_key(&dep(c2)));
+        assert_eq!(m["depends"], "other");
+        assert!(m.contains_key("dep_other"));
+    }
+
+    #[tokio::test]
+    async fn move_between_parents_moves_mirror_in_one_undo() {
+        let mut s = mem_store(TZ).await;
+        let p1 = s.add_task(new("p1")).await.unwrap();
+        let p2 = s.add_task(new("p2")).await.unwrap();
+        let c = s.add_task(sub(p1, "c")).await.unwrap();
+        s.move_task(c, move_to(ListKey::MyTasks, Some(p2), None))
+            .await
+            .unwrap();
+        let m1 = map_of(&mut s, p1).await;
+        assert!(!m1.contains_key(&dep(c)) && !m1.contains_key("depends"));
+        let m2 = map_of(&mut s, p2).await;
+        assert_eq!(m2.get(&dep(c)).map(String::as_str), Some("x"));
+        assert_eq!(m2["depends"], c.0.to_string());
+        assert!(s.undo().await.unwrap());
+        assert!(map_of(&mut s, p1).await.contains_key(&dep(c)));
+        assert!(!map_of(&mut s, p2).await.contains_key(&dep(c)));
     }
 }
