@@ -149,6 +149,14 @@ fn when_date(when: &When, tz: Tz) -> NaiveDate {
 /// creates the next one at once; it stays out of the lists until its day. The
 /// first instance shows whatever its date.
 fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
+    own_hidden(index, t, today, now)
+        // A subtask goes with its parent: the whole family waits together.
+        || t.parent
+            .and_then(|p| index.tasks.get(&p))
+            .is_some_and(|p| own_hidden(index, p, today, now))
+}
+
+fn own_hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
     t.status == TaskStatus::Open
         && (t.wait.is_some_and(|w| w > now)
             || (t.iter.is_some()
@@ -430,7 +438,12 @@ pub fn reminders(
             // A task still waiting at its fire time is not reminded; judged at
             // the fire time (not the clock), so a reminder planned ahead for
             // after the wait is kept.
-            if t.wait.is_some_and(|w| w > fire_at) {
+            let waits = |t: &TaskRecord| t.wait.is_some_and(|w| w > fire_at);
+            if waits(t)
+                || t.parent
+                    .and_then(|p| index.tasks.get(&p))
+                    .is_some_and(waits)
+            {
                 return None;
             }
             // A repeat successor is hidden from views until its day, but its
@@ -1332,5 +1345,28 @@ mod tests {
             reminders(&idx, now, now + Duration::hours(3), None).len(),
             1
         );
+    }
+
+    #[test]
+    fn waiting_parent_hides_its_subtasks() {
+        let now = ts(1_700_000_000);
+        let mut p = task(1, "parent", ListKey::MyTasks);
+        p.wait = Some(now + Duration::days(1));
+        p.starred_at = Some(ts(1_600_000_000));
+        let mut c = task(2, "child", ListKey::MyTasks);
+        c.parent = Some(TaskId(u(1)));
+        c.starred_at = Some(ts(1_600_000_000));
+        c.when = Some(When::At(now + Duration::hours(2)));
+        let idx = build(vec![p, c, task(3, "other", ListKey::MyTasks)], vec![], None);
+        let day = now.date_naive();
+        let v = list_view(&idx, &ListKey::MyTasks, day, now).unwrap();
+        assert_eq!(titles(&v), vec!["other"]);
+        assert_eq!(v.list.open_count, 1);
+        assert_eq!(lists(&idx, day, now)[0].open_count, 1);
+        assert!(starred_view(&idx, day, now).is_empty());
+        assert!(reminders(&idx, now, now + Duration::hours(3), None).is_empty());
+        // Once the parent's wait passes, the child is back.
+        let later = now + Duration::days(2);
+        assert_eq!(lists(&idx, day, later)[0].open_count, 3);
     }
 }
