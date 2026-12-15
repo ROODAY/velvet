@@ -3,8 +3,9 @@ name: CI
 # The repo is public, so standard runners are free. The ios job runs only when
 # started by hand (workflow_dispatch); iOS work is deferred.
 on:
+  # No path filter here: `ci-ok` is a required check, so it must report on
+  # every pull request. Documentation-only ones skip the real jobs (`changes`).
   pull_request:
-    paths-ignore: ["docs/**", "**/*.md"]
   push:
     branches: [main, "rewrite/**"]
     # A release tag (vX.Y.Z) publishes the web and push images as X.Y.Z, X.Y
@@ -26,8 +27,9 @@ env:
 
 jobs:
   core:
+    needs: changes
     # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,8 +80,9 @@ jobs:
           git diff --exit-code
 
   wasm:
+    needs: changes
     # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,8 +111,9 @@ jobs:
           AR_wasm32_unknown_unknown: llvm-ar
 
   perf:
+    needs: changes
     # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -125,8 +129,9 @@ jobs:
           grep -Eq 'test result: ok\. [1-9][0-9]* passed' perf.log
 
   web:
+    needs: changes
     # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -168,8 +173,9 @@ jobs:
   # one worker, 21 of the web job's 25 minutes). The web job above keeps the
   # fast checks.
   web-e2e:
+    needs: changes
     # Tags only publish the web image; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -230,6 +236,9 @@ jobs:
             apps/web/test-results
 
   web-image:
+    needs: changes
+    # Tags skip `changes` but still publish the image.
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -334,6 +343,9 @@ jobs:
           cache-from: type=gha
 
   server-image:
+    needs: changes
+    # Tags skip `changes` but still publish the image.
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -414,8 +426,9 @@ jobs:
           cache-from: type=gha,scope=prio-server
 
   mobile:
+    needs: changes
     # Tags only publish the images; main already tested the commit.
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     steps:
       # Rust for four Android targets plus the release APKs exhaust the
@@ -555,21 +568,23 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/*.apk --title "Prio $ver" --generate-notes --verify-tag
           fi
 
-  # Whether the Android app could be affected, for the emulator job. Pushes
-  # and manual runs always say yes; a pull request only when its merge commit
-  # differs from the base (the merge's first parent) in one of these paths.
+  # `code`: whether anything but documentation changed, for all the test jobs.
+  # `app`: whether the Android app could be affected, for the emulator job.
+  # Pushes and manual runs always say yes; a pull request only when its merge
+  # commit differs from the base (the merge's first parent) in those paths.
   changes:
     # Tags only publish the images; main already tested the commit.
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     outputs:
       app: ${{ steps.diff.outputs.app }}
+      code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
-      - name: Does the change touch the app?
+      - name: What does the change touch?
         id: diff
         shell: bash
         env:
@@ -577,11 +592,14 @@ jobs:
         run: |
           if [ "$EVENT" != pull_request ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # A failed diff runs the emulator job rather than skipping it.
-          if ! changed="$(git diff --name-only HEAD^1 HEAD)"; then
+          # A failed diff runs the jobs rather than skipping them. Without
+          # --no-renames, code moved into docs/ would look like documentation.
+          if ! changed="$(git diff --name-only --no-renames HEAD^1 HEAD)"; then
             echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "$changed"
@@ -589,6 +607,11 @@ jobs:
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
             echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -z "$changed" ] || grep -Evq '^docs/|\.md$' <<< "$changed"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
   android-emulator:
@@ -791,6 +814,27 @@ jobs:
             ${{ runner.temp }}/test.log
             ${{ runner.temp }}/prio-server.log
           if-no-files-found: ignore
+
+  # The one check that the ruleset on main requires. Add every new test job to
+  # `needs`. A skipped job passes only when `changes` said to skip it.
+  ci-ok:
+    needs: [changes, core, wasm, perf, web, web-e2e, web-image, server-image, mobile, android-emulator]
+    if: ${{ always() && !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Did every needed job pass?
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '
+            .changes.outputs as $c
+            | to_entries
+            | all(.value.result == "success"
+                or (.value.result == "skipped" and .key != "changes"
+                  and ($c.code == "false" or (.key == "android-emulator" and $c.app == "false"))))
+          ' <<< "$NEEDS"
 
   ios:
     # Manual only (Actions → CI → Run workflow): macOS minutes cost 10×, and
