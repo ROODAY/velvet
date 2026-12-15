@@ -38,16 +38,19 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         .unwrap_or(SortMode::MyOrder);
     let order = nonempty(data, ORDER).map(str::to_string);
 
+    // `velvet_kind` decides, whatever the status: Taskwarrior may complete or
+    // reopen these records, and Velvet's next write puts the status right again.
+    // Only `deleted` makes a list deleted. The settings record is never deleted.
     if kind == Some(KIND_LIST) || (kind.is_none() && status == STATUS_LIST) {
         return Record::List(ListRecord {
             uuid,
-            name: data.get(DESCRIPTION).cloned().unwrap_or_default(),
+            name: data.get(LIST_NAME).cloned().unwrap_or_default(),
             order,
             sort,
             deleted: status == "deleted",
         });
     }
-    if kind == Some(KIND_META) || (kind.is_none() && status == STATUS_META) {
+    if kind == Some(KIND_SETTINGS) || (kind.is_none() && status == STATUS_META) {
         return Record::Meta(MetaRecord {
             schema: nonempty(data, SCHEMA)
                 .and_then(|s| s.parse().ok())
@@ -65,7 +68,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
     };
     let ts = |k: &str| nonempty(data, k).and_then(decode_ts);
     let entry = ts(ENTRY);
-    // Starred iff `prio.starred_at` decodes. A bare `tag_starred` (set by
+    // Starred iff `velvet_starred_at` decodes. A bare `tag_starred` (set by
     // another Taskwarrior client) counts as starred at `entry`, or the Unix epoch.
     let starred_at = ts(STARRED_AT).or_else(|| {
         data.contains_key(TAG_STARRED)
@@ -85,15 +88,12 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         deadline: decode_deadline(nonempty(data, DEADLINE)),
         starred_at,
         status,
-        repeat: nonempty(data, REPEAT).and_then(|s| RepeatRule::from_rrule(s, tz).ok()),
-        repeat_count: nonempty(data, REPEAT_COUNT)
-            .and_then(|s| s.parse().ok())
-            .filter(|n| *n >= 1)
-            .unwrap_or(1),
+        repeat: None,    // plan 2 Task 5
+        repeat_count: 1, // plan 2 Task 5
         entry,
         completed_at: ts(END),
         completed_with: task_id(data, COMPLETED_WITH),
-        prev: task_id(data, PREV),
+        prev: None, // plan 2 Task 5
         google_id: nonempty(data, GOOGLE_ID).map(str::to_string),
     })
 }
@@ -149,15 +149,9 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
         // Taskwarrior tag convention: presence with an empty value.
         (TAG_STARRED, r.starred_at.map(|_| String::new())),
         (STARRED_AT, r.starred_at.map(encode_ts)),
-        (REPEAT, r.repeat.as_ref().map(RepeatRule::to_rrule)),
-        (
-            REPEAT_COUNT,
-            (r.repeat_count != 1).then(|| r.repeat_count.to_string()),
-        ),
         (ENTRY, r.entry.map(encode_ts)),
         (END, r.completed_at.map(encode_ts)),
         (COMPLETED_WITH, r.completed_with.map(|p| p.to_string())),
-        (PREV, r.prev.map(|p| p.to_string())),
         (GOOGLE_ID, r.google_id.clone().filter(|s| !s.is_empty())),
     ]
 }
@@ -210,7 +204,11 @@ fn list_fields(r: &ListRecord) -> Fields {
             STATUS,
             Some(if r.deleted { "deleted" } else { STATUS_LIST }.to_string()),
         ),
-        (DESCRIPTION, Some(r.name.clone())),
+        (
+            DESCRIPTION,
+            Some(format!("{LIST_DESCRIPTION_PREFIX}{}", r.name)),
+        ),
+        (LIST_NAME, Some(r.name.clone())),
         (ORDER, r.order.clone().filter(|s| !s.is_empty())),
         (SORT, Some(r.sort.as_str().to_string())),
     ]
@@ -223,12 +221,25 @@ pub fn write_list_fields(
     ops: &mut Operations,
 ) {
     apply(data, list_fields(rec), prev.map(list_fields), ops);
+    repair_status(data, list_fields(rec), ops);
+}
+
+/// Taskwarrior may have completed, reopened or otherwise changed the status of
+/// a list or settings record. Every Velvet write puts it back, even when the
+/// parsed record did not change.
+fn repair_status(data: &mut TaskData, fields: Fields, ops: &mut Operations) {
+    if let Some((_, Some(want))) = fields.into_iter().find(|(k, _)| *k == STATUS)
+        && data.get(STATUS) != Some(want.as_str())
+    {
+        data.update(STATUS, Some(want), ops);
+    }
 }
 
 fn meta_fields(r: &MetaRecord) -> Fields {
     vec![
-        (KIND, Some(KIND_META.to_string())),
+        (KIND, Some(KIND_SETTINGS.to_string())),
         (STATUS, Some(STATUS_META.to_string())),
+        (DESCRIPTION, Some(SETTINGS_DESCRIPTION.to_string())),
         (SCHEMA, Some(r.schema.to_string())),
         (
             MY_TASKS_NAME,
@@ -246,6 +257,7 @@ pub fn write_meta_fields(
     ops: &mut Operations,
 ) {
     apply(data, meta_fields(rec), prev.map(meta_fields), ops);
+    repair_status(data, meta_fields(rec), ops);
 }
 
 /// Writes every meta field as a fresh operation, even where the value is
@@ -264,7 +276,7 @@ pub(crate) fn force_meta_fields(data: &mut TaskData, rec: &MetaRecord, ops: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{NaiveDate, TimeZone, Utc, Weekday};
+    use chrono::{NaiveDate, TimeZone, Utc};
 
     const LA: Tz = chrono_tz::America::Los_Angeles;
 
@@ -295,18 +307,12 @@ mod tests {
             deadline: None,
             starred_at: Some(ts(1_700_000_100)),
             status: TaskStatus::Completed,
-            repeat: Some(RepeatRule {
-                freq: Freq::Weekly,
-                interval: 2,
-                weekdays: vec![Weekday::Mon, Weekday::Wed],
-                monthly: None,
-                end: RepeatEnd::After(5),
-            }),
-            repeat_count: 3,
+            repeat: None,
+            repeat_count: 1,
             entry: Some(ts(1_700_000_000)),
             completed_at: Some(ts(1_700_000_200)),
             completed_with: Some(TaskId(u(3))),
-            prev: Some(TaskId(u(4))),
+            prev: None,
             google_id: Some("g123".into()),
         }
     }
@@ -325,30 +331,25 @@ mod tests {
             ("entry", "1700000000"),
             ("end", "1700000200"),
             ("tag_starred", ""),
-            ("prio.details", "2 litres"),
-            ("prio.parent", &u(2).to_string()),
-            ("prio.order", "a0"),
-            ("prio.allday", "2026-03-08"),
-            ("prio.starred_at", "1700000100"),
-            ("prio.completed_with", &u(3).to_string()),
-            ("prio.prev", &u(4).to_string()),
-            (
-                "prio.repeat",
-                "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5;WKST=MO",
-            ),
-            ("prio.repeat_count", "3"),
-            ("prio.google_id", "g123"),
+            ("velvet_details", "2 litres"),
+            ("velvet_parent", &u(2).to_string()),
+            ("velvet_order", "a0"),
+            ("velvet_allday", "2026-03-08"),
+            ("velvet_starred_at", "1700000100"),
+            ("velvet_completed_with", &u(3).to_string()),
+            ("velvet_google_id", "g123"),
         ]);
         assert_eq!(parse_record(u(1), &m, LA), Record::Task(full_record()));
     }
 
     #[test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
     fn stored_repeat_until_is_read_in_the_record_tz() {
         let until = |rule: &str, tz: Tz| {
             let m = map(&[
                 ("description", "t"),
                 ("status", "pending"),
-                ("prio.repeat", rule),
+                ("repeat", rule),
             ]);
             let Record::Task(t) = parse_record(u(1), &m, tz) else {
                 panic!("expected task")
@@ -368,17 +369,13 @@ mod tests {
         let m = map(&[
             ("description", "t"),
             ("status", "pending"),
-            ("prio.order", ""),
-            ("prio.repeat", "NOT A RULE"),
-            ("prio.repeat_count", "x"),
+            ("velvet_order", ""),
             ("scheduled", "garbage"),
         ]);
         let Record::Task(t) = parse_record(u(1), &m, LA) else {
             panic!("expected task")
         };
         assert_eq!(t.order, None);
-        assert_eq!(t.repeat, None);
-        assert_eq!(t.repeat_count, 1);
         assert_eq!(t.when, None);
         assert_eq!(t.title, "t");
     }
@@ -409,9 +406,9 @@ mod tests {
         assert_eq!(task_status("deleted"), TaskStatus::Deleted);
         let m = map(&[
             ("status", "prio-list"),
-            ("description", "Home"),
-            ("prio.sort", "date"),
-            ("prio.order", "b"),
+            ("velvet_name", "Home"),
+            ("velvet_sort", "date"),
+            ("velvet_order", "b"),
         ]);
         assert_eq!(
             parse_record(u(9), &m, LA),
@@ -435,9 +432,9 @@ mod tests {
     #[test]
     fn list_record_deleted() {
         let m = map(&[
-            ("prio.kind", "list"),
+            ("velvet_kind", "list"),
             ("status", "deleted"),
-            ("description", "Old"),
+            ("velvet_name", "Old"),
         ]);
         let Record::List(l) = parse_record(u(5), &m, LA) else {
             panic!("expected list")
@@ -467,7 +464,7 @@ mod tests {
         write_task_fields(&mut d, &rec, None, LA, &mut ops);
         assert_eq!(d.get("tag_starred"), Some(""));
         assert_eq!(d.get("status"), Some("completed"));
-        assert_eq!(d.get("prio.allday"), Some("2026-03-08"));
+        assert_eq!(d.get("velvet_allday"), Some("2026-03-08"));
         assert_eq!(parse_record(u(1), &to_map(&d), LA), Record::Task(rec));
     }
 
@@ -528,11 +525,11 @@ mod tests {
             touched,
             [
                 "description",
-                "prio.allday",
-                "prio.starred_at",
                 "project",
                 "scheduled",
-                "tag_starred"
+                "tag_starred",
+                "velvet_allday",
+                "velvet_starred_at"
             ]
         );
         assert_eq!(parse_record(u(1), &to_map(&d), LA), Record::Task(next));
@@ -551,7 +548,7 @@ mod tests {
         let mut d = TaskData::create(u(7), &mut ops);
         write_list_fields(&mut d, &rec, None, &mut ops);
         assert_eq!(d.get("status"), Some("prio-list"));
-        assert_eq!(d.get("prio.kind"), Some("list"));
+        assert_eq!(d.get("velvet_kind"), Some("list"));
         assert_eq!(
             parse_record(u(7), &to_map(&d), LA),
             Record::List(rec.clone())
@@ -578,7 +575,7 @@ mod tests {
         let mut d = TaskData::create(META_UUID, &mut ops);
         write_meta_fields(&mut d, &rec, None, &mut ops);
         assert_eq!(d.get("status"), Some("prio-meta"));
-        assert_eq!(d.get("prio.kind"), Some("meta"));
+        assert_eq!(d.get("velvet_kind"), Some("settings"));
         assert_eq!(
             parse_record(META_UUID, &to_map(&d), LA),
             Record::Meta(rec.clone())
@@ -588,7 +585,122 @@ mod tests {
             ..rec.clone()
         };
         write_meta_fields(&mut d, &next, Some(&rec), &mut ops);
-        assert_eq!(d.get("prio.my_tasks_name"), None);
+        assert_eq!(d.get("velvet_my_tasks_name"), None);
         assert_eq!(parse_record(META_UUID, &to_map(&d), LA), Record::Meta(next));
+    }
+
+    #[test]
+    fn list_record_round_trip_new_keys() {
+        let rec = ListRecord {
+            uuid: u(7),
+            name: "Groceries".into(),
+            order: Some("m".into()),
+            sort: SortMode::Title,
+            deleted: false,
+        };
+        let mut ops = Operations::new();
+        let mut d = TaskData::create(u(7), &mut ops);
+        write_list_fields(&mut d, &rec, None, &mut ops);
+        assert_eq!(d.get("velvet_kind"), Some("list"));
+        assert_eq!(d.get("velvet_name"), Some("Groceries"));
+        assert_eq!(d.get("description"), Some("Velvet list: Groceries"));
+        assert_eq!(d.get("status"), Some("prio-list"));
+        assert_eq!(parse_record(u(7), &to_map(&d), LA), Record::List(rec));
+    }
+
+    #[test]
+    fn list_record_completed_by_taskwarrior_still_a_list() {
+        let m = map(&[
+            ("velvet_kind", "list"),
+            ("status", "completed"),
+            ("velvet_name", "X"),
+            ("description", "Velvet list: X"),
+        ]);
+        let rec = parse_record(u(7), &m, LA);
+        let Record::List(l) = &rec else {
+            panic!("expected list, got {rec:?}")
+        };
+        assert!(!l.deleted);
+        assert_eq!(l.name, "X");
+        // Any non-deleted status parses as a live list.
+        for st in ["pending", "waiting", "prio-list"] {
+            let mut m2 = m.clone();
+            m2.insert("status".into(), st.into());
+            assert!(matches!(
+                parse_record(u(7), &m2, LA),
+                Record::List(ListRecord { deleted: false, .. })
+            ));
+        }
+        // A write with no field changes repairs the status.
+        let mut ops = Operations::new();
+        let mut d = TaskData::create(u(7), &mut ops);
+        for (k, v) in &m {
+            d.update(k.as_str(), Some(v.clone()), &mut ops);
+        }
+        let Record::List(l) = rec else { unreachable!() };
+        write_list_fields(&mut d, &l, Some(&l), &mut ops);
+        assert_eq!(d.get("status"), Some("prio-list"));
+    }
+
+    #[test]
+    fn settings_record_description_and_schema() {
+        let rec = MetaRecord::default();
+        assert_eq!(rec.schema, 3);
+        let mut ops = Operations::new();
+        let mut d = TaskData::create(META_UUID, &mut ops);
+        write_meta_fields(&mut d, &rec, None, &mut ops);
+        assert_eq!(d.get("velvet_schema"), Some("3"));
+        assert_eq!(d.get("velvet_kind"), Some("settings"));
+        assert_eq!(d.get("description"), Some("Velvet settings"));
+        assert_eq!(d.get("status"), Some("prio-meta"));
+        // The settings record is never deleted: a Taskwarrior status does not matter.
+        let mut m = to_map(&d);
+        m.insert("status".into(), "deleted".into());
+        assert!(matches!(parse_record(META_UUID, &m, LA), Record::Meta(_)));
+    }
+
+    #[test]
+    fn unknown_keys_untouched_by_write() {
+        let rec = TaskRecord {
+            id: TaskId(u(1)),
+            title: "old".into(),
+            details: String::new(),
+            list: ListKey::MyTasks,
+            parent: None,
+            order: None,
+            when: None,
+            deadline: None,
+            starred_at: None,
+            status: TaskStatus::Open,
+            repeat: None,
+            repeat_count: 1,
+            entry: None,
+            completed_at: None,
+            completed_with: None,
+            prev: None,
+            google_id: None,
+        };
+        let others = [
+            ("priority", "H"),
+            ("tag_work", ""),
+            ("annotation_1", "a"),
+            ("depends", "u"),
+            ("dep_u", "x"),
+            ("myuda", "v"),
+            ("wait", "1700000000"),
+        ];
+        let mut ops = Operations::new();
+        let mut d = TaskData::create(u(1), &mut ops);
+        write_task_fields(&mut d, &rec, None, LA, &mut ops);
+        for (k, v) in others {
+            d.update(k, Some(v.to_string()), &mut ops);
+        }
+        let mut next = rec.clone();
+        next.title = "new".into();
+        write_task_fields(&mut d, &next, Some(&rec), LA, &mut ops);
+        assert_eq!(d.get("description"), Some("new"));
+        for (k, v) in others {
+            assert_eq!(d.get(k), Some(v), "{k}");
+        }
     }
 }

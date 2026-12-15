@@ -251,7 +251,7 @@ impl<S: Storage> Store<S> {
         Ok(())
     }
 
-    /// Creates the meta record (schema 2) if absent; rejects schema 1 data.
+    /// Creates the meta record (schema 3) if absent; rejects schema 1 data.
     /// Deliberately has no undo
     /// point, so it is never undoable.
     async fn ensure_meta(&mut self) -> Result<()> {
@@ -460,7 +460,7 @@ mod tests {
         let mut second = Store::open(open().await.unwrap(), TZ).await.unwrap();
         let n2 = second.replica.num_local_operations().await.unwrap();
         assert_eq!(n1, n2, "reopening must not write the meta record again");
-        assert_eq!(second.index().meta.schema, 2);
+        assert_eq!(second.index().meta.schema, 3);
         // Setup is not undoable.
         assert!(!second.undo().await.unwrap());
         assert!(
@@ -484,7 +484,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let open = || SqliteStorage::new(tmp.path(), AccessMode::ReadWrite, true);
         let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
-        assert_eq!(s.index().meta.schema, 2);
+        assert_eq!(s.index().meta.schema, 3);
         // Rewrite the stored meta record as schema 1, then reopen through `Store::open`.
         let mut ops = taskchampion::Operations::new();
         let mut data = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
@@ -540,7 +540,7 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_meta_with_non_meta_record_at_meta_uuid() {
-        use crate::keys::{KIND, KIND_META, META_UUID, STATUS};
+        use crate::keys::{KIND, KIND_SETTINGS, META_UUID, STATUS};
         let mut s = mem_store(TZ).await;
         // Turn the meta record into a plain pending task titled "x".
         let mut ops = taskchampion::Operations::new();
@@ -555,8 +555,8 @@ mod tests {
         s.ensure_meta().await.unwrap();
         s.refresh().await.unwrap();
         let after = s.replica.get_task_data(META_UUID).await.unwrap().unwrap();
-        assert_eq!(after.get(KIND), Some(KIND_META));
-        assert_eq!(s.index().meta.schema, 2);
+        assert_eq!(after.get(KIND), Some(KIND_SETTINGS));
+        assert_eq!(s.index().meta.schema, 3);
         let creates = s
             .replica
             .get_task_operations(META_UUID)

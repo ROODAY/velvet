@@ -31,8 +31,11 @@ ALLOW=(
   # Generated third-party text; only an unchangeable upstream name could appear here.
   '(^|/)(Cargo\.lock|package-lock\.json|pubspec\.lock)$|||.'
   # Frozen data format: task data keys (prio.<key>), list/meta record markers, backup format id.
-  '^crates/velvet-core/src/(keys|record|pairing|rejoin|views|export|reminders)\.rs$|||prio\.[a-z_]+|prio-(list|meta|export)'
-  '^crates/velvet-core/src/store/tasks\.rs$|||prio\.[a-z_]+'
+  '^crates/velvet-core/src/(keys|record|pairing|rejoin|views|export|reminders)\.rs$|||prio-(list|meta|export)'
+  # Only the legacy module in keys.rs names the old prio.<key> data keys (for the schema 3 migration).
+  '^crates/velvet-core/src/keys\.rs$|||"prio\.[a-z_]+";'
+  # The frozen namespace uuid is derived from this URL.
+  '^crates/velvet-core/src/keys\.rs$|||prio\.app/ns'
   # Persisted wipe markers and backup suffix (files on users disks) and their temp dirs in tests.
   '^crates/velvet-core/src/engine\.rs$|||prio-wipe'
   '^crates/velvet-cli/(src|tests)/[a-z_]+\.rs$|||prio-wipe'
@@ -65,7 +68,12 @@ while IFS= read -r hit; do
     if [[ $path =~ $pre ]] && printf '%s\n' "$text" | grep -q -E "$pat"; then ok=1; break; fi
   done
   if [[ $ok -eq 0 ]]; then echo "$hit"; bad=1; fi
-done < <(git grep -n -I -P "$PATTERN" -- . ':!tool/check-no-prio.sh' || true)
+done < <(
+  # git grep exits 1 when nothing matches (fine) and 2 or more on a real error.
+  rc=0
+  git grep -n -I -P "$PATTERN" -- . ':!tool/check-no-prio.sh' || rc=$?
+  if [[ $rc -ge 2 ]]; then echo "check-no-prio: git grep failed (status $rc)" >&2; echo "GREP-ERROR:0:git grep failed"; fi
+)
 
 if [[ $bad -ne 0 ]]; then
   echo "check-no-prio: leftover Prio names above. Rename them, or allowlist them in tool/check-no-prio.sh with a reason." >&2

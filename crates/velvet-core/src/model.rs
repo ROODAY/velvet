@@ -134,7 +134,7 @@ pub struct MetaRecord {
 impl Default for MetaRecord {
     fn default() -> Self {
         MetaRecord {
-            schema: 2,
+            schema: crate::keys::SCHEMA_VERSION,
             my_tasks_name: None,
             my_tasks_order: None,
             my_tasks_sort: SortMode::MyOrder,

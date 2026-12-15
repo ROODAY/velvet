@@ -8,7 +8,7 @@ use uuid::Uuid;
 pub const DESCRIPTION: &str = "description";
 pub const STATUS: &str = "status";
 pub const PROJECT: &str = "project";
-/// Mirror of `prio.deadline` (end of that day, local) for Taskwarrior; never read back.
+/// Mirror of `velvet_deadline` (end of that day, local) for Taskwarrior; never read back.
 pub const DUE: &str = "due";
 pub const SCHEDULED: &str = "scheduled";
 pub const END: &str = "end";
@@ -17,30 +17,64 @@ pub const ENTRY: &str = "entry";
 pub const MODIFIED: &str = "modified";
 pub const TAG_STARRED: &str = "tag_starred";
 
-pub const DETAILS: &str = "prio.details";
-pub const PARENT: &str = "prio.parent";
-pub const ORDER: &str = "prio.order";
-pub const DEADLINE: &str = "prio.deadline";
-pub const ALLDAY: &str = "prio.allday";
-pub const STARRED_AT: &str = "prio.starred_at";
-/// The completed repeating task this one succeeds.
-pub const PREV: &str = "prio.prev";
-/// `"1"` on a repeating task's successor that `uncomplete` deleted (as opposed
-/// to one the user deleted). Only such successors are reopened by `complete`.
-/// Written alongside the status change; cleared on reopen.
-pub const AUTO_DELETED: &str = "prio.auto_deleted";
-pub const COMPLETED_WITH: &str = "prio.completed_with";
-pub const REPEAT: &str = "prio.repeat";
-pub const REPEAT_COUNT: &str = "prio.repeat_count";
-pub const SORT: &str = "prio.sort";
-pub const SCHEMA: &str = "prio.schema";
-pub const MY_TASKS_NAME: &str = "prio.my_tasks_name";
-pub const GOOGLE_ID: &str = "prio.google_id";
-/// `list` or `meta`; written on list and meta records alongside the status,
-/// so a deleted list is still recognised as a list.
-pub const KIND: &str = "prio.kind";
+pub const DETAILS: &str = "velvet_details";
+pub const PARENT: &str = "velvet_parent";
+pub const ORDER: &str = "velvet_order";
+pub const DEADLINE: &str = "velvet_deadline";
+pub const ALLDAY: &str = "velvet_allday";
+pub const STARRED_AT: &str = "velvet_starred_at";
+pub const COMPLETED_WITH: &str = "velvet_completed_with";
+pub const SORT: &str = "velvet_sort";
+pub const SCHEMA: &str = "velvet_schema";
+pub const MY_TASKS_NAME: &str = "velvet_my_tasks_name";
+pub const GOOGLE_ID: &str = "velvet_google_id";
+/// `list` or `settings`; written on list and settings records alongside the
+/// status, so a list that Taskwarrior completed or deleted is still recognised.
+pub const KIND: &str = "velvet_kind";
 pub const KIND_LIST: &str = "list";
-pub const KIND_META: &str = "meta";
+pub const KIND_SETTINGS: &str = "settings";
+/// A list record's name (its `description` is `Velvet list: <name>`).
+pub const LIST_NAME: &str = "velvet_name";
+
+/// Taskwarrior's own keys that Velvet reads or writes for waiting and repeats.
+pub const WAIT: &str = "wait";
+pub const START: &str = "start";
+pub const ITER: &str = "iter";
+pub const ITER_TYPE: &str = "iter_type";
+pub const ITER_COUNT: &str = "iter_count";
+pub const STATUS_ITERATIVE: &str = "iterative";
+/// UUIDv5 namespace for the id of an iterative task's successor.
+pub const ITERATIVE_NAMESPACE: Uuid = Uuid::from_u128(0x6ab813ab_3ff5_56f4_820e_31ada24844af);
+
+/// The schema version Velvet reads and writes.
+pub const SCHEMA_VERSION: u32 = 3;
+
+/// The description prefix of a list record.
+pub const LIST_DESCRIPTION_PREFIX: &str = "Velvet list: ";
+/// The description of the settings record.
+pub const SETTINGS_DESCRIPTION: &str = "Velvet settings";
+
+/// The schema 2 key names, from before the rename. Only the migration reads them.
+#[allow(dead_code)]
+pub(crate) mod legacy {
+    pub const DETAILS: &str = "prio.details";
+    pub const PARENT: &str = "prio.parent";
+    pub const ORDER: &str = "prio.order";
+    pub const DEADLINE: &str = "prio.deadline";
+    pub const ALLDAY: &str = "prio.allday";
+    pub const STARRED_AT: &str = "prio.starred_at";
+    pub const PREV: &str = "prio.prev";
+    pub const AUTO_DELETED: &str = "prio.auto_deleted";
+    pub const COMPLETED_WITH: &str = "prio.completed_with";
+    pub const REPEAT: &str = "prio.repeat";
+    pub const REPEAT_COUNT: &str = "prio.repeat_count";
+    pub const SORT: &str = "prio.sort";
+    pub const SCHEMA: &str = "prio.schema";
+    pub const MY_TASKS_NAME: &str = "prio.my_tasks_name";
+    pub const GOOGLE_ID: &str = "prio.google_id";
+    pub const KIND: &str = "prio.kind";
+    pub const KIND_META: &str = "meta";
+}
 
 pub const STATUS_LIST: &str = "prio-list";
 pub const STATUS_META: &str = "prio-meta";
@@ -63,7 +97,7 @@ pub fn decode_ts(s: &str) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(s.trim().parse::<i64>().ok()?, 0)
 }
 
-/// All-day dates: `prio.allday` holds the `YYYY-MM-DD` date and is authoritative;
+/// All-day dates: `velvet_allday` holds the `YYYY-MM-DD` date and is authoritative;
 /// `scheduled` is written as 12:00 local in `tz`, for Taskwarrior's benefit.
 pub fn encode_when(when: &When, tz: Tz) -> (String, Option<String>) {
     match when {
@@ -82,8 +116,8 @@ pub fn decode_when(scheduled: Option<&str>, allday: Option<&str>, _tz: Tz) -> Op
     decode_ts(scheduled?).map(When::At)
 }
 
-/// Returns `(due, prio.deadline)`: `due` is 23:59:59 local on `d` in `tz`;
-/// `prio.deadline` (the `YYYY-MM-DD` date) is authoritative.
+/// Returns `(due, velvet_deadline)`: `due` is 23:59:59 local on `d` in `tz`;
+/// `velvet_deadline` (the `YYYY-MM-DD` date) is authoritative.
 pub fn encode_deadline(d: NaiveDate, tz: Tz) -> (String, String) {
     let eod = d.and_hms_opt(23, 59, 59).expect("23:59:59 is valid");
     let due = match tz.from_local_datetime(&eod) {

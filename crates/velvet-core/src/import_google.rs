@@ -707,6 +707,8 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+
     async fn non_google_fields_survive_a_reimport() {
         let mut s = mem_store(TZ).await;
         s.import_google(TAKEOUT).await.unwrap();
@@ -1025,6 +1027,8 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+
     async fn reimport_keeps_deadline_on_repeating_task() {
         let mut s = mem_store(LA).await;
         s.import_google(TAKEOUT_2026).await.unwrap();

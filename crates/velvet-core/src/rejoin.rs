@@ -461,15 +461,15 @@ mod tests {
 
     #[test]
     fn removing_a_property_is_replayed() {
-        let e = collect(&[upd(T, "prio.deadline", Some("2026-01-01"), None, 200)]);
-        let server = HashMap::from([(T, map(&[("prio.deadline", "2026-01-01")]))]);
+        let e = collect(&[upd(T, "velvet_deadline", Some("2026-01-01"), None, 200)]);
+        let server = HashMap::from([(T, map(&[("velvet_deadline", "2026-01-01")]))]);
         assert_eq!(
             plan(&e, &server),
             (
                 vec![
                     Change::Update {
                         uuid: T,
-                        property: "prio.deadline".into(),
+                        property: "velvet_deadline".into(),
                         value: None
                     },
                     modified(T, 200)

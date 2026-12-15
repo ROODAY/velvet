@@ -70,7 +70,7 @@ mod tests {
         let ra = find(&a.to_string());
         assert_eq!(ra["data"]["description"], "keep");
         assert_eq!(ra["data"]["project"], "Work");
-        assert_eq!(ra["data"]["prio.details"], "d");
+        assert_eq!(ra["data"]["velvet_details"], "d");
         assert_eq!(find(&b.to_string())["data"]["status"], "deleted");
         assert!(recs.iter().any(|r| r["data"]["status"] == "prio-meta"));
         assert!(recs.iter().any(|r| r["data"]["status"] == "prio-list"));

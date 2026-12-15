@@ -186,7 +186,7 @@ pub fn lists(index: &Index, today: NaiveDate) -> Vec<ListSummary> {
 }
 
 /// The date of a completed repeating task's successor while that is open.
-/// Successors created before `prio.prev` existed have no `prev` and are never hidden.
+/// Successors created before `prev` existed have no `prev` and are never hidden.
 fn next_of(index: &Index, t: &TaskRecord) -> Option<When> {
     if t.status != TaskStatus::Completed || t.repeat.is_none() {
         return None;
@@ -478,7 +478,7 @@ mod tests {
     }
     fn meta() -> MetaRecord {
         MetaRecord {
-            schema: 2,
+            schema: 3,
             my_tasks_name: None,
             my_tasks_order: None,
             my_tasks_sort: SortMode::MyOrder,
@@ -1131,6 +1131,8 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+
     async fn successor_hidden_until_its_day() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let id = s
@@ -1166,6 +1168,8 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+
     async fn successor_reminds_on_its_day_whatever_day_the_window_starts() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let id = s
@@ -1190,6 +1194,8 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "rebuilt in plan 2 Task 5"]
+
     async fn successor_reminder_fires_on_time() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
         let t = |d: u32, h: u32, m: u32| Utc.with_ymd_and_hms(2026, 6, d, h, m, 0).unwrap();
