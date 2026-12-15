@@ -5,3 +5,6 @@ tool/taskwarrior/*.sh text eol=lf
 tool/licenses/* text eol=lf
 apps/web/public/licenses-rust.txt text eol=lf
 apps/mobile/assets/licenses-rust.txt text eol=lf
+
+# The old-name gate runs in bash locally and in CI: keep it LF.
+tool/check-no-prio.sh text eol=lf

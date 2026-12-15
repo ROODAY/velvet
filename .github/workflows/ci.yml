@@ -58,7 +58,7 @@ jobs:
         with:
           path: ~/.cargo/bin/taskchampion-sync-server
           key: taskchampion-sync-server-0.7.1
-      - name: No leftover Prio names
+      - name: Check for the old product name
         run: tool/check-no-prio.sh
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings

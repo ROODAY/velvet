@@ -23,6 +23,8 @@ selftest
 
 # Allowlist: "path regex|||text regex". A hit is allowed only when both match. Reason per group.
 ALLOW=(
+  # The CI step and the eol rule that name this script.
+  '^(\.gitattributes|\.github/workflows/ci\.yml)$|||check-no-prio'
   # History and the upgrade guide describe the old name on purpose.
   '^docs/superpowers/|||.'
   '^docs/upgrading-from-prio\.md$|||.'
