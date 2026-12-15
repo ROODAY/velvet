@@ -34,6 +34,7 @@ pub enum ErrorKind {
     WrongKey,
     RotationInProgress,
     EmailUnconfirmed,
+    UpdateRequired,
     Account,
     Storage,
     Corrupt,
@@ -82,6 +83,7 @@ mod tests {
             VelvetError::WrongKey,
             VelvetError::RotationInProgress,
             VelvetError::EmailUnconfirmed,
+            VelvetError::UpdateRequired,
             VelvetError::Account {
                 status: 0,
                 code: String::new(),

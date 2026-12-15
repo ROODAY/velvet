@@ -31,7 +31,7 @@ ALLOW=(
   # Generated third-party text; only an unchangeable upstream name could appear here.
   '(^|/)(Cargo\.lock|package-lock\.json|pubspec\.lock)$|||.'
   # Frozen data format: task data keys (prio.<key>), list/meta record markers, backup format id.
-  '^crates/velvet-core/src/(keys|record|pairing|rejoin|views|export|reminders)\.rs$|||prio-(list|meta|export)'
+  '^crates/velvet-core/src/(keys|record|pairing|rejoin|views|export|reminders|migrate)\.rs$|||prio-(list|meta|export)'
   # Only the legacy module in keys.rs names the old prio.<key> data keys (for the schema 3 migration).
   '^crates/velvet-core/src/keys\.rs$|||"prio\.[a-z_]+";'
   # The frozen namespace uuid is derived from this URL.

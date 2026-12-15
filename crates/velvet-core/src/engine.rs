@@ -620,7 +620,7 @@ async fn run_owner<S, F, Fut, W, WFut>(
 {
     let store = match make().await {
         Ok(storage) if bare => Store::open_bare(storage, tz).await,
-        Ok(storage) => Store::open(storage, tz).await,
+        Ok(storage) => Store::open_readable(storage, tz).await,
         Err(e) => Err(e),
     };
     match store {
@@ -663,6 +663,16 @@ async fn owner_loop<S, F, Fut, W, WFut>(
     };
     while let Some(msg) = rx.next().await {
         match msg {
+            // Data from a newer Velvet is read, never synced or rebuilt.
+            Msg::Sync(_, reply) | Msg::Upload(_, reply) if store.needs_update() => {
+                let _ = reply.send(Err(VelvetError::UpdateRequired));
+            }
+            Msg::Join { reply, .. } if store.needs_update() => {
+                let _ = reply.send(Err(VelvetError::UpdateRequired));
+            }
+            Msg::Rejoin { reply, .. } if store.needs_update() => {
+                let _ = reply.send(Err(VelvetError::UpdateRequired));
+            }
             Msg::Exec(cmd, reply) => {
                 let out = run_command(&mut store, cmd).await;
                 publish(&store, false);
@@ -1386,7 +1396,7 @@ where
         let mut fresh = match body {
             // No meta record of its own: nothing may upload on the pull.
             Body::KeepLocal { .. } | Body::Rejoin { .. } => Store::open_bare(storage, tz).await?,
-            Body::None => Store::open(storage, tz).await?,
+            Body::None => Store::open_readable(storage, tz).await?,
         };
         match body {
             Body::None => {
@@ -1447,7 +1457,7 @@ where
             // itself; otherwise re-import the export into whatever opens.
             let by_storage = wipe(WipeStep::Rollback).await.unwrap_or(false);
             let back = match make().await {
-                Ok(storage) => Store::open(storage, tz).await.ok(),
+                Ok(storage) => Store::open_readable(storage, tz).await.ok(),
                 Err(_) => None,
             };
             // Re-imported whole, trashed records included (unlike the
@@ -1485,6 +1495,10 @@ where
 
 async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<CommandOutput> {
     use CommandOutput as O;
+    // Data from a newer Velvet is read, never changed: only the export works.
+    if store.needs_update() && !matches!(cmd, Command::ExportJson) {
+        return Err(VelvetError::UpdateRequired);
+    }
     Ok(match cmd {
         Command::CreateList { name } => O::List(store.create_list(&name).await?),
         Command::RenameList { list, name } => O::List(store.rename_list(&list, &name).await?),
@@ -2639,6 +2653,76 @@ mod tests {
         let h = e.take_thread_for_test().unwrap();
         drop(e);
         h.join().unwrap();
+    }
+
+    /// An engine over a sqlite store whose settings say schema 4 (a newer
+    /// Velvet wrote them), with one task in it.
+    #[cfg(feature = "native")]
+    async fn newer_schema_engine() -> (std::path::PathBuf, Engine) {
+        let dir = std::env::temp_dir().join(format!("velvet-newer-{}", uuid::Uuid::new_v4()));
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        e.exec(Command::AddTask(new_task("kept"))).await.unwrap();
+        close_engine(e).await;
+        let storage = taskchampion::SqliteStorage::new(
+            dir.clone(),
+            taskchampion::storage::AccessMode::ReadWrite,
+            true,
+        )
+        .await
+        .unwrap();
+        let mut replica = taskchampion::Replica::new(storage);
+        let mut ops = taskchampion::Operations::new();
+        let mut data = replica
+            .get_task_data(crate::keys::META_UUID)
+            .await
+            .unwrap()
+            .unwrap();
+        data.update(crate::keys::SCHEMA, Some("4".into()), &mut ops);
+        replica.commit_operations(ops).await.unwrap();
+        drop(replica);
+        let e = Engine::open_sqlite(dir.clone(), cfg()).await.unwrap();
+        (dir, e)
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "native")]
+    async fn newer_schema_stops() {
+        let (dir, e) = newer_schema_engine().await;
+        // Reads keep working.
+        assert_eq!(titles_of(&e), vec!["kept".to_string()]);
+        assert!(matches!(
+            e.exec(Command::ExportJson).await,
+            Ok(CommandOutput::Export(_))
+        ));
+        // Writes and syncs say the same thing.
+        let stop = |r: Result<CommandOutput>| {
+            assert_eq!(r.unwrap_err(), VelvetError::UpdateRequired);
+        };
+        stop(e.exec(Command::AddTask(new_task("no"))).await);
+        stop(e.exec(Command::Undo).await);
+        stop(e.exec(Command::CreateList { name: "no".into() }).await);
+        let cfg = SyncConfig {
+            // Never reached: the refusal comes first.
+            url: "http://127.0.0.1:1".into(),
+            client_id: Uuid::new_v4(),
+            secret: vec![1; 32],
+            avoid_snapshots: false,
+        };
+        assert_eq!(
+            e.sync(cfg.clone()).await.unwrap_err().to_string(),
+            "Update Velvet to keep syncing"
+        );
+        assert_eq!(
+            e.upload_to_server(cfg.clone()).await.unwrap_err(),
+            VelvetError::UpdateRequired
+        );
+        assert_eq!(
+            e.join(cfg.clone(), None, None).await.unwrap_err(),
+            VelvetError::UpdateRequired
+        );
+        assert_eq!(titles_of(&e), vec!["kept".to_string()]);
+        close_engine(e).await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(feature = "native")]

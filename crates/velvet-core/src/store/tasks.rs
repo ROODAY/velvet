@@ -18,7 +18,7 @@ use taskchampion::storage::Storage;
 use uuid::Uuid;
 
 /// The `iter_type` Velvet gives the repeats it creates.
-const FIXED_PLUS: &str = "fixed+";
+const FIXED_PLUS: &str = crate::keys::ITER_TYPE_FIXED_PLUS;
 
 fn invalid<T>(msg: &str) -> Result<T> {
     Err(VelvetError::InvalidInput(msg.to_string()))

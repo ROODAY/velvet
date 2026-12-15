@@ -9,6 +9,28 @@ pub async fn mem_store(
         .expect("open in-memory store")
 }
 
+/// Writes `records` straight into the SQLite store in `dir`, as an engine on
+/// another version of Velvet would have left them (no settings record is
+/// added). For tests of how the CLI meets data it did not write.
+#[cfg(feature = "native")]
+pub async fn seed_sqlite(
+    dir: &std::path::Path,
+    records: Vec<(uuid::Uuid, std::collections::HashMap<String, String>)>,
+) {
+    std::fs::create_dir_all(dir).expect("create the data dir");
+    let storage = taskchampion::SqliteStorage::new(
+        dir.to_path_buf(),
+        taskchampion::storage::AccessMode::ReadWrite,
+        true,
+    )
+    .await
+    .expect("open sqlite");
+    let mut store = crate::store::Store::open_bare(storage, chrono_tz::UTC)
+        .await
+        .expect("open store");
+    store.import_as_new(records).await.expect("seed records");
+}
+
 /// A "today" far in the future, so no repeat successor is hidden.
 pub fn today() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(2100, 1, 1).expect("valid date")

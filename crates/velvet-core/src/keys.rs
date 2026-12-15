@@ -46,6 +46,8 @@ pub const ITER: &str = "iter";
 pub const ITER_TYPE: &str = "iter_type";
 pub const ITER_COUNT: &str = "iter_count";
 pub const STATUS_ITERATIVE: &str = "iterative";
+/// The `iter_type` Velvet writes: each instance is due a step after the last one's due date.
+pub const ITER_TYPE_FIXED_PLUS: &str = "fixed+";
 /// UUIDv5 namespace for the id of an iterative task's successor.
 pub const ITERATIVE_NAMESPACE: Uuid = Uuid::from_u128(0x6ab813ab_3ff5_56f4_820e_31ada24844af);
 
@@ -58,7 +60,6 @@ pub const LIST_DESCRIPTION_PREFIX: &str = "Velvet list: ";
 pub const SETTINGS_DESCRIPTION: &str = "Velvet settings";
 
 /// The schema 2 key names, from before the rename. Only the migration reads them.
-#[allow(dead_code)]
 pub(crate) mod legacy {
     pub const DETAILS: &str = "prio.details";
     pub const PARENT: &str = "prio.parent";
@@ -77,6 +78,26 @@ pub(crate) mod legacy {
     pub const GOOGLE_ID: &str = "prio.google_id";
     pub const KIND: &str = "prio.kind";
     pub const KIND_META: &str = "meta";
+
+    /// Every legacy key. A record holding any of them has not been migrated yet.
+    pub const ALL: [&str; 16] = [
+        DETAILS,
+        PARENT,
+        ORDER,
+        DEADLINE,
+        ALLDAY,
+        STARRED_AT,
+        PREV,
+        AUTO_DELETED,
+        COMPLETED_WITH,
+        REPEAT,
+        REPEAT_COUNT,
+        SORT,
+        SCHEMA,
+        MY_TASKS_NAME,
+        GOOGLE_ID,
+        KIND,
+    ];
 }
 
 pub const STATUS_LIST: &str = "prio-list";
@@ -164,12 +185,12 @@ fn eod() -> NaiveTime {
 
 /// True if `ts` is `day` at `local` in some UTC offset from -12:00 to +14:00
 /// (15-minute steps cover every real zone).
-fn day_agrees(ts: DateTime<Utc>, day: NaiveDate, local: NaiveTime) -> bool {
+pub(crate) fn day_agrees(ts: DateTime<Utc>, day: NaiveDate, local: NaiveTime) -> bool {
     let naive = day.and_time(local).and_utc();
     (-12 * 4..=14 * 4).any(|q| naive - Duration::minutes(q * 15) == ts)
 }
 
-fn local_midnight(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
+pub(crate) fn local_midnight(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
     let mid = d.and_time(midnight());
     match tz.from_local_datetime(&mid) {
         LocalResult::Single(t) => t.with_timezone(&Utc),
@@ -187,7 +208,7 @@ fn local_midnight(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
     }
 }
 
-fn local_eod(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
+pub(crate) fn local_eod(d: NaiveDate, tz: Tz) -> DateTime<Utc> {
     let eod = d.and_time(eod());
     match tz.from_local_datetime(&eod) {
         LocalResult::Single(t) => t.with_timezone(&Utc),

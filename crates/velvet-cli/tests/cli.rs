@@ -30,6 +30,51 @@ fn velvet(data: &Path, args: &[&str]) -> String {
     ok(data, args)
 }
 
+/// Data from a newer Velvet (schema 4) can be read, and nothing else: writes
+/// fail with the update message and a non-zero exit.
+#[test]
+fn newer_schema_data_is_read_only() {
+    use std::collections::HashMap;
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let record = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    block_on(velvet_core::test_support::seed_sqlite(
+        a,
+        vec![
+            (
+                velvet_core::keys::META_UUID,
+                record(&[
+                    ("status", velvet_core::keys::STATUS_META),
+                    ("velvet_kind", "settings"),
+                    ("velvet_schema", "4"),
+                ]),
+            ),
+            (
+                uuid::Uuid::from_u128(1),
+                record(&[("description", "from the future"), ("status", "pending")]),
+            ),
+        ],
+    ));
+    let shown = velvet(a, &["show"]);
+    assert!(shown.contains("from the future"), "{shown}");
+    for args in [&["add", "no"][..], &["list-create", "No"]] {
+        let out = run(a, args, "");
+        assert_eq!(out.code, 1, "{args:?}: {}", out.all());
+        assert!(
+            out.stderr.contains("Update Velvet to keep syncing"),
+            "{args:?}: {}",
+            out.all()
+        );
+    }
+    let shown = velvet(a, &["show"]);
+    assert!(!shown.contains("no\n") && !shown.contains("No"), "{shown}");
+}
+
 #[test]
 fn cli_roundtrip() {
     let a = tempfile::tempdir().unwrap();

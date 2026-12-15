@@ -42,6 +42,11 @@ pub enum VelvetError {
         code: String,
         message: String,
     },
+    /// The data on this device or on the server is from a newer Velvet
+    /// (a schema above [`crate::keys::SCHEMA_VERSION`]): writing or syncing
+    /// could damage it, so both stop. Reading keeps working.
+    #[error("Update Velvet to keep syncing")]
+    UpdateRequired,
     #[error("storage error: {0}")]
     Storage(String),
     #[error("corrupt data: {0}")]
@@ -74,6 +79,7 @@ impl VelvetError {
             VelvetError::RotationInProgress => "rotation_in_progress",
             VelvetError::EmailUnconfirmed => "email_unconfirmed",
             VelvetError::Account { .. } => "account",
+            VelvetError::UpdateRequired => "update_required",
             VelvetError::Storage(_) => "storage",
             VelvetError::Corrupt(_) => "corrupt",
         }
