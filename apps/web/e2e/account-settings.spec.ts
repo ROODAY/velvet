@@ -417,11 +417,24 @@ async function divergedHistory(page: Page): Promise<() => Promise<void>> {
   return () => page.unroute(pattern);
 }
 
+/**
+ * Adds a task while the history is diverged, and waits for the sync the app runs by itself 2 s after an edit
+ * (`EDIT_SYNC_DELAY_MS` in core.ts). Left pending, it could run once the history is back and upload the task before the
+ * test picks an offer.
+ */
+async function addDiverged(page: Page, title: string): Promise<void> {
+  const start = Date.now();
+  // The edit comes after `start`, so its sync can't be earlier than this; one an earlier edit left is.
+  const editSync = page.waitForRequest((r) => r.url().includes("/get-child-version/") && Date.now() - start >= 2000);
+  await add(page, title);
+  await editSync;
+  expect((await sync(page)).status).toBe("history_mismatch");
+}
+
 test("a history mismatch: use the server's tasks after a confirmation", async ({ freshPage: page }) => {
   await signedUpWithTask(page, "Shared");
   const off = await divergedHistory(page);
-  await add(page, "Unsynced");
-  expect((await sync(page)).status).toBe("history_mismatch");
+  await addDiverged(page, "Unsynced");
   const dialog = await openSettings(page);
   await expect(dialog.getByText(MISMATCH)).toBeVisible();
   // This device synced with the account before: its changes can be added onto the server's tasks.
@@ -451,8 +464,7 @@ test("a history mismatch: merge, or add this device's changes and say how many",
   test.setTimeout(90_000);
   await signedUpWithTask(page, "Shared");
   let off = await divergedHistory(page);
-  await add(page, "Merged in");
-  expect((await sync(page)).status).toBe("history_mismatch");
+  await addDiverged(page, "Merged in");
   const dialog = await openSettings(page);
   await expect(dialog.getByText(MISMATCH)).toBeVisible();
   await off();
@@ -461,8 +473,7 @@ test("a history mismatch: merge, or add this device's changes and say how many",
   await expect(dialog.getByRole("button", { name: "Merge", exact: true })).toHaveCount(0);
 
   off = await divergedHistory(page);
-  await add(page, "Added on top");
-  expect((await sync(page)).status).toBe("history_mismatch");
+  await addDiverged(page, "Added on top");
   await expect(dialog.getByText(MISMATCH)).toBeVisible();
   await off();
   await dialog.getByRole("button", { name: "Add this device's changes" }).click();
