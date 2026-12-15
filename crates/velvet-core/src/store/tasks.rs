@@ -3,9 +3,9 @@
 use super::Store;
 use super::lists::assign_orders;
 use crate::error::{Result, VelvetError};
+use crate::keys::{DEP_PREFIX, DEPENDS, START, STATUS, STATUS_ITERATIVE};
 use crate::model::*;
 use crate::order::key_between;
-use crate::keys::{DEP_PREFIX, DEPENDS, START, STATUS, STATUS_ITERATIVE};
 use crate::record::write_task_fields;
 use crate::repeat::check_schedule;
 use crate::successor::{complete_iterative, successor_id};
@@ -394,10 +394,8 @@ impl<S: Storage> Store<S> {
         if data.get(STATUS) == Some(STATUS_ITERATIVE) {
             // Only the keys TaskChampion changes on completion are written;
             // everything else on the record stays as it is.
-            let map: HashMap<String, String> = data
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
+            let map: HashMap<String, String> =
+                data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             let done = complete_iterative(&map, id.0, now, self.tz)?;
             // TaskChampion's changes, plus what Taskwarrior's `done` does: it
             // stops the clock.
@@ -564,10 +562,10 @@ mod tests {
     use crate::store::Store;
     use crate::successor::successor_id;
     use crate::test_support::mem_store;
-    use std::collections::HashMap;
     use crate::views;
     use chrono::{NaiveDate, TimeZone};
     use chrono_tz::Tz;
+    use std::collections::HashMap;
     use taskchampion::TaskData;
     use taskchampion::storage::inmemory::InMemoryStorage;
     use uuid::Uuid;
@@ -617,21 +615,31 @@ mod tests {
     }
 
     fn open_titles(s: &Store<InMemoryStorage>, list: &ListKey) -> Vec<String> {
-        views::list_view(s.index(), list, crate::test_support::today())
-            .unwrap()
-            .open
-            .into_iter()
-            .map(|n| n.task.title)
-            .collect()
+        views::list_view(
+            s.index(),
+            list,
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .unwrap()
+        .open
+        .into_iter()
+        .map(|n| n.task.title)
+        .collect()
     }
 
     fn sub_titles(s: &Store<InMemoryStorage>, list: &ListKey) -> Vec<Vec<String>> {
-        views::list_view(s.index(), list, crate::test_support::today())
-            .unwrap()
-            .open
-            .into_iter()
-            .map(|n| n.subtasks.into_iter().map(|t| t.title).collect())
-            .collect()
+        views::list_view(
+            s.index(),
+            list,
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .unwrap()
+        .open
+        .into_iter()
+        .map(|n| n.subtasks.into_iter().map(|t| t.title).collect())
+        .collect()
     }
 
     fn status(s: &Store<InMemoryStorage>, id: TaskId) -> TaskStatus {
@@ -879,7 +887,12 @@ mod tests {
         let d = s.load_data(a.0).await.unwrap().unwrap();
         assert!(d.has("tag_starred"));
         assert_eq!(
-            views::starred_view(s.index(), crate::test_support::today()).len(),
+            views::starred_view(
+                s.index(),
+                crate::test_support::today(),
+                crate::test_support::now()
+            )
+            .len(),
             1
         );
         s.update_task(a, patch(false)).await.unwrap();
@@ -1460,7 +1473,6 @@ mod tests {
         assert!(s.load_data(id.0).await.unwrap().is_none(), "expired");
     }
 
-
     // ---- repeats are TaskChampion iterative tasks ----
 
     fn sid(id: TaskId) -> TaskId {
@@ -1559,6 +1571,7 @@ mod tests {
             s.index(),
             &ListKey::Named("Work".into()),
             crate::test_support::today(),
+            crate::test_support::now(),
         )
         .unwrap();
         assert!(view.open.iter().any(|n| n.task.id == succ));
@@ -1761,7 +1774,14 @@ mod tests {
         .await
         .unwrap();
         let after = map_of(&mut s, id).await;
-        for k in ["iter", "iter_type", "iter_count", "status", "due", "priority"] {
+        for k in [
+            "iter",
+            "iter_type",
+            "iter_count",
+            "status",
+            "due",
+            "priority",
+        ] {
             assert_eq!(after.get(k), before.get(k), "{k}");
         }
         assert_eq!(after["description"], "renamed");
@@ -2063,7 +2083,10 @@ mod tests {
         let mut titles = open_titles(&s, &ListKey::MyTasks);
         titles.sort();
         assert_eq!(titles, ["a", "b"]);
-        assert_eq!(sub_titles(&s, &ListKey::MyTasks), vec![Vec::<String>::new(); 2]);
+        assert_eq!(
+            sub_titles(&s, &ListKey::MyTasks),
+            vec![Vec::<String>::new(); 2]
+        );
     }
 
     #[tokio::test]
@@ -2071,7 +2094,11 @@ mod tests {
         let mut s = mem_store(TZ).await;
         let id = put_raw(
             &mut s,
-            &[("description", "t"), ("status", "pending"), ("start", "1700000000")],
+            &[
+                ("description", "t"),
+                ("status", "pending"),
+                ("start", "1700000000"),
+            ],
         )
         .await;
         s.complete(id).await.unwrap();
@@ -2110,7 +2137,11 @@ mod tests {
         assert!(m.contains_key("end"));
         let done = put_raw(
             &mut s,
-            &[("description", "d"), ("status", "completed"), ("end", "1700000000")],
+            &[
+                ("description", "d"),
+                ("status", "completed"),
+                ("end", "1700000000"),
+            ],
         )
         .await;
         s.delete_task(done).await.unwrap();
@@ -2123,9 +2154,7 @@ mod tests {
         let l = s.create_list("Work").await.unwrap();
         let p = s.add_task(new("p")).await.unwrap();
         let c = s.add_task(sub(p, "c")).await.unwrap();
-        s.move_task(p, move_to(l, None, None))
-            .await
-            .unwrap();
+        s.move_task(p, move_to(l, None, None)).await.unwrap();
         let m = map_of(&mut s, p).await;
         assert_eq!(m.get(&dep(c)).map(String::as_str), Some("x"));
         assert_eq!(m["depends"], c.0.to_string());

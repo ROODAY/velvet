@@ -18,12 +18,17 @@ fn today() -> chrono::NaiveDate {
 }
 
 fn titles(e: &Engine) -> Vec<String> {
-    views::list_view(&e.snapshot(), &ListKey::MyTasks, today())
-        .unwrap()
-        .open
-        .into_iter()
-        .map(|n| n.task.title)
-        .collect()
+    views::list_view(
+        &e.snapshot(),
+        &ListKey::MyTasks,
+        today(),
+        chrono::Utc::now(),
+    )
+    .unwrap()
+    .open
+    .into_iter()
+    .map(|n| n.task.title)
+    .collect()
 }
 
 #[tokio::test]

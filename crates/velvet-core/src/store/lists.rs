@@ -74,7 +74,7 @@ impl<S: Storage> Store<S> {
         // current My Tasks name is My Tasks.
         let mt = views::my_tasks_norm(&self.index);
         let want = views::norm_with(&mt, list);
-        let found = views::lists(&self.index, self.today())
+        let found = views::lists(&self.index, self.today(), chrono::Utc::now())
             .into_iter()
             .find(|l| views::norm_with(&mt, &l.key) == want);
         found.ok_or_else(|| VelvetError::NotFound(format!("list {list:?}")))
@@ -82,7 +82,7 @@ impl<S: Storage> Store<S> {
 
     /// Errors if another list already uses `name` (`except` is the list being renamed).
     fn check_name_free(&self, name: &str, except: Option<&ListKey>) -> Result<()> {
-        let taken = views::lists(&self.index, self.today())
+        let taken = views::lists(&self.index, self.today(), chrono::Utc::now())
             .iter()
             .any(|l| Some(&l.key) != except && norm(&l.name) == norm(name));
         if taken {
@@ -209,7 +209,7 @@ impl<S: Storage> Store<S> {
         let name = validate_name(name)?;
         self.check_name_free(&name, None)?;
         let mut ops = self.begin();
-        let others = views::lists(&self.index, self.today());
+        let others = views::lists(&self.index, self.today(), chrono::Utc::now());
         let order = self
             .assign_list_orders(&mut ops, &others, others.len())
             .await?;
@@ -317,7 +317,7 @@ impl<S: Storage> Store<S> {
     /// Lists without an order key get one in the same commit.
     pub async fn move_list(&mut self, list: &ListKey, to_index: usize) -> Result<()> {
         let current = self.resolve_list(list)?;
-        let mut others = views::lists(&self.index, self.today());
+        let mut others = views::lists(&self.index, self.today(), chrono::Utc::now());
         others.retain(|l| l.key != current.key);
         let at = to_index.min(others.len());
         let mut ops = self.begin();
@@ -369,10 +369,14 @@ mod tests {
     }
 
     fn names(store: &Store<InMemoryStorage>) -> Vec<String> {
-        views::lists(store.index(), crate::test_support::today())
-            .into_iter()
-            .map(|l| l.name)
-            .collect()
+        views::lists(
+            store.index(),
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .into_iter()
+        .map(|l| l.name)
+        .collect()
     }
 
     /// Adds a bare open task through the shared helpers (the real add command lives in the engine).
@@ -792,10 +796,14 @@ mod tests {
         s.set_list_sort(&ListKey::MyTasks, SortMode::StarredRecently)
             .await
             .unwrap();
-        let sorts: Vec<_> = views::lists(s.index(), crate::test_support::today())
-            .into_iter()
-            .map(|l| l.sort)
-            .collect();
+        let sorts: Vec<_> = views::lists(
+            s.index(),
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .into_iter()
+        .map(|l| l.sort)
+        .collect();
         assert_eq!(sorts, [SortMode::StarredRecently, SortMode::Date]);
         // Project-only list gets a record.
         add_task(&mut s, "x", "Zed").await;
@@ -803,7 +811,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            views::lists(s.index(), crate::test_support::today())[2].sort,
+            views::lists(
+                s.index(),
+                crate::test_support::today(),
+                crate::test_support::now()
+            )[2]
+            .sort,
             SortMode::Date
         );
     }

@@ -429,10 +429,14 @@ mod tests {
         b.sync(&k.config(false)).await.unwrap();
         a.sync(&k.config(false)).await.unwrap();
         let names = |s: &crate::store::Store<_>| -> Vec<String> {
-            crate::views::lists(s.index(), crate::test_support::today())
-                .into_iter()
-                .map(|l| l.name)
-                .collect()
+            crate::views::lists(
+                s.index(),
+                crate::test_support::today(),
+                crate::test_support::now(),
+            )
+            .into_iter()
+            .map(|l| l.name)
+            .collect()
         };
         assert_eq!(names(&a), ["My Tasks", "Work", "Errands", "Home"]);
         assert_eq!(names(&b), names(&a));

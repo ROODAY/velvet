@@ -67,7 +67,7 @@ pub async fn exec(cmd: CommandDto) -> BridgeResult<CommandOutputDto> {
 pub fn lists(today: String) -> BridgeResult<Vec<ListSummaryDto>> {
     let today = parse_date(&today)?;
     let e = engine()?;
-    Ok(views::lists(&e.snapshot(), today)
+    Ok(views::lists(&e.snapshot(), today, chrono::Utc::now())
         .into_iter()
         .map(Into::into)
         .collect())
@@ -77,17 +77,19 @@ pub fn lists(today: String) -> BridgeResult<Vec<ListSummaryDto>> {
 pub fn list_view(key: ListKeyDto, today: String) -> BridgeResult<ListViewDto> {
     let today = parse_date(&today)?;
     let e = engine()?;
-    Ok(views::list_view(&e.snapshot(), &key.into(), today)?.into())
+    Ok(views::list_view(&e.snapshot(), &key.into(), today, chrono::Utc::now())?.into())
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn starred(today: String) -> BridgeResult<Vec<TaskItemDto>> {
     let today = parse_date(&today)?;
     let e = engine()?;
-    Ok(views::starred_view(&e.snapshot(), today)
-        .into_iter()
-        .map(Into::into)
-        .collect())
+    Ok(
+        views::starred_view(&e.snapshot(), today, chrono::Utc::now())
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    )
 }
 
 #[flutter_rust_bridge::frb(sync)]

@@ -2,8 +2,8 @@
 
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
-use crate::successor::successor_id;
 use crate::model::*;
+use crate::successor::successor_id;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use std::cmp::Ordering;
@@ -143,16 +143,19 @@ fn when_date(when: &When, tz: Tz) -> NaiveDate {
     }
 }
 
-/// A later instance of a repeating task (`iter_count` past 1) whose day has not
-/// come yet. Completing an instance creates the next one at once; it stays out
-/// of the lists until its day. The first instance shows whatever its date.
-fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate) -> bool {
+/// An open task kept out of the lists: one still waiting (`wait` after `now`;
+/// equal counts as passed), or a later instance of a repeating task
+/// (`iter_count` past 1) whose day has not come yet. Completing an instance
+/// creates the next one at once; it stays out of the lists until its day. The
+/// first instance shows whatever its date.
+fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
     t.status == TaskStatus::Open
-        && t.iter.is_some()
-        && t.iter_count > 1
-        && t.when
-            .as_ref()
-            .is_some_and(|w| when_date(w, index.tz) > today)
+        && (t.wait.is_some_and(|w| w > now)
+            || (t.iter.is_some()
+                && t.iter_count > 1
+                && t.when
+                    .as_ref()
+                    .is_some_and(|w| when_date(w, index.tz) > today)))
 }
 
 fn summarize(e: &Entry, open_count: usize) -> ListSummary {
@@ -166,11 +169,11 @@ fn summarize(e: &Entry, open_count: usize) -> ListSummary {
 
 /// One pass over the tasks counts the visible open ones per list; the cost is
 /// linear in tasks plus lists.
-pub fn lists(index: &Index, today: NaiveDate) -> Vec<ListSummary> {
+pub fn lists(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<ListSummary> {
     let mt = my_tasks_norm(index);
     let mut counts: HashMap<Norm, usize> = HashMap::new();
     for t in index.tasks.values() {
-        if t.status == TaskStatus::Open && !hidden(index, t, today) {
+        if t.status == TaskStatus::Open && !hidden(index, t, today, now) {
             *counts.entry(norm_with(&mt, &t.list)).or_default() += 1;
         }
     }
@@ -243,7 +246,12 @@ pub(crate) fn local_instant(date: NaiveDate, time: NaiveTime, tz: Tz) -> Option<
         .map(|t| t.with_timezone(&Utc))
 }
 
-pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListView> {
+pub fn list_view(
+    index: &Index,
+    key: &ListKey,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> Result<ListView> {
     let mt = my_tasks_norm(index);
     let norm = norm_with(&mt, key);
     let entry = entries(index)
@@ -255,21 +263,32 @@ pub fn list_view(index: &Index, key: &ListKey, today: NaiveDate) -> Result<ListV
                 ListKey::Named(n) => n.clone(),
             })
         })?;
-    Ok(entry_view(index, &entry, &mt, today))
+    Ok(entry_view(index, &entry, &mt, today, now))
 }
 
 /// One view per given list, in synced list order; unknown keys are skipped.
-pub fn all_tasks(index: &Index, lists: &[ListKey], today: NaiveDate) -> Vec<ListView> {
+pub fn all_tasks(
+    index: &Index,
+    lists: &[ListKey],
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> Vec<ListView> {
     let mt = my_tasks_norm(index);
     let wanted: Vec<Norm> = lists.iter().map(|k| norm_with(&mt, k)).collect();
     entries(index)
         .iter()
         .filter(|e| wanted.contains(&e.norm))
-        .map(|e| entry_view(index, e, &mt, today))
+        .map(|e| entry_view(index, e, &mt, today, now))
         .collect()
 }
 
-fn entry_view(index: &Index, entry: &Entry, mt: &str, today: NaiveDate) -> ListView {
+fn entry_view(
+    index: &Index,
+    entry: &Entry,
+    mt: &str,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> ListView {
     let norm = entry.norm.clone();
 
     let in_list: Vec<&TaskRecord> = index
@@ -280,7 +299,7 @@ fn entry_view(index: &Index, entry: &Entry, mt: &str, today: NaiveDate) -> ListV
     let open: Vec<&TaskRecord> = in_list
         .iter()
         .copied()
-        .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, today))
+        .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, today, now))
         .collect();
     let summary = summarize(entry, open.len());
 
@@ -369,12 +388,12 @@ fn entry_view(index: &Index, entry: &Entry, mt: &str, today: NaiveDate) -> ListV
     }
 }
 
-pub fn starred_view(index: &Index, today: NaiveDate) -> Vec<TaskItem> {
+pub fn starred_view(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<TaskItem> {
     let mut v: Vec<&TaskRecord> = index
         .tasks
         .values()
         .filter(|t| {
-            t.status == TaskStatus::Open && t.starred_at.is_some() && !hidden(index, t, today)
+            t.status == TaskStatus::Open && t.starred_at.is_some() && !hidden(index, t, today, now)
         })
         .collect();
     v.sort_by(|a, b| {
@@ -408,10 +427,17 @@ pub fn reminders(
                 When::At(at) => (*at, false),
                 When::AllDay(d) => (local_instant(*d, all_day_at?, index.tz)?, true),
             };
+            // A task still waiting at its fire time is not reminded; judged at
+            // the fire time (not the clock), so a reminder planned ahead for
+            // after the wait is kept.
+            if t.wait.is_some_and(|w| w > fire_at) {
+                return None;
+            }
             // A repeat successor is hidden from views until its day, but its
             // reminder fires on time, so `hidden` is deliberately not consulted
             // here: judged at the task's own fire date it can never be true
-            // (the fire date is the task's date, or later in a DST gap).
+            // (the fire date is the task's date, or later in a DST gap). `wait` is the
+            // exception, handled above.
             (from <= fire_at && fire_at < to).then(|| Reminder {
                 task: t.id,
                 title: t.title.clone(),
@@ -439,6 +465,9 @@ mod tests {
 
     fn td() -> NaiveDate {
         crate::test_support::today()
+    }
+    fn nn() -> DateTime<Utc> {
+        crate::test_support::now()
     }
     fn u(n: u128) -> Uuid {
         Uuid::from_u128(n)
@@ -519,7 +548,7 @@ mod tests {
             ],
             None,
         );
-        let ls = lists(&idx, td());
+        let ls = lists(&idx, td(), nn());
         let names: Vec<_> = ls.iter().map(|l| l.name.as_str()).collect();
         // My Tasks first (no order), then Work (ordered), then Errands (unordered).
         assert_eq!(names, vec!["My Tasks", "Work", "Errands"]);
@@ -541,14 +570,14 @@ mod tests {
             vec![list_rec(10, "my tasks ", Some("a"))],
             Some(meta()),
         );
-        let ls = lists(&idx, td());
+        let ls = lists(&idx, td(), nn());
         assert_eq!(ls.len(), 1, "{ls:?}");
         assert_eq!(ls[0].name, "My Tasks");
         assert_eq!(ls[0].key, ListKey::MyTasks);
         assert_eq!(ls[0].open_count, 2);
-        let v = list_view(&idx, &ListKey::MyTasks, td()).unwrap();
+        let v = list_view(&idx, &ListKey::MyTasks, td(), nn()).unwrap();
         assert_eq!(v.open.len(), 2);
-        let v = list_view(&idx, &named("my tasks"), td()).unwrap();
+        let v = list_view(&idx, &named("my tasks"), td(), nn()).unwrap();
         assert_eq!(v.open.len(), 2);
     }
 
@@ -564,7 +593,7 @@ mod tests {
             .collect();
         let idx = build(tasks, recs, Some(meta()));
         let start = std::time::Instant::now();
-        let ls = lists(&idx, td());
+        let ls = lists(&idx, td(), nn());
         let took = start.elapsed();
         eprintln!("lists(): {} entries in {took:?}", ls.len());
         assert_eq!(ls.len(), lists_n as usize + 1);
@@ -578,7 +607,7 @@ mod tests {
         let mut m = meta();
         m.my_tasks_name = Some("Inbox".into());
         let idx = build(vec![], vec![], Some(m));
-        let ls = lists(&idx, td());
+        let ls = lists(&idx, td(), nn());
         assert_eq!(ls.len(), 1);
         assert_eq!(ls[0].name, "Inbox");
         assert_eq!(ls[0].key, ListKey::MyTasks);
@@ -595,19 +624,22 @@ mod tests {
             vec![list_rec(1, "A", Some("a")), list_rec(2, "Z", Some("z"))],
             Some(m),
         );
-        let names: Vec<_> = lists(&idx, td()).into_iter().map(|l| l.name).collect();
+        let names: Vec<_> = lists(&idx, td(), nn())
+            .into_iter()
+            .map(|l| l.name)
+            .collect();
         assert_eq!(names, vec!["A", "My Tasks", "Z"]);
     }
 
     #[test]
     fn unknown_list_is_not_found_and_case_insensitive_match() {
         let idx = build(vec![task(1, "a", named("Work"))], vec![], None);
-        assert!(list_view(&idx, &named("Nope"), td()).is_err());
-        let v = list_view(&idx, &named("  wORK "), td()).unwrap();
+        assert!(list_view(&idx, &named("Nope"), td(), nn()).is_err());
+        let v = list_view(&idx, &named("  wORK "), td(), nn()).unwrap();
         assert_eq!(titles(&v), vec!["a"]);
         assert_eq!(v.list.name, "Work");
         // empty project is My Tasks
-        let v = list_view(&idx, &named(""), td()).unwrap();
+        let v = list_view(&idx, &named(""), td(), nn()).unwrap();
         assert_eq!(v.list.key, ListKey::MyTasks);
     }
 
@@ -634,7 +666,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            titles(&list_view(&idx, &named("L"), td(), nn()).unwrap()),
             vec!["d", "c", "b", "a"]
         );
         // unordered tasks last, entry descending
@@ -644,7 +676,7 @@ mod tests {
         f.entry = Some(ts(20));
         let idx = build(vec![a.clone(), e, f], vec![l(SortMode::MyOrder)], None);
         assert_eq!(
-            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            titles(&list_view(&idx, &named("L"), td(), nn()).unwrap()),
             vec!["a", "f", "e"]
         );
 
@@ -659,7 +691,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            titles(&list_view(&idx, &named("L"), td(), nn()).unwrap()),
             vec!["c", "d", "a", "b"]
         );
 
@@ -672,7 +704,7 @@ mod tests {
         let idx = build(vec![a, b, c, d], vec![l(SortMode::StarredRecently)], None);
         // starred desc: c, a; unstarred by MyOrder: d(a), b(c)
         assert_eq!(
-            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            titles(&list_view(&idx, &named("L"), td(), nn()).unwrap()),
             vec!["c", "a", "d", "b"]
         );
     }
@@ -714,7 +746,7 @@ mod tests {
             vec![],
             None,
         );
-        let v = list_view(&idx, &l, td()).unwrap();
+        let v = list_view(&idx, &l, td(), nn()).unwrap();
         let top: Vec<_> = titles(&v);
         assert_eq!(top[0], "parent");
         let node = &v.open[0];
@@ -747,7 +779,7 @@ mod tests {
         d.status = TaskStatus::Completed;
         d.completed_at = Some(ts(20));
         let idx = build(vec![p, c, d], vec![], None);
-        let v = list_view(&idx, &l, td()).unwrap();
+        let v = list_view(&idx, &l, td(), nn()).unwrap();
         let done: Vec<_> = v.completed.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(done, vec!["c", "d", "p"]);
         assert!(v.completed.iter().all(|t| t.completed));
@@ -764,7 +796,7 @@ mod tests {
         c.starred_at = Some(ts(3));
         c.status = TaskStatus::Completed;
         let idx = build(vec![a, b, c, task(4, "d", ListKey::MyTasks)], vec![], None);
-        let v = starred_view(&idx, td());
+        let v = starred_view(&idx, td(), nn());
         let t: Vec<_> = v.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(t, vec!["b", "a"]);
         assert!(v.iter().all(|t| t.starred));
@@ -828,19 +860,19 @@ mod tests {
                     &m(&[
                         ("status", "waiting"),
                         ("description", "w"),
-                        ("wait", "9999999999"),
+                        ("wait", "1700000000"),
                     ]),
                     Tz::UTC,
                 ),
             ),
         ];
         let idx = Index::from_records(recs, Tz::UTC);
-        let ls = lists(&idx, td());
+        let ls = lists(&idx, td(), nn());
         assert!(ls.iter().any(|l| l.name == "Home.Garden"));
         assert!(!ls.iter().any(|l| l.name == "Rec"));
-        let v = list_view(&idx, &named("Home.Garden"), td()).unwrap();
+        let v = list_view(&idx, &named("Home.Garden"), td(), nn()).unwrap();
         assert_eq!(titles(&v), vec!["Mow lawn"]);
-        let my = list_view(&idx, &ListKey::MyTasks, td()).unwrap();
+        let my = list_view(&idx, &ListKey::MyTasks, td(), nn()).unwrap();
         assert_eq!(titles(&my), vec!["w"]);
     }
 
@@ -913,12 +945,12 @@ mod tests {
         let idx = build(tasks.clone(), vec![l(SortMode::Deadline)], None);
         // Earliest first; ties and no-deadline tasks fall back to my order.
         assert_eq!(
-            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            titles(&list_view(&idx, &named("L"), td(), nn()).unwrap()),
             vec!["cherry", "banana", "apple pie", "Apple", "Zed"]
         );
         let idx = build(tasks.clone(), vec![l(SortMode::Title)], None);
         assert_eq!(
-            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            titles(&list_view(&idx, &named("L"), td(), nn()).unwrap()),
             vec!["Apple", "apple pie", "banana", "cherry", "Zed"]
         );
         // Subtasks stay in my order under their parent.
@@ -930,7 +962,7 @@ mod tests {
         all.extend([s1, s2]);
         for mode in [SortMode::Deadline, SortMode::Title] {
             let idx = build(all.clone(), vec![l(mode)], None);
-            let v = list_view(&idx, &named("L"), td()).unwrap();
+            let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
             let banana = v.open.iter().find(|n| n.task.title == "banana").unwrap();
             let subs: Vec<_> = banana.subtasks.iter().map(|t| t.title.as_str()).collect();
             assert_eq!(subs, vec!["z-sub", "a-sub"]);
@@ -964,7 +996,7 @@ mod tests {
         a.parent = Some(b.id);
         b.parent = Some(a.id);
         let idx = build(vec![a, b], vec![], None);
-        let v = list_view(&idx, &l, td()).unwrap();
+        let v = list_view(&idx, &l, td(), nn()).unwrap();
         assert_eq!(titles(&v), vec!["a", "b"]);
         assert!(v.open.iter().all(|n| n.subtasks.is_empty()));
         assert_eq!(v.list.open_count, 2);
@@ -993,7 +1025,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            titles(&list_view(&idx, &named("L"), td()).unwrap()),
+            titles(&list_view(&idx, &named("L"), td(), nn()).unwrap()),
             vec!["early", "late-a", "late-b", "none-a", "none-b"]
         );
     }
@@ -1024,7 +1056,7 @@ mod tests {
                 vec![r],
                 None,
             );
-            let v = list_view(&idx, &named("L"), td()).unwrap();
+            let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
             assert_eq!(titles(&v), vec!["parent"], "{mode:?}");
             let subs: Vec<_> = v.open[0]
                 .subtasks
@@ -1100,14 +1132,17 @@ mod tests {
     }
 
     fn open_count(idx: &Index, today: NaiveDate) -> usize {
-        list_view(idx, &ListKey::MyTasks, today).unwrap().open.len()
+        list_view(idx, &ListKey::MyTasks, today, nn())
+            .unwrap()
+            .open
+            .len()
     }
 
     #[test]
     fn later_instance_hidden_until_its_day() {
         let idx = later_instance(Some("FREQ=DAILY;INTERVAL=1"), 2);
         assert_eq!(open_count(&idx, date(9)), 0);
-        assert_eq!(lists(&idx, date(9))[0].open_count, 0);
+        assert_eq!(lists(&idx, date(9), nn())[0].open_count, 0);
         assert_eq!(open_count(&idx, date(10)), 1);
     }
 
@@ -1138,21 +1173,21 @@ mod tests {
             .unwrap();
         let succ = s.complete(id).await.unwrap().unwrap();
 
-        let v = list_view(s.index(), &ListKey::MyTasks, far(3)).unwrap();
+        let v = list_view(s.index(), &ListKey::MyTasks, far(3), nn()).unwrap();
         assert!(v.open.is_empty());
         assert_eq!(v.list.open_count, 0);
-        assert_eq!(lists(s.index(), far(3))[0].open_count, 0);
-        assert!(starred_view(s.index(), far(3)).is_empty());
+        assert_eq!(lists(s.index(), far(3), nn())[0].open_count, 0);
+        assert!(starred_view(s.index(), far(3), nn()).is_empty());
         assert_eq!(v.completed.len(), 1);
         assert_eq!(v.completed[0].next, Some(When::AllDay(far(4))));
         // The successor itself is still reachable by id.
         assert_eq!(task_lookup_id(s.index(), succ).unwrap().next, None);
 
-        let v = list_view(s.index(), &ListKey::MyTasks, far(4)).unwrap();
+        let v = list_view(s.index(), &ListKey::MyTasks, far(4), nn()).unwrap();
         assert_eq!(v.open.len(), 1);
         assert_eq!(v.open[0].task.id, succ);
         assert_eq!(v.list.open_count, 1);
-        assert_eq!(starred_view(s.index(), far(4)).len(), 1);
+        assert_eq!(starred_view(s.index(), far(4), nn()).len(), 1);
     }
 
     #[tokio::test]
@@ -1212,7 +1247,10 @@ mod tests {
         done.status = TaskStatus::Completed;
         let idx = build(vec![t, done], vec![], None);
         assert_eq!(
-            super::task(&idx, TaskId(u(1))).unwrap().repeat_text.as_deref(),
+            super::task(&idx, TaskId(u(1)))
+                .unwrap()
+                .repeat_text
+                .as_deref(),
             Some("every monday")
         );
         assert_eq!(super::task(&idx, TaskId(u(2))).unwrap().repeat_text, None);
@@ -1244,10 +1282,55 @@ mod tests {
             named("Beta"),
             named("ALPHA"),
         ];
-        let v = all_tasks(&idx, &keys, td());
+        let v = all_tasks(&idx, &keys, td(), nn());
         let names: Vec<_> = v.iter().map(|l| l.list.name.as_str()).collect();
         assert_eq!(names, vec!["My Tasks", "Beta", "Alpha"]);
         assert_eq!(titles(&v[1]), vec!["a"]);
-        assert!(all_tasks(&idx, &[], td()).is_empty());
+        assert!(all_tasks(&idx, &[], td(), nn()).is_empty());
+    }
+
+    #[test]
+    fn future_wait_hidden_everywhere() {
+        let now = ts(1_700_000_000);
+        let mut t = task(1, "later", ListKey::MyTasks);
+        t.wait = Some(now + Duration::days(1));
+        t.starred_at = Some(ts(1_600_000_000));
+        t.when = Some(When::At(now + Duration::hours(2)));
+        let idx = build(vec![t, task(2, "now", ListKey::MyTasks)], vec![], None);
+        let day = now.date_naive();
+        assert_eq!(
+            titles(&list_view(&idx, &ListKey::MyTasks, day, now).unwrap()),
+            vec!["now"]
+        );
+        let all = all_tasks(&idx, &[ListKey::MyTasks], day, now);
+        assert_eq!(titles(&all[0]), vec!["now"]);
+        assert!(starred_view(&idx, day, now).is_empty());
+        assert_eq!(lists(&idx, day, now)[0].open_count, 1);
+        // No reminder while the task waits, though its fire time is in the window.
+        let r = reminders(&idx, now, now + Duration::hours(3), None);
+        assert!(r.is_empty());
+        // Opening by id still works.
+        assert_eq!(super::task(&idx, TaskId(u(1))).unwrap().title, "later");
+    }
+
+    #[test]
+    fn past_wait_shown_and_wait_equal_to_now_counts_as_passed() {
+        let now = ts(1_700_000_000);
+        let mut a = task(1, "yesterday", ListKey::MyTasks);
+        a.wait = Some(now - Duration::days(1));
+        a.starred_at = Some(ts(1_600_000_000));
+        a.when = Some(When::At(now + Duration::hours(2)));
+        let mut b = task(2, "exact", ListKey::MyTasks);
+        b.wait = Some(now);
+        let idx = build(vec![a, b], vec![], None);
+        let day = now.date_naive();
+        let v = list_view(&idx, &ListKey::MyTasks, day, now).unwrap();
+        assert_eq!(v.open.len(), 2);
+        assert_eq!(lists(&idx, day, now)[0].open_count, 2);
+        assert_eq!(starred_view(&idx, day, now).len(), 1);
+        assert_eq!(
+            reminders(&idx, now, now + Duration::hours(3), None).len(),
+            1
+        );
     }
 }

@@ -79,6 +79,11 @@ fn instant(ms: f64) -> Res<DateTime<Utc>> {
     DateTime::from_timestamp_millis(ms as i64).ok_or_else(|| invalid("timestamp out of range"))
 }
 
+/// The current instant, from the browser clock.
+fn now() -> DateTime<Utc> {
+    DateTime::from_timestamp_millis(js_sys::Date::now() as i64).unwrap_or_default()
+}
+
 #[wasm_bindgen]
 pub struct VelvetWasm {
     engine: Engine,
@@ -119,14 +124,18 @@ impl VelvetWasm {
     }
 
     pub fn lists(&self, today_str: String) -> Res<String> {
-        to_json(&views::lists(&self.engine.snapshot(), today(&today_str)?))
+        to_json(&views::lists(
+            &self.engine.snapshot(),
+            today(&today_str)?,
+            now(),
+        ))
     }
 
     #[wasm_bindgen(js_name = listView)]
     pub fn list_view(&self, key_json: String, today_str: String) -> Res<String> {
         let key: ListKey = parse("list key", &key_json)?;
-        let v =
-            views::list_view(&self.engine.snapshot(), &key, today(&today_str)?).map_err(js_err)?;
+        let v = views::list_view(&self.engine.snapshot(), &key, today(&today_str)?, now())
+            .map_err(js_err)?;
         to_json(&v)
     }
 
@@ -137,6 +146,7 @@ impl VelvetWasm {
             &self.engine.snapshot(),
             &keys,
             today(&today_str)?,
+            now(),
         ))
     }
 
@@ -144,6 +154,7 @@ impl VelvetWasm {
         to_json(&views::starred_view(
             &self.engine.snapshot(),
             today(&today_str)?,
+            now(),
         ))
     }
 

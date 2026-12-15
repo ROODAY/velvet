@@ -83,6 +83,7 @@ async fn session_sync_with_a_second_engine() {
         &other.snapshot(),
         &ListKey::MyTasks,
         chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap(),
+        chrono::Utc::now(),
     )
     .unwrap();
     assert!(

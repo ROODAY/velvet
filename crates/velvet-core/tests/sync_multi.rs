@@ -55,12 +55,17 @@ fn new_task(list: ListKey, title: &str) -> NewTask {
 }
 
 fn titles(d: &Device, list: &ListKey) -> Vec<String> {
-    list_view(d.store.index(), list, velvet_core::test_support::today())
-        .unwrap()
-        .open
-        .iter()
-        .map(|n| n.task.title.clone())
-        .collect()
+    list_view(
+        d.store.index(),
+        list,
+        velvet_core::test_support::today(),
+        velvet_core::test_support::now(),
+    )
+    .unwrap()
+    .open
+    .iter()
+    .map(|n| n.task.title.clone())
+    .collect()
 }
 
 #[tokio::test]
@@ -142,6 +147,7 @@ async fn offline_complete_same_repeating_instance_yields_one_successor() {
             d.store.index(),
             &ListKey::MyTasks,
             velvet_core::test_support::today(),
+            velvet_core::test_support::now(),
         )
         .unwrap();
         assert_eq!(v.open.len(), 1);
@@ -216,10 +222,14 @@ async fn rename_with_offline_add_surfaces_old_name() {
     b.sync().await;
     a.sync().await;
     for d in [&a, &b] {
-        let names: Vec<String> = lists(d.store.index(), velvet_core::test_support::today())
-            .into_iter()
-            .map(|l| l.name)
-            .collect();
+        let names: Vec<String> = lists(
+            d.store.index(),
+            velvet_core::test_support::today(),
+            velvet_core::test_support::now(),
+        )
+        .into_iter()
+        .map(|l| l.name)
+        .collect();
         assert!(names.contains(&"Job".to_string()), "{names:?}");
         assert!(names.contains(&"Work".to_string()), "{names:?}");
         let t = velvet_core::views::task(d.store.index(), id).unwrap();
@@ -281,7 +291,11 @@ async fn concurrent_same_list_name_collapses() {
             e3.order
         );
 
-        let all = lists(d.store.index(), velvet_core::test_support::today());
+        let all = lists(
+            d.store.index(),
+            velvet_core::test_support::today(),
+            velvet_core::test_support::now(),
+        );
         let mine: Vec<_> = all.iter().filter(|l| l.name == "Shopping").collect();
         assert_eq!(mine.len(), 1);
         // The lowest uuid supplies the sort ...
@@ -323,7 +337,12 @@ async fn sync_errors_are_typed_and_harmless() {
     let out = b.store.sync(&k.config(false)).await.unwrap();
     assert!(out.changed);
     assert_eq!(
-        lists(b.store.index(), velvet_core::test_support::today()).len(),
+        lists(
+            b.store.index(),
+            velvet_core::test_support::today(),
+            velvet_core::test_support::now()
+        )
+        .len(),
         2
     );
     // Nothing new: unchanged.
@@ -366,12 +385,17 @@ async fn sync_complete_uncomplete_repeating_converges() {
     // Far-future "today" so a surviving successor is visible.
     let today = velvet_core::test_support::today();
     let open_ids = |d: &Device| -> Vec<TaskId> {
-        let mut v: Vec<TaskId> = list_view(d.store.index(), &ListKey::MyTasks, today)
-            .unwrap()
-            .open
-            .iter()
-            .map(|n| n.task.id)
-            .collect();
+        let mut v: Vec<TaskId> = list_view(
+            d.store.index(),
+            &ListKey::MyTasks,
+            today,
+            velvet_core::test_support::now(),
+        )
+        .unwrap()
+        .open
+        .iter()
+        .map(|n| n.task.id)
+        .collect();
         v.sort_by_key(|t| t.0);
         v
     };
@@ -541,16 +565,24 @@ impl J {
     }
     /// List names in display order, My Tasks first.
     fn names(&self) -> Vec<String> {
-        lists(&self.engine.snapshot(), velvet_core::test_support::today())
-            .into_iter()
-            .map(|l| l.name)
-            .collect()
+        lists(
+            &self.engine.snapshot(),
+            velvet_core::test_support::today(),
+            velvet_core::test_support::now(),
+        )
+        .into_iter()
+        .map(|l| l.name)
+        .collect()
     }
     fn my_tasks(&self) -> (String, SortMode) {
-        let l = lists(&self.engine.snapshot(), velvet_core::test_support::today())
-            .into_iter()
-            .find(|l| l.key == ListKey::MyTasks)
-            .unwrap();
+        let l = lists(
+            &self.engine.snapshot(),
+            velvet_core::test_support::today(),
+            velvet_core::test_support::now(),
+        )
+        .into_iter()
+        .find(|l| l.key == ListKey::MyTasks)
+        .unwrap();
         (l.name, l.sort)
     }
     fn live_list_records(&self) -> BTreeSet<Uuid> {

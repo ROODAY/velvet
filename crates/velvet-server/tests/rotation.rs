@@ -156,12 +156,17 @@ async fn engine() -> Engine {
 }
 
 fn titles(e: &Engine) -> Vec<String> {
-    let mut titles: Vec<String> = list_view(&e.snapshot(), &ListKey::MyTasks, today())
-        .unwrap()
-        .open
-        .iter()
-        .map(|n| n.task.title.clone())
-        .collect();
+    let mut titles: Vec<String> = list_view(
+        &e.snapshot(),
+        &ListKey::MyTasks,
+        today(),
+        velvet_core::test_support::now(),
+    )
+    .unwrap()
+    .open
+    .iter()
+    .map(|n| n.task.title.clone())
+    .collect();
     titles.sort();
     titles
 }

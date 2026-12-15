@@ -444,11 +444,14 @@ impl<S: Storage> Store<S> {
                     .is_some_and(|t| t.trim().eq_ignore_ascii_case("my tasks"))
             })
             .unwrap_or(0);
-        let mut taken: HashSet<String> =
-            views::lists(index, Utc::now().with_timezone(&index.tz).date_naive())
-                .iter()
-                .map(|l| l.name.trim().to_lowercase())
-                .collect();
+        let mut taken: HashSet<String> = views::lists(
+            index,
+            Utc::now().with_timezone(&index.tz).date_naive(),
+            Utc::now(),
+        )
+        .iter()
+        .map(|l| l.name.trim().to_lowercase())
+        .collect();
         // The default list keeps its Google name (people rename it, to
         // "Inbox" say), unless My Tasks was already renamed here.
         if index.meta.my_tasks_name.is_none()
@@ -632,7 +635,13 @@ mod tests {
         assert!(ord("p-parent") < ord("p-orphan"));
         assert!(ord("p-orphan") < ord("p-last"));
         // the view shows the subtasks under their parent
-        let view = views::list_view(ix, &ListKey::MyTasks, crate::test_support::today()).unwrap();
+        let view = views::list_view(
+            ix,
+            &ListKey::MyTasks,
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .unwrap();
         let parent = view
             .open
             .iter()
@@ -854,10 +863,14 @@ mod tests {
             s.index().task(tid("t-allday")).unwrap().list,
             ListKey::Named("Chores".into())
         );
-        let names: Vec<String> = views::lists(s.index(), crate::test_support::today())
-            .into_iter()
-            .map(|l| l.name)
-            .collect();
+        let names: Vec<String> = views::lists(
+            s.index(),
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .into_iter()
+        .map(|l| l.name)
+        .collect();
         assert!(names.contains(&"Chores".to_string()) && names.contains(&"errands".to_string()));
         assert!(!names.iter().any(|n| n.starts_with("Errands")), "{names:?}");
     }
@@ -1120,10 +1133,11 @@ mod tests {
         let r = s.import_google(&json).await.unwrap();
         eprintln!("first import: {r:?} in {:?}", t.elapsed());
         let ix = s.index();
-        let mut counts: Vec<usize> = views::lists(ix, crate::test_support::today())
-            .iter()
-            .map(|l| ix.tasks.values().filter(|t| t.list == l.key).count())
-            .collect();
+        let mut counts: Vec<usize> =
+            views::lists(ix, crate::test_support::today(), crate::test_support::now())
+                .iter()
+                .map(|l| ix.tasks.values().filter(|t| t.list == l.key).count())
+                .collect();
         counts.sort_unstable();
         eprintln!(
             "lists: {}, tasks per list (sorted): {counts:?}",

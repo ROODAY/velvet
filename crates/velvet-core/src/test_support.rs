@@ -14,6 +14,11 @@ pub fn today() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(2100, 1, 1).expect("valid date")
 }
 
+/// A "now" on that day, far in the future, so no wait is still ahead.
+pub fn now() -> chrono::DateTime<chrono::Utc> {
+    today().and_hms_opt(0, 0, 0).expect("valid time").and_utc()
+}
+
 /// A bare client id and secret plus the URL they are used with, without an
 /// account or a session: for syncs that never reach a velvet-server. Tests of
 /// Velvet's sync use `Account` on a [`VelvetServer`].

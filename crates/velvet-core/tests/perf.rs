@@ -234,11 +234,23 @@ async fn perf_5000_tasks() {
         .max_by_key(|k| index.tasks.values().filter(|t| &t.list == k).count())
         .unwrap();
     let size = index.tasks.values().filter(|t| t.list == largest).count();
-    list_view(index, &largest, velvet_core::test_support::today()).unwrap(); // warm-up
+    list_view(
+        index,
+        &largest,
+        velvet_core::test_support::today(),
+        velvet_core::test_support::now(),
+    )
+    .unwrap(); // warm-up
     let mut view = Vec::new();
     for _ in 0..5 {
         let t = Instant::now();
-        let v = list_view(index, &largest, velvet_core::test_support::today()).unwrap();
+        let v = list_view(
+            index,
+            &largest,
+            velvet_core::test_support::today(),
+            velvet_core::test_support::now(),
+        )
+        .unwrap();
         view.push(t.elapsed());
         assert!(!v.open.is_empty());
     }

@@ -692,7 +692,12 @@ mod tests {
         s.set_list_sort(&k, crate::SortMode::MyOrder).await.unwrap();
         assert!(s.undo().await.unwrap());
         assert_eq!(
-            crate::views::lists(s.index(), crate::test_support::today()).len(),
+            crate::views::lists(
+                s.index(),
+                crate::test_support::today(),
+                crate::test_support::now()
+            )
+            .len(),
             1,
             "undo reverted the create"
         );
@@ -794,10 +799,14 @@ mod tests {
         shared.borrow_mut().fail_add = false;
         let out = b.sync_with(&mut sb, false).await.unwrap();
         assert!(out.changed);
-        let names: Vec<String> = crate::views::lists(b.index(), crate::test_support::today())
-            .into_iter()
-            .map(|l| l.name)
-            .collect();
+        let names: Vec<String> = crate::views::lists(
+            b.index(),
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .into_iter()
+        .map(|l| l.name)
+        .collect();
         assert!(names.contains(&"From A".to_string()), "{names:?}");
     }
 }
