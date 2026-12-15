@@ -224,12 +224,22 @@ docker compose up -d
 
 - **velvet-web and velvet-server:** pick the newest version from
   [Releases](https://github.com/ROODAY/velvet/releases), and take a backup first.
-  Use the same version for both. From 0.6, read
-  [Upgrading from 0.6](#upgrading-from-06) first; from 0.5, read
-  [Upgrading from 0.5](#upgrading-from-05) too, and from 0.4,
+  Use the same version for both. From 0.7, read
+  [Upgrading from 0.7](#upgrading-from-07) first; from 0.6, read
+  [Upgrading from 0.6](#upgrading-from-06) too, from 0.5,
+  [Upgrading from 0.5](#upgrading-from-05), and from 0.4,
   [Upgrading from 0.4](#upgrading-from-04) as well.
 - **Caddy:** newer `caddy:2.x` releases are usually drop-in; check
   [Caddy's release notes](https://github.com/caddyserver/caddy/releases).
+
+## Upgrading from 0.7
+
+0.8.0 is the first release under the name Velvet. The images, the `.env`
+settings, the CLI and the Android app all have new names, and the first Velvet
+app that opens your tasks converts them to a new format. That can't be undone
+in the app, so sync every device, back up the server and export your tasks
+**before** you update anything. Don't only change the image tags: follow
+[the upgrade guide](upgrading-from-prio.md) from the top.
 
 ## Upgrading from 0.6
 

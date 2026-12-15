@@ -83,7 +83,7 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
    only runs in release builds: on `main`, `flutter build apk --release
    --split-per-abi`, install `app-arm64-v8a-release.apk`, and check that a
    timed reminder fires and Mark completed works.
-3. Tag `main` and push the tag (`git tag -s vX.Y.Z -m vX.Y.Z && git push public
+3. Tag `main` and push the tag (`git tag -s vX.Y.Z -m vX.Y.Z && git push origin
    vX.Y.Z`). CI then:
    - publishes the web image `ghcr.io/rooday/velvet-web:X.Y.Z`;
    - builds the signed APKs and attaches them to the tag's GitHub release as

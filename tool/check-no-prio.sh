@@ -53,7 +53,7 @@ ALLOW=(
   '^crates/velvet-(core|cli)/src/(key|pairing|account_cmd)\.rs$|||prio://|PRIO://|prio[12]:|PRIO1:|from Prio|old_prio_code|made by Prio'
   '^apps/mobile/(lib|test)/.*\.dart$|||prio[12]:|Prio 0\.4'
   # Historical upgrade notes (Prio 0.3/0.4) and the owner's old compose volume name.
-  '^docs/self-hosting\.md$|||prio-server 0\.4|prio key rotate'
+  '^docs/self-hosting\.md$|||prio-server 0\.4|prio key rotate|upgrading-from-prio'
   '^deploy/server/README\.md$|||Prio 0\.3|prio-server 0\.4|prio key rotate'
   '^docs/testing/migration-0\.3-rehearsal\.md$|||prioKey|prio_sync-data'
   '^deploy/docker-compose\.yml$|||name: prio|prio_sync-data|upgrading-from-prio'
