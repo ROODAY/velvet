@@ -362,6 +362,9 @@ pub struct TaskItemDto {
     pub completed: bool,
     pub completed_at: Option<i64>,
     pub repeat: Option<RepeatRuleDto>,
+    /// The raw repeat text of a task whose rule Velvet can't represent
+    /// (Taskwarrior shorthand such as `every monday`); `repeat` is `None` then.
+    pub repeat_text: Option<String>,
     pub next: Option<WhenDto>,
 }
 
@@ -379,6 +382,7 @@ impl From<core::TaskItem> for TaskItemDto {
             completed: t.completed,
             completed_at: t.completed_at.map(|c| c.timestamp_millis()),
             repeat: t.repeat.map(Into::into),
+            repeat_text: t.repeat_text,
             next: t.next.map(Into::into),
         }
     }
@@ -400,6 +404,7 @@ impl TryFrom<TaskItemDto> for core::TaskItem {
             completed: t.completed,
             completed_at: opt(t.completed_at, instant)?,
             repeat: opt(t.repeat, core::RepeatRule::try_from)?,
+            repeat_text: t.repeat_text,
             next: opt(t.next, core::When::try_from)?,
         })
     }
@@ -1449,6 +1454,7 @@ mod tests {
             completed: true,
             completed_at: Some(1_800_000_000_000),
             repeat: Some(rule_nth()),
+            repeat_text: Some("every monday".into()),
             next: Some(WhenDto::At(5)),
         };
         let c = core::TaskItem::try_from(item.clone()).unwrap();

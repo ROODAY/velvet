@@ -2956,8 +2956,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskItemDto dco_decode_task_item_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return TaskItemDto(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -2970,7 +2970,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       completed: dco_decode_bool(arr[8]),
       completedAt: dco_decode_opt_box_autoadd_i_64(arr[9]),
       repeat: dco_decode_opt_box_autoadd_repeat_rule_dto(arr[10]),
-      next: dco_decode_opt_box_autoadd_when_dto(arr[11]),
+      repeatText: dco_decode_opt_String(arr[11]),
+      next: dco_decode_opt_box_autoadd_when_dto(arr[12]),
     );
   }
 
@@ -4134,6 +4135,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_completed = sse_decode_bool(deserializer);
     var var_completedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_repeat = sse_decode_opt_box_autoadd_repeat_rule_dto(deserializer);
+    var var_repeatText = sse_decode_opt_String(deserializer);
     var var_next = sse_decode_opt_box_autoadd_when_dto(deserializer);
     return TaskItemDto(
       id: var_id,
@@ -4147,6 +4149,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       completed: var_completed,
       completedAt: var_completedAt,
       repeat: var_repeat,
+      repeatText: var_repeatText,
       next: var_next,
     );
   }
@@ -5231,6 +5234,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.completed, serializer);
     sse_encode_opt_box_autoadd_i_64(self.completedAt, serializer);
     sse_encode_opt_box_autoadd_repeat_rule_dto(self.repeat, serializer);
+    sse_encode_opt_String(self.repeatText, serializer);
     sse_encode_opt_box_autoadd_when_dto(self.next, serializer);
   }
 

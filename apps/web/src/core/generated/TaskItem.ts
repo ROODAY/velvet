@@ -6,6 +6,12 @@ import type { When } from "./When";
 
 export type TaskItem = { id: TaskId, title: string, details: string, list: ListKey, parent: TaskId | null, when: When | null, deadline: string | null, starred: boolean, completed: boolean, completed_at: string | null, repeat: RepeatRule | null, 
 /**
+ * The raw `iter` text of an open repeating task whose rule Velvet can't
+ * represent (a Taskwarrior shorthand such as `every monday`); `repeat` is
+ * `None` then.
+ */
+repeat_text: string | null, 
+/**
  * On a completed repeating task: the date of its successor while that is open.
  */
 next: When | null, };

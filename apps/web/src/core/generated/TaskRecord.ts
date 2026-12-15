@@ -9,12 +9,24 @@ export type TaskRecord = { id: TaskId, title: string, details: string, list: Lis
 /**
  * Date-only; never repeats and never reminds.
  */
-deadline: string | null, starred_at: string | null, status: TaskStatus, repeat: RepeatRule | null, 
+deadline: string | null, starred_at: string | null, status: TaskStatus, 
 /**
- * 1 when absent.
+ * Derived from `iter` when Velvet can represent it.
  */
-repeat_count: number, entry: string | null, completed_at: string | null, completed_with: TaskId | null, 
+repeat: RepeatRule | null, 
 /**
- * The repeating task this one was spawned from.
+ * Taskwarrior's `iter`: the RRULE (or shorthand) text, as stored.
  */
-prev: TaskId | null, google_id: string | null, };
+iter: string | null, 
+/**
+ * Taskwarrior's `iter_type`: `fixed`, `fixed+` or `chained`, as stored.
+ */
+iter_type: string | null, 
+/**
+ * Taskwarrior's `iter_count`, the 1-based index of this instance; 1 when absent.
+ */
+iter_count: number, 
+/**
+ * Taskwarrior's `wait`: the task is hidden until then.
+ */
+wait: string | null, entry: string | null, completed_at: string | null, completed_with: TaskId | null, google_id: string | null, };

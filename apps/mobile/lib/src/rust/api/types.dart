@@ -855,6 +855,10 @@ class TaskItemDto {
   final bool completed;
   final PlatformInt64? completedAt;
   final RepeatRuleDto? repeat;
+
+  /// The raw repeat text of a task whose rule Velvet can't represent
+  /// (Taskwarrior shorthand such as `every monday`); `repeat` is `None` then.
+  final String? repeatText;
   final WhenDto? next;
 
   const TaskItemDto({
@@ -869,6 +873,7 @@ class TaskItemDto {
     required this.completed,
     this.completedAt,
     this.repeat,
+    this.repeatText,
     this.next,
   });
 
@@ -885,6 +890,7 @@ class TaskItemDto {
       completed.hashCode ^
       completedAt.hashCode ^
       repeat.hashCode ^
+      repeatText.hashCode ^
       next.hashCode;
 
   @override
@@ -903,6 +909,7 @@ class TaskItemDto {
           completed == other.completed &&
           completedAt == other.completedAt &&
           repeat == other.repeat &&
+          repeatText == other.repeatText &&
           next == other.next;
 }
 

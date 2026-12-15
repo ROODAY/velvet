@@ -3190,6 +3190,7 @@ impl SseDecode for crate::api::types::TaskItemDto {
         let mut var_completed = <bool>::sse_decode(deserializer);
         let mut var_completedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_repeat = <Option<crate::api::types::RepeatRuleDto>>::sse_decode(deserializer);
+        let mut var_repeatText = <Option<String>>::sse_decode(deserializer);
         let mut var_next = <Option<crate::api::types::WhenDto>>::sse_decode(deserializer);
         return crate::api::types::TaskItemDto {
             id: var_id,
@@ -3203,6 +3204,7 @@ impl SseDecode for crate::api::types::TaskItemDto {
             completed: var_completed,
             completed_at: var_completedAt,
             repeat: var_repeat,
+            repeat_text: var_repeatText,
             next: var_next,
         };
     }
@@ -4392,6 +4394,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskItemDto {
             self.completed.into_into_dart().into_dart(),
             self.completed_at.into_into_dart().into_dart(),
             self.repeat.into_into_dart().into_dart(),
+            self.repeat_text.into_into_dart().into_dart(),
             self.next.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -5452,6 +5455,7 @@ impl SseEncode for crate::api::types::TaskItemDto {
         <bool>::sse_encode(self.completed, serializer);
         <Option<i64>>::sse_encode(self.completed_at, serializer);
         <Option<crate::api::types::RepeatRuleDto>>::sse_encode(self.repeat, serializer);
+        <Option<String>>::sse_encode(self.repeat_text, serializer);
         <Option<crate::api::types::WhenDto>>::sse_encode(self.next, serializer);
     }
 }
