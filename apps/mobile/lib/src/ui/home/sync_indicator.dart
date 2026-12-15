@@ -27,6 +27,7 @@ String syncText(SyncStatus status, {String? pendingUpload}) => switch (status) {
   SyncStatus.rotationUnfinished =>
     "Your last key replacement didn't finish. Cancel it to keep syncing.",
   SyncStatus.disabled => "This account is disabled. Ask the server's operator.",
+  SyncStatus.updateRequired => 'Update Velvet to keep syncing',
 };
 
 /// A status that needs the person to act, shown as an error that links to
@@ -40,7 +41,8 @@ bool needsAction(SyncStatus status) => switch (status) {
   SyncStatus.signedOut ||
   SyncStatus.emailUnconfirmed ||
   SyncStatus.rotationUnfinished ||
-  SyncStatus.disabled => true,
+  SyncStatus.disabled ||
+  SyncStatus.updateRequired => true,
   SyncStatus.local ||
   SyncStatus.idle ||
   SyncStatus.syncing ||
@@ -86,7 +88,8 @@ class SyncIndicator extends StatelessWidget {
           SyncStatus.signedOut ||
           SyncStatus.emailUnconfirmed ||
           SyncStatus.rotationUnfinished ||
-          SyncStatus.disabled => syncText(status),
+          SyncStatus.disabled ||
+          SyncStatus.updateRequired => syncText(status),
           SyncStatus.rejected ||
           SyncStatus.unknownAccount ||
           SyncStatus.historyMismatch ||

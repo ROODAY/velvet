@@ -10,14 +10,22 @@ describe("syncText", () => {
   });
 });
 
+describe("a newer Velvet's data", () => {
+  it("says to update, in red", () => {
+    const s = { status: "update_required", lastSyncedMs: null } as const;
+    expect(syncText(s, 0)).toBe("Update Velvet to keep syncing");
+    expect(syncNeedsAction(s)).toBe(true);
+  });
+});
+
 describe("the account statuses", () => {
   const at = (status: SyncState["status"]): SyncState => ({ status, lastSyncedMs: null });
   it("ask for action, except a key replacement in progress", () => {
-    for (const s of ["signed_out", "email_unconfirmed", "rotation_unfinished", "disabled", "moved"] as const) expect(syncNeedsAction(at(s))).toBe(true);
+    for (const s of ["signed_out", "email_unconfirmed", "rotation_unfinished", "disabled", "update_required", "moved"] as const) expect(syncNeedsAction(at(s))).toBe(true);
     expect(syncNeedsAction(at("rotation_in_progress"))).toBe(false);
   });
   it("open Settings from the indicator only when signed out", () => {
     expect(syncOpensSettings(at("signed_out"))).toBe(true);
-    for (const s of ["idle", "offline", "email_unconfirmed", "disabled", "moved"] as const) expect(syncOpensSettings(at(s))).toBe(false);
+    for (const s of ["idle", "offline", "email_unconfirmed", "disabled", "update_required", "moved"] as const) expect(syncOpensSettings(at(s))).toBe(false);
   });
 });

@@ -236,9 +236,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     if ([...ports.values()].some((p) => p.visible)) backgroundSync();
   }
 
-  /** A sync nobody asked for (timer, edit, focus): none while the server moved or the account is disabled. */
+  /** A sync nobody asked for (timer, edit, focus): none while the server moved, the account is disabled or Velvet needs an update. */
   function backgroundSync() {
-    if (syncState.status === "moved" || syncState.status === "disabled") return;
+    if (syncState.status === "moved" || syncState.status === "disabled" || syncState.status === "update_required") return;
     syncNow();
   }
 

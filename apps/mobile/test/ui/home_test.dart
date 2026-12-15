@@ -201,6 +201,17 @@ void main() {
     expect(find.textContaining('Check Settings'), findsNothing);
   });
 
+  testWidgets('data from a newer Velvet says to update', (tester) async {
+    await pumpVelvet(
+      tester,
+      _twoLists(),
+      account: _account,
+      status: SyncStatus.updateRequired,
+    );
+    expect(find.text('Update Velvet to keep syncing'), findsOneWidget);
+    expect(find.textContaining('Check Settings'), findsNothing);
+  });
+
   testWidgets('rejected_shows_an_error_state', (tester) async {
     await pumpVelvet(
       tester,

@@ -203,6 +203,12 @@ void main() {
       expect((await syncAttempt(r.deps)).status, SyncStatus.disabled);
     });
 
+    test('data from a newer Velvet is its own status', () async {
+      final r = await rig();
+      r.engine.fail('syncSession', err('update_required'));
+      expect((await syncAttempt(r.deps)).status, SyncStatus.updateRequired);
+    });
+
     test('unreachable is offline', () async {
       final r = await rig();
       r.engine.fail('syncSession', err('sync_unreachable'));

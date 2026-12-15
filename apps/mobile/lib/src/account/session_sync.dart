@@ -33,6 +33,10 @@ enum SyncStatus {
   rotationInProgress,
   rotationUnfinished,
   disabled,
+
+  /// The data is from a newer Velvet: this one reads it but neither writes
+  /// nor syncs until it is updated.
+  updateRequired,
 }
 
 /// velvet-core's `rotation::pending_outcome`: what becomes of a pending key
@@ -470,6 +474,7 @@ SyncStatus statusFor(String kind) => switch (kind) {
   'signed_out' => SyncStatus.signedOut,
   'rotation_in_progress' => SyncStatus.rotationInProgress,
   'email_unconfirmed' => SyncStatus.emailUnconfirmed,
+  'update_required' => SyncStatus.updateRequired,
   _ => SyncStatus.error,
 };
 
