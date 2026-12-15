@@ -431,10 +431,14 @@ The settings file also hides Velvet's own records (one per list, and one for
 settings) from `task all`, `task export all` and `task tags`: it defines the
 attribute `velvet_kind` and sets `report.all.filter=velvet_kind.none:`. If your
 taskrc already sets `report.all.filter`, it is kept:
-`report.all.filter=(<yours>) velvet_kind.none:`. A bare `task export`,
+`report.all.filter=(<yours>) velvet_kind.none:`. Keep the `include` line
+*below* any `report.all.filter` line of your own, or yours replaces the one
+Velvet adds. To change your own filter later, remove the `include` line, change
+the filter, and run `velvet taskwarrior` again. A bare `task export`,
 `task count`, `task stats` and `task summary` still count those records.
 
-`velvet taskwarrior --print` prints the three settings instead, for a
+`velvet taskwarrior --print` prints the six lines of `taskwarrior.rc` (the
+three sync settings and the three that hide Velvet's records) instead, for a
 Taskwarrior on another machine. Use it in WSL too: a Windows `velvet` writes a
 Windows path in the `include` line, which a Taskwarrior in WSL can't read. A
 `taskwarrior.rc` already in the CLI's data folder is updated too, so the local

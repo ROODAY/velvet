@@ -136,8 +136,62 @@ Leave Prio installed until step 8.
 
 ## 6. Let one device run the data migration
 
-(The steps for this part are added with the data migration itself. Until they
-are, there is nothing to run: the account's tasks are unchanged.)
+Velvet stores tasks in Taskwarrior's data model (Prio's own keys are renamed,
+repeats become Taskwarrior iterative tasks, and so on). This happens once, by
+itself, on the first device that opens Prio 0.7 data in Velvet. **It has no
+undo point:** the last thing you did in Prio 0.7 can't be undone afterwards.
+None of these steps needs your sync key (the 24 words); don't type it anywhere.
+
+What the migration changes:
+
+- Prio's dotted `prio.*` keys become `velvet_*` keys. Lists and settings get
+  their `velvet_kind` and `velvet_name`, and the descriptions
+  `Velvet list: <name>` and `Velvet settings`.
+- Tasks with a date but no time move from noon to local midnight. Where an old
+  saved day disagrees with the stored date, the saved day wins.
+- Deadlines use `due`, at the end of the day.
+- Open repeats become Taskwarrior `iterative` tasks. A repeat with no date, or
+  a rule Velvet can't read, becomes a one-off task.
+- Subtasks gain Taskwarrior's `depends` link to their parent.
+- Every other key stays as it is.
+
+Steps:
+
+1. **Back up the server folder again,** the same way as in step 1 (stop the
+   server, copy the volume, start it), so the copy has your latest changes.
+   This copy is your only way back.
+2. **Make a Velvet backup** on one device: `velvet export` on the command line,
+   or **Settings -> Velvet backup** in the web app or the Android app. Its
+   format is `velvet-backup`. If you use Taskwarrior, also run
+   `velvet export --taskwarrior`, which saves Taskwarrior's JSON export. Keep
+   these files; you compare against them in the last step below.
+3. **Update every device first:** the web app (reload it), the Android app and
+   the CLI. Do not open them yet if they still hold Prio 0.7 data. A Prio 0.7
+   device that syncs after the migration keeps writing old keys. Velvet fixes
+   them again after its next sync, but update those devices first anyway.
+4. **Let ONE device migrate and sync.** Open Velvet on it and wait for it to
+   finish (the CLI: `velvet sync`). The migration runs when Velvet opens data
+   that is still on Prio 0.7's format, and again after every sync.
+5. **Then open the other devices,** one at a time. A device that was never
+   migrated migrates its copy as if it were the oldest, so edits from
+   already-migrated devices win when it syncs. Two devices that migrate in
+   different time zones still end up with one copy, but one device at a time
+   is the order to keep.
+6. **Check against your backup:**
+   - Lists: names and the number of tasks in each.
+   - Repeats: they still repeat, and the next date is right.
+   - Dates: compare a handful of tasks (`velvet show` and the app) with the
+     backup, especially date-only tasks and deadlines.
+   - Subtasks sit under the right parent.
+   - Starred tasks are still starred.
+
+A device on an older Velvet that meets migrated data shows
+`Update Velvet to keep syncing` and stops syncing. Exports still work there.
+
+There is no rollback inside the app. If the result is wrong, the way back is:
+stop the server, restore the folder backup from the first step of this part (see
+[Backups](self-hosting.md#backups) for the commands), and install Prio 0.7
+again on every device. Changes made after that backup are lost.
 
 ## 7. Check
 
