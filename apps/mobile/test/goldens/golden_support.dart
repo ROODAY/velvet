@@ -3,9 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -62,7 +62,7 @@ void goldenTest(
       // checks this is back to its default when the test ends.
       debugDisableShadows = false;
       try {
-        await pumpPrio(
+        await pumpVelvet(
           tester,
           engine(),
           mode: mode,

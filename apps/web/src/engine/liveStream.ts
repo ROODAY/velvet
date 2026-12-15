@@ -1,4 +1,4 @@
-// The live channel: a server-sent-events stream from prio-server (`GET <server>/push/events`) that says "something
+// The live channel: a server-sent-events stream from velvet-server (`GET <server>/push/events`) that says "something
 // changed, sync now". It carries no data, only `event: sync` frames and keep-alive comments. It runs in the engine
 // worker while a tab is visible; a missed event costs nothing, the 60 s timer's sync catches up.
 

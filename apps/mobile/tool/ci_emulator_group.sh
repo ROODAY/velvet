@@ -66,7 +66,7 @@ tool/wait_device_settled.sh 2>&1 | tee -a "$LOGS/test.log"
     # Instant sync through a local ntfy: the scenario starts the container and
     # installs the ntfy app; it takes the debug app built before the emulator.
     instant-sync)
-      PRIO_APK=build/app/outputs/flutter-apk/app-debug.apk scenario 900 instant_sync
+      VELVET_APK=build/app/outputs/flutter-apk/app-debug.apk scenario 900 instant_sync
       ;;
     workers)
       for s in worker_syncs worker_foreground action_complete worker_unreachable; do

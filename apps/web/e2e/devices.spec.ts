@@ -4,7 +4,7 @@ import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
 import { randomUUID } from "node:crypto";
-import { TEST_PASSWORD, cliJoin, expect, freePort, openApp, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
+import { TEST_PASSWORD, cliJoin, expect, freePort, openApp, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
 const PAIR_WARNING = "Anyone with this code can sign in as you and read your tasks for the next 10 minutes. Don't share it or screenshot it.";
@@ -29,7 +29,7 @@ function watchConsole(page: Page) {
   });
 }
 
-const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /prio:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
+const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /velvettasks:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
 
 test.beforeEach(async ({ freshPage }) => {
   consoleLines = [];
@@ -49,15 +49,15 @@ async function newPage(browser: Browser): Promise<Page> {
 
 const add = (page: Page, title: string) => {
   const command: Command = { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } };
-  return page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
+  return page.evaluate((c) => window.__velvet!.call({ op: "exec", command: c }), command);
 };
-const sync = (page: Page) => page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }));
-const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
-const sessions = (page: Page) => page.evaluate(() => window.__prio!.call<SessionInfo[]>({ op: "sessions" }));
+const sync = (page: Page) => page.evaluate(() => window.__velvet!.call<SyncState>({ op: "sync" }));
+const account = (page: Page) => page.evaluate(() => window.__velvet!.call<AccountState>({ op: "account" }));
+const sessions = (page: Page) => page.evaluate(() => window.__velvet!.call<SessionInfo[]>({ op: "sessions" }));
 const taskTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: new RegExp(`^${text}$`) });
 const titles = (page: Page) =>
   page.evaluate(async () => {
-    const v = await window.__prio!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" });
+    const v = await window.__velvet!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" });
     return v.open.map((n) => n.task.title);
   });
 
@@ -83,11 +83,11 @@ async function signedUpWithTask(page: Page, task: string): Promise<void> {
 
 /** A second device on `a`'s account, set up with a setup code. */
 async function pairedDevice(a: Page): Promise<Page> {
-  const code = await a.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
   secrets.push(code);
   const b = await newPage(a.context().browser()!);
   await openApp(b, { paired: false });
-  const step = await b.evaluate((c) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: c }), code);
+  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
   expect(step.step).toBe("done");
   await b.getByTestId("list-card").first().waitFor();
   return b;
@@ -140,7 +140,7 @@ test("setup code renders a QR and a code that sets up another browser", async ({
   await setup.getByRole("button", { name: "Show a setup code" }).click();
 
   const field = setup.getByRole("textbox", { name: "Setup code" });
-  await expect(field).toHaveValue(/^prio:\/\/pair\?/);
+  await expect(field).toHaveValue(/^velvettasks:\/\/pair\?/);
   const code = await field.inputValue();
   secrets.push(code);
   await expect(field).toHaveAttribute("readonly", "");
@@ -160,7 +160,7 @@ test("setup code renders a QR and a code that sets up another browser", async ({
   const b = await newPage(a.context().browser()!);
   try {
     await openApp(b, { paired: false });
-    const step = await b.evaluate((c) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: c }), code);
+    const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
     expect(step.step).toBe("done");
     await expect(taskTitle(b, "From the first")).toBeVisible({ timeout: 15_000 });
   } finally {
@@ -244,8 +244,8 @@ test("a token is shown once with its settings", async ({ freshPage: page }) => {
   secrets.push(token);
   const env = create.getByRole("textbox", { name: "Agent settings" });
   const origin = new URL(page.url()).origin;
-  await expect(env).toHaveValue(`PRIO_SERVER=${origin}/sync\nPRIO_TOKEN=${token}\nPRIO_CLIENT_ID=${clientId}\nPRIO_KEY_FORMAT=${keyFormat}`);
-  await expect(create.getByText("The agent also needs your encryption key as PRIO_KEY.")).toBeVisible();
+  await expect(env).toHaveValue(`VELVET_SERVER=${origin}/sync\nVELVET_TOKEN=${token}\nVELVET_CLIENT_ID=${clientId}\nVELVET_KEY_FORMAT=${keyFormat}`);
+  await expect(create.getByText("The agent also needs your encryption key as VELVET_KEY.")).toBeVisible();
   await expect(create.getByText("This token can't be shown again after you close this.")).toBeVisible();
   await create.getByRole("button", { name: "Done" }).click();
   await expect(create).toBeHidden();
@@ -311,16 +311,16 @@ test("the CLI joins with a setup code and syncs both ways", async ({ freshPage: 
 
 test("an unconfirmed account can't add devices or tokens yet", async ({ freshPage: page }) => {
   const sink = await startSmtpSink();
-  const server = await spawnPrioServer(await freePort(), { SMTP_URL: `smtp://127.0.0.1:${sink.port}`, SMTP_FROM: "Prio <prio@example.test>" });
+  const server = await spawnVelvetServer(await freePort(), { SMTP_URL: `smtp://127.0.0.1:${sink.port}`, SMTP_FROM: "Velvet <velvet@example.test>" });
   try {
     await routeSync(page, server.url);
     await openApp(page, { paired: false });
     const email = `t-${randomUUID()}@example.test`;
     const last = await page.evaluate(
       async ({ email, password }) => {
-        const prio = window.__prio!;
-        let step = await prio.call<SignInStep>({ op: "signup", server: `${location.origin}/sync`, email, password, invite: null });
-        while (step.step === "words") step = await prio.call<SignInStep>({ op: "signInContinue", choice: "words_saved" });
+        const velvet = window.__velvet!;
+        let step = await velvet.call<SignInStep>({ op: "signup", server: `${location.origin}/sync`, email, password, invite: null });
+        while (step.step === "words") step = await velvet.call<SignInStep>({ op: "signInContinue", choice: "words_saved" });
         return step.step;
       },
       { email, password: TEST_PASSWORD },

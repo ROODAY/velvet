@@ -1,3 +1,4 @@
+import { migrateStorageKey } from "../lib/migrateKey";
 import { useCallback, useSyncExternalStore } from "react";
 
 export type Prefs = {
@@ -12,7 +13,7 @@ export type Prefs = {
   remindersBannerDismissed: boolean;
 };
 
-export const PREFS_KEY = "prio.prefs";
+export const PREFS_KEY = "velvet.prefs";
 
 export const defaultPrefs: Prefs = {
   hiddenLists: [],
@@ -44,6 +45,7 @@ function sanitize(value: unknown): Prefs {
 }
 
 function read(): Prefs {
+  migrateStorageKey(PREFS_KEY, "prio.prefs");
   if (memory) return memory;
   let raw: string | null = null;
   try {

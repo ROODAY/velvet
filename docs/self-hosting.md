@@ -1,18 +1,18 @@
-# Self-hosting Prio
+# Self-hosting Velvet
 
-Prio syncs through a server you run. One small Docker Compose stack serves
+Velvet syncs through a server you run. One small Docker Compose stack serves
 everything on one domain:
 
 - **Caddy** gets and renews the HTTPS certificate and routes requests;
-- **prio-web** serves the web app (static files, no data);
-- **prio-server** holds your accounts and stores your devices' changes. The
+- **velvet-web** serves the web app (static files, no data);
+- **velvet-server** holds your accounts and stores your devices' changes. The
   changes are encrypted on your devices with your **encryption key** before
   they are sent, so the server only ever holds ciphertext.
 
 ```
-                                         +-- /sync/*  --> prio-server --> sync-data volume
+                                         +-- /sync/*  --> velvet-server --> sync-data volume
 phone, browser, CLI -- HTTPS --> Caddy --+
-                                         +-- the rest --> prio-web
+                                         +-- the rest --> velvet-web
 ```
 
 Each person has an **account**: an email address and a password. The password
@@ -36,18 +36,18 @@ HTTPS is required: the Android app only talks to HTTPS servers.
 In an empty folder:
 
 ```sh
-curl -fsSL -O https://raw.githubusercontent.com/ROODAY/prio/main/deploy/docker-compose.yml \
-           -O https://raw.githubusercontent.com/ROODAY/prio/main/deploy/Caddyfile
-echo "PRIO_DOMAIN=tasks.example.com" > .env
+curl -fsSL -O https://raw.githubusercontent.com/ROODAY/velvet/main/deploy/docker-compose.yml \
+           -O https://raw.githubusercontent.com/ROODAY/velvet/main/deploy/Caddyfile
+echo "VELVET_DOMAIN=tasks.example.com" > .env
 docker compose up -d
 ```
 
 Use your own domain in the second line. [`deploy/.env.example`](../deploy/.env.example)
-lists every setting: `PRIO_DOMAIN`, `PRIO_SIGNUP`, `PRIO_SMTP_URL`,
-`PRIO_SMTP_FROM` and `PRIO_REQUIRE_EMAIL_CONFIRMATION`. After you change
+lists every setting: `VELVET_DOMAIN`, `VELVET_SIGNUP`, `VELVET_SMTP_URL`,
+`VELVET_SMTP_FROM` and `VELVET_REQUIRE_EMAIL_CONFIRMATION`. After you change
 `.env`, run `docker compose up -d` again.
 
-After a few seconds, `https://tasks.example.com` shows the Prio welcome screen.
+After a few seconds, `https://tasks.example.com` shows the Velvet welcome screen.
 If it doesn't, see [Troubleshooting](#troubleshooting).
 
 ## Create your account
@@ -56,7 +56,7 @@ Signups start out **closed**: only you, from the command line, can create an
 account. Run:
 
 ```sh
-docker compose exec server prio-server admin create-user you@example.com
+docker compose exec server velvet-server admin create-user you@example.com
 ```
 
 It prints a link that is valid for 7 days. Open it and choose a password. That
@@ -70,11 +70,11 @@ the server nor you can reset the key.
 
 ## Who can sign up
 
-Set `PRIO_SIGNUP` in `.env`:
+Set `VELVET_SIGNUP` in `.env`:
 
 - `closed` (the default): only `admin create-user`.
 - `invite`: people sign up with an invite code. Make one with
-  `docker compose exec server prio-server admin invite`. It prints a link, valid
+  `docker compose exec server velvet-server admin invite`. It prints a link, valid
   for 7 days (`--expires <days>` changes that).
 - `open`: anyone who can reach the server can create an account.
 
@@ -82,16 +82,16 @@ With `invite` or `open`, the web app's welcome screen offers **Create account**.
 
 ### Email
 
-Without a mail server, Prio sends no email. Accounts are not confirmed, and
+Without a mail server, Velvet sends no email. Accounts are not confirmed, and
 nobody can reset their own password: you give them a reset link with
 `admin reset-link <email>`.
 
-To send email, set `PRIO_SMTP_URL` (for example
-`smtps://user:pass@mail.example.com:465`) and `PRIO_SMTP_FROM` (for example
-`Prio <prio@example.com>`). Set both or neither. Then:
+To send email, set `VELVET_SMTP_URL` (for example
+`smtps://user:pass@mail.example.com:465`) and `VELVET_SMTP_FROM` (for example
+`Velvet <velvet@example.com>`). Set both or neither. Then:
 
 - new accounts must confirm their address before they can sign in or sync
-  (turn this off with `PRIO_REQUIRE_EMAIL_CONFIRMATION=false`);
+  (turn this off with `VELVET_REQUIRE_EMAIL_CONFIRMATION=false`);
 - people can reset a forgotten password from the sign-in screen. A reset
   signs every device out. It never touches the encryption key.
 
@@ -101,7 +101,7 @@ The same image has an operator command line. It works on the databases
 directly:
 
 ```sh
-docker compose exec server prio-server admin <command>
+docker compose exec server velvet-server admin <command>
 ```
 
 | Command | Does |
@@ -127,24 +127,24 @@ setting, including rate limits, link lifetimes and the memory bounds
   browser signs in with your password and the 24 words, or **Set up with a
   code**.
 - **Android:** install the APK from
-  [Releases](https://github.com/ROODAY/prio/releases), then choose **Create
+  [Releases](https://github.com/ROODAY/velvet/releases), then choose **Create
   account**, **Sign in** or **Set up with a code**.
 - **Command line:** build the CLI (see the [README](../README.md#command-line)),
-  then `prio login --server https://tasks.example.com/sync --email you@example.com`.
+  then `velvet login --server https://tasks.example.com/sync --email you@example.com`.
 
 The easy way to set up a phone or the CLI is a **setup code** from a signed-in
 device. Open **Settings → Account and devices → Set up another device**. It
 shows a QR code and text that work once, for 10 minutes. On the new device
-choose **Set up with a code** and scan or paste it, or run `prio join` on the
+choose **Set up with a code** and scan or paste it, or run `velvet join` on the
 CLI. There is no password or key to type. On a device that is already signed
-in, `prio pair` shows a code.
+in, `velvet pair` shows a code.
 
 If a device already has tasks, it asks before mixing them with the account's.
 On the CLI, `--merge`, `--keep-local` and `--keep-server` choose an answer.
 
 ## Access logs
 
-prio-server's own logs never contain session tokens. A reverse proxy's access
+velvet-server's own logs never contain session tokens. A reverse proxy's access
 log is another matter. The sync address of a signed-in device is
 `/sync/s/<token>/...`, so a proxy that logs request paths writes session tokens
 to its log. A token is as strong as a signed-in device: whoever has it can read
@@ -161,14 +161,14 @@ Don't keep the tokens:
   	}
   }
   ```
-  Put it inside the `{$PRIO_DOMAIN}` block of the `Caddyfile`. It rewrites
+  Put it inside the `{$VELVET_DOMAIN}` block of the `Caddyfile`. It rewrites
   `request>uri` in each log entry. Check your log after you add it.
 
 A different proxy has its own way to do the same.
 
 ## Backups
 
-Everything worth keeping is in the `sync-data` volume (named `prio_sync-data`
+Everything worth keeping is in the `sync-data` volume (named `velvet_sync-data`
 by Docker). It holds both databases: the accounts and sessions, and the
 encrypted tasks. The web app holds no data, and Caddy can always get a new
 certificate.
@@ -177,8 +177,8 @@ Back up, from the folder with `docker-compose.yml`:
 
 ```sh
 docker compose stop server
-docker run --rm -v prio_sync-data:/data:ro -v "$PWD":/backup alpine \
-  tar czf /backup/prio-sync-backup.tar.gz -C /data .
+docker run --rm -v velvet_sync-data:/data:ro -v "$PWD":/backup alpine \
+  tar czf /backup/velvet-sync-backup.tar.gz -C /data .
 docker compose start server
 ```
 
@@ -186,13 +186,13 @@ Restore:
 
 ```sh
 docker compose stop server
-docker run --rm -v prio_sync-data:/data -v "$PWD":/backup alpine \
-  sh -c 'rm -rf /data/* && tar xzf /backup/prio-sync-backup.tar.gz -C /data'
-docker run --rm -v prio_sync-data:/data alpine chown -R 65532:65532 /data
+docker run --rm -v velvet_sync-data:/data -v "$PWD":/backup alpine \
+  sh -c 'rm -rf /data/* && tar xzf /backup/velvet-sync-backup.tar.gz -C /data'
+docker run --rm -v velvet_sync-data:/data alpine chown -R 65532:65532 /data
 docker compose start server
 ```
 
-The `chown` line gives the files to the user prio-server runs as (uid 65532).
+The `chown` line gives the files to the user velvet-server runs as (uid 65532).
 
 A restore takes the server back to the moment of the backup, so back up
 regularly (a nightly cron job is enough). After a restore:
@@ -222,8 +222,8 @@ docker compose pull
 docker compose up -d
 ```
 
-- **prio-web and prio-server:** pick the newest version from
-  [Releases](https://github.com/ROODAY/prio/releases), and take a backup first.
+- **velvet-web and velvet-server:** pick the newest version from
+  [Releases](https://github.com/ROODAY/velvet/releases), and take a backup first.
   Use the same version for both. From 0.6, read
   [Upgrading from 0.6](#upgrading-from-06) first; from 0.5, read
   [Upgrading from 0.5](#upgrading-from-05) too, and from 0.4,
@@ -243,8 +243,8 @@ schema version 5; this build knows up to 4").
    and run 0.6.0 again. Changes made after the upgrade are lost then.
 2. **Change both image tags** in `docker-compose.yml` to `0.7.0`, then
    `docker compose pull` and `docker compose up -d`.
-3. **Check:** `docker compose logs server` shows `prio-server listening` and no
-   error, `docker compose exec server prio-server admin list` shows your
+3. **Check:** `docker compose logs server` shows `velvet-server listening` and no
+   error, `docker compose exec server velvet-server admin list` shows your
    accounts, and your devices sync.
 
 Nothing else changes unless you want [instant sync](#instant-sync): without a
@@ -270,10 +270,10 @@ device out reaches it within seconds too.
   8291) and carry no task data, so the push server sees only that something
   happened.
 
-You need a push server that both prio-server and the phone can reach:
+You need a push server that both velvet-server and the phone can reach:
 
 **Option 1: the public ntfy.sh.** Nothing to run. On the server set
-`PRIO_ENDPOINT_HOSTS=ntfy.sh` in `.env` (the compose file passes it on as
+`VELVET_ENDPOINT_HOSTS=ntfy.sh` in `.env` (the compose file passes it on as
 `ENDPOINT_HOSTS`). On the phone, install the ntfy app and keep its default
 server.
 
@@ -281,12 +281,12 @@ server.
 Give it a host name of its own, with DNS pointing at this machine (or reachable
 only on your own network, if the phone is too):
 
-1. In `.env`: `PRIO_NTFY_DOMAIN=ntfy.example.com`,
-   `COMPOSE_PROFILES=ntfy` and `PRIO_ENDPOINT_HOSTS=ntfy.example.com`.
+1. In `.env`: `VELVET_NTFY_DOMAIN=ntfy.example.com`,
+   `COMPOSE_PROFILES=ntfy` and `VELVET_ENDPOINT_HOSTS=ntfy.example.com`.
 2. In the `Caddyfile`, uncomment the ntfy block at the bottom (set
-   `PRIO_NTFY_DOMAIN` first: an empty one breaks Caddy's config).
+   `VELVET_NTFY_DOMAIN` first: an empty one breaks Caddy's config).
 3. `docker compose up -d`. ntfy starts closed: nobody may read or write.
-4. Let prio-server publish to the UnifiedPush topics (all named `up…`):
+4. Let velvet-server publish to the UnifiedPush topics (all named `up…`):
    ```sh
    docker compose exec ntfy ntfy access '*' 'up*' write-only
    ```
@@ -307,7 +307,7 @@ compose file leaves `NTFY_VISITOR_SUBSCRIBER_RATE_LIMITING` commented out: it
 is untested with this setup and may make ntfy refuse publishes while no
 subscriber is known.
 
-Then open Prio: Settings → Sync → Instant sync says "On, through ntfy". If
+Then open Velvet: Settings → Sync → Instant sync says "On, through ntfy". If
 more than one push app is installed, it offers to choose one.
 
 **`ENDPOINT_HOSTS`** is the list of push hosts a device may register,
@@ -319,7 +319,7 @@ available. Endpoints must be `https://`; `ALLOW_HTTP_ENDPOINTS=true` allows
 `http://` for testing only. If your ntfy runs on a private network, the server
 must be able to reach it: private and tailnet addresses aren't blocked.
 
-**Limits on the live connection.** Each browser profile with a visible Prio tab uses one connection (the tabs
+**Limits on the live connection.** Each browser profile with a visible Velvet tab uses one connection (the tabs
 share it through a SharedWorker), held in memory (a restart drops it and the
 app reconnects). Past a limit the oldest
 connection is closed:
@@ -356,8 +356,8 @@ stable id) on its first start. That is one-way: 0.5.0 can't open it afterwards
    and run 0.5.0 again. Changes made after the upgrade are lost then.
 2. **Change both image tags** in `docker-compose.yml` to `0.6.0`, then
    `docker compose pull` and `docker compose up -d`.
-3. **Check:** `docker compose logs server` shows `prio-server listening` and no
-   error, `docker compose exec server prio-server admin list` shows your
+3. **Check:** `docker compose logs server` shows `velvet-server listening` and no
+   error, `docker compose exec server velvet-server admin list` shows your
    accounts, and your devices sync. 0.6.0 only adds fields to its replies (an
    account's `uid`), so a 0.5 client reads them fine; that hasn't been
    exercised against real 0.5 devices, so update your devices along with the
@@ -386,7 +386,7 @@ password) shows a "busy" message and you try again.
   [Taskwarrior](#taskwarrior)).
 - **0.3 keys and setup links are no longer read.** Upgrading from 0.3 goes
   through 0.4.x first, as in
-  [the v0.4.0 guide](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
+  [the v0.4.0 guide](https://github.com/ROODAY/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
 
 Then:
 
@@ -397,8 +397,8 @@ Then:
    again. Changes made after the upgrade are lost then.
 2. **Change both image tags** in `docker-compose.yml` to `0.5.0`, then
    `docker compose pull` and `docker compose up -d`.
-3. **Check:** `docker compose logs server` shows `prio-server listening` and no
-   error, `docker compose exec server prio-server admin list` shows your
+3. **Check:** `docker compose logs server` shows `velvet-server listening` and no
+   error, `docker compose exec server velvet-server admin list` shows your
    accounts, and your devices sync. Devices that still run 0.4 keep syncing;
    update them when you like.
 4. **Set Taskwarrior up again** if you had it on (see [Taskwarrior](#taskwarrior)).
@@ -410,10 +410,16 @@ makes a token named **Taskwarrior** that can only sync, and gives Taskwarrior
 three settings: the server URL (with the token in it), the account's client id
 and the encryption key. Keep them private, like your password.
 
+Velvet needs **Taskwarrior 3.6 or later**: its repeats are Taskwarrior's
+iterative tasks, which older versions can't read. `velvet taskwarrior` runs
+`task --version` and stops, changing nothing, when it finds an older one. When
+it can't run `task` (Taskwarrior is on another machine), it sets up and prints
+the requirement.
+
 **On the command line**, on the machine where Taskwarrior runs:
 
 ```sh
-prio taskwarrior
+velvet taskwarrior
 ```
 
 It writes the settings to `taskwarrior.rc` in the CLI's data folder and offers
@@ -421,20 +427,33 @@ to add an `include` line for that file to your taskrc (`$TASKRC`, else
 `~/.taskrc`, else `~/.config/task/taskrc`). `--yes` adds it without asking.
 Then run `task sync`.
 
-`prio taskwarrior --print` prints the three settings instead, for a
-Taskwarrior on another machine. Use it in WSL too: a Windows `prio` writes a
+The settings file also hides Velvet's own records (one per list, and one for
+settings) from `task all`, `task export all` and `task tags`: it defines the
+attribute `velvet_kind` and sets `report.all.filter=velvet_kind.none:`. If your
+taskrc already sets `report.all.filter`, it is kept:
+`report.all.filter=(<yours>) velvet_kind.none:`. Keep the `include` line
+*below* any `report.all.filter` line of your own, or yours replaces the one
+Velvet adds. To change your own filter later, remove the `include` line, change
+the filter, and run `velvet taskwarrior` again. A bare `task export`,
+`task count`, `task stats` and `task summary` still count those records.
+
+`velvet taskwarrior --print` prints the six lines of `taskwarrior.rc` (the
+three sync settings and the three that hide Velvet's records) instead, for a
+Taskwarrior on another machine. Use it in WSL too: a Windows `velvet` writes a
 Windows path in the `include` line, which a Taskwarrior in WSL can't read. A
 `taskwarrior.rc` already in the CLI's data folder is updated too, so the local
 Taskwarrior keeps working. Every run, `--print` included, makes a new token and
 removes the previous run's, which signs out the Taskwarrior that used it.
 
 **In the app**, open **Settings → Account and devices → Taskwarrior** and choose
-**Set up Taskwarrior**. After your password, it shows the three settings with
-Copy buttons. Add them to your taskrc, then run `task sync`.
+**Set up Taskwarrior**. After your password, it shows the three sync settings with
+Copy buttons (not the three lines that hide Velvet's records; get those from
+`velvet taskwarrior --print` if you want them). Add them to your taskrc, then
+run `task sync`.
 
 Copy the settings as they are. **The server URL must end in `/`**
 (`https://tasks.example.com/sync/s/<token>/`). Without it, Taskwarrior 3.4
-leaves the token out; prio-server refuses that with `401`.
+leaves the token out; velvet-server refuses that with `401`.
 
 Taskwarrior prints the whole URL, token included, every time it syncs and in
 its errors. Treat its output as secret too: don't paste it in a bug report as
@@ -445,8 +464,8 @@ before; a token made in the app stays in the devices list until you sign it
 out there.
 
 **Signing Taskwarrior out:** it is the device named Taskwarrior in
-**Settings → Account and devices** (CLI: `prio devices`, then
-`prio devices revoke <id>`). Its next `task sync` fails with
+**Settings → Account and devices** (CLI: `velvet devices`, then
+`velvet devices revoke <id>`). Its next `task sync` fails with
 `401 Unauthorized`.
 
 **After a password change**, every other device and token is signed out
@@ -460,14 +479,14 @@ To set it up again:
    reach the account.
 2. Afterwards, move Taskwarrior's database aside:
    `mv ~/.task/taskchampion.sqlite3 ~/.task/taskchampion.sqlite3.old`.
-3. Run `prio taskwarrior` (or **Set up Taskwarrior** in the app).
+3. Run `velvet taskwarrior` (or **Set up Taskwarrior** in the app).
 4. Run `task sync`. It downloads every task fresh. Changes Taskwarrior had not
    synced stay only in the `.old` file.
 
 ## Replace the encryption key
 
 If the key may have leaked, replace it in **Settings → Account and devices →
-Replace encryption key**, or with `prio key rotate`. The device uploads your
+Replace encryption key**, or with `velvet key rotate`. The device uploads your
 tasks under a new key, the server deletes the old data, and every other device
 and token is signed out, Taskwarrior's too. On each of the others, choose
 **Sign in** and enter your password and the new 24 words. Taskwarrior needs
@@ -481,7 +500,7 @@ wins. The result is still a valid state.
 
 ## Moving your server
 
-To move Prio to a new address (a new domain, or a new machine), the key stays
+To move Velvet to a new address (a new domain, or a new machine), the key stays
 the same. The data moves, and each device changes its server address.
 
 1. Move the `sync-data` volume to the new machine (see
@@ -505,14 +524,14 @@ What the devices do:
 
 - **Android and the CLI** follow the redirect on their own. They check at most
   once a day and after a sync error, then save the new address and say so
-  ("Your server moved to <host>. Prio now syncs there."). You do nothing.
+  ("Your server moved to <host>. Velvet now syncs there."). You do nothing.
 - **The web app** can't follow a redirect, and its data belongs to its domain.
   Open the new address and sign in again with your password and key. Your
   tasks are on the server, so nothing is lost.
 - **A device that was offline** until after you turned the old address off
   keeps showing that it's offline: "Offline · last synced …" on Android,
   "Offline. Changes will sync when you're back online" on the web. Sign out
-  and sign in at the new address (CLI: `prio login --server <url>`); keep the
+  and sign in at the new address (CLI: `velvet login --server <url>`); keep the
   device's tasks when you sign out.
 
 ### Moving to an empty server
@@ -526,7 +545,7 @@ one device that has your tasks and:
    keep the device's tasks) and sign in at the new address with your password and
    your 24 words. The server has no tasks for the account, so the device offers
    **Upload this device's tasks**: take it. On the CLI:
-   `prio login --server <new address> --email you@example.com --upload`. If
+   `velvet login --server <new address> --email you@example.com --upload`. If
    the upload stops part way, that device syncs only with the new address until
    it finishes: sign in there again to retry.
 3. Set up every other device at the new address, with a setup code or by
@@ -554,14 +573,14 @@ stack, `docker compose ps` shows `web` and `server` as `healthy`.
 The app can't sync with `https://<your domain>/sync`. Check that
 `docker compose ps` shows `server` running and look at
 `docker compose logs server`. Check the device's server address too: the address it
-signed in to (CLI: `prio server` shows it).
+signed in to (CLI: `velvet server` shows it).
 
 **"Signed out. Sign in again to keep syncing."** This device's session was
 ended: from another device, by a password change or reset, or by a key
 replacement. Sign in again. Its tasks and key are still on the device.
 
-**No confirmation or reset email arrives.** Check `PRIO_SMTP_URL` and
-`PRIO_SMTP_FROM` in `.env` and `docker compose logs server`. You can always
+**No confirmation or reset email arrives.** Check `VELVET_SMTP_URL` and
+`VELVET_SMTP_FROM` in `.env` and `docker compose logs server`. You can always
 make a link yourself: `admin create-user` and `admin reset-link` print one.
 
 **An error ending in `410 Gone`.** The server was restored from a backup older
@@ -571,12 +590,12 @@ than this device's last sync. See [Backups](#backups).
 
 The stack only needs two routes on one origin, so any proxy works:
 
-- `/sync/*` → prio-server on port 8080, **with the `/sync` prefix stripped**
+- `/sync/*` → velvet-server on port 8080, **with the `/sync` prefix stripped**
   (or keep it and set `PREFIX=/sync` on the server; see
   [`deploy/server/README.md`](../deploy/server/README.md#the-prefix)), with
   response buffering and read timeouts off for `/sync/push/events` (see
   [Instant sync](#instant-sync));
-- everything else → prio-web on port 8080.
+- everything else → velvet-web on port 8080.
 
 Set `TRUST_FORWARDED=true` on the server only when the proxy sets
 `X-Forwarded-For`, so rate limits see the real client address. Keep

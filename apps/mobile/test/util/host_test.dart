@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/util/host.dart';
+import 'package:velvet/src/util/host.dart';
 
 void main() {
   test('hostOf gives the host and port only', () {

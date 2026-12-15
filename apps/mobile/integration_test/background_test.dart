@@ -12,14 +12,14 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:prio/main.dart' as app;
-import 'package:prio/src/background/background.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/reminders/notifier.dart';
-import 'package:prio/src/rust/api/engine.dart' as rust;
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/ui/task/task_detail_screen.dart';
+import 'package:velvet/main.dart' as app;
+import 'package:velvet/src/background/background.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/reminders/notifier.dart';
+import 'package:velvet/src/rust/api/engine.dart' as rust;
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/task/task_detail_screen.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'marker.dart';
@@ -201,7 +201,7 @@ void main() {
     await expectLater(
       _sync(c),
       throwsA(
-        isA<PrioException>().having((e) => e.kind, 'kind', 'sync_unreachable'),
+        isA<VelvetException>().having((e) => e.kind, 'kind', 'sync_unreachable'),
       ),
     );
     expect(await runSyncTask(), isTrue);

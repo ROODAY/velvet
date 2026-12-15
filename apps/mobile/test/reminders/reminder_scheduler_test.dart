@@ -1,9 +1,9 @@
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/reminders/notifier.dart';
-import 'package:prio/src/reminders/reminder_scheduler.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/reminders/notifier.dart';
+import 'package:velvet/src/reminders/reminder_scheduler.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;

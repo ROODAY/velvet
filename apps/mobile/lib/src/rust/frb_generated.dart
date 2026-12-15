@@ -72,7 +72,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
-        stem: 'prio_mobile',
+        stem: 'velvet_mobile',
         ioDirectory: 'rust/target/release/',
         webPrefix: 'pkg/',
         wasmBindgenName: 'wasm_bindgen',
@@ -2233,6 +2233,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TwImportPreviewDto dco_decode_box_autoadd_tw_import_preview_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_tw_import_preview_dto(raw);
+  }
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -2310,6 +2316,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CommandDto_ImportGoogle(json: dco_decode_String(raw[1]));
       case 14:
         return CommandDto_ExportJson();
+      case 15:
+        return CommandDto_ExportTaskwarrior();
+      case 16:
+        return CommandDto_PreviewTaskwarriorImport(
+          json: dco_decode_String(raw[1]),
+        );
+      case 17:
+        return CommandDto_ImportTaskwarrior(json: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
     }
@@ -2339,6 +2353,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         );
       case 7:
         return CommandOutputDto_Export(dco_decode_String(raw[1]));
+      case 8:
+        return CommandOutputDto_TwPreview(
+          dco_decode_box_autoadd_tw_import_preview_dto(raw[1]),
+        );
       default:
         throw Exception("unreachable");
     }
@@ -2956,8 +2974,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskItemDto dco_decode_task_item_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return TaskItemDto(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -2970,7 +2988,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       completed: dco_decode_bool(arr[8]),
       completedAt: dco_decode_opt_box_autoadd_i_64(arr[9]),
       repeat: dco_decode_opt_box_autoadd_repeat_rule_dto(arr[10]),
-      next: dco_decode_opt_box_autoadd_when_dto(arr[11]),
+      repeatText: dco_decode_opt_String(arr[11]),
+      next: dco_decode_opt_box_autoadd_when_dto(arr[12]),
     );
   }
 
@@ -3043,6 +3062,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw Exception("unreachable");
     }
+  }
+
+  @protected
+  TwImportPreviewDto dco_decode_tw_import_preview_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TwImportPreviewDto(
+      newTasks: dco_decode_u_32(arr[0]),
+      alreadyPresent: dco_decode_u_32(arr[1]),
+      unreadable: dco_decode_list_String(arr[2]),
+    );
   }
 
   @protected
@@ -3250,6 +3282,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TwImportPreviewDto sse_decode_box_autoadd_tw_import_preview_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_tw_import_preview_dto(deserializer));
+  }
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_32(deserializer));
@@ -3324,6 +3364,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CommandDto_ImportGoogle(json: var_json);
       case 14:
         return CommandDto_ExportJson();
+      case 15:
+        return CommandDto_ExportTaskwarrior();
+      case 16:
+        var var_json = sse_decode_String(deserializer);
+        return CommandDto_PreviewTaskwarriorImport(json: var_json);
+      case 17:
+        var var_json = sse_decode_String(deserializer);
+        return CommandDto_ImportTaskwarrior(json: var_json);
       default:
         throw UnimplementedError('');
     }
@@ -3358,6 +3406,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 7:
         var var_field0 = sse_decode_String(deserializer);
         return CommandOutputDto_Export(var_field0);
+      case 8:
+        var var_field0 = sse_decode_box_autoadd_tw_import_preview_dto(
+          deserializer,
+        );
+        return CommandOutputDto_TwPreview(var_field0);
       default:
         throw UnimplementedError('');
     }
@@ -4134,6 +4187,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_completed = sse_decode_bool(deserializer);
     var var_completedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_repeat = sse_decode_opt_box_autoadd_repeat_rule_dto(deserializer);
+    var var_repeatText = sse_decode_opt_String(deserializer);
     var var_next = sse_decode_opt_box_autoadd_when_dto(deserializer);
     return TaskItemDto(
       id: var_id,
@@ -4147,6 +4201,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       completed: var_completed,
       completedAt: var_completedAt,
       repeat: var_repeat,
+      repeatText: var_repeatText,
       next: var_next,
     );
   }
@@ -4219,6 +4274,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw UnimplementedError('');
     }
+  }
+
+  @protected
+  TwImportPreviewDto sse_decode_tw_import_preview_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_newTasks = sse_decode_u_32(deserializer);
+    var var_alreadyPresent = sse_decode_u_32(deserializer);
+    var var_unreadable = sse_decode_list_String(deserializer);
+    return TwImportPreviewDto(
+      newTasks: var_newTasks,
+      alreadyPresent: var_alreadyPresent,
+      unreadable: var_unreadable,
+    );
   }
 
   @protected
@@ -4469,6 +4539,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_tw_import_preview_dto(
+    TwImportPreviewDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_tw_import_preview_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self, serializer);
@@ -4540,6 +4619,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(json, serializer);
       case CommandDto_ExportJson():
         sse_encode_i_32(14, serializer);
+      case CommandDto_ExportTaskwarrior():
+        sse_encode_i_32(15, serializer);
+      case CommandDto_PreviewTaskwarriorImport(json: final json):
+        sse_encode_i_32(16, serializer);
+        sse_encode_String(json, serializer);
+      case CommandDto_ImportTaskwarrior(json: final json):
+        sse_encode_i_32(17, serializer);
+        sse_encode_String(json, serializer);
     }
   }
 
@@ -4573,6 +4660,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CommandOutputDto_Export(field0: final field0):
         sse_encode_i_32(7, serializer);
         sse_encode_String(field0, serializer);
+      case CommandOutputDto_TwPreview(field0: final field0):
+        sse_encode_i_32(8, serializer);
+        sse_encode_box_autoadd_tw_import_preview_dto(field0, serializer);
     }
   }
 
@@ -5231,6 +5321,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.completed, serializer);
     sse_encode_opt_box_autoadd_i_64(self.completedAt, serializer);
     sse_encode_opt_box_autoadd_repeat_rule_dto(self.repeat, serializer);
+    sse_encode_opt_String(self.repeatText, serializer);
     sse_encode_opt_box_autoadd_when_dto(self.next, serializer);
   }
 
@@ -5287,6 +5378,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(date, serializer);
         sse_encode_String(tz, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_tw_import_preview_dto(
+    TwImportPreviewDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.newTasks, serializer);
+    sse_encode_u_32(self.alreadyPresent, serializer);
+    sse_encode_list_String(self.unreadable, serializer);
   }
 
   @protected

@@ -2259,6 +2259,17 @@ impl SseDecode for crate::api::types::CommandDto {
             14 => {
                 return crate::api::types::CommandDto::ExportJson;
             }
+            15 => {
+                return crate::api::types::CommandDto::ExportTaskwarrior;
+            }
+            16 => {
+                let mut var_json = <String>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::PreviewTaskwarriorImport { json: var_json };
+            }
+            17 => {
+                let mut var_json = <String>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::ImportTaskwarrior { json: var_json };
+            }
             _ => {
                 unimplemented!("");
             }
@@ -2301,6 +2312,11 @@ impl SseDecode for crate::api::types::CommandOutputDto {
             7 => {
                 let mut var_field0 = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandOutputDto::Export(var_field0);
+            }
+            8 => {
+                let mut var_field0 =
+                    <crate::api::types::TwImportPreviewDto>::sse_decode(deserializer);
+                return crate::api::types::CommandOutputDto::TwPreview(var_field0);
             }
             _ => {
                 unimplemented!("");
@@ -3190,6 +3206,7 @@ impl SseDecode for crate::api::types::TaskItemDto {
         let mut var_completed = <bool>::sse_decode(deserializer);
         let mut var_completedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_repeat = <Option<crate::api::types::RepeatRuleDto>>::sse_decode(deserializer);
+        let mut var_repeatText = <Option<String>>::sse_decode(deserializer);
         let mut var_next = <Option<crate::api::types::WhenDto>>::sse_decode(deserializer);
         return crate::api::types::TaskItemDto {
             id: var_id,
@@ -3203,6 +3220,7 @@ impl SseDecode for crate::api::types::TaskItemDto {
             completed: var_completed,
             completed_at: var_completedAt,
             repeat: var_repeat,
+            repeat_text: var_repeatText,
             next: var_next,
         };
     }
@@ -3290,6 +3308,20 @@ impl SseDecode for crate::api::types::TokenExpiryDto {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseDecode for crate::api::types::TwImportPreviewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_newTasks = <u32>::sse_decode(deserializer);
+        let mut var_alreadyPresent = <u32>::sse_decode(deserializer);
+        let mut var_unreadable = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::types::TwImportPreviewDto {
+            new_tasks: var_newTasks,
+            already_present: var_alreadyPresent,
+            unreadable: var_unreadable,
+        };
     }
 }
 
@@ -3525,6 +3557,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::CommandDto {
                 [13.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::ExportJson => [14.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportTaskwarrior => [15.into_dart()].into_dart(),
+            crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
+                [16.into_dart(), json.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::types::CommandDto::ImportTaskwarrior { json } => {
+                [17.into_dart(), json.into_into_dart().into_dart()].into_dart()
+            }
             _ => {
                 unimplemented!("");
             }
@@ -3564,6 +3603,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::CommandOutputDto {
             }
             crate::api::types::CommandOutputDto::Export(field0) => {
                 [7.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::types::CommandOutputDto::TwPreview(field0) => {
+                [8.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -4392,6 +4434,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskItemDto {
             self.completed.into_into_dart().into_dart(),
             self.completed_at.into_into_dart().into_dart(),
             self.repeat.into_into_dart().into_dart(),
+            self.repeat_text.into_into_dart().into_dart(),
             self.next.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -4522,6 +4565,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::TokenExpiryDto>
     for crate::api::types::TokenExpiryDto
 {
     fn into_into_dart(self) -> crate::api::types::TokenExpiryDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::TwImportPreviewDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.new_tasks.into_into_dart().into_dart(),
+            self.already_present.into_into_dart().into_dart(),
+            self.unreadable.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::TwImportPreviewDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::TwImportPreviewDto>
+    for crate::api::types::TwImportPreviewDto
+{
+    fn into_into_dart(self) -> crate::api::types::TwImportPreviewDto {
         self
     }
 }
@@ -4682,6 +4747,17 @@ impl SseEncode for crate::api::types::CommandDto {
             crate::api::types::CommandDto::ExportJson => {
                 <i32>::sse_encode(14, serializer);
             }
+            crate::api::types::CommandDto::ExportTaskwarrior => {
+                <i32>::sse_encode(15, serializer);
+            }
+            crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
+                <i32>::sse_encode(16, serializer);
+                <String>::sse_encode(json, serializer);
+            }
+            crate::api::types::CommandDto::ImportTaskwarrior { json } => {
+                <i32>::sse_encode(17, serializer);
+                <String>::sse_encode(json, serializer);
+            }
             _ => {
                 unimplemented!("");
             }
@@ -4723,6 +4799,10 @@ impl SseEncode for crate::api::types::CommandOutputDto {
             crate::api::types::CommandOutputDto::Export(field0) => {
                 <i32>::sse_encode(7, serializer);
                 <String>::sse_encode(field0, serializer);
+            }
+            crate::api::types::CommandOutputDto::TwPreview(field0) => {
+                <i32>::sse_encode(8, serializer);
+                <crate::api::types::TwImportPreviewDto>::sse_encode(field0, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -5452,6 +5532,7 @@ impl SseEncode for crate::api::types::TaskItemDto {
         <bool>::sse_encode(self.completed, serializer);
         <Option<i64>>::sse_encode(self.completed_at, serializer);
         <Option<crate::api::types::RepeatRuleDto>>::sse_encode(self.repeat, serializer);
+        <Option<String>>::sse_encode(self.repeat_text, serializer);
         <Option<crate::api::types::WhenDto>>::sse_encode(self.next, serializer);
     }
 }
@@ -5513,6 +5594,15 @@ impl SseEncode for crate::api::types::TokenExpiryDto {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseEncode for crate::api::types::TwImportPreviewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.new_tasks, serializer);
+        <u32>::sse_encode(self.already_present, serializer);
+        <Vec<String>>::sse_encode(self.unreadable, serializer);
     }
 }
 

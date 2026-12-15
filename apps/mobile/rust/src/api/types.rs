@@ -3,13 +3,13 @@
 //! strings. Conversions into core types are fallible (`invalid_input`).
 
 use chrono::{DateTime, NaiveDate, Utc};
-use prio_core as core;
-use prio_core::PrioError;
-use prio_core::engine::{Command, CommandOutput};
 use std::str::FromStr;
+use velvet_core as core;
+use velvet_core::VelvetError;
+use velvet_core::engine::{Command, CommandOutput};
 
 /// The error every fallible bridge function returns. `kind` is
-/// `PrioError::kind()`. `code` tells refusals apart (as the web's error
+/// `VelvetError::kind()`. `code` tells refusals apart (as the web's error
 /// body does): the server's code on an `account` error (`wrong_password`,
 /// `account_disabled`, `http_404`, ...), and `other_tasks`, `no_tasks` or
 /// `choose_join` for the core's rejoin and join refusals.
@@ -28,10 +28,10 @@ impl std::fmt::Display for BridgeError {
 
 impl std::error::Error for BridgeError {}
 
-impl From<PrioError> for BridgeError {
-    fn from(e: PrioError) -> Self {
+impl From<VelvetError> for BridgeError {
+    fn from(e: VelvetError) -> Self {
         let code = match &e {
-            PrioError::Account { code, .. } => Some(code.clone()),
+            VelvetError::Account { code, .. } => Some(code.clone()),
             e if core::rejoin::is_other_tasks(e) => Some("other_tasks".to_string()),
             e if core::rejoin::is_no_tasks(e) => Some("no_tasks".to_string()),
             e if core::engine::is_choose_join(e) => Some("choose_join".to_string()),
@@ -48,7 +48,7 @@ impl From<PrioError> for BridgeError {
 pub type BridgeResult<T> = Result<T, BridgeError>;
 
 pub(crate) fn invalid(msg: impl std::fmt::Display) -> BridgeError {
-    PrioError::InvalidInput(msg.to_string()).into()
+    VelvetError::InvalidInput(msg.to_string()).into()
 }
 
 pub(crate) fn parse_date(s: &str) -> BridgeResult<NaiveDate> {
@@ -362,6 +362,9 @@ pub struct TaskItemDto {
     pub completed: bool,
     pub completed_at: Option<i64>,
     pub repeat: Option<RepeatRuleDto>,
+    /// The raw repeat text of a task whose rule Velvet can't represent
+    /// (Taskwarrior shorthand such as `every monday`); `repeat` is `None` then.
+    pub repeat_text: Option<String>,
     pub next: Option<WhenDto>,
 }
 
@@ -379,6 +382,7 @@ impl From<core::TaskItem> for TaskItemDto {
             completed: t.completed,
             completed_at: t.completed_at.map(|c| c.timestamp_millis()),
             repeat: t.repeat.map(Into::into),
+            repeat_text: t.repeat_text,
             next: t.next.map(Into::into),
         }
     }
@@ -400,6 +404,7 @@ impl TryFrom<TaskItemDto> for core::TaskItem {
             completed: t.completed,
             completed_at: opt(t.completed_at, instant)?,
             repeat: opt(t.repeat, core::RepeatRule::try_from)?,
+            repeat_text: t.repeat_text,
             next: opt(t.next, core::When::try_from)?,
         })
     }
@@ -649,6 +654,9 @@ pub enum CommandDto {
     Undo,
     ImportGoogle { json: String },
     ExportJson,
+    ExportTaskwarrior,
+    PreviewTaskwarriorImport { json: String },
+    ImportTaskwarrior { json: String },
 }
 
 impl TryFrom<CommandDto> for Command {
@@ -691,6 +699,11 @@ impl TryFrom<CommandDto> for Command {
             CommandDto::Undo => Command::Undo,
             CommandDto::ImportGoogle { json } => Command::ImportGoogle { json },
             CommandDto::ExportJson => Command::ExportJson,
+            CommandDto::ExportTaskwarrior => Command::ExportTaskwarrior,
+            CommandDto::PreviewTaskwarriorImport { json } => {
+                Command::PreviewTaskwarriorImport { json }
+            }
+            CommandDto::ImportTaskwarrior { json } => Command::ImportTaskwarrior { json },
         })
     }
 }
@@ -729,6 +742,11 @@ impl From<Command> for CommandDto {
             Command::Undo => CommandDto::Undo,
             Command::ImportGoogle { json } => CommandDto::ImportGoogle { json },
             Command::ExportJson => CommandDto::ExportJson,
+            Command::ExportTaskwarrior => CommandDto::ExportTaskwarrior,
+            Command::PreviewTaskwarriorImport { json } => {
+                CommandDto::PreviewTaskwarriorImport { json }
+            }
+            Command::ImportTaskwarrior { json } => CommandDto::ImportTaskwarrior { json },
         }
     }
 }
@@ -743,6 +761,13 @@ pub struct ImportReportDto {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct TwImportPreviewDto {
+    pub new_tasks: u32,
+    pub already_present: u32,
+    pub unreadable: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum CommandOutputDto {
     Done,
     List(ListKeyDto),
@@ -752,6 +777,7 @@ pub enum CommandOutputDto {
     Undone(bool),
     Import(ImportReportDto),
     Export(String),
+    TwPreview(TwImportPreviewDto),
 }
 
 impl From<CommandOutput> for CommandOutputDto {
@@ -771,6 +797,11 @@ impl From<CommandOutput> for CommandOutputDto {
                 repeats: r.repeats,
             }),
             CommandOutput::Export(s) => CommandOutputDto::Export(s),
+            CommandOutput::TwPreview(p) => CommandOutputDto::TwPreview(TwImportPreviewDto {
+                new_tasks: p.new_tasks as u32,
+                already_present: p.already_present as u32,
+                unreadable: p.unreadable,
+            }),
         }
     }
 }
@@ -797,6 +828,13 @@ impl TryFrom<CommandOutputDto> for CommandOutput {
                 repeats: r.repeats,
             }),
             CommandOutputDto::Export(s) => CommandOutput::Export(s),
+            CommandOutputDto::TwPreview(p) => {
+                CommandOutput::TwPreview(core::tw_json::TwImportPreview {
+                    new_tasks: p.new_tasks as usize,
+                    already_present: p.already_present as usize,
+                    unreadable: p.unreadable,
+                })
+            }
         })
     }
 }
@@ -847,7 +885,7 @@ pub struct SyncResultDto {
     pub changed: bool,
 }
 
-/// What a server holds for an account ([`prio_core::sync::probe`]).
+/// What a server holds for an account ([`velvet_core::sync::probe`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ServerProbeDto {
     HasData,
@@ -857,9 +895,9 @@ pub enum ServerProbeDto {
     Unreachable,
 }
 
-impl From<prio_core::sync::ServerProbe> for ServerProbeDto {
-    fn from(p: prio_core::sync::ServerProbe) -> Self {
-        use prio_core::sync::ServerProbe as P;
+impl From<velvet_core::sync::ServerProbe> for ServerProbeDto {
+    fn from(p: velvet_core::sync::ServerProbe) -> Self {
+        use velvet_core::sync::ServerProbe as P;
         match p {
             P::HasData => ServerProbeDto::HasData,
             P::NoData => ServerProbeDto::NoData,
@@ -1193,7 +1231,7 @@ impl std::fmt::Debug for ParsedKeyDto {
     }
 }
 
-/// A pairing code: a `prio://pair` grant. `Debug` hides the grant and the
+/// A pairing code: a `velvettasks://pair` grant. `Debug` hides the grant and the
 /// key, and so does Dart's `toString` (freezed would print them).
 #[derive(Clone, PartialEq)]
 #[flutter_rust_bridge::frb(dart_code = "
@@ -1279,7 +1317,7 @@ impl From<core::sync::KeyCheck> for KeyFoundDto {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prio_core as core;
+    use velvet_core as core;
 
     fn rule_nth() -> RepeatRuleDto {
         RepeatRuleDto {
@@ -1409,6 +1447,9 @@ mod tests {
             CommandDto::Undo,
             CommandDto::ImportGoogle { json: "{}".into() },
             CommandDto::ExportJson,
+            CommandDto::ExportTaskwarrior,
+            CommandDto::PreviewTaskwarriorImport { json: "[]".into() },
+            CommandDto::ImportTaskwarrior { json: "[]".into() },
         ];
         for c in cmds {
             let core_cmd = core::engine::Command::try_from(c.clone()).unwrap();
@@ -1431,6 +1472,11 @@ mod tests {
                 repeats: vec!["Repeat test".into()],
             }),
             CommandOutputDto::Export("{}".into()),
+            CommandOutputDto::TwPreview(TwImportPreviewDto {
+                new_tasks: 1,
+                already_present: 2,
+                unreadable: vec!["index 3: no uuid".into()],
+            }),
         ];
         for o in outs {
             let core_out = core::engine::CommandOutput::try_from(o.clone()).unwrap();
@@ -1449,6 +1495,7 @@ mod tests {
             completed: true,
             completed_at: Some(1_800_000_000_000),
             repeat: Some(rule_nth()),
+            repeat_text: Some("every monday".into()),
             next: Some(WhenDto::At(5)),
         };
         let c = core::TaskItem::try_from(item.clone()).unwrap();

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/state/device_tz.dart';
+import 'package:velvet/src/state/device_tz.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 
 import '../support/fake_engine.dart';

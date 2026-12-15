@@ -1,12 +1,12 @@
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
-import 'package:prio/src/ui/device_io.dart';
-import 'package:prio/src/ui/settings/settings_screen.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
+import 'package:velvet/src/ui/device_io.dart';
+import 'package:velvet/src/ui/settings/settings_screen.dart';
 
 import '../support/fake_engine.dart';
 import '../support/fake_io.dart';
@@ -41,7 +41,7 @@ void main() {
 
   testWidgets('about_tiles_show_version_source_and_licenses', (tester) async {
     final io = FakeDeviceIo();
-    await pumpPrio(tester, _engine(), mode: DeviceMode.local, io: io);
+    await pumpVelvet(tester, _engine(), mode: DeviceMode.local, io: io);
     await _openSettings(tester);
     final source = find.text('Source code');
     final licenses = find.text('Open-source licenses');
@@ -50,7 +50,7 @@ void main() {
 
     await tester.tap(source);
     await tester.pumpAndSettle();
-    expect(io.opened, [Uri.parse('https://github.com/ROODAY/prio')]);
+    expect(io.opened, [Uri.parse('https://github.com/ROODAY/velvet')]);
 
     await tester.tap(licenses);
     await tester.pumpAndSettle();
@@ -66,7 +66,7 @@ void main() {
         version: '0.7.1',
         push: false,
       );
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       engine,
       account: _account,
@@ -96,7 +96,7 @@ void main() {
   });
 
   testWidgets('about_has_no_server_tile_in_local_mode', (tester) async {
-    await pumpPrio(tester, _engine(), mode: DeviceMode.local);
+    await pumpVelvet(tester, _engine(), mode: DeviceMode.local);
     await _openSettings(tester);
     await tester.scrollUntilVisible(find.text('Source code'), 200);
     expect(find.text('Version'), findsOneWidget);
@@ -106,7 +106,7 @@ void main() {
 
   testWidgets('local_mode_shows_turn_on_sync_and_no_sync_ui', (tester) async {
     final engine = _engine();
-    await pumpPrio(tester, engine, mode: DeviceMode.local);
+    await pumpVelvet(tester, engine, mode: DeviceMode.local);
     await _openSettings(tester);
     expect(find.text('Turn on sync'), findsOneWidget);
     expect(find.text('Sync now'), findsNothing);
@@ -115,13 +115,17 @@ void main() {
     expect(find.textContaining('Offline'), findsNothing);
     expect(find.textContaining('no key'), findsNothing);
     expect(engine.calls.where((c) => c.startsWith('sync')), isEmpty);
-    // The rest is there in the brief's order.
+    // The rest is there in the brief's order (a tall screen builds every row).
+    tester.view.physicalSize = const Size(800, 3600);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpAndSettle();
     final ys = [
       for (final t in [
         'Reminder time for tasks without a time',
         'Theme',
         'Import Google Tasks',
-        'Export',
+        'Velvet backup',
+        'Taskwarrior JSON',
         'Permissions',
       ])
         tester.getTopLeft(find.text(t)).dy,
@@ -131,7 +135,7 @@ void main() {
 
   testWidgets('synced_shows_status_last_synced_and_sync_now', (tester) async {
     final engine = _engine();
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       engine,
       account: _account,
@@ -149,7 +153,7 @@ void main() {
 
   testWidgets('offline_status_is_not_an_error', (tester) async {
     final engine = _engine();
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       engine,
       account: _account,
@@ -160,7 +164,7 @@ void main() {
   });
 
   testWidgets('reminder_time_and_theme', (tester) async {
-    final app = await pumpPrio(tester, _engine());
+    final app = await pumpVelvet(tester, _engine());
     await _openSettings(tester);
     expect(find.text('9:00 AM'), findsOneWidget);
     await tester.tap(find.text('Reminder time for tasks without a time'));
@@ -179,12 +183,13 @@ void main() {
 
   testWidgets('permissions_row_calls_hook', (tester) async {
     var taps = 0;
-    await pumpPrio(
+    await pumpVelvet(
       tester,
       _engine(),
       hooks: AppHooks(onOpenPermissions: () => taps++),
     );
     await _openSettings(tester);
+    await tester.scrollUntilVisible(find.text('Permissions'), 200);
     await tester.tap(find.text('Permissions'));
     await tester.pump();
     expect(taps, 1);
@@ -194,25 +199,99 @@ void main() {
     final io = FakeDeviceIo();
     final engine = _engine()
       ..execResult = const CommandOutputDto.export_('{"lists":[]}');
-    await pumpPrio(tester, engine, io: io);
+    await pumpVelvet(tester, engine, io: io);
     await _openSettings(tester);
-    await tester.tap(find.text('Export'));
+    await tester.tap(find.text('Velvet backup'));
     await tester.pumpAndSettle();
     expect(engine.commands.single, const CommandDto.exportJson());
     expect(io.shared, hasLength(1));
-    expect(io.shared.single.name, 'prio-export-2026-12-04.json');
+    expect(io.shared.single.name, 'velvet-export-2026-12-04.json');
     expect(io.shared.single.json, '{"lists":[]}');
   });
 
   testWidgets('export_failure_shows_note', (tester) async {
     final io = FakeDeviceIo();
-    final engine = _engine()..failNext = const PrioException('storage', 'x');
-    await pumpPrio(tester, engine, io: io);
+    final engine = _engine()..failNext = const VelvetException('storage', 'x');
+    await pumpVelvet(tester, engine, io: io);
     await _openSettings(tester);
-    await tester.tap(find.text('Export'));
+    await tester.tap(find.text('Velvet backup'));
     await tester.pumpAndSettle();
     expect(find.text("Couldn't export"), findsOneWidget);
     expect(io.shared, isEmpty);
+  });
+
+  testWidgets('export_taskwarrior_shares_json', (tester) async {
+    final io = FakeDeviceIo();
+    final engine = _engine()..execResult = const CommandOutputDto.export_('[]');
+    await pumpVelvet(tester, engine, io: io);
+    await _openSettings(tester);
+    await tester.tap(find.text('Taskwarrior JSON'));
+    await tester.pumpAndSettle();
+    expect(engine.commands.single, const CommandDto.exportTaskwarrior());
+    expect(io.shared.single.name, 'velvet-taskwarrior-2026-12-04.json');
+    expect(io.shared.single.json, '[]');
+  });
+
+  testWidgets('import_taskwarrior_previews_then_adds', (tester) async {
+    final io = FakeDeviceIo()..picked = '[]';
+    final engine = _engine()
+      ..execResult = const CommandOutputDto.twPreview(
+        TwImportPreviewDto(
+          newTasks: 2,
+          alreadyPresent: 1,
+          unreadable: ['entry 3: bad'],
+        ),
+      );
+    await pumpVelvet(tester, engine, io: io);
+    await _openSettings(tester);
+    await tester.tap(find.text('Import Taskwarrior JSON'));
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.single,
+      const CommandDto.previewTaskwarriorImport(json: '[]'),
+    );
+    expect(find.text('2 new, 1 already here, 1 unreadable'), findsOneWidget);
+    await tester.tap(find.text('Import'));
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.last,
+      const CommandDto.importTaskwarrior(json: '[]'),
+    );
+    expect(find.text('Added 2 tasks'), findsOneWidget);
+  });
+
+  testWidgets('import_taskwarrior_with_nothing_new_disables_import', (
+    tester,
+  ) async {
+    final io = FakeDeviceIo()..picked = '[]';
+    final engine = _engine()
+      ..execResult = const CommandOutputDto.twPreview(
+        TwImportPreviewDto(newTasks: 0, alreadyPresent: 3, unreadable: []),
+      );
+    await pumpVelvet(tester, engine, io: io);
+    await _openSettings(tester);
+    await tester.tap(find.text('Import Taskwarrior JSON'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 new, 3 already here, 0 unreadable'), findsOneWidget);
+    final button = find.widgetWithText(TextButton, 'Import');
+    expect(tester.widget<TextButton>(button).onPressed, isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(engine.commands, hasLength(1));
+  });
+
+  testWidgets('import_taskwarrior_shows_the_engine_error', (tester) async {
+    final io = FakeDeviceIo()..picked = '[]';
+    final engine = _engine()
+      ..failNext = const VelvetException(
+        'update_required',
+        'Update Velvet to keep syncing',
+      );
+    await pumpVelvet(tester, engine, io: io);
+    await _openSettings(tester);
+    await tester.tap(find.text('Import Taskwarrior JSON'));
+    await tester.pumpAndSettle();
+    expect(find.text('Update Velvet to keep syncing'), findsOneWidget);
   });
 
   testWidgets('import_reports_counts', (tester) async {
@@ -227,7 +306,7 @@ void main() {
           repeats: ['A', 'B'],
         ),
       );
-    await pumpPrio(tester, engine, io: io);
+    await pumpVelvet(tester, engine, io: io);
     await _openSettings(tester);
     await tester.tap(find.text('Import Google Tasks'));
     await tester.pumpAndSettle();
@@ -262,14 +341,14 @@ void main() {
   testWidgets('import_cancelled_and_failed', (tester) async {
     final io = FakeDeviceIo();
     final engine = _engine();
-    await pumpPrio(tester, engine, io: io);
+    await pumpVelvet(tester, engine, io: io);
     await _openSettings(tester);
     await tester.tap(find.text('Import Google Tasks'));
     await tester.pumpAndSettle();
     expect(engine.commands, isEmpty); // picker backed out
 
     io.picked = 'not json';
-    engine.failNext = const PrioException('invalid_input', 'bad json');
+    engine.failNext = const VelvetException('invalid_input', 'bad json');
     await tester.tap(find.text('Import Google Tasks'));
     await tester.pumpAndSettle();
     expect(find.text("Couldn't import that file"), findsOneWidget);
@@ -281,7 +360,7 @@ void main() {
       FakeEngineApi engine, {
       SyncStatus? status,
     }) async {
-      final app = await pumpPrio(
+      final app = await pumpVelvet(
         tester,
         engine,
         account: _account,
@@ -294,7 +373,7 @@ void main() {
 
     testWidgets('the history-mismatch offer: Merge at once', (tester) async {
       final engine = _engine()
-        ..fail('syncSession', const PrioException('history_mismatch', 'no'));
+        ..fail('syncSession', const VelvetException('history_mismatch', 'no'));
       final app = await openSynced(tester, engine);
       await tester.tap(find.text('Sync now'));
       await tester.pumpAndSettle();
@@ -328,7 +407,7 @@ void main() {
       tester,
     ) async {
       final engine = _engine()
-        ..fail('syncSession', const PrioException('history_mismatch', 'no'));
+        ..fail('syncSession', const VelvetException('history_mismatch', 'no'));
       final app = await openSynced(tester, engine);
       await tester.tap(find.text('Sync now'));
       await tester.pumpAndSettle();
@@ -359,7 +438,7 @@ void main() {
       tester,
     ) async {
       final engine = _engine()
-        ..fail('syncSession', const PrioException('history_mismatch', 'no'))
+        ..fail('syncSession', const VelvetException('history_mismatch', 'no'))
         ..answer('rejoin', const RejoinDto(changed: true, applied: 1));
       await openSynced(tester, engine);
       await tester.tap(find.text('Sync now'));
@@ -377,7 +456,7 @@ void main() {
         "server's tasks", (tester) async {
       final engine = _engine()
         ..pendingUploadResult = testServer
-        ..fail('syncSession', const PrioException('upload_pending', 'p'));
+        ..fail('syncSession', const VelvetException('upload_pending', 'p'));
       final app = await openSynced(tester, engine);
       await tester.tap(find.text('Sync now'));
       await tester.pumpAndSettle();
@@ -431,7 +510,7 @@ void main() {
     testWidgets('signed out: use on this device only keeps the tasks', (
       tester,
     ) async {
-      final app = await pumpPrio(
+      final app = await pumpVelvet(
         tester,
         _engine(),
         account: _account,
@@ -450,11 +529,11 @@ void main() {
     testWidgets('the moved notice shows once, on the next open', (
       tester,
     ) async {
-      final app = await pumpPrio(tester, _engine(), account: _account);
+      final app = await pumpVelvet(tester, _engine(), account: _account);
       app.settings.movedNotice = 'new.example.com';
       await _openSettings(tester);
       const text =
-          'Your server moved to new.example.com. Prio now syncs there.';
+          'Your server moved to new.example.com. Velvet now syncs there.';
       expect(find.text(text), findsOneWidget);
       expect(app.settings.movedNotice, isNull);
       await tester.pageBack();
@@ -467,7 +546,7 @@ void main() {
   });
 
   testWidgets('turn on sync offers the three ways in', (tester) async {
-    await pumpPrio(tester, _engine());
+    await pumpVelvet(tester, _engine());
     await _openSettings(tester);
     await tester.tap(find.text('Turn on sync'));
     await tester.pumpAndSettle();

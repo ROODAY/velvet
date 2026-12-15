@@ -17,7 +17,7 @@ function system(ua: string): string {
   return "an unknown system";
 }
 
-/** This browser's name on the account's device list: "Prio web on <Browser>, <OS>", at most 100 characters. */
+/** This browser's name on the account's device list: "Velvet web on <Browser>, <OS>", at most 100 characters. */
 export function webDeviceName(userAgent: string): string {
-  return `Prio web on ${browser(userAgent)}, ${system(userAgent)}`.slice(0, 100);
+  return `Velvet web on ${browser(userAgent)}, ${system(userAgent)}`.slice(0, 100);
 }

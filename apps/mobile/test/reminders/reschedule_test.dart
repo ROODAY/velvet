@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/reminders/reschedule.dart';
-import 'package:prio/src/rust/api/types.dart';
+import 'package:velvet/src/reminders/reschedule.dart';
+import 'package:velvet/src/rust/api/types.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -90,7 +90,7 @@ void main() {
         ..views[const ListKeyDto.myTasks()] = view(summary('My Tasks'));
       if (task != null) engine.tasks[task.id] = task;
       final key = GlobalKey<NavigatorState>();
-      await pumpPrio(tester, engine, navigatorKey: key);
+      await pumpVelvet(tester, engine, navigatorKey: key);
       showRescheduleSheet(key.currentContext!, 'x');
       await tester.pumpAndSettle();
       return (engine, key);
@@ -149,6 +149,24 @@ void main() {
         find.text('Remove the deadline to repeat this task.'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('custom_picker_blocks_repeat_for_a_taskwarrior_repeat', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        task: item('Water', id: 'x', repeatText: 'every monday'),
+      );
+      await tester.tap(find.text('Custom'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ListTile>(find.widgetWithText(ListTile, 'Repeat'))
+            .enabled,
+        isFalse,
+      );
+      expect(find.text('Repeats: every monday'), findsOneWidget);
     });
   });
 }

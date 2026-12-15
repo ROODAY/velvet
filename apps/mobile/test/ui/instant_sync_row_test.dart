@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/push/push_service.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/push/push_service.dart';
+import 'package:velvet/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -25,7 +25,7 @@ Future<void> _open(
   FakePushService push, {
   FakeDeviceIo? io,
 }) async {
-  await pumpPrio(
+  await pumpVelvet(
     tester,
     FakeEngineApi(),
     account: _account,
@@ -43,7 +43,7 @@ void main() {
         'Install a push app such as ntfy for instant sync',
     InstantSyncState.choose: 'Choose a push app',
     InstantSyncState.unavailable:
-        "Instant sync isn't available right now. Prio still syncs about "
+        "Instant sync isn't available right now. Velvet still syncs about "
         'every 15 minutes.',
   };
   for (final e in copy.entries) {

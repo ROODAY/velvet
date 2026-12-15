@@ -67,7 +67,7 @@ class _PairPanelState extends State<PairPanel> {
   }
 
   Future<void> _show() async {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     setState(() {
       _busy = true;
       _error = null;
@@ -89,7 +89,7 @@ class _PairPanelState extends State<PairPanel> {
   void _ticked() {
     final shown = _shown;
     if (shown == null || !mounted) return;
-    final now = PrioScope.of(context).clock.now();
+    final now = VelvetScope.of(context).clock.now();
     if (pairLeft(shown.receivedAt, now) == Duration.zero) {
       _hide(expired: true);
     } else {
@@ -109,7 +109,7 @@ class _PairPanelState extends State<PairPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final shown = _shown;
     final left = shown == null
         ? null

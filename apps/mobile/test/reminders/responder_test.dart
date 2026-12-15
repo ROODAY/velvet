@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/reminders/notification_responder.dart';
-import 'package:prio/src/reminders/notifier.dart';
+import 'package:velvet/src/reminders/notification_responder.dart';
+import 'package:velvet/src/reminders/notifier.dart';
 
 void main() {
   final log = <String>[];

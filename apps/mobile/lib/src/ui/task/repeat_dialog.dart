@@ -66,7 +66,7 @@ class _RepeatPageState extends State<_RepeatPage> {
     super.didChangeDependencies();
     if (_init) return;
     _init = true;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     _start = whenToParts(widget.when, scope.clock.now(), tz.local);
     final r = widget.rule;
     _form = r == null ? defaultForm(_start.ymd) : ruleToForm(r, _start.ymd);
@@ -107,7 +107,7 @@ class _RepeatPageState extends State<_RepeatPage> {
 
   Future<void> _done() async {
     if (!_valid || _busy) return;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final navigator = Navigator.of(context);
     final form = _form.copyWith(
       interval: _int(_interval),
@@ -121,7 +121,7 @@ class _RepeatPageState extends State<_RepeatPage> {
     });
     try {
       scope.engine.checkRepeat(rule, when, widget.deadline);
-    } on PrioException catch (e) {
+    } on VelvetException catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -141,7 +141,7 @@ class _RepeatPageState extends State<_RepeatPage> {
 
   /// Today by the app's clock, for the pickers' "today" ring.
   DateTime _today() =>
-      parseYmd(todayYmd(PrioScope.of(context).clock.now(), tz.local));
+      parseYmd(todayYmd(VelvetScope.of(context).clock.now(), tz.local));
 
   Future<void> _pickStart() async {
     final picked = await showDatePicker(
@@ -182,7 +182,7 @@ class _RepeatPageState extends State<_RepeatPage> {
   }
 
   Future<void> _pickTime() async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final now = tz.TZDateTime.from(scope.clock.now(), tz.local);
     final has = _start.hour != null && _start.minute != null;
     final t = await showTimePicker(
@@ -212,7 +212,7 @@ class _RepeatPageState extends State<_RepeatPage> {
     final page = cardColor(s);
     final plural = _form.interval != 1;
     final loc = MaterialLocalizations.of(context);
-    final now = tz.TZDateTime.from(PrioScope.of(context).clock.now(), tz.local);
+    final now = tz.TZDateTime.from(VelvetScope.of(context).clock.now(), tz.local);
     final hasTime = _start.hour != null && _start.minute != null;
     final end = parseYmd(_form.endOn);
     const gap = SizedBox(height: 16);

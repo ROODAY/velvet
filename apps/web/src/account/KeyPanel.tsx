@@ -10,7 +10,7 @@ import { SAVE_WORDS, WordsGrid } from "./SignInFlow";
 export const ROTATION_WARNING =
   "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
 const REPLACING = "Replacing the key… This can take a minute for a large account.";
-const UNKNOWN = "Couldn't tell whether the key was replaced. Prio keeps the new key on this device and finishes when the server answers.";
+const UNKNOWN = "Couldn't tell whether the key was replaced. Velvet keeps the new key on this device and finishes when the server answers.";
 /** An adopted pending key, short (the app's notice): the panel adds where to find the words. */
 export const KEY_ADOPTED = "Your key replacement went through: this device now uses the new key.";
 const FINISHED = "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them.";

@@ -1,0 +1,458 @@
+//! Repeat rules: the mapping between `RepeatRule` and the `iter` RRULE text.
+//! The next occurrence is `iter::next_anchor`'s job.
+
+use crate::error::{Result, VelvetError};
+use crate::model::*;
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
+use chrono_tz::Tz;
+use std::collections::HashSet;
+
+fn bad(msg: impl Into<String>) -> VelvetError {
+    VelvetError::InvalidInput(msg.into())
+}
+
+fn wd_code(w: Weekday) -> &'static str {
+    match w {
+        Weekday::Mon => "MO",
+        Weekday::Tue => "TU",
+        Weekday::Wed => "WE",
+        Weekday::Thu => "TH",
+        Weekday::Fri => "FR",
+        Weekday::Sat => "SA",
+        Weekday::Sun => "SU",
+    }
+}
+
+fn parse_wd(s: &str) -> Result<Weekday> {
+    Ok(match s {
+        "MO" => Weekday::Mon,
+        "TU" => Weekday::Tue,
+        "WE" => Weekday::Wed,
+        "TH" => Weekday::Thu,
+        "FR" => Weekday::Fri,
+        "SA" => Weekday::Sat,
+        "SU" => Weekday::Sun,
+        _ => return Err(bad(format!("unknown weekday {s:?}"))),
+    })
+}
+
+/// The rules a task's schedule must meet to repeat: a valid rule, a date, and no deadline. `add_task` and
+/// `update_task` apply it when saving; the web app's repeat dialog asks for it too, so a refusal shows before the save.
+pub fn check_schedule(
+    rule: &RepeatRule,
+    when: Option<&When>,
+    deadline: Option<NaiveDate>,
+) -> Result<()> {
+    rule.validate()?;
+    if when.is_none() {
+        return Err(bad("a repeating task needs a date"));
+    }
+    if deadline.is_some() {
+        return Err(bad("a repeating task can't have a deadline"));
+    }
+    Ok(())
+}
+
+impl RepeatRule {
+    pub fn validate(&self) -> Result<()> {
+        if self.interval < 1 {
+            return Err(bad("repeat interval must be at least 1"));
+        }
+        if !self.weekdays.is_empty() && self.freq != Freq::Weekly {
+            return Err(bad("weekdays are only valid for weekly repeats"));
+        }
+        match &self.monthly {
+            None => {}
+            Some(_) if self.freq != Freq::Monthly => {
+                return Err(bad("monthly options require a monthly repeat"));
+            }
+            Some(MonthlyBy::DayOfMonth(d)) if !(1..=31).contains(d) => {
+                return Err(bad("day of month must be 1..=31"));
+            }
+            Some(MonthlyBy::NthWeekday { n, .. }) if !((1..=4).contains(n) || *n == -1) => {
+                return Err(bad("nth weekday must be 1..=4 or -1 (last)"));
+            }
+            Some(_) => {}
+        }
+        if self.end == RepeatEnd::After(0) {
+            return Err(bad("repeat count must be at least 1"));
+        }
+        Ok(())
+    }
+
+    /// The `iter` value Velvet stores: an RRULE without DTSTART. `UNTIL` is
+    /// the UTC instant of 23:59:59 local on the end date in `tz`
+    /// (`YYYYMMDDTHHMMSSZ`); `COUNT` is kept, as `iter_count` indexes into it.
+    pub fn to_iter(&self, tz: Tz) -> String {
+        let freq = match self.freq {
+            Freq::Daily => "DAILY",
+            Freq::Weekly => "WEEKLY",
+            Freq::Monthly => "MONTHLY",
+            Freq::Yearly => "YEARLY",
+        };
+        let mut s = format!("FREQ={freq};INTERVAL={}", self.interval);
+        if !self.weekdays.is_empty() {
+            let days: Vec<_> = self.weekdays.iter().map(|w| wd_code(*w)).collect();
+            s.push_str(&format!(";BYDAY={}", days.join(",")));
+        }
+        match &self.monthly {
+            Some(MonthlyBy::DayOfMonth(d)) => s.push_str(&format!(";BYMONTHDAY={d}")),
+            Some(MonthlyBy::NthWeekday { n, weekday }) => {
+                s.push_str(&format!(";BYDAY={n}{}", wd_code(*weekday)))
+            }
+            None => {}
+        }
+        match &self.end {
+            RepeatEnd::Never => {}
+            RepeatEnd::On(d) => {
+                let eod = d.and_time(NaiveTime::from_hms_opt(23, 59, 59).expect("valid time"));
+                let until = tz
+                    .from_local_datetime(&eod)
+                    .latest()
+                    .map_or(eod.and_utc(), |t| t.with_timezone(&Utc));
+                s.push_str(&format!(";UNTIL={}", until.format("%Y%m%dT%H%M%SZ")));
+            }
+            RepeatEnd::After(n) => s.push_str(&format!(";COUNT={n}")),
+        }
+        s
+    }
+
+    /// The rule an `iter` value stands for, if Velvet can represent it: what
+    /// `to_iter` writes, plus the older `UNTIL=YYYYMMDD` form. Shorthand such
+    /// as `every monday`, or anything else `from_rrule` rejects, is `None`.
+    pub fn from_iter(s: &str, tz: Tz) -> Option<RepeatRule> {
+        RepeatRule::from_rrule(s, tz).ok()
+    }
+
+    /// Parses RRULE text, stored or foreign. `UNTIL` is exactly `YYYYMMDD`,
+    /// `YYYYMMDDTHHMMSS` (both a local date) or `YYYYMMDDTHHMMSSZ`. A `Z` value
+    /// is a UTC instant and becomes the local date in `tz`, except `T235959Z`,
+    /// which older Velvet versions wrote as a local-date marker: that keeps its
+    /// date. Parts must be unique.
+    pub fn from_rrule(s: &str, tz: Tz) -> Result<RepeatRule> {
+        let mut seen = HashSet::new();
+        let mut freq = None;
+        let mut interval = 1u32;
+        let mut weekdays = vec![];
+        let mut byday = None;
+        let mut bymonthday = None;
+        let mut monthly = None;
+        let mut end = RepeatEnd::Never;
+        for part in s.split(';') {
+            let (k, v) = part
+                .split_once('=')
+                .ok_or_else(|| bad(format!("malformed rrule part {part:?}")))?;
+            if !seen.insert(k) {
+                return Err(bad(format!("duplicate rrule part {k:?}")));
+            }
+            match k {
+                "FREQ" => {
+                    freq = Some(match v {
+                        "DAILY" => Freq::Daily,
+                        "WEEKLY" => Freq::Weekly,
+                        "MONTHLY" => Freq::Monthly,
+                        "YEARLY" => Freq::Yearly,
+                        _ => return Err(bad(format!("unsupported FREQ {v:?}"))),
+                    })
+                }
+                "INTERVAL" => interval = v.parse().map_err(|_| bad("bad INTERVAL"))?,
+                "BYDAY" => byday = Some(v),
+                "BYMONTHDAY" => bymonthday = Some(v),
+                "UNTIL" => end = RepeatEnd::On(parse_until(v, tz)?),
+                "COUNT" => end = RepeatEnd::After(v.parse().map_err(|_| bad("bad COUNT"))?),
+                "WKST" => {}
+                _ => return Err(bad(format!("unsupported rrule key {k:?}"))),
+            }
+        }
+        let freq = freq.ok_or_else(|| bad("missing FREQ"))?;
+        if let Some(v) = byday {
+            if freq == Freq::Monthly {
+                // Single ordinal weekday, e.g. 2TU or -1FR.
+                let split = v.len().saturating_sub(2);
+                let (n, wd) = v
+                    .get(..split)
+                    .zip(v.get(split..))
+                    .ok_or_else(|| bad("bad BYDAY"))?;
+                let n: i8 = n.parse().map_err(|_| bad("bad BYDAY ordinal"))?;
+                monthly = Some(MonthlyBy::NthWeekday {
+                    n,
+                    weekday: parse_wd(wd)?,
+                });
+            } else {
+                weekdays = v.split(',').map(parse_wd).collect::<Result<_>>()?;
+            }
+        }
+        if let Some(v) = bymonthday {
+            monthly = Some(MonthlyBy::DayOfMonth(
+                v.parse().map_err(|_| bad("bad BYMONTHDAY"))?,
+            ));
+        }
+        let rule = RepeatRule {
+            freq,
+            interval,
+            weekdays,
+            monthly,
+            end,
+        };
+        rule.validate()?;
+        Ok(rule)
+    }
+}
+
+/// See `RepeatRule::from_rrule`. Anything but the three exact shapes is rejected.
+fn parse_until(v: &str, tz: Tz) -> Result<NaiveDate> {
+    let err = || bad(format!("bad UNTIL {v:?}"));
+    if v.len() == 8 {
+        return NaiveDate::parse_from_str(v, "%Y%m%d").map_err(|_| err());
+    }
+    let (local, utc) = match v.strip_suffix('Z') {
+        Some(rest) => (rest, true),
+        None => (v, false),
+    };
+    if local.len() != 15 {
+        return Err(err());
+    }
+    let dt = NaiveDateTime::parse_from_str(local, "%Y%m%dT%H%M%S").map_err(|_| err())?;
+    // `T235959Z` is the legacy storage marker for "this local date".
+    Ok(
+        if utc && dt.time() != NaiveTime::from_hms_opt(23, 59, 59).expect("valid time") {
+            dt.and_utc().with_timezone(&tz).date_naive()
+        } else {
+            dt.date()
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    const LA: Tz = chrono_tz::America::Los_Angeles;
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    fn rule(freq: Freq) -> RepeatRule {
+        RepeatRule {
+            freq,
+            interval: 1,
+            weekdays: vec![],
+            monthly: None,
+            end: RepeatEnd::Never,
+        }
+    }
+
+    fn weekly_mo_we() -> RepeatRule {
+        RepeatRule {
+            interval: 2,
+            weekdays: vec![Weekday::Mon, Weekday::Wed],
+            ..rule(Freq::Weekly)
+        }
+    }
+
+    #[test]
+    fn rrule_roundtrip_all_google_options() {
+        let rules = vec![
+            RepeatRule {
+                interval: 3,
+                ..rule(Freq::Daily)
+            },
+            weekly_mo_we(),
+            RepeatRule {
+                monthly: Some(MonthlyBy::DayOfMonth(31)),
+                ..rule(Freq::Monthly)
+            },
+            RepeatRule {
+                monthly: Some(MonthlyBy::NthWeekday {
+                    n: 2,
+                    weekday: Weekday::Tue,
+                }),
+                ..rule(Freq::Monthly)
+            },
+            RepeatRule {
+                monthly: Some(MonthlyBy::NthWeekday {
+                    n: -1,
+                    weekday: Weekday::Fri,
+                }),
+                ..rule(Freq::Monthly)
+            },
+            rule(Freq::Yearly),
+            RepeatRule {
+                end: RepeatEnd::On(d(2026, 6, 30)),
+                ..rule(Freq::Daily)
+            },
+            RepeatRule {
+                end: RepeatEnd::After(5),
+                ..rule(Freq::Daily)
+            },
+        ];
+        for r in rules {
+            let text = r.to_iter(LA);
+            assert!(
+                !text.contains("DTSTART") && !text.contains("WKST"),
+                "{text}"
+            );
+            assert_eq!(RepeatRule::from_iter(&text, LA), Some(r), "{text}");
+            // TaskChampion's own parser takes what Velvet writes.
+            crate::iter::parse_iter(&text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        }
+        assert_eq!(
+            weekly_mo_we().to_iter(LA),
+            "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"
+        );
+        assert_eq!(rule(Freq::Daily).to_iter(LA), "FREQ=DAILY;INTERVAL=1");
+    }
+
+    #[test]
+    fn check_schedule_applies_the_save_rules() {
+        let r = rule(Freq::Daily);
+        let w = When::AllDay(d(2026, 3, 4));
+        assert!(check_schedule(&r, Some(&w), None).is_ok());
+        let msg = |res: Result<()>| match res {
+            Err(VelvetError::InvalidInput(m)) => m,
+            other => panic!("expected InvalidInput, got {other:?}"),
+        };
+        assert!(msg(check_schedule(&r, None, None)).contains("needs a date"));
+        assert!(msg(check_schedule(&r, Some(&w), Some(d(2026, 3, 9)))).contains("deadline"));
+        let bad_rule = RepeatRule {
+            interval: 0,
+            ..rule(Freq::Daily)
+        };
+        assert!(msg(check_schedule(&bad_rule, Some(&w), None)).contains("interval"));
+    }
+
+    #[test]
+    fn validate_rejects() {
+        let invalid = |r: RepeatRule| matches!(r.validate(), Err(VelvetError::InvalidInput(_)));
+        assert!(invalid(RepeatRule {
+            interval: 0,
+            ..rule(Freq::Daily)
+        }));
+        assert!(invalid(RepeatRule {
+            weekdays: vec![Weekday::Mon],
+            ..rule(Freq::Daily)
+        }));
+        assert!(invalid(RepeatRule {
+            monthly: Some(MonthlyBy::NthWeekday {
+                n: 5,
+                weekday: Weekday::Mon
+            }),
+            ..rule(Freq::Monthly)
+        }));
+        // Weekly with no weekdays is allowed (DTSTART weekday).
+        assert!(rule(Freq::Weekly).validate().is_ok());
+    }
+
+    #[test]
+    fn from_rrule_rejects_bad_input_and_ignores_order() {
+        for text in [
+            "FREQ=DAILY;BYMONTH=3",
+            "FREQ=DAILY;INTERVAL",
+            "INTERVAL=2",
+            "FREQ=MONTHLY;BYDAY=5TU",
+            "FREQ=MONTHLY;BYDAY=\u{e9}a",
+            "FREQ=MONTHLY;BYDAY=\u{e9}",
+            "BYDAY=\u{e9}a;FREQ=MONTHLY",
+        ] {
+            assert!(
+                matches!(
+                    RepeatRule::from_rrule(text, LA),
+                    Err(VelvetError::InvalidInput(_))
+                ),
+                "{text}"
+            );
+        }
+        let canonical = RepeatRule::from_rrule("FREQ=MONTHLY;BYDAY=2TU", LA).unwrap();
+        assert_eq!(
+            RepeatRule::from_rrule("BYDAY=2TU;FREQ=MONTHLY", LA).unwrap(),
+            canonical
+        );
+        assert_eq!(
+            RepeatRule::from_rrule("BYMONTHDAY=5;FREQ=MONTHLY", LA)
+                .unwrap()
+                .monthly,
+            Some(MonthlyBy::DayOfMonth(5))
+        );
+        assert_eq!(
+            RepeatRule::from_rrule("BYDAY=MO,WE;FREQ=WEEKLY", LA)
+                .unwrap()
+                .weekdays,
+            vec![Weekday::Mon, Weekday::Wed]
+        );
+    }
+
+    fn malformed(text: &str) -> bool {
+        matches!(
+            RepeatRule::from_rrule(text, LA),
+            Err(VelvetError::InvalidInput(_))
+        )
+    }
+
+    #[test]
+    fn rrule_duplicate_part_rejected() {
+        assert!(malformed("FREQ=DAILY;FREQ=WEEKLY"));
+        assert!(malformed("FREQ=DAILY;INTERVAL=2;INTERVAL=3"));
+        assert!(malformed("FREQ=DAILY;WKST=MO;WKST=SU"));
+    }
+
+    #[test]
+    fn rrule_until_trailing_garbage_rejected() {
+        assert!(malformed("FREQ=DAILY;UNTIL=20270101xyz"));
+        assert!(malformed("FREQ=DAILY;UNTIL=20270101T"));
+        assert!(malformed("FREQ=DAILY;UNTIL=20270101T235959ZZ"));
+        assert!(malformed("FREQ=DAILY;UNTIL=20270101T2359"));
+        for ok in [
+            "FREQ=DAILY;UNTIL=20270101",
+            "FREQ=DAILY;UNTIL=20270101T000000",
+            "FREQ=DAILY;UNTIL=20270101T235959Z",
+        ] {
+            assert_eq!(
+                RepeatRule::from_rrule(ok, LA).unwrap().end,
+                RepeatEnd::On(d(2027, 1, 1)),
+                "{ok}"
+            );
+        }
+    }
+
+    #[test]
+    fn rrule_utc_until_converted_to_local() {
+        let parse = |text: &str, tz: Tz| RepeatRule::from_rrule(text, tz).unwrap();
+        let la = parse("FREQ=DAILY;UNTIL=20270102T050000Z", LA);
+        assert_eq!(la.end, RepeatEnd::On(d(2027, 1, 1)));
+        let nz = chrono_tz::Pacific::Auckland;
+        let au = parse("FREQ=DAILY;UNTIL=20270101T120000Z", nz);
+        assert_eq!(au.end, RepeatEnd::On(d(2027, 1, 2)));
+        // Local (no Z) UNTIL values are taken as the date.
+        let local = parse("FREQ=DAILY;UNTIL=20270101T230000", nz);
+        assert_eq!(local.end, RepeatEnd::On(d(2027, 1, 1)));
+    }
+
+    #[test]
+    fn to_iter_until_is_utc_end_of_day() {
+        let ny = chrono_tz::America::New_York;
+        let r = RepeatRule {
+            end: RepeatEnd::On(d(2027, 1, 31)),
+            ..rule(Freq::Daily)
+        };
+        assert_eq!(
+            r.to_iter(ny),
+            "FREQ=DAILY;INTERVAL=1;UNTIL=20270201T045959Z"
+        );
+        let nz = chrono_tz::Pacific::Auckland;
+        for tz in [ny, LA, nz] {
+            assert_eq!(RepeatRule::from_iter(&r.to_iter(tz), tz), Some(r.clone()));
+            // The older plain-date form still reads.
+            let plain = "FREQ=DAILY;INTERVAL=1;UNTIL=20270131";
+            assert_eq!(RepeatRule::from_iter(plain, tz), Some(r.clone()));
+        }
+    }
+
+    #[test]
+    fn from_iter_is_none_for_shorthand() {
+        assert_eq!(RepeatRule::from_iter("every monday", LA), None);
+        assert_eq!(RepeatRule::from_iter("P1D", LA), None);
+        assert_eq!(RepeatRule::from_iter("", LA), None);
+    }
+}

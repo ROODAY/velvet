@@ -6,7 +6,7 @@ import { errorText } from "../lib/errorText";
 export const WRONG_PASSWORD = "That password isn't right.";
 
 /**
- * A failed account request as a sentence: the server's `wrong_password` in Prio's words, invalid input as a
+ * A failed account request as a sentence: the server's `wrong_password` in Velvet's words, invalid input as a
  * sentence, anything else as it came.
  */
 export function passwordErrorText(e: unknown): string {

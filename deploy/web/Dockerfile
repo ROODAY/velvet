@@ -1,6 +1,6 @@
 # Build from the repository root:
-#   docker build -f deploy/web/Dockerfile -t prio-web .
-# Add `--build-arg PRIO_COMMIT=$(git rev-parse --short=7 HEAD)` to show the commit in Settings > About.
+#   docker build -f deploy/web/Dockerfile -t velvet-web .
+# Add `--build-arg VELVET_COMMIT=$(git rev-parse --short=7 HEAD)` to show the commit in Settings > About.
 
 # ---- Stage 1: build the wasm package and the Vite app ----
 FROM rust:1-bookworm AS build
@@ -19,7 +19,7 @@ ENV CC_wasm32_unknown_unknown=clang \
     AR_wasm32_unknown_unknown=llvm-ar
 
 WORKDIR /src
-# Workspace manifest members: prio-core, prio-cli, prio-wasm, prio-strength, prio-server and the mobile bridge crate.
+# Workspace manifest members: velvet-core, velvet-cli, velvet-wasm, velvet-strength, velvet-server and the mobile bridge crate.
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 COPY apps/mobile/rust ./apps/mobile/rust
@@ -29,17 +29,17 @@ COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 COPY apps/web ./
 # The short commit shown in Settings > About; without it (no .git in the image build) the app says "dev".
-ARG PRIO_COMMIT=
-ENV PRIO_COMMIT=${PRIO_COMMIT}
+ARG VELVET_COMMIT=
+ENV VELVET_COMMIT=${VELVET_COMMIT}
 # `npm run build` runs wasm-pack, tsc -b and vite build.
 RUN npm run build
 
 # ---- Stage 2: serve dist/ ----
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
-LABEL org.opencontainers.image.source="https://github.com/ROODAY/prio" \
-      org.opencontainers.image.title="prio-web" \
-      org.opencontainers.image.description="Prio web app, static files served by nginx" \
+LABEL org.opencontainers.image.source="https://github.com/ROODAY/velvet" \
+      org.opencontainers.image.title="velvet-web" \
+      org.opencontainers.image.description="Velvet web app, static files served by nginx" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY deploy/web/nginx.conf /etc/nginx/conf.d/default.conf

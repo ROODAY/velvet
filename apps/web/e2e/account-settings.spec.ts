@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, DeviceMode, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, expect, freePort, openApp, purgeSyncData, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
+import { TEST_PASSWORD, expect, freePort, openApp, purgeSyncData, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
 const NEW_PASSWORD = "another long password for this test";
@@ -30,7 +30,7 @@ function watchConsole(page: Page) {
 }
 
 /** The console lines that carry a secret. */
-const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /prio:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
+const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /velvettasks:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
 
 test.beforeEach(async ({ freshPage }) => {
   consoleLines = [];
@@ -50,12 +50,12 @@ async function newPage(browser: Browser): Promise<Page> {
 
 const add = (page: Page, title: string) => {
   const command: Command = { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } };
-  return page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
+  return page.evaluate((c) => window.__velvet!.call({ op: "exec", command: c }), command);
 };
-const sync = (page: Page) => page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }));
-const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
-const deviceMode = (page: Page) => page.evaluate(() => window.__prio!.call<DeviceMode>({ op: "deviceMode" }));
-const sessions = (page: Page) => page.evaluate(() => window.__prio!.call<SessionInfo[]>({ op: "sessions" }));
+const sync = (page: Page) => page.evaluate(() => window.__velvet!.call<SyncState>({ op: "sync" }));
+const account = (page: Page) => page.evaluate(() => window.__velvet!.call<AccountState>({ op: "account" }));
+const deviceMode = (page: Page) => page.evaluate(() => window.__velvet!.call<DeviceMode>({ op: "deviceMode" }));
+const sessions = (page: Page) => page.evaluate(() => window.__velvet!.call<SessionInfo[]>({ op: "sessions" }));
 const taskTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: new RegExp(`^${text}$`) });
 const hostOf = (page: Page) => new URL(page.url()).host;
 
@@ -76,11 +76,11 @@ async function openAccount(page: Page): Promise<Locator> {
 
 /** A second device on `a`'s account, set up with a pairing code. */
 async function pairedDevice(a: Page): Promise<Page> {
-  const code = await a.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
   secrets.push(code);
   const b = await newPage(a.context().browser()!);
   await openApp(b, { paired: false });
-  const step = await b.evaluate((c) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: c }), code);
+  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
   expect(step.step).toBe("done");
   await b.getByTestId("list-card").first().waitFor();
   return b;
@@ -130,7 +130,7 @@ test("change password signs out the ticked sessions only", async ({ freshPage: a
     const boxes = change.getByRole("checkbox");
     await expect(boxes).toHaveCount(2);
     for (const box of await boxes.all()) await expect(box).toBeChecked();
-    await expect(boxes.first()).toHaveAccessibleName(/^Prio web on .+, last used /);
+    await expect(boxes.first()).toHaveAccessibleName(/^Velvet web on .+, last used /);
     await change.locator(`input[type="checkbox"][value="${cId}"]`).uncheck();
     await change.getByRole("button", { name: "Change", exact: true }).click();
     await expect(dialog.getByText("Password changed. 1 other device or token was signed out.")).toBeVisible();
@@ -150,7 +150,7 @@ test("a revoked session signs this device out and signing in needs no key", asyn
   try {
     await expect(taskTitle(b, "Before")).toBeVisible({ timeout: 15_000 });
     const id = (await sessions(b)).find((s) => s.current)!.id;
-    await a.evaluate((sessionId) => window.__prio!.call({ op: "revokeSession", sessionId }), id);
+    await a.evaluate((sessionId) => window.__velvet!.call({ op: "revokeSession", sessionId }), id);
 
     expect((await sync(b)).status).toBe("signed_out");
     const indicator = b.getByRole("button", { name: "Signed out. Sign in again to keep syncing." });
@@ -213,9 +213,9 @@ test("sign out and remove data shows welcome", async ({ freshPage: page }) => {
   await expect(confirm.getByText("Tasks that haven't synced are lost.")).toBeVisible();
   // Export first is offered.
   const [download] = await Promise.all([page.waitForEvent("download"), confirm.getByRole("button", { name: "Export" }).click()]);
-  expect(download.suggestedFilename()).toMatch(/^prio-export-/);
+  expect(download.suggestedFilename()).toMatch(/^velvet-export-/);
   await confirm.getByRole("button", { name: "Sign out and remove data" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
   expect(await account(page)).toBeNull();
   expect(await deviceMode(page)).toBe("welcome");
 });
@@ -238,7 +238,7 @@ test("delete account leaves the device local with its tasks", async ({ freshPage
   await expect(taskTitle(page, "Mine still")).toBeVisible();
   // The account is gone from the server.
   await expect(
-    page.evaluate(({ e, p }) => window.__prio!.call({ op: "login", server: `${location.origin}/sync`, email: e, password: p }), { e: email, p: TEST_PASSWORD }),
+    page.evaluate(({ e, p }) => window.__velvet!.call({ op: "login", server: `${location.origin}/sync`, email: e, password: p }), { e: email, p: TEST_PASSWORD }),
   ).rejects.toThrow();
 });
 
@@ -248,7 +248,7 @@ test("signed out after the account was deleted elsewhere: use on this device onl
   try {
     await expect(taskTitle(b, "Shared")).toBeVisible({ timeout: 15_000 });
     await add(b, "Only on b");
-    await a.evaluate((p) => window.__prio!.call({ op: "deleteAccount", password: p }), TEST_PASSWORD);
+    await a.evaluate((p) => window.__velvet!.call({ op: "deleteAccount", password: p }), TEST_PASSWORD);
 
     expect((await sync(b)).status).toBe("signed_out");
     const settings = await openSettings(b);
@@ -274,7 +274,7 @@ test("signed out: remove this device's data shows welcome", async ({ freshPage: 
   const b = await pairedDevice(a);
   try {
     const id = (await sessions(b)).find((s) => s.current)!.id;
-    await a.evaluate((sessionId) => window.__prio!.call({ op: "revokeSession", sessionId }), id);
+    await a.evaluate((sessionId) => window.__velvet!.call({ op: "revokeSession", sessionId }), id);
     expect((await sync(b)).status).toBe("signed_out");
 
     const settings = await openSettings(b);
@@ -289,7 +289,7 @@ test("signed out: remove this device's data shows welcome", async ({ freshPage: 
 
     await settings.getByRole("button", { name: "Remove this device's data" }).click();
     await confirm.getByRole("button", { name: "Remove data" }).click();
-    await expect(b.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+    await expect(b.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
     expect(await account(b)).toBeNull();
     expect(await deviceMode(b)).toBe("welcome");
     // The account and a's tasks are untouched.
@@ -302,7 +302,7 @@ test("signed out: remove this device's data shows welcome", async ({ freshPage: 
 test("email unconfirmed shows and resend answers", async ({ freshPage: page }) => {
   test.setTimeout(90_000);
   const sink = await startSmtpSink();
-  const server = await spawnPrioServer(await freePort(), { SMTP_URL: `smtp://127.0.0.1:${sink.port}`, SMTP_FROM: "Prio <prio@example.test>" });
+  const server = await spawnVelvetServer(await freePort(), { SMTP_URL: `smtp://127.0.0.1:${sink.port}`, SMTP_FROM: "Velvet <velvet@example.test>" });
   try {
     await routeSync(page, server.url);
     await openApp(page, { paired: false });
@@ -368,14 +368,14 @@ test("no secret reaches the console", async ({ freshPage: a }) => {
   // Self-contained: the secrets of a sign-up, a pairing, the key view, a refused and a real password change and a
   // sign-out pass through the page and the worker; the afterEach check then reads every console line they made.
   await signedUpWithTask(a, "Secret test");
-  const key = await a.evaluate((p) => window.__prio!.call<{ words: string; raw: string }>({ op: "showKey", password: p }), TEST_PASSWORD);
+  const key = await a.evaluate((p) => window.__velvet!.call<{ words: string; raw: string }>({ op: "showKey", password: p }), TEST_PASSWORD);
   secrets.push(key.raw, key.words);
   const b = await pairedDevice(a);
   try {
-    await expect(a.evaluate((p) => window.__prio!.call({ op: "changePassword", current: p, next: p, revoke: [] }), WRONG_PASSWORD)).rejects.toThrow();
-    await a.evaluate(({ current, next }) => window.__prio!.call({ op: "changePassword", current, next, revoke: [] }), { current: TEST_PASSWORD, next: NEW_PASSWORD });
+    await expect(a.evaluate((p) => window.__velvet!.call({ op: "changePassword", current: p, next: p, revoke: [] }), WRONG_PASSWORD)).rejects.toThrow();
+    await a.evaluate(({ current, next }) => window.__velvet!.call({ op: "changePassword", current, next, revoke: [] }), { current: TEST_PASSWORD, next: NEW_PASSWORD });
     expect((await sync(b)).status).toBe("idle");
-    await b.evaluate(() => window.__prio!.call({ op: "signOut", removeData: false }));
+    await b.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: false }));
     expect((await sync(b)).status).toBe("signed_out");
   } finally {
     await b.context().close();
@@ -384,7 +384,7 @@ test("no secret reaches the console", async ({ freshPage: a }) => {
 });
 
 test("settings' local panel hides create account when signup is closed", async ({ freshPage: page }) => {
-  const server = await spawnPrioServer(await freePort(), { SIGNUP: "closed" });
+  const server = await spawnVelvetServer(await freePort(), { SIGNUP: "closed" });
   try {
     await routeSync(page, server.url);
     await openApp(page, { paired: false });
@@ -481,7 +481,7 @@ test("a history mismatch: merge, or add this device's changes and say how many",
 });
 
 test("a server without the account's tasks offers the upload", async ({ freshPage: page, sharedServer }) => {
-  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with PRIO_SYNC_TARGET)");
+  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
   await signedUpWithTask(page, "Kept here");
   const { clientId } = (await account(page))!;
   // The server lost the account's tasks (say, restored without them); the account itself is fine.
@@ -506,11 +506,11 @@ test("a server without the account's tasks offers the upload", async ({ freshPag
 });
 
 test("an unfinished upload elsewhere offers the server's tasks", async ({ freshPage: page, sharedServer }) => {
-  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with PRIO_SYNC_TARGET)");
+  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
   test.setTimeout(90_000);
   const { email } = await signedUpWithTask(page, "Synced task");
   // A second server at this site's `/sync2` that the accounts moved to: this account, same client id, no tasks.
-  const second = await spawnPrioServer(await freePort(), {}, sharedServer.dataDir!);
+  const second = await spawnVelvetServer(await freePort(), {}, sharedServer.dataDir!);
   try {
     await page.route("**/sync2/**", async (route) => {
       const u = new URL(route.request().url());
@@ -520,10 +520,10 @@ test("an unfinished upload elsewhere offers the server's tasks", async ({ freshP
     // A sign-in there (the worker's own op; this device keeps its account until one finishes) starts the upload of
     // this device's tasks, and the upload fails midway.
     const server2 = new URL("/sync2", page.url()).href;
-    const step = await page.evaluate(({ server, email, password }) => window.__prio!.call<SignInStep>({ op: "login", server, email, password }), { server: server2, email, password: TEST_PASSWORD });
+    const step = await page.evaluate(({ server, email, password }) => window.__velvet!.call<SignInStep>({ op: "login", server, email, password }), { server: server2, email, password: TEST_PASSWORD });
     expect(step.step).toBe("upload");
     await page.route("**/sync2/s/**/add-*/**", (r) => r.fulfill({ status: 500, body: "" }));
-    await expect(page.evaluate(() => window.__prio!.call({ op: "signInContinue", choice: "upload" }))).rejects.toThrow();
+    await expect(page.evaluate(() => window.__velvet!.call({ op: "signInContinue", choice: "upload" }))).rejects.toThrow();
     expect(await account(page)).toMatchObject({ email, server: new URL("/sync", page.url()).href });
 
     // The account's own server: its sync waits on the unfinished upload.

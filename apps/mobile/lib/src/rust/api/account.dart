@@ -201,11 +201,11 @@ String keyWords({required String raw}) =>
 ParsedKeyDto parseKey({required String text}) =>
     RustLib.instance.api.crateApiAccountParseKey(text: text);
 
-/// A `prio://pair` code.
+/// A `velvettasks://pair` code.
 PairCodeDto parsePairCode({required String text}) =>
     RustLib.instance.api.crateApiAccountParsePairCode(text: text);
 
-/// A `prio://pair` code for `grant` and the raw key `key`.
+/// A `velvettasks://pair` code for `grant` and the raw key `key`.
 String pairLink({
   required String server,
   required String grant,

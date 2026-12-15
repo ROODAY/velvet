@@ -1,14 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/account/account_service.dart';
-import 'package:prio/src/account/session_sync.dart';
-import 'package:prio/src/account/signin.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
+import 'package:velvet/src/account/account_service.dart';
+import 'package:velvet/src/account/session_sync.dart';
+import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -75,7 +75,7 @@ Future<Rig> rig({bool session = true, PendingKeyDto? pending}) async {
     engine: r.engine,
     settings: r.settings,
     secrets: r.secrets,
-    deviceName: () async => 'Prio on test',
+    deviceName: () async => 'Velvet on test',
   );
   r.service = AccountService(
     engine: r.engine,
@@ -109,7 +109,7 @@ void main() {
 
   test('sign out survives a failed logout', () async {
     final r = await rig();
-    r.engine.fail('logout', const PrioException('sync_unreachable', 'x'));
+    r.engine.fail('logout', const VelvetException('sync_unreachable', 'x'));
     r.settings.lastUid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     await r.service.signOut(removeData: false);
     expect(r.backend.values.containsKey('session'), isFalse);
@@ -173,12 +173,12 @@ void main() {
     final r = await rig();
     r.engine.fail(
       'checkPassword',
-      const PrioException('account', 'wrong', code: 'wrong_password'),
+      const VelvetException('account', 'wrong', code: 'wrong_password'),
     );
     await expectLater(
       r.service.showKey('wrong'),
       throwsA(
-        isA<PrioException>().having((e) => e.code, 'code', 'wrong_password'),
+        isA<VelvetException>().having((e) => e.code, 'code', 'wrong_password'),
       ),
     );
     expect(r.engine.callsTo('keyWords'), isEmpty);
@@ -194,15 +194,15 @@ void main() {
     final r = await rig(session: false);
     await expectLater(
       r.service.me(),
-      throwsA(isA<PrioException>().having((e) => e.kind, 'kind', 'signed_out')),
+      throwsA(isA<VelvetException>().having((e) => e.kind, 'kind', 'signed_out')),
     );
     expect(r.engine.accountCalls, isEmpty);
   });
 
   test('a signed_out answer deletes the session', () async {
     final r = await rig();
-    r.engine.fail('sessions', const PrioException('signed_out', 'gone'));
-    await expectLater(r.service.sessions(), throwsA(isA<PrioException>()));
+    r.engine.fail('sessions', const VelvetException('signed_out', 'gone'));
+    await expectLater(r.service.sessions(), throwsA(isA<VelvetException>()));
     await settle();
     expect(r.backend.values.containsKey('session'), isFalse);
     expect(r.backend.values['encryptionKey'], key);
@@ -279,7 +279,7 @@ void main() {
     await expectLater(
       r.service.rotateKey(password),
       throwsA(
-        isA<PrioException>()
+        isA<VelvetException>()
             .having((e) => e.kind, 'kind', 'account')
             .having((e) => e.code, 'code', 'rotation_conflict'),
       ),
@@ -306,7 +306,7 @@ void main() {
     await expectLater(
       r.service.rotateKey(password),
       throwsA(
-        isA<PrioException>().having(
+        isA<VelvetException>().having(
           (e) => e.message,
           'message',
           "This account's encryption key was replaced on another device: "
@@ -357,7 +357,7 @@ void main() {
     final r = await rig();
     r.engine.fail(
       'deleteAccount',
-      const PrioException('account', 'wrong', code: 'wrong_password'),
+      const VelvetException('account', 'wrong', code: 'wrong_password'),
     );
     await expectLater(r.service.deleteAccount('x'), throwsA(anything));
     expect(r.settings.account, account);
@@ -385,12 +385,12 @@ void main() {
     final r = await rig();
     r.engine.fail(
       'checkPassword',
-      const PrioException('account', 'wrong', code: 'wrong_password'),
+      const VelvetException('account', 'wrong', code: 'wrong_password'),
     );
     await expectLater(
       r.service.setUpTaskwarrior('wrong'),
       throwsA(
-        isA<PrioException>().having((e) => e.code, 'code', 'wrong_password'),
+        isA<VelvetException>().having((e) => e.code, 'code', 'wrong_password'),
       ),
     );
     expect(r.engine.callsTo('createToken'), isEmpty);
@@ -420,7 +420,7 @@ void main() {
   test('pair code carries the key and the time it was received', () async {
     final r = await rig();
     final p = await r.service.pairCode();
-    expect(p.code, 'prio://pair?server=$server&grant=fake-grant&key=$key');
+    expect(p.code, 'velvettasks://pair?server=$server&grant=fake-grant&key=$key');
     expect(p.receivedAt, r.clock.now());
     expect(p.toString(), isNot(contains(key)));
   });
@@ -468,7 +468,7 @@ void main() {
     await settle();
     await expectLater(
       r.service.showKey(password),
-      throwsA(isA<PrioException>().having((e) => e.code, 'code', 'busy')),
+      throwsA(isA<VelvetException>().having((e) => e.code, 'code', 'busy')),
     );
     gate.complete();
     await first;

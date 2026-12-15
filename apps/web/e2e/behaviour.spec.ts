@@ -4,7 +4,7 @@ import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import { expect, openApp, test } from "./fixtures";
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
 async function addTask(page: Page, title: string): Promise<string> {
   const out = await exec(page, { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } });
@@ -63,14 +63,14 @@ test("card count is announced", async ({ freshPage: page }) => {
 
 test("the board has one visually hidden h1", async ({ freshPage: page }) => {
   await openApp(page);
-  await expect(page.getByRole("heading", { level: 1, name: "Prio" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { level: 1, name: "Velvet" })).toHaveCount(1);
 });
 
 test("calendar today follows engine clock", async ({ freshPage: page }) => {
   const at = new Date(2027, 2, 1, 10, 0);
   await page.clock.setFixedTime(at);
   await openApp(page);
-  await page.evaluate((ms) => window.__prio!.call({ op: "testNow", ms }), at.getTime());
+  await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), at.getTime());
   const c = card(page);
   await c.getByRole("button", { name: "Add a task" }).click();
   await page.getByRole("button", { name: "Set date and time" }).click();
@@ -102,7 +102,7 @@ test("the date picker steps over spring-forward in New York", async ({ browser, 
   await c.getByTestId("card-title").click();
   await expect(c.getByTestId("task-row").filter({ hasText: "Clocks forward" }).getByTestId("chip-label")).toHaveText("Sunday, 9:30 AM");
   // 9:30 on the 14th is after the jump (EDT, UTC-4), not 9:30 EST.
-  const v = await page.evaluate(() => window.__prio!.call<{ open: { task: { when: { At?: string } | null } }[] }>({ op: "listView", key: "MyTasks" }));
+  const v = await page.evaluate(() => window.__velvet!.call<{ open: { task: { when: { At?: string } | null } }[] }>({ op: "listView", key: "MyTasks" }));
   expect(v.open[0].task.when).toEqual({ At: "2027-03-14T13:30:00Z" });
   await context.close();
 });
@@ -139,8 +139,8 @@ test("time zone change applies without reload", async ({ freshPage: page }) => {
   const instant = Date.UTC(2027, 5, 14, 23, 30);
   await page.clock.setFixedTime(new Date(instant));
   await openApp(page);
-  const setZone = (tz: string | null) => page.evaluate((z) => window.__prio!.call({ op: "testTz", tz: z }), tz);
-  await page.evaluate((ms) => window.__prio!.call({ op: "testNow", ms }), instant);
+  const setZone = (tz: string | null) => page.evaluate((z) => window.__velvet!.call({ op: "testTz", tz: z }), tz);
+  await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), instant);
   await setZone("America/Los_Angeles");
 
   // A daily task due "today" in Los Angeles; completing it hides the successor (tomorrow) until its day comes.
@@ -154,7 +154,7 @@ test("time zone change applies without reload", async ({ freshPage: page }) => {
   // When the all-day task reminds depends on the engine's zone: 9:00 local.
   const reminderAt = () =>
     page.evaluate(async () => {
-      const out = await window.__prio!.call<{ title: string; fire_at: string }[]>({ op: "reminders", fromMs: Date.UTC(2027, 5, 18), toMs: Date.UTC(2027, 5, 22), allDayMinutes: 540 });
+      const out = await window.__velvet!.call<{ title: string; fire_at: string }[]>({ op: "reminders", fromMs: Date.UTC(2027, 5, 18), toMs: Date.UTC(2027, 5, 22), allDayMinutes: 540 });
       return out.find((r) => r.title === "Plain")?.fire_at;
     });
   const la = await reminderAt();

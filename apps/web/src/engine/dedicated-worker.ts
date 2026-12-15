@@ -1,5 +1,5 @@
 // Fallback for browsers without SharedWorker: one dedicated worker per tab, and only the tab
-// holding the Web Lock `prio-engine` gets a running engine. Others report `locked`.
+// holding the Web Lock `velvet-engine` gets a running engine. Others report `locked`.
 import { createEngineHost } from "./core";
 import type { Handshake, ToWorker } from "./rpc";
 
@@ -29,19 +29,19 @@ async function run(): Promise<void> {
 const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 
 function startupFailed(e: unknown) {
-  console.error("prio worker: failed to start", e);
+  console.error("velvet worker: failed to start", e);
   say({ type: "error", message: e instanceof Error ? e.message : String(e) });
 }
 
 // After a reload the previous page's worker may still hold the lock for a moment, so when it is
 // not free right away, keep waiting for it (up to RETRY_MS) before reporting `locked`.
 void navigator.locks
-  .request("prio-engine", { ifAvailable: true }, (lock) => {
+  .request("velvet-engine", { ifAvailable: true }, (lock) => {
     if (lock) return run();
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), RETRY_MS);
     navigator.locks
-      .request("prio-engine", { signal: abort.signal }, () => {
+      .request("velvet-engine", { signal: abort.signal }, () => {
         clearTimeout(timer);
         return run();
       })

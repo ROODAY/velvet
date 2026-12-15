@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/ui/device_io.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/device_io.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -15,7 +15,7 @@ FakeEngineApi _engine() {
 void main() {
   testWidgets('welcome_three_choices', (tester) async {
     var left = 0;
-    final app = await pumpPrio(
+    final app = await pumpVelvet(
       tester,
       _engine(),
       mode: DeviceMode.welcome,
@@ -30,7 +30,7 @@ void main() {
     await tester.tap(find.text('Use on this device only'));
     await tester.pumpAndSettle();
     expect(app.settings.mode, DeviceMode.local);
-    expect(find.text('Welcome to Prio'), findsNothing);
+    expect(find.text('Welcome to Velvet'), findsNothing);
     expect(find.text('My Tasks'), findsWidgets); // Home
     expect(left, 1);
     expect(app.engine.calls.where((c) => c.startsWith('sync')), isEmpty);

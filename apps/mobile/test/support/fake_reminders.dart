@@ -1,7 +1,7 @@
-import 'package:prio/src/reminders/notifier.dart';
-import 'package:prio/src/reminders/permissions.dart';
-import 'package:prio/src/reminders/reminder_policy.dart';
-import 'package:prio/src/rust/api/types.dart';
+import 'package:velvet/src/reminders/notifier.dart';
+import 'package:velvet/src/reminders/permissions.dart';
+import 'package:velvet/src/reminders/reminder_policy.dart';
+import 'package:velvet/src/rust/api/types.dart';
 
 class Shown {
   Shown(this.id, this.title, this.body, this.payload, this.allDay);

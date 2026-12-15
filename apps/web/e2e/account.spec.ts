@@ -1,4 +1,4 @@
-// The worker's account operations, through `window.__prio` (no UI): each test signs up its own account.
+// The worker's account operations, through `window.__velvet` (no UI): each test signs up its own account.
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { SessionInfo } from "../src/core/generated/SessionInfo";
@@ -7,16 +7,16 @@ import { expect, openApp, signUp, test } from "./fixtures";
 
 const add = (page: Page, title: string) => {
   const command: Command = { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } };
-  return page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
+  return page.evaluate((c) => window.__velvet!.call({ op: "exec", command: c }), command);
 };
 const titles = (page: Page) =>
   page.evaluate(async () => {
-    const v = await window.__prio!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" });
+    const v = await window.__velvet!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" });
     return v.open.map((n) => n.task.title);
   });
-const sync = (page: Page) => page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }));
-const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
-const deviceMode = (page: Page) => page.evaluate(() => window.__prio!.call<DeviceMode>({ op: "deviceMode" }));
+const sync = (page: Page) => page.evaluate(() => window.__velvet!.call<SyncState>({ op: "sync" }));
+const account = (page: Page) => page.evaluate(() => window.__velvet!.call<AccountState>({ op: "account" }));
+const deviceMode = (page: Page) => page.evaluate(() => window.__velvet!.call<DeviceMode>({ op: "deviceMode" }));
 
 /** A second browser (its own storage), with the app open and nothing chosen. */
 async function secondBrowser(page: Page): Promise<Page> {
@@ -29,8 +29,8 @@ async function secondBrowser(page: Page): Promise<Page> {
 
 /** A pairing code made on `from`, redeemed on `to`. */
 async function pair(from: Page, to: Page): Promise<SignInStep> {
-  const { code } = await from.evaluate(() => window.__prio!.call<{ code: string; expiresMs: number }>({ op: "pairCode" }));
-  return to.evaluate((c) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: c }), code);
+  const { code } = await from.evaluate(() => window.__velvet!.call<{ code: string; expiresMs: number }>({ op: "pairCode" }));
+  return to.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
 }
 
 test("signup then a second browser set up with a code sees the task", async ({ freshPage: a }) => {
@@ -57,7 +57,7 @@ test("account state carries no secret", async ({ freshPage: page }) => {
   const secret = /[A-Za-z0-9_-]{43}/;
   expect(JSON.stringify(state)).not.toMatch(secret);
   expect(JSON.stringify(await sync(page))).not.toMatch(secret);
-  expect(JSON.stringify(await page.evaluate(() => window.__prio!.syncState))).not.toMatch(secret);
+  expect(JSON.stringify(await page.evaluate(() => window.__velvet!.syncState))).not.toMatch(secret);
 });
 
 test("sign out keeps tasks and signing in needs no key", async ({ freshPage: page }) => {
@@ -65,13 +65,13 @@ test("sign out keeps tasks and signing in needs no key", async ({ freshPage: pag
   const { email, password } = await signUp(page);
   await add(page, "Kept");
   expect((await sync(page)).status).toBe("idle");
-  await page.evaluate(() => window.__prio!.call({ op: "signOut", removeData: false }));
+  await page.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: false }));
   expect(await account(page)).toMatchObject({ email, signedIn: false });
   expect(await deviceMode(page)).toBe("synced");
   expect((await sync(page)).status).toBe("signed_out");
   expect(await titles(page)).toEqual(["Kept"]);
   const step = await page.evaluate(
-    ({ email, password }) => window.__prio!.call<SignInStep>({ op: "login", server: `${location.origin}/sync`, email, password }),
+    ({ email, password }) => window.__velvet!.call<SignInStep>({ op: "login", server: `${location.origin}/sync`, email, password }),
     { email, password },
   );
   expect(step).toEqual({ step: "done", applied: 0 });
@@ -84,7 +84,7 @@ test("sign out and remove data returns to welcome with no tasks", async ({ fresh
   await openApp(page, { paired: false });
   await signUp(page);
   await add(page, "Gone");
-  await page.evaluate(() => window.__prio!.call({ op: "signOut", removeData: true }));
+  await page.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: true }));
   expect(await deviceMode(page)).toBe("welcome");
   expect(await account(page)).toBeNull();
   expect(await titles(page)).toEqual([]);
@@ -99,10 +99,10 @@ test("a revoked session reads signed_out", async ({ freshPage: a }) => {
   try {
     expect((await pair(a, b)).step).toBe("done");
     // The second browser signs the first one out.
-    const sessions = await b.evaluate(() => window.__prio!.call<SessionInfo[]>({ op: "sessions" }));
+    const sessions = await b.evaluate(() => window.__velvet!.call<SessionInfo[]>({ op: "sessions" }));
     const first = sessions.filter((s) => s.kind === "device" && !s.current);
     expect(first).toHaveLength(1);
-    await b.evaluate((id) => window.__prio!.call({ op: "revokeSession", sessionId: id }), first[0].id);
+    await b.evaluate((id) => window.__velvet!.call({ op: "revokeSession", sessionId: id }), first[0].id);
   } finally {
     await b.context().close();
   }

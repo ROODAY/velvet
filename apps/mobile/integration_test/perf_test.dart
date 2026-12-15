@@ -18,10 +18,10 @@
 //   run the average frame build and raster times are at most 8 ms each, at
 //   most 5% of frames take over 16 ms, and the worst build is under 100 ms.
 //   Every run is printed, with p90/p99 frame times. Raster and jank are
-//   skipped on an emulator (PRIO_EMULATOR); build is always enforced.
+//   skipped on an emulator (VELVET_EMULATOR); build is always enforced.
 // Runs through `tool/e2e.sh perf` (a PROFILE build via `flutter drive`; debug
-// numbers mean nothing) (which passes PRIO_PERF=true) or with
-// `--dart-define=PRIO_PERF=true`; a plain `flutter test integration_test`
+// numbers mean nothing) (which passes VELVET_PERF=true) or with
+// `--dart-define=VELVET_PERF=true`; a plain `flutter test integration_test`
 // skips it.
 import 'dart:convert';
 
@@ -29,16 +29,16 @@ import 'package:flutter/foundation.dart' show kProfileMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:prio/src/account/account_service.dart';
-import 'package:prio/src/account/signin.dart';
-import 'package:prio/src/ui/home/list_page.dart';
-import 'package:prio/src/ui/scope.dart';
-import 'package:prio/src/ui/theme.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/clock.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
-import 'package:prio/src/state/views.dart';
+import 'package:velvet/src/account/account_service.dart';
+import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/ui/home/list_page.dart';
+import 'package:velvet/src/ui/scope.dart';
+import 'package:velvet/src/ui/theme.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/clock.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
+import 'package:velvet/src/state/views.dart';
 
 import 'perf_frames.dart';
 import 'rig.dart';
@@ -47,7 +47,7 @@ import 'test_log.dart';
 const _taskCount = 5000;
 
 /// Set by tool/e2e.sh when the device is an emulator (ro.kernel.qemu).
-const _emulator = bool.fromEnvironment('PRIO_EMULATOR');
+const _emulator = bool.fromEnvironment('VELVET_EMULATOR');
 
 /// A list at least this long builds through the lazy path.
 const _longList = 150;
@@ -121,7 +121,7 @@ Future<ViewsController> _pumpPages(
     engine: rig.engine,
     settings: rig.settings,
     secrets: rig.secrets,
-    deviceName: () async => 'Prio on perf',
+    deviceName: () async => 'Velvet on perf',
   );
   final accounts = AccountService(
     engine: rig.engine,
@@ -133,7 +133,7 @@ Future<ViewsController> _pumpPages(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildTheme(Brightness.light, null),
-      home: PrioScope(
+      home: VelvetScope(
         engine: rig.engine,
         settings: rig.settings,
         views: views,
@@ -182,18 +182,18 @@ void main() {
     );
     return;
   }
-  if (!const bool.fromEnvironment('PRIO_PERF')) {
+  if (!const bool.fromEnvironment('VELVET_PERF')) {
     testWidgets(
-      'perf (run with tool/e2e.sh perf or --dart-define=PRIO_PERF=true)',
+      'perf (run with tool/e2e.sh perf or --dart-define=VELVET_PERF=true)',
       (_) async {},
       skip: true,
     );
     return;
   }
 
-  // `flutter drive` has no --plain-name: PRIO_PERF_ONLY picks one test (the
+  // `flutter drive` has no --plain-name: VELVET_PERF_ONLY picks one test (the
   // engine is one per process), empty runs both.
-  const only = String.fromEnvironment('PRIO_PERF_ONLY');
+  const only = String.fromEnvironment('VELVET_PERF_ONLY');
 
   loggedTestWidgets(
     'open_list_under_100ms',

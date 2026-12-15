@@ -46,7 +46,7 @@ class _PermissionsScreenState extends State<PermissionsScreen>
   }
 
   Future<void> _refresh() async {
-    final p = PrioScope.of(context).permissions;
+    final p = VelvetScope.of(context).permissions;
     if (p == null) return;
     final s = await p.states();
     if (mounted) setState(() => _states = s);
@@ -60,7 +60,7 @@ class _PermissionsScreenState extends State<PermissionsScreen>
 
   @override
   Widget build(BuildContext context) {
-    final p = PrioScope.of(context).permissions;
+    final p = VelvetScope.of(context).permissions;
     final s = _states;
     Widget row(
       String title,

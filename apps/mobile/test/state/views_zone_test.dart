@@ -1,7 +1,7 @@
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/state/device_tz.dart';
-import 'package:prio/src/state/views.dart';
+import 'package:velvet/src/state/device_tz.dart';
+import 'package:velvet/src/state/views.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 

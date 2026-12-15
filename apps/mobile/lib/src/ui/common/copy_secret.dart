@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const _channel = MethodChannel('app.prio/tz');
+const _channel = MethodChannel('app.velvettasks/tz');
 
 /// Puts a secret (the key's words or raw form, a setup code, a token) on the
 /// clipboard marked sensitive, so Android 13+ doesn't preview it (MainActivity's

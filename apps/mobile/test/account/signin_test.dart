@@ -7,12 +7,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/account/session_sync.dart';
-import 'package:prio/src/account/signin.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/account/session_sync.dart';
+import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -27,8 +27,8 @@ final newRaw = 'n' * 43;
 final wrong = 'w' * 43;
 final token = 't' * 43;
 
-PrioException err(String kind, [String? message, String? code]) =>
-    PrioException(kind, message ?? kind, code: code);
+VelvetException err(String kind, [String? message, String? code]) =>
+    VelvetException(kind, message ?? kind, code: code);
 
 final otherTasks = err(
   'history_mismatch',
@@ -45,10 +45,10 @@ String pendingJson(String clientId, String oldClientId, String k) =>
 
 /// A failure whose message contains [message] (the web's `toThrow(text)`).
 Matcher failsWith(String message) => throwsA(
-  isA<PrioException>().having((e) => e.message, 'message', contains(message)),
+  isA<VelvetException>().having((e) => e.message, 'message', contains(message)),
 );
 
-final fails = throwsA(isA<PrioException>());
+final fails = throwsA(isA<VelvetException>());
 
 /// The web's fake core: every request is logged in [log], in order, with the
 /// rig's settings and secret writes.
@@ -284,7 +284,7 @@ Future<Rig> fakes({
     engine: r.engine,
     settings: r.settings,
     secrets: r.secrets,
-    deviceName: () async => 'Prio on Pixel 8',
+    deviceName: () async => 'Velvet on Pixel 8',
   );
   return r;
 }
@@ -344,13 +344,13 @@ void main() {
       );
       await expectLater(
         g.signIn.login(server, email, 'pw'),
-        failsWith("That address isn't a Prio server."),
+        failsWith("That address isn't a Velvet server."),
       );
     });
 
     test('a pairing code signs in with its key', () async {
       final f = await fakes();
-      expect(await f.signIn.redeemCode('prio://pair?x'), done0);
+      expect(await f.signIn.redeemCode('velvettasks://pair?x'), done0);
       expect(f.log.take(2), ['redeem', 'check right']);
     });
 
@@ -363,7 +363,7 @@ void main() {
         await expectLater(
           f.signIn.key('not a key'),
           throwsA(
-            isA<PrioException>()
+            isA<VelvetException>()
                 .having((e) => e.kind, 'kind', 'invalid_input')
                 .having((e) => e.message, 'message', 'not a key'),
           ),
@@ -496,7 +496,7 @@ void main() {
       await expectLater(
         f.signIn.key(wrong),
         throwsA(
-          isA<PrioException>()
+          isA<VelvetException>()
               .having((e) => e.kind, 'kind', 'wrong_key')
               .having(
                 (e) => e.message,
@@ -980,7 +980,7 @@ void main() {
       await expectLater(
         f.signIn.login(server, email, 'pw'),
         throwsA(
-          isA<PrioException>()
+          isA<VelvetException>()
               .having((e) => e.kind, 'kind', 'sync_unreachable')
               .having(
                 (e) => e.message,
@@ -994,7 +994,7 @@ void main() {
       expect(await f.signIn.login(server, email, 'pw'), const KeyStep(false));
     });
 
-    test('a non-Prio address says so', () async {
+    test('a non-Velvet address says so', () async {
       final f = await fakes();
       f.engine.fail(
         'login',
@@ -1003,13 +1003,13 @@ void main() {
       await expectLater(
         f.signIn.login(server, email, 'pw'),
         throwsA(
-          isA<PrioException>()
+          isA<VelvetException>()
               .having((e) => e.kind, 'kind', 'account')
               .having((e) => e.code, 'code', 'http_404')
               .having(
                 (e) => e.message,
                 'message',
-                "That address isn't a Prio server.",
+                "That address isn't a Velvet server.",
               ),
         ),
       );
@@ -1211,7 +1211,7 @@ void main() {
     test("a pairing code's key survives the question", () async {
       final f = await fakes(prefs: synced(), local: true, uid: uidB, ask: true);
       expect(
-        await f.signIn.redeemCode('prio://pair?x'),
+        await f.signIn.redeemCode('velvettasks://pair?x'),
         isA<OtherAccountStep>(),
       );
       expect(
@@ -1231,7 +1231,7 @@ void main() {
           clientId: id,
           keyFormat: 2,
         );
-        expect(await f.signIn.redeemCode('prio://pair?x'), asked);
+        expect(await f.signIn.redeemCode('velvettasks://pair?x'), asked);
       },
     );
 

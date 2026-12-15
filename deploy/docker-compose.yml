@@ -1,8 +1,11 @@
-# Prio, self-hosted: the web app, prio-server and Caddy for HTTPS, on one domain.
-# Guide: docs/self-hosting.md. Put PRIO_DOMAIN in a .env file next to this one
+# Velvet, self-hosted: the web app, velvet-server and Caddy for HTTPS, on one domain.
+# Guide: docs/self-hosting.md. Put VELVET_DOMAIN in a .env file next to this one
 # (see .env.example), then run `docker compose up -d`.
 
-name: prio
+# The project name sets the volume names (velvet_sync-data). An install that was
+# created as "prio" keeps `name: prio` so Docker keeps using its prio_sync-data
+# volume (docs/upgrading-from-prio.md).
+name: velvet
 
 services:
   caddy:
@@ -13,8 +16,8 @@ services:
       - "443:443"
       - "443:443/udp" # HTTP/3
     environment:
-      PRIO_DOMAIN: ${PRIO_DOMAIN:?set PRIO_DOMAIN in .env, for example PRIO_DOMAIN=tasks.example.com}
-      PRIO_NTFY_DOMAIN: ${PRIO_NTFY_DOMAIN:-} # only for the optional ntfy block in the Caddyfile
+      VELVET_DOMAIN: ${VELVET_DOMAIN:?set VELVET_DOMAIN in .env, for example VELVET_DOMAIN=tasks.example.com}
+      VELVET_NTFY_DOMAIN: ${VELVET_NTFY_DOMAIN:-} # only for the optional ntfy block in the Caddyfile
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data # certificates: keep this volume
@@ -25,7 +28,7 @@ services:
 
   # The web app: static files only, no data and no settings.
   web:
-    image: ghcr.io/rooday/prio-web:0.7.0
+    image: ghcr.io/rooday/velvet-web:0.7.0
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
@@ -33,29 +36,29 @@ services:
       timeout: 5s
       retries: 3
 
-  # prio-server: accounts and sync. It stores only encrypted task data.
+  # velvet-server: accounts and sync. It stores only encrypted task data.
   server:
-    image: ghcr.io/rooday/prio-server:0.7.0
+    image: ghcr.io/rooday/velvet-server:0.7.0
     restart: unless-stopped
     environment:
       # The web app's address. Every emailed or printed link opens it.
-      WEB_URL: https://${PRIO_DOMAIN}
+      WEB_URL: https://${VELVET_DOMAIN}
       # Who may create accounts: closed, invite or open (docs/self-hosting.md).
-      SIGNUP: ${PRIO_SIGNUP:-closed}
+      SIGNUP: ${VELVET_SIGNUP:-closed}
       # Optional mail server and sender. Empty means no email is sent.
-      SMTP_URL: ${PRIO_SMTP_URL:-}
-      SMTP_FROM: ${PRIO_SMTP_FROM:-}
+      SMTP_URL: ${VELVET_SMTP_URL:-}
+      SMTP_FROM: ${VELVET_SMTP_FROM:-}
       # With mail set up, new accounts must confirm their address first.
-      REQUIRE_EMAIL_CONFIRMATION: ${PRIO_REQUIRE_EMAIL_CONFIRMATION:-true}
+      REQUIRE_EMAIL_CONFIRMATION: ${VELVET_REQUIRE_EMAIL_CONFIRMATION:-true}
       # Caddy sets X-Forwarded-For, so rate limits see the real client address.
       TRUST_FORWARDED: "true"
       # Instant sync through ntfy (optional; see the ntfy service below).
       # Which push hosts a device may register: your ntfy's host, or ntfy.sh
       # for the public one. Empty allows any host (docs/self-hosting.md,
       # "Instant sync").
-      ENDPOINT_HOSTS: ${PRIO_ENDPOINT_HOSTS:-}
+      ENDPOINT_HOSTS: ${VELVET_ENDPOINT_HOSTS:-}
     healthcheck:
-      test: ["CMD", "/usr/local/bin/prio-server", "healthcheck"]
+      test: ["CMD", "/usr/local/bin/velvet-server", "healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -65,8 +68,8 @@ services:
   # Optional: ntfy, a self-hosted UnifiedPush server for instant sync on
   # Android. Off unless you enable its profile:
   #   COMPOSE_PROFILES=ntfy in .env (or `docker compose --profile ntfy up -d`),
-  # with PRIO_NTFY_DOMAIN set, the ntfy block in the Caddyfile uncommented, and
-  # PRIO_ENDPOINT_HOSTS set to the same host. Guide: docs/self-hosting.md,
+  # with VELVET_NTFY_DOMAIN set, the ntfy block in the Caddyfile uncommented, and
+  # VELVET_ENDPOINT_HOSTS set to the same host. Guide: docs/self-hosting.md,
   # "Instant sync". Skip all of this to use the public ntfy.sh instead.
   ntfy:
     image: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
@@ -74,7 +77,7 @@ services:
     restart: unless-stopped
     command: ["serve"]
     environment:
-      NTFY_BASE_URL: https://${PRIO_NTFY_DOMAIN:-ntfy.example.com}
+      NTFY_BASE_URL: https://${VELVET_NTFY_DOMAIN:-ntfy.example.com}
       NTFY_LISTEN_HTTP: ":80"
       NTFY_BEHIND_PROXY: "true" # Caddy sets X-Forwarded-For
       NTFY_CACHE_FILE: /var/lib/ntfy/cache.db

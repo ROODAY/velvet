@@ -74,10 +74,10 @@ export function Welcome({ onPaired, onSigningIn }: { onPaired(): void; onSigning
   }, [mode, onSigningIn]);
 
   return (
-    <OnboardingCard title="Welcome to Prio">
+    <OnboardingCard title="Welcome to Velvet">
       {mode === "choose" ? (
         <>
-          <Typography color="text.secondary">Sign in to sync your tasks across devices, or use Prio on this device only.</Typography>
+          <Typography color="text.secondary">Sign in to sync your tasks across devices, or use Velvet on this device only.</Typography>
           {info === "failed" && (
             <Alert
               severity="warning"
@@ -87,7 +87,7 @@ export function Welcome({ onPaired, onSigningIn }: { onPaired(): void; onSigning
                 </Button>
               }
             >
-              Couldn't reach the Prio server. You can still use Prio on this device only.
+              Couldn't reach the Velvet server. You can still use Velvet on this device only.
             </Alert>
           )}
           {error && <Alert severity="error">{error}</Alert>}

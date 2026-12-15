@@ -14,17 +14,17 @@ Record each run in the PR description, using the table at the end.
 
 1. **Server.** Run it in WSL Docker. Keep `wsl -e sleep 3600` running in another terminal; otherwise the VM idles off and stops the container.
    ```sh
-   wsl -e docker build -f deploy/server/Dockerfile -t prio-server:test .
-   wsl -e docker run -d --name prio-regress -p 8080:8080 \
+   wsl -e docker build -f deploy/server/Dockerfile -t velvet-server:test .
+   wsl -e docker run -d --name velvet-regress -p 8080:8080 \
      -e SIGNUP=open -e RATE_SIGNUP_PER_HOUR=1000 \
      -e WEB_URL=http://localhost:5173 \
-     -v prio-regress-data:/data prio-server:test
-   curl -s http://localhost:8080/    # → "Prio server v…"
+     -v velvet-regress-data:/data velvet-server:test
+   curl -s http://localhost:8080/    # → "Velvet server v…"
    ```
-   To clean up afterwards: `wsl -e docker rm -f prio-regress && wsl -e docker volume rm prio-regress-data`.
+   To clean up afterwards: `wsl -e docker rm -f velvet-regress && wsl -e docker volume rm velvet-regress-data`.
    `RATE_SIGNUP_PER_HOUR` is raised because the pass creates several throwaway accounts from one IP.
-   Don't run the web e2e (`npm run e2e`) during the pass. Its tests start their own prio-server on `127.0.0.1:8080`, which takes that address from the container, and the emulator's `10.0.2.2:8080` then reaches the test server. Before starting, check that `netstat -ano | grep 8080` shows no `prio-server.exe`.
-2. **CLI.** Build with `cargo build -p prio-cli`, then use `alias prio="target/debug/prio --data $(mktemp -d)"` for each device you simulate.
+   Don't run the web e2e (`npm run e2e`) during the pass. Its tests start their own velvet-server on `127.0.0.1:8080`, which takes that address from the container, and the emulator's `10.0.2.2:8080` then reaches the test server. Before starting, check that `netstat -ano | grep 8080` shows no `velvet-server.exe`.
+2. **CLI.** Build with `cargo build -p velvet-cli`, then use `alias velvet="target/debug/velvet --data $(mktemp -d)"` for each device you simulate.
 3. **Web.** In `apps/web`, run `npm run wasm` (it needs the LLVM env from CONTRIBUTING), then `npm run dev`. Open `http://localhost:5173` in a new Chrome tab.
 4. **Android.** Start the `Medium_Phone_API_36.0` emulator, then run `flutter run` in `apps/mobile`. The emulator reaches the host at `http://10.0.2.2:8080`.
 
@@ -32,15 +32,15 @@ Record each run in the PR description, using the table at the end.
 
 | ID | Steps | Expected |
 |---|---|---|
-| A1 | Create a throwaway account, in the web (B1) or through the account API: `curl -s -X POST http://localhost:8080/account/api/signup -H 'content-type: application/json' -d '{"email":"t1@example.test","password":"<long random>","device_name":"setup"}'`. Then run `prio login --server http://localhost:8080 --email t1@example.test`, give the same password, and press Enter at the key prompt. | The CLI shows 24 words once, then syncs. `prio account` shows the email and this device. |
-| A2 | `prio add "CLI one"`, `prio sync`. Then sign in on a second dir (`prio login`) with the same email and the words from A1. | The second dir shows "CLI one". |
+| A1 | Create a throwaway account, in the web (B1) or through the account API: `curl -s -X POST http://localhost:8080/account/api/signup -H 'content-type: application/json' -d '{"email":"t1@example.test","password":"<long random>","device_name":"setup"}'`. Then run `velvet login --server http://localhost:8080 --email t1@example.test`, give the same password, and press Enter at the key prompt. | The CLI shows 24 words once, then syncs. `velvet account` shows the email and this device. |
+| A2 | `velvet add "CLI one"`, `velvet sync`. Then sign in on a second dir (`velvet login`) with the same email and the words from A1. | The second dir shows "CLI one". |
 | A3 | At the key prompt, enter one changed word, then a valid key of the wrong account. | The changed word gives "these words have a typo: the checksum doesn't match". The wrong key gives "This key doesn't unlock this account's tasks." In both cases no session or key file is saved. |
-| A4 | `prio pair` on device 1, then `prio join '<code>'` on a fresh dir. | The code is shown once. The new dir syncs and shows the tasks. |
-| A5 | Make an edit offline on device 2. On device 1, run `prio key rotate`. Then run `prio sync` on device 2, followed by `prio login` with the new words. | Device 2 is told it is signed out, then that the key was replaced. The offline edit survives ("1 change from this device was added after the key change."). |
-| A6 | `prio devices`, then `prio devices revoke <device 2>`. | Device 2's next sync says "Signed out." |
-| A7 | `prio logout`, then `prio show`. | Tasks are still shown locally. Sync asks you to sign in. |
-| A8 | Taskwarrior. In WSL, run `tool/taskwarrior/check.sh` against the branch's server image ([taskwarrior-3.4.md](taskwarrior-3.4.md)). Then, on Windows, with `TASKRC` set to a temp file (never your own taskrc): `prio taskwarrior`, decline the prompt; `prio taskwarrior --print`; `prio devices`. | `check.sh` ends with `PASS`. The prompt shows the `include` line, and declining says "<taskrc> wasn't changed. Add the line above to it, then run `task sync`." `--print` prints `sync.server.url=…/s/<token>/` (ending in `/`), `sync.server.client_id=…` and `sync.encryption_secret=…`. `prio devices` lists one token named Taskwarrior, scope `sync`: the earlier one is gone. |
-| A9 | With a dir signed in to account 1 and holding tasks, run `prio login` for a different account (a second throwaway email). Then repeat with `--remove-local-tasks`, and again with `--add-local-tasks` after signing out. | Without a flag it stops with "This device has tasks from another account" and names both flags, and nothing is signed in. `--remove-local-tasks` signs in to the new account with this device's tasks gone. `--add-local-tasks` adds them to the new account. |
+| A4 | `velvet pair` on device 1, then `velvet join '<code>'` on a fresh dir. | The code is shown once. The new dir syncs and shows the tasks. |
+| A5 | Make an edit offline on device 2. On device 1, run `velvet key rotate`. Then run `velvet sync` on device 2, followed by `velvet login` with the new words. | Device 2 is told it is signed out, then that the key was replaced. The offline edit survives ("1 change from this device was added after the key change."). |
+| A6 | `velvet devices`, then `velvet devices revoke <device 2>`. | Device 2's next sync says "Signed out." |
+| A7 | `velvet logout`, then `velvet show`. | Tasks are still shown locally. Sync asks you to sign in. |
+| A8 | Taskwarrior. In WSL, run `tool/taskwarrior/check.sh` against the branch's server image ([taskwarrior-3.4.md](taskwarrior-3.4.md)). Then, on Windows, with `TASKRC` set to a temp file (never your own taskrc): `velvet taskwarrior`, decline the prompt; `velvet taskwarrior --print`; `velvet devices`. | `check.sh` ends with `PASS`. The prompt shows the `include` line, and declining says "<taskrc> wasn't changed. Add the line above to it, then run `task sync`." `--print` prints `sync.server.url=…/s/<token>/` (ending in `/`), `sync.server.client_id=…` and `sync.encryption_secret=…`. `velvet devices` lists one token named Taskwarrior, scope `sync`: the earlier one is gone. |
+| A9 | With a dir signed in to account 1 and holding tasks, run `velvet login` for a different account (a second throwaway email). Then repeat with `--remove-local-tasks`, and again with `--add-local-tasks` after signing out. | Without a flag it stops with "This device has tasks from another account" and names both flags, and nothing is signed in. `--remove-local-tasks` signs in to the new account with this device's tasks gone. `--add-local-tasks` adds them to the new account. |
 
 ## B. Web (Chrome)
 
@@ -55,37 +55,37 @@ The web keeps the default server on the sign-in form, `http://localhost:5173/syn
 | B5 | Create a repeating task (every week, Mon and Wed). Complete it. | The next instance appears on the right date. |
 | B6 | Create a list, rename it, move a task into it, then delete the list (confirm). | The list and its tasks are gone. "My Tasks" is untouched. |
 | B7 | Check the Starred view, the All tasks board, the list sort modes (My order, Date, Starred recently, Deadline, Title), and the Completed section with "Delete all completed tasks". | Each works as named. |
-| B8 | Set up the CLI with a setup code from Settings → Account and devices → Set up another device: `prio join '<code>'` on a fresh CLI dir. Then add in the CLI and sync, and edit on the web. | The CLI signs in to the account without a password or key. Changes flow both ways within one sync. |
+| B8 | Set up the CLI with a setup code from Settings → Account and devices → Set up another device: `velvet join '<code>'` on a fresh CLI dir. Then add in the CLI and sync, and edit on the web. | The CLI signs in to the account without a password or key. Changes flow both ways within one sync. |
 | B9 | Settings: switch theme light, dark and system; change the reminder default time; export; import a Google Takeout file (a test file, never a real export). | Each works. The export is valid JSON. |
-| B10 | Look at the branding: the browser tab favicon, and the top-bar mark in light and dark themes. | It's the Prio mark: accent top row, faded lower rows, crisp at tab size. |
+| B10 | Look at the branding: the browser tab favicon, and the top-bar mark in light and dark themes. | It's the Velvet mark: accent top row, faded lower rows, crisp at tab size. |
 | B11 | Watch the console for the whole pass (`read_console_messages`). | No errors, and no warnings beyond known ones. No token, key, password or setup code in any message. |
 | B12 | Settings → Account and devices → Sign out. Then Sign in again with the same email and password. | Signed out, the tasks stay. Signing back in asks for no key and syncs. |
-| B13 | Settings → Account and devices → Devices: show a setup code (check its QR and countdown), create a token (shown once), then revoke the CLI device from B8. | The setup code and its QR show with the warning about sharing it. The token shows once. The revoked CLI's next `prio sync` says it is signed out. |
+| B13 | Settings → Account and devices → Devices: show a setup code (check its QR and countdown), create a token (shown once), then revoke the CLI device from B8. | The setup code and its QR show with the warning about sharing it. The token shows once. The revoked CLI's next `velvet sync` says it is signed out. |
 | B14 | Sign in on a second browser. On the first, Change password. | The second browser is signed out ("Signed out. Sign in again to keep syncing."); the first stays signed in. Signing in on the second with the new password works. |
 | B15 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). On the second browser, sign in again with the new words. | Show gives the 24 words. Replace shows new words once; the second browser is signed out, is asked for the key ("This account's encryption key was replaced on another device: enter the new one." when it held the old one), and syncs with the new words. |
-| B16 | `wsl -e docker exec prio-regress prio-server admin reset-link <email>`, open the printed `#/reset` link in Chrome, set a new password. | The page sets the password; signing in with it works on both browsers. |
+| B16 | `wsl -e docker exec velvet-regress velvet-server admin reset-link <email>`, open the printed `#/reset` link in Chrome, set a new password. | The page sets the password; signing in with it works on both browsers. |
 | B17 | Settings → Account and devices → Taskwarrior → Set up Taskwarrior (before B14 and B15), then Hide. Look at the panel again after B14 and after B15. | The password prompt, then the three settings, each with Copy; the URL ends in `/`. Devices lists a token named Taskwarrior. After B14: "Taskwarrior was signed out. Set it up again here." After B15: "Taskwarrior was signed out. To set it up again: sync it first if you can, then move ~/.task/taskchampion.sqlite3 aside, set it up here again, and run task sync." |
 | B18 | Sign out of an account that holds tasks, then sign in (or create an account) as a different one. Choose "Remove them from this device", then repeat and choose "Add them to <email>". Open Settings and look at About. | The dialog "This device has tasks from another account" shows before the sign-in finishes. Remove leaves only the new account's tasks; Add puts this device's tasks in the new account. About shows Version (`0.7.0`), Build (a short commit, or `dev` for a local build) and Server (the server's version, `0.7.0`) above Source code and Open-source licenses, and both links open. |
-| B19 | Instant sync, web. Open the web app signed in on one origin (tab visible). From a CLI dir signed in to the same account: `prio add "live"`, `prio sync`. Then revoke the tab's device from the CLI (`prio devices revoke`) while the tab is visible and still. | The visible tab shows "live" within a few seconds without a click, focus change or the 60 s timer. The revoked tab shows "Signed out" within a few seconds (allow up to about 5 s: pushes are coalesced). With the server's `MAX_EVENT_STREAMS=0`, the tab still syncs on focus and the 60 s timer, and the console shows no error loop. |
+| B19 | Instant sync, web. Open the web app signed in on one origin (tab visible). From a CLI dir signed in to the same account: `velvet add "live"`, `velvet sync`. Then revoke the tab's device from the CLI (`velvet devices revoke`) while the tab is visible and still. | The visible tab shows "live" within a few seconds without a click, focus change or the 60 s timer. The revoked tab shows "Signed out" within a few seconds (allow up to about 5 s: pushes are coalesced). With the server's `MAX_EVENT_STREAMS=0`, the tab still syncs on focus and the 60 s timer, and the console shows no error loop. |
 
 ## C. Android (emulator)
 
-Always a full pass on the emulator, even when the change is web-only: prio-core sits under the app. The app signs in to accounts like the web does, so start from an account made in the web (B1) or on the emulator (C2).
+Always a full pass on the emulator, even when the change is web-only: velvet-core sits under the app. The app signs in to accounts like the web does, so start from an account made in the web (B1) or on the emulator (C2).
 
 | ID | Steps | Expected |
 |---|---|---|
-| C1 | Look at the launcher icon. Long-press for the themed icon with Material You themed icons on, if available. | The new Prio icon, unclipped. The themed version is the plain mark. |
+| C1 | Look at the launcher icon. Long-press for the themed icon with Material You themed icons on, if available. | The new Velvet icon, unclipped. The themed version is the plain mark. |
 | C2 | First run. Create an account with server `http://10.0.2.2:8080`, a throwaway email and a password: watch the strength meter while typing. | The 24 words show once, with the save-these note. The meter moves with the password. After confirming the words, the list is empty and Sync shows OK. |
 | C3 | Use the add button's bottom sheet: title, details, date and star. | The task appears at the top of the list. |
 | C4 | Complete a task with its circle, then tap Undo within about 2 seconds (the sync after an edit ends the undo). A sideways swipe switches lists; it doesn't complete. Long-press and drag to reorder. Drag right or left to make or unmake a subtask. | Each works and survives an app restart. |
 | C5 | Open the task detail screen. Edit every field, including repeat and move to another list. | All changes persist. |
 | C6 | Set a timed task 2 minutes ahead and wait. | The notification shows with the new small icon (the white mark). Tapping it opens the task. |
-| C7 | Set up the app with a setup code, on a fresh install, twice. First from the web: Settings → Account and devices → Set up another device, then "Set up with a code" in the app and paste it. Then from the CLI: `prio pair` on a signed-in dir, and paste that code. Edit on both sides each time. On the emulator, a code made in the web or the CLI names `127.0.0.1` or `localhost`, which the emulator can't reach: before pasting, replace its `server=` value with `http%3A%2F%2F10.0.2.2%3A8080`. | The app signs in with no password and no key, then syncs. Changes flow both ways. A used or expired code is refused. |
+| C7 | Set up the app with a setup code, on a fresh install, twice. First from the web: Settings → Account and devices → Set up another device, then "Set up with a code" in the app and paste it. Then from the CLI: `velvet pair` on a signed-in dir, and paste that code. Edit on both sides each time. On the emulator, a code made in the web or the CLI names `127.0.0.1` or `localhost`, which the emulator can't reach: before pasting, replace its `server=` value with `http%3A%2F%2F10.0.2.2%3A8080`. | The app signs in with no password and no key, then syncs. Changes flow both ways. A used or expired code is refused. |
 | C8 | Turn on dark mode, and dynamic colour if supported. | No unreadable text or broken surfaces. |
 | C9 | Throughout the pass, watch for ANRs, jank, or CPU stuck high (`adb shell top -n 1`). | None. |
 | C10 | On a fresh install, open "Set up with a code" and tap "Scan a QR code". Show the web's setup QR to the emulator's camera: Extended controls → Camera → virtual scene, with an image of the QR on the wall. If the emulator can't show it, record "checked by the widget test only". | The scan signs the app in, as C7 does. |
 | C11 | Settings → Account and devices → Sign out, then Settings → Sign in with the same email and password. | Signed out, the tasks stay. Signing back in asks for no key and syncs. |
-| C12 | Settings → Account and devices: revoke the CLI device from C7, show a setup code (check its QR and countdown), create a token (shown once), then change the password with "sign out other devices" ticked. | The revoked CLI's next `prio sync` says it is signed out. The setup code shows with the warning about sharing it. The token shows once. The password change signs the other devices out. |
+| C12 | Settings → Account and devices: revoke the CLI device from C7, show a setup code (check its QR and countdown), create a token (shown once), then change the password with "sign out other devices" ticked. | The revoked CLI's next `velvet sync` says it is signed out. The setup code shows with the warning about sharing it. The token shows once. The password change signs the other devices out. |
 | C13 | Encryption key: Show (asks for the password), then Replace (read the warning, confirm). In the web, which is signed in on this account, run a sync. | Show gives the 24 words. Replace shows new words once. The web is signed out, signs in with the new words, and syncs. |
 | C14 | Revoke the app's session from the web (Devices → Revoke), then open the app or tap Sync now. | The app reads "Signed out" and keeps its tasks. Signing in again works. |
 | C15 | Settings → Account and devices → Taskwarrior → Set up Taskwarrior (before C12 and C13). Look at the section again after C12 and after C13. | As B17: the password prompt, the three settings with Copy, a token named Taskwarrior in the devices list, and the same two notices after the password change and the key replacement. |
@@ -107,7 +107,7 @@ Copy this into the PR:
 
 ```
 Manual regression (docs/testing/manual-regression.md), <date>, <commit>
-Server: prio-server <version> in WSL Docker
+Server: velvet-server <version> in WSL Docker
 A1-A9: pass | fail (<id>: <what happened>)
 B1-B19: …
 C1-C17: …

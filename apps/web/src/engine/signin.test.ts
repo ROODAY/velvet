@@ -50,7 +50,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
   const signed = { token: TOKEN, client_id: ID, key_format: 2, ...(opts.uid !== undefined && { uid: opts.uid }) };
   const deps: SignInDeps = {
     settings: createSettings(kv),
-    deviceName: "Prio web on Chrome, Windows",
+    deviceName: "Velvet web on Chrome, Windows",
     normalizeServer: (s) => s.replace(/\/+$/, ""),
     info: () => Promise.resolve({ signup: "open", smtp: false, email_confirmation: false, version: "t", push: false, vapid_public_key: null, ...opts.info }),
     signup: () => {
@@ -125,12 +125,12 @@ describe("sign-in", () => {
     const f = fakes({}, {}, { login: () => Promise.reject(err("sync_unreachable", "sync server unreachable: x")) });
     await expect(f.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("Couldn't reach that address.");
     const g = fakes({}, {}, { login: () => Promise.reject(err("account", "the server answered HTTP 404", "http_404")) });
-    await expect(g.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("That address isn't a Prio server.");
+    await expect(g.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow("That address isn't a Velvet server.");
   });
 
   it("a pairing code signs in with its key", async () => {
     const f = fakes({});
-    expect(await f.signIn.redeemCode("prio://pair?x")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.redeemCode("velvettasks://pair?x")).toEqual({ step: "done", applied: 0 });
     expect(f.log.slice(0, 2)).toEqual(["redeem", "check right"]);
   });
 
@@ -542,7 +542,7 @@ describe("changesAdded", () => {
 
     it("a pairing code's key survives the question", async () => {
       const f = fakes(synced(), { local: true, uid: UID_B, ask: true });
-      expect((await f.signIn.redeemCode("prio://pair?x")).step).toBe("other_account");
+      expect((await f.signIn.redeemCode("velvettasks://pair?x")).step).toBe("other_account");
       expect(await f.signIn.continue("add_local")).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
     });
 

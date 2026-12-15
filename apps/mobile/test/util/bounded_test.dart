@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/util/bounded.dart';
+import 'package:velvet/src/util/bounded.dart';
 
 void main() {
   test('returns the value of a step that finishes in time', () async {

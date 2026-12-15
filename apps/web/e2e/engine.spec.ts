@@ -8,13 +8,13 @@ const add = (title: string): Command => ({
 
 async function addTask(page: Page, title: string) {
   const command = add(title);
-  await page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
+  await page.evaluate((c) => window.__velvet!.call({ op: "exec", command: c }), command);
 }
 
 // Read tasks through the engine, independent of what the board renders.
 const titles = (page: Page) =>
   page.evaluate(async () => {
-    const v = await window.__prio!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" });
+    const v = await window.__velvet!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" });
     return v.open.map((n) => n.task.title);
   });
 const expectTitles = (page: Page, expected: string[], timeout = 5000) =>
@@ -60,7 +60,7 @@ test.describe("without SharedWorker", () => {
     const b = await a.context().newPage();
     await b.addInitScript(noShared);
     await b.goto("/?test=1");
-    await expect(b.getByRole("alert")).toHaveText("Prio is open in another tab", { timeout: 10_000 });
+    await expect(b.getByRole("alert")).toHaveText("Velvet is open in another tab", { timeout: 10_000 });
   });
 
   test("a setup failure is reported as an error, not as ready", async ({ freshPage: a }) => {

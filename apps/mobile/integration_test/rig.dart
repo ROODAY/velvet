@@ -5,14 +5,14 @@ import 'dart:io';
 
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:prio/src/account/account_service.dart';
-import 'package:prio/src/account/signin.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/clock.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
+import 'package:velvet/src/account/account_service.dart';
+import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/clock.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -155,7 +155,7 @@ Future<Rig> bootRig() async {
   await initRust();
   tzdata.initializeTimeZones();
   final support = await getApplicationSupportDirectory();
-  final dir = Directory('${support.path}/prio')..createSync(recursive: true);
+  final dir = Directory('${support.path}/velvet')..createSync(recursive: true);
   final zone = (await FlutterTimezone.getLocalTimezone()).identifier;
   tz.setLocalLocation(tz.getLocation(zone));
   final engine = RustEngineApi();

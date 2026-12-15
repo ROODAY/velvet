@@ -66,7 +66,7 @@ AndroidNotificationDetails _details(bool allDay) => AndroidNotificationDetails(
   allDay ? 'Tasks due' : 'Timed tasks',
   importance: Importance.high,
   priority: Priority.high,
-  icon: 'ic_stat_prio',
+  icon: 'ic_stat_velvet',
   category: AndroidNotificationCategory.reminder,
   autoCancel: true,
   onlyAlertOnce: true,
@@ -97,7 +97,7 @@ class LocalNotifier implements Notifier {
     try {
       await plugin.initialize(
         settings: const InitializationSettings(
-          android: AndroidInitializationSettings('ic_stat_prio'),
+          android: AndroidInitializationSettings('ic_stat_velvet'),
         ),
         onDidReceiveNotificationResponse: onResponse,
         onDidReceiveBackgroundNotificationResponse: onBackground,

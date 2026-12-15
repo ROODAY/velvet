@@ -2,5 +2,6 @@
 import type { ImportReport } from "./ImportReport";
 import type { ListKey } from "./ListKey";
 import type { TaskId } from "./TaskId";
+import type { TwImportPreview } from "./TwImportPreview";
 
-export type CommandOutput = "Done" | { "List": ListKey } | { "Task": TaskId } | { "Successor": TaskId | null } | { "Count": number } | { "Undone": boolean } | { "Import": ImportReport } | { "Export": string };
+export type CommandOutput = "Done" | { "List": ListKey } | { "Task": TaskId } | { "Successor": TaskId | null } | { "Count": number } | { "Undone": boolean } | { "Import": ImportReport } | { "Export": string } | { "TwPreview": TwImportPreview };

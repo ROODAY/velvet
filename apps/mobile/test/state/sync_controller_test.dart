@@ -3,11 +3,11 @@ import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -154,7 +154,7 @@ void main() {
       final r = await rig(DeviceMode.synced);
       r.engine.fail(
         'syncSession',
-        const PrioException('sync_unreachable', 'down'),
+        const VelvetException('sync_unreachable', 'down'),
       );
       fakeAsync((fa) {
         r.sync.onResume();
@@ -191,7 +191,7 @@ void main() {
       final r = await rig(DeviceMode.synced);
       r.engine.fail(
         'syncSession',
-        const PrioException('sync_unreachable', 'down'),
+        const VelvetException('sync_unreachable', 'down'),
       );
       fakeAsync((fa) {
         r.sync.onResume();
@@ -215,7 +215,7 @@ void main() {
       await r.sync.syncNow();
       r.engine.fail(
         'syncSession',
-        const PrioException('sync_unreachable', 'down'),
+        const VelvetException('sync_unreachable', 'down'),
       );
       fakeAsync((fa) {
         r.sync.syncNow(reason: 'push');
@@ -229,7 +229,7 @@ void main() {
 
   test('the interval makes no request while signed out', () async {
     final r = await rig(DeviceMode.synced);
-    r.engine.fail('syncSession', const PrioException('signed_out', 'gone'));
+    r.engine.fail('syncSession', const VelvetException('signed_out', 'gone'));
     fakeAsync((fa) {
       r.sync.onResume();
       fa.flushMicrotasks();
@@ -256,7 +256,7 @@ void main() {
     r.clock.set(DateTime(2026, 12, 3, 13));
     r.engine.fail(
       'syncSession',
-      const PrioException('sync_unreachable', 'down'),
+      const VelvetException('sync_unreachable', 'down'),
     );
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.offline);
@@ -270,7 +270,7 @@ void main() {
 
   test('refusals_set_their_status', () async {
     final r = await rig(DeviceMode.synced);
-    Future<SyncStatus> after(PrioException e, [void Function()? more]) async {
+    Future<SyncStatus> after(VelvetException e, [void Function()? more]) async {
       r.engine.fail('syncSession', e);
       more?.call();
       await r.sync.syncNow();
@@ -287,44 +287,44 @@ void main() {
       ),
     );
     expect(
-      await after(const PrioException('sync_rejected', 'no')),
+      await after(const VelvetException('sync_rejected', 'no')),
       SyncStatus.rejected,
     );
     expect(
-      await after(const PrioException('invalid_input', 'no', code: 'no_tasks')),
+      await after(const VelvetException('invalid_input', 'no', code: 'no_tasks')),
       SyncStatus.unknownAccount,
     );
     expect(
-      await after(const PrioException('history_mismatch', 'no')),
+      await after(const VelvetException('history_mismatch', 'no')),
       SyncStatus.historyMismatch,
     );
     expect(
-      await after(const PrioException('rotation_in_progress', 'no')),
+      await after(const VelvetException('rotation_in_progress', 'no')),
       SyncStatus.rotationInProgress,
     );
     expect(
       await after(
-        const PrioException('account', 'no', code: 'account_disabled'),
+        const VelvetException('account', 'no', code: 'account_disabled'),
       ),
       SyncStatus.disabled,
     );
     expect(
       await after(
-        const PrioException('sync_rejected', 'no'),
+        const VelvetException('sync_rejected', 'no'),
         () => r.engine.fail(
           'me',
-          const PrioException('email_unconfirmed', 'confirm'),
+          const VelvetException('email_unconfirmed', 'confirm'),
         ),
       ),
       SyncStatus.emailUnconfirmed,
     );
     expect(
-      await after(const PrioException('corrupt', 'bad')),
+      await after(const VelvetException('corrupt', 'bad')),
       SyncStatus.error,
     );
   });
 
-  test('non_prio_error_sets_error_and_does_not_throw', () async {
+  test('non_legacy_error_sets_error_and_does_not_throw', () async {
     final r = await rig(DeviceMode.synced);
     r.engine.failNextRaw = Exception('platform said prio1:secret');
     await r.sync.syncNow();
@@ -409,7 +409,7 @@ void main() {
     final r = await rig(DeviceMode.synced);
     r.engine
       ..pendingUploadResult = newServer
-      ..fail('syncSession', const PrioException('upload_pending', 'no'));
+      ..fail('syncSession', const VelvetException('upload_pending', 'no'));
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.uploadPending);
     expect(r.sync.mismatchOffer, isTrue);
@@ -418,7 +418,7 @@ void main() {
 
   test('the mismatch offer stays up while a later sync runs', () async {
     final r = await rig(DeviceMode.synced);
-    const mismatch = PrioException('history_mismatch', 'no');
+    const mismatch = VelvetException('history_mismatch', 'no');
     r.engine.fail('syncSession', mismatch);
     await r.sync.syncNow();
     expect(r.sync.mismatchOffer, isTrue);
@@ -479,7 +479,7 @@ void moveTests() {
       final r = await rig(DeviceMode.synced, moveCheckDue: true);
       r.engine.fail(
         'syncSession',
-        const PrioException('sync_unreachable', 'down'),
+        const VelvetException('sync_unreachable', 'down'),
       );
       await r.sync.syncNow();
       expect(r.sync.status, SyncStatus.offline);
@@ -495,7 +495,7 @@ void moveTests() {
     () async {
       final r = await rig(DeviceMode.synced);
       r.engine
-        ..fail('syncSession', const PrioException('sync_unreachable', 'down'))
+        ..fail('syncSession', const VelvetException('sync_unreachable', 'down'))
         ..answer('checkMovedSession', newServer);
       await r.sync.syncNow();
       expect(r.moveChecked, [oldServer]);
@@ -508,7 +508,7 @@ void moveTests() {
 
   test('another refusal runs no move check', () async {
     final r = await rig(DeviceMode.synced);
-    r.engine.fail('syncSession', const PrioException('history_mismatch', 'no'));
+    r.engine.fail('syncSession', const VelvetException('history_mismatch', 'no'));
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.historyMismatch);
     expect(r.moveChecked, isEmpty);

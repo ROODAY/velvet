@@ -21,13 +21,14 @@ import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
 import '../home/sync_indicator.dart' show needsAction, syncText;
 import '../onboarding/mismatch_choices.dart';
+import '../error_text.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'export.dart';
 import 'instant_sync_row.dart';
 
-/// Where Prio's source lives (the AGPL's offer of source).
-final sourceUrl = Uri.parse('https://github.com/ROODAY/prio');
+/// Where Velvet's source lives (the AGPL's offer of source).
+final sourceUrl = Uri.parse('https://github.com/ROODAY/velvet');
 
 String _plural(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 
@@ -40,6 +41,51 @@ String importReportText(ImportReportDto r) {
   return r.repeats.isEmpty
       ? summary
       : '$summary\nRe-create these repeats by hand: ${r.repeats.join(', ')}';
+}
+
+/// What importing a Taskwarrior export would do: the counts, the unreadable
+/// entries collapsed, and Import (off when nothing is new) or Cancel.
+class _TwPreviewDialog extends StatelessWidget {
+  const _TwPreviewDialog({required this.preview});
+  final TwImportPreviewDto preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = preview;
+    return AlertDialog(
+      title: const Text('Import Taskwarrior JSON'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${p.newTasks} new, ${p.alreadyPresent} already here, '
+              '${p.unreadable.length} unreadable',
+            ),
+            if (p.unreadable.isNotEmpty)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Unreadable'),
+                children: [for (final u in p.unreadable) Text(u)],
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: p.newTasks == 0
+              ? null
+              : () => Navigator.pop(context, true),
+          child: const Text('Import'),
+        ),
+      ],
+    );
+  }
 }
 
 /// A settings row: the text starts at 72dp (under the app-bar title), the
@@ -86,7 +132,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 String movedText(String host) =>
-    'Your server moved to $host. Prio now syncs there.';
+    'Your server moved to $host. Velvet now syncs there.';
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _busy = false;
@@ -105,7 +151,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // A move found since Settings was last open is told once, here.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final host = PrioScope.of(context).sync.takeMovedNotice();
+      final host = VelvetScope.of(context).sync.takeMovedNotice();
       if (host != null) {
         showNote(ScaffoldMessenger.of(context), movedText(host));
       }
@@ -116,7 +162,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // Dependencies aren't readable in initState; the scope is stable.
     await Future<void>.value();
     if (!mounted) return;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     try {
       final v = await scope.platform.version();
       if (mounted) setState(() => _version = '${v.name} (${v.code})');
@@ -136,7 +182,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final page = cardColor(Theme.of(context).colorScheme);
     return Scaffold(
       backgroundColor: page,
@@ -170,7 +216,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- Sync ----
 
-  List<Widget> _localSection(PrioScope scope) => [
+  List<Widget> _localSection(VelvetScope scope) => [
     SettingsTile(
       title: 'Turn on sync',
       subtitle: 'Sync is off on this device. Your tasks are stored only here.',
@@ -205,7 +251,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- Reminders and theme ----
 
-  List<Widget> _reminders(PrioScope scope) {
+  List<Widget> _reminders(VelvetScope scope) {
     final minutes = scope.settings.reminderMinutes;
     final label = minutes == null
         ? 'Off'
@@ -221,7 +267,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ];
   }
 
-  Future<void> _pickReminder(PrioScope scope) async {
+  Future<void> _pickReminder(VelvetScope scope) async {
     final current = scope.settings.reminderMinutes;
     final choice = await showDialog<String>(
       context: context,
@@ -252,7 +298,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (t != null) scope.settings.reminderMinutes = t.hour * 60 + t.minute;
   }
 
-  List<Widget> _theme(PrioScope scope) {
+  List<Widget> _theme(VelvetScope scope) {
     String name(ThemeChoice c) => switch (c) {
       ThemeChoice.system => 'System default',
       ThemeChoice.light => 'Light',
@@ -284,7 +330,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- About ----
 
-  List<Widget> _about(PrioScope scope) => [
+  List<Widget> _about(VelvetScope scope) => [
     if (_version case final v?) SettingsTile(title: 'Version', subtitle: v),
     SettingsTile(title: 'Build', subtitle: shortCommit()),
     if (_serverVersion case final v?)
@@ -307,7 +353,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: 'Open-source licenses',
       onTap: () => showLicensePage(
         context: context,
-        applicationName: 'Prio',
+        applicationName: 'Velvet',
         applicationLegalese: 'AGPL-3.0-only',
       ),
     ),
@@ -315,7 +361,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- Data ----
 
-  List<Widget> _data(PrioScope scope) => [
+  List<Widget> _data(VelvetScope scope) => [
     SettingsTile(
       icon: Icons.file_upload_outlined,
       title: 'Import Google Tasks',
@@ -324,15 +370,67 @@ class _SettingsScreenState extends State<SettingsScreen> {
       onTap: () => _import(scope),
     ),
     SettingsTile(
+      icon: Icons.file_upload_outlined,
+      title: 'Import Taskwarrior JSON',
+      subtitle: 'From a Taskwarrior export',
+      enabled: !_busy,
+      onTap: () => _importTaskwarrior(scope),
+    ),
+    SettingsTile(
       icon: Icons.file_download_outlined,
-      title: 'Export',
-      subtitle: 'All tasks as a .json file',
+      title: 'Velvet backup',
+      subtitle: 'Export all tasks as a .json file',
       enabled: !_busy,
       onTap: () => _export(scope),
     ),
+    SettingsTile(
+      icon: Icons.file_download_outlined,
+      title: 'Taskwarrior JSON',
+      subtitle: 'Export all tasks for Taskwarrior',
+      enabled: !_busy,
+      onTap: () => _export(scope, taskwarrior: true),
+    ),
   ];
 
-  Future<void> _import(PrioScope scope) async {
+  /// Pick a Taskwarrior export, show what it would add, and add it on "Import".
+  Future<void> _importTaskwarrior(VelvetScope scope) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      final String? json;
+      try {
+        json = await scope.io.pickJson();
+      } on Object {
+        showNote(messenger, "Couldn't open that file");
+        return;
+      }
+      if (json == null) return;
+      final preview = await runCommand(
+        scope,
+        CommandDto.previewTaskwarriorImport(json: json),
+        failed: (f) => showNote(messenger, failureSentence(f)),
+      );
+      if (preview is! CommandOutputDto_TwPreview || !mounted) return;
+      final p = preview.field0;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (context) => _TwPreviewDialog(preview: p),
+      );
+      if (go != true) return;
+      final out = await runCommand(
+        scope,
+        CommandDto.importTaskwarrior(json: json),
+        failed: (f) => showNote(messenger, failureSentence(f)),
+      );
+      if (out is CommandOutputDto_TwPreview) {
+        showNote(messenger, 'Added ${_plural(out.field0.newTasks, 'task')}');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _import(VelvetScope scope) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
@@ -357,11 +455,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _export(PrioScope scope) async {
+  Future<void> _export(VelvetScope scope, {bool taskwarrior = false}) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
-      await exportTasks(scope, messenger);
+      await exportTasks(scope, messenger, taskwarrior: taskwarrior);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -371,7 +469,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 /// Settings → Sync on a device with an account:
 /// the status and Sync now, what to do about a status that needs it, and who
 /// is signed in with "Account and devices". Signed out: Sign in again (to the
-/// same account), use Prio on this device only, or remove this device's
+/// same account), use Velvet on this device only, or remove this device's
 /// data. The port of the web's `SyncedPanel`. Changing server is signing out
 /// and signing in elsewhere.
 class SyncSection extends StatefulWidget {
@@ -395,7 +493,7 @@ class _SyncSectionState extends State<SyncSection> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     if (scope.sync != _sync) {
       _sync?.removeListener(_changed);
       _sync = scope.sync..addListener(_changed);
@@ -426,7 +524,7 @@ class _SyncSectionState extends State<SyncSection> {
     final n = ++_reads;
     AccountState? a;
     try {
-      a = await PrioScope.of(context).accounts.account();
+      a = await VelvetScope.of(context).accounts.account();
     } on Object {
       a = null;
     }
@@ -439,7 +537,7 @@ class _SyncSectionState extends State<SyncSection> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final sync = scope.sync;
     final last = sync.lastSynced;
     final since = last == null
@@ -507,7 +605,7 @@ class _SyncSectionState extends State<SyncSection> {
   }
 
   Future<void> _localOnly() async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     try {
       await scope.accounts.chooseLocalOnly();
@@ -586,7 +684,7 @@ class _MismatchOffer extends StatefulWidget {
 class _MismatchOfferState extends State<_MismatchOffer>
     with _Op<_MismatchOffer> {
   Future<void> _resolve(JoinModeDto mode) async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final n = await run(() => scope.accounts.resolveSession(mode));
     if (n != null && n > 0) showNote(messenger, changesAdded(n));
@@ -594,7 +692,7 @@ class _MismatchOfferState extends State<_MismatchOffer>
 
   @override
   Widget build(BuildContext context) {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -623,7 +721,7 @@ class _UploadOffer extends StatefulWidget {
 class _UploadOfferState extends State<_UploadOffer> with _Op<_UploadOffer> {
   @override
   Widget build(BuildContext context) {
-    final accounts = PrioScope.of(context).accounts;
+    final accounts = VelvetScope.of(context).accounts;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -651,7 +749,7 @@ class SettingsSignIn extends StatefulWidget {
 }
 
 class _SettingsSignInState extends State<SettingsSignIn> {
-  late final AppSettings _settings = PrioScope.of(context).settings;
+  late final AppSettings _settings = VelvetScope.of(context).settings;
   late final AccountRecord? _account = _settings.account;
   late final String? _server = _settings.serverUrl;
 

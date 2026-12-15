@@ -8,14 +8,14 @@
  * the real clock, and generated sync keys) is masked.
  *
  * Baselines live in `e2e/__screenshots__/` and are generated on Windows. Fonts render differently on Linux, so on
- * CI (and any non-Windows machine) this project is left out unless `PRIO_VISUAL=1` is set (see `playwright.config.ts`). On Windows outside CI it runs with the
+ * CI (and any non-Windows machine) this project is left out unless `VELVET_VISUAL=1` is set (see `playwright.config.ts`). On Windows outside CI it runs with the
  * rest of the e2e suite. To regenerate after an intended UI change (needs the wasm build tools on PATH, as for any
  * e2e run), from `apps/web`:
  *
  *   npx playwright test --project=visual --update-snapshots
  *
  * and review the changed images before committing them. To run the check alone: `npx playwright test --project=visual`.
- * Set `PRIO_VISUAL=1` to run the project on CI or on a non-Windows machine.
+ * Set `VELVET_VISUAL=1` to run the project on CI or on a non-Windows machine.
  */
 import type { Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
@@ -29,7 +29,7 @@ const NOW = new Date(Date.UTC(2026, 11, 3, 10, 0));
 const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
 type Extra = { parent?: string | null; details?: string; when?: When | null; deadline?: string | null; starred?: boolean; repeat?: RepeatRule | null; list?: "MyTasks" | { Named: string } };
 
@@ -101,11 +101,11 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
       const page = await context.newPage();
       try {
         await page.addInitScript((t) => {
-          localStorage.setItem("prio.prefs", JSON.stringify({ theme: t, remindersBannerDismissed: true }));
+          localStorage.setItem("velvet.prefs", JSON.stringify({ theme: t, remindersBannerDismissed: true }));
         }, theme);
         await page.clock.setFixedTime(NOW);
         await openApp(page, { paired: opts.paired });
-        await page.evaluate((ms) => window.__prio!.call({ op: "testNow", ms }), NOW.getTime());
+        await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), NOW.getTime());
         if (opts.seed !== false && opts.paired !== false) {
           await seed(page);
           await page.getByTestId("list-card").nth(1).waitFor();
@@ -125,7 +125,7 @@ function visual(name: string, opts: Opts, run: (c: Ctx) => Promise<void>) {
           });
           await page.waitForTimeout(250); // transitions of menus and dialogs
         };
-        // A tight per-pixel colour threshold: Prio's card and page colours differ only slightly (#131313 on #1f1f1f in
+        // A tight per-pixel colour threshold: Velvet's card and page colours differ only slightly (#131313 on #1f1f1f in
         // dark), so the default (0.2) treats them as equal and a whole layout change passes on text pixels alone.
         const options = { animations: "disabled", caret: "hide", threshold: 0.01, maxDiffPixelRatio: 0.01, mask: mask(page) } as const;
         await run({
@@ -301,8 +301,8 @@ visual("join question", { paired: false }, async ({ page, shotOf }) => {
   await openApp(other, { paired: false });
   const { email, password } = await signUp(other);
   await exec(other, { AddTask: { list: "MyTasks", parent: null, title: "Elsewhere", details: "", when: null, deadline: null, starred: false, repeat: null } });
-  await other.evaluate(() => window.__prio!.call({ op: "sync" }));
-  const { words } = await other.evaluate((p) => window.__prio!.call<{ words: string }>({ op: "showKey", password: p }), password);
+  await other.evaluate(() => window.__velvet!.call({ op: "sync" }));
+  const { words } = await other.evaluate((p) => window.__velvet!.call<{ words: string }>({ op: "showKey", password: p }), password);
   await other.context().close();
   await page.getByRole("button", { name: "Use on this device only" }).click();
   await page.getByTestId("list-card").first().waitFor();
@@ -355,7 +355,7 @@ visual("deadline picker", {}, async ({ page, shot }) => {
 // Welcome, settings with a key, empty states
 
 visual("welcome", { paired: false }, async ({ page, shot }) => {
-  await expect(page.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
   // Shown once the server says anyone may sign up.
   await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
   await shot("welcome");

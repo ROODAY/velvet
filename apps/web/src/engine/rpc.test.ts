@@ -34,6 +34,7 @@ describe("syncStatusFor", () => {
     expect(syncStatusFor("signed_out")).toBe("signed_out");
     expect(syncStatusFor("rotation_in_progress")).toBe("rotation_in_progress");
     expect(syncStatusFor("email_unconfirmed")).toBe("email_unconfirmed");
+    expect(syncStatusFor("update_required")).toBe("update_required");
   });
   it("leaves other failures idle", () => {
     for (const kind of ["invalid_input", "storage", "corrupt"] as const) expect(syncStatusFor(kind)).toBe("idle");

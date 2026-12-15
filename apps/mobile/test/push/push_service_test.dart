@@ -1,20 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/account/account_service.dart';
-import 'package:prio/src/account/signin.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/push/push_service.dart';
-import 'package:prio/src/push/unified_push_port.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
+import 'package:velvet/src/account/account_service.dart';
+import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/push/push_service.dart';
+import 'package:velvet/src/push/unified_push_port.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
 import '../support/fake_push.dart';
 import '../support/fakes.dart';
 
-const _server = 'https://prio.example.com';
+const _server = 'https://velvet.example.com';
 const _endpoint = PushEndpointData(
   'https://push.example.com/abc',
   pubKey: 'pub-key_',
@@ -151,7 +151,7 @@ void main() {
       final r = await _rig(installed: ['io.ntfy'], defaultPackage: 'io.ntfy');
       r.engine.fail(
         'pushRegister',
-        const PrioException('invalid_input', 'bad keys'),
+        const VelvetException('invalid_input', 'bad keys'),
       );
       var notified = 0;
       r.service.addListener(() => notified++);
@@ -468,7 +468,7 @@ void main() {
           engine: r.engine,
           settings: r.settings,
           secrets: r.secrets,
-          deviceName: () async => 'Prio on test',
+          deviceName: () async => 'Velvet on test',
         ),
         clock: r.clock,
         push: r.service,
@@ -497,7 +497,7 @@ void main() {
       final (r, accounts) = await registered();
       r.engine.fail(
         'pushUnregister',
-        const PrioException('sync_unreachable', 'x'),
+        const VelvetException('sync_unreachable', 'x'),
       );
       await accounts.signOut(removeData: false);
       expect(r.backend.values.containsKey('session'), isFalse);

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Alert, Box, Button, Typography } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { ImportReport } from "../core/generated/ImportReport";
+import type { TwImportPreview } from "../core/generated/TwImportPreview";
 import { localTz, todayYmd } from "../lib/dateLabels";
 import type { EngineClient } from "../engine/client";
 import { useEngine } from "../state/EngineProvider";
@@ -17,14 +18,20 @@ Re-create these repeats by hand: ${r.repeats.join(", ")}`
     : summary;
 }
 
-/** Downloads every list and task as JSON (`prio-export-<date>.json`). */
-export async function downloadExport(engine: EngineClient): Promise<void> {
-  const out = await engine.call<CommandOutput>({ op: "exec", command: "ExportJson" });
+export function twPreviewText(p: TwImportPreview): string {
+  return `${p.new_tasks} new, ${p.already_present} already here, ${p.unreadable.length} unreadable`;
+}
+
+export const twAddedText = (n: number): string => `Added ${plural(n, "task")}`;
+
+/** Downloads every list and task as JSON: the Velvet backup (`velvet-export-<date>.json`) or Taskwarrior JSON (`velvet-taskwarrior-<date>.json`). */
+export async function downloadExport(engine: EngineClient, kind: "backup" | "taskwarrior" = "backup"): Promise<void> {
+  const out = await engine.call<CommandOutput>({ op: "exec", command: kind === "backup" ? "ExportJson" : "ExportTaskwarrior" });
   if (typeof out !== "object" || !("Export" in out)) throw new Error("Export failed");
   const url = URL.createObjectURL(new Blob([out.Export], { type: "application/json" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = `prio-export-${todayYmd(new Date(), localTz())}.json`;
+  a.download = `velvet-${kind === "backup" ? "export" : "taskwarrior"}-${todayYmd(new Date(), localTz())}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -64,10 +71,13 @@ export function ImportExport() {
   const [report, setReport] = useState<ImportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [twFile, setTwFile] = useState<{ json: string; preview: TwImportPreview } | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
 
   const run = async (f: () => Promise<void>) => {
     setBusy(true);
     setReport(null);
+    setAdded(null);
     setError(null);
     try {
       await f();
@@ -85,7 +95,24 @@ export function ImportExport() {
       if (typeof out === "object" && "Import" in out) setReport(out.Import);
     });
 
-  const exportAll = () => run(() => downloadExport(engine!));
+  const previewTw = (file: File) =>
+    run(async () => {
+      const json = await file.text();
+      const out = await engine!.call<CommandOutput>({ op: "exec", command: { PreviewTaskwarriorImport: { json } } });
+      if (typeof out === "object" && "TwPreview" in out) setTwFile({ json, preview: out.TwPreview });
+    });
+
+  const importTw = () => {
+    const file = twFile;
+    setTwFile(null);
+    if (!file) return;
+    void run(async () => {
+      const out = await engine!.call<CommandOutput>({ op: "exec", command: { ImportTaskwarrior: { json: file.json } } });
+      if (typeof out === "object" && "TwPreview" in out) setAdded(twAddedText(out.TwPreview.new_tasks));
+    });
+  };
+
+  const exportAll = (kind: "backup" | "taskwarrior") => run(() => downloadExport(engine!, kind));
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -104,10 +131,61 @@ export function ImportExport() {
             }}
           />
         </Button>
-        <Button variant="outlined" onClick={() => void exportAll()} disabled={!engine || busy}>
-          Export
+        <Button component="label" variant="outlined" disabled={!engine || busy}>
+          Import Taskwarrior JSON
+          <input
+            type="file"
+            hidden
+            accept=".json,application/json"
+            aria-label="Taskwarrior export file"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void previewTw(file);
+            }}
+          />
         </Button>
       </Box>
+      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+        <Typography variant="body2">Export</Typography>
+        <Button variant="outlined" onClick={() => void exportAll("backup")} disabled={!engine || busy}>
+          Velvet backup
+        </Button>
+        <Button variant="outlined" onClick={() => void exportAll("taskwarrior")} disabled={!engine || busy}>
+          Taskwarrior JSON
+        </Button>
+      </Box>
+      {added && (
+        <Typography data-testid="import-added" role="status" variant="body2">
+          {added}
+        </Typography>
+      )}
+      <Dialog open={twFile !== null} onClose={() => setTwFile(null)} aria-labelledby="tw-preview-title">
+        <DialogTitle id="tw-preview-title">Import Taskwarrior JSON</DialogTitle>
+        <DialogContent>
+          {twFile && (
+            <>
+              <Typography data-testid="tw-preview">{twPreviewText(twFile.preview)}</Typography>
+              {twFile.preview.unreadable.length > 0 && (
+                <details>
+                  <summary>Unreadable</summary>
+                  {twFile.preview.unreadable.map((u, i) => (
+                    <Typography key={i} variant="body2">
+                      {u}
+                    </Typography>
+                  ))}
+                </details>
+              )}
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setTwFile(null)}>Cancel</Button>
+          <Button onClick={importTw} disabled={!twFile || twFile.preview.new_tasks === 0}>
+            Import
+          </Button>
+        </DialogActions>
+      </Dialog>
       {report && (
         <Typography data-testid="import-report" variant="body2" sx={{ whiteSpace: "pre-line" }}>
           {reportText(report)}

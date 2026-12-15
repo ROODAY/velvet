@@ -9,10 +9,10 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `instant`, `invalid`, `opt`, `parse_date`, `parse_task_id`, `parse_tz`, `parse_uuid`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
 
 /// The error every fallible bridge function returns. `kind` is
-/// `PrioError::kind()`. `code` tells refusals apart (as the web's error
+/// `VelvetError::kind()`. `code` tells refusals apart (as the web's error
 /// body does): the server's code on an `account` error (`wrong_password`,
 /// `account_disabled`, `http_404`, ...), and `other_tasks`, `no_tasks` or
 /// `choose_join` for the core's rejoin and join refusals.
@@ -76,6 +76,11 @@ sealed class CommandDto with _$CommandDto {
   const factory CommandDto.importGoogle({required String json}) =
       CommandDto_ImportGoogle;
   const factory CommandDto.exportJson() = CommandDto_ExportJson;
+  const factory CommandDto.exportTaskwarrior() = CommandDto_ExportTaskwarrior;
+  const factory CommandDto.previewTaskwarriorImport({required String json}) =
+      CommandDto_PreviewTaskwarriorImport;
+  const factory CommandDto.importTaskwarrior({required String json}) =
+      CommandDto_ImportTaskwarrior;
 }
 
 @freezed
@@ -94,6 +99,8 @@ sealed class CommandOutputDto with _$CommandOutputDto {
       CommandOutputDto_Import;
   const factory CommandOutputDto.export_(String field0) =
       CommandOutputDto_Export;
+  const factory CommandOutputDto.twPreview(TwImportPreviewDto field0) =
+      CommandOutputDto_TwPreview;
 }
 
 @freezed
@@ -678,7 +685,7 @@ class ServerInfoDto {
           vapidPublicKey == other.vapidPublicKey;
 }
 
-/// What a server holds for an account ([`prio_core::sync::probe`]).
+/// What a server holds for an account ([`velvet_core::sync::probe`]).
 enum ServerProbeDto { hasData, noData, refused, notASyncServer, unreachable }
 
 /// A device session and the key it syncs with: what every session op takes.
@@ -855,6 +862,10 @@ class TaskItemDto {
   final bool completed;
   final PlatformInt64? completedAt;
   final RepeatRuleDto? repeat;
+
+  /// The raw repeat text of a task whose rule Velvet can't represent
+  /// (Taskwarrior shorthand such as `every monday`); `repeat` is `None` then.
+  final String? repeatText;
   final WhenDto? next;
 
   const TaskItemDto({
@@ -869,6 +880,7 @@ class TaskItemDto {
     required this.completed,
     this.completedAt,
     this.repeat,
+    this.repeatText,
     this.next,
   });
 
@@ -885,6 +897,7 @@ class TaskItemDto {
       completed.hashCode ^
       completedAt.hashCode ^
       repeat.hashCode ^
+      repeatText.hashCode ^
       next.hashCode;
 
   @override
@@ -903,6 +916,7 @@ class TaskItemDto {
           completed == other.completed &&
           completedAt == other.completedAt &&
           repeat == other.repeat &&
+          repeatText == other.repeatText &&
           next == other.next;
 }
 
@@ -1021,6 +1035,31 @@ sealed class TokenExpiryDto with _$TokenExpiryDto {
     required String date,
     required String tz,
   }) = TokenExpiryDto_Through;
+}
+
+class TwImportPreviewDto {
+  final int newTasks;
+  final int alreadyPresent;
+  final List<String> unreadable;
+
+  const TwImportPreviewDto({
+    required this.newTasks,
+    required this.alreadyPresent,
+    required this.unreadable,
+  });
+
+  @override
+  int get hashCode =>
+      newTasks.hashCode ^ alreadyPresent.hashCode ^ unreadable.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TwImportPreviewDto &&
+          runtimeType == other.runtimeType &&
+          newTasks == other.newTasks &&
+          alreadyPresent == other.alreadyPresent &&
+          unreadable == other.unreadable;
 }
 
 enum WeekdayDto { mon, tue, wed, thu, fri, sat, sun }

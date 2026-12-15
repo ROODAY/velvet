@@ -12,47 +12,47 @@ import type { SignInStep } from "../src/engine/rpc";
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
 
-export const syncPort = process.env.PRIO_SYNC_PORT ?? "8080";
-export const syncTarget = process.env.PRIO_SYNC_TARGET ?? `http://127.0.0.1:${syncPort}`;
+export const syncPort = process.env.VELVET_SYNC_PORT ?? "8080";
+export const syncTarget = process.env.VELVET_SYNC_TARGET ?? `http://127.0.0.1:${syncPort}`;
 
-/** True when `GET <url>/` answers "Prio server v…": the server under test is a prio-server, not a stock one. */
-async function isPrioServer(url: string): Promise<boolean> {
+/** True when `GET <url>/` answers "Velvet server v…": the server under test is a velvet-server, not a stock one. */
+async function isVelvetServer(url: string): Promise<boolean> {
   try {
     const res = await fetch(`${url}/`, { signal: AbortSignal.timeout(1500) });
-    return res.ok && (await res.text()).startsWith("Prio server v");
+    return res.ok && (await res.text()).startsWith("Velvet server v");
   } catch {
     return false;
   }
 }
 
-function prioServerBin(): string {
-  if (process.env.PRIO_SERVER_BIN) return path.resolve(repoRoot, process.env.PRIO_SERVER_BIN);
-  const base = path.join(repoRoot, "target", "debug", "prio-server");
+function velvetServerBin(): string {
+  if (process.env.VELVET_SERVER_BIN) return path.resolve(repoRoot, process.env.VELVET_SERVER_BIN);
+  const base = path.join(repoRoot, "target", "debug", "velvet-server");
   return existsSync(base + ".exe") ? base + ".exe" : base;
 }
 
 function cliBin(): string {
-  if (process.env.PRIO_CLI_BIN) return path.resolve(repoRoot, process.env.PRIO_CLI_BIN);
-  const base = path.join(repoRoot, "target", "debug", "prio");
+  if (process.env.VELVET_CLI_BIN) return path.resolve(repoRoot, process.env.VELVET_CLI_BIN);
+  const base = path.join(repoRoot, "target", "debug", "velvet");
   return existsSync(base + ".exe") ? base + ".exe" : base;
 }
 
 /**
- * A prio-server on `127.0.0.1:<port>` with a temp data dir (`dataDir`, for `prio-server admin`); `stop` kills it and
+ * A velvet-server on `127.0.0.1:<port>` with a temp data dir (`dataDir`, for `velvet-server admin`); `stop` kills it and
  * removes the dir. Anyone can sign up, and the rate limits are out of the way (every test makes an account). `env`
  * adds to or overrides its settings (such as `SIGNUP` or the SMTP ones). `accountsOf`: another server's data dir, whose
  * account database this one starts with (no sync data): a server the accounts moved to, before any upload, with the same
- * client ids, sessions and passwords (as prio-core's `spawn_prio_server_with_accounts_of`). Make the accounts first.
+ * client ids, sessions and passwords (as velvet-core's `spawn_velvet_server_with_accounts_of`). Make the accounts first.
  */
-export async function spawnPrioServer(
+export async function spawnVelvetServer(
   port: string,
   env: Record<string, string> = {},
   accountsOf?: string,
-): Promise<PrioServer> {
+): Promise<VelvetServer> {
   const url = `http://127.0.0.1:${port}`;
-  const bin = prioServerBin();
-  if (!existsSync(bin)) throw new Error(`prio-server not found at ${bin}: build it: cargo build -p prio-server`);
-  const dir = mkdtempSync(path.join(tmpdir(), "prio-server-"));
+  const bin = velvetServerBin();
+  if (!existsSync(bin)) throw new Error(`velvet-server not found at ${bin}: build it: cargo build -p velvet-server`);
+  const dir = mkdtempSync(path.join(tmpdir(), "velvet-server-"));
   if (accountsOf !== undefined) copyAccounts(accountsOf, dir);
   const childEnv = {
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "SMTP_URL" && k !== "SMTP_FROM")),
@@ -100,15 +100,15 @@ export async function spawnPrioServer(
       clearTimeout(timer);
     };
     const waitUp = async () => {
-      // Only this child prints "prio-server listening", so a taken port (another process answering) can't pass for it.
+      // Only this child prints "velvet-server listening", so a taken port (another process answering) can't pass for it.
       let up = false;
       for (let i = 0; i < 100 && !up && dead === null; i++) {
-        up = output.includes("prio-server listening") && (await isPrioServer(url));
+        up = output.includes("velvet-server listening") && (await isVelvetServer(url));
         if (!up) await new Promise((r) => setTimeout(r, 200));
       }
       listening = false;
       if (up) log += output;
-      return up ? null : `prio-server did not start on ${url} (${dead ?? "timeout"}): ${output}`;
+      return up ? null : `velvet-server did not start on ${url} (${dead ?? "timeout"}): ${output}`;
     };
     return { kill, waitUp };
   }
@@ -137,8 +137,8 @@ export async function spawnPrioServer(
   };
 }
 
-/** A server `spawnPrioServer` started. */
-export type PrioServer = {
+/** A server `spawnVelvetServer` started. */
+export type VelvetServer = {
   url: string;
   dataDir: string;
   stop(): Promise<void>;
@@ -162,13 +162,13 @@ export function openStreams(log: string, account: string): number {
 }
 
 /**
- * Copies the account database (`prio_server::DB_FILE`) of the server whose data dir is `from` into `to`. `VACUUM INTO`
+ * Copies the account database (`velvet_server::DB_FILE`) of the server whose data dir is `from` into `to`. `VACUUM INTO`
  * makes a consistent copy while that server runs (its database is in WAL mode: a file copy could miss recent commits).
  */
 function copyAccounts(from: string, to: string): void {
-  const db = new DatabaseSync(path.join(from, "prio-server.sqlite3"));
+  const db = new DatabaseSync(path.join(from, "velvet-server.sqlite3"));
   try {
-    db.prepare("VACUUM INTO ?").run(path.join(to, "prio-server.sqlite3"));
+    db.prepare("VACUUM INTO ?").run(path.join(to, "velvet-server.sqlite3"));
   } finally {
     db.close();
   }
@@ -187,11 +187,11 @@ export function freePort(): Promise<string> {
 }
 
 /**
- * Runs `prio-server admin <args>` on the databases in `dataDir` and returns what it printed. `env` as the server's
- * (`spawnPrioServer`'s), for the settings a command reads (such as `SIGNUP` for `invite`).
+ * Runs `velvet-server admin <args>` on the databases in `dataDir` and returns what it printed. `env` as the server's
+ * (`spawnVelvetServer`'s), for the settings a command reads (such as `SIGNUP` for `invite`).
  */
-export async function prioAdmin(dataDir: string, args: string[], env: Record<string, string> = {}): Promise<string> {
-  const { stdout } = await execFileAsync(prioServerBin(), ["admin", ...args], {
+export async function velvetAdmin(dataDir: string, args: string[], env: Record<string, string> = {}): Promise<string> {
+  const { stdout } = await execFileAsync(velvetServerBin(), ["admin", ...args], {
     encoding: "utf8",
     env: { ...process.env, DATA_DIR: dataDir, WEB_URL: "http://web.test", ...env },
   });
@@ -201,7 +201,7 @@ export async function prioAdmin(dataDir: string, args: string[], env: Record<str
 /**
  * Deletes the sync data of `clientId` from the server whose data dir is `dataDir`: the account stays, its tasks are
  * gone (a server restored without them). It mirrors the server's own `SyncStorage::purge`
- * (crates/prio-server/src/sync/storage.rs): the `versions` rows and the `clients` row (snapshot included) of the
+ * (crates/velvet-server/src/sync/storage.rs): the `versions` rows and the `clients` row (snapshot included) of the
  * client id, in one transaction, in `taskchampion-sync-server.sqlite3` (`SYNC_DB_FILE`). The server keeps running;
  * SQLite's locking orders this against its own writes.
  */
@@ -244,13 +244,13 @@ export type Cli = (args: string[]) => Promise<string>;
 type Fixtures = {
   /** A new browser context with one page, pointed at the app with the test hook on. */
   freshPage: Page;
-  /** Runs the prio CLI against a temp data dir (one per test). */
+  /** Runs the velvet CLI against a temp data dir (one per test). */
   cli: Cli;
 };
 
 type WorkerFixtures = {
-  /** The shared server: its URL, and its data dir (null for a `PRIO_SYNC_TARGET`, which this run didn't start). */
-  sharedServer: { url: string; dataDir: string | null; server: PrioServer | null };
+  /** The shared server: its URL, and its data dir (null for a `VELVET_SYNC_TARGET`, which this run didn't start). */
+  sharedServer: { url: string; dataDir: string | null; server: VelvetServer | null };
   syncServer: string;
 };
 
@@ -258,14 +258,14 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   sharedServer: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
-      if (process.env.PRIO_SYNC_TARGET) {
-        if (!(await isPrioServer(syncTarget))) {
-          throw new Error(`PRIO_SYNC_TARGET (${syncTarget}) isn't a reachable prio-server`);
+      if (process.env.VELVET_SYNC_TARGET) {
+        if (!(await isVelvetServer(syncTarget))) {
+          throw new Error(`VELVET_SYNC_TARGET (${syncTarget}) isn't a reachable velvet-server`);
         }
         await use({ url: syncTarget, dataDir: null, server: null });
         return;
       }
-      const own = await spawnPrioServer(syncPort);
+      const own = await spawnVelvetServer(syncPort);
       try {
         await use({ url: own.url, dataDir: own.dataDir, server: own });
       } finally {
@@ -288,12 +288,12 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 
   cli: async ({ syncServer }, use) => {
     void syncServer;
-    const data = mkdtempSync(path.join(tmpdir(), "prio-cli-"));
+    const data = mkdtempSync(path.join(tmpdir(), "velvet-cli-"));
     const run: Cli = async (args) => {
       const child = execFileAsync(cliBin(), ["--data", data, ...args], {
         encoding: "utf8",
-        // No inherited PRIO_* (a developer's real token, key or server) reaches the test CLI.
-        env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith("PRIO_"))),
+        // No inherited VELVET_* (a developer's real token, key or server) reaches the test CLI.
+        env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith("VELVET_"))),
       });
       child.child.stdin?.end();
       const { stdout } = await child;
@@ -307,11 +307,11 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 export { expect };
 
 /**
- * Sets up the CLI on `page`'s account with a setup code (`pairCode`, then `prio join <code>`). Returns the code, a
+ * Sets up the CLI on `page`'s account with a setup code (`pairCode`, then `velvet join <code>`). Returns the code, a
  * secret (for a test's console-leak check).
  */
 export async function cliJoin(page: Page, cli: Cli): Promise<string> {
-  const code = await page.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  const code = await page.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
   await cli(["join", code]);
   return code;
 }
@@ -323,9 +323,9 @@ export async function cliJoin(page: Page, cli: Cli): Promise<string> {
  */
 export async function openApp(page: Page, opts: { paired?: boolean } = {}): Promise<void> {
   await page.goto("/?test=1");
-  await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__velvet !== undefined, null, { timeout: 30_000 });
   if (opts.paired === false) return;
-  if ((await page.evaluate(() => window.__prio!.call<string>({ op: "deviceMode" }))) === "welcome") await signUp(page);
+  if ((await page.evaluate(() => window.__velvet!.call<string>({ op: "deviceMode" }))) === "welcome") await signUp(page);
   // The engine can be ready before the app has rendered its lists. Until then the sidebar is still growing (its
   // "Create new list" button moves down when the rows arrive, so a click can miss it) and the board is a placeholder
   // that is replaced by the real one: wait for both.
@@ -334,14 +334,14 @@ export async function openApp(page: Page, opts: { paired?: boolean } = {}): Prom
 }
 
 /**
- * Writes `values` into the worker's settings store (IndexedDB `prio-settings`, object store `kv`), creating it as the
+ * Writes `values` into the worker's settings store (IndexedDB `velvet-settings`, object store `kv`), creating it as the
  * worker does. `page` must be on the app's origin; the worker reads the settings at its next request.
  */
 export async function writeSettings(page: Page, values: Record<string, unknown>): Promise<void> {
   await page.evaluate(
     (values) =>
       new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open("prio-settings", 1);
+        const open = indexedDB.open("velvet-settings", 1);
         open.onupgradeneeded = () => open.result.createObjectStore("kv");
         open.onerror = () => reject(open.error ?? new Error("cannot open settings"));
         open.onsuccess = () => {
@@ -363,7 +363,7 @@ export function readSetting(page: Page, name: string): Promise<unknown> {
   return page.evaluate(
     (name) =>
       new Promise<unknown>((resolve, reject) => {
-        const open = indexedDB.open("prio-settings", 1);
+        const open = indexedDB.open("velvet-settings", 1);
         open.onupgradeneeded = () => open.result.createObjectStore("kv");
         open.onerror = () => reject(open.error ?? new Error("cannot open settings"));
         open.onsuccess = () => {
@@ -391,11 +391,11 @@ export async function signUp(page: Page): Promise<{ email: string; password: str
   const password = TEST_PASSWORD;
   await page.evaluate(
     async ({ email, password }) => {
-      const prio = window.__prio!;
-      let step = await prio.call<SignInStep>({ op: "signup", server: `${location.origin}/sync`, email, password, invite: null });
+      const velvet = window.__velvet!;
+      let step = await velvet.call<SignInStep>({ op: "signup", server: `${location.origin}/sync`, email, password, invite: null });
       while (step.step !== "done") {
         if (step.step !== "words") throw new Error(`signup stopped at the ${step.step} step`);
-        step = await prio.call<SignInStep>({ op: "signInContinue", choice: "words_saved" });
+        step = await velvet.call<SignInStep>({ op: "signInContinue", choice: "words_saved" });
       }
     },
     { email, password },

@@ -25,6 +25,12 @@ describe("loadShown", () => {
   it("keeps valid entries", () => {
     stubStorage(JSON.stringify({ k: 900, bad: "x", frac: 1.5 }));
     expect(loadShown()).toEqual({ k: 900 });
-    expect(SHOWN_KEY).toBe("prio.shown");
+    expect(SHOWN_KEY).toBe("velvet.shown");
+  });
+  it("moves the shown map from the Prio-era key", () => {
+    const m = new Map([["prio.shown", JSON.stringify({ k: 900 })]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) });
+    expect(loadShown()).toEqual({ k: 900 });
+    expect([...m.keys()]).toEqual(["velvet.shown"]);
   });
 });

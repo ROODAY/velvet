@@ -1,19 +1,19 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/main.dart';
-import 'package:prio/src/account/account_service.dart';
-import 'package:prio/src/account/signin.dart';
+import 'package:velvet/main.dart';
+import 'package:velvet/src/account/account_service.dart';
+import 'package:velvet/src/account/signin.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
-import 'package:prio/src/platform/platform_info.dart';
-import 'package:prio/src/push/push_service.dart';
-import 'package:prio/src/reminders/permissions.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/secret_store.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
-import 'package:prio/src/state/views.dart';
-import 'package:prio/src/ui/device_io.dart';
+import 'package:velvet/src/platform/platform_info.dart';
+import 'package:velvet/src/push/push_service.dart';
+import 'package:velvet/src/reminders/permissions.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
+import 'package:velvet/src/state/views.dart';
+import 'package:velvet/src/ui/device_io.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_engine.dart';
@@ -75,6 +75,7 @@ TaskItemDto item(
   int? completedAt,
   RepeatRuleDto? repeat,
   WhenDto? next,
+  String? repeatText,
 }) => TaskItemDto(
   id: id ?? title,
   title: title,
@@ -87,6 +88,7 @@ TaskItemDto item(
   completedAt: completedAt,
   repeat: repeat,
   next: next,
+  repeatText: repeatText,
 );
 
 TaskNodeDto node(TaskItemDto t, [List<TaskItemDto> subs = const []]) =>
@@ -99,7 +101,7 @@ ListViewDto view(
 }) => ListViewDto(list: list, open: open, completed: completed);
 
 /// Pumps the whole app over [engine]. Scripts [FakeEngineApi] before calling.
-Future<TestApp> pumpPrio(
+Future<TestApp> pumpVelvet(
   WidgetTester tester,
   FakeEngineApi engine, {
   DeviceMode mode = DeviceMode.local,
@@ -158,7 +160,7 @@ Future<TestApp> pumpPrio(
     engine: engine,
     settings: settings,
     secrets: secrets,
-    deviceName: () async => 'Prio on test',
+    deviceName: () async => 'Velvet on test',
   );
   final accounts = AccountService(
     engine: engine,
@@ -175,7 +177,7 @@ Future<TestApp> pumpPrio(
         views.dispose();
         sync.dispose();
       },
-      child: PrioApp(
+      child: VelvetApp(
         engine: engine,
         settings: settings,
         views: views,

@@ -29,7 +29,7 @@ class _NewListScreenState extends State<NewListScreen> {
 
   Future<void> _done() async {
     if (!_canSave) return;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final router = GoRouter.of(context);
     setState(() {
       _busy = true;

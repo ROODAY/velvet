@@ -1737,129 +1737,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prio-cli"
-version = "0.7.0"
-dependencies = [
- "anyhow",
- "assert_cmd",
- "chrono",
- "chrono-tz",
- "clap",
- "directories",
- "predicates",
- "prio-core",
- "rpassword",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "prio-core"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "bip39",
- "chrono",
- "chrono-tz",
- "futures",
- "getrandom 0.4.3",
- "iana-time-zone",
- "idb",
- "prio-core",
- "proptest",
- "reqwest",
- "rrule",
- "serde",
- "serde_json",
- "taskchampion",
- "tempfile",
- "thiserror",
- "tokio",
- "ts-rs",
- "uuid",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-bindgen-test",
- "zxcvbn",
-]
-
-[[package]]
-name = "prio-mobile"
-version = "0.0.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "chrono-tz",
- "flutter_rust_bridge",
- "futures",
- "once_cell",
- "prio-core",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "prio-server"
-version = "0.7.0"
-dependencies = [
- "anyhow",
- "argon2",
- "async-trait",
- "axum",
- "chrono",
- "chrono-tz",
- "http-body",
- "lettre",
- "prio-core",
- "reqwest",
- "ring",
- "rusqlite",
- "serde",
- "serde_json",
- "taskchampion-sync-server-core",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "prio-strength"
-version = "0.0.0"
-dependencies = [
- "js-sys",
- "prio-core",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-test",
-]
-
-[[package]]
-name = "prio-wasm"
-version = "0.0.0"
-dependencies = [
- "chrono",
- "chrono-tz",
- "futures",
- "js-sys",
- "prio-core",
- "serde",
- "serde_json",
- "uuid",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-bindgen-test",
- "web-sys",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2462,6 +2339,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "taskchampion"
 version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2477,12 +2363,14 @@ dependencies = [
  "log",
  "reqwest",
  "ring",
+ "rrule",
  "rusqlite",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
  "strum",
  "strum_macros",
+ "text2rrule",
  "thiserror",
  "tokio",
  "url",
@@ -2534,6 +2422,17 @@ name = "termtree"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
+
+[[package]]
+name = "text2rrule"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91525d6ce517e51341955c5f99fb2a21aef3f1efafc60e619c343633374e8eee"
+dependencies = [
+ "chrono",
+ "sys-locale",
+ "tracing",
+]
 
 [[package]]
 name = "thiserror"
@@ -2847,6 +2746,130 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "velvet-cli"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "directories",
+ "predicates",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "velvet-core",
+]
+
+[[package]]
+name = "velvet-core"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "bip39",
+ "chrono",
+ "chrono-tz",
+ "futures",
+ "getrandom 0.4.3",
+ "iana-time-zone",
+ "idb",
+ "proptest",
+ "reqwest",
+ "rrule",
+ "serde",
+ "serde_json",
+ "taskchampion",
+ "tempfile",
+ "text2rrule",
+ "thiserror",
+ "tokio",
+ "ts-rs",
+ "uuid",
+ "velvet-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "zxcvbn",
+]
+
+[[package]]
+name = "velvet-mobile"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "flutter_rust_bridge",
+ "futures",
+ "once_cell",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "velvet-core",
+]
+
+[[package]]
+name = "velvet-server"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-trait",
+ "axum",
+ "chrono",
+ "chrono-tz",
+ "http-body",
+ "lettre",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "taskchampion-sync-server-core",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "velvet-core",
+]
+
+[[package]]
+name = "velvet-strength"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "serde_json",
+ "velvet-core",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
+name = "velvet-wasm"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "futures",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "uuid",
+ "velvet-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
+]
 
 [[package]]
 name = "version_check"

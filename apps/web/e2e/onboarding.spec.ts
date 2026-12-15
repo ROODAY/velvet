@@ -3,24 +3,24 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, DeviceMode, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, expect, freePort, openApp, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
+import { TEST_PASSWORD, expect, freePort, openApp, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
 
-const welcome = (page: Page) => page.getByRole("heading", { name: "Welcome to Prio" });
-const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
-const deviceMode = (page: Page) => page.evaluate(() => window.__prio!.call<DeviceMode>({ op: "deviceMode" }));
+const welcome = (page: Page) => page.getByRole("heading", { name: "Welcome to Velvet" });
+const account = (page: Page) => page.evaluate(() => window.__velvet!.call<AccountState>({ op: "account" }));
+const deviceMode = (page: Page) => page.evaluate(() => window.__velvet!.call<DeviceMode>({ op: "deviceMode" }));
 const board = (page: Page) => page.getByTestId("list-card").first();
 const taskTitle = (page: Page, text: string) => page.getByTestId("task-title").filter({ hasText: text });
 const newEmail = () => `t-${randomUUID()}@example.test`;
 
 const add = (page: Page, title: string) => {
   const command: Command = { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } };
-  return page.evaluate((c) => window.__prio!.call({ op: "exec", command: c }), command);
+  return page.evaluate((c) => window.__velvet!.call({ op: "exec", command: c }), command);
 };
-const sync = (page: Page) => page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }));
+const sync = (page: Page) => page.evaluate(() => window.__velvet!.call<SyncState>({ op: "sync" }));
 /** The account's 24 words, as Settings shows them after the password. */
 const wordsOf = (page: Page, password: string) =>
-  page.evaluate((p) => window.__prio!.call<{ words: string; raw: string }>({ op: "showKey", password: p }), password).then((k) => k.words);
-const pairCode = (page: Page) => page.evaluate(() => window.__prio!.call<{ code: string }>({ op: "pairCode" })).then((r) => r.code);
+  page.evaluate((p) => window.__velvet!.call<{ words: string; raw: string }>({ op: "showKey", password: p }), password).then((k) => k.words);
+const pairCode = (page: Page) => page.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" })).then((r) => r.code);
 
 /** A second browser (its own storage) at the welcome screen. */
 async function secondBrowser(page: Page): Promise<Page> {
@@ -71,7 +71,7 @@ const shownWords = (page: Page) => page.getByRole("list", { name: "Your 24 words
 test("welcome offers create, sign in, code and local only", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
   await expect(welcome(page)).toBeVisible();
-  await expect(page.getByText("Sign in to sync your tasks across devices, or use Prio on this device only.")).toBeVisible();
+  await expect(page.getByText("Sign in to sync your tasks across devices, or use Velvet on this device only.")).toBeVisible();
   for (const name of ["Create account", "Sign in", "Set up with a code", "Use on this device only"]) {
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   }
@@ -119,12 +119,12 @@ test("the strength meter loads only on a password screen", async ({ freshPage: p
   page.context().on("request", (r) => {
     if (r.url().endsWith(".wasm")) wasm.push(new URL(r.url()).pathname);
   });
-  const strength = () => wasm.filter((p) => p.includes("prio_strength"));
+  const strength = () => wasm.filter((p) => p.includes("velvet_strength"));
   await openApp(page, { paired: false });
   await expect(welcome(page)).toBeVisible();
   await page.getByRole("button", { name: "Use on this device only" }).click();
   await expect(board(page)).toBeVisible();
-  expect(wasm.filter((p) => p.includes("prio_wasm"))).toHaveLength(1);
+  expect(wasm.filter((p) => p.includes("velvet_wasm"))).toHaveLength(1);
   expect(strength()).toEqual([]);
 
   await page.getByRole("button", { name: "Settings" }).click();
@@ -235,7 +235,7 @@ test("the key step forgives formatting and explains wrong input", async ({ fresh
     }
     expect(saidChecksum).toBe(true);
 
-    await field.fill("prio://pair?server=https%3A%2F%2Fexample.test%2Fsync&grant=g&key=k");
+    await field.fill("velvettasks://pair?server=https%3A%2F%2Fexample.test%2Fsync&grant=g&key=k");
     await cont.click();
     await expect(alert).toContainText("pairing code");
 
@@ -277,7 +277,7 @@ test("a used code is refused", async ({ freshPage: a }) => {
   const b = await secondBrowser(a);
   const c = await secondBrowser(a);
   try {
-    expect((await b.evaluate((k) => window.__prio!.call<SignInStep>({ op: "redeemCode", code: k }), code)).step).toBe("done");
+    expect((await b.evaluate((k) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: k }), code)).step).toBe("done");
     await c.getByRole("button", { name: "Set up with a code" }).click();
     await c.getByRole("textbox", { name: "Code" }).fill(code);
     await c.getByRole("button", { name: "Continue" }).click();
@@ -292,7 +292,7 @@ test("a used code is refused", async ({ freshPage: a }) => {
 
 test("sign-in with the server down stores nothing", async ({ freshPage: page }) => {
   // Its own server, which this test stops (the shared one serves the other tests).
-  let server = await spawnPrioServer(await freePort());
+  let server = await spawnVelvetServer(await freePort());
   let target = server.url;
   try {
     await routeSync(page, () => target);
@@ -306,7 +306,7 @@ test("sign-in with the server down stores nothing", async ({ freshPage: page }) 
     expect(await deviceMode(page)).toBe("welcome");
 
     // Back up (a new server): a retry works.
-    server = await spawnPrioServer(await freePort());
+    server = await spawnVelvetServer(await freePort());
     target = server.url;
     await page.getByRole("button", { name: "Back" }).click();
     await createAccount(page, newEmail());
@@ -323,7 +323,7 @@ test("reload during the words step stores nothing", async ({ freshPage: page }) 
   await createAccount(page, email);
   const first = await shownWords(page);
   await page.reload();
-  await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__velvet !== undefined, null, { timeout: 30_000 });
   await expect(welcome(page)).toBeVisible();
   expect(await account(page)).toBeNull();
   expect(await deviceMode(page)).toBe("welcome");
@@ -394,11 +394,11 @@ test("local only makes no sync requests", async ({ freshPage: page }) => {
   const requests: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await page.evaluate(() => window.__prio!.call({ op: "poke", reason: "focus" }));
-  await page.evaluate(() => window.__prio!.call({ op: "sync" }));
+  await page.evaluate(() => window.__velvet!.call({ op: "poke", reason: "focus" }));
+  await page.evaluate(() => window.__velvet!.call({ op: "sync" }));
   await add(page, "Another one");
   // The worker's 60 s timer: page.clock cannot reach it, so the e2e-only `testTick` runs its callback once.
-  await page.evaluate(() => window.__prio!.call({ op: "testTick" }));
+  await page.evaluate(() => window.__velvet!.call({ op: "testTick" }));
   await page.reload();
   await expect(exactTitle(page, "Only here")).toBeVisible();
   expect(requests.filter((u) => u.includes("/sync"))).toEqual([]);
@@ -426,7 +426,7 @@ test("the timer's tick syncs a signed-in page exactly once", async ({ freshPage:
   const before = synced();
   // The tick resolves after its sync has finished, so the request is already made; its event may still be on the way.
   const tickRequest = page.waitForRequest((r) => r.url().includes("/sync"));
-  await page.evaluate(() => window.__prio!.call({ op: "testTick" }));
+  await page.evaluate(() => window.__velvet!.call({ op: "testTick" }));
   await tickRequest;
   expect(synced()).toBe(before + 1);
   // Nothing else came from the tick: a second barrier sync adds exactly its own request.
@@ -573,7 +573,7 @@ test("signing in to a second account asks about this device's tasks", async ({ f
   try {
     const second = await signUp(b);
     // Sign out of the first account, keeping this device's tasks.
-    await a.evaluate(() => window.__prio!.call({ op: "signOut", removeData: false }));
+    await a.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: false }));
     await expect(exactTitle(a, "From A")).toBeVisible();
     await a.getByRole("button", { name: "Settings" }).click();
     const settings = a.getByRole("dialog", { name: "Settings" });

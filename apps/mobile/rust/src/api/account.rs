@@ -1,13 +1,13 @@
 //! The account API, key forms, pairing codes and the strength meter, plus
 //! the session config every session op takes. Errors come from the core's
-//! `PrioError` and carry no token, key, password or pairing code.
+//! `VelvetError` and carry no token, key, password or pairing code.
 
 use super::engine::on_own_thread;
 use super::types::*;
-use prio_core::account::{AccountApi, ReqwestHttp, TokenExpiry};
-use prio_core::key::{EncryptionKey, KeyFormat, parse_raw};
-use prio_core::pairing::PairCode;
-use prio_core::sync::{ServerUrl, Session, SyncConfig, session_url};
+use velvet_core::account::{AccountApi, ReqwestHttp, TokenExpiry};
+use velvet_core::key::{EncryptionKey, KeyFormat, parse_raw};
+use velvet_core::pairing::PairCode;
+use velvet_core::sync::{ServerUrl, Session, SyncConfig, session_url};
 
 /// A [`SessionConfigDto`], checked. Rust only.
 #[flutter_rust_bridge::frb(ignore)]
@@ -235,9 +235,9 @@ pub async fn rotate_commit(
 ) -> BridgeResult<CommittedDto> {
     let api = server_api(&server)?;
     let s = session(token)?;
-    let pending = prio_core::rotation::PendingKey::try_from(pending)?;
+    let pending = velvet_core::rotation::PendingKey::try_from(pending)?;
     on_own_thread(move || async move {
-        Ok(prio_core::rotation::commit(&api, &s, &password, &pending)
+        Ok(velvet_core::rotation::commit(&api, &s, &password, &pending)
             .await
             .into())
     })
@@ -265,13 +265,13 @@ pub fn key_words(raw: String) -> BridgeResult<String> {
 /// A key typed or pasted: 24 words or the raw key.
 #[flutter_rust_bridge::frb(sync)]
 pub fn parse_key(text: String) -> BridgeResult<ParsedKeyDto> {
-    let p = prio_core::key::parse_key(&text)?;
+    let p = velvet_core::key::parse_key(&text)?;
     Ok(ParsedKeyDto {
         key: p.key.to_raw(),
     })
 }
 
-/// A `prio://pair` code.
+/// A `velvettasks://pair` code.
 #[flutter_rust_bridge::frb(sync)]
 pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
     Ok(match PairCode::parse(&text)? {
@@ -283,7 +283,7 @@ pub fn parse_pair_code(text: String) -> BridgeResult<PairCodeDto> {
     })
 }
 
-/// A `prio://pair` code for `grant` and the raw key `key`.
+/// A `velvettasks://pair` code for `grant` and the raw key `key`.
 #[flutter_rust_bridge::frb(sync)]
 pub fn pair_link(server: String, grant: String, key: String) -> BridgeResult<String> {
     let server = ServerUrl::parse(&server)?;
@@ -301,7 +301,7 @@ pub fn taskwarrior_settings(
 ) -> BridgeResult<TaskwarriorSettingsDto> {
     let server = ServerUrl::parse(&server)?;
     let key = parse_raw(&key)?;
-    Ok(prio_core::taskwarrior::settings(&server, &session(token)?, &client_id, &key).into())
+    Ok(velvet_core::taskwarrior::settings(&server, &session(token)?, &client_id, &key).into())
 }
 
 /// How guessable `password` is; `inputs` are words it shouldn't lean on
@@ -309,7 +309,7 @@ pub fn taskwarrior_settings(
 #[flutter_rust_bridge::frb(sync)]
 pub fn strength(password: String, inputs: Vec<String>) -> StrengthDto {
     let inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
-    prio_core::strength::check(&password, &inputs).into()
+    velvet_core::strength::check(&password, &inputs).into()
 }
 
 /// What the server holds for the session's account, through the session.
@@ -317,7 +317,9 @@ pub async fn probe_session(cfg: SessionConfigDto) -> BridgeResult<ServerProbeDto
     let c = session_config(cfg)?;
     on_own_thread(move || async move {
         let url = session_url(&c.server, &c.session);
-        Ok(prio_core::sync::probe(&url, c.sync.client_id).await.into())
+        Ok(velvet_core::sync::probe(&url, c.sync.client_id)
+            .await
+            .into())
     })
     .await
 }
@@ -325,7 +327,7 @@ pub async fn probe_session(cfg: SessionConfigDto) -> BridgeResult<ServerProbeDto
 /// Whether the config's key opens the account's data; `wrong_key` if not.
 pub async fn check_session_key(cfg: SessionConfigDto) -> BridgeResult<KeyFoundDto> {
     let c = session_config(cfg)?;
-    on_own_thread(move || async move { Ok(prio_core::sync::check_key(&c.sync).await?.into()) })
+    on_own_thread(move || async move { Ok(velvet_core::sync::check_key(&c.sync).await?.into()) })
         .await
 }
 
@@ -385,10 +387,10 @@ mod tests {
             key: raw.clone(),
         };
         assert_eq!(parse_pair_code(link.clone()).unwrap(), want);
-        let upper = link.replacen("prio://pair", "PRIO://PAIR", 1);
+        let upper = link.replacen("velvettasks://pair", "VELVETTASKS://PAIR", 1);
         assert_eq!(parse_pair_code(upper).unwrap(), want);
         // Any other kind of link is an invalid code.
-        let join = "prio://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
+        let join = "velvettasks://join?server=https%3A%2F%2Fold.example.test&key=x".to_string();
         let e = parse_pair_code(join).unwrap_err();
         assert_eq!(e.kind, "invalid_input");
         assert_eq!(e.message, "invalid pairing code: unknown kind of link");
@@ -477,14 +479,14 @@ mod tests {
         let parsed = parse_key(c.key.clone()).unwrap();
         assert!(!format!("{parsed:?}").contains(&c.key));
         // A pending key converts to the core's and back.
-        let core: prio_core::rotation::PendingKey = p.clone().try_into().unwrap();
+        let core: velvet_core::rotation::PendingKey = p.clone().try_into().unwrap();
         assert_eq!(PendingKeyDto::from(core), p);
         // Only the raw form: a pending key is never typed in.
         let words = PendingKeyDto {
             key: key_words(c.key.clone()).unwrap(),
             ..p.clone()
         };
-        let refused: BridgeResult<prio_core::rotation::PendingKey> = words.try_into();
+        let refused: BridgeResult<velvet_core::rotation::PendingKey> = words.try_into();
         assert_eq!(refused.unwrap_err().kind, "invalid_input");
     }
 

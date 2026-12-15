@@ -26,7 +26,7 @@ class TaskActions {
 
   /// The circle: Complete, then "Task completed" with Undo.
   Future<void> complete(BuildContext context, TaskItemDto task) async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final out = await runCommand(
       scope,
@@ -44,7 +44,7 @@ class TaskActions {
 
   /// A completed task's filled tick.
   Future<void> uncomplete(BuildContext context, TaskItemDto task) async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     await runCommand(
       scope,
@@ -54,7 +54,7 @@ class TaskActions {
   }
 
   Future<void> toggleStar(BuildContext context, TaskItemDto task) async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     await runCommand(
       scope,
@@ -72,7 +72,7 @@ class TaskActions {
   }
 
   /// Sends `Undo` for the last command.
-  Future<void> undo(PrioScope scope, ScaffoldMessengerState messenger) =>
+  Future<void> undo(VelvetScope scope, ScaffoldMessengerState messenger) =>
       undoLast(scope, messenger);
 
   /// The FAB. [list] is null on the Starred tab: the task is added to the
@@ -94,8 +94,8 @@ class TaskActions {
 }
 
 /// The app's long-lived objects, for any widget below the router.
-class PrioScope extends InheritedWidget {
-  const PrioScope({
+class VelvetScope extends InheritedWidget {
+  const VelvetScope({
     super.key,
     required this.engine,
     required this.settings,
@@ -147,14 +147,14 @@ class PrioScope extends InheritedWidget {
   /// Instant sync; null in tests that do not need it (no row).
   final PushService? push;
 
-  static PrioScope of(BuildContext context) {
-    final s = context.dependOnInheritedWidgetOfExactType<PrioScope>();
-    assert(s != null, 'No PrioScope above this context');
+  static VelvetScope of(BuildContext context) {
+    final s = context.dependOnInheritedWidgetOfExactType<VelvetScope>();
+    assert(s != null, 'No VelvetScope above this context');
     return s!;
   }
 
   @override
-  bool updateShouldNotify(PrioScope old) =>
+  bool updateShouldNotify(VelvetScope old) =>
       engine != old.engine ||
       settings != old.settings ||
       views != old.views ||

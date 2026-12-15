@@ -12,7 +12,7 @@ import { requestOpenTask } from "./openTask";
 import { LATE_WINDOW_MS, planReminders, pruneShown, type ReminderPlan, type ShownMap } from "./scheduler";
 import { loadShown, saveShown } from "./shown";
 
-const LOCK_NAME = "prio-reminders";
+const LOCK_NAME = "velvet-reminders";
 const HORIZON_MS = 24 * 3_600_000;
 const REPLAN_EVERY_MS = 3_600_000;
 
@@ -56,7 +56,7 @@ function show(r: Reminder, key: string, late: boolean, nowMs: number): void {
   n.onclick = () => {
     window.focus();
     n.close();
-    window.dispatchEvent(new CustomEvent("prio:open-task", { detail: r.task }));
+    window.dispatchEvent(new CustomEvent("velvet:open-task", { detail: r.task }));
   };
 }
 
@@ -185,7 +185,7 @@ export function useReminders(): void {
   );
   useEffect(() => {
     const on = (e: Event) => void openTask((e as CustomEvent<string>).detail);
-    window.addEventListener("prio:open-task", on);
-    return () => window.removeEventListener("prio:open-task", on);
+    window.addEventListener("velvet:open-task", on);
+    return () => window.removeEventListener("velvet:open-task", on);
   }, [openTask]);
 }

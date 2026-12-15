@@ -104,7 +104,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Future<void> _openNewList() async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final key = await context.push<ListKeyDto>('/lists/new');
     if (key == null || !mounted) return;
     scope.views.refresh();
@@ -119,7 +119,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     return ListenableBuilder(
       listenable: scope.views,
       builder: (context, _) {

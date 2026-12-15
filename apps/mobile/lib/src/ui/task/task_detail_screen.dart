@@ -57,16 +57,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   TaskItemDto? _base;
 
   /// Kept for the saves that run when there is no context (dispose).
-  PrioScope? _scope;
+  VelvetScope? _scope;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_init) return;
     _init = true;
-    _scope = PrioScope.of(context);
+    _scope = VelvetScope.of(context);
     WidgetsBinding.instance.addObserver(this);
-    final t = PrioScope.of(context).engine.task(widget.id);
+    final t = VelvetScope.of(context).engine.task(widget.id);
     _task = _base = t;
     _title = TextEditingController(text: t?.title ?? '');
     _details = TextEditingController(text: t?.details ?? '');
@@ -140,12 +140,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 
   /// Whether the task has any subtask that isn't deleted, completed ones too:
   /// that is what the core refuses a repeat for.
-  bool _hasSubtasks(PrioScope scope) {
+  bool _hasSubtasks(VelvetScope scope) {
     final task = _task;
     if (task == null) return false;
     try {
       return taskHasSubtasks(scope.views.viewOf(task.list), task.id);
-    } on PrioException {
+    } on VelvetException {
       return false; // The list is gone.
     }
   }
@@ -201,7 +201,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   Future<bool> _save() async {
     final patch = _patch();
     if (patch == null) return true;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final out = await runCommand(
       scope,
@@ -225,7 +225,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   /// The second leave after a refused save: sends the draft again without its
   /// repeat. Every way out of here leaves the screen, and says what happened.
   Future<void> _saveWithoutRepeat(String refusal) async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final patch = _patch();
     var saved = false;
@@ -293,7 +293,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     if (_leaving) return;
     _leaving = true;
     final task = _task!;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final navigator = Navigator.of(context);
     if (!_draftUnchangedSinceFailure && !await _save()) {
       _leaving = false;
@@ -311,7 +311,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   Future<void> _delete() async {
     if (_leaving) return;
     _leaving = true;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     final out = await runCommand(
@@ -334,7 +334,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 
   Future<void> _move() async {
     final task = _task!;
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final to = await showMoveToListSheet(context, task.list);
     if (to == null) return;
@@ -356,13 +356,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       context,
       when: _when,
       repeat: _repeat,
-      repeatBlocked: repeatBlocked(
-        isSubtask: _isSubtask,
-        hasSubtasks: _hasSubtasks(PrioScope.of(context)),
-        deadline: _deadline,
-        // The repeat as saved, not the draft: adding one here doesn't block it.
-        repeating: _task?.repeat != null,
-      ),
+      // A repeat Velvet can't edit (Taskwarrior's `every monday`) stays as it is.
+      repeatBlocked: _task?.repeatText != null
+          ? 'Repeats: ${_task!.repeatText}'
+          : repeatBlocked(
+              isSubtask: _isSubtask,
+              hasSubtasks: _hasSubtasks(VelvetScope.of(context)),
+              deadline: _deadline,
+              // The repeat as saved, not the draft: adding one here doesn't block it.
+              repeating: _task?.repeat != null,
+            ),
       deadline: _deadline,
     );
     if (pick == null || !mounted) return;
@@ -373,7 +376,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   }
 
   Future<void> _pickDeadline() async {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final today = todayYmd(scope.clock.now(), tz.local);
     final String initial;
     if (_deadline != null) {
@@ -395,7 +398,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    final scope = PrioScope.of(context);
+    final scope = VelvetScope.of(context);
     final task = _task;
     if (task == null) {
       return Scaffold(
@@ -479,7 +482,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   }
 
   Widget _content(
-    PrioScope scope,
+    VelvetScope scope,
     TaskItemDto task,
     ColorScheme s,
     DateTime now,
@@ -550,6 +553,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                   clearTooltip: 'Clear date',
                 ),
         ),
+        // A repeat Velvet can't show as its own rule (Taskwarrior's `every
+        // monday`): a line, not a chip, so nothing edits or ends it here.
+        if (_repeat == null && task.repeatText != null)
+          _Row(icon: Icons.repeat, child: Text('Repeats: ${task.repeatText}')),
         if (_repeat != null)
           _Row(
             icon: Icons.repeat,
@@ -565,7 +572,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     );
   }
 
-  List<Widget> _subtasks(PrioScope scope, TaskItemDto task, String today) {
+  List<Widget> _subtasks(VelvetScope scope, TaskItemDto task, String today) {
     return [
       ListenableBuilder(
         listenable: scope.views,
@@ -578,7 +585,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                 .where((n) => n.task.id == task.id)
                 .expand((n) => n.subtasks)
                 .toList();
-          } on PrioException {
+          } on VelvetException {
             // The list is gone; show none.
           }
           return Column(

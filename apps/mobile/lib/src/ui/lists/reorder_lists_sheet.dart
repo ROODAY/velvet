@@ -9,7 +9,7 @@ import '../scope.dart';
 /// list" button at the right. Dragging sends `MoveList` (the tab order is the
 /// engine's list order). Returns the list to open, if one was chosen.
 Future<ListKeyDto?> showReorderListsSheet(BuildContext context) {
-  final scope = PrioScope.of(context);
+  final scope = VelvetScope.of(context);
   final messenger = ScaffoldMessenger.of(context);
   return showModalBottomSheet<ListKeyDto>(
     context: context,

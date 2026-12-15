@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/ui/task/date_time_picker.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/ui/task/date_time_picker.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -23,7 +23,7 @@ void main() {
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearAllTestValues);
       final key = GlobalKey<NavigatorState>();
-      await pumpPrio(tester, FakeEngineApi(), navigatorKey: key);
+      await pumpVelvet(tester, FakeEngineApi(), navigatorKey: key);
 
       final at = DateTime.utc(2026, 12, 4, 11).millisecondsSinceEpoch;
       showDateTimePicker(

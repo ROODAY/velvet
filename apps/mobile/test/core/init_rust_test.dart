@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/core/engine.dart';
+import 'package:velvet/src/core/engine.dart';
 
 void main() {
   // A failed library load must not be cached: the boot screen's "Try again"

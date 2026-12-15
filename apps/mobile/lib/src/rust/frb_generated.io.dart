@@ -89,6 +89,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TokenExpiryDto dco_decode_box_autoadd_token_expiry_dto(dynamic raw);
 
   @protected
+  TwImportPreviewDto dco_decode_box_autoadd_tw_import_preview_dto(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -302,6 +305,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TokenExpiryDto dco_decode_token_expiry_dto(dynamic raw);
 
   @protected
+  TwImportPreviewDto dco_decode_tw_import_preview_dto(dynamic raw);
+
+  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -404,6 +410,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TokenExpiryDto sse_decode_box_autoadd_token_expiry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TwImportPreviewDto sse_decode_box_autoadd_tw_import_preview_dto(
     SseDeserializer deserializer,
   );
 
@@ -639,6 +650,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TokenExpiryDto sse_decode_token_expiry_dto(SseDeserializer deserializer);
 
   @protected
+  TwImportPreviewDto sse_decode_tw_import_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -776,6 +792,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_token_expiry_dto(
     TokenExpiryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_tw_import_preview_dto(
+    TwImportPreviewDto self,
     SseSerializer serializer,
   );
 
@@ -1067,6 +1089,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_token_expiry_dto(
     TokenExpiryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_tw_import_preview_dto(
+    TwImportPreviewDto self,
     SseSerializer serializer,
   );
 

@@ -3,10 +3,10 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
-import { expect, openApp, prioAdmin, signUp, test, writeSettings } from "./fixtures";
+import { expect, openApp, velvetAdmin, signUp, test, writeSettings } from "./fixtures";
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
-const syncNow = (page: Page) => page.evaluate(() => window.__prio!.call({ op: "sync" }));
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
+const syncNow = (page: Page) => page.evaluate(() => window.__velvet!.call({ op: "sync" }));
 const syncButton = (page: Page, name: string | RegExp) => page.getByRole("button", { name });
 const openSettings = async (page: Page) => {
   await page.getByRole("button", { name: "Settings" }).click();
@@ -35,11 +35,11 @@ test("sync status offline then recovers", async ({ freshPage: page }) => {
 });
 
 test("a disabled account says so", async ({ freshPage: page, sharedServer }) => {
-  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with PRIO_SYNC_TARGET)");
+  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
   await openApp(page, { paired: false });
   const { email } = await signUp(page);
   await page.getByTestId("list-card").first().waitFor();
-  await prioAdmin(sharedServer.dataDir!, ["disable", email]);
+  await velvetAdmin(sharedServer.dataDir!, ["disable", email]);
   await syncNow(page);
   await expect(syncButton(page, "This account is disabled. Ask the server's operator.")).toBeVisible();
   const dialog = await openSettings(page);
@@ -74,26 +74,57 @@ test("import shows an error for a bad file", async ({ freshPage: page }) => {
 
 test("importing json that is not a takeout shows an error and imports nothing", async ({ freshPage: page }) => {
   await openApp(page);
-  const before = await page.evaluate(() => window.__prio!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
+  const before = await page.evaluate(() => window.__velvet!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
   const dialog = await openSettings(page);
   await dialog.getByLabel("Google Tasks export file").setInputFiles({ name: "other.json", mimeType: "application/json", buffer: Buffer.from("{}") });
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(dialog.getByTestId("import-report")).toHaveCount(0);
-  const after = await page.evaluate(() => window.__prio!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
+  const after = await page.evaluate(() => window.__velvet!.call<{ open: unknown[] }>({ op: "listView", key: "MyTasks" }));
   expect(after.open).toEqual(before.open);
-  expect(await page.evaluate(() => window.__prio!.call<unknown[]>({ op: "lists" }))).toHaveLength(1);
+  expect(await page.evaluate(() => window.__velvet!.call<unknown[]>({ op: "lists" }))).toHaveLength(1);
 });
 
 test("export downloads json", async ({ freshPage: page }) => {
   await openApp(page);
   await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Exported task", details: "", when: null, deadline: null, starred: false, repeat: null } });
   const dialog = await openSettings(page);
-  const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Export" }).click()]);
-  expect(download.suggestedFilename()).toMatch(/^prio-export-\d{4}-\d{2}-\d{2}\.json$/);
+  const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Velvet backup" }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^velvet-export-\d{4}-\d{2}-\d{2}\.json$/);
   const file = await download.path();
   const text = readFileSync(file, "utf8");
   expect(() => JSON.parse(text)).not.toThrow();
   expect(text).toContain("Exported task");
+});
+
+test("Taskwarrior JSON exports and imports into a fresh profile with the counts shown", async ({ freshPage: page, browser }) => {
+  await openApp(page);
+  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Carried task", details: "", when: null, deadline: null, starred: false, repeat: null } });
+  const dialog = await openSettings(page);
+  const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Taskwarrior JSON", exact: true }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^velvet-taskwarrior-\d{4}-\d{2}-\d{2}\.json$/);
+  const text = readFileSync(await download.path(), "utf8");
+  expect(text).toContain("Carried task");
+
+  // A second, fresh profile (its own storage).
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await openApp(other);
+  const d2 = await openSettings(other);
+  await d2.getByLabel("Taskwarrior export file").setInputFiles({ name: "tw.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  const preview = other.getByRole("dialog", { name: "Import Taskwarrior JSON" });
+  await expect(preview.getByTestId("tw-preview")).toHaveText("1 new, 0 already here, 0 unreadable");
+  await preview.getByRole("button", { name: "Import" }).click();
+  await expect(d2.getByTestId("import-added")).toHaveText("Added 1 task");
+  await other.keyboard.press("Escape");
+  await expect(other.getByTestId("task-title").filter({ hasText: "Carried task" })).toBeVisible();
+
+  // Importing the same file again finds nothing new: Import is off.
+  const d3 = await openSettings(other);
+  await d3.getByLabel("Taskwarrior export file").setInputFiles({ name: "tw.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  const again = other.getByRole("dialog", { name: "Import Taskwarrior JSON" });
+  await expect(again.getByTestId("tw-preview")).toHaveText("0 new, 1 already here, 0 unreadable");
+  await expect(again.getByRole("button", { name: "Import" })).toBeDisabled();
+  await context.close();
 });
 
 test("reminder time and theme are saved per device", async ({ freshPage: page }) => {
@@ -103,7 +134,7 @@ test("reminder time and theme are saved per device", async ({ freshPage: page })
   await page.getByRole("option", { name: "Off" }).click();
   await dialog.getByRole("combobox", { name: "Theme" }).click();
   await page.getByRole("option", { name: "Dark" }).click();
-  const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem("prio.prefs")!) as { reminderMinutes: number | null; theme: string });
+  const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem("velvet.prefs")!) as { reminderMinutes: number | null; theme: string });
   expect(prefs).toMatchObject({ reminderMinutes: null, theme: "dark" });
 });
 
@@ -124,7 +155,7 @@ test("settings About shows the version, build and the server's version", async (
   await openApp(page);
   const dialog = await openSettings(page);
   const about = dialog.getByRole("region", { name: "About" });
-  const cargo = readFileSync(path.resolve(import.meta.dirname, "../../../crates/prio-server/Cargo.toml"), "utf8");
+  const cargo = readFileSync(path.resolve(import.meta.dirname, "../../../crates/velvet-server/Cargo.toml"), "utf8");
   const version = /^version = "([^"]+)"/m.exec(cargo)![1];
   await expect(about.getByText("Version", { exact: true })).toBeVisible();
   await expect(about.getByText(version, { exact: true }).first()).toBeVisible();

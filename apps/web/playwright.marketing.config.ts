@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // Marketing screenshots (README and website), not a test: `npm run capture`. See e2e/marketing.capture.ts.
 // Its own ports, so it never reuses a dev server or sync server that is already running for something else.
-process.env.PRIO_SYNC_PORT ??= "8099";
+process.env.VELVET_SYNC_PORT ??= "8099";
 const port = 4183;
 
 export default defineConfig({

@@ -26,7 +26,7 @@ const hiddenSx = {
 } as const;
 const PageTitle = () => (
   <Typography component="h1" sx={hiddenSx}>
-    Prio
+    Velvet
   </Typography>
 );
 

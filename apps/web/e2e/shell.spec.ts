@@ -17,7 +17,7 @@ const bodyBg = (page: Page) => page.evaluate(() => getComputedStyle(document.bod
 test("sidebar lists with counts", async ({ freshPage: page }) => {
   await openApp(page);
   await page.evaluate(() =>
-    window.__prio!.call({
+    window.__velvet!.call({
       op: "exec",
       command: { AddTask: { list: "MyTasks", parent: null, title: "One", details: "", when: null, deadline: null, starred: false, repeat: null } },
     }),
@@ -92,10 +92,10 @@ test("theme follows system and can be forced", async ({ freshPage: page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await expect.poll(() => bodyBg(page)).toBe("rgb(248, 250, 253)");
   // Force dark while the system is light.
-  await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ theme: "dark" })));
+  await page.evaluate(() => localStorage.setItem("velvet.prefs", JSON.stringify({ theme: "dark" })));
   await page.reload();
   await expect.poll(() => bodyBg(page)).toBe("rgb(31, 31, 31)");
-  await page.evaluate(() => localStorage.setItem("prio.prefs", JSON.stringify({ theme: "light" })));
+  await page.evaluate(() => localStorage.setItem("velvet.prefs", JSON.stringify({ theme: "light" })));
   await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();
   await expect.poll(() => bodyBg(page)).toBe("rgb(248, 250, 253)");
@@ -135,7 +135,7 @@ test("visual parity: card width, top bar, buttons, hidden drag handle", async ({
 test("cards shrink side by side at the default laptop size", async ({ freshPage: page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openApp(page);
-  await page.evaluate(() => window.__prio!.call({ op: "exec", command: { CreateList: { name: "Errands" } } }));
+  await page.evaluate(() => window.__velvet!.call({ op: "exec", command: { CreateList: { name: "Errands" } } }));
   const cards = page.getByTestId("list-card");
   await expect(cards).toHaveCount(2);
   const first = (await cards.nth(0).boundingBox())!;
@@ -152,7 +152,7 @@ test("cards shrink side by side at the default laptop size", async ({ freshPage:
 test("cards stop at 300 px and the board scrolls sideways in a narrow window", async ({ freshPage: page }) => {
   await page.setViewportSize({ width: 800, height: 800 });
   await openApp(page);
-  await page.evaluate(() => window.__prio!.call({ op: "exec", command: { CreateList: { name: "Errands" } } }));
+  await page.evaluate(() => window.__velvet!.call({ op: "exec", command: { CreateList: { name: "Errands" } } }));
   const cards = page.getByTestId("list-card");
   await expect(cards).toHaveCount(2);
   const first = (await cards.nth(0).boundingBox())!;

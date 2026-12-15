@@ -1,8 +1,8 @@
 //! Pure policy functions: repeat validation and the reminder plan.
 
 use super::types::*;
-use prio_core::reminders;
 use std::collections::HashMap;
+use velvet_core::reminders;
 
 /// Checks a repeat the way saving the task would, without saving anything.
 #[flutter_rust_bridge::frb(sync)]
@@ -11,10 +11,10 @@ pub fn check_repeat(
     when: Option<WhenDto>,
     deadline: Option<String>,
 ) -> BridgeResult<()> {
-    let rule = prio_core::RepeatRule::try_from(rule)?;
-    let when = when.map(prio_core::When::try_from).transpose()?;
+    let rule = velvet_core::RepeatRule::try_from(rule)?;
+    let when = when.map(velvet_core::When::try_from).transpose()?;
     let deadline = deadline.as_deref().map(parse_date).transpose()?;
-    Ok(prio_core::repeat::check_schedule(
+    Ok(velvet_core::repeat::check_schedule(
         &rule,
         when.as_ref(),
         deadline,
@@ -44,7 +44,7 @@ pub fn reminder_key(r: ReminderDto) -> BridgeResult<String> {
     Ok(reminders::reminder_key(&r.try_into()?))
 }
 
-fn convert_reminders(list: Vec<ReminderDto>) -> BridgeResult<Vec<prio_core::Reminder>> {
+fn convert_reminders(list: Vec<ReminderDto>) -> BridgeResult<Vec<velvet_core::Reminder>> {
     list.into_iter().map(TryInto::try_into).collect()
 }
 
@@ -76,7 +76,7 @@ mod tests {
         let shown: HashMap<String, i64> = [(shown_key, list[4].fire_at)].into();
 
         let via_dto = plan_reminders(list.clone(), now, shown.clone()).unwrap();
-        let core_list: Vec<prio_core::Reminder> =
+        let core_list: Vec<velvet_core::Reminder> =
             list.into_iter().map(|r| r.try_into().unwrap()).collect();
         let via_core: ReminderPlanDto = reminders::plan(
             &core_list,

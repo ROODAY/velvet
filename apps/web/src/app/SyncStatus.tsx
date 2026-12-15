@@ -26,8 +26,10 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "Your last key replacement didn't finish. Cancel it to keep syncing.";
     case "disabled":
       return "This account is disabled. Ask the server's operator.";
+    case "update_required":
+      return "Update Velvet to keep syncing";
     case "moved":
-      return "Prio's server has moved. Reload this page to follow it.";
+      return "Velvet's server has moved. Reload this page to follow it.";
     case "history_mismatch":
       return "This server's tasks don't match this device's. Choose which to keep.";
     case "upload_pending":
@@ -50,6 +52,7 @@ export const syncNeedsAction = (s: SyncState): boolean => {
     case "email_unconfirmed":
     case "rotation_unfinished":
     case "disabled":
+    case "update_required":
     case "moved":
       return true;
     case "idle":

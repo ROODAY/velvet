@@ -2,17 +2,17 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import type { AccountState, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, expect, freePort, openApp, prioAdmin, routeSync, signUp, spawnPrioServer, test } from "./fixtures";
+import { TEST_PASSWORD, expect, freePort, openApp, velvetAdmin, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
 import { messageText, startSmtpSink } from "./smtpSink";
 
-const account = (page: Page) => page.evaluate(() => window.__prio!.call<AccountState>({ op: "account" }));
+const account = (page: Page) => page.evaluate(() => window.__velvet!.call<AccountState>({ op: "account" }));
 const board = (page: Page) => page.getByTestId("list-card").first();
 const newEmail = () => `t-${randomUUID()}@example.test`;
 
 /** Opens the app at a link's hash (`#/…`) and waits for the engine. */
 async function openLink(page: Page, hash: string) {
   await page.goto(`/?test=1${hash}`);
-  await page.waitForFunction(() => window.__prio !== undefined, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__velvet !== undefined, null, { timeout: 30_000 });
 }
 
 /** The `#/…` part of the first link in `text` that names `page`. */
@@ -23,13 +23,13 @@ function linkHash(text: string, page: "verify" | "reset" | "signup"): string {
 }
 
 const login = (page: Page, email: string, password: string) =>
-  page.evaluate(({ email, password }) => window.__prio!.call<SignInStep>({ op: "login", server: `${location.origin}/sync`, email, password }), { email, password });
+  page.evaluate(({ email, password }) => window.__velvet!.call<SignInStep>({ op: "login", server: `${location.origin}/sync`, email, password }), { email, password });
 
 test("reset link sets a password", async ({ freshPage: page, sharedServer }) => {
-  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with PRIO_SYNC_TARGET)");
+  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
   await openApp(page, { paired: false });
   const { email } = await signUp(page);
-  const hash = linkHash(await prioAdmin(sharedServer.dataDir!, ["reset-link", email]), "reset");
+  const hash = linkHash(await velvetAdmin(sharedServer.dataDir!, ["reset-link", email]), "reset");
 
   const other = await (await page.context().browser()!.newContext()).newPage();
   try {
@@ -41,13 +41,13 @@ test("reset link sets a password", async ({ freshPage: page, sharedServer }) => 
     // The used token left the URL: a reload doesn't send it again ("invalid or has expired").
     expect(new URL(other.url()).hash).toBe("");
     await other.reload();
-    await expect(other.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+    await expect(other.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
     await expect(other.getByText("This link is invalid or has expired.")).toHaveCount(0);
 
     // The new password signs in; the old one doesn't.
     await expect(login(other, email, TEST_PASSWORD)).rejects.toThrow();
     await login(other, email, next); // resolves: the new password signs in
-    await other.evaluate(() => window.__prio!.call({ op: "signInCancel" }));
+    await other.evaluate(() => window.__velvet!.call({ op: "signInCancel" }));
   } finally {
     await other.context().close();
   }
@@ -57,14 +57,14 @@ test("an invalid verify link says so", async ({ freshPage: page }) => {
   await openLink(page, "#/verify?token=not-a-real-token");
   await expect(page.getByText("This link is invalid or has expired.")).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome to Prio" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome to Velvet" })).toBeVisible();
 });
 
 test("signup link prefills the invite", async ({ freshPage: page }) => {
   const env = { SIGNUP: "invite" };
-  const server = await spawnPrioServer(await freePort(), env);
+  const server = await spawnVelvetServer(await freePort(), env);
   try {
-    const hash = linkHash(await prioAdmin(server.dataDir, ["invite"], env), "signup");
+    const hash = linkHash(await velvetAdmin(server.dataDir, ["invite"], env), "signup");
     const invite = new URLSearchParams(hash.slice(hash.indexOf("?"))).get("invite");
     expect(invite).toBeTruthy();
     await routeSync(page, server.url);
@@ -86,7 +86,7 @@ test("signup link prefills the invite", async ({ freshPage: page }) => {
 
 test("verify link confirms the address", async ({ freshPage: page }) => {
   const sink = await startSmtpSink();
-  const server = await spawnPrioServer(await freePort(), { SMTP_URL: `smtp://127.0.0.1:${sink.port}`, SMTP_FROM: "Prio <prio@example.test>" });
+  const server = await spawnVelvetServer(await freePort(), { SMTP_URL: `smtp://127.0.0.1:${sink.port}`, SMTP_FROM: "Velvet <velvet@example.test>" });
   try {
     await routeSync(page, server.url);
     await openApp(page, { paired: false });
@@ -108,7 +108,7 @@ test("verify link confirms the address", async ({ freshPage: page }) => {
     expect(new URL(page.url()).hash).toBe(""); // used: a reload won't send it again
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(board(page)).toBeVisible();
-    await expect.poll(async () => (await page.evaluate(() => window.__prio!.call<SyncState>({ op: "sync" }))).status, { timeout: 15_000 }).toBe("idle");
+    await expect.poll(async () => (await page.evaluate(() => window.__velvet!.call<SyncState>({ op: "sync" }))).status, { timeout: 15_000 }).toBe("idle");
   } finally {
     await server.stop();
     await sink.stop();

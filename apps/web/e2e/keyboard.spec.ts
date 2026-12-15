@@ -4,7 +4,7 @@ import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { ListView } from "../src/core/generated/ListView";
 import { expect, openApp, test } from "./fixtures";
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
 async function addTask(page: Page, title: string, extra: { parent?: string; list?: "MyTasks" | { Named: string } } = {}): Promise<string> {
   const out = await exec(page, {
@@ -29,7 +29,7 @@ const rowTitles = (scope: Locator) => scope.getByTestId("task-title");
 const row = (scope: Locator, title: string) => rows(scope).filter({ has: scope.page().getByTestId("task-title").filter({ hasText: new RegExp(`^${title}$`) }) });
 const header = (scope: Locator) => scope.locator("[data-card-header]");
 const snack = (page: Page, text: string | RegExp) => page.getByTestId("snackbar").filter({ hasText: text });
-const view = (page: Page, key: "MyTasks" | { Named: string } = "MyTasks") => page.evaluate((k) => window.__prio!.call<ListView>({ op: "listView", key: k }), key);
+const view = (page: Page, key: "MyTasks" | { Named: string } = "MyTasks") => page.evaluate((k) => window.__velvet!.call<ListView>({ op: "listView", key: k }), key);
 const order = async (page: Page) => (await view(page)).open.map((n) => n.task.title);
 
 test("up, down, home and end move task focus", async ({ freshPage: page }) => {

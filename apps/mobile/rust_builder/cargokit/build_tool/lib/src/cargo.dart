@@ -27,7 +27,7 @@ class CrateInfo {
 
   final String packageName;
 
-  // PRIO PATCH: cargo names artifacts after the lib, with - turned into _.
+  // VELVET PATCH: cargo names artifacts after the lib, with - turned into _.
   String get libName => packageName.replaceAll('-', '_');
 
   static CrateInfo parseManifest(String manifest, {final String? fileName}) {

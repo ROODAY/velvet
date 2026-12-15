@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:prio/src/reminders/permissions.dart';
-import 'package:prio/src/state/settings.dart';
+import 'package:velvet/src/reminders/permissions.dart';
+import 'package:velvet/src/state/settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_reminders.dart';

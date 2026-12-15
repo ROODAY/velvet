@@ -1,0 +1,36 @@
+//! Velvet core: domain rules and engine over TaskChampion.
+
+pub mod account;
+pub mod engine;
+pub mod error;
+pub mod export;
+pub mod import_google;
+pub mod index;
+pub mod iter;
+pub mod join;
+pub mod key;
+pub mod keys;
+pub(crate) mod migrate;
+pub mod model;
+pub mod order;
+pub mod pairing;
+pub mod record;
+pub mod rejoin;
+pub mod reminders;
+pub mod repeat;
+pub mod rotation;
+pub mod store;
+pub mod strength;
+pub mod successor;
+pub mod sync;
+pub mod taskwarrior;
+#[cfg(feature = "ts")]
+pub mod ts;
+pub mod tw_json;
+pub mod views;
+
+pub use error::{Result, VelvetError};
+pub use model::*;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;

@@ -4,7 +4,7 @@
 // here); a test file runs one test per `flutter test` run because the engine
 // is one per process. Every wait is bounded, and so is each test (_syncTest).
 // The phone signs in through the app's sign-in machine: with the setup code
-// the script made (`PRIO_CODE`), or with `PRIO_EMAIL`/`PRIO_PASSWORD`.
+// the script made (`VELVET_CODE`), or with `VELVET_EMAIL`/`VELVET_PASSWORD`.
 
 import 'dart:async';
 import 'dart:io';
@@ -13,13 +13,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:prio/main.dart' as app;
-import 'package:prio/src/account/signin.dart';
-import 'package:prio/src/core/engine.dart';
-import 'package:prio/src/rust/api/types.dart';
-import 'package:prio/src/state/settings.dart';
-import 'package:prio/src/state/sync_controller.dart';
-import 'package:prio/src/ui/scope.dart';
+import 'package:velvet/main.dart' as app;
+import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/core/engine.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
+import 'package:velvet/src/ui/scope.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import 'rig.dart';
@@ -81,8 +81,8 @@ Future<void> _startApp(WidgetTester tester) async {
   expect(up, isTrue, reason: 'the app did not reach Home');
 }
 
-PrioScope _scope(WidgetTester tester) =>
-    PrioScope.of(tester.element(find.byType(Scaffold).first));
+VelvetScope _scope(WidgetTester tester) =>
+    VelvetScope.of(tester.element(find.byType(Scaffold).first));
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -180,21 +180,33 @@ void main() {
   // ---- completed_repeating_one_successor: the CLI added "Repeater" (daily,
   // two days ago), synced, then completed it offline. The phone, which has
   // the open task from the server, completes it too and syncs; the host then
-  // syncs the CLI and counts the open "Repeater" tasks.
+  // syncs the CLI and counts the open "Repeater" tasks. A `fixed+` repeat
+  // skips the missed days, so the successor is tomorrow's, hidden from today's
+  // lists until its day: the checks look at tomorrow's view.
   _syncTest('completed_repeating_one_successor', (tester) async {
     final r = await bootRig();
     await r.signInWithCode(_code());
     expect(r.open(), ['Repeater']);
     await r.engine.exec(CommandDto.complete(id: r.idOfOpen('Repeater')));
     await r.syncSession();
-    // The completed task's successor (yesterday) is the one open task.
-    expect(r.open(), ['Repeater']);
+    final tomorrow = DateTime.now()
+        .add(const Duration(days: 1))
+        .toIso8601String()
+        .substring(0, 10);
+    List<String> openTomorrow() => [
+      for (final n
+          in r.engine.listView(const ListKeyDto.myTasks(), tomorrow).open)
+        n.task.title,
+    ];
+    // The completed task's successor (tomorrow) is the one open task.
+    expect(r.open(), isEmpty);
+    expect(openTomorrow(), ['Repeater']);
     expect(r.completed(), ['Repeater']);
     await marker('PHONE-COMPLETED');
     // Give the host time to sync the CLI, then see its side merged too.
     final merged = await eventually(() async {
       await r.syncSession();
-      return r.open().length == 1 && r.completed().length == 1;
+      return openTomorrow().length == 1 && r.completed().length == 1;
     }, within: const Duration(seconds: 20));
     expect(merged, isTrue);
   });
@@ -202,7 +214,7 @@ void main() {
   // ---- server_upload_and_switch: the CLI's "CLI base" is on the server;
   // a second, empty server is at SERVER2. The phone signs in with the code,
   // adds "Phone A", signs out (its tasks stay), signs up on the second server
-  // with a new account (PRIO_EMAIL) and uploads its tasks there ("CLI base"
+  // with a new account (VELVET_EMAIL) and uploads its tasks there ("CLI base"
   // and "Phone A"). It hands the host a setup code; the host's CLI joins with
   // it, gets both and adds "CLI on new", which reaches the phone there.
   _syncTest('server_upload_and_switch', (tester) async {
@@ -249,7 +261,7 @@ void main() {
   });
 
   // ---- persists_across_force_stop: the app's data outlives a kill of the
-  // process (`adb shell am force-stop app.prio`).
+  // process (`adb shell am force-stop app.velvettasks`).
   _syncTest('persists_across_force_stop: add', (tester) async {
     final r = await bootRig();
     r.settings.mode = DeviceMode.local;
@@ -308,7 +320,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       try {
         await r.syncSession();
-      } on PrioException catch (e) {
+      } on VelvetException catch (e) {
         down = e.kind == 'sync_unreachable';
       }
     }

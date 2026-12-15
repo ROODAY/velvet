@@ -10,7 +10,7 @@ Future<ListKeyDto?> showMoveToListSheet(
   BuildContext context,
   ListKeyDto current,
 ) {
-  final lists = PrioScope.of(context).views.lists;
+  final lists = VelvetScope.of(context).views.lists;
   return showMenuSheet<ListKeyDto>(
     context,
     header: 'Move task to',

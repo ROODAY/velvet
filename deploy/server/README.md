@@ -1,6 +1,6 @@
-# prio-server image
+# velvet-server image
 
-`ghcr.io/rooday/prio-server`: prio-server (`crates/prio-server`), Prio's server. It runs the
+`ghcr.io/rooday/velvet-server`: velvet-server (`crates/velvet-server`), Velvet's server. It runs the
 TaskChampion sync protocol (upstream `taskchampion-sync-server` 0.7.1's, in-process, on the same
 SQLite database) behind accounts, serves the account API the apps sign in with, and after each
 successful upload sends a content-free "sync now" message (encrypted Web Push, for UnifiedPush) to
@@ -16,12 +16,12 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
   - `taskchampion-sync-server.sqlite3`: the sync data (encrypted task history), in the stock sync
     server's schema. A data directory the stock server wrote opens as is, but no account owns its
     data (see [Moving from taskchampion-sync-server](#moving-from-taskchampion-sync-server)).
-  - `prio-server.sqlite3`: accounts, sessions, invites, email links, pairing grants, pending key
+  - `velvet-server.sqlite3`: accounts, sessions, invites, email links, pairing grants, pending key
     rotations, push registrations (with their keys) and the server's VAPID signing key.
 
   Back up the whole volume: losing it loses the tasks stored on the server and every account. A
   bind mount must be writable by uid `65532` (`nonroot`).
-- **If prio-server is down, sync is down** for every device, Taskwarrior included.
+- **If velvet-server is down, sync is down** for every device, Taskwarrior included.
 
 ## Environment
 
@@ -30,10 +30,10 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 | `WEB_URL`              | (required)     | The web app's `http(s)://` address, e.g. `https://tasks.example.com`. Every emailed or printed link opens it. |
 | `SIGNUP`               | `closed`       | Who may create accounts: `closed` (only the operator, `admin create-user`), `invite` (with an invite code), `open` (anyone). |
 | `SMTP_URL`             | unset          | SMTP server, e.g. `smtps://user:pass@mail.example.com:465`. Set it with `SMTP_FROM`, or neither: without them no email is sent (no address confirmation, no self-service reset). |
-| `SMTP_FROM`            | unset          | Sender, e.g. `Prio <prio@example.com>`. |
+| `SMTP_FROM`            | unset          | Sender, e.g. `Velvet <velvet@example.com>`. |
 | `LISTEN`               | `0.0.0.0:8080` | Address to listen on. |
 | `PREFIX`               | empty          | Path the routes are mounted under (see [The prefix](#the-prefix)). |
-| `DATA_DIR`             | `/data`        | Directory of the two databases. Outside the image the default is `/var/lib/prio-server`. |
+| `DATA_DIR`             | `/data`        | Directory of the two databases. Outside the image the default is `/var/lib/velvet-server`. |
 | `TRUST_FORWARDED`      | `false`        | Take the client IP for rate limits from the rightmost `X-Forwarded-For` entry instead of the socket peer. Only behind a proxy that sets it. |
 | `ALLOW_HTTP_ENDPOINTS` | `false`        | Accept `http://` push endpoints. Dev only; endpoints must be `https://` otherwise. |
 | `ENDPOINT_HOSTS`       | any host       | Comma-separated push endpoint hosts allowed to register (see [Endpoint hosts](#endpoint-hosts)). Your ntfy's host, or `ntfy.sh`. |
@@ -86,7 +86,7 @@ Raising the Argon2 costs never breaks existing passwords: each hash carries its 
 
 All relative to `PREFIX`, except `/healthz`. Anything else is `404`.
 
-- `GET <PREFIX>/`: `Prio server v<version>`.
+- `GET <PREFIX>/`: `Velvet server v<version>`.
 - `GET /healthz` (always at the root, outside `PREFIX`): `200 ok`.
 
 ### Sync
@@ -104,7 +104,7 @@ The TaskChampion protocol, exactly upstream 0.7.1's: `POST v1/client/add-version
   `403 missing_scope` (a token without `sync`); while a rotation is pending, writes to the old id
   get `423 rotation_in_progress`. A successful upload pushes the account's other devices (an
   upload to a rotation's pending id pushes nobody). Taskwarrior syncs here with an agent token
-  (`prio taskwarrior`, or Set up Taskwarrior in the apps).
+  (`velvet taskwarrior`, or Set up Taskwarrior in the apps).
 - `<PREFIX>/s/v1/client/*`, a session URL without its token, gets `401 sign_in_required`.
   Taskwarrior 3.4.2 drops the last path segment of a `sync.server.url` without a trailing slash,
   and would otherwise report success while syncing nothing.
@@ -175,7 +175,7 @@ upgrade takes it out of existing tokens.)
 - **Notify before revoking:** every revoke in the running server (sign-out, revoking a device or
   token, a password change's `revoke` list, a password reset, a key replacement's commit, account
   deletion) first reads the affected sessions' registrations and open streams, revokes, then sends
-  each one a push and a `sync` event and closes the streams. `prio-server admin` runs in another
+  each one a push and a `sync` event and closes the streams. `velvet-server admin` runs in another
   process and doesn't: those devices learn on their next sync.
 
 ### Live events
@@ -193,7 +193,7 @@ Answers: `401` (unknown or revoked session), `403` (a token without `sync`), `40
 
 ## Logs
 
-prio-server's own logs never contain session tokens (a `/s/<token>/` path segment is logged as
+velvet-server's own logs never contain session tokens (a `/s/<token>/` path segment is logged as
 `/s/<token>/`), client ids (only an 8-hex-digit hash), endpoints or bodies.
 
 **A reverse proxy's access log is another matter.** The session token is part of the sync URL's
@@ -207,7 +207,7 @@ The same binary, run in the container. They work on the databases in `DATA_DIR` 
 server needn't be running, and are safe while it is:
 
 ```sh
-docker compose exec prio-server prio-server admin <command>
+docker compose exec velvet-server velvet-server admin <command>
 ```
 
 | Command | Does |
@@ -224,11 +224,11 @@ Each exits 0, or 1 with the error on stderr.
 
 ### Moving from taskchampion-sync-server
 
-prio-server opens the stock server's data directory as is (the files must belong to uid `65532`:
+velvet-server opens the stock server's data directory as is (the files must belong to uid `65532`:
 run `docker run --rm -v <volume>:/data alpine chown -R 65532:65532 /data` once), but since 0.5 no
 account can take over the data stored there: `admin orphans` lists its client id. A Prio 0.3
 install upgrades through prio-server 0.4.x first, as described
-[in the v0.4.0 guide](https://github.com/ROODAY/prio/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
+[in the v0.4.0 guide](https://github.com/ROODAY/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
 
 ### Upgrading the account database
 
@@ -240,7 +240,7 @@ Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-06).
 database ("the database has schema version 4; this build knows up to 3"), so take a backup first.
 Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-05).
 
-0.5.0 moves `prio-server.sqlite3` to schema version 3 on its first start. It refuses to start if
+0.5.0 moves `velvet-server.sqlite3` to schema version 3 on its first start. It refuses to start if
 an account is still on key format 1 ("the database has accounts on key format 1; upgrade through
 prio-server 0.4.x and run `prio key rotate` on each, then start 0.5"), and changes nothing then.
 After the upgrade, 0.4.0 refuses the database ("the database has schema version 3; this build
@@ -249,8 +249,8 @@ knows up to 2"), so the way back is a backup taken before. Steps:
 
 ## The prefix
 
-The reverse proxy routes the sync path (the web app uses `<origin>/sync`) to prio-server. Set
-`PREFIX` to match what arrives at prio-server:
+The reverse proxy routes the sync path (the web app uses `<origin>/sync`) to velvet-server. Set
+`PREFIX` to match what arrives at velvet-server:
 
 - the proxy **strips** `/sync` (Caddy `handle_path /sync/*`, Traefik `StripPrefix`): leave
   `PREFIX` empty;
@@ -263,7 +263,7 @@ Either way a device syncs through `https://tasks.example.com/sync/s/<token>/`, c
 
 ## Endpoint hosts
 
-By default any `https://` endpoint can be registered by any signed-in device, so prio-server will
+By default any `https://` endpoint can be registered by any signed-in device, so velvet-server will
 POST an encrypted (`aes128gcm`) "sync now" message to a URL of a user's choosing. On a public deployment, set `ENDPOINT_HOSTS` to
 the distributor your devices use: your ntfy host (`ENDPOINT_HOSTS=ntfy.example.com`) or the public
 one (`ENDPOINT_HOSTS=ntfy.sh`).
@@ -282,12 +282,12 @@ The image has no shell or curl; the binary checks itself (`/healthz` on the `LIS
 
 ```yaml
 healthcheck:
-  test: ["CMD", "/usr/local/bin/prio-server", "healthcheck"]
+  test: ["CMD", "/usr/local/bin/velvet-server", "healthcheck"]
 ```
 
 ## Tags
 
-As for prio-web: a release tag `vX.Y.Z` publishes `X.Y.Z`, `X.Y` and `latest`; pushes to `main`
+As for velvet-web: a release tag `vX.Y.Z` publishes `X.Y.Z`, `X.Y` and `latest`; pushes to `main`
 publish `main` and `sha-<short>` only.
 
-Build locally from the repository root: `docker build -f deploy/server/Dockerfile -t prio-server .`
+Build locally from the repository root: `docker build -f deploy/server/Dockerfile -t velvet-server .`

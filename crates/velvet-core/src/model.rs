@@ -1,0 +1,311 @@
+//! Shared vocabulary: domain types, view models and commands.
+
+use chrono::{DateTime, NaiveDate, Utc, Weekday};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TaskId(pub Uuid);
+
+impl fmt::Display for TaskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.hyphenated())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum ListKey {
+    MyTasks,
+    Named(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum SortMode {
+    MyOrder,
+    Date,
+    Deadline,
+    StarredRecently,
+    Title,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum When {
+    AllDay(NaiveDate),
+    At(DateTime<Utc>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum Freq {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum MonthlyBy {
+    DayOfMonth(u8),
+    /// `n` in 1..=4 or -1 (last).
+    NthWeekday {
+        n: i8,
+        #[cfg_attr(feature = "ts", ts(as = "crate::ts::Weekday"))]
+        weekday: Weekday,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum RepeatEnd {
+    Never,
+    On(NaiveDate),
+    After(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RepeatRule {
+    pub freq: Freq,
+    pub interval: u32,
+    #[cfg_attr(feature = "ts", ts(as = "Vec<crate::ts::Weekday>"))]
+    pub weekdays: Vec<Weekday>,
+    pub monthly: Option<MonthlyBy>,
+    pub end: RepeatEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum TaskStatus {
+    Open,
+    Completed,
+    Deleted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TaskRecord {
+    pub id: TaskId,
+    pub title: String,
+    pub details: String,
+    pub list: ListKey,
+    pub parent: Option<TaskId>,
+    pub order: Option<String>,
+    pub when: Option<When>,
+    /// Date-only; never repeats and never reminds.
+    pub deadline: Option<NaiveDate>,
+    pub starred_at: Option<DateTime<Utc>>,
+    pub status: TaskStatus,
+    /// Derived from `iter` when Velvet can represent it.
+    pub repeat: Option<RepeatRule>,
+    /// Taskwarrior's `iter`: the RRULE (or shorthand) text, as stored.
+    pub iter: Option<String>,
+    /// Taskwarrior's `iter_type`: `fixed`, `fixed+` or `chained`, as stored.
+    pub iter_type: Option<String>,
+    /// Taskwarrior's `iter_count`, the 1-based index of this instance; 1 when absent.
+    pub iter_count: u32,
+    /// Taskwarrior's `wait`: the task is hidden until then.
+    pub wait: Option<DateTime<Utc>>,
+    pub entry: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_with: Option<TaskId>,
+    pub google_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ListRecord {
+    pub uuid: Uuid,
+    pub name: String,
+    pub order: Option<String>,
+    pub sort: SortMode,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct MetaRecord {
+    pub schema: u32,
+    pub my_tasks_name: Option<String>,
+    pub my_tasks_order: Option<String>,
+    pub my_tasks_sort: SortMode,
+}
+
+impl Default for MetaRecord {
+    fn default() -> Self {
+        MetaRecord {
+            schema: crate::keys::SCHEMA_VERSION,
+            my_tasks_name: None,
+            my_tasks_order: None,
+            my_tasks_sort: SortMode::MyOrder,
+        }
+    }
+}
+
+// ---- view models ----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ListSummary {
+    pub key: ListKey,
+    pub name: String,
+    pub sort: SortMode,
+    pub open_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TaskItem {
+    pub id: TaskId,
+    pub title: String,
+    pub details: String,
+    pub list: ListKey,
+    pub parent: Option<TaskId>,
+    pub when: Option<When>,
+    pub deadline: Option<NaiveDate>,
+    pub starred: bool,
+    pub completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub repeat: Option<RepeatRule>,
+    /// The raw `iter` text of an open repeating task whose rule Velvet can't
+    /// represent (a Taskwarrior shorthand such as `every monday`); `repeat` is
+    /// `None` then.
+    pub repeat_text: Option<String>,
+    /// On a completed repeating task: the date of its successor while that is open.
+    pub next: Option<When>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TaskNode {
+    pub task: TaskItem,
+    pub subtasks: Vec<TaskItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ListView {
+    pub list: ListSummary,
+    pub open: Vec<TaskNode>,
+    pub completed: Vec<TaskItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Reminder {
+    pub task: TaskId,
+    pub title: String,
+    pub fire_at: DateTime<Utc>,
+    pub all_day: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ImportReport {
+    pub lists_created: usize,
+    pub tasks_created: usize,
+    pub tasks_updated: usize,
+    pub skipped: usize,
+    /// Distinct titles of imported tasks that were repeating in Google, sorted.
+    pub repeats: Vec<String>,
+}
+
+// ---- commands ----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct NewTask {
+    pub list: ListKey,
+    pub parent: Option<TaskId>,
+    pub title: String,
+    pub details: String,
+    pub when: Option<When>,
+    pub deadline: Option<NaiveDate>,
+    pub starred: bool,
+    pub repeat: Option<RepeatRule>,
+}
+
+/// Tri-state over JSON: absent = unchanged (`None`), `null` = clear
+/// (`Some(None)`), a value = set (`Some(Some(v))`).
+fn double_option<'de, T, D>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TaskPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub details: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<When>"))]
+    pub when: Option<Option<When>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<NaiveDate>"))]
+    pub deadline: Option<Option<NaiveDate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub starred: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<RepeatRule>"))]
+    pub repeat: Option<Option<RepeatRule>>,
+}
+
+/// `after == None` means first position.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct MoveTo {
+    pub list: ListKey,
+    pub parent: Option<TaskId>,
+    pub after: Option<TaskId>,
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::*;
+
+    #[test]
+    fn patch_is_tri_state_over_json() {
+        let absent: TaskPatch = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.when, None);
+        let clear: TaskPatch = serde_json::from_str(r#"{"when":null}"#).unwrap();
+        assert_eq!(clear.when, Some(None));
+        let d = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let set: TaskPatch = serde_json::from_str(r#"{"when":{"AllDay":"2026-12-03"}}"#).unwrap();
+        assert_eq!(set.when, Some(Some(When::AllDay(d))));
+        for p in [absent, clear, set] {
+            let back: TaskPatch =
+                serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+            assert_eq!(back, p);
+        }
+        let only_title: TaskPatch = serde_json::from_str(r#"{"title":"x"}"#).unwrap();
+        assert_eq!(
+            serde_json::to_string(&only_title).unwrap(),
+            r#"{"title":"x"}"#
+        );
+    }
+}

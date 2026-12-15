@@ -6,7 +6,7 @@ import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import type { When } from "../src/core/generated/When";
 import { expect, openApp, test } from "./fixtures";
 
-const exec = (page: Page, command: Command) => page.evaluate((c) => window.__prio!.call<CommandOutput>({ op: "exec", command: c }), command);
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
 type Extra = { parent?: string | null; when?: When | null; deadline?: string | null; repeat?: RepeatRule | null; list?: "MyTasks" | { Named: string } };
 
@@ -331,7 +331,7 @@ test("create dialog creates timed repeating task in chosen list", async ({ fresh
 
   const errands = card(page, "Errands");
   await expect(row(errands, "Standup").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today, 6:00 PM");
-  const view = await page.evaluate(() => window.__prio!.call<ListView>({ op: "listView", key: { Named: "Errands" } }));
+  const view = await page.evaluate(() => window.__velvet!.call<ListView>({ op: "listView", key: { Named: "Errands" } }));
   const task = view.open[0].task;
   expect(task).toMatchObject({
     title: "Standup",
@@ -392,7 +392,7 @@ test("repeat dialog roundtrip for monthly nth weekday ending after 3", async ({ 
   await expect(dialog).toHaveCount(0);
 
   const rule = { freq: "Monthly", interval: 1, weekdays: [], monthly: { NthWeekday: { n: 1, weekday: "Thu" } }, end: { After: 3 } };
-  const stored = () => page.evaluate(() => window.__prio!.call<ListView>({ op: "listView", key: "MyTasks" })).then((v) => v.open[0].task.repeat);
+  const stored = () => page.evaluate(() => window.__velvet!.call<ListView>({ op: "listView", key: "MyTasks" })).then((v) => v.open[0].task.repeat);
   expect(await stored()).toEqual(rule);
 
   // Reopen it from the inline editor: the dialog shows what was stored, and Done keeps it as it was.
@@ -429,7 +429,7 @@ test("weekly repeat with weekday toggles from the inline editor", async ({ fresh
   // The save is asynchronous: wait for it to land.
   await expect
     .poll(async () => {
-      const view = await page.evaluate(() => window.__prio!.call<ListView>({ op: "listView", key: "MyTasks" }));
+      const view = await page.evaluate(() => window.__velvet!.call<ListView>({ op: "listView", key: "MyTasks" }));
       return view.open[0].task.repeat;
     })
     .toMatchObject({ freq: "Weekly", weekdays: expect.arrayContaining(["Mon", "Wed"]) });
