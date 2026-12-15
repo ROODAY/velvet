@@ -1,11 +1,68 @@
 # Handoff: next session
 
-Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, 2026-12-12 when plan 5 (deployment and migration) was done, 2026-12-13 after v0.4.0 shipped and the owner migrated, 2026-12-13 again when plan 6 (the cleanup, release 0.5.0) was built on its branch, 2026-12-13 once more when it merged as #28, 2026-12-14 when plan 1 of the hosted service (0.6.0) merged as #30, 2026-12-14 again when instant sync (B, release 0.7.0) was built on `feat/instant-sync`, and 2026-12-14 once more when 0.7.0 shipped (tagged, released, deployed, on the owner's Pixel), for the next agent, who starts with a clean context. It covers where things stand and the next items. **D (accounts) and the cleanup are done; the owner chose billing next.** The hosted-service spec is approved and split into three plans; plan 1 is merged; **billing waits on the owner's business setup; instant sync (B) shipped as 0.7.0.** **Before choosing what's next, read the owner's brief `C:\Users\<you>\Downloads\velvet-tasks-brief.md`** (see "Start here" below). Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
+Written 2026-12-07, updated 2026-12-10 after A (#19) merged and when accounts plan 1 (the server) was done, 2026-12-11 when plan 2 (core and CLI), plan 3 (web) and then plan 4 (Android) were done, 2026-12-12 when plan 5 (deployment and migration) was done, 2026-12-13 after v0.4.0 shipped and the owner migrated, 2026-12-13 again when plan 6 (the cleanup, release 0.5.0) was built on its branch, 2026-12-13 once more when it merged as #28, 2026-12-14 when plan 1 of the hosted service (0.6.0) merged as #30, 2026-12-14 again when instant sync (B, release 0.7.0) was built on `feat/instant-sync`, 2026-12-14 once more when 0.7.0 shipped (tagged, released, deployed, on the owner's Pixel), and 2026-12-15 when the Velvet rename and Taskwarrior data model merged as #36 (not released yet), for the next agent, who starts with a clean context. It covers where things stand and the next items. **D (accounts) and the cleanup are done; the owner chose billing next.** The hosted-service spec is approved and split into three plans; plan 1 is merged; **billing waits on the owner's business setup; instant sync (B) shipped as 0.7.0.** **Prio is now Velvet: start with "Start here" below**, which says what #36 built and what comes next. Confirm with the owner before switching to another item. [`handoff-phase4.md`](handoff-phase4.md) is the older full reference (authority documents and standing rules). The specs named below are the authority for each item.
 
 
-## Start here: read the owner's brief first
+## Start here: after the Velvet PR (2026-12-15)
 
-**Before anything else, read `C:\Users\<you>\Downloads\velvet-tasks-brief.md`** (outside the repo, on the owner's machine). It may change the direction: a rename, other features to put first, or a different order. Work out the next steps from it together with the list below, then put your proposed order to the owner and confirm it before starting. Where the brief and this handoff disagree, the brief is newer; ask the owner about anything it leaves unclear.
+**Prio is now Velvet** (velvettasks.app). The rename and the Taskwarrior data model merged as #36 (merge `73fc9a7`), from the owner's brief `C:\Users\<you>\Downloads\velvet-tasks-brief.md` (it stays outside the repo). The brief has been read and reviewed (`reviews/2026-12-14-brief-review.md`); you don't need to re-derive its order, but read its "Top 5 next" and "Open questions" sections. **Nothing from #36 is released yet:** no tag, no images, no APKs, no compose PR, and the owner's server, web app, CLI and Pixel all still run 0.7.0 under the Prio names.
+
+**What #36 built** (spec `specs/2026-12-14-taskwarrior-data-model-design.md`; plans `plans/2026-12-14-velvet-1-rename.md` and `plans/2026-12-14-velvet-2-data-model.md`):
+- **Names:**
+  - Crates `velvet-core`, `velvet-cli` (binary `velvet`), `velvet-server`, `velvet-wasm`, `velvet-strength` and `velvet-mobile`.
+  - The Android app id `app.velvettasks`, and the setup-code scheme `velvettasks://`.
+  - Images `velvet-server` and `velvet-web`; server data dir `/var/lib/velvet-server`.
+  - The compose service names stay `server` and `web`.
+  - Each client moves its old data once on first start: the CLI moves `prio-cli` to `velvet-cli`; the server renames its DB; the web app copies the `prio` IndexedDB into `velvet` and deletes it after verifying.
+  - `tool/check-no-prio.sh` (in CI) fails on any new "prio" outside history and migration code.
+- **Data model:**
+  - Repeats are TaskChampion 3.2.0 iterative `fixed+` tasks (`iter`, `iter_type`, parsed by `text2rrule =0.1.2`, the version TaskChampion pins). A missed repeat skips forward instead of piling up.
+  - Velvet's keys are `velvet_<key>` UDAs instead of dotted `prio.<key>`. List and settings records carry `velvet_kind`.
+  - The schema-3 migration runs on open and after sync. A stale replica stamps its migration at the epoch, or at its latest unsynced edit, so real edits made elsewhere win.
+- **Taskwarrior:**
+  - Taskwarrior JSON export and import: `velvet export --taskwarrior`, `velvet import-taskwarrior`, and Settings → Data on web and Android.
+  - `velvet taskwarrior` writes an include that hides Velvet records from `task all`, `task export all` and `task tags`. A bare `task export`, `count` or `stats` still counts them; that's per spec.
+  - The minimum is **Taskwarrior 3.6**. Legacy `recur` is not supported, except that a list rename or delete includes its templates.
+  - `tool/taskwarrior/roundtrip.sh`, plus the CI job `taskwarrior-roundtrip`, prove the round-trip against real TW 3.6.0.
+- **Runbook:** `docs/upgrading-from-prio.md`, the owner's step-by-step upgrade from 0.7 with backups first and a rollback. It was rehearsed end to end with real v0.7.0 binaries.
+
+**Next, in order (confirm with the owner first):**
+1. **Release Velvet (0.8.0) and migrate the owner. Ask before each step** (tag, release, compose PR, deploy, touching the Pixel):
+   - Bump `pubspec.yaml` and the compose pins (they still say 0.7.0, M5), then tag.
+   - The owner's compose PR renames the images, mounts the existing volume at `/var/lib/velvet-server` and keeps the ntfy setup (see "State of the world").
+   - Then the owner follows `docs/upgrading-from-prio.md` with you. Every 0.7 device syncs first. The owner runs anything that touches the sync key.
+   - The Pixel gets a new app (`app.velvettasks`); it is not an update of `app.prio`. Pair it by setup code, then retire the Prio app.
+   - Not yours to change: the owner's infrastructure names (`prio.ts.rooday.com`, the compose repo's service names).
+2. **Upstream TaskChampion PR (ask first).** A local draft, unpushed and unsigned, adds `Replica::set_time_zone(Option<rrule::Tz>)`, so iterative repeats compute in the user's zone, not UTC.
+   - It is in `C:\Users\<you>\Code\worktrees\tc-tz` on branch `iter-timezone` (head `72c7695aa`), with the PR text in an untracked `PR.md`.
+   - Its `.cargo/config` symlink breaks cargo on Windows; build it in WSL.
+3. **The brief's next items** (brief review, "Top 5 next"; items 1 and 2 are now done):
+   - **Microsoft To Do import.** Microsoft retires the app on June 30, 2027.
+   - **Basic UI gaps:** Today and upcoming views, search, quick add, priority and tags.
+   - **Sync honesty fixes D8–D11:** the web's silent failures and undo, and a confirm before dropping unsynced changes.
+   - Still open for the owner: brief-review questions 4–6 (the stock sync server, desktop or iOS first, the brief's own open questions).
+4. **Cleanup of the superpowers docs in the repo.** The owner dislikes them there (`docs/superpowers/`); ask how they want it before moving anything.
+5. **Billing still waits for the owner** (below, unchanged).
+
+**Follow-ups from #36 (none blocking):**
+- Date-typed UDAs are imported as ISO text (M6).
+- A completed repeat that has only a deadline shows its successor at once, but the snackbar says "will reappear on its next scheduled day".
+- Repeats made in Taskwarrior show no repeat icon in list rows, only the read-only "Repeats: …" line in the editor.
+- Accepted limits, listed in #36's body:
+  - a fresh device migrating "now" can beat an unsynced 0.7 CLI (the runbook guards this);
+  - a successor can show a day early, but only between zone pairs exactly 24h apart;
+  - if the web copy of the old IndexedDB fails, `prio` is kept and nothing is said.
+- Known flakes: webkit `dnd.spec.ts:111`; Maven Central 429 in the emulator jobs.
+- **`android-emulator (instant-sync)` was flaky from its first PR (#34); fixed in #36.** On CI's emulator the launcher hangs: it raises "isn't responding" dialogs, or keeps the input focus itself under the app on screen, and `adb shell input text` went to it instead of the field (answering "Wait" leaves it hung). `e2e.sh`'s `focus_on <package>` now waits for the app to have the input focus (`dumpsys window` `mCurrentFocus`), force-stopping another app's ANR dialog or the home app when either holds it. Use it before any new adb typing. (A keyboard-app theory came first and was wrong; the device log in the `android-logs-*` artifact is where the answer was.) The scenario also prints progress lines now.
+- **Possible WebKit race, worth a look:** `account-settings.spec.ts:420` ("a history mismatch: use the server's tasks after a confirmation") failed twice in a row on WebKit in one CI round and passed in every other round. The page read "Synced just now" with **both** tasks still listed after "Replace this device's tasks", so the device's unsynced task survived the replace. Pre-existing code (only renamed in #36). Its trace is in CI run 49593092596's `playwright-report-webkit` artifact (while GitHub keeps it); to reproduce, run the test on WebKit with `--repeat-each`.
+- **License:** `about.toml` now accepts **MPL-2.0**, only for `text2rrule` (file-level copyleft, GPL-compatible, no "Incompatible With Secondary Licenses" notice). The owner asked whether it conflicts with a paid hosted service: it doesn't (MPL has no network clause; obligations only cover distributing text2rrule's own files). Still worth a lawyer's look at the whole dependency list before the LLC launch.
+- `jq` isn't installed in Git Bash on the owner's machine; use `gh --jq`.
+
+**Working notes from this round:**
+- **1Password signing failed for most of the session** ("failed to fill whole buffer"). Commits went in unsigned per CLAUDE.md and were re-signed with `git rebase --exec 'git commit --amend --no-edit -S' <last-signed>` before the push. Check signatures with `git cat-file -p <sha> | grep -c gpgsig`. Don't trust a subagent's claimed base: find the last signed commit yourself.
+- **Never run two committing subagents on one branch.** One agent's commit swept in another's staged file.
+- **Parity tests need real Taskwarrior.** Run them in WSL: `CARGO_TARGET_DIR=$HOME/velvet-target cargo test -p velvet-core --test iter_parity`. The Docker images are `velvet-tw:3.6.0` and `velvet-tw:3.5`.
+- **Playwright time-dependent tests** must use the real clock, since repeats are computed by the core.
 
 ## Next: after 0.7.0; billing waits
 
@@ -58,7 +115,7 @@ Confirm the order with the owner before starting.
   - The release process is in `apps/mobile/README.md` → "Each release" and the root README → Deployment:
     1. Bump `pubspec.yaml`. The number after `+` must increase.
     2. Merge.
-    3. Push a signed `vX.Y.Z` tag to `public`. The `android-release` job then builds the APKs from the signing secrets in the repo.
+    3. Push a signed `vX.Y.Z` tag to `origin`. The `android-release` job then builds the APKs from the signing secrets in the repo.
 - **The owner's deployment** runs on the owner's server, behind Traefik, and is tailnet-only.
   - **Sync server:** `https://prio.ts.rooday.com/sync`, moved there from `prio.rooday.com` this session with its data intact. `prio.rooday.com` is reserved for the public website. That site is a separate private repo, which another agent is building from its own handoff. It isn't this agent's job.
   - **Web app:** `https://prio.ts.rooday.com`.
@@ -91,7 +148,7 @@ Confirm the order with the owner before starting.
   - `Medium_Phone_API_36.0` (AVD folder `Medium_Phone.avd`) for everyday work. It has 4 GB RAM since 2026-12-10; the old config is backed up next to it as `config.ini.bak-2026-12-10`.
   - `prio-ci-34` (API 34, google_apis, x86_64, pixel_6, 2 GB, 2 cores, swiftshader) matches CI exactly. Use it to reproduce CI-only emulator failures, cold-booted with `-wipe-data`. It's how this session's hang was found.
 - **Local wasm build:** LLVM is installed (winget). In Git Bash: `export PATH="/c/Program Files/LLVM/bin:$PATH" CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar`, then `npm run wasm` in `apps/web`.
-- **Checkout:** the owner's main checkout is `C:\Users\<you>\Code\Prio-Client`, on `main` tracking `public` (since 2026-12-10; the `prio-main` worktree is gone). Do branch work in a worktree per branch under `C:\Users\<you>\Code\worktrees\`, made from it, and remove it once merged.
+- **Checkout:** the owner's main checkout is `C:\Users\<you>\Code\Prio-Client`, on `main` tracking `origin` (the `public` remote is gone since the repo became ROODAY/velvet on 2026-12-15). Do branch work in a worktree per branch under `C:\Users\<you>\Code\worktrees\`, made from it, and remove it once merged.
 - **Keystore:** `C:\Users\<you>\.prio\release.jks`. The signing config is the worktree's git-ignored `apps/mobile/android/key.properties`. If it's missing, ask the owner.
 
 ## Plan 6: the cleanup after 0.4.0 (release 0.5.0)
@@ -420,7 +477,7 @@ Minor items from plan 3's reviews, left for later (details in `.superpowers/sdd/
 
 Same as `handoff-phase4.md` → "Standing rules", plus:
 - **Keep `Prio-Client` on `main` and clean;** the owner uses it. `git pull` there is fine. Do branch work in worktrees under `C:\Users\<you>\Code\worktrees\`. Never use Agent `isolation: "worktree"` (it nests inside Prio-Client).
-- **Push only to `origin`** (github.com/ROODAY/prio; `public` is an alias for it), never to `archive` (the archived Prio-App/prio).
+- **Push only to `origin`** (github.com/ROODAY/velvet, formerly ROODAY/prio; old URLs redirect), never to `archive` (the archived Prio-App/prio). PRs are squash-merged, and `ci-ok` is a required check on `main`.
 - **Commits are signed.** Don't push unsigned commits.
 - **New dependencies need the owner's OK.**
 - **Never handle the sync key.**
