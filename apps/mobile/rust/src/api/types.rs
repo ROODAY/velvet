@@ -654,6 +654,9 @@ pub enum CommandDto {
     Undo,
     ImportGoogle { json: String },
     ExportJson,
+    ExportTaskwarrior,
+    PreviewTaskwarriorImport { json: String },
+    ImportTaskwarrior { json: String },
 }
 
 impl TryFrom<CommandDto> for Command {
@@ -696,6 +699,11 @@ impl TryFrom<CommandDto> for Command {
             CommandDto::Undo => Command::Undo,
             CommandDto::ImportGoogle { json } => Command::ImportGoogle { json },
             CommandDto::ExportJson => Command::ExportJson,
+            CommandDto::ExportTaskwarrior => Command::ExportTaskwarrior,
+            CommandDto::PreviewTaskwarriorImport { json } => {
+                Command::PreviewTaskwarriorImport { json }
+            }
+            CommandDto::ImportTaskwarrior { json } => Command::ImportTaskwarrior { json },
         })
     }
 }
@@ -734,6 +742,11 @@ impl From<Command> for CommandDto {
             Command::Undo => CommandDto::Undo,
             Command::ImportGoogle { json } => CommandDto::ImportGoogle { json },
             Command::ExportJson => CommandDto::ExportJson,
+            Command::ExportTaskwarrior => CommandDto::ExportTaskwarrior,
+            Command::PreviewTaskwarriorImport { json } => {
+                CommandDto::PreviewTaskwarriorImport { json }
+            }
+            Command::ImportTaskwarrior { json } => CommandDto::ImportTaskwarrior { json },
         }
     }
 }
@@ -748,6 +761,13 @@ pub struct ImportReportDto {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct TwImportPreviewDto {
+    pub new_tasks: u32,
+    pub already_present: u32,
+    pub unreadable: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum CommandOutputDto {
     Done,
     List(ListKeyDto),
@@ -757,6 +777,7 @@ pub enum CommandOutputDto {
     Undone(bool),
     Import(ImportReportDto),
     Export(String),
+    TwPreview(TwImportPreviewDto),
 }
 
 impl From<CommandOutput> for CommandOutputDto {
@@ -776,6 +797,11 @@ impl From<CommandOutput> for CommandOutputDto {
                 repeats: r.repeats,
             }),
             CommandOutput::Export(s) => CommandOutputDto::Export(s),
+            CommandOutput::TwPreview(p) => CommandOutputDto::TwPreview(TwImportPreviewDto {
+                new_tasks: p.new_tasks as u32,
+                already_present: p.already_present as u32,
+                unreadable: p.unreadable,
+            }),
         }
     }
 }
@@ -802,6 +828,13 @@ impl TryFrom<CommandOutputDto> for CommandOutput {
                 repeats: r.repeats,
             }),
             CommandOutputDto::Export(s) => CommandOutput::Export(s),
+            CommandOutputDto::TwPreview(p) => {
+                CommandOutput::TwPreview(core::tw_json::TwImportPreview {
+                    new_tasks: p.new_tasks as usize,
+                    already_present: p.already_present as usize,
+                    unreadable: p.unreadable,
+                })
+            }
         })
     }
 }
@@ -1414,6 +1447,9 @@ mod tests {
             CommandDto::Undo,
             CommandDto::ImportGoogle { json: "{}".into() },
             CommandDto::ExportJson,
+            CommandDto::ExportTaskwarrior,
+            CommandDto::PreviewTaskwarriorImport { json: "[]".into() },
+            CommandDto::ImportTaskwarrior { json: "[]".into() },
         ];
         for c in cmds {
             let core_cmd = core::engine::Command::try_from(c.clone()).unwrap();
@@ -1436,6 +1472,11 @@ mod tests {
                 repeats: vec!["Repeat test".into()],
             }),
             CommandOutputDto::Export("{}".into()),
+            CommandOutputDto::TwPreview(TwImportPreviewDto {
+                new_tasks: 1,
+                already_present: 2,
+                unreadable: vec!["index 3: no uuid".into()],
+            }),
         ];
         for o in outs {
             let core_out = core::engine::CommandOutput::try_from(o.clone()).unwrap();

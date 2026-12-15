@@ -10,6 +10,7 @@ use crate::model::{
 };
 use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, SyncOutcome};
+use crate::tw_json::TwImportPreview;
 use chrono_tz::Tz;
 use futures::channel::{mpsc, oneshot};
 use std::future::Future;
@@ -21,21 +22,59 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum Command {
-    CreateList { name: String },
-    RenameList { list: ListKey, name: String },
-    DeleteList { list: ListKey },
-    MoveList { list: ListKey, to_index: usize },
-    SetListSort { list: ListKey, sort: SortMode },
+    CreateList {
+        name: String,
+    },
+    RenameList {
+        list: ListKey,
+        name: String,
+    },
+    DeleteList {
+        list: ListKey,
+    },
+    MoveList {
+        list: ListKey,
+        to_index: usize,
+    },
+    SetListSort {
+        list: ListKey,
+        sort: SortMode,
+    },
     AddTask(NewTask),
-    UpdateTask { id: TaskId, patch: TaskPatch },
-    MoveTask { id: TaskId, to: MoveTo },
-    Complete { id: TaskId },
-    Uncomplete { id: TaskId },
-    DeleteTask { id: TaskId },
-    DeleteCompleted { list: ListKey },
+    UpdateTask {
+        id: TaskId,
+        patch: TaskPatch,
+    },
+    MoveTask {
+        id: TaskId,
+        to: MoveTo,
+    },
+    Complete {
+        id: TaskId,
+    },
+    Uncomplete {
+        id: TaskId,
+    },
+    DeleteTask {
+        id: TaskId,
+    },
+    DeleteCompleted {
+        list: ListKey,
+    },
     Undo,
-    ImportGoogle { json: String },
+    ImportGoogle {
+        json: String,
+    },
     ExportJson,
+    /// Every live task in `task export` format.
+    ExportTaskwarrior,
+    /// What importing this Taskwarrior export would add.
+    PreviewTaskwarriorImport {
+        json: String,
+    },
+    ImportTaskwarrior {
+        json: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -49,6 +88,7 @@ pub enum CommandOutput {
     Undone(bool),
     Import(ImportReport),
     Export(String),
+    TwPreview(TwImportPreview),
 }
 
 /// The [`VelvetError::InvalidInput`] message of a join that needs a mode:
@@ -1495,8 +1535,16 @@ where
 
 async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<CommandOutput> {
     use CommandOutput as O;
-    // Data from a newer Velvet is read, never changed: only the export works.
-    if store.needs_update() && !matches!(cmd, Command::ExportJson) {
+    // Data from a newer Velvet is read, never changed: only the exports and the
+    // import preview work.
+    if store.needs_update()
+        && !matches!(
+            cmd,
+            Command::ExportJson
+                | Command::ExportTaskwarrior
+                | Command::PreviewTaskwarriorImport { .. }
+        )
+    {
         return Err(VelvetError::UpdateRequired);
     }
     Ok(match cmd {
@@ -1536,6 +1584,13 @@ async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<C
         Command::Undo => O::Undone(store.undo().await?),
         Command::ImportGoogle { json } => O::Import(store.import_google(&json).await?),
         Command::ExportJson => O::Export(store.export_json().await?),
+        Command::ExportTaskwarrior => O::Export(store.export_taskwarrior().await?),
+        Command::PreviewTaskwarriorImport { json } => {
+            O::TwPreview(store.import_taskwarrior(&json, false).await?)
+        }
+        Command::ImportTaskwarrior { json } => {
+            O::TwPreview(store.import_taskwarrior(&json, true).await?)
+        }
     })
 }
 
@@ -2694,12 +2749,25 @@ mod tests {
             e.exec(Command::ExportJson).await,
             Ok(CommandOutput::Export(_))
         ));
+        assert!(matches!(
+            e.exec(Command::ExportTaskwarrior).await,
+            Ok(CommandOutput::Export(_))
+        ));
+        assert!(matches!(
+            e.exec(Command::PreviewTaskwarriorImport { json: "[]".into() })
+                .await,
+            Ok(CommandOutput::TwPreview(_))
+        ));
         // Writes and syncs say the same thing.
         let stop = |r: Result<CommandOutput>| {
             assert_eq!(r.unwrap_err(), VelvetError::UpdateRequired);
         };
         stop(e.exec(Command::AddTask(new_task("no"))).await);
         stop(e.exec(Command::Undo).await);
+        stop(
+            e.exec(Command::ImportTaskwarrior { json: "[]".into() })
+                .await,
+        );
         stop(e.exec(Command::CreateList { name: "no".into() }).await);
         let cfg = SyncConfig {
             // Never reached: the refusal comes first.

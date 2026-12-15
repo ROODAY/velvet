@@ -26,6 +26,7 @@ pub mod sync;
 pub mod taskwarrior;
 #[cfg(feature = "ts")]
 pub mod ts;
+pub mod tw_json;
 pub mod views;
 
 pub use error::{Result, VelvetError};

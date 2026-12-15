@@ -283,7 +283,20 @@ enum Cmd {
     ImportGoogle {
         file: PathBuf,
     },
-    Export,
+    /// Print every record as a Velvet backup, or with `--taskwarrior` the
+    /// tasks in `task export` format (without `id` and `urgency`).
+    Export {
+        #[arg(long)]
+        taskwarrior: bool,
+    },
+    /// Add the tasks of a `task export` file that are not here yet; tasks
+    /// already here are left as they are.
+    ImportTaskwarrior {
+        file: PathBuf,
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
+    },
     Reminders {
         #[arg(long, default_value_t = 24)]
         hours: i64,
@@ -827,10 +840,63 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 other => bail!("unexpected output: {other:?}"),
             }
         }
-        Cmd::Export => match exec(Command::ExportJson).await? {
-            CommandOutput::Export(s) => println!("{s}"),
-            other => bail!("unexpected output: {other:?}"),
-        },
+        Cmd::Export { taskwarrior } => {
+            let cmd = if taskwarrior {
+                Command::ExportTaskwarrior
+            } else {
+                Command::ExportJson
+            };
+            match exec(cmd).await? {
+                CommandOutput::Export(s) => println!("{s}"),
+                other => bail!("unexpected output: {other:?}"),
+            }
+        }
+        Cmd::ImportTaskwarrior { file, yes } => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            let CommandOutput::TwPreview(p) =
+                exec(Command::PreviewTaskwarriorImport { json: text.clone() }).await?
+            else {
+                bail!("unexpected output");
+            };
+            if !json {
+                println!(
+                    "{} new tasks, {} already here, {} unreadable.",
+                    p.new_tasks,
+                    p.already_present,
+                    p.unreadable.len()
+                );
+                for u in &p.unreadable {
+                    println!("  skipped {u}");
+                }
+            }
+            if !yes {
+                if !prompt::stdin_is_terminal() {
+                    bail!("Not asking without a terminal. Run again with --yes to import.");
+                }
+                let a = prompt::line(&format!("Add {} tasks? [y/N] ", p.new_tasks))?;
+                if !matches!(a.to_ascii_lowercase().as_str(), "y" | "yes") {
+                    println!("Nothing imported.");
+                    return Ok(());
+                }
+            }
+            let CommandOutput::TwPreview(done) =
+                exec(Command::ImportTaskwarrior { json: text }).await?
+            else {
+                bail!("unexpected output");
+            };
+            if json {
+                return print_json(&serde_json::json!({
+                    "added": done.new_tasks,
+                    "already_present": done.already_present,
+                    "unreadable": done.unreadable,
+                }));
+            }
+            println!(
+                "Added {} tasks; {} were already here.",
+                done.new_tasks, done.already_present
+            );
+        }
         Cmd::Reminders { hours } => {
             let from = Utc::now();
             if hours < 0 {

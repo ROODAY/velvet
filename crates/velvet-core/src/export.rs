@@ -22,7 +22,7 @@ impl<S: Storage> Store<S> {
             records.insert(uuid, Value::Object(rec));
         }
         let doc = json!({
-            "format": "prio-export",
+            "format": "velvet-backup",
             "version": 1,
             "exported_at": Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
             "records": records.into_values().collect::<Vec<_>>(),
@@ -56,7 +56,7 @@ mod tests {
         s.delete_task(b).await.unwrap();
 
         let v: Value = serde_json::from_str(&s.export_json().await.unwrap()).unwrap();
-        assert_eq!(v["format"], "prio-export");
+        assert_eq!(v["format"], "velvet-backup");
         assert_eq!(v["version"], 1);
         chrono::DateTime::parse_from_rfc3339(v["exported_at"].as_str().unwrap()).unwrap();
         let recs = v["records"].as_array().unwrap();
