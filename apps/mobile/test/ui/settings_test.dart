@@ -50,7 +50,7 @@ void main() {
 
     await tester.tap(source);
     await tester.pumpAndSettle();
-    expect(io.opened, [Uri.parse('https://github.com/ROODAY/prio')]);
+    expect(io.opened, [Uri.parse('https://github.com/ROODAY/velvet')]);
 
     await tester.tap(licenses);
     await tester.pumpAndSettle();
