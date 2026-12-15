@@ -446,8 +446,10 @@ Taskwarrior keeps working. Every run, `--print` included, makes a new token and
 removes the previous run's, which signs out the Taskwarrior that used it.
 
 **In the app**, open **Settings → Account and devices → Taskwarrior** and choose
-**Set up Taskwarrior**. After your password, it shows the three settings with
-Copy buttons. Add them to your taskrc, then run `task sync`.
+**Set up Taskwarrior**. After your password, it shows the three sync settings with
+Copy buttons (not the three lines that hide Velvet's records; get those from
+`velvet taskwarrior --print` if you want them). Add them to your taskrc, then
+run `task sync`.
 
 Copy the settings as they are. **The server URL must end in `/`**
 (`https://tasks.example.com/sync/s/<token>/`). Without it, Taskwarrior 3.4

@@ -32,6 +32,8 @@ ALLOW=(
   '(^|/)(Cargo\.lock|package-lock\.json|pubspec\.lock)$|||.'
   # Frozen data format: task data keys (prio.<key>), list/meta record markers, backup format id.
   '^crates/velvet-core/src/(keys|record|pairing|rejoin|views|export|reminders|migrate)\.rs$|||prio-(list|meta|export)'
+  # The round-trip suite checks the frozen list record status after Velvet repairs it.
+  '^tool/taskwarrior/roundtrip\.sh$|||"prio-list"'
   # Only the legacy module in keys.rs names the old prio.<key> data keys (for the schema 3 migration).
   '^crates/velvet-core/src/keys\.rs$|||"prio\.[a-z_]+";'
   # The frozen namespace uuid is derived from this URL.
