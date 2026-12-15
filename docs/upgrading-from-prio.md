@@ -14,26 +14,43 @@ only exist from that release on.
 Your compose stack means the `docker-compose.yml` and `.env` you run the
 server from. Run the commands below from its folder.
 
-## 1. Back up
+## 1. Sync, back up and export, while everything is still Prio 0.7
 
-Stop the server, copy the data volume, start it again. Keep this copy until
-step 8. Your volume name is `<project>_sync-data`; find it with
-`docker volume ls`. Prio's own file used `name: prio`, so it is normally
-`prio_sync-data`.
+Do all of this before you update anything. The first Velvet command or app
+that opens your data migrates it (step 6), and that can already happen in
+step 3. After that, these copies are the only way back to Prio 0.7.
 
-```sh
-docker compose stop server
-docker run --rm -v prio_sync-data:/data:ro -v "$PWD":/backup alpine \
-  tar czf /backup/prio-sync-backup.tar.gz -C /data .
-docker compose start server
-```
+1. **Sync every Prio 0.7 device, then stop editing there.**
+   - CLI: run `prio sync` on every machine you use it on. Windows and WSL
+     count as two.
+   - Android: open the Prio app and wait until it shows synced.
+   - Web: open each browser tab that has Prio, check that it shows synced,
+     then close every Prio tab.
 
-Before you go on, also export your tasks from a Prio 0.7 device (see the start
-of step 6): the first Velvet command or app that opens your data migrates it,
-which can already happen in step 3.
+   From here on, make no changes on a Prio 0.7 device. A change that isn't
+   synced yet when another device opens Velvet can be overwritten by the
+   migration.
+2. **Back up the server.** Stop it, copy the data volume, start it again. Keep
+   this copy until step 8. Your volume name is `<project>_sync-data`; find it
+   with `docker volume ls`. Prio's own file used `name: prio`, so it is
+   normally `prio_sync-data`.
 
-Also keep the 24 words somewhere safe, as always. Without them a backup of the
-server is useless.
+   ```sh
+   docker compose stop server
+   docker run --rm -v prio_sync-data:/data:ro -v "$PWD":/backup alpine \
+     tar czf /backup/prio-sync-backup.tar.gz -C /data .
+   docker compose start server
+   ```
+
+3. **Export your tasks from a Prio 0.7 device.** Use one of these:
+   - the old `prio` CLI: `prio export > prio-0.7-export.json`;
+   - the Android app: Export, in Settings;
+   - the web app: **Settings -> Data -> Export**.
+
+   You compare the migrated data against this file in step 6. If you use
+   Taskwarrior, also keep its own export: `task export > taskwarrior-before.json`.
+4. **Keep the 24 words somewhere safe,** as always. Without them a backup of
+   the server is useless.
 
 ## 2. Deploy the new server
 
@@ -92,7 +109,24 @@ cargo install --locked --path crates/velvet-cli
 
 The first `velvet` command moves your data folder `prio-cli` to `velvet-cli`
 by itself (it prints "Moved your data from ... to ..."), session and key
-included. Check it:
+included.
+
+**If you use Taskwarrior, do this before the first `velvet sync`:**
+
+1. Upgrade Taskwarrior to 3.6 or later, and check with `task --version`.
+   After the migration every repeat is a Taskwarrior `iterative` task, and
+   older versions fail on `task all` and `task export`.
+2. Run `velvet taskwarrior`. Prio 0.7's `prio taskwarrior` put a line
+   `include .../prio-cli/taskwarrior.rc`, under the comment
+   `# Prio sync (prio taskwarrior)`, in your taskrc. The folder is now
+   `velvet-cli`, and Taskwarrior refuses to run while an included file is
+   missing. `velvet taskwarrior` replaces that line, and its comment, with
+   the new one. It asks first; `--yes` skips the question. It also writes the
+   settings that hide Velvet's lists and settings from Taskwarrior's reports.
+3. Run `task diag`. It must run without a "Could not read include file"
+   error, and the include it lists must be the one in `velvet-cli`.
+
+Then open the data. This is the first migrating open, so step 1 must be done:
 
 ```sh
 velvet sync
@@ -110,17 +144,32 @@ If that says the package is not installed, delete `prio` (`prio.exe`) from
 that folder by hand. Do not delete the `prio-cli` data folder yourself before
 `velvet` has moved it.
 
-Agent tokens and Taskwarrior keep working: they talk to the same server and
-account. Only the environment variable of tokens is renamed `PRIO_TOKEN` to
-`VELVET_TOKEN`, `PRIO_DATA` to `VELVET_DATA`. Update scripts that set them.
+Agent tokens keep working: they talk to the same server and account. The
+CLI's environment variables are renamed. Update scripts that set them:
 
-## 4. Sign the web in again
+| Prio 0.7          | Velvet              |
+|-------------------|---------------------|
+| `PRIO_TOKEN`      | `VELVET_TOKEN`      |
+| `PRIO_DATA`       | `VELVET_DATA`       |
+| `PRIO_SERVER`     | `VELVET_SERVER`     |
+| `PRIO_CLIENT_ID`  | `VELVET_CLIENT_ID`  |
+| `PRIO_KEY`        | `VELVET_KEY`        |
+| `PRIO_KEY_FORMAT` | `VELVET_KEY_FORMAT` |
 
-The web app is served from the same domain, but sign in again on each browser
-you use: open `https://<your domain>`, choose **Sign in** and use your password
-and the 24 words, or **Set up with a code** from another signed-in device
-(**Settings -> Account and devices -> Set up another device**). Check that the
-lists match what the other devices show.
+The old names are not read any more. A script that sets only `PRIO_SERVER`,
+for example, gets "no server set".
+
+## 4. Open the web app
+
+The web app is served from the same domain. At its first load in a browser it
+copies that browser's Prio data (tasks and sign-in) to Velvet's own names,
+checks the copy, and only then deletes the Prio copy. A browser that was
+signed in to Prio normally stays signed in.
+
+If it shows the welcome screen instead, sign in again: choose **Sign in** and
+use your password and the 24 words, or **Set up with a code** from another
+signed-in device (**Settings -> Account and devices -> Set up another
+device**). Check that the lists match what the other devices show.
 
 ## 5. Install and pair the new Android app
 
@@ -136,7 +185,10 @@ next to Prio instead of updating it.
 3. In the new app choose **Set up with a code** and scan or paste it. No
    password or key to type.
 
-Leave Prio installed until step 8.
+From now on, don't use the Prio app: it is still a Prio 0.7 device. In it,
+list names read "Velvet list: ..." and repeats disappear, and a list renamed
+there is never picked up by Velvet. Uninstall it as soon as the Velvet app
+shows your tasks.
 
 ## 6. Let one device run the data migration
 
@@ -159,34 +211,30 @@ What the migration changes:
 - Subtasks gain Taskwarrior's `depends` link to their parent.
 - Every other key stays as it is.
 
-**Do the first two things before you update or open anything.** Opening
-Velvet on a device that still holds Prio 0.7 data migrates it, and the first
-sync uploads the result, so after that there is no Prio 0.7 copy left to go
-back to. Commands like `velvet sync` and `velvet show` open the data too.
+Opening Velvet on a device that still holds Prio 0.7 data migrates it, and
+the first sync uploads the result. After that there is no Prio 0.7 copy left
+to go back to, except the step 1 backup and export. Commands like
+`velvet sync` and `velvet show` open the data too. The order:
 
-1. **While every device is still on Prio 0.7,** back up the server folder: the
-   copy from step 1 is the one and only rollback point (make it now if you
-   haven't, or if you changed tasks since).
-2. **Export from a Prio 0.7 device,** with the old `prio` CLI:
-   `prio export > prio-0.7-export.json`, or the Prio app's Export (Settings
-   in the Android app, the account dialog in the web app). You compare the
-   migrated data against this file. If you have Taskwarrior, also keep a copy
-   of its own export (`task export > taskwarrior-before.json`).
-3. **Update every device** (steps 2, 3 and 5): the server, the web app, the
+1. **Step 1 comes first:** every Prio 0.7 device synced and no longer used,
+   the server backed up, the tasks exported.
+2. **Update every device** (steps 2, 3 and 5): the server, the web app, the
    CLI and the Android app. A Prio 0.7 device that syncs after the migration
    keeps writing old keys; Velvet fixes them after its next sync, but update
    those devices first.
-4. **The first device to open the data migrates it.** Make that the CLI: run
+3. **The first device to open the data migrates it.** Make that the CLI: run
    `velvet sync` and wait for it to finish. Then take a Velvet backup:
    `velvet export > velvet-backup.json` (format `velvet-backup`), and, if you
    use Taskwarrior, `velvet export --taskwarrior > velvet-taskwarrior.json`.
    The web and Android apps have a **Velvet backup** button in Settings.
-5. **Then open the other devices,** one at a time. A device whose local copy
+4. **Then open the other devices,** one at a time. A device whose local copy
    was never migrated migrates it as if it were the oldest, so edits from
-   already-migrated devices win when it syncs. Two devices that migrate in
+   already-migrated devices win when it syncs. The exception is a change it
+   made in Prio 0.7 and never synced: that keeps the time it was made. Two
+   devices that migrate in
    different time zones still end up with one copy, but one device at a time
    is the order to keep.
-6. **Check the migrated data against the Prio 0.7 export:**
+5. **Check the migrated data against the Prio 0.7 export:**
    - Lists: names and the number of tasks in each.
    - Repeats: they still repeat, and the next date is right.
    - Dates: compare a handful of tasks (`velvet show` and the app) with the
@@ -228,8 +276,8 @@ before the rename, so the Prio 0.7 server images apply to it again.
 
 Once every device you use has Velvet and the check passed:
 
-- uninstall the Prio app from the phone (its local copy is no longer needed;
-  your tasks are on the server and in Velvet);
+- uninstall the Prio app from the phone, if it is still there (its local copy
+  is no longer needed; your tasks are on the server and in Velvet);
 - remove the old `prio` binary (step 3);
 - after a few days without trouble, delete the step 1 backup and, if you want,
   the old `prio-cli` leftovers (`velvet` leaves a `prio-cli` folder alone only
