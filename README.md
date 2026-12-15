@@ -13,7 +13,7 @@ End-to-end encrypted sync. Self-hosted in minutes. Open source.
 [![Latest release](https://img.shields.io/github/v/release/ROODAY/velvet?label=release)](https://github.com/ROODAY/velvet/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
-[Website](https://velvet.rooday.com) · [Self-host](docs/self-hosting.md) · [Download](https://github.com/ROODAY/velvet/releases/latest) · [Contributing](CONTRIBUTING.md)
+[Website](https://velvettasks.app) · [Self-host](docs/self-hosting.md) · [Download](https://github.com/ROODAY/velvet/releases/latest) · [Contributing](CONTRIBUTING.md)
 
 <br>
 
