@@ -429,32 +429,7 @@ docker_() {
 }
 NTFY_STARTED=
 NTFY_KEEP=
-# On CI's emulator the keyboard app sometimes swallows `input text` for good
-# (bound to the field, never shown), so the scenario types with no input
-# method enabled: native and Flutter fields then take the key events
-# themselves. They must be off before a field takes focus (a Flutter field
-# focused with one keeps that session), and they are checked again before
-# each typing step. The cleanup turns them back on.
-IME_OFF=
-IME_DEFAULT=
-ime_off() {
-  local on i
-  on="$(adb_ shell ime list -s | tr -d '\r')" || on=
-  [ -n "$IME_DEFAULT" ] || IME_DEFAULT="$(adb_ shell settings get secure default_input_method | tr -d '\r')"
-  for i in $on; do
-    case " $IME_OFF " in *" $i "*) ;; *) IME_OFF="$IME_OFF $i" ;; esac
-    adb_ shell ime disable "$i" > /dev/null
-  done
-  [ -z "$(adb_ shell ime list -s | tr -d '\r')" ] || fail "couldn't turn the input methods off"
-}
-ime_restore() {
-  local i
-  for i in $IME_OFF; do "$ADB" -s "$DEVICE" shell ime enable "$i" > /dev/null 2>&1 || true; done
-  case "$IME_DEFAULT" in "" | null) ;; *) "$ADB" -s "$DEVICE" shell ime set "$IME_DEFAULT" > /dev/null 2>&1 || true ;; esac
-  return 0
-}
 instant_sync_cleanup() {
-  ime_restore
   [ -z "$NTFY_STARTED" ] || docker_ rm -f "$NTFY_NAME" > /dev/null 2>&1 || true
   [ -z "$NTFY_KEEP" ] || kill "$NTFY_KEEP" > /dev/null 2>&1 || true
   [ -z "$NTFY_STARTED" ] || "$ADB" -s "$DEVICE" reverse --remove "tcp:$NTFY_PORT" > /dev/null 2>&1 || true
@@ -512,6 +487,28 @@ tap_when() { # <attribute> <value>
   ui | grep -o -E '(text|content-desc|resource-id)="[^"]+"' >&2 || true
   fail "nothing with $1=\"$2\" on the screen"
 }
+# Waits (about 30 s) until the window with input focus is package $1's. On
+# CI's emulator the launcher hangs and keeps raising "isn't responding"
+# dialogs; one takes the input focus, so text typed then goes to it, not to
+# the field (and answering "Wait" leaves the launcher hung). Another app's
+# dialog is ended by force-stopping that app; it restarts when needed.
+focus_on() { # <package>
+  local w p
+  for _ in $(seq 30); do
+    w="$(adb_ shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r')" || w=
+    case "$w" in
+      *"Not Responding: $1"*) ;;
+      *"Not Responding: "*)
+        p="$(sed -E 's/.*Not Responding: ([A-Za-z0-9_.]+).*/\1/' <<< "$w")"
+        adb_ shell am force-stop "$p" > /dev/null 2>&1 || true
+        ;;
+      *"$1"*) return 0 ;;
+    esac
+    sleep 1
+  done
+  echo "the input focus: $w" >&2
+  return 1
+}
 # Empties the focused text field: select all, delete (a run of DEL key
 # events loses some of them in a Flutter field).
 clear_field() {
@@ -546,7 +543,6 @@ ntfy_phone() {
     sleep 3
   done
   [ -n "$opened" ] || fail "the ntfy app's Default server dialog didn't open"
-  ime_off
   tap_when resource-id "$NTFY_PKG:id/default_server_dialog_url"
   # Text typed before the field has focus is lost (CI's slow emulator: the
   # keyboard came up 4-9 s after the tap), so: tap, wait, clear, type, check,
@@ -554,15 +550,9 @@ ntfy_phone() {
   local url="http://127.0.0.1:$NTFY_PORT"
   local field="resource-id=\"$NTFY_PKG:id/default_server_dialog_url\""
   local typed=
-  for _ in $(seq 10); do
+  for _ in $(seq 8); do
     sleep 3
-    # Typing reaches the field only once the keyboard serves it; on CI's slow
-    # emulator it can still be bound to the screen behind the dialog.
-    for _ in $(seq 10); do
-      adb_ shell dumpsys input_method | grep -q "mServedView=.*default_server_dialog_url" && break
-      tap_node resource-id "$NTFY_PKG:id/default_server_dialog_url" || true
-      sleep 2
-    done
+    focus_on "$NTFY_PKG" || true
     clear_field
     adb_ shell input text "$url"
     sleep 2
@@ -572,7 +562,6 @@ ntfy_phone() {
   if [ -z "$typed" ]; then
     echo "the screen:" >&2
     ui | grep -o -E '(text|content-desc|resource-id|focused)="[^"]+"' >&2 || true
-    adb_ shell dumpsys input_method | grep -E "mInputShown|mServedView|mCurId" >&2 || true
     fail "couldn't type the server into the ntfy app"
   fi
   local saved=
@@ -606,7 +595,6 @@ phone_signin_ui() {
   phone_code
   tap_when content-desc "Set up with a code"
   sleep 2
-  ime_off
   tap_when class android.widget.EditText
   # Typed through adb: it stays out of the app's logs, but it is visible in
   # the host's process list while it is typed (a one-time, throwaway code).
@@ -616,6 +604,7 @@ phone_signin_ui() {
   local typed= t want="text=\"${PHONE_CODE//&/&amp;}\""
   for _ in $(seq 8); do
     sleep 3
+    focus_on "$APP_ID" || true
     clear_field
     adb_ shell "input text '$PHONE_CODE'"
     sleep 2
@@ -1037,7 +1026,6 @@ case "$SCENARIO" in
     SERVER_URL=http://127.0.0.1:8190
     PHONE_URL=http://10.0.2.2:8190
     new_account "$SERVER_URL"
-    ime_off
     ntfy_start
     ntfy_phone
     echo "instant_sync: ntfy app set up"
