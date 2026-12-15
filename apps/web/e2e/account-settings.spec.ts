@@ -30,7 +30,7 @@ function watchConsole(page: Page) {
 }
 
 /** The console lines that carry a secret. */
-const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /velvet:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
+const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /velvettasks:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
 
 test.beforeEach(async ({ freshPage }) => {
   consoleLines = [];

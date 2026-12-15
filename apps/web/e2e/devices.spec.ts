@@ -29,7 +29,7 @@ function watchConsole(page: Page) {
   });
 }
 
-const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /velvet:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
+const leaks = () => consoleLines.filter((l) => KEY_LIKE.test(l) || /velvettasks:\/\/pair/.test(l) || secrets.some((x) => l.includes(x)));
 
 test.beforeEach(async ({ freshPage }) => {
   consoleLines = [];
@@ -140,7 +140,7 @@ test("setup code renders a QR and a code that sets up another browser", async ({
   await setup.getByRole("button", { name: "Show a setup code" }).click();
 
   const field = setup.getByRole("textbox", { name: "Setup code" });
-  await expect(field).toHaveValue(/^velvet:\/\/pair\?/);
+  await expect(field).toHaveValue(/^velvettasks:\/\/pair\?/);
   const code = await field.inputValue();
   secrets.push(code);
   await expect(field).toHaveAttribute("readonly", "");

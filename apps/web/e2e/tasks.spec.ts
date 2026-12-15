@@ -148,7 +148,10 @@ test("repeating task completes with reappear message and Next chip", async ({ fr
 });
 
 test("successor appears after midnight", async ({ freshPage: page }) => {
-  const at = (h: number, m: number, d = 3) => new Date(2026, 11, d, h, m);
+  // The core stamps a completion with the real clock, and a repeat's next instance is the first one after that
+  // (Taskwarrior's fixed+ rule), so the days here are the real today and tomorrow.
+  const today = new Date();
+  const at = (h: number, m: number, d = 0) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + d, h, m);
   // The worker has its own clock that page.clock cannot reach: shift it with the test hook.
   // Note: `testNow` re-runs the day check itself, so this exercises checkDay (the rollover logic),
   // not the midnight timer that triggers it in real use.
@@ -159,12 +162,12 @@ test("successor appears after midnight", async ({ freshPage: page }) => {
   await page.clock.setFixedTime(at(23, 59));
   await openApp(page);
   await setNow(at(23, 59));
-  await addTask(page, "Daily", { when: { AllDay: "2026-12-03" }, repeat: daily });
+  await addTask(page, "Daily", { when: { AllDay: ymd(today) }, repeat: daily });
   const c = card(page);
   await expect(row(c, "Daily").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
   await row(c, "Daily").getByRole("button", { name: "Mark complete" }).click();
   await expect(rows(c)).toHaveCount(0);
-  await setNow(at(0, 1, 4));
+  await setNow(at(0, 1, 1));
   await expect(rowTitles(c)).toHaveText(["Daily"]);
   await expect(row(c, "Daily").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
 });

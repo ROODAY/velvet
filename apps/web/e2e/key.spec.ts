@@ -34,7 +34,7 @@ function watchConsole(page: Page) {
 
 /** The console lines that carry a secret (a word list counts by any run of three of its words). */
 const leaks = () =>
-  consoleLines.filter((l) => KEY_LIKE.test(l) || /velvet:\/\/pair/.test(l) || secrets.some((x) => l.includes(x) || wordRuns(x).some((r) => l.includes(r))));
+  consoleLines.filter((l) => KEY_LIKE.test(l) || /velvettasks:\/\/pair/.test(l) || secrets.some((x) => l.includes(x) || wordRuns(x).some((r) => l.includes(r))));
 const wordRuns = (s: string) => {
   const w = s.split(" ");
   return w.length < 24 ? [] : w.slice(0, -2).map((_, i) => w.slice(i, i + 3).join(" "));
