@@ -43,7 +43,7 @@ import {
 import { type PendingKey, clearAll, del, get, put, settings } from "./settings";
 import { createLiveStream } from "./liveStream";
 import { type PairCode, type Signed as NewSession, createSignIn } from "./signin";
-import { deleteLegacyDatabases } from "./legacyDb";
+import { migrateLegacyDatabases } from "./legacyDb";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
 const DB_NAME = "velvet";
@@ -92,7 +92,6 @@ export interface PortLike {
 
 /** Starts the engine (once per worker) and returns the connection handler. */
 export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) => void; ready: Promise<void> } {
-  deleteLegacyDatabases();
   type PortState = { visible: boolean; lastSeen: number };
   const ports = new Map<PortLike, PortState>();
 
@@ -711,6 +710,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   // Resolves once the engine is set up; rejects if setup fails.
   const ready: Promise<void> = (async () => {
     await init();
+    // Before the engine or the settings open anything: the databases of the old name move to Velvet's (legacyDb.ts).
+    await migrateLegacyDatabases().catch((e: unknown) => console.warn("velvet worker: the old databases were not moved", e));
     const startTz = currentTz();
     velvet = await VelvetWasm.open(DB_NAME, startTz);
     zone = tzTracker(
