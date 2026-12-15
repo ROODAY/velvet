@@ -6,8 +6,8 @@
 
 **Your tasks. Your server.**
 
-A simple, fast to-do app with end-to-end encrypted sync.<br>
-Android, web and command line. Self-hosted in minutes. Open source.
+A simple to-do app for your phone and browser that works with Taskwarrior.<br>
+End-to-end encrypted sync. Self-hosted in minutes. Open source.
 
 [![CI](https://github.com/ROODAY/velvet/actions/workflows/ci.yml/badge.svg)](https://github.com/ROODAY/velvet/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/ROODAY/velvet?label=release)](https://github.com/ROODAY/velvet/releases/latest)
@@ -30,10 +30,13 @@ Android, web and command line. Self-hosted in minutes. Open source.
 
 ## Why Velvet
 
+[Taskwarrior](https://taskwarrior.org) is powerful, but it lives in a terminal. Apps like Google Tasks are on every device, but your data sits on someone else's server. Velvet gives you a simple app for phone and browser, with encrypted sync you can host yourself, that works with Taskwarrior.
+
+- **Works with Taskwarrior.** Connect Taskwarrior 3.6 or later [as one more device](docs/self-hosting.md#taskwarrior), and changes sync both ways. Both are built on the same engine, [TaskChampion](https://github.com/GothenburgBitFactory/taskchampion). You don't need Taskwarrior to use Velvet.
 - **End-to-end encrypted sync.** Your devices encrypt every change with your encryption key before it leaves them. The server only stores ciphertext.
 - **Self-hosted, with accounts.** One Docker Compose file runs the web app and velvet-server behind automatic HTTPS. You sign in with an email and password, and your encryption key stays on your devices. Set up a phone or the CLI with a code or QR code from a signed-in device.
 - **Android, web and command line**, all built on the same Rust core.
-- **Works offline.** Every device keeps its own copy of your tasks and syncs when it's back online.
+- **Local first.** Every device keeps its own copy of your tasks, works offline, and syncs when it's back online.
 - **Everything a to-do app needs:** dates and times with reminders, repeats, subtasks, stars, deadlines, multiple lists, and light and dark themes.
 
 ## Coming from Google Tasks?
@@ -104,11 +107,20 @@ browser --+-- HTTPS --> your domain --+
 CLI ------+                           +-- /*      --> velvet-web (the web app)
 ```
 
+## Roadmap
+
+Not all of Taskwarrior's features are in Velvet's apps yet. Velvet keeps that data intact, so you can still use it from Taskwarrior.
+
+- **Next:** search, quick add, Today and Upcoming views, priorities and tags
+- **Later:** dependencies, annotations, filters and urgency, an iOS app
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, how to build and test each app, and the release process.
 
 ## License
+
+Velvet is an independent project. It isn't affiliated with or endorsed by the Taskwarrior project or Google.
 
 Velvet is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only).<br>
 Contributions require agreeing to the [Contributor License Agreement](CLA.md).
