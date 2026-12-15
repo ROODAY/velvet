@@ -874,9 +874,10 @@ case "$SCENARIO" in
     TEST=$!
     wait_marker "$LOG" E2E-PHONE-COMPLETED
     cli sync > /dev/null
-    # The successor is tomorrow's, so `show` hides it: count pending records.
-    OPEN="$(cli export --taskwarrior | grep '"description":"Repeater"' | grep -c '"status":"pending"' || true)"
-    [ "$OPEN" = 1 ] || { cli export --taskwarrior >&2; fail "expected one pending Repeater, got $OPEN"; }
+    # The successor is tomorrow's, so `show` hides it: count the open
+    # (`iterative`) records.
+    OPEN="$(cli export --taskwarrior | grep '"description":"Repeater"' | grep -c '"status":"iterative"' || true)"
+    [ "$OPEN" = 1 ] || { cli export --taskwarrior >&2; fail "expected one open Repeater, got $OPEN"; }
     wait "$TEST" || { cat "$LOG" >&2; fail "completed_repeating_one_successor"; }
     echo "completed_repeating_one_successor: ok"
     ;;

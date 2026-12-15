@@ -180,7 +180,7 @@ void main() {
   // ---- completed_repeating_one_successor: the CLI added "Repeater" (daily,
   // two days ago), synced, then completed it offline. The phone, which has
   // the open task from the server, completes it too and syncs; the host then
-  // syncs the CLI and counts the pending "Repeater" tasks. A `fixed+` repeat
+  // syncs the CLI and counts the open "Repeater" tasks. A `fixed+` repeat
   // skips the missed days, so the successor is tomorrow's, hidden from today's
   // lists until its day: the checks look at tomorrow's view.
   _syncTest('completed_repeating_one_successor', (tester) async {
