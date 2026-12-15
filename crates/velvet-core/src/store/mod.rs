@@ -193,7 +193,10 @@ impl<S: Storage> Store<S> {
         // sync tries again, and the reason is kept for `migration_error`.
         if synced.is_ok() && !self.newer {
             match self.migrate(false).await {
-                Ok(true) => self.refresh().await?,
+                Ok(true) => {
+                    self.migration_error = None;
+                    self.refresh().await?;
+                }
                 Ok(false) => self.migration_error = None,
                 Err(e) => self.migration_error = Some(e.to_string()),
             }
@@ -1222,6 +1225,35 @@ mod tests {
         a.sync_with(&mut sa, false).await.unwrap();
         // (the first of these pushes what the migration wrote; the second adds nothing)
         assert_eq!(a.replica.num_local_operations().await.unwrap(), 0, "{ops}");
+    }
+
+    /// A migrating pass that goes through clears the failure the last one
+    /// recorded.
+    #[tokio::test]
+    async fn a_migration_that_works_clears_the_last_error() {
+        use crate::keys::META_UUID;
+        let shared = Rc::new(RefCell::new(Shared::default()));
+        let mut s_old: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+        let mut s_new: Box<dyn Server> = Box::new(FakeServer(shared.clone()));
+        let mut old =
+            super::Store::open_bare(taskchampion::storage::inmemory::InMemoryStorage::new(), NY)
+                .await
+                .unwrap();
+        commit_legacy(
+            &mut old,
+            &[
+                (META_UUID, &legacy_meta()),
+                (Uuid::from_u128(1), &as_refs(&legacy_task("t"))),
+            ],
+        )
+        .await;
+        old.sync_with(&mut s_old, false).await.unwrap();
+        let mut new = mem_store_in(NY).await;
+        new.migration_error = Some("disk full".into());
+        new.sync_with(&mut s_new, false).await.unwrap();
+        let data = new.load_data(Uuid::from_u128(1)).await.unwrap().unwrap();
+        assert!(!has_legacy_key(&data));
+        assert_eq!(new.migration_error(), None);
     }
 
     async fn mem_store_in(
