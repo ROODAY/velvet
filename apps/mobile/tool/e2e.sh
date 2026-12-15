@@ -502,17 +502,16 @@ ntfy_phone() {
   adb_ install -r "$NTFY_APK" > /dev/null
   adb_ shell pm grant "$NTFY_PKG" android.permission.POST_NOTIFICATIONS > /dev/null
   adb_ shell am start -n "$NTFY_PKG/.ui.MainActivity" > /dev/null
-  # On CI's slow emulator the overflow menu sometimes drops the tap on
-  # Settings, so tap (reopening the menu if it closed) until it opens.
+  # On CI's slow emulator a tap on the overflow menu, or on its Settings
+  # item, is sometimes dropped, so act on what the screen shows until the
+  # app's Settings are open.
   local opened=
-  for _ in $(seq 5); do
-    in_ui 'text="Settings"' || tap_when content-desc "More options"
-    tap_when text Settings
-    for _ in $(seq 5); do
-      sleep 2
-      in_ui 'text="Default server"' && { opened=1; break; }
-    done
-    [ -n "$opened" ] && break
+  for _ in $(seq 20); do
+    if in_ui 'text="Default server"'; then opened=1; break
+    elif in_ui 'resource-id="io.heckel.ntfy:id/title"'; then tap_node text Settings || true
+    else tap_node content-desc "More options" || true
+    fi
+    sleep 2
   done
   [ -n "$opened" ] || fail "the ntfy app's Settings didn't open"
   tap_when text "Default server"
