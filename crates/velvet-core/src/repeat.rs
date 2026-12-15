@@ -290,7 +290,10 @@ mod tests {
         ];
         for r in rules {
             let text = r.to_iter(LA);
-            assert!(!text.contains("DTSTART") && !text.contains("WKST"), "{text}");
+            assert!(
+                !text.contains("DTSTART") && !text.contains("WKST"),
+                "{text}"
+            );
             assert_eq!(RepeatRule::from_iter(&text, LA), Some(r), "{text}");
             // TaskChampion's own parser takes what Velvet writes.
             crate::iter::parse_iter(&text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
@@ -301,7 +304,6 @@ mod tests {
         );
         assert_eq!(rule(Freq::Daily).to_iter(LA), "FREQ=DAILY;INTERVAL=1");
     }
-
 
     #[test]
     fn check_schedule_applies_the_save_rules() {
@@ -434,7 +436,10 @@ mod tests {
             end: RepeatEnd::On(d(2027, 1, 31)),
             ..rule(Freq::Daily)
         };
-        assert_eq!(r.to_iter(ny), "FREQ=DAILY;INTERVAL=1;UNTIL=20270201T045959Z");
+        assert_eq!(
+            r.to_iter(ny),
+            "FREQ=DAILY;INTERVAL=1;UNTIL=20270201T045959Z"
+        );
         let nz = chrono_tz::Pacific::Auckland;
         for tz in [ny, LA, nz] {
             assert_eq!(RepeatRule::from_iter(&r.to_iter(tz), tz), Some(r.clone()));
