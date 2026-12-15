@@ -279,6 +279,7 @@ impl<S: Storage> Store<S> {
             self.update_named_list(&mut ops, name, |r| r.deleted = true)
                 .await?;
         }
+        let now_dt = chrono::Utc::now();
         let n = norm(name);
         let affected: Vec<TaskRecord> = self
             .index
@@ -297,9 +298,11 @@ impl<S: Storage> Store<S> {
                 .ok_or_else(|| VelvetError::Corrupt(format!("task {} vanished", prev.id)))?;
             let mut rec = prev.clone();
             rec.status = TaskStatus::Deleted;
+            // Taskwarrior stamps `end` on delete when it is missing.
+            rec.completed_at.get_or_insert(now_dt);
             write_task_fields(&mut data, &rec, Some(&prev), self.tz, &mut ops);
         }
-        let now = encode_ts(chrono::Utc::now());
+        let now = encode_ts(now_dt);
         for (_, mut data) in self.recurring_templates(name).await? {
             data.update(STATUS, Some("deleted".to_string()), &mut ops);
             // Taskwarrior stamps `end` on delete when it is missing.
@@ -657,15 +660,6 @@ mod tests {
         )
         .await;
         let sub = add_raw(&mut s, &template("Old.sub")).await;
-        let done = add_raw(
-            &mut s,
-            &[
-                ("status", "completed"),
-                ("project", "Old"),
-                ("description", "x"),
-            ],
-        )
-        .await;
         let snap = (
             raw(&mut s, other).await,
             raw(&mut s, none).await,
@@ -681,7 +675,6 @@ mod tests {
                 raw(&mut s, sub).await
             )
         );
-        let _ = done;
     }
 
     #[tokio::test]
@@ -723,6 +716,36 @@ mod tests {
             );
         }
         assert!(after.contains(&("status".into(), "deleted".into())));
+    }
+
+    #[tokio::test]
+    async fn delete_list_sets_end_on_its_tasks() {
+        let mut s = mem_store(TZ).await;
+        let k = s.create_list("Old").await.unwrap();
+        let open = add_task(&mut s, "a", "Old").await;
+        let ended = add_raw(
+            &mut s,
+            &[
+                ("status", "pending"),
+                ("project", "Old"),
+                ("description", "b"),
+                ("end", "1600000000"),
+            ],
+        )
+        .await;
+        s.delete_list(&k).await.unwrap();
+        let m = raw(&mut s, open.0).await;
+        assert!(m.contains(&("status".into(), "deleted".into())));
+        let end = m
+            .iter()
+            .find(|(k, _)| k == "end")
+            .expect("end set")
+            .1
+            .clone();
+        assert!(end.parse::<i64>().unwrap() > 1_700_000_000);
+        let m = raw(&mut s, ended).await;
+        assert!(m.contains(&("status".into(), "deleted".into())));
+        assert!(m.contains(&("end".into(), "1600000000".into())));
     }
 
     #[tokio::test]
