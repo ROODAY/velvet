@@ -528,8 +528,15 @@ ntfy_phone() {
   local url="http://127.0.0.1:$NTFY_PORT"
   local field="resource-id=\"$NTFY_PKG:id/default_server_dialog_url\""
   local typed=
-  for _ in $(seq 8); do
+  for _ in $(seq 10); do
     sleep 3
+    # Typing reaches the field only once the keyboard serves it; on CI's slow
+    # emulator it can still be bound to the screen behind the dialog.
+    for _ in $(seq 10); do
+      adb_ shell dumpsys input_method | grep -q "mServedView=.*default_server_dialog_url" && break
+      tap_node resource-id "$NTFY_PKG:id/default_server_dialog_url" || true
+      sleep 2
+    done
     clear_field
     adb_ shell input text "$url"
     sleep 2
@@ -539,6 +546,7 @@ ntfy_phone() {
   if [ -z "$typed" ]; then
     echo "the screen:" >&2
     ui | grep -o -E '(text|content-desc|resource-id|focused)="[^"]+"' >&2 || true
+    adb_ shell dumpsys input_method | grep -E "mInputShown|mServedView|mCurId" >&2 || true
     fail "couldn't type the server into the ntfy app"
   fi
   local saved=
