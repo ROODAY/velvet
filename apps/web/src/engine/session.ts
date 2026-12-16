@@ -19,10 +19,14 @@ export function pendingOutcome(pending: string, old: string, aborted: boolean, n
 }
 
 /** The result of one attempt. `synced`: it went through (the state's `lastSyncedMs` moves). */
+/** What a rejoin did with this device's changes: records it added one to, and records that lost one. */
+export type Replayed = { applied: number; leftOut: number };
+
 export type Attempt = {
   status: SyncState["status"];
   synced?: boolean;
   applied?: number;
+  leftOut?: number;
   pendingUpload?: string | null;
   /** This device's pending key settled in this attempt (see `SyncState.keySettled`). */
   keySettled?: "adopted" | "dropped";
@@ -34,7 +38,7 @@ export type SessionDeps = {
   settings: Settings;
   syncSession(cfg: SessionConfig): Promise<unknown>;
   joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<unknown>;
-  rejoin(cfg: SessionConfig): Promise<{ applied: number }>;
+  rejoin(cfg: SessionConfig): Promise<Replayed>;
   me(server: string, token: string): Promise<Me>;
   pendingUpload(): Promise<string | null>;
   /** Whether `server` redirects elsewhere (see {@link isMoved}). */
@@ -108,9 +112,9 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
         dropped = true;
       } else {
         x = await adoptPending(s, x, pending);
-        const { applied } = await deps.rejoin(configOf(x));
+        const { applied, leftOut } = await deps.rejoin(configOf(x));
         await finishAdopted(s, x);
-        return { status: "idle", synced: true, keySettled: "adopted", ...(applied > 0 && { applied }) };
+        return { status: "idle", synced: true, keySettled: "adopted", ...(applied > 0 && { applied }), ...(leftOut > 0 && { leftOut }) };
       }
     }
     const last = await s.get("lastClientId");
@@ -134,12 +138,12 @@ export async function settleAborted(
   s: Settings,
   x: Signed,
   me: (server: string, token: string) => Promise<Me>,
-  adopt: (x: Signed, p: PendingKey) => Promise<number>,
-): Promise<{ outcome: "cancelled"; dropped: boolean } | { outcome: "adopted"; applied: number }> {
+  adopt: (x: Signed, p: PendingKey) => Promise<Replayed>,
+): Promise<{ outcome: "cancelled"; dropped: boolean } | ({ outcome: "adopted" } & Replayed)> {
   const p = await s.get("pendingKey");
   if (p === null) return { outcome: "cancelled", dropped: false };
   const now = await me(x.server, x.token);
-  if (pendingOutcome(p.client_id, p.old_client_id, true, now.client_id) === "adopt") return { outcome: "adopted", applied: await adopt(x, p) };
+  if (pendingOutcome(p.client_id, p.old_client_id, true, now.client_id) === "adopt") return { outcome: "adopted", ...(await adopt(x, p)) };
   await s.del("pendingKey");
   return { outcome: "cancelled", dropped: true };
 }
@@ -167,7 +171,7 @@ async function failed(deps: SessionDeps, x: Signed, e: unknown): Promise<Attempt
   if (body.code === "choose_join") return { status: "history_mismatch" };
   if (body.code === "no_tasks") return { status: "unknown_account" };
   const status = syncStatusFor(body.kind);
-  return status === "idle" ? { status, error: body } : { status };
+  return status === "error" ? { status, error: body } : { status };
 }
 
 /** Why the session route refused (the CLI's `rejected_why`): asks `me`. */

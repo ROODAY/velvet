@@ -245,11 +245,11 @@ impl VelvetWasm {
     }
 
     /// Replays this device's unsynced edits onto the account's new history
-    /// (after a key rotation): `{"changed": bool, "applied": n}`.
+    /// (after a key rotation): `{"changed": bool, "applied": n, "left_out": n}`.
     pub async fn rejoin(&self, cfg_json: String) -> Res<String> {
         let c = account::session_config(&cfg_json)?;
         let out = self.engine.rejoin(c.sync).await.map_err(js_err)?;
-        Ok(serde_json::json!({"changed": out.changed, "applied": out.applied}).to_string())
+        Ok(serde_json::json!({"changed": out.changed, "applied": out.applied, "left_out": out.left_out}).to_string())
     }
 
     /// `uploadToServer` through a session: `{"changed": bool}`.

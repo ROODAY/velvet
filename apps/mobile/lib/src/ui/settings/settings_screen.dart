@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../account/account_service.dart';
-import '../../account/signin.dart' show changesAdded;
+import '../../account/signin.dart' show changesReport;
 import '../../platform/platform_info.dart';
 import '../../rust/api/types.dart';
 import '../../state/settings.dart';
@@ -711,8 +711,9 @@ class _MismatchOfferState extends State<_MismatchOffer>
   Future<void> _resolve(JoinModeDto mode) async {
     final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final n = await run(() => scope.accounts.resolveSession(mode));
-    if (n != null && n > 0) showNote(messenger, changesAdded(n));
+    final r = await run(() => scope.accounts.resolveSession(mode));
+    final report = r == null ? null : changesReport(r.applied, r.leftOut);
+    if (report != null) showNote(messenger, report);
   }
 
   @override

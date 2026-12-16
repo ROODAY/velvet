@@ -12,6 +12,8 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "Syncing";
     case "offline":
       return "Offline. Changes will sync when you're back online";
+    case "error":
+      return "Couldn't sync. Velvet will try again.";
     case "rejected":
       return "The server refused this device's sync.";
     case "unknown_account":
@@ -41,9 +43,10 @@ export function syncText(s: SyncState, nowMs: number): string {
   }
 }
 
-/** A sync state that needs the person to act, shown in red. */
+/** A sync state that needs the person's attention, shown in red. */
 export const syncNeedsAction = (s: SyncState): boolean => {
   switch (s.status) {
+    case "error":
     case "rejected":
     case "unknown_account":
     case "history_mismatch":

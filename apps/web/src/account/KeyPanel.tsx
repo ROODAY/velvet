@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, Checkbox, FormControlLabel, TextField, Typography } from "@mui/material";
 import { type RotateOutcome, type SessionInfo, type SyncState, hasTaskwarrior } from "../engine/rpc";
-import { changesAdded } from "../engine/signin";
+import { changesReport } from "../engine/signin";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { CopyButton } from "./CopyButton";
 import { PasswordPrompt } from "./PasswordPrompt";
@@ -48,7 +48,7 @@ export function CancelRotation() {
   );
 }
 
-type Shown = { kind: "key"; words: string; raw: string } | { kind: "replaced"; words: string; applied: number; earlier: boolean; taskwarrior: boolean };
+type Shown = { kind: "key"; words: string; raw: string } | { kind: "replaced"; words: string; applied: number; leftOut: number; earlier: boolean; taskwarrior: boolean };
 
 /**
  * Settings → Account and devices → Encryption key: Show encryption key (behind the password: its 24 words and its
@@ -73,14 +73,14 @@ export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; con
   const [saved, setSaved] = useState(false);
   // A replacement's outcome is unknown: whether a Taskwarrior token was listed before it.
   const [unknown, setUnknown] = useState<{ taskwarrior: boolean } | null>(null);
-  const [finished, setFinished] = useState<{ applied: number; taskwarrior: boolean } | null>(null);
+  const [finished, setFinished] = useState<{ applied: number; leftOut: number; taskwarrior: boolean } | null>(null);
   // Bumped when the pending key settled: the account is read again.
   const [settles, setSettles] = useState(0);
   const [seen, setSeen] = useState(syncState);
   if (syncState !== seen) {
     setSeen(syncState);
     if (syncState.keySettled !== undefined) {
-      if (syncState.keySettled === "adopted") setFinished({ applied: syncState.applied ?? 0, taskwarrior: unknown?.taskwarrior ?? false });
+      if (syncState.keySettled === "adopted") setFinished({ applied: syncState.applied ?? 0, leftOut: syncState.leftOut ?? 0, taskwarrior: unknown?.taskwarrior ?? false });
       setUnknown(null);
       setSettles((n) => n + 1);
     }
@@ -109,7 +109,7 @@ export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; con
       return;
     }
     setSaved(false);
-    setShown({ kind: "replaced", words: r.words, applied: r.applied, earlier: r.earlier, taskwarrior });
+    setShown({ kind: "replaced", words: r.words, applied: r.applied, leftOut: r.leftOut, earlier: r.earlier, taskwarrior });
     onReplaced();
   };
 
@@ -134,7 +134,7 @@ export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; con
       {finished !== null && shown === null && (
         <Alert severity="info" onClose={() => setFinished(null)}>
           {FINISHED}
-          {finished.applied > 0 && ` ${changesAdded(finished.applied)}`}
+          {changesReport(finished) !== null && ` ${changesReport(finished)}`}
           {finished.taskwarrior && ` ${TASKWARRIOR_SIGNED_OUT}`}
         </Alert>
       )}
@@ -174,7 +174,7 @@ export function KeyPanel({ ready, confirmed, onReplaced }: { ready: boolean; con
             <CopyButton text={shown.words} />
           </Box>
           <Alert severity="warning">{SAVE_WORDS}</Alert>
-          {shown.applied > 0 && <Typography>{changesAdded(shown.applied)}</Typography>}
+          {changesReport(shown) !== null && <Typography>{changesReport(shown)}</Typography>}
           {shown.taskwarrior && <Typography>{TASKWARRIOR_SIGNED_OUT}</Typography>}
           <FormControlLabel control={<Checkbox checked={saved} onChange={(e) => setSaved(e.target.checked)} />} label="I've saved them" />
           <Box>

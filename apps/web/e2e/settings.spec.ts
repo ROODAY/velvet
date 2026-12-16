@@ -34,6 +34,20 @@ test("sync status offline then recovers", async ({ freshPage: page }) => {
   await expect(syncButton(page, /^Synced /)).toBeVisible();
 });
 
+test("a sync that fails for another reason says so, then recovers", async ({ freshPage: page }) => {
+  await page.addInitScript(noShared);
+  await openApp(page);
+  await syncNow(page);
+  await expect(syncButton(page, /^Synced /)).toBeVisible();
+  // A proxy in front of the server answers with a page of its own.
+  await page.route("**/sync/s/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<html>Sign in to the network</html>" }));
+  await syncNow(page);
+  await expect(syncButton(page, "Couldn't sync. Velvet will try again.")).toBeVisible();
+  await page.unroute("**/sync/s/**");
+  await syncNow(page);
+  await expect(syncButton(page, /^Synced /)).toBeVisible();
+});
+
 test("a disabled account says so", async ({ freshPage: page, sharedServer }) => {
   test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
   await openApp(page, { paired: false });

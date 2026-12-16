@@ -51,7 +51,7 @@ class SyncController extends ChangeNotifier {
 
   /// What the last attempt's adopted key added, and how a pending key
   /// settled: each told once (the snackbar), see [takeApplied].
-  int? _applied;
+  Replayed? _replayed;
   KeySettled? _keySettled;
 
   /// How many times a sync settled this device's pending key, and how the
@@ -124,12 +124,12 @@ class SyncController extends ChangeNotifier {
     return host;
   }
 
-  /// How many of this device's changes an adopted key's rejoin added (more
-  /// than none), once: the next call returns null.
-  int? takeApplied() {
-    final n = _applied;
-    _applied = null;
-    return n;
+  /// What an adopted key's rejoin did with this device's changes (when there
+  /// were any), once: the next call returns null.
+  Replayed? takeReplayed() {
+    final r = _replayed;
+    _replayed = null;
+    return r;
   }
 
   /// How this device's pending key settled in the last sync, once: the next
@@ -209,8 +209,8 @@ class SyncController extends ChangeNotifier {
     if (!_current(token)) return;
     if (a.synced) lastSynced = _clock.now();
     var tell = false;
-    if (a.applied > 0) {
-      _applied = a.applied;
+    if (a.applied > 0 || a.leftOut > 0) {
+      _replayed = (applied: a.applied, leftOut: a.leftOut);
       tell = true;
     }
     if (a.keySettled != null) {

@@ -22,11 +22,12 @@ import {
 } from "@mui/material";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { BUSY_TEXT, EngineError, type JoinMode, type RequestBody, type ServerInfo, type SignInStep } from "../engine/rpc";
-import { changesAdded } from "../engine/signin";
+import { changesReport } from "../engine/signin";
 import { foreignKeyWarning, ownSyncUrl } from "../lib/server";
 import { useEngine } from "../state/EngineProvider";
 import { useSnack } from "../tasks/Snackbar";
 import { Icon } from "../app/Icon";
+import { ExportButton } from "../settings/ImportExport";
 import { StrengthMeter, longEnough } from "./StrengthMeter";
 import { errorText } from "../lib/errorText";
 
@@ -160,7 +161,10 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     switch (next.step) {
       case "done":
         active.current = false;
-        if (next.applied > 0) snack(changesAdded(next.applied));
+        {
+          const report = changesReport(next);
+          if (report !== null) snack(report);
+        }
         onDone(next.applied);
         return;
       case "unconfirmed":
@@ -592,26 +596,45 @@ function OtherAccountStep({
   onCancel(): void;
   onChoose(choice: "add_local" | "remove_local"): void;
 }) {
+  const [removing, setRemoving] = useState(false);
   return (
-    <Dialog open onClose={busy ? undefined : onCancel} maxWidth="xs" fullWidth aria-labelledby="other-account-title">
-      <DialogTitle id="other-account-title">This device has tasks from another account</DialogTitle>
-      <DialogContent>
-        <Typography>{`The tasks on this device last synced with ${other ?? "another account"}. What should happen to them before you sign in to ${email}?`}</Typography>
-        {status}
-        {error}
-      </DialogContent>
-      <DialogActions sx={{ flexWrap: "wrap" }}>
-        <Button onClick={onCancel} disabled={busy}>
-          Cancel
-        </Button>
-        <Button disabled={busy} onClick={() => onChoose("remove_local")}>
-          Remove them from this device
-        </Button>
-        <Button variant="contained" disabled={busy} onClick={() => onChoose("add_local")}>
-          {`Add them to ${email}`}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <>
+      <Dialog open onClose={busy ? undefined : onCancel} maxWidth="xs" fullWidth aria-labelledby="other-account-title">
+        <DialogTitle id="other-account-title">This device has tasks from another account</DialogTitle>
+        <DialogContent>
+          <Typography>{`The tasks on this device last synced with ${other ?? "another account"}. What should happen to them before you sign in to ${email}?`}</Typography>
+          {status}
+          {error}
+        </DialogContent>
+        <DialogActions sx={{ flexWrap: "wrap" }}>
+          <Button onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+          <Button disabled={busy} onClick={() => setRemoving(true)}>
+            Remove them from this device
+          </Button>
+          <Button variant="contained" disabled={busy} onClick={() => onChoose("add_local")}>
+            {`Add them to ${email}`}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <ConfirmDialog
+        open={removing}
+        title="Remove this device's tasks?"
+        message={`This device's tasks are removed before you sign in to ${email}. Changes that never synced are lost. Export them first if you need them.`}
+        confirmLabel="Remove tasks"
+        destructive
+        onConfirm={() => {
+          setRemoving(false);
+          onChoose("remove_local");
+        }}
+        onClose={() => setRemoving(false)}
+      >
+        <Box sx={{ mt: 2 }}>
+          <ExportButton />
+        </Box>
+      </ConfirmDialog>
+    </>
   );
 }
 

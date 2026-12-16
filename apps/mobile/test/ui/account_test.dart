@@ -150,7 +150,9 @@ class _Clipboards {
 
   _Clipboards(WidgetTester tester) {
     final m = tester.binding.defaultBinaryMessenger;
-    m.setMockMethodCallHandler(const MethodChannel('app.velvettasks/tz'), (c) async {
+    m.setMockMethodCallHandler(const MethodChannel('app.velvettasks/tz'), (
+      c,
+    ) async {
       if (c.method == 'copySensitive') {
         sensitive.add((c.arguments as Map)['text'] as String);
       }
@@ -163,7 +165,10 @@ class _Clipboards {
       return null;
     });
     addTearDown(() {
-      m.setMockMethodCallHandler(const MethodChannel('app.velvettasks/tz'), null);
+      m.setMockMethodCallHandler(
+        const MethodChannel('app.velvettasks/tz'),
+        null,
+      );
       m.setMockMethodCallHandler(SystemChannels.platform, null);
     });
   }
@@ -440,7 +445,8 @@ void main() {
     await _openAccount(tester);
     await _tapText(tester, 'Show a setup code');
 
-    final code = 'velvettasks://pair?server=$testServer&grant=fake-grant&key=$testKey';
+    final code =
+        'velvettasks://pair?server=$testServer&grant=fake-grant&key=$testKey';
     expect(
       find.text(
         "Anyone with this code can sign in as you and read your tasks for the "
@@ -590,7 +596,10 @@ void main() {
   ) async {
     final engine = _engine()
       ..answer('keyWords', _words)
-      ..answer('rejoin', const RejoinDto(changed: true, applied: 3));
+      ..answer(
+        'rejoin',
+        const RejoinDto(changed: true, applied: 3, leftOut: 0),
+      );
     await _signedIn(tester, engine);
     await _openAccount(tester);
     await _tapText(tester, 'Replace encryption key');
@@ -847,7 +856,10 @@ void main() {
     );
     engine
       ..answer('me', _me(clientId: 'new-client'))
-      ..answer('rejoin', const RejoinDto(changed: true, applied: 2));
+      ..answer(
+        'rejoin',
+        const RejoinDto(changed: true, applied: 2, leftOut: 0),
+      );
     await _openSettings(tester);
     expect(
       find.text(
@@ -937,7 +949,10 @@ void main() {
     );
     engine
       ..answer('me', _me(clientId: 'new-client'))
-      ..answer('rejoin', const RejoinDto(changed: true, applied: 2));
+      ..answer(
+        'rejoin',
+        const RejoinDto(changed: true, applied: 2, leftOut: 0),
+      );
     await app.sync.syncNow(reason: 'interval');
     await tester.pumpAndSettle();
     const text =

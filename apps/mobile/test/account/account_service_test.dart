@@ -194,7 +194,9 @@ void main() {
     final r = await rig(session: false);
     await expectLater(
       r.service.me(),
-      throwsA(isA<VelvetException>().having((e) => e.kind, 'kind', 'signed_out')),
+      throwsA(
+        isA<VelvetException>().having((e) => e.kind, 'kind', 'signed_out'),
+      ),
     );
     expect(r.engine.accountCalls, isEmpty);
   });
@@ -214,12 +216,15 @@ void main() {
     r.engine.answer('me', me(id));
     r.engine.answer('rotatePrepare', pendingKey);
     r.engine.answer('rotateCommit', const CommittedDto.done(keyFormat: 2));
-    r.engine.answer('rejoin', const RejoinDto(changed: true, applied: 3));
+    r.engine.answer(
+      'rejoin',
+      const RejoinDto(changed: true, applied: 3, leftOut: 1),
+    );
     final out = await r.service.rotateKey(password);
     expect(out, isA<RotateDone>());
     final done = out as RotateDone;
     expect(done.words, 'words of $newKey');
-    expect(done.applied, 3);
+    expect(done.replayed, (applied: 3, leftOut: 1));
     expect(done.earlier, isFalse);
     expect(done.toString(), isNot(contains(newKey)));
     expect(r.engine.callsTo('checkPassword'), hasLength(1));
@@ -320,10 +325,13 @@ void main() {
   test('rotate abort settles an adopted replacement', () async {
     final r = await rig(pending: pendingKey);
     r.engine.answer('me', me(newId));
-    r.engine.answer('rejoin', const RejoinDto(changed: true, applied: 2));
+    r.engine.answer(
+      'rejoin',
+      const RejoinDto(changed: true, applied: 2, leftOut: 1),
+    );
     final out = await r.service.rotateAbort(password);
     expect(out, isA<AbortAdopted>());
-    expect((out as AbortAdopted).applied, 2);
+    expect((out as AbortAdopted).replayed, (applied: 2, leftOut: 1));
     expect(r.engine.callsTo('rotateAbort').single.args['password'], password);
     expect(r.backend.values['encryptionKey'], newKey);
     expect(r.settings.account!.clientId, newId);
@@ -420,16 +428,28 @@ void main() {
   test('pair code carries the key and the time it was received', () async {
     final r = await rig();
     final p = await r.service.pairCode();
-    expect(p.code, 'velvettasks://pair?server=$server&grant=fake-grant&key=$key');
+    expect(
+      p.code,
+      'velvettasks://pair?server=$server&grant=fake-grant&key=$key',
+    );
     expect(p.receivedAt, r.clock.now());
     expect(p.toString(), isNot(contains(key)));
   });
 
-  test('resolve rejoin returns the applied count', () async {
+  test('resolve rejoin returns what it added and left out', () async {
     final r = await rig();
-    r.engine.answer('rejoin', const RejoinDto(changed: true, applied: 4));
-    expect(await r.service.resolveSession(JoinModeDto.rejoin), 4);
-    expect(await r.service.resolveSession(JoinModeDto.merge), 0);
+    r.engine.answer(
+      'rejoin',
+      const RejoinDto(changed: true, applied: 4, leftOut: 1),
+    );
+    expect(await r.service.resolveSession(JoinModeDto.rejoin), (
+      applied: 4,
+      leftOut: 1,
+    ));
+    expect(await r.service.resolveSession(JoinModeDto.merge), (
+      applied: 0,
+      leftOut: 0,
+    ));
     final join = r.engine.callsTo('joinSession').single;
     expect(join.args['mode'], JoinModeDto.merge);
   });

@@ -113,6 +113,8 @@ struct World {
     c: Device,
     /// Records the replay changed (rejoin only).
     applied: usize,
+    /// Records that lost an edit (rejoin only).
+    left_out: usize,
 }
 
 impl World {
@@ -129,6 +131,7 @@ impl World {
             b,
             c,
             applied: 0,
+            left_out: 0,
         }
     }
 
@@ -155,7 +158,7 @@ impl World {
                 let ops = self.a.store.unsynced_operations().await.unwrap();
                 let edits = rejoin::collect(&ops);
                 let mut fresh = Device::new(&self.acct).await;
-                self.applied = fresh.store.replay(&edits).await.unwrap();
+                (self.applied, self.left_out) = fresh.store.replay(&edits).await.unwrap();
                 fresh.sync().await;
                 self.a = fresh;
             }
@@ -192,7 +195,7 @@ fn agreed(out: &Outcome) -> Shown {
     out[0][0].clone().expect("the task exists")
 }
 
-async fn older_loses(srv: &VelvetServer, mode: Mode) -> (Outcome, usize) {
+async fn older_loses(srv: &VelvetServer, mode: Mode) -> (Outcome, usize, usize) {
     let mut w = World::new(srv).await;
     let id = w.task("orig").await;
     w.a.retitle(id, "from A").await;
@@ -200,15 +203,15 @@ async fn older_loses(srv: &VelvetServer, mode: Mode) -> (Outcome, usize) {
     w.b.retitle(id, "from B").await;
     w.b.sync().await;
     w.a_online(mode).await;
-    (w.shown(&[id]), w.applied)
+    (w.shown(&[id]), w.applied, w.left_out)
 }
 
 #[tokio::test]
 async fn older_offline_edit_loses_to_newer_elsewhere() {
-    let ((plain, _), (rejoin, applied)) = both!(older_loses);
+    let ((plain, ..), (rejoin, applied, left_out)) = both!(older_loses);
     assert_eq!(agreed(&plain).title, "from B");
     assert_eq!(rejoin, plain);
-    assert_eq!(applied, 0);
+    assert_eq!((applied, left_out), (0, 1));
 }
 
 async fn newer_wins(srv: &VelvetServer, mode: Mode) -> (Outcome, usize) {

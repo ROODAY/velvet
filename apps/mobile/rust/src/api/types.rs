@@ -1291,11 +1291,13 @@ impl From<core::rotation::Committed> for CommittedDto {
     }
 }
 
-/// What `rejoin` did: `applied` is how many records got this device's edits.
+/// What `rejoin` did: `applied` is how many records got this device's edits,
+/// `left_out` how many lost one (the account's is newer, or it is gone).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RejoinDto {
     pub changed: bool,
     pub applied: u32,
+    pub left_out: u32,
 }
 
 /// Whether a session config's key opens the account's data.

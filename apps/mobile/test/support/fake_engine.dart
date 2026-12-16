@@ -585,7 +585,7 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<RejoinDto> rejoin(SessionConfigDto cfg) => _nextAsync(
     _cfgCall('rejoin', cfg),
-    () => const RejoinDto(changed: false, applied: 0),
+    () => const RejoinDto(changed: false, applied: 0, leftOut: 0),
   );
 
   @override

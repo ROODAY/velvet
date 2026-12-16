@@ -26,6 +26,7 @@ import {
   toErrorBody,
 } from "./rpc";
 import {
+  type Replayed,
   type SessionConfig,
   type Signed,
   adoptPending,
@@ -125,16 +126,17 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   // A sync's one-shot notices (a settled pending key, changes added) when its result was voided by a newer state: they
   // ride on the next state instead of being lost.
-  let carried: Pick<SyncState, "keySettled" | "applied"> = {};
+  let carried: Pick<SyncState, "keySettled" | "applied" | "leftOut"> = {};
 
   function setSyncState(next: SyncState) {
-    if (carried.keySettled !== undefined || carried.applied !== undefined) {
+    if (carried.keySettled !== undefined || carried.applied !== undefined || carried.leftOut !== undefined) {
       // Not onto a device that left its account: they'd be about a key it no longer has.
       if (next.status !== "local") {
         next = {
           ...next,
           ...(next.keySettled === undefined && carried.keySettled !== undefined && { keySettled: carried.keySettled }),
           ...(next.applied === undefined && carried.applied !== undefined && { applied: carried.applied }),
+          ...(next.leftOut === undefined && carried.leftOut !== undefined && { leftOut: carried.leftOut }),
         };
       }
       carried = {};
@@ -148,7 +150,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   const pendingUpload = async () => (await velvet.pendingUpload()) ?? null;
   const me = async (server: string, token: string) => JSON.parse(await VelvetWasm.me(server, token)) as Me;
-  const rejoin = async (cfg: SessionConfig) => JSON.parse(await velvet.rejoin(J(cfg))) as { applied: number };
+  const rejoin = async (cfg: SessionConfig): Promise<Replayed> => {
+    const out = JSON.parse(await velvet.rejoin(J(cfg))) as { applied: number; left_out: number };
+    return { applied: out.applied, leftOut: out.left_out };
+  };
   const joinSession = (cfg: SessionConfig, last: string | null, mode: JoinMode | null) => velvet.joinSession(J(cfg), last, mode);
   const newSession = async (json: Promise<string>) => JSON.parse(await json) as NewSession;
 
@@ -196,6 +201,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     if (epoch !== keyEpoch) {
       if (attempt.keySettled !== undefined) carried.keySettled = attempt.keySettled;
       if (attempt.applied !== undefined) carried.applied = attempt.applied;
+      if (attempt.leftOut !== undefined) carried.leftOut = attempt.leftOut;
       return;
     }
     if (attempt.error) console.error("velvet worker: sync failed", attempt.error);
@@ -203,6 +209,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       status: attempt.status,
       lastSyncedMs: attempt.synced ? Date.now() : syncState.lastSyncedMs,
       ...(attempt.applied !== undefined && { applied: attempt.applied }),
+      ...(attempt.leftOut !== undefined && { leftOut: attempt.leftOut }),
       ...(attempt.pendingUpload !== undefined && { pendingUpload: attempt.pendingUpload }),
       ...(attempt.keySettled !== undefined && { keySettled: attempt.keySettled }),
     });
@@ -285,7 +292,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     if (syncState.status === "syncing") return;
     const run = ++liveRun;
     let want: { server: string; token: string } | null = null;
-    if (syncState.status === "idle" && [...ports.values()].some((p) => p.visible)) {
+    if ((syncState.status === "idle" || syncState.status === "error") && [...ports.values()].some((p) => p.visible)) {
       const x = await signedSession(settings);
       if (x !== null && (await pushOn(x.server).catch(() => false)) && run === liveRun) want = { server: x.server, token: x.token };
     }
@@ -363,17 +370,17 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
    * The new key, after `rotateKey`'s commit (or a pending key's settle) went through: adopts it and rejoins. `retry`: the
    * rejoin failed, so the caller asks for a sync once its exclusive section ends (inside it the scheduler is off).
    */
-  async function adopt(x: Signed, p: PendingKey): Promise<{ applied: number; retry: boolean }> {
+  async function adopt(x: Signed, p: PendingKey): Promise<Replayed & { retry: boolean }> {
     const adopted = await adoptPending(settings, x, p);
     try {
-      const { applied } = await rejoin(configOf(adopted));
+      const replayed = await rejoin(configOf(adopted));
       await finishAdopted(settings, adopted);
       setSyncState({ status: "idle", lastSyncedMs: Date.now() });
-      return { applied, retry: false };
+      return { ...replayed, retry: false };
     } catch (e) {
       // The key is this device's now; the pending key stays, so the next sync rejoins again.
       console.error("velvet worker: the key was replaced, but this device couldn't switch to it yet", toErrorBody(e).kind);
-      return { applied: 0, retry: true };
+      return { applied: 0, leftOut: 0, retry: true };
     }
   }
 
@@ -395,8 +402,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           if (outcome === "adopt") {
             const r = await adopt(x, earlier);
             retry = r.retry;
-            const applied = r.applied;
-            return { outcome: "done", words: VelvetWasm.keyWords(earlier.key), applied, earlier: true };
+            return { outcome: "done", words: VelvetWasm.keyWords(earlier.key), applied: r.applied, leftOut: r.leftOut, earlier: true };
           }
           await del("pendingKey");
         }
@@ -426,7 +432,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         }
         const r = await adopt(x, p);
         retry = r.retry;
-        return { outcome: "done", words: VelvetWasm.keyWords(p.key), applied: r.applied, earlier: false };
+        return { outcome: "done", words: VelvetWasm.keyWords(p.key), applied: r.applied, leftOut: r.leftOut, earlier: false };
       }),
     );
     if (retry) syncNow();
@@ -662,7 +668,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           withSession(async (x) => {
             await VelvetWasm.rotateAbort(x.server, x.token, password);
             // (A failed rejoin is retried by the sync below.)
-            return settleAborted(settings, x, me, async (y, p) => (await adopt(y, p)).applied);
+            return settleAborted(settings, x, me, adopt);
           }),
         );
         const keySettled = settled.outcome === "adopted" ? "adopted" : settled.dropped ? "dropped" : undefined;
@@ -671,9 +677,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           lastSyncedMs: syncState.lastSyncedMs,
           ...(keySettled !== undefined && { keySettled }),
           ...(settled.outcome === "adopted" && settled.applied > 0 && { applied: settled.applied }),
+          ...(settled.outcome === "adopted" && settled.leftOut > 0 && { leftOut: settled.leftOut }),
         });
         syncNow();
-        const result: AbortOutcome = settled.outcome === "adopted" ? { outcome: "adopted", applied: settled.applied } : { outcome: "cancelled" };
+        const result: AbortOutcome = settled.outcome === "adopted" ? { outcome: "adopted", applied: settled.applied, leftOut: settled.leftOut } : { outcome: "cancelled" };
         return result;
       }
       case "deleteAccount": {
@@ -699,16 +706,16 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return null;
       case "resolveSession": {
         const mode = req.mode;
-        const applied = await exclusive(() =>
+        const { applied, leftOut } = await exclusive(() =>
           withSession(async (x) => {
             const cfg = configOf(x);
-            const n = mode === "Rejoin" ? (await rejoin(cfg)).applied : (await joinSession(cfg, await get("lastClientId"), mode), 0);
+            const replayed = mode === "Rejoin" ? await rejoin(cfg) : (await joinSession(cfg, await get("lastClientId"), mode), { applied: 0, leftOut: 0 });
             await joined(x);
-            return n;
+            return replayed;
           }),
         );
-        setSyncState({ status: "idle", lastSyncedMs: Date.now(), ...(applied > 0 && { applied }) });
-        return { applied };
+        setSyncState({ status: "idle", lastSyncedMs: Date.now(), ...(applied > 0 && { applied }), ...(leftOut > 0 && { leftOut }) });
+        return { applied, leftOut };
       }
       case "poke":
         if (req.reason === "focus") backgroundSync();

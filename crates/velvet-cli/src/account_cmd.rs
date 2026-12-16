@@ -69,6 +69,45 @@ pub fn changes_added(n: usize) -> String {
     }
 }
 
+/// "N changes from this device weren't added": a rejoin's other count.
+pub fn changes_left_out(n: usize) -> String {
+    if n == 1 {
+        "1 change from this device wasn't added: the account has a newer version, or deleted it."
+            .to_string()
+    } else {
+        format!(
+            "{n} changes from this device weren't added: the account has newer versions, or deleted them."
+        )
+    }
+}
+
+/// What a rejoin did with this device's changes: added, and left out.
+#[derive(Debug, Clone, Copy, Default)]
+struct Replayed {
+    applied: usize,
+    left_out: usize,
+}
+
+impl Replayed {
+    fn print(self) {
+        if self.applied > 0 {
+            println!("{}", changes_added(self.applied));
+        }
+        if self.left_out > 0 {
+            println!("{}", changes_left_out(self.left_out));
+        }
+    }
+}
+
+impl From<velvet_core::engine::RejoinOutcome> for Replayed {
+    fn from(o: velvet_core::engine::RejoinOutcome) -> Self {
+        Replayed {
+            applied: o.applied,
+            left_out: o.left_out,
+        }
+    }
+}
+
 /// How `velvet login` treats this device's tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoginMode {
@@ -190,7 +229,7 @@ fn other_account_answer(
     eprintln!("{OTHER_ACCOUNT_TITLE}");
     eprintln!("{body}");
     eprintln!("1. Add them to {email}");
-    eprintln!("2. Remove them from this device");
+    eprintln!("2. Remove them from this device (changes that never synced are lost)");
     eprintln!("3. Cancel");
     match prompt::line("Choose 1, 2 or 3 [3]: ")?.as_str() {
         "1" => Ok(Some(LocalTasks::Add)),
@@ -446,7 +485,7 @@ async fn signed_in(
         && account
             .as_ref()
             .is_some_and(|a| a.client_id != client_id && same_account(a, server, email));
-    let mut applied = 0;
+    let mut replayed = Replayed::default();
     let outcome = match args.mode {
         Some(LoginMode::Upload) => {
             let pending = engine.pending_upload().await?;
@@ -462,7 +501,7 @@ async fn signed_in(
         }
         Some(LoginMode::Join(JoinMode::Rejoin)) => {
             let out = engine.rejoin(cfg).await.map_err(explain)?;
-            applied = out.applied;
+            replayed = out.into();
             SyncOutcome {
                 changed: out.changed,
                 sent: false,
@@ -479,7 +518,7 @@ async fn signed_in(
         }
         None if rotated => {
             let out = engine.rejoin(cfg).await.map_err(explain)?;
-            applied = out.applied;
+            replayed = out.into();
             SyncOutcome {
                 changed: out.changed,
                 sent: false,
@@ -559,16 +598,15 @@ async fn signed_in(
             "email": email,
             "server": server.as_str(),
             "changed": outcome.changed,
-            "applied": applied,
+            "applied": replayed.applied,
+            "left_out": replayed.left_out,
         });
         if let Some(w) = words {
             v["words"] = serde_json::json!(w);
         }
         return print_json(&v);
     }
-    if applied > 0 {
-        println!("{}", changes_added(applied));
-    }
+    replayed.print();
     println!("Signed in as {email} on {}.", host_of(server));
     Ok(())
 }
@@ -766,22 +804,22 @@ pub async fn sync(
     }
     let cfg = SyncConfig::session(&s.server, &s.session, s.client_id, &s.key, s.format, false);
     let result = match mode {
-        None => engine.sync(cfg).await.map(|o| (o, 0)),
+        None => engine.sync(cfg).await.map(|o| (o, Replayed::default())),
         Some(SyncMode::Rejoin) => engine.rejoin(cfg).await.map(|o| {
             (
                 SyncOutcome {
                     changed: o.changed,
                     sent: false,
                 },
-                o.applied,
+                o.into(),
             )
         }),
         Some(SyncMode::KeepServer) => engine
             .join(cfg, last, Some(JoinMode::KeepRemote))
             .await
-            .map(|o| (o, 0)),
+            .map(|o| (o, Replayed::default())),
     };
-    let (outcome, applied) = match result {
+    let (outcome, replayed) = match result {
         Ok(o) => o,
         Err(e) => {
             if !s.from_env {
@@ -796,12 +834,11 @@ pub async fn sync(
         return print_json(&serde_json::json!({
             "changed": outcome.changed,
             "sent": outcome.sent,
-            "applied": applied,
+            "applied": replayed.applied,
+            "left_out": replayed.left_out,
         }));
     }
-    if applied > 0 {
-        println!("{}", changes_added(applied));
-    }
+    replayed.print();
     println!("{}", crate::sync_summary(&outcome));
     Ok(())
 }
@@ -1821,8 +1858,8 @@ pub async fn key_rotate_abort(engine: &Engine, dir: &Path, json: bool) -> Result
             format,
             key,
         } => {
-            let applied = finish_adopted(engine, &s, client_id, format, &key).await?;
-            return report_adopted(json, applied);
+            let replayed = finish_adopted(engine, &s, client_id, format, &key).await?;
+            return report_adopted(json, replayed);
         }
         Settled::Unknown(e) => bail!("{ROTATION_UNKNOWN} Try again when the server answers ({e})."),
         Settled::NeedsAbort => bail!("{ROTATION_UNKNOWN} Run `velvet key rotate --abort` again."),
@@ -2033,31 +2070,30 @@ const ROTATION_UNKNOWN: &str = "Your last `velvet key rotate` hasn't settled yet
 const ROTATION_NEEDS_ABORT: &str = "Your last `velvet key rotate` didn't finish. Run `velvet key rotate --abort` (it asks for your password) to drop it: until then this device's changes can't sync.";
 
 /// The replica's rejoin onto the history of a key adopted from a pending
-/// rotation: the number of this device's changes added.
+/// rotation: what it did with this device's changes.
 async fn finish_adopted(
     engine: &Engine,
     s: &Signed,
     client_id: Uuid,
     format: KeyFormat,
     key: &EncryptionKey,
-) -> Result<usize> {
+) -> Result<Replayed> {
     let cfg = SyncConfig::session(&s.server, &s.session, client_id, key, format, false);
     let moved = engine.rejoin(cfg).await.map_err(|e| {
         anyhow!("{ROTATION_FINISHED} It couldn't sync yet: {e}. Run `velvet sync --rejoin`.")
     })?;
-    Ok(moved.applied)
+    Ok(moved.into())
 }
 
-fn report_adopted(json: bool, applied: usize) -> Result<()> {
+fn report_adopted(json: bool, replayed: Replayed) -> Result<()> {
     if json {
         return print_json(&serde_json::json!({
             "finished_earlier_rotation": true,
-            "applied": applied,
+            "applied": replayed.applied,
+            "left_out": replayed.left_out,
         }));
     }
-    if applied > 0 {
-        println!("{}", changes_added(applied));
-    }
+    replayed.print();
     println!("{ROTATION_FINISHED}");
     Ok(())
 }
@@ -2099,8 +2135,8 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
             format,
             key,
         } => {
-            let applied = finish_adopted(engine, &s, client_id, format, &key).await?;
-            report_adopted(json, applied)?;
+            let replayed = finish_adopted(engine, &s, client_id, format, &key).await?;
+            report_adopted(json, replayed)?;
             if !json {
                 println!(
                     "Nothing else changed: run `velvet key rotate` again to replace it once more."
@@ -2231,11 +2267,10 @@ pub async fn key_rotate(engine: &Engine, dir: &Path, json: bool, yes: bool) -> R
             "key_format": format as u8,
             "words": words,
             "applied": moved.applied,
+            "left_out": moved.left_out,
         }));
     }
-    if moved.applied > 0 {
-        println!("{}", changes_added(moved.applied));
-    }
+    Replayed::from(moved).print();
     println!(
         "Replaced the encryption key. Your other devices are signed out: sign in on each with the new words."
     );
@@ -2269,6 +2304,18 @@ mod tests {
         assert_eq!(
             changes_added(3),
             "3 changes from this device were added after the key change."
+        );
+    }
+
+    #[test]
+    fn changes_left_out_counts() {
+        assert_eq!(
+            changes_left_out(1),
+            "1 change from this device wasn't added: the account has a newer version, or deleted it."
+        );
+        assert_eq!(
+            changes_left_out(3),
+            "3 changes from this device weren't added: the account has newer versions, or deleted them."
         );
     }
 

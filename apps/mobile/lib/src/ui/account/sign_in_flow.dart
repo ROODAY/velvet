@@ -24,10 +24,13 @@ import '../onboarding/mismatch_choices.dart'
         rejoinHelp,
         rejoinLabel;
 import '../common/inline_error.dart';
+import '../common/undo_snackbar.dart';
 import '../scope.dart';
+import '../settings/export.dart';
 import '../common/copy_secret.dart';
 import '../theme.dart';
 import 'code_entry.dart';
+import 'password_prompt.dart' show confirm;
 import 'strength_meter.dart';
 import 'words_grid.dart';
 
@@ -233,6 +236,24 @@ class _SignInFlowState extends State<SignInFlow> {
   ServerInfoDto? get _known =>
       _info != null && _info!.server == _server.text ? _info!.info : null;
 
+  /// "Remove them from this device", after a confirmation: changes that never
+  /// synced are lost.
+  Future<void> _removeLocal(String email) async {
+    final sure = await confirm(
+      context,
+      title: "Remove this device's tasks?",
+      message:
+          "This device's tasks are removed before you sign in to $email. "
+          'Changes that never synced are lost. Export them first if you need '
+          'them.',
+      confirmLabel: 'Remove tasks',
+      destructive: true,
+      extra: const ExportButton(),
+    );
+    if (!sure || !mounted) return;
+    _run((s) => s.continueWith(SignInChoice.removeLocal));
+  }
+
   void _cancelSignIn() {
     _active = false;
     unawaited(_scope.signIn.cancel());
@@ -240,12 +261,12 @@ class _SignInFlowState extends State<SignInFlow> {
 
   void _land(SignInStep next) {
     switch (next) {
-      case DoneStep(:final applied):
+      case DoneStep(:final applied, :final leftOut):
         _active = false;
-        if (applied > 0) {
-          ScaffoldMessenger.maybeOf(
-            context,
-          )?.showSnackBar(SnackBar(content: Text(changesAdded(applied))));
+        final report = changesReport(applied, leftOut);
+        if (report != null) {
+          final messenger = ScaffoldMessenger.maybeOf(context);
+          if (messenger != null) showNote(messenger, report);
         }
         widget.onDone(applied);
       case UnconfirmedStep():
@@ -641,9 +662,7 @@ class _SignInFlowState extends State<SignInFlow> {
               child: const Text('Cancel'),
             ),
             TextButton(
-              onPressed: _busy
-                  ? null
-                  : () => _run((s) => s.continueWith(SignInChoice.removeLocal)),
+              onPressed: _busy ? null : () => _removeLocal(email),
               child: const Text('Remove them from this device'),
             ),
             FilledButton(

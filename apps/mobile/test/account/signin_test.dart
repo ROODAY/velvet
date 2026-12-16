@@ -171,7 +171,7 @@ class SignInEngine extends FakeEngineApi {
   Future<RejoinDto> rejoin(SessionConfigDto cfg) async {
     log.add('rejoin');
     await super.rejoin(cfg);
-    return const RejoinDto(changed: true, applied: 3);
+    return const RejoinDto(changed: true, applied: 3, leftOut: 0);
   }
 
   @override
@@ -1257,6 +1257,20 @@ void main() {
       expect(
         changesAdded(3),
         '3 changes from this device were added after the key change.',
+      );
+    });
+    test('says what was left out', () {
+      expect(changesReport(0, 0), isNull);
+      expect(
+        changesReport(0, 1),
+        "1 change from this device wasn't added: the account has a newer "
+        'version, or deleted it.',
+      );
+      expect(
+        changesReport(1, 2),
+        '1 change from this device was added after the key change. '
+        "2 changes from this device weren't added: the account has newer "
+        'versions, or deleted them.',
       );
     });
   });

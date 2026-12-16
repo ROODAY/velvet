@@ -291,7 +291,9 @@ void main() {
       SyncStatus.rejected,
     );
     expect(
-      await after(const VelvetException('invalid_input', 'no', code: 'no_tasks')),
+      await after(
+        const VelvetException('invalid_input', 'no', code: 'no_tasks'),
+      ),
       SyncStatus.unknownAccount,
     );
     expect(
@@ -376,7 +378,7 @@ void main() {
     expect(n, 1);
   });
 
-  test('an adopted key is told once, with its applied changes', () async {
+  test('an adopted key is told once, with its changes', () async {
     final r = await rig(DeviceMode.synced);
     await r.secrets.pendingKey.write(
       const PendingKeyDto(clientId: 'uuid-2', oldClientId: accountId, key: 'n'),
@@ -391,7 +393,10 @@ void main() {
           keyFormat: 2,
         ),
       )
-      ..answer('rejoin', const RejoinDto(changed: true, applied: 3));
+      ..answer(
+        'rejoin',
+        const RejoinDto(changed: true, applied: 3, leftOut: 1),
+      );
     var changed = 0;
     r.sync.synced.listen((_) => changed++);
     await r.sync.syncNow();
@@ -399,8 +404,8 @@ void main() {
     expect(r.sync.lastSynced, r.clock.now());
     expect(r.sync.takeKeySettled(), KeySettled.adopted);
     expect(r.sync.takeKeySettled(), isNull);
-    expect(r.sync.takeApplied(), 3);
-    expect(r.sync.takeApplied(), isNull);
+    expect(r.sync.takeReplayed(), (applied: 3, leftOut: 1));
+    expect(r.sync.takeReplayed(), isNull);
     await Future<void>.delayed(Duration.zero);
     expect(changed, 1);
   });
@@ -508,7 +513,10 @@ void moveTests() {
 
   test('another refusal runs no move check', () async {
     final r = await rig(DeviceMode.synced);
-    r.engine.fail('syncSession', const VelvetException('history_mismatch', 'no'));
+    r.engine.fail(
+      'syncSession',
+      const VelvetException('history_mismatch', 'no'),
+    );
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.historyMismatch);
     expect(r.moveChecked, isEmpty);

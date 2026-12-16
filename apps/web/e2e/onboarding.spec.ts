@@ -587,6 +587,14 @@ test("signing in to a second account asks about this device's tasks", async ({ f
     await expect(ask.getByRole("button", { name: `Add them to ${second.email}` })).toBeVisible();
     await expect(ask.getByRole("button", { name: "Cancel" })).toBeVisible();
     await ask.getByRole("button", { name: "Remove them from this device" }).click();
+    // Asks first, with an export; Cancel goes back to the question.
+    const sure = a.getByRole("dialog", { name: "Remove this device's tasks?" });
+    await expect(sure.getByText("Changes that never synced are lost.", { exact: false })).toBeVisible();
+    await expect(sure.getByRole("button", { name: "Export" })).toBeVisible();
+    await sure.getByRole("button", { name: "Cancel" }).click();
+    await expect(sure).toBeHidden();
+    await ask.getByRole("button", { name: "Remove them from this device" }).click();
+    await sure.getByRole("button", { name: "Remove tasks" }).click();
     // The key step comes next; nothing is cleared until the key is verified.
     await settings.locator("input, textarea").and(settings.getByLabel("Encryption key")).fill(await wordsOf(b, second.password));
     await settings.getByRole("button", { name: "Continue" }).click();

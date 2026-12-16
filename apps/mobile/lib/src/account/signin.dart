@@ -146,20 +146,21 @@ final class UnconfirmedStep extends SignInStep {
 }
 
 /// Signed in. [applied]: this device's changes added after a key change (a
-/// rejoin), see [changesAdded].
+/// rejoin), [leftOut]: those it left out; see [changesReport].
 final class DoneStep extends SignInStep {
   final int applied;
-  const DoneStep(this.applied);
+  final int leftOut;
+  const DoneStep(this.applied, [this.leftOut = 0]);
 
   @override
   bool operator ==(Object other) =>
-      other is DoneStep && other.applied == applied;
+      other is DoneStep && other.applied == applied && other.leftOut == leftOut;
 
   @override
-  int get hashCode => Object.hash(DoneStep, applied);
+  int get hashCode => Object.hash(DoneStep, applied, leftOut);
 
   @override
-  String toString() => 'DoneStep($applied)';
+  String toString() => 'DoneStep($applied, $leftOut)';
 }
 
 /// What [SignIn.continueWith] answers a step with: [wordsSaved], [upload],
@@ -253,6 +254,23 @@ bool asksAboutOtherAccount({
 String changesAdded(int n) => n == 1
     ? '1 change from this device was added after the key change.'
     : '$n changes from this device were added after the key change.';
+
+/// "N changes from this device weren't added": what a rejoin left out.
+String changesLeftOut(int n) => n == 1
+    ? "1 change from this device wasn't added: the account has a newer "
+          'version, or deleted it.'
+    : "$n changes from this device weren't added: the account has newer "
+          'versions, or deleted them.';
+
+/// What a rejoin did with this device's changes, in words; null when there is
+/// nothing to say.
+String? changesReport(int applied, int leftOut) {
+  final said = [
+    if (applied > 0) changesAdded(applied),
+    if (leftOut > 0) changesLeftOut(leftOut),
+  ];
+  return said.isEmpty ? null : said.join(' ');
+}
 
 const _confirmOrPassword =
     "Couldn't sign in. Check your password, or confirm your email first.";
@@ -665,12 +683,13 @@ class SignIn {
   }) async {
     final cfg = _cfgOf(p);
     final last = p.cleared ? null : settings.lastClientId;
-    var applied = 0;
+    var done = const DoneStep(0);
     try {
       if (upload) {
         await engine.uploadSession(cfg);
       } else if (mode == JoinModeDto.rejoin) {
-        applied = (await engine.rejoin(cfg)).applied;
+        final r = await engine.rejoin(cfg);
+        done = DoneStep(r.applied, r.leftOut);
       } else {
         await engine.joinSession(cfg, last, mode);
       }
@@ -699,7 +718,7 @@ class SignIn {
       rethrow;
     }
     await _store(p, true);
-    return DoneStep(applied);
+    return done;
   }
 
   /// Rule 8: stores the sign-in, the session last, then the mode; then
@@ -844,7 +863,9 @@ class SignIn {
   /// step, with its error.
   Future<SignInStep> key(String text) => _run((p) async {
     if (p.step is! KeyStep) {
-      throw const _Stay(VelvetException('invalid_input', 'no key is asked for'));
+      throw const _Stay(
+        VelvetException('invalid_input', 'no key is asked for'),
+      );
     }
     ParsedKeyDto parsed;
     try {

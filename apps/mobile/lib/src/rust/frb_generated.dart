@@ -2809,11 +2809,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RejoinDto dco_decode_rejoin_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return RejoinDto(
       changed: dco_decode_bool(arr[0]),
       applied: dco_decode_u_32(arr[1]),
+      leftOut: dco_decode_u_32(arr[2]),
     );
   }
 
@@ -4003,7 +4004,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_changed = sse_decode_bool(deserializer);
     var var_applied = sse_decode_u_32(deserializer);
-    return RejoinDto(changed: var_changed, applied: var_applied);
+    var var_leftOut = sse_decode_u_32(deserializer);
+    return RejoinDto(
+      changed: var_changed,
+      applied: var_applied,
+      leftOut: var_leftOut,
+    );
   }
 
   @protected
@@ -5174,6 +5180,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.changed, serializer);
     sse_encode_u_32(self.applied, serializer);
+    sse_encode_u_32(self.leftOut, serializer);
   }
 
   @protected

@@ -237,12 +237,16 @@ void main() {
       final r = await rig(pending: pendingKey);
       r.engine
         ..answer('me', me(newId))
-        ..answer('rejoin', const RejoinDto(changed: true, applied: 2));
+        ..answer(
+          'rejoin',
+          const RejoinDto(changed: true, applied: 2, leftOut: 1),
+        );
       final a = await syncAttempt(r.deps);
       expect(a.status, SyncStatus.idle);
       expect(a.synced, isTrue);
       expect(a.keySettled, KeySettled.adopted);
       expect(a.applied, 2);
+      expect(a.leftOut, 1);
       expect(a.changed, isTrue);
       expect(r.log, ['me -@$server', 'rejoin $newId@$server']);
       final cfg =
@@ -605,7 +609,7 @@ void main() {
           (_) => r.backend
               .write('session', token2)
               .then<RejoinDto>(
-                (_) => const RejoinDto(changed: true, applied: 1),
+                (_) => const RejoinDto(changed: true, applied: 1, leftOut: 0),
               ),
         );
       expect((await syncAttempt(r.deps)).status, SyncStatus.signedOut);
@@ -781,7 +785,7 @@ void main() {
         me: (_, _) async => me(now),
         adopt: (_, p) async {
           adopted.add(p.clientId);
-          return 3;
+          return (applied: 3, leftOut: 1);
         },
       );
       return (out, adopted, r);
@@ -789,7 +793,13 @@ void main() {
 
     test('adopts a pending key whose replacement had gone through', () async {
       final (out, adopted, _) = await run(pendingKey, newId);
-      expect(out, isA<AbortAdopted>().having((o) => o.applied, 'applied', 3));
+      expect(
+        out,
+        isA<AbortAdopted>().having((o) => o.replayed, 'replayed', (
+          applied: 3,
+          leftOut: 1,
+        )),
+      );
       expect(adopted, [newId]);
     });
 

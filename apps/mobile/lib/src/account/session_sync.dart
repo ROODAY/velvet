@@ -169,15 +169,21 @@ Future<RejoinDto> rejoinAdopted(
   return r;
 }
 
+/// What a rejoin did with this device's changes: records it added one to, and
+/// records that lost one (the account's is newer, or it deleted it).
+typedef Replayed = ({int applied, int leftOut});
+
 /// The result of one attempt. [synced]: it went through (the last-synced
 /// time moves). [changed]: the engine changed. [applied]: how many of this
-/// device's changes an adopted key's rejoin added. [failure]: the error's
+/// device's changes an adopted key's rejoin added, [leftOut] how many it left
+/// out. [failure]: the error's
 /// kind or type, for a log line (never its message).
 class Attempt {
   final SyncStatus status;
   final bool synced;
   final bool changed;
   final int applied;
+  final int leftOut;
 
   /// With [SyncStatus.uploadPending]: the server the unfinished upload is
   /// for.
@@ -190,6 +196,7 @@ class Attempt {
     this.synced = false,
     this.changed = false,
     this.applied = 0,
+    this.leftOut = 0,
     this.pendingUpload,
     this.keySettled,
     this.failure,
@@ -202,6 +209,7 @@ class Attempt {
           synced: synced,
           changed: changed,
           applied: applied,
+          leftOut: leftOut,
           pendingUpload: pendingUpload,
           keySettled: k,
           failure: failure,
@@ -354,6 +362,7 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
           synced: true,
           changed: r.changed,
           applied: r.applied,
+          leftOut: r.leftOut,
           keySettled: KeySettled.adopted,
         );
     }
@@ -491,28 +500,28 @@ class AbortCancelled extends AbortSettled {
 
 /// The replacement had gone through: the pending key was adopted.
 class AbortAdopted extends AbortSettled {
-  final int applied;
-  const AbortAdopted({required this.applied});
+  final Replayed replayed;
+  const AbortAdopted(this.replayed);
 }
 
 /// After a successful `rotate/abort` (the server runs it after any commit
 /// still in flight, so `me` is final): settles this device's pending key.
 /// One whose replacement went through is adopted ([adopt], as a sync's
-/// settle: the key, then the rejoin; it returns the applied count); any
+/// settle: the key, then the rejoin; it returns what that did); any
 /// other is dropped. No pending key: cancelled.
 Future<AbortSettled> settleAborted(
   AppSettings s,
   SecretStore secrets,
   SignedSession x, {
   required Future<MeDto> Function(String server, String token) me,
-  required Future<int> Function(SignedSession x, PendingKeyDto p) adopt,
+  required Future<Replayed> Function(SignedSession x, PendingKeyDto p) adopt,
 }) async {
   final p = await secrets.pendingKey.read();
   if (p == null) return const AbortCancelled(dropped: false);
   final now = await me(x.server, x.token);
   if (pendingOutcome(p.clientId, p.oldClientId, true, now.clientId) ==
       PendingOutcome.adopt) {
-    return AbortAdopted(applied: await adopt(x, p));
+    return AbortAdopted(await adopt(x, p));
   }
   await secrets.pendingKey.delete();
   return const AbortCancelled(dropped: true);

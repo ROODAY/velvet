@@ -311,7 +311,10 @@ void main() {
           localTasks: 3,
         ),
       )
-      ..answer('rejoin', const RejoinDto(changed: true, applied: 3));
+      ..answer(
+        'rejoin',
+        const RejoinDto(changed: true, applied: 3, leftOut: 0),
+      );
     final app = await pumpVelvet(
       tester,
       engine,
@@ -717,5 +720,40 @@ void main() {
     await _tapText(tester, 'Cancel');
     expect(engine.callsTo('logout'), hasLength(1));
     expect(app.settings.mode, DeviceMode.welcome);
+  });
+
+  testWidgets('removing this device\'s tasks asks first', (tester) async {
+    final engine = _engine()..hasLocalDataResult = true;
+    final app = await pumpVelvet(
+      tester,
+      engine,
+      mode: DeviceMode.welcome,
+      lastClientId: '33333333-3333-4333-8333-333333333333',
+    );
+    app.settings.lastEmail = 'first@example.test';
+    await _tapText(tester, 'Sign in');
+    await _fill(tester, email: 'me@example.com');
+    await _tap(tester, _submit);
+    await _tapText(tester, 'Remove them from this device');
+    expect(find.text("Remove this device's tasks?"), findsOneWidget);
+    expect(
+      find.textContaining('Changes that never synced are lost.'),
+      findsOneWidget,
+    );
+    expect(find.text('Export'), findsOneWidget);
+    // Cancel goes back to the question, still unanswered.
+    await _tap(
+      tester,
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Cancel'),
+      ),
+    );
+    expect(find.text('Remove them from this device'), findsOneWidget);
+    // Confirmed: on to the key step; nothing is cleared before the key.
+    await _tapText(tester, 'Remove them from this device');
+    await _tapText(tester, 'Remove tasks');
+    expect(find.text('Remove them from this device'), findsNothing);
+    expect(engine.callsTo('clear'), isEmpty);
   });
 }

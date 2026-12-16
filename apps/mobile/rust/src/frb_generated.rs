@@ -2984,9 +2984,11 @@ impl SseDecode for crate::api::types::RejoinDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_changed = <bool>::sse_decode(deserializer);
         let mut var_applied = <u32>::sse_decode(deserializer);
+        let mut var_leftOut = <u32>::sse_decode(deserializer);
         return crate::api::types::RejoinDto {
             changed: var_changed,
             applied: var_applied,
+            left_out: var_leftOut,
         };
     }
 }
@@ -4125,6 +4127,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::RejoinDto {
         [
             self.changed.into_into_dart().into_dart(),
             self.applied.into_into_dart().into_dart(),
+            self.left_out.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5363,6 +5366,7 @@ impl SseEncode for crate::api::types::RejoinDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.changed, serializer);
         <u32>::sse_encode(self.applied, serializer);
+        <u32>::sse_encode(self.left_out, serializer);
     }
 }
 

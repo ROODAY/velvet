@@ -38,7 +38,7 @@ function fakes(initial: Partial<SettingsMap>, over: Partial<SessionDeps> = {}) {
     },
     rejoin: (cfg) => {
       log.push(`rejoin ${cfg.client_id} key=${cfg.key === NEW_KEY ? "new" : "old"}`);
-      return Promise.resolve({ applied: 2 });
+      return Promise.resolve({ applied: 2, leftOut: 1 });
     },
     me: () => {
       log.push("me");
@@ -61,6 +61,11 @@ describe("syncAttempt", () => {
     f.kv.delete("session");
     expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out" });
     expect(f.log).toEqual([]);
+  });
+
+  it("a failure with no status of its own is an error, not idle", async () => {
+    const f = fakes(signedIn, { syncSession: () => Promise.reject(new Error(JSON.stringify({ kind: "storage", message: "no" }))) });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "error", error: { kind: "storage", message: "no" } });
   });
 
   it("no account is local", async () => {
@@ -140,7 +145,7 @@ describe("syncAttempt", () => {
       { ...signedIn, pendingKey: { client_id: NEW_ID, old_client_id: ID, key: NEW_KEY } },
       { me: () => Promise.resolve({ ...me(NEW_ID), key_format: 2 }) },
     );
-    expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, keySettled: "adopted", applied: 2 });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, keySettled: "adopted", applied: 2, leftOut: 1 });
     expect(f.log).toEqual(["started", `rejoin ${NEW_ID} key=new`]);
     expect(f.kv.get("encryptionKey")).toBe(NEW_KEY);
     expect(f.kv.get("account")).toEqual({ email: "a@example.test", clientId: NEW_ID, keyFormat: 2 });
@@ -236,7 +241,7 @@ describe("settleAborted", () => {
       () => Promise.resolve(me(now)),
       (_x, p) => {
         adopted.push(p.client_id);
-        return Promise.resolve(3);
+        return Promise.resolve({ applied: 3, leftOut: 1 });
       },
     );
     return { out, adopted, kv: f.kv };
@@ -244,7 +249,7 @@ describe("settleAborted", () => {
 
   it("adopts a pending key whose replacement had gone through", async () => {
     const r = await run({ ...signedIn, pendingKey }, NEW_ID);
-    expect(r.out).toEqual({ outcome: "adopted", applied: 3 });
+    expect(r.out).toEqual({ outcome: "adopted", applied: 3, leftOut: 1 });
     expect(r.adopted).toEqual([NEW_ID]);
   });
 

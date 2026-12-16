@@ -8,7 +8,7 @@
 //! decides, against the server's current records, which of them to apply.
 //! Both are pure; [`crate::store::Store::replay`] applies the result.
 
-use crate::keys::{META_UUID, MODIFIED, decode_ts, encode_ts};
+use crate::keys::{END, ENTRY, META_UUID, MODIFIED, STATUS, decode_ts, encode_ts};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use taskchampion::Operation;
@@ -130,6 +130,24 @@ pub fn collect(ops: &[Operation]) -> Edits {
     e
 }
 
+/// What [`plan`] decided.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plan {
+    pub changes: Vec<Change>,
+    /// Records that get at least one of the device's edits.
+    pub applied: usize,
+    /// Records with at least one edit that isn't applied, so it is lost: the
+    /// server's value is newer, or the server no longer has the record. One
+    /// record can count here and in `applied`.
+    pub left_out: usize,
+}
+
+/// Whether leaving this edit out loses something the user did: not a stamp
+/// that only goes with another edit, nor a value changed back.
+fn is_a_loss(property: &str, edit: &Edit) -> bool {
+    property != ENTRY && property != END && edit.seen != edit.value
+}
+
 /// The changes that replay `edits` onto `server` (every record the fresh
 /// replica holds), and how many tasks and lists get at least one applied
 /// edit, a created record counting once. That count is the "N changes from
@@ -146,9 +164,10 @@ pub fn collect(ops: &[Operation]) -> Edits {
 /// same second goes to the server; a task without `modified` counts as
 /// older). A task that gets any edit also gets `modified`, never moved back.
 /// A task the device removed is removed if the server still has it.
-pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usize) {
+pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> Plan {
     let mut changes = Vec::new();
     let mut applied = 0;
+    let mut left_out = 0;
     let uuids: BTreeSet<Uuid> = edits
         .props
         .keys()
@@ -169,8 +188,17 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
                 applied += usize::from(counts);
                 (None, 0)
             }
-            None => continue,
+            None => {
+                // Deleted on both sides is no loss.
+                let deleted = props
+                    .get(STATUS)
+                    .is_some_and(|e| e.value.as_deref() == Some("deleted"));
+                let lost = counts && !deleted && props.iter().any(|(p, e)| is_a_loss(p, e));
+                left_out += usize::from(lost);
+                continue;
+            }
         };
+        let mut lost = false;
         let mut latest: Option<i64> = None;
         for (property, edit) in props {
             let apply = match task {
@@ -182,7 +210,9 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
                     } else if s == edit.seen.as_ref() {
                         true
                     } else {
-                        edit.at.timestamp() > server_modified
+                        let newer = edit.at.timestamp() > server_modified;
+                        lost |= !newer && is_a_loss(property, edit);
+                        newer
                     }
                 }
             };
@@ -195,6 +225,7 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
                 latest = latest.max(Some(edit.at.timestamp()));
             }
         }
+        left_out += usize::from(lost && counts);
         if let Some(latest) = latest {
             if task.is_some() && counts {
                 applied += 1;
@@ -213,13 +244,27 @@ pub fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usi
             changes.push(Change::Delete(*uuid));
         }
     }
-    (changes, applied)
+    Plan {
+        changes,
+        applied,
+        left_out,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    /// The changes and the added count ([`left_out`] has the third field).
+    fn plan(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> (Vec<Change>, usize) {
+        let p = super::plan(edits, server);
+        (p.changes, p.applied)
+    }
+
+    fn left_out(edits: &Edits, server: &HashMap<Uuid, TaskMap>) -> usize {
+        super::plan(edits, server).left_out
+    }
 
     const T: Uuid = Uuid::from_u128(1);
     const U: Uuid = Uuid::from_u128(2);
@@ -477,5 +522,72 @@ mod tests {
                 1
             )
         );
+    }
+
+    #[test]
+    fn edits_that_lose_to_the_server_are_counted_as_left_out() {
+        let e = edited_title(200);
+        let server = |m: &str| HashMap::from([(T, map(&[("description", "z"), (MODIFIED, m)]))]);
+        // The server's version is newer: the edit is lost.
+        assert_eq!(left_out(&e, &server("250")), 1);
+        // The device's is newer, or the server already has it: nothing lost.
+        assert_eq!(left_out(&e, &server("150")), 0);
+        let same = HashMap::from([(T, map(&[("description", "b"), (MODIFIED, "300")]))]);
+        assert_eq!(left_out(&e, &same), 0);
+        // The server no longer has the task.
+        assert_eq!(left_out(&e, &HashMap::new()), 1);
+    }
+
+    #[test]
+    fn left_out_counts_records_once_and_next_to_added_ones() {
+        let e = collect(&[
+            upd(T, "description", Some("a"), Some("b"), 200),
+            upd(T, "velvet_details", Some("a"), Some("b"), 200),
+            upd(T, "due", None, Some("5"), 200),
+            upd(U, "description", Some("x"), Some("y"), 200),
+        ]);
+        let server = HashMap::from([
+            (
+                T,
+                map(&[
+                    ("description", "z"),
+                    ("velvet_details", "z"),
+                    (MODIFIED, "300"),
+                ]),
+            ),
+            (U, map(&[("description", "x"), (MODIFIED, "300")])),
+        ]);
+        // T's title and details lose, its date is added; U's title is added.
+        assert_eq!(left_out(&e, &server), 1);
+        assert_eq!(plan(&e, &server).1, 2);
+    }
+
+    #[test]
+    fn what_nobody_would_miss_is_not_left_out() {
+        // Deleted on both sides.
+        let deleted = collect(&[
+            upd(T, "status", Some("pending"), Some("deleted"), 200),
+            upd(T, "end", None, Some("200"), 200),
+        ]);
+        assert_eq!(left_out(&deleted, &HashMap::new()), 0);
+        // Completed on both sides, a moment apart: only the stamps differ.
+        let completed = collect(&[
+            upd(T, "status", Some("pending"), Some("completed"), 200),
+            upd(T, "end", None, Some("200"), 200),
+        ]);
+        let server = HashMap::from([(
+            T,
+            map(&[("status", "completed"), ("end", "300"), (MODIFIED, "300")]),
+        )]);
+        assert_eq!(left_out(&completed, &server), 0);
+        // Changed and changed back.
+        let back = collect(&[
+            upd(T, "description", Some("a"), Some("b"), 200),
+            upd(T, "description", Some("b"), Some("a"), 201),
+        ]);
+        assert_eq!(left_out(&back, &HashMap::new()), 0);
+        // Velvet's own settings record.
+        let meta = collect(&[upd(META_UUID, "order", Some("a"), Some("b"), 200)]);
+        assert_eq!(left_out(&meta, &HashMap::new()), 0);
     }
 }

@@ -8,7 +8,7 @@ import type { Me } from "../core/generated/Me";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import { type SignInStep, toErrorBody } from "./rpc";
-import { type SessionConfig, pendingOutcome } from "./session";
+import { type Replayed, type SessionConfig, pendingOutcome } from "./session";
 import type { AccountRecord, Settings } from "./settings";
 
 /** A new session, as the core's `signup`, `login` and `redeem` give it. */
@@ -50,7 +50,7 @@ export type SignInDeps = {
   checkSessionKey(cfg: SessionConfig): Promise<"unlocks" | "no_data">;
   checkJoinSession(cfg: SessionConfig, last: string | null): Promise<JoinCheck>;
   joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<unknown>;
-  rejoin(cfg: SessionConfig): Promise<{ applied: number }>;
+  rejoin(cfg: SessionConfig): Promise<Replayed>;
   uploadSession(cfg: SessionConfig): Promise<unknown>;
   pendingUpload(): Promise<string | null>;
   /** This device holds a live task or list. */
@@ -62,6 +62,19 @@ export type SignInDeps = {
 /** "N changes from this device were added after the key change." */
 export function changesAdded(n: number): string {
   return n === 1 ? "1 change from this device was added after the key change." : `${n} changes from this device were added after the key change.`;
+}
+
+/** "N changes from this device weren't added": what a rejoin left out. */
+export function changesLeftOut(n: number): string {
+  return n === 1
+    ? "1 change from this device wasn't added: the account has a newer version, or deleted it."
+    : `${n} changes from this device weren't added: the account has newer versions, or deleted them.`;
+}
+
+/** What a rejoin did with this device's changes, in words; null when there is nothing to say. */
+export function changesReport({ applied = 0, leftOut = 0 }: { applied?: number; leftOut?: number }): string | null {
+  const said = [...(applied > 0 ? [changesAdded(applied)] : []), ...(leftOut > 0 ? [changesLeftOut(leftOut)] : [])];
+  return said.length > 0 ? said.join(" ") : null;
 }
 
 const CONFIRM_OR_PASSWORD = "Couldn't sign in. Check your password, or confirm your email first.";
@@ -358,10 +371,10 @@ export function createSignIn(deps: SignInDeps) {
   async function join(p: Pending, mode: JoinMode | "upload" | null): Promise<SignInStep> {
     const cfg = cfgOf(p);
     const last = p.cleared ? null : await lastClientId();
-    let applied = 0;
+    let replayed: Replayed = { applied: 0, leftOut: 0 };
     try {
       if (mode === "upload") await deps.uploadSession(cfg);
-      else if (mode === "Rejoin") applied = (await deps.rejoin(cfg)).applied;
+      else if (mode === "Rejoin") replayed = await deps.rejoin(cfg);
       else await deps.joinSession(cfg, last, mode);
     } catch (e) {
       const body = toErrorBody(e);
@@ -376,7 +389,7 @@ export function createSignIn(deps: SignInDeps) {
       throw e;
     }
     await store(p, true);
-    return { step: "done", applied };
+    return { step: "done", applied: replayed.applied, leftOut: replayed.leftOut };
   }
 
   /** Rule 8: stores the sign-in, the session last; then deletes a stale 0.3.x key and settles a pending key. */

@@ -389,12 +389,12 @@ class _VelvetAppState extends State<VelvetApp> {
   }
 
   /// After a sync: that a pending key replacement turned out to have gone
-  /// through (settled by the sync), and how many of this device's changes it
-  /// added, once (the web's `useChangesAddedNotice`).
+  /// through (settled by the sync), and what it did with this device's
+  /// changes, once (the web's `useChangesAddedNotice`).
   void _synced() {
     final settled = widget.sync.takeKeySettled();
-    final applied = widget.sync.takeApplied();
-    final added = applied != null && applied > 0 ? changesAdded(applied) : null;
+    final r = widget.sync.takeReplayed();
+    final added = r == null ? null : changesReport(r.applied, r.leftOut);
     final String text;
     if (settled == KeySettled.adopted) {
       text = added == null ? keyAdoptedText : '$keyAdoptedText $added';

@@ -18,6 +18,14 @@ describe("a newer Velvet's data", () => {
   });
 });
 
+describe("a sync that failed for another reason", () => {
+  it("says so, in red, instead of looking synced", () => {
+    const s = { status: "error", lastSyncedMs: 1 } as const;
+    expect(syncText(s, 2)).toBe("Couldn't sync. Velvet will try again.");
+    expect(syncNeedsAction(s)).toBe(true);
+  });
+});
+
 describe("the account statuses", () => {
   const at = (status: SyncState["status"]): SyncState => ({ status, lastSyncedMs: null });
   it("ask for action, except a key replacement in progress", () => {

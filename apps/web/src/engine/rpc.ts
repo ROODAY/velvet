@@ -23,6 +23,7 @@ export type SyncState = {
    * `signed_out`: the account is kept but has no session (sign in again). `email_unconfirmed`: the account's address
    * isn't confirmed yet. `rotation_in_progress`: the account's key is being replaced (sync waits). `rotation_unfinished`:
    * this device's key replacement didn't settle (cancel it). `disabled`: the server's operator disabled the account.
+   * `error`: the sync failed for another reason (storage, an answer Velvet can't read); the next one tries again.
    * `moved`: the server redirects elsewhere (reload to follow it). `update_required`: the data is from a newer Velvet (writes and
    * syncs stop until this one is updated; reading keeps working). `moved`, `disabled` and `update_required` stop background syncs.
    */
@@ -30,6 +31,7 @@ export type SyncState = {
     | "idle"
     | "syncing"
     | "offline"
+    | "error"
     | "rejected"
     | "unknown_account"
     | "history_mismatch"
@@ -47,6 +49,8 @@ export type SyncState = {
   pendingUpload?: string | null;
   /** Set once, on the state after a sync that rejoined the account's new history: this device's changes it added. */
   applied?: number;
+  /** With `applied`: this device's changes it left out (the account's version is newer, or it deleted it). */
+  leftOut?: number;
   /**
    * Set once, on the state after this device's pending key (a key replacement whose outcome it didn't learn) settled:
    * `adopted` (the replacement had gone through: this device uses the new key now) or `dropped` (it never will).
@@ -89,7 +93,7 @@ export type SignInStep =
   /** Signed up; the address needs confirming before anything syncs. Everything is stored. */
   | { step: "unconfirmed" }
   /** Signed in; `applied`: this device's changes added onto a replaced key's history. */
-  | { step: "done"; applied: number };
+  | { step: "done"; applied: number; leftOut: number };
 
 /**
  * An agent token's expiry: never, 30 or 90 days, a time (ms), or a date (`YYYY-MM-DD`) that is the last day it works
@@ -102,10 +106,10 @@ export type TokenExpiry = "never" | { days: 30 | 90 } | { at_ms: number } | { da
  * onto its history; `earlier`: it is the key of an earlier replacement from this device that had gone through (no new
  * one was started). `unknown`: the server didn't answer the commit; the new key is kept and settled later.
  */
-export type RotateOutcome = { outcome: "done"; words: string; applied: number; earlier: boolean } | { outcome: "unknown" };
+export type RotateOutcome = { outcome: "done"; words: string; applied: number; leftOut: number; earlier: boolean } | { outcome: "unknown" };
 
 /** What `rotateAbort` did; `applied` as `RotateOutcome`'s. */
-export type AbortOutcome = { outcome: "cancelled" } | { outcome: "adopted"; applied: number };
+export type AbortOutcome = { outcome: "cancelled" } | { outcome: "adopted"; applied: number; leftOut: number };
 
 export type { JoinCheck, JoinMode, Me, ServerInfo, ServerProbe, SessionInfo, Strength };
 
@@ -228,15 +232,16 @@ export class EngineBusyError extends Error {
 
 /**
  * The sync state to show after `prev` when `prev` was never rendered (two states arrived in one batch): `prev`'s
- * one-shot `keySettled` and `applied` move onto `next` (whose own values win), so they aren't lost; not onto a `local`
+ * one-shot `keySettled`, `applied` and `leftOut` move onto `next` (whose own values win), so they aren't lost; not onto a `local`
  * state (a device that left its account). Otherwise `next`.
  */
 export function foldSyncState(prev: SyncState, next: SyncState, prevRendered: boolean): SyncState {
-  if (prevRendered || next.status === "local" || (prev.keySettled === undefined && prev.applied === undefined)) return next;
+  if (prevRendered || next.status === "local" || (prev.keySettled === undefined && prev.applied === undefined && prev.leftOut === undefined)) return next;
   return {
     ...next,
     ...(next.keySettled === undefined && prev.keySettled !== undefined && { keySettled: prev.keySettled }),
     ...(next.applied === undefined && prev.applied !== undefined && { applied: prev.applied }),
+    ...(next.leftOut === undefined && prev.leftOut !== undefined && { leftOut: prev.leftOut }),
   };
 }
 
@@ -273,7 +278,7 @@ export function toErrorBody(e: unknown): ErrorBody {
   return { kind: "storage", message };
 }
 
-/** The sync status a failed sync shows; `idle` for failures that aren't about the server (they are logged). */
+/** The sync status a failed sync shows; `error` for failures with no status of their own (they are logged). */
 export function syncStatusFor(kind: ErrorKind): SyncState["status"] {
   switch (kind) {
     case "sync_rejected":
@@ -289,6 +294,6 @@ export function syncStatusFor(kind: ErrorKind): SyncState["status"] {
     case "sync_unreachable":
       return "offline";
     default:
-      return "idle";
+      return "error";
   }
 }

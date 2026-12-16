@@ -228,6 +228,7 @@ pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
     Ok(RejoinDto {
         changed: out.changed,
         applied: u32::try_from(out.applied).unwrap_or(u32::MAX),
+        left_out: u32::try_from(out.left_out).unwrap_or(u32::MAX),
     })
 }
 

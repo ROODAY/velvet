@@ -157,22 +157,22 @@ sealed class RotateOutcome {
 }
 
 /// The key was replaced: this device uses the new one, its 24 [words].
-/// [applied]: this device's changes the rejoin added. [earlier]: an earlier
+/// [replayed]: what the rejoin did with this device's changes. [earlier]: an earlier
 /// replacement from this device had gone through, so no new one started and
 /// this is its key.
 final class RotateDone extends RotateOutcome {
   final String words;
-  final int applied;
+  final Replayed replayed;
   final bool earlier;
 
   const RotateDone({
     required this.words,
-    required this.applied,
+    required this.replayed,
     this.earlier = false,
   });
 
   @override
-  String toString() => 'RotateDone(<redacted>, applied: $applied)';
+  String toString() => 'RotateDone(<redacted>, replayed: $replayed)';
 }
 
 /// The commit's outcome is unknown: the pending key stays, and the sync
@@ -454,17 +454,18 @@ class AccountService {
 
   /// The new key, after a commit (or a pending key's settle) went through:
   /// adopts it and rejoins. A failed rejoin leaves the pending key, so the
-  /// sync that follows the op rejoins again; it adds nothing yet (0).
-  Future<int> _adopt(SignedSession x, PendingKeyDto p) async {
+  /// sync that follows the op rejoins again; it adds nothing yet.
+  Future<Replayed> _adopt(SignedSession x, PendingKeyDto p) async {
     final adopted = await adoptPending(settings, secrets, x, p);
     try {
-      return (await rejoinAdopted(engine, settings, secrets, adopted)).applied;
+      final r = await rejoinAdopted(engine, settings, secrets, adopted);
+      return (applied: r.applied, leftOut: r.leftOut);
     } on Object catch (e) {
       debugPrint(
         "account: the key was replaced, but this device couldn't switch to "
         'it yet: ${_kindOf(e)}',
       );
-      return 0;
+      return (applied: 0, leftOut: 0);
     }
   }
 
@@ -495,10 +496,10 @@ class AccountService {
           );
         }
         if (outcome == PendingOutcome.adopt) {
-          final applied = await _adopt(x, earlier);
+          final replayed = await _adopt(x, earlier);
           return RotateDone(
             words: engine.keyWords(earlier.key),
-            applied: applied,
+            replayed: replayed,
             earlier: true,
           );
         }
@@ -537,8 +538,8 @@ class AccountService {
           // The sync after the op reads rotationUnfinished by itself.
           return const RotateUnknown();
         case CommittedDto_Done():
-          final applied = await _adopt(x, p);
-          return RotateDone(words: engine.keyWords(p.key), applied: applied);
+          final replayed = await _adopt(x, p);
+          return RotateDone(words: engine.keyWords(p.key), replayed: replayed);
       }
     }),
   );
@@ -584,20 +585,22 @@ class AccountService {
     }),
   );
 
-  /// The history-mismatch recovery with [mode]; returns how many of this
-  /// device's changes a [JoinModeDto.rejoin] added (0 for the others).
-  Future<int> resolveSession(JoinModeDto mode) => _held(
+  /// The history-mismatch recovery with [mode]; returns what a
+  /// [JoinModeDto.rejoin] did with this device's changes (none for the
+  /// others).
+  Future<Replayed> resolveSession(JoinModeDto mode) => _held(
     () => _withSession((x) async {
       final cfg = configOf(x);
-      final int n;
+      final Replayed replayed;
       if (mode == JoinModeDto.rejoin) {
-        n = (await engine.rejoin(cfg)).applied;
+        final r = await engine.rejoin(cfg);
+        replayed = (applied: r.applied, leftOut: r.leftOut);
       } else {
         await engine.joinSession(cfg, settings.lastClientId, mode);
-        n = 0;
+        replayed = (applied: 0, leftOut: 0);
       }
       await _joined(x);
-      return n;
+      return replayed;
     }),
   );
 

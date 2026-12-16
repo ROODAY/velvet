@@ -642,12 +642,17 @@ impl<S: Storage> Store<S> {
     /// Replays the device's unsynced `edits` onto this (freshly pulled)
     /// replica with the conflict check ([`crate::rejoin::plan`]), commits
     /// them as new unsynced operations without an undo point, and returns
-    /// how many records got an applied edit (see [`crate::rejoin::plan`]).
-    pub async fn replay(&mut self, edits: &crate::rejoin::Edits) -> Result<usize> {
+    /// how many records got an applied edit and how many lost one (see
+    /// [`crate::rejoin::Plan`]).
+    pub async fn replay(&mut self, edits: &crate::rejoin::Edits) -> Result<(usize, usize)> {
         use crate::rejoin::Change;
         let server: HashMap<Uuid, crate::rejoin::TaskMap> =
             self.export_all().await?.into_iter().collect();
-        let (changes, applied) = crate::rejoin::plan(edits, &server);
+        let crate::rejoin::Plan {
+            changes,
+            applied,
+            left_out,
+        } = crate::rejoin::plan(edits, &server);
         let mut ops = Operations::new();
         let mut open: HashMap<Uuid, TaskData> = HashMap::new();
         for change in changes {
@@ -683,7 +688,7 @@ impl<S: Storage> Store<S> {
             }
         }
         self.commit(ops).await?;
-        Ok(applied)
+        Ok((applied, left_out))
     }
 
     /// Unsynced local operations (for tests).

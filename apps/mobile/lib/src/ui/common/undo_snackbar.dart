@@ -49,5 +49,11 @@ void showUndoSnackbar(
 void showNote(ScaffoldMessengerState messenger, String message) {
   messenger
     ..clearSnackBars()
-    ..showSnackBar(SnackBar(content: Text(message)));
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        // A long one (what a key change left out) needs time to read.
+        duration: Duration(seconds: message.length > 100 ? 10 : 4),
+      ),
+    );
 }

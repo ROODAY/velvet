@@ -110,6 +110,20 @@ for (const key of ["Backspace", "Delete"]) {
   });
 }
 
+test("undo says so when the change has synced and can't be undone", async ({ freshPage: page }) => {
+  await openApp(page);
+  await seed(page, ["One", "Two"]);
+  const c = card(page);
+  await row(c, "One").focus();
+  await page.keyboard.press("Delete");
+  const undo = snack(page, "Task deleted").getByRole("button", { name: "Undo" });
+  await expect(undo).toBeVisible();
+  await page.evaluate(() => window.__velvet!.call({ op: "sync" }));
+  await undo.click();
+  await expect(snack(page, "Couldn't undo")).toBeVisible();
+  await expect(rowTitles(c)).toHaveText(["Two"]);
+});
+
 test("ctrl+up and ctrl+down move a task", async ({ freshPage: page }) => {
   await openApp(page);
   await seed(page, ["One", "Two", "Three"]);

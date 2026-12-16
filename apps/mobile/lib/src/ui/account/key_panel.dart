@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 
 import '../../account/account_service.dart';
 import '../../account/session_sync.dart' show AbortAdopted, AbortSettled;
-import '../../account/signin.dart' show changesAdded;
+import '../../account/signin.dart' show changesReport;
 import '../../state/sync_controller.dart';
 import '../common/copy_secret.dart';
 import '../common/note_box.dart';
@@ -75,12 +75,11 @@ class CancelRotation extends StatelessWidget {
       },
     );
     if (!ok) return;
-    if (out case AbortAdopted(:final applied)) {
+    if (out case AbortAdopted(:final replayed)) {
+      final report = changesReport(replayed.applied, replayed.leftOut);
       showNote(
         messenger,
-        applied > 0
-            ? '$keyAdoptedText ${changesAdded(applied)}'
-            : keyAdoptedText,
+        report == null ? keyAdoptedText : '$keyAdoptedText $report',
       );
     }
     onSettled?.call();
@@ -332,9 +331,10 @@ class _KeyPanelState extends State<KeyPanel> {
             ),
           ),
           const NoteBox(text: saveWordsText, warning: true),
-          if (done.applied > 0) ...[
+          if (changesReport(done.replayed.applied, done.replayed.leftOut)
+              case final report?) ...[
             const SizedBox(height: 8),
-            Text(changesAdded(done.applied)),
+            Text(report),
           ],
           if (taskwarrior) ...[
             const SizedBox(height: 8),

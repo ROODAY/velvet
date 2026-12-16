@@ -532,15 +532,21 @@ class PendingKeyDto {
           key == other.key;
 }
 
-/// What `rejoin` did: `applied` is how many records got this device's edits.
+/// What `rejoin` did: `applied` is how many records got this device's edits,
+/// `left_out` how many lost one (the account's is newer, or it is gone).
 class RejoinDto {
   final bool changed;
   final int applied;
+  final int leftOut;
 
-  const RejoinDto({required this.changed, required this.applied});
+  const RejoinDto({
+    required this.changed,
+    required this.applied,
+    required this.leftOut,
+  });
 
   @override
-  int get hashCode => changed.hashCode ^ applied.hashCode;
+  int get hashCode => changed.hashCode ^ applied.hashCode ^ leftOut.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -548,7 +554,8 @@ class RejoinDto {
       other is RejoinDto &&
           runtimeType == other.runtimeType &&
           changed == other.changed &&
-          applied == other.applied;
+          applied == other.applied &&
+          leftOut == other.leftOut;
 }
 
 class ReminderDto {

@@ -40,7 +40,7 @@ test("signup then a second browser set up with a code sees the task", async ({ f
   expect((await sync(a)).status).toBe("idle");
   const b = await secondBrowser(a);
   try {
-    expect(await pair(a, b)).toEqual({ step: "done", applied: 0 });
+    expect(await pair(a, b)).toEqual({ step: "done", applied: 0, leftOut: 0 });
     await expect.poll(() => titles(b), { timeout: 10_000 }).toContain("From the first browser");
     expect(await deviceMode(b)).toBe("synced");
   } finally {
@@ -74,7 +74,7 @@ test("sign out keeps tasks and signing in needs no key", async ({ freshPage: pag
     ({ email, password }) => window.__velvet!.call<SignInStep>({ op: "login", server: `${location.origin}/sync`, email, password }),
     { email, password },
   );
-  expect(step).toEqual({ step: "done", applied: 0 });
+  expect(step).toEqual({ step: "done", applied: 0, leftOut: 0 });
   expect(await account(page)).toMatchObject({ email, signedIn: true });
   expect((await sync(page)).status).toBe("idle");
   expect(await titles(page)).toEqual(["Kept"]);

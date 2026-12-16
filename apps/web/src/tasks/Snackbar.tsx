@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { Button, Snackbar as MuiSnackbar, SnackbarContent } from "@mui/material";
 import { useEngine } from "../state/EngineProvider";
+import { undoLast } from "../state/undo";
 
 type Toast = { id: number; message: string; undo: boolean };
 type ShowSnack = (message: string, opts?: { undo?: boolean }) => void;
@@ -8,6 +9,8 @@ type ShowSnack = (message: string, opts?: { undo?: boolean }) => void;
 const SnackContext = createContext<ShowSnack | null>(null);
 
 const AUTO_HIDE_MS = 5000;
+/** For a long message (what a key change left out): time to read it. */
+const LONG_AUTO_HIDE_MS = 10_000;
 
 /** Shows the one bottom-left snackbar; a new message replaces the current one. */
 export function useSnack(): ShowSnack {
@@ -28,7 +31,7 @@ export function SnackProvider({ children }: { children: ReactNode }) {
 
   const undo = () => {
     setOpen(false);
-    engine?.call({ op: "exec", command: "Undo" }).catch((e: unknown) => console.error("undo failed", e));
+    if (engine) void undoLast(engine, show);
   };
 
   return (
@@ -38,7 +41,7 @@ export function SnackProvider({ children }: { children: ReactNode }) {
         // A new id remounts the snackbar so its timer restarts for the replacement message.
         key={toast?.id}
         open={open}
-        autoHideDuration={AUTO_HIDE_MS}
+        autoHideDuration={(toast?.message.length ?? 0) > 100 ? LONG_AUTO_HIDE_MS : AUTO_HIDE_MS}
         onClose={(_e, reason) => {
           if (reason !== "clickaway") setOpen(false);
         }}

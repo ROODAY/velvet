@@ -114,6 +114,9 @@ pub struct RejoinOutcome {
     /// failed only after its push (the edits already reached the server)
     /// finds them there and may report fewer, down to 0.
     pub applied: usize,
+    /// Records with an edit of this device that wasn't added, so it is lost:
+    /// the account's version is newer, or it no longer has the record.
+    pub left_out: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -1152,23 +1155,25 @@ where
         .map(|t| t.id.0)
         .filter(|id| !edits.created.contains(id))
         .collect();
-    let mut applied = 0;
+    let mut counts = (0, 0);
     let body = Body::Rejoin {
         cfg,
         edits: &edits,
         synced: &synced,
         fail,
-        applied: &mut applied,
+        counts: &mut counts,
     };
     // `keep_data`: storage that can't put the old replica back itself
     // (memory) gets its records re-imported rather than nothing.
     let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
+    let (applied, left_out) = counts;
     let Some(store) = reopened else {
         return (
             None,
             out.map(|()| RejoinOutcome {
                 changed: true,
                 applied,
+                left_out,
             }),
         );
     };
@@ -1176,7 +1181,14 @@ where
         return (Some(store), Err(e));
     }
     let changed = *store.index_arc() != *before;
-    (Some(store), Ok(RejoinOutcome { changed, applied }))
+    (
+        Some(store),
+        Ok(RejoinOutcome {
+            changed,
+            applied,
+            left_out,
+        }),
+    )
 }
 
 /// An [`Engine::upload_to_server`] that hasn't finished.
@@ -1424,14 +1436,14 @@ enum Body<'a> {
     /// Rejoin: pull the account's history into the empty store, replay this
     /// device's unsynced `edits` with the conflict check, commit and push.
     /// As with keep-local, a failure anywhere rolls back to the original
-    /// replica. `applied` gets [`Store::replay`]'s count.
+    /// replica. `counts` gets [`Store::replay`]'s.
     Rejoin {
         cfg: &'a SyncConfig,
         edits: &'a crate::rejoin::Edits,
         /// This device's synced live task ids ([`crate::rejoin::other_tasks`]).
         synced: &'a std::collections::BTreeSet<Uuid>,
         fail: Option<&'static str>,
-        applied: &'a mut usize,
+        counts: &'a mut (usize, usize),
     },
 }
 
@@ -1502,7 +1514,7 @@ where
                 edits,
                 synced,
                 fail,
-                applied,
+                counts,
             } => {
                 fresh.sync(cfg).await?;
                 inject(fail, "after_pull")?;
@@ -1513,7 +1525,7 @@ where
                         crate::rejoin::OTHER_TASKS.into(),
                     ));
                 }
-                *applied = fresh.replay(edits).await?;
+                *counts = fresh.replay(edits).await?;
                 inject(fail, "after_commit")?;
                 fresh.sync(cfg).await?;
                 inject(fail, "after_push")?;

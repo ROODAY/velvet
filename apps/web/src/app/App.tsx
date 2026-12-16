@@ -15,7 +15,7 @@ import { GlobalShortcuts } from "../keyboard/GlobalShortcuts";
 import { ShortcutsDialog } from "../keyboard/ShortcutsDialog";
 import { localTz } from "../lib/dateLabels";
 import { useEngine, useEngineError, useSyncState, useView } from "../state/EngineProvider";
-import { changesAdded } from "../engine/signin";
+import { changesReport } from "../engine/signin";
 import { KEY_ADOPTED } from "../account/KeyPanel";
 import { usePrefs } from "../state/prefs";
 import { makeTheme } from "../theme";
@@ -92,7 +92,7 @@ function Gate({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => voi
 }
 
 /**
- * Says how many of this device's changes a sync added onto a replaced key's history (a Rejoin chosen in Settings, or
+ * Says how many of this device's changes a sync added onto, or left out of, a replaced key's history (a Rejoin chosen in Settings, or
  * a key replacement settled in the background), and that a pending key replacement turned out to have gone through
  * (settled by a sync or by Cancel). The state this page found on opening is old news: it isn't said.
  */
@@ -102,7 +102,7 @@ function useChangesAddedNotice() {
   const first = useRef(state);
   useEffect(() => {
     if (state === first.current) return;
-    const added = state.applied !== undefined && state.applied > 0 ? changesAdded(state.applied) : null;
+    const added = changesReport(state);
     if (state.keySettled === "adopted") snack(added === null ? KEY_ADOPTED : `${KEY_ADOPTED} ${added}`);
     else if (added !== null) snack(added);
   }, [state, snack]);

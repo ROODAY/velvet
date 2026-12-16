@@ -473,7 +473,10 @@ void main() {
     ) async {
       final engine = _engine()
         ..fail('syncSession', const VelvetException('history_mismatch', 'no'))
-        ..answer('rejoin', const RejoinDto(changed: true, applied: 1));
+        ..answer(
+          'rejoin',
+          const RejoinDto(changed: true, applied: 1, leftOut: 0),
+        );
       await openSynced(tester, engine);
       await tester.tap(find.text('Sync now'));
       await tester.pumpAndSettle();
@@ -482,6 +485,29 @@ void main() {
       expect(engine.callsTo('rejoin'), hasLength(1));
       expect(
         find.text('1 change from this device was added after the key change.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a change left out is said even when none was added', (
+      tester,
+    ) async {
+      final engine = _engine()
+        ..fail('syncSession', const VelvetException('history_mismatch', 'no'))
+        ..answer(
+          'rejoin',
+          const RejoinDto(changed: true, applied: 0, leftOut: 1),
+        );
+      await openSynced(tester, engine);
+      await tester.tap(find.text('Sync now'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text("Add this device's changes"));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          "1 change from this device wasn't added: the account has a newer "
+          'version, or deleted it.',
+        ),
         findsOneWidget,
       );
     });

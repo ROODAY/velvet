@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerInfo } from "../core/generated/ServerInfo";
-import { type SignInDeps, changesAdded, createSignIn } from "./signin";
+import { type SignInDeps, changesAdded, changesReport, createSignIn } from "./signin";
 import { toErrorBody } from "./rpc";
 import { chooseLocalOnly, deviceModeOf } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
@@ -92,7 +92,7 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
     },
     rejoin: () => {
       log.push("rejoin");
-      return Promise.resolve({ applied: 3 });
+      return Promise.resolve({ applied: 3, leftOut: 1 });
     },
     uploadSession: () => {
       log.push("upload");
@@ -130,7 +130,7 @@ describe("sign-in", () => {
 
   it("a pairing code signs in with its key", async () => {
     const f = fakes({});
-    expect(await f.signIn.redeemCode("velvettasks://pair?x")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.redeemCode("velvettasks://pair?x")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     expect(f.log.slice(0, 2)).toEqual(["redeem", "check right"]);
   });
 
@@ -141,12 +141,12 @@ describe("sign-in", () => {
     const e: unknown = await f.signIn.key("not a key").catch((x: unknown) => x);
     expect(toErrorBody(e)).toEqual({ kind: "invalid_input", message: "not a key" });
     expect(f.log).not.toContain("logout");
-    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0, leftOut: 0 });
   });
 
   it("a pending key of this account is used", async () => {
     const f = fakes({ pendingKey: { client_id: ID, old_client_id: OTHER, key: KEY } });
-    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     expect(f.kv.has("pendingKey")).toBe(false);
   });
 
@@ -156,7 +156,7 @@ describe("sign-in", () => {
     const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: OTHER, pendingKey }, { rightKey: NEW_KEY });
     await chooseLocalOnly(f.settings);
     expect(await deviceModeOf(f.settings)).toBe("local");
-    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     expect(f.log).toContain("check new"); // the pending key, checked against the account
     expect(f.kv.get("encryptionKey")).toBe(NEW_KEY);
     expect(f.kv.has("pendingKey")).toBe(false);
@@ -165,7 +165,7 @@ describe("sign-in", () => {
 
   it("a stored key of the same client id is used", async () => {
     const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID });
-    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0, leftOut: 0 });
   });
 
   it("a stored key of another client id with the same email and server asks with rotated", async () => {
@@ -178,7 +178,7 @@ describe("sign-in", () => {
     const f = fakes({}, { data: "no_data" });
     expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "words", words: "words of the new key" });
     expect(f.kv.size).toBe(0);
-    expect(await f.signIn.continue("words_saved")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.continue("words_saved")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     expect(f.kv.get("encryptionKey")).toBe(NEW_KEY);
   });
 
@@ -206,7 +206,7 @@ describe("sign-in", () => {
     await expect(f.signIn.key(WRONG)).rejects.toThrow("This key doesn't unlock this account's tasks.");
     expect(f.log).not.toContain("logout");
     expect(f.kv.size).toBe(0);
-    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0, leftOut: 0 });
   });
 
   // Rule 5: an unfinished upload elsewhere.
@@ -215,7 +215,7 @@ describe("sign-in", () => {
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "upload_pending", server: "https://old.example.com/sync" });
     await expect(f.signIn.continue("Merge")).rejects.toThrow();
-    expect(await f.signIn.continue("KeepRemote")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.continue("KeepRemote")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     expect(f.log).toContain("join last=null mode=KeepRemote");
   });
 
@@ -223,14 +223,14 @@ describe("sign-in", () => {
   it("the same account with no data asks to upload", async () => {
     const f = fakes({ account: { email: EMAIL, clientId: ID, keyFormat: 2 }, encryptionKey: KEY, server: SERVER, lastClientId: ID }, { data: "no_data" });
     expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "upload" });
-    expect(await f.signIn.continue("upload")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.continue("upload")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     expect(f.log).toContain("upload");
   });
 
   it("a rotated account rejoins", async () => {
     const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: WRONG, server: SERVER, lastClientId: OTHER });
     await f.signIn.login(SERVER, EMAIL, "pw");
-    expect(await f.signIn.key(`words ${KEY}`)).toEqual({ step: "done", applied: 3 });
+    expect(await f.signIn.key(`words ${KEY}`)).toEqual({ step: "done", applied: 3, leftOut: 1 });
     expect(f.log).toContain("rejoin");
     expect(f.kv.get("account")).toEqual({ email: EMAIL, clientId: ID, keyFormat: 2 });
     expect(f.kv.get("lastClientId")).toBe(ID);
@@ -240,7 +240,7 @@ describe("sign-in", () => {
     const f = fakes({ server: SERVER, lastClientId: OTHER, mode: "local" });
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: true, rejoin: true });
-    expect(await f.signIn.continue("Merge")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.continue("Merge")).toEqual({ step: "done", applied: 0, leftOut: 0 });
     expect(f.log).toContain(`join last=${OTHER} mode=Merge`);
   });
 
@@ -249,7 +249,7 @@ describe("sign-in", () => {
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
     await expect(f.signIn.continue("Rejoin")).rejects.toThrow();
-    expect(await f.signIn.continue("Merge")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.continue("Merge")).toEqual({ step: "done", applied: 0, leftOut: 0 });
   });
 
   it("a device that synced another server is asked with rejoin offered, not recommended", async () => {
@@ -265,7 +265,7 @@ describe("sign-in", () => {
     await f.signIn.key(KEY);
     expect(await f.signIn.continue("Rejoin")).toEqual({ step: "question", recommendRejoin: false, rejoin: false });
     await expect(f.signIn.continue("Rejoin")).rejects.toThrow();
-    expect(await f.signIn.continue("KeepLocal")).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.continue("KeepLocal")).toEqual({ step: "done", applied: 0, leftOut: 0 });
   });
 
   it("a refused rejoin onto no tasks asks to upload", async () => {
@@ -299,7 +299,7 @@ describe("sign-in", () => {
     const f = fakes({ pendingKey: { client_id: OTHER, old_client_id: ID, key: NEW_KEY }, server: SERVER, lastClientId: ID });
     // A pending key of another client id that isn't this account's (none was stored) stays.
     await f.signIn.login(SERVER, EMAIL, "pw");
-    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
+    expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0, leftOut: 0 });
     const puts = f.log.filter((l) => l.startsWith("put "));
     expect(puts).toEqual(["put encryptionKey", "put account", "put lastClientId", "put lastEmail", "put server", "put session"]);
     expect(f.kv.has("pendingKey")).toBe(true);
@@ -438,6 +438,13 @@ describe("changesAdded", () => {
     expect(changesAdded(1)).toBe("1 change from this device was added after the key change.");
     expect(changesAdded(3)).toBe("3 changes from this device were added after the key change.");
   });
+  it("and says what was left out", () => {
+    expect(changesReport({ applied: 0, leftOut: 0 })).toBeNull();
+    expect(changesReport({ leftOut: 1 })).toBe("1 change from this device wasn't added: the account has a newer version, or deleted it.");
+    expect(changesReport({ applied: 1, leftOut: 2 })).toBe(
+      "1 change from this device was added after the key change. 2 changes from this device weren't added: the account has newer versions, or deleted them.",
+    );
+  });
 
   // The cross-account question (the CLI's asks_about_other_account).
   describe("other account", () => {
@@ -472,7 +479,7 @@ describe("changesAdded", () => {
       await f.signIn.login(SERVER, EMAIL, "pw");
       expect(await f.signIn.continue("remove_local")).toEqual({ step: "key", rotated: false });
       expect(f.log).not.toContain("clear"); // not before the key is verified
-      expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0 });
+      expect(await f.signIn.key(KEY)).toEqual({ step: "done", applied: 0, leftOut: 0 });
       expect(f.log.indexOf("clear")).toBeGreaterThan(f.log.indexOf("check right"));
       expect(f.log.indexOf("clear")).toBeLessThan(f.log.findIndex((l) => l.startsWith("join")));
       expect(f.log).toContain("join last=null mode=null");
