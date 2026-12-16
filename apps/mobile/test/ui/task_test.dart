@@ -12,6 +12,7 @@ import 'package:velvet/src/ui/task/date_fields.dart';
 import 'package:velvet/src/util/repeat_presets.dart';
 
 import '../support/fake_engine.dart';
+import '../support/fake_io.dart';
 import '../support/pump_app.dart';
 
 const _daily = RepeatRuleDto(
@@ -198,6 +199,108 @@ void main() {
     await tester.pumpAndSettle();
     final add = engine.commands.single as CommandDto_AddTask;
     expect(add.field0.title, 'Typed');
+  });
+
+  group('links in the opened task', () {
+    const url = 'https://a.example/x';
+
+    Future<FakeDeviceIo> open(WidgetTester tester) async {
+      final io = FakeDeviceIo();
+      final engine = _setup(
+        extra: [
+          item('Read $url today', id: 'l', details: 'Or http://b.example. Ok'),
+        ],
+      );
+      await pumpVelvet(tester, engine, io: io);
+      await _openDetail(tester, 'Read $url today');
+      return io;
+    }
+
+    /// The screen position of the character at [offset] in [field].
+    Offset at(WidgetTester tester, Finder field, int offset) {
+      final editable = tester
+          .state<EditableTextState>(
+            find.descendant(of: field, matching: find.byType(EditableText)),
+          )
+          .renderEditable;
+      final caret = editable.getLocalRectForCaret(TextPosition(offset: offset));
+      return editable.localToGlobal(caret.center);
+    }
+
+    bool editing(WidgetTester tester) => tester
+        .stateList<EditableTextState>(find.byType(EditableText))
+        .any((s) => s.widget.focusNode.hasFocus);
+
+    testWidgets('a tap on a link opens it and edits nothing', (tester) async {
+      final io = await open(tester);
+      final title = find.byType(TextField).first;
+      final details = find.byType(TextField).at(1);
+      await tester.tapAt(at(tester, title, 12));
+      await tester.pumpAndSettle();
+      expect(io.opened, [Uri.parse(url)]);
+      expect(editing(tester), isFalse);
+      await tester.tapAt(at(tester, details, 8));
+      await tester.pumpAndSettle();
+      expect(io.opened.last, Uri.parse('http://b.example'));
+      expect(editing(tester), isFalse);
+    });
+
+    testWidgets('a tap beside it edits, and then one on it does too', (
+      tester,
+    ) async {
+      final io = await open(tester);
+      final title = find.byType(TextField).first;
+      await tester.tapAt(at(tester, title, 2));
+      await tester.pumpAndSettle();
+      expect(editing(tester), isTrue);
+      // The keyboard is up for it.
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.pump(const Duration(seconds: 1)); // not a double tap
+      await tester.tapAt(at(tester, title, 12));
+      await tester.pumpAndSettle();
+      expect(io.opened, isEmpty);
+      expect(editing(tester), isTrue);
+    });
+
+    testWidgets('a row in the list has no links', (tester) async {
+      final io = FakeDeviceIo();
+      final engine = _setup(extra: [item(url, id: 'l')]);
+      await pumpVelvet(tester, engine, io: io);
+      await tester.tap(find.text(url));
+      await tester.pumpAndSettle();
+      expect(io.opened, isEmpty);
+      expect(find.byType(TaskDetailScreen), findsOneWidget);
+    });
+  });
+
+  testWidgets('adding on Starred offers the lists', (tester) async {
+    final engine = _setup();
+    await pumpVelvet(tester, engine);
+    // Not on a list's own tab.
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
+    Finder inSheet(String t) =>
+        find.descendant(of: sheet.last, matching: find.text(t));
+    expect(inSheet('My Tasks'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.star).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Pin');
+    await tester.pump();
+    await tester.tap(inSheet('My Tasks'));
+    await tester.pumpAndSettle();
+    await tester.tap(inSheet('Errands'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Save'));
+    await tester.pumpAndSettle();
+    final add = engine.commands.single as CommandDto_AddTask;
+    expect(add.field0.list, _errandsKey);
+    expect(add.field0.starred, isTrue);
   });
 
   testWidgets('add_sheet_date_chip_and_next_whole_hour', (tester) async {

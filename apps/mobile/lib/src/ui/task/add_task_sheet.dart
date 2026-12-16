@@ -4,6 +4,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
+import '../common/menu_sheet.dart';
 import '../common/run_command.dart';
 import '../error_text.dart';
 import '../scope.dart';
@@ -14,18 +15,25 @@ import 'repeat_blocked.dart';
 /// The add-task bottom sheet: a title, an optional details field, a row of
 /// icons (details, date/time, star) and Save. There is no deadline here. Pops
 /// with true once the task is added. A draft asks before it is discarded.
+/// With [pickList] the sheet also offers the lists; [list] is the first choice.
 Future<bool> showAddTaskSheet(
   BuildContext context,
   ListKeyDto list, {
   String? parent,
   bool starred = false,
+  bool pickList = false,
 }) async {
   final added = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     enableDrag: false,
     useSafeArea: true,
-    builder: (_) => _AddSheet(list: list, parent: parent, starred: starred),
+    builder: (_) => _AddSheet(
+      list: list,
+      parent: parent,
+      starred: starred,
+      pickList: pickList,
+    ),
   );
   return added ?? false;
 }
@@ -46,11 +54,17 @@ final _oneLine = TextInputFormatter.withFunction((_, value) {
 });
 
 class _AddSheet extends StatefulWidget {
-  const _AddSheet({required this.list, this.parent, required this.starred});
+  const _AddSheet({
+    required this.list,
+    this.parent,
+    required this.starred,
+    required this.pickList,
+  });
 
   final ListKeyDto list;
   final String? parent;
   final bool starred;
+  final bool pickList;
 
   @override
   State<_AddSheet> createState() => _AddSheetState();
@@ -64,6 +78,7 @@ class _AddSheetState extends State<_AddSheet> {
   WhenDto? _when;
   RepeatRuleDto? _repeat;
   late bool _starred = widget.starred;
+  late ListKeyDto _list = widget.list;
   bool _busy = false;
   String? _error;
 
@@ -90,6 +105,18 @@ class _AddSheetState extends State<_AddSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _detailsFocus.requestFocus();
     });
+  }
+
+  Future<void> _pickList() async {
+    final pick = await showMenuSheet<ListKeyDto>(
+      context,
+      header: 'Add to',
+      options: [
+        for (final l in VelvetScope.of(context).views.lists) (l.key, l.name),
+      ],
+      selected: _list,
+    );
+    if (pick != null && mounted) setState(() => _list = pick);
   }
 
   Future<void> _pickDate() async {
@@ -123,7 +150,7 @@ class _AddSheetState extends State<_AddSheet> {
       scope,
       CommandDto.addTask(
         NewTaskDto(
-          list: widget.list,
+          list: _list,
           parent: widget.parent,
           title: _title.text.trim(),
           details: _details.text.trim(),
@@ -190,6 +217,19 @@ class _AddSheetState extends State<_AddSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (widget.pickList)
+                TextButton.icon(
+                  onPressed: _pickList,
+                  iconAlignment: IconAlignment.end,
+                  icon: const Icon(Icons.arrow_drop_down),
+                  label: Text(
+                    scope.views.lists
+                            .where((l) => l.key == _list)
+                            .map((l) => l.name)
+                            .firstOrNull ??
+                        'My Tasks',
+                  ),
+                ),
               CallbackShortcuts(
                 // A field of several lines would take a keyboard's Enter as a
                 // line break.

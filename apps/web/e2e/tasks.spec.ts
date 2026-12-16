@@ -216,6 +216,74 @@ test("star toggles and Starred card shows it", async ({ freshPage: page }) => {
   await expect(rowTitles(s)).toHaveText(["Born starred"]);
 });
 
+test("adding from Starred offers the lists, and keeps the chosen one for the next task", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await expect(page.getByPlaceholder("Title")).toBeFocused();
+  await expect(page.getByLabel("List", { exact: true })).toHaveCount(0); // a list's own card has no choice
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
+  const s = card(page, "Starred");
+  await s.getByRole("button", { name: "Add a starred task" }).click();
+  const pick = s.getByLabel("List", { exact: true });
+  await expect(pick).toHaveText("My Tasks");
+  await page.keyboard.type("Mine");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Post parcel");
+  await pick.click();
+  await page.getByRole("option", { name: "Errands" }).click();
+  // The focus is back in the title, so Enter saves.
+  await expect(page.getByPlaceholder("Title")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(pick).toHaveText("Errands");
+  await page.keyboard.type("Buy stamps");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(rowTitles(s)).toHaveCount(3);
+  const titles = (key: "MyTasks" | { Named: string }) =>
+    page.evaluate((k) => window.__velvet!.call<{ open: { task: { title: string; starred: boolean } }[] }>({ op: "listView", key: k }).then((v) => v.open.map((n) => [n.task.title, n.task.starred])), key);
+  expect(await titles("MyTasks")).toEqual([["Mine", true]]);
+  expect(await titles({ Named: "Errands" })).toEqual([["Buy stamps", true], ["Post parcel", true]]);
+});
+
+test("links work in an opened task's title and details, and not in its row", async ({ freshPage: page }) => {
+  await page.context().route("https://*.example/**", (route) => route.fulfill({ contentType: "text/html", body: "ok" }));
+  await openApp(page);
+  const long = "word ".repeat(30);
+  await addTask(page, `Read https://a.example/x?y=1 ${long}`, { details: `${long}\n\nsee https://b.example/z. Then javascript:alert(1)` });
+  const c = card(page);
+  await expect(row(c, "Read").getByRole("link")).toHaveCount(0);
+  await row(c, "Read").getByTestId("task-title").click();
+  const editor = page.getByTestId("task-editor");
+  const links = editor.getByRole("link");
+  await expect(links).toHaveText(["https://a.example/x?y=1", "https://b.example/z"]);
+  // The layer wraps its text exactly as the field does: same box, same height.
+  for (const [i, name] of ["Title", "Details"].entries()) {
+    const [field, layer] = await Promise.all([page.getByPlaceholder(name), editor.getByTestId("link-layer").nth(i)].map((l) => l.evaluate((el) => [el.getBoundingClientRect().x, el.getBoundingClientRect().width, el.scrollHeight])));
+    expect(layer).toEqual(field);
+  }
+  for (const [link, url] of [[links.first(), "https://a.example/x?y=1"], [links.last(), "https://b.example/z"]] as const) {
+    const [tab] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
+    expect(tab.url()).toBe(url);
+    expect(await tab.evaluate(() => window.opener)).toBeNull();
+    await tab.close();
+  }
+  // Opening one neither closed the editor nor took the focus from the title.
+  await expect(page.getByPlaceholder("Title")).toBeFocused();
+  // Beside a link a click edits as before, and an edited link follows its text.
+  await page.keyboard.press("ArrowLeft"); // the selected title: the cursor goes to its start
+  await page.keyboard.type("Re");
+  await page.getByPlaceholder("Details").click({ position: { x: 5, y: 5 } });
+  await expect(page.getByPlaceholder("Details")).toBeFocused();
+  await page.getByPlaceholder("Details").fill("now https://c.example");
+  await expect(links).toHaveText(["https://a.example/x?y=1", "https://c.example"]);
+  await page.keyboard.press("Escape");
+  await expect(row(c, "ReRead")).toContainText("now https://c.example");
+});
+
 test("empty states", async ({ freshPage: page }) => {
   await openApp(page);
   const c = card(page);

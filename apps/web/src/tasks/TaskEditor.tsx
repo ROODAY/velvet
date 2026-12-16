@@ -1,14 +1,17 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Box, ButtonBase, IconButton, InputBase, Typography } from "@mui/material";
+import { Box, ButtonBase, IconButton, InputBase, MenuItem, Select, Typography } from "@mui/material";
+import type { ListKey } from "../core/generated/ListKey";
 import type { RepeatRule } from "../core/generated/RepeatRule";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { When } from "../core/generated/When";
 import { Icon } from "../app/Icon";
 import { addDays, todayYmd } from "../lib/dateLabels";
+import { type ListName, listId } from "../lib/listKey";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
 import { checkRepeat } from "../dialogs/checkRepeat";
 import { useEngine } from "../state/EngineProvider";
+import { linkProps } from "./LinkLayer";
 import { repeatBlocked } from "./repeatBlocked";
 import { repeatLine } from "./repeatText";
 import { DateChip, DeadlineChip } from "./DateChip";
@@ -16,12 +19,15 @@ import { DateChip, DeadlineChip } from "./DateChip";
 /** How a save ends: close the editor, open a new one below (Enter while adding), or open a subtask editor (Ctrl+Alt+Enter). */
 export type SaveHow = "close" | "chain" | "subtask";
 
-export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null };
+/** `list` is the one chosen from `lists`, or null when the editor offers none. */
+export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; list: ListKey | null };
 
 type Props = {
   /** The task being edited; absent when adding. */
   initial?: TaskItem;
   isSubtask: boolean;
+  /** The lists to offer for a new task (adding from Starred), and the one chosen at first. */
+  pick?: { lists: ListName[]; first: ListKey };
   /** The task has subtasks (open or completed), which stops it repeating. */
   hasSubtasks?: boolean;
   now: Date;
@@ -53,7 +59,7 @@ const quickChipSx = (selected: boolean) =>
 const circleSx = { width: 20, height: 20, mt: 0.25, borderRadius: "50%", border: "2px solid", borderColor: "text.secondary", flexShrink: 0, boxSizing: "border-box" } as const;
 
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
-export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
+export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
   const [base] = useState<EditorValues>(() => ({
     title: initial?.title ?? "",
@@ -61,6 +67,7 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
     when: initial?.when ?? null,
     deadline: initial?.deadline ?? null,
     repeat: initial?.repeat ?? null,
+    list: pick?.first ?? null,
   }));
   const [values, setValues] = useState<EditorValues>(base);
   const engine = useEngine();
@@ -140,6 +147,9 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
   const textLine = initial ? repeatLine(initial) : null;
   // The saved repeat, not the draft. A repeat Velvet can't edit blocks adding its own, with the line as the reason.
   const blocked = textLine ?? repeatBlocked({ isSubtask, hasSubtasks, deadline: values.deadline, repeating: base.repeat !== null });
+  // Links work in an opened task, not in one being added.
+  const titleLinks = linkProps(values.title, initial !== undefined);
+  const detailsLinks = linkProps(values.details, initial !== undefined);
   const customWhen = values.when !== null && !sameWhen(values.when, todayWhen) && !sameWhen(values.when, tomorrowWhen);
 
   if (saving === "chain")
@@ -183,7 +193,8 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
               finish(e.shiftKey ? "close" : e.ctrlKey && e.altKey ? "subtask" : initial === undefined ? "chain" : "close");
             }
           }}
-          sx={{ fontSize: 14, p: 0, "& textarea": { overflowWrap: "anywhere" } }}
+          endAdornment={titleLinks.endAdornment}
+          sx={[{ fontSize: 14, p: 0, "& textarea": { overflowWrap: "anywhere" } }, titleLinks.sx]}
         />
         <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, color: "text.secondary" }}>
           <Box sx={{ mt: 0.25 }}>
@@ -196,7 +207,8 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
             onChange={(e) => set({ details: e.target.value })}
             placeholder="Details"
             readOnly={busy}
-            sx={{ fontSize: 12, p: 0, "& textarea": { overflowWrap: "anywhere" } }}
+            endAdornment={detailsLinks.endAdornment}
+            sx={[{ fontSize: 12, p: 0, "& textarea": { overflowWrap: "anywhere" } }, detailsLinks.sx]}
           />
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, mt: 1 }}>
@@ -213,6 +225,26 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
             <DateChip when={values.when} repeating={values.repeat !== null} now={now} tz={tz} onClear={() => set({ when: null, repeat: null })} />
           )}
           {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
+          {pick && values.list !== null && (
+            <Select
+              variant="standard"
+              disableUnderline
+              value={listId(values.list)}
+              onChange={(e) => {
+                const l = pick.lists.find((x) => listId(x.key) === e.target.value);
+                if (l) set({ list: l.key });
+              }}
+              SelectDisplayProps={{ "aria-label": "List" }}
+              MenuProps={{ disableRestoreFocus: true, slotProps: { transition: { onExited: () => titleInput.current?.focus() } } }} // so Enter still saves
+              sx={{ height: 24, pl: 1.25, borderRadius: 3, border: "1px solid", borderColor: "divider", fontSize: 12, fontWeight: 500, maxWidth: 180, "& .MuiSelect-select": { py: 0 } }}
+            >
+              {pick.lists.map((l) => (
+                <MenuItem key={listId(l.key)} value={listId(l.key)}>
+                  {l.name}
+                </MenuItem>
+              ))}
+            </Select>
+          )}
           <Box sx={{ flex: 1 }} />
           {textLine ? (
             // A repeat Velvet can't edit (Taskwarrior's `every monday`): a line instead of the editor control.

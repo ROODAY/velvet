@@ -75,13 +75,14 @@ class TaskActions {
   Future<void> undo(VelvetScope scope, ScaffoldMessengerState messenger) =>
       undoLast(scope, messenger);
 
-  /// The FAB. [list] is null on the Starred tab: the task is added to the
-  /// default list, starred.
+  /// The FAB. [list] is null on the Starred tab: the task is starred, and the
+  /// sheet offers the lists, starting at the default one.
   Future<void> newTask(BuildContext context, ListKeyDto? list) =>
       showAddTaskSheet(
         context,
         list ?? const ListKeyDto.myTasks(),
         starred: list == null,
+        pickList: list == null,
       );
 
   /// The "Change sort order" button.

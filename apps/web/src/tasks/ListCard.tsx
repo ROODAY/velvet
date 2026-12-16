@@ -25,7 +25,7 @@ import { TaskEditor, type EditorValues, type SaveHow } from "./TaskEditor";
 import { type RowActions, TaskRow } from "./TaskRow";
 
 /** `parent` is set when adding a subtask under that task. */
-type NewEditor = { kind: "new"; key: number; parent: string | null };
+type NewEditor = { kind: "new"; key: number; parent: string | null; /** The list chosen on the Starred card. */ list?: ListKey };
 type Editing = NewEditor | { kind: "edit"; id: string } | null;
 
 type Props = {
@@ -155,13 +155,14 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     if (how === "chain") {
       // The next editor opens now, not after the save (which waits for a sync in progress): typing goes on meanwhile.
       setLeft((l) => (l.some((e) => e.key === key) ? l : [{ kind: "new", key, parent }, ...l]));
+      // The next task goes to the same list until another is chosen.
       if (editing?.kind === "new" && editing.key !== key) {
         // A failed one tried again while the next editor is already open.
         const titles = card.current?.querySelectorAll<HTMLElement>("textarea[placeholder=Title]") ?? [];
         [...titles].find((el) => el !== document.activeElement)?.focus();
-      } else setEditing({ kind: "new", key: keySeq.current++, parent });
+      } else setEditing({ kind: "new", key: keySeq.current++, parent, list: v.list ?? undefined });
     }
-    const out = await run<CommandOutput>({ AddTask: { list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat } });
+    const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat } });
     if (out === undefined) return false;
     const created = typeof out === "object" && "Task" in out ? out.Task : null;
     const justSaved = (e: NonNullable<Editing>) => e.kind === "new" && e.key === key;
@@ -287,10 +288,11 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   const newEditors = (parent: string | null) =>
     [...(editing?.kind === "new" ? [editing] : []), ...left]
       .filter((e) => e.parent === parent)
-      .map(({ key }) => (
+      .map(({ key, list: chosen }) => (
         <TaskEditor
           key={`new-${key}`}
           isSubtask={parent !== null}
+          pick={starred && parent === null ? { lists, first: chosen ?? list } : undefined}
           now={now}
           tz={tz}
           onSave={(v, how) => saveNew(parent, key, v, how)}

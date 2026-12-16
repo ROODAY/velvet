@@ -8,6 +8,7 @@ import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
+import '../common/link_text_controller.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
 import '../error_text.dart';
@@ -36,8 +37,10 @@ class TaskDetailScreen extends StatefulWidget {
 class _TaskDetailScreenState extends State<TaskDetailScreen>
     with WidgetsBindingObserver {
   TaskItemDto? _task;
-  late final TextEditingController _title;
-  late final TextEditingController _details;
+  final _titleFocus = FocusNode();
+  final _detailsFocus = FocusNode();
+  late final LinkTextController _title;
+  late final LinkTextController _details;
   WhenDto? _when;
   String? _deadline;
   RepeatRuleDto? _repeat;
@@ -68,12 +71,30 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     WidgetsBinding.instance.addObserver(this);
     final t = VelvetScope.of(context).engine.task(widget.id);
     _task = _base = t;
-    _title = TextEditingController(text: t?.title ?? '');
-    _details = TextEditingController(text: t?.details ?? '');
+    _title = LinkTextController(
+      text: t?.title ?? '',
+      focus: _titleFocus,
+      onOpen: _openLink,
+    );
+    _details = LinkTextController(
+      text: t?.details ?? '',
+      focus: _detailsFocus,
+      onOpen: _openLink,
+    );
     _when = t?.when;
     _deadline = t?.deadline;
     _repeat = t?.repeat;
     _starred = t?.starred ?? false;
+  }
+
+  Future<void> _openLink(Uri url) async {
+    final scope = VelvetScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await scope.io.openUrl(url);
+    } on Object {
+      showNote(messenger, "Couldn't open the link");
+    }
   }
 
   @override
@@ -133,6 +154,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _saveInBackground();
     _title.dispose();
     _details.dispose();
+    _titleFocus.dispose();
+    _detailsFocus.dispose();
     super.dispose();
   }
 
@@ -503,27 +526,37 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
             label: Text(listName ?? 'My Tasks'),
           ),
         ),
-        TextField(
-          controller: _title,
-          minLines: 1,
-          maxLines: null,
-          textCapitalization: TextCapitalization.sentences,
-          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w500),
-          decoration: const InputDecoration(
-            hintText: 'Title',
-            border: InputBorder.none,
+        ListenableBuilder(
+          listenable: _titleFocus,
+          builder: (context, _) => TextField(
+            controller: _title,
+            focusNode: _titleFocus,
+            readOnly: _title.readOnly,
+            minLines: 1,
+            maxLines: null,
+            textCapitalization: TextCapitalization.sentences,
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w500),
+            decoration: const InputDecoration(
+              hintText: 'Title',
+              border: InputBorder.none,
+            ),
           ),
         ),
         _Row(
           icon: Icons.notes,
-          child: TextField(
-            controller: _details,
-            minLines: 1,
-            maxLines: null,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-              hintText: 'Add details',
-              border: InputBorder.none,
+          child: ListenableBuilder(
+            listenable: _detailsFocus,
+            builder: (context, _) => TextField(
+              controller: _details,
+              focusNode: _detailsFocus,
+              readOnly: _details.readOnly,
+              minLines: 1,
+              maxLines: null,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                hintText: 'Add details',
+                border: InputBorder.none,
+              ),
             ),
           ),
         ),

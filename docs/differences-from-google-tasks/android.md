@@ -23,6 +23,9 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
 
 ## Add sheet, detail and dialogs
 
+- Web addresses (http and https) in an opened task's title and details are links. A tap opens one while the field isn't
+  being edited; once it is, a tap places the cursor. In the list rows they are plain text. Deliberate.
+- Adding from Starred offers the lists, starting at My Tasks. Deliberate.
 - Date/time dialog: Google is a custom ~300dp dialog. Prio is built from the stock calendar grid inside a custom dialog
   (month title centred, arrows, dividers, text buttons). The match is close, not pixel exact. Library limit.
 - Time picker: Google's is the stock Material time picker with its own AM/PM styling (two pill buttons, "09" hour).

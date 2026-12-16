@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/pump_app.dart';
 import 'golden_support.dart';
 
 Future<void> _startDraft(WidgetTester t, String title) async {
@@ -31,6 +32,30 @@ void main() {
     richEngine,
     drive: (t) => _startDraft(t, 'Pay the electricity bill'),
   );
+
+  goldenTest(
+    'add_sheet_from_starred_long_title',
+    richEngine,
+    drive: (t) async {
+      await t.tap(find.byIcon(Icons.star).first);
+      await t.pumpAndSettle();
+      await _startDraft(
+        t,
+        'Ask the landlord about the heating, the window in the kitchen and '
+        'the spare key',
+      );
+    },
+  );
+
+  goldenTest('detail_links', () {
+    final engine = richEngine();
+    engine.tasks['milk'] = item(
+      'Buy milk from https://shop.example/milk?size=2 before noon',
+      id: 'milk',
+      details: 'Opening hours: https://shop.example/hours. Bring a bag.',
+    );
+    return engine;
+  }, drive: (t) => tapText(t, 'Buy milk'));
 
   goldenTest(
     'add_sheet_details_and_date',
