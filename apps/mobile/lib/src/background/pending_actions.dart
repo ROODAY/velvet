@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../core/engine.dart';
 import '../rust/api/types.dart';
 import '../state/settings.dart';
+import '../ui/common/undo_snackbar.dart';
 
 /// The `pendingActions` entry for "Mark completed" on [taskId].
 String completeAction(String taskId) => 'complete:$taskId';
@@ -22,7 +23,10 @@ Future<int> replayPendingActions(EngineApi engine, AppSettings settings) async {
       }
       final id = action.substring('complete:'.length);
       try {
+        // As in runCommand: it ends the Undo offer for an earlier command.
+        dismissUndoSnackbar();
         await engine.exec(CommandDto.complete(id: id));
+        dismissUndoSnackbar();
         ran++;
         await settings.removePendingAction(action);
       } on VelvetException catch (e) {

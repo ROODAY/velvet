@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { ListView } from "../src/core/generated/ListView";
-import { expect, openApp, test } from "./fixtures";
+import { cliJoin, expect, openApp, test } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
@@ -110,15 +110,22 @@ for (const key of ["Backspace", "Delete"]) {
   });
 }
 
-test("undo says so when the change has synced and can't be undone", async ({ freshPage: page }) => {
+test("undo says so when the task has changed on another device since", async ({ freshPage: page, cli }) => {
   await openApp(page);
   await seed(page, ["One", "Two"]);
+  const sync = () => page.evaluate(() => window.__velvet!.call({ op: "sync" }));
   const c = card(page);
   await row(c, "One").focus();
-  await page.keyboard.press("Delete");
-  const undo = snack(page, "Task deleted").getByRole("button", { name: "Undo" });
-  await expect(undo).toBeVisible();
-  await page.evaluate(() => window.__velvet!.call({ op: "sync" }));
+  await page.keyboard.press("Space");
+  const undo = snack(page, "Task completed").getByRole("button", { name: "Undo" });
+  await undo.hover(); // the snackbar stays while the pointer is on it
+  await sync();
+  await cliJoin(page, cli);
+  const { completed } = JSON.parse(await cli(["--json", "show"])) as ListView;
+  expect(completed.map((t) => t.title)).toEqual(["One"]);
+  await cli(["rm", completed[0]!.id]);
+  await cli(["sync"]);
+  await sync();
   await undo.click();
   await expect(snack(page, "Couldn't undo")).toBeVisible();
   await expect(rowTitles(c)).toHaveText(["Two"]);
@@ -364,6 +371,33 @@ test("ctrl+z undoes", async ({ freshPage: page }) => {
   await expect(rowTitles(c)).toHaveText(["Two"]);
   await page.keyboard.press("Control+z");
   await expect(rowTitles(c)).toHaveText(["One", "Two"]);
+});
+
+test("Ctrl+Z says Undone", async ({ freshPage: page }) => {
+  await openApp(page);
+  await seed(page, ["One", "Two"]);
+  await row(card(page), "One").focus();
+  await page.keyboard.press("Delete");
+  await expect(snack(page, "Task deleted")).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect(page.getByTestId("snackbar")).toHaveText("Undone"); // and no Undo button
+});
+
+test("Ctrl+Z twice goes back across a sync", async ({ freshPage: page }) => {
+  await openApp(page);
+  await seed(page, ["One", "Two", "Three"]);
+  const c = card(page);
+  await row(c, "One").focus();
+  await page.keyboard.press("Delete");
+  await expect(rowTitles(c)).toHaveText(["Two", "Three"]);
+  await page.evaluate(() => window.__velvet!.call({ op: "sync" }));
+  await expect(row(c, "Two")).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(rowTitles(c)).toHaveText(["Three"]);
+  await page.keyboard.press("Control+z");
+  await expect(rowTitles(c)).toHaveText(["Two", "Three"]);
+  await page.keyboard.press("Control+z");
+  await expect(rowTitles(c)).toHaveText(["One", "Two", "Three"]);
 });
 
 test("ctrl+/ opens the shortcuts dialog and the help menu does too", async ({ freshPage: page }) => {

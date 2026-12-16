@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useEngine } from "../state/EngineProvider";
 import { undoLast } from "../state/undo";
-import { useSnack } from "../tasks/Snackbar";
+import { useHideUndo, useSnack } from "../tasks/Snackbar";
 import { focusMainPanel, isTextEntry } from "./focus";
 
 type Props = { onCreate(): void; onNewList(): void; onShortcuts(): void };
@@ -10,9 +10,10 @@ type Props = { onCreate(): void; onNewList(): void; onShortcuts(): void };
 export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
   const engine = useEngine();
   const snack = useSnack();
-  const latest = useRef({ onCreate, onNewList, onShortcuts, engine, snack });
+  const hideUndo = useHideUndo();
+  const latest = useRef({ onCreate, onNewList, onShortcuts, engine, snack, hideUndo });
   useLayoutEffect(() => {
-    latest.current = { onCreate, onNewList, onShortcuts, engine, snack };
+    latest.current = { onCreate, onNewList, onShortcuts, engine, snack, hideUndo };
   });
 
   useEffect(() => {
@@ -20,14 +21,17 @@ export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
       if (e.defaultPrevented || e.isComposing || isTextEntry(e.target)) return;
       // A dialog or menu is open: its own keys win.
       if (document.querySelector(".MuiModal-root")) return;
-      const { onCreate, onNewList, onShortcuts, engine, snack } = latest.current;
+      const { onCreate, onNewList, onShortcuts, engine, snack, hideUndo } = latest.current;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && !e.altKey && !e.shiftKey && e.key === "/") {
         e.preventDefault();
         onShortcuts();
       } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        if (engine) void undoLast(engine, snack);
+        if (!engine) return;
+        hideUndo();
+        // The change may be in a list out of sight, so success is said too.
+        void undoLast(engine, snack, "Undone");
       } else if (mod && e.altKey && e.code === "Comma") {
         e.preventDefault();
         focusMainPanel();

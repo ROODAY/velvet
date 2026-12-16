@@ -1,9 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
+import type { ListView } from "../src/core/generated/ListView";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import type { When } from "../src/core/generated/When";
-import { expect, openApp, test } from "./fixtures";
+import { cliJoin, expect, openApp, test } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
@@ -97,6 +98,17 @@ test("complete and undo", async ({ freshPage: page }) => {
   await expect(rowTitles(c)).toHaveText(["Finish me"]);
 });
 
+test("a double click on Undo undoes one command", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Finish me");
+  const c = card(page);
+  await row(c, "Finish me").getByRole("button", { name: "Mark complete" }).click();
+  await snack(page, "Task completed").getByRole("button", { name: "Undo" }).dblclick();
+  await expect(rowTitles(c)).toHaveText(["Finish me"]);
+  await expect(page.getByTestId("snackbar")).toBeHidden();
+  await expect(rowTitles(c)).toHaveText(["Finish me"]); // adding it wasn't undone as well
+});
+
 test("one snackbar at a time and it hides itself", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Alpha");
@@ -106,6 +118,96 @@ test("one snackbar at a time and it hides itself", async ({ freshPage: page }) =
   await row(c, "Bravo").getByRole("button", { name: "Mark complete" }).click();
   await expect(page.getByTestId("snackbar")).toHaveCount(1);
   await expect(page.getByTestId("snackbar")).toBeHidden({ timeout: 9000 });
+});
+
+test("a new command takes the Undo button away", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Alpha");
+  await addTask(page, "Bravo");
+  const c = card(page);
+  await row(c, "Alpha").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snack(page, "Task completed")).toBeVisible();
+  await row(c, "Bravo").getByRole("button", { name: "Star task" }).click();
+  // Well before it would hide itself.
+  await expect(page.getByTestId("snackbar")).toBeHidden({ timeout: 2000 });
+  await expect(rowTitles(c)).toHaveText(["Bravo"]);
+  await expect(c.getByRole("button", { name: "Completed (1)" })).toBeVisible();
+});
+
+test("a command sent before the last one answered takes its Undo button away", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Alpha");
+  await addTask(page, "Bravo");
+  const c = card(page);
+  const complete = await row(c, "Alpha").getByRole("button", { name: "Mark complete" }).elementHandle();
+  await row(c, "Bravo").getByRole("button", { name: "Star task" }).evaluate((star, complete) => {
+    (complete as HTMLElement).click();
+    (star as HTMLElement).click();
+  }, complete);
+  await expect(c.getByRole("button", { name: "Completed (1)" })).toBeVisible();
+  await expect(row(c, "Bravo").getByRole("button", { name: "Star task" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("snackbar")).toBeHidden({ timeout: 2000 });
+  await expect(rowTitles(c)).toHaveText(["Bravo"]);
+});
+
+test("adding a task or renaming a list in a dialog takes the Undo button away", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  await addTask(page, "Alpha");
+  await addTask(page, "Bravo");
+  const c = card(page);
+  const snackbar = page.getByTestId("snackbar");
+  await row(c, "Alpha").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snackbar).toBeVisible();
+  await page.keyboard.press("c");
+  await page.getByRole("dialog").getByPlaceholder("Add title").fill("Charlie");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(rowTitles(c)).toHaveText(["Charlie", "Bravo"]);
+  await expect(snackbar).toBeHidden({ timeout: 1000 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await row(c, "Bravo").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snackbar).toBeVisible();
+  await card(page, "Errands").getByRole("button", { name: "List options" }).click();
+  await page.getByRole("menuitem", { name: "Rename list" }).click();
+  await page.getByLabel("Enter name").fill("Chores");
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(card(page, "Chores")).toBeVisible();
+  await expect(snackbar).toBeHidden({ timeout: 1000 });
+});
+
+test("a new command leaves a plain message", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Alpha");
+  await page.getByRole("button", { name: "Create new list" }).click();
+  await page.getByLabel("Enter name").fill("Errands");
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(snack(page, "List created")).toBeVisible();
+  const star = row(card(page), "Alpha").getByRole("button", { name: "Star task" });
+  await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await expect(snack(page, "List created")).toBeVisible();
+});
+
+test("Undo works after the change has synced", async ({ freshPage: page, cli }) => {
+  await openApp(page);
+  await addTask(page, "Finish me");
+  const c = card(page);
+  await cliJoin(page, cli);
+  const onOtherDevice = async () => {
+    await cli(["sync"]);
+    const v = JSON.parse(await cli(["--json", "show"])) as ListView;
+    return { open: v.open.map((n) => n.task.title), completed: v.completed.map((t) => t.title) };
+  };
+  await row(c, "Finish me").getByRole("button", { name: "Mark complete" }).click();
+  const undo = snack(page, "Task completed").getByRole("button", { name: "Undo" });
+  await undo.hover(); // the snackbar stays while the pointer is on it
+  // The app syncs by itself.
+  await expect.poll(onOtherDevice).toEqual({ open: [], completed: ["Finish me"] });
+  await undo.click();
+  await expect(rowTitles(c)).toHaveText(["Finish me"]);
+  await expect(page.getByTestId("snackbar")).toBeHidden();
+  await expect.poll(onOtherDevice).toEqual({ open: ["Finish me"], completed: [] });
 });
 
 test("completed section collapsed with count", async ({ freshPage: page }) => {

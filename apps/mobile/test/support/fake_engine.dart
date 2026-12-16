@@ -57,6 +57,9 @@ class FakeEngineApi implements EngineApi {
   /// When set, [syncSession], [joinSession] and [uploadSession] wait for it.
   Completer<void>? gate;
 
+  /// When set, the commands sent from then on wait for it.
+  Completer<void>? execGate;
+
   /// When set, every [checkRepeat] throws it (the core's refusal).
   VelvetException? checkRepeatError;
 
@@ -174,7 +177,9 @@ class FakeEngineApi implements EngineApi {
   @override
   Future<CommandOutputDto> exec(CommandDto cmd) {
     commands.add(cmd);
-    return _async('exec', () {
+    final gate = execGate;
+    return _async('exec', () async {
+      if (gate != null) await gate.future;
       final refusal = refuseCommand?.call(cmd);
       if (refusal != null) throw refusal;
       return execResult;

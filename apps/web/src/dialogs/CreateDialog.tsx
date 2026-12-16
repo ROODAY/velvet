@@ -10,6 +10,7 @@ import { nextHalfHour, todayYmd } from "../lib/dateLabels";
 import { presetLabel, presetOf, presetRule, repeatSummary, type Preset } from "../lib/repeat";
 import { partsToWhen, whenToParts } from "../lib/whenParts";
 import { useEngine } from "../state/EngineProvider";
+import { useHideUndo } from "../tasks/Snackbar";
 import { checkRepeat } from "./checkRepeat";
 import { DateField } from "./DateField";
 import { RepeatDialog } from "./RepeatDialog";
@@ -31,6 +32,7 @@ const PRESETS: Exclude<Preset, "none">[] = ["daily", "weekly", "monthly", "yearl
 
 function Body({ lists, now, tz, onClose }: Props) {
   const engine = useEngine();
+  const hideUndo = useHideUndo();
   const first = nextHalfHour(now, tz);
   const [title, setTitle] = useState("");
   const [ymd, setYmd] = useState(first.ymd);
@@ -55,6 +57,7 @@ function Body({ lists, now, tz, onClose }: Props) {
     if (!(title.trim() !== "" && (allDay || at !== null)) || busy || !engine) return;
     setBusy(true);
     setError(null);
+    hideUndo();
     try {
       await engine.call({
         op: "exec",

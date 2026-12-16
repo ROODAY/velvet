@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
@@ -537,14 +538,17 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('snackbar_goes_after_four_seconds', (tester) async {
+  testWidgets('snackbar_goes_after_five_seconds', (tester) async {
     await pumpVelvet(tester, _setup());
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
     expect(find.text('Task completed'), findsOneWidget);
+    // Let it slide in first: the five seconds count from there.
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 4200));
+    expect(find.text('Task completed'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     expect(find.text('Task completed'), findsNothing);
   });
@@ -1131,7 +1135,7 @@ void main() {
     expect(u.patch.deadline, const PatchDate.set_('2026-12-05'));
   });
 
-  testWidgets('sync_waits_while_undo_snackbar_visible', (tester) async {
+  testWidgets('sync_runs_while_undo_snackbar_visible', (tester) async {
     final engine = _setup();
     const account = AccountRecord(
       email: 'me@example.com',
@@ -1148,17 +1152,14 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Task completed'), findsOneWidget);
-    // Past the 2 s edit debounce, snackbar still up: no sync yet.
+    // Past the 2 s edit debounce, snackbar still up: the sync has run.
     await tester.pump(const Duration(seconds: 3));
     expect(find.text('Task completed'), findsOneWidget);
-    expect(engine.callsTo('syncSession'), isEmpty);
-    // It closes by timeout: the held sync runs once.
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle();
-    expect(find.text('Task completed'), findsNothing);
     expect(engine.callsTo('syncSession'), hasLength(1));
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    expect(engine.commands.last, const CommandDto.undo());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('new_command_dismisses_undo_snackbar', (tester) async {
@@ -1172,6 +1173,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Undo'), findsNothing);
     expect(engine.commands, hasLength(2));
+  });
+
+  testWidgets('a_late_answer_does_not_leave_undo_for_the_next_command', (
+    tester,
+  ) async {
+    final engine = _setup();
+    await pumpVelvet(tester, engine);
+    // Both wait, as behind a sync; the engine answers them in order.
+    final complete = engine.execGate = Completer<void>();
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    final star = engine.execGate = Completer<void>();
+    await tester.tap(find.byTooltip('Not starred').last);
+    await tester.pump();
+    expect(engine.commands, [
+      const CommandDto.complete(id: 'a'),
+      isA<CommandDto_UpdateTask>(),
+    ]);
+    complete.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Undo'), findsOneWidget);
+    star.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Undo'), findsNothing);
+    await tester.pumpAndSettle();
   });
 
   testWidgets('undo_false_shows_couldnt_undo', (tester) async {

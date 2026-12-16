@@ -10,7 +10,7 @@ import { type ListName, listId } from "../lib/listKey";
 import { topOf, unindentOf } from "../lib/moves";
 import { useEngine } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
-import { useSnack } from "../tasks/Snackbar";
+import { useHideUndo, useSnack } from "../tasks/Snackbar";
 
 type Props = {
   item: TaskItem;
@@ -31,6 +31,7 @@ export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSub
   const engine = useEngine();
   const run = useRun();
   const snack = useSnack();
+  const hideUndo = useHideUndo();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [deadlineAt, setDeadlineAt] = useState<HTMLElement | null>(null);
   const [newList, setNewList] = useState(false);
@@ -44,6 +45,7 @@ export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSub
 
   const createListAndMove = async (name: string) => {
     if (!engine) throw new Error("Engine not ready");
+    hideUndo();
     const out = await engine.call<CommandOutput>({ op: "exec", command: { CreateList: { name } } });
     if (typeof out !== "object" || !("List" in out)) throw new Error("Unexpected reply from the engine");
     setNewList(false);

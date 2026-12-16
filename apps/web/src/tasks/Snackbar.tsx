@@ -3,10 +3,11 @@ import { Button, Snackbar as MuiSnackbar, SnackbarContent } from "@mui/material"
 import { useEngine } from "../state/EngineProvider";
 import { undoLast } from "../state/undo";
 
-type Toast = { id: number; message: string; undo: boolean };
+type Toast = { id: number; message: string; undo: boolean; open: boolean };
 type ShowSnack = (message: string, opts?: { undo?: boolean }) => void;
 
 const SnackContext = createContext<ShowSnack | null>(null);
+const HideUndoContext = createContext<(() => void) | null>(null);
 
 const AUTO_HIDE_MS = 5000;
 /** For a long message (what a key change left out): time to read it. */
@@ -19,31 +20,43 @@ export function useSnack(): ShowSnack {
   return show;
 }
 
+/**
+ * Hides the snackbar if it has an Undo button, and leaves a plain message. Undo reverts the newest command, so call this
+ * with each new one: the button would undo that, not what the message says.
+ */
+export function useHideUndo(): () => void {
+  const hide = useContext(HideUndoContext);
+  if (!hide) throw new Error("useHideUndo must be used inside SnackProvider");
+  return hide;
+}
+
 export function SnackProvider({ children }: { children: ReactNode }) {
   const engine = useEngine();
   const [toast, setToast] = useState<Toast | null>(null);
-  const [open, setOpen] = useState(false);
 
   const show = useCallback<ShowSnack>((message, opts) => {
-    setToast((t) => ({ id: (t?.id ?? 0) + 1, message, undo: opts?.undo ?? false }));
-    setOpen(true);
+    setToast((t) => ({ id: (t?.id ?? 0) + 1, message, undo: opts?.undo ?? false, open: true }));
   }, []);
+  const close = () => setToast((t) => t && { ...t, open: false });
+  const hideUndo = useCallback(() => setToast((t) => (t?.undo && t.open ? { ...t, open: false } : t)), []);
 
   const undo = () => {
-    setOpen(false);
+    // While it fades out, a second click would undo an older command.
+    if (!toast?.open) return;
+    close();
     if (engine) void undoLast(engine, show);
   };
 
   return (
     <SnackContext value={show}>
-      {children}
+      <HideUndoContext value={hideUndo}>{children}</HideUndoContext>
       <MuiSnackbar
         // A new id remounts the snackbar so its timer restarts for the replacement message.
         key={toast?.id}
-        open={open}
+        open={toast?.open ?? false}
         autoHideDuration={(toast?.message.length ?? 0) > 100 ? LONG_AUTO_HIDE_MS : AUTO_HIDE_MS}
         onClose={(_e, reason) => {
-          if (reason !== "clickaway") setOpen(false);
+          if (reason !== "clickaway") close();
         }}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
       >

@@ -2,6 +2,7 @@
 
 use super::Store;
 use super::lists::assign_orders;
+use super::undo::Step;
 use crate::error::{Result, VelvetError};
 use crate::keys::{DEP_PREFIX, DEPENDS, START, STATUS, STATUS_ITERATIVE};
 use crate::model::*;
@@ -35,7 +36,7 @@ impl<S: Storage> Store<S> {
     }
 
     /// Non-deleted tasks whose parent is `id`, in uuid order.
-    fn subtasks_of(&self, id: TaskId) -> Vec<TaskRecord> {
+    pub(super) fn subtasks_of(&self, id: TaskId) -> Vec<TaskRecord> {
         let mut v: Vec<TaskRecord> = self
             .index
             .tasks
@@ -337,7 +338,7 @@ impl<S: Storage> Store<S> {
             c.list = list.clone();
             self.put(&mut ops, &child, &c).await?;
         }
-        self.commit(ops).await
+        self.commit_or_nothing(ops).await
     }
 
     /// The open next instance of the completed repeating task `id`, if it has one.
@@ -393,6 +394,7 @@ impl<S: Storage> Store<S> {
     pub async fn complete(&mut self, id: TaskId) -> Result<Option<TaskId>> {
         let prev = self.live_task(id)?;
         if prev.status == TaskStatus::Completed {
+            self.history.add(Step::Nothing);
             return Ok(self.open_successor(id));
         }
         let now = Utc::now();
@@ -450,6 +452,7 @@ impl<S: Storage> Store<S> {
     pub async fn uncomplete(&mut self, id: TaskId) -> Result<()> {
         let prev = self.live_task(id)?;
         if prev.status != TaskStatus::Completed {
+            self.history.add(Step::Nothing);
             return Ok(());
         }
         let now = Utc::now();
@@ -561,7 +564,7 @@ impl<S: Storage> Store<S> {
         for (p, kids) in by_parent {
             self.mirror(&mut ops, p, &kids, false).await?;
         }
-        self.commit(ops).await?;
+        self.commit_or_nothing(ops).await?;
         Ok(done.len())
     }
 }
@@ -2155,6 +2158,9 @@ mod tests {
         // Completing the already completed task finds no live successor and makes none.
         assert_eq!(s.complete(id).await.unwrap(), None);
         assert_eq!(s.index().tasks.len(), n);
+        assert_eq!(status(&s, succ), TaskStatus::Deleted);
+        // That did nothing, and neither does its undo.
+        assert!(!s.undo().await.unwrap());
         assert_eq!(status(&s, succ), TaskStatus::Deleted);
         // Undoing the delete brings back that same successor, not a copy.
         assert!(s.undo().await.unwrap());

@@ -7,7 +7,7 @@ import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { useEngine } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
-import { useSnack } from "../tasks/Snackbar";
+import { useHideUndo, useSnack } from "../tasks/Snackbar";
 
 const SORTS: [SortMode, string][] = [
   ["MyOrder", "My order"],
@@ -30,6 +30,7 @@ export function ListMenu({ list, index, completedCount, onPrint }: Props) {
   const engine = useEngine();
   const run = useRun();
   const snack = useSnack();
+  const hideUndo = useHideUndo();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -38,6 +39,7 @@ export function ListMenu({ list, index, completedCount, onPrint }: Props) {
 
   const rename = async (name: string) => {
     if (!engine) throw new Error("Engine not ready");
+    hideUndo();
     await engine.call({ op: "exec", command: { RenameList: { list: list.key, name } } });
     setRenaming(false);
   };

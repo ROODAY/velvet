@@ -295,7 +295,7 @@ impl<S: Storage> Store<S> {
             }
         }
         if apply {
-            self.commit(ops).await?;
+            self.commit_import(ops).await?;
         }
         Ok(preview)
     }

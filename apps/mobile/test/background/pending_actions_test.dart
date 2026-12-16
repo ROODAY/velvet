@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velvet/src/background/background.dart';
@@ -6,6 +9,7 @@ import 'package:velvet/src/core/engine.dart';
 import 'package:velvet/src/reminders/notifier.dart';
 import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/common/undo_snackbar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -51,6 +55,36 @@ void main() {
     expect(s.pendingActions, isEmpty);
     expect(await replayPendingActions(engine, s), 0);
     expect(engine.commands, hasLength(2));
+  });
+
+  testWidgets('a_replayed_action_takes_a_showing_undo_away', (tester) async {
+    final s = await _settings();
+    await s.addPendingAction(completeAction('a'));
+    final messenger = GlobalKey<ScaffoldMessengerState>();
+    await tester.pumpWidget(
+      MaterialApp(scaffoldMessengerKey: messenger, home: const Scaffold()),
+    );
+    Future<void> show() async {
+      showUndoSnackbar(messenger.currentState!, 'Task deleted', () {});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Undo'), findsOneWidget);
+    }
+
+    await show();
+    final engine = FakeEngineApi();
+    final gate = engine.execGate = Completer<void>();
+    final replay = replayPendingActions(engine, s);
+    await tester.pumpAndSettle();
+    expect(engine.commands, [const CommandDto.complete(id: 'a')]);
+    expect(find.text('Undo'), findsNothing);
+
+    // One that an earlier command showed while this one waited.
+    await show();
+    gate.complete();
+    expect(await replay, 1);
+    await tester.pumpAndSettle();
+    expect(find.text('Undo'), findsNothing);
   });
 
   test('a_failing_replay_keeps_the_action_a_missing_task_drops_it', () async {

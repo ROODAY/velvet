@@ -490,14 +490,16 @@ void main() {
     await r.syncSession();
     // Offline from here: the rig's controller syncs only when asked, and a
     // sync the sign-in asked for is done first.
-    final release = r.sync.hold();
+    final release = Completer<void>();
+    final held = r.sync.holdForJoin(() => release.future);
     await Future<void>.delayed(const Duration(seconds: 2));
     await r.add('Phone offline edit');
     await marker('EDITED');
 
     final code = await hostSignal('CODE', within: const Duration(minutes: 3));
     expect(code, isNotNull, reason: 'the host never sent a new code');
-    release();
+    release.complete();
+    await held;
     await r.sync.syncNow();
     expect(r.sync.status, SyncStatus.signedOut);
 

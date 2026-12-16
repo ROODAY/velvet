@@ -6,6 +6,7 @@ import type { TwImportPreview } from "../core/generated/TwImportPreview";
 import { localTz, todayYmd } from "../lib/dateLabels";
 import type { EngineClient } from "../engine/client";
 import { useEngine } from "../state/EngineProvider";
+import { useHideUndo } from "../tasks/Snackbar";
 import { errorText } from "../lib/errorText";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -68,6 +69,7 @@ export function ExportButton() {
 /** Import a Google Tasks export (Takeout `Tasks.json`) and export everything as JSON. */
 export function ImportExport() {
   const engine = useEngine();
+  const hideUndo = useHideUndo();
   const [report, setReport] = useState<ImportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -91,6 +93,7 @@ export function ImportExport() {
   const importFile = (file: File) =>
     run(async () => {
       const json = await file.text();
+      hideUndo();
       const out = await engine!.call<CommandOutput>({ op: "exec", command: { ImportGoogle: { json } } });
       if (typeof out === "object" && "Import" in out) setReport(out.Import);
     });
@@ -107,6 +110,7 @@ export function ImportExport() {
     setTwFile(null);
     if (!file) return;
     void run(async () => {
+      hideUndo();
       const out = await engine!.call<CommandOutput>({ op: "exec", command: { ImportTaskwarrior: { json: file.json } } });
       if (typeof out === "object" && "TwPreview" in out) setAdded(twAddedText(out.TwPreview.new_tasks));
     });

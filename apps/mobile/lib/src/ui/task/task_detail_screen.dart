@@ -349,7 +349,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     if (mounted) navigator.pop();
     showUndoSnackbar(
       messenger,
-      scope.sync,
       'Task deleted',
       () => scope.actions.undo(scope, messenger),
     );

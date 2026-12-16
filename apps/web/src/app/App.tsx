@@ -19,7 +19,7 @@ import { changesReport } from "../engine/signin";
 import { KEY_ADOPTED } from "../account/KeyPanel";
 import { usePrefs } from "../state/prefs";
 import { makeTheme } from "../theme";
-import { SnackProvider, useSnack } from "../tasks/Snackbar";
+import { SnackProvider, useHideUndo, useSnack } from "../tasks/Snackbar";
 import { Board } from "./Board";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
@@ -115,6 +115,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   const failure = engineError ?? error;
   const engine = useEngine();
   const snack = useSnack();
+  const hideUndo = useHideUndo();
   useChangesAddedNotice();
   // The moment the create-task dialog was opened (its date and time defaults come from it); null when closed.
   const [createOpenedAt, setCreateOpenedAt] = useState<Date | null>(null);
@@ -124,6 +125,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
 
   const createList = async (name: string) => {
     if (!engine) throw new Error("Engine not ready");
+    hideUndo();
     await engine.call({ op: "exec", command: { CreateList: { name } } });
     setCreatingList(false);
     snack("List created");

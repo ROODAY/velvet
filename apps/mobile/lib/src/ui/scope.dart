@@ -34,12 +34,7 @@ class TaskActions {
       failed: (_) => showNote(messenger, 'Couldn\'t complete the task'),
     );
     if (out == null) return;
-    showUndoSnackbar(
-      messenger,
-      scope.sync,
-      'Task completed',
-      () => undo(scope, messenger),
-    );
+    showUndoSnackbar(messenger, 'Task completed', () => undo(scope, messenger));
   }
 
   /// A completed task's filled tick.

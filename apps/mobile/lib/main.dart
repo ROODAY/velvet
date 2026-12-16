@@ -220,7 +220,10 @@ Future<void> _start(Directory dir, String deviceZone) async {
     }),
     reschedule: (id) => whenReady((c) => showRescheduleSheet(c, id)),
     complete: (id) async {
+      // As in runCommand: it ends the Undo offer for an earlier command.
+      dismissUndoSnackbar();
       await engine.exec(CommandDto.complete(id: id));
+      dismissUndoSnackbar();
       sync.onLocalEdit();
       views.refresh();
     },

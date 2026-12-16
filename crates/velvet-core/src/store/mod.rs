@@ -4,6 +4,7 @@
 mod lists;
 pub(crate) mod tap;
 mod tasks;
+mod undo;
 
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
@@ -46,6 +47,7 @@ pub struct Store<S: Storage> {
     keep_connection: bool,
     /// The connection of the last sync, if that went through.
     connection: Option<Connection>,
+    history: undo::History,
 }
 
 impl<S: Storage> Store<S> {
@@ -90,6 +92,7 @@ impl<S: Storage> Store<S> {
             migrate_due: !with_meta,
             keep_connection: cfg!(target_arch = "wasm32"),
             connection: None,
+            history: undo::History::new(),
         };
         // Checked before anything is written, expiry included.
         let all = store.all_data().await?;
@@ -145,27 +148,6 @@ impl<S: Storage> Store<S> {
         chrono::Utc::now().with_timezone(&self.tz).date_naive()
     }
 
-    /// Reverts the most recent command (everything back to its undo point).
-    /// Returns `false` when there is nothing to undo.
-    pub async fn undo(&mut self) -> Result<bool> {
-        self.ensure_writable()?;
-        let ops = self.replica.get_undo_operations().await?;
-        // Without an undo point the operations are merely "everything since the
-        // last sync", which includes setup such as creating the meta record.
-        // Only undo points (the one the migration leaves after its changes)
-        // means nothing of the user's is left to undo.
-        if !ops.iter().any(|o| matches!(o, Operation::UndoPoint))
-            || ops.iter().all(|o| matches!(o, Operation::UndoPoint))
-        {
-            return Ok(false);
-        }
-        if !self.replica.commit_reversed_operations(ops).await? {
-            return Ok(false);
-        }
-        self.refresh().await?;
-        Ok(true)
-    }
-
     /// Syncs with the server. A failed sync leaves local data intact; the index
     /// always reflects whatever was applied.
     pub async fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
@@ -217,6 +199,7 @@ impl<S: Storage> Store<S> {
             .await
             .map_err(map_sync_error)?;
         self.seen.idle_sync.store(false, Ordering::Relaxed);
+        self.history.sync_starts();
         let synced = self.replica.sync(server, avoid_snapshots).await;
         if synced.is_ok() && self.seen.idle_sync.load(Ordering::Relaxed) && !self.migrate_due {
             // Nothing was stored, so the index is still right.
@@ -257,22 +240,54 @@ impl<S: Storage> Store<S> {
     // ---- helpers shared by command modules ----
 
     /// Starts the operations for one command. Every mutating command begins
-    /// with this so a single `undo` reverts the whole command.
+    /// with this so a single `undo` reverts the whole command, also after it
+    /// has synced.
     pub(crate) fn begin(&self) -> Operations {
         vec![Operation::UndoPoint]
     }
 
     /// Commits `ops` in one go, then refreshes the index.
     /// Does nothing when `ops` holds only undo points (a no-op command), so it
-    /// does not use up a user undo step.
+    /// does not use up a user undo step. `undo` can revert `ops` only if they
+    /// start with an undo point (see [`Store::begin`]).
     pub(crate) async fn commit(&mut self, ops: Operations) -> Result<()> {
+        self.commit_step(ops, false).await
+    }
+
+    /// [`Store::commit`] for a command after which the apps offer Undo even
+    /// when it changed nothing: it uses up an undo step then too, so that Undo
+    /// doesn't revert the command before it.
+    pub(crate) async fn commit_or_nothing(&mut self, ops: Operations) -> Result<()> {
+        let nothing = undo::first_change(&ops).is_none();
+        self.commit(ops).await?;
+        if nothing {
+            self.history.add(undo::Step::Nothing);
+        }
+        Ok(())
+    }
+
+    /// [`Store::commit`] for an import, which `undo` reverts only until it
+    /// syncs.
+    pub(crate) async fn commit_import(&mut self, ops: Operations) -> Result<()> {
+        self.commit_step(ops, true).await
+    }
+
+    async fn commit_step(&mut self, ops: Operations, import: bool) -> Result<()> {
         self.ensure_writable()?;
         if ops.iter().all(|o| matches!(o, Operation::UndoPoint)) {
             return Ok(());
         }
         let mut ops = ops;
         self.stamp_modified(&mut ops).await?;
+        let step = match ops.first() {
+            Some(Operation::UndoPoint) if import => Some(undo::Step::import(&ops)),
+            Some(Operation::UndoPoint) => Some(self.command_step(&ops).await?),
+            _ => None,
+        };
         self.replica.commit_operations(ops).await?;
+        if let Some(step) = step {
+            self.history.add(step);
+        }
         self.refresh().await
     }
 
@@ -1163,13 +1178,15 @@ mod tests {
         VersionId,
     };
 
-    /// In-memory server shared between replicas; can be told to reject pushes.
+    /// In-memory server shared between replicas; can be told to reject pushes,
+    /// or to take them and fail before it answers.
     #[derive(Default)]
-    struct Shared {
+    pub(super) struct Shared {
         versions: Vec<(VersionId, VersionId, HistorySegment)>,
-        fail_add: bool,
+        pub(super) fail_add: bool,
+        pub(super) lose_answer: bool,
     }
-    struct FakeServer(Rc<RefCell<Shared>>);
+    pub(super) struct FakeServer(pub(super) Rc<RefCell<Shared>>);
 
     #[async_trait::async_trait(?Send)]
     impl Server for FakeServer {
@@ -1191,6 +1208,9 @@ mod tests {
             }
             let id = Uuid::new_v4();
             s.versions.push((id, parent, seg));
+            if s.lose_answer {
+                return Err(taskchampion::Error::Server("no answer".into()));
+            }
             Ok((AddVersionResult::Ok(id), SnapshotUrgency::None))
         }
         async fn get_child_version(&mut self, parent: VersionId) -> Result<GetVersionResult> {

@@ -87,7 +87,6 @@ Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
       if (out != null) {
         showUndoSnackbar(
           messenger,
-          scope.sync,
           'Completed tasks deleted',
           () => undoLast(scope, messenger),
         );

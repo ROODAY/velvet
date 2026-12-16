@@ -1,5 +1,8 @@
 import type { Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { Command } from "../src/core/generated/Command";
+import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import { expect, openApp, test } from "./fixtures";
 
 const add = (title: string): Command => ({
@@ -27,6 +30,63 @@ test("persists across reload", async ({ freshPage: page }) => {
   await page.reload();
   await openApp(page);
   await expectTitles(page, ["Persist me"], 15_000);
+});
+
+/** What the browser stores: every record (the backup export has deleted ones too), and how many changes wait to be sent. */
+const stored = (page: Page) =>
+  page.evaluate(async () => {
+    const out = await window.__velvet!.call<{ Export: string }>({ op: "exec", command: "ExportJson" });
+    const records = (JSON.parse(out.Export) as { records: { uuid: string; data: Record<string, string> }[] }).records;
+    const unsent = await new Promise<number>((resolve, reject) => {
+      const open = indexedDB.open("velvet");
+      open.onerror = () => reject(open.error ?? new Error("cannot open the tasks"));
+      open.onsuccess = () => {
+        const n = open.result.transaction("operations").objectStore("operations").index("operations_by_unsynced").count();
+        n.onsuccess = () => {
+          open.result.close();
+          resolve(n.result);
+        };
+        n.onerror = () => reject(n.error ?? new Error("cannot count the changes"));
+      };
+    });
+    return { records, unsent };
+  });
+
+/** Opens the app on this device only, so no sync can run. */
+async function openLocal(page: Page) {
+  await openApp(page, { paired: false });
+  await page.evaluate(() => window.__velvet!.call({ op: "setLocalOnly" }));
+  await addTask(page, "Kept");
+}
+const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
+
+test("a command undone before any sync leaves nothing to send", async ({ freshPage: page }) => {
+  await openLocal(page);
+  const before = await stored(page);
+  const { Task: id } = (await exec(page, add("Undone"))) as { Task: string };
+  const added = await stored(page);
+  expect(added.records.map((r) => r.uuid)).toContain(id);
+  expect(added.unsent).toBeGreaterThan(before.unsent);
+  expect(await exec(page, "Undo")).toEqual({ Undone: true });
+  // No trace of the added task, not even a deleted record.
+  expect(await stored(page)).toEqual(before);
+
+  const kept = before.records.find((r) => r.data.description === "Kept")!.uuid;
+  await exec(page, { Complete: { id: kept } });
+  expect((await stored(page)).unsent).toBeGreaterThan(before.unsent);
+  expect(await exec(page, "Undo")).toEqual({ Undone: true });
+  expect(await stored(page)).toEqual(before);
+});
+
+test("an import can be undone before it has synced", async ({ freshPage: page }) => {
+  await openLocal(page);
+  const before = await stored(page);
+  const json = readFileSync(path.join(import.meta.dirname, "fixtures", "takeout.json"), "utf8");
+  expect(await exec(page, { ImportGoogle: { json } })).toMatchObject({ Import: { lists_created: 1, tasks_created: 5 } });
+  expect((await stored(page)).records.length).toBeGreaterThan(before.records.length);
+  expect(await exec(page, "Undo")).toEqual({ Undone: true });
+  expect(await stored(page)).toEqual(before);
+  await expectTitles(page, ["Kept"]);
 });
 
 test("two tabs share one engine", async ({ freshPage: a }) => {

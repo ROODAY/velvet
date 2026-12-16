@@ -423,7 +423,7 @@ impl<S: Storage> Store<S> {
                 }
             }
         }
-        self.commit(ops).await?;
+        self.commit_import(ops).await?;
         Ok(report)
     }
 
