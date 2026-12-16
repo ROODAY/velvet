@@ -57,7 +57,7 @@ Prerequisites: Rust (the pinned toolchain installs itself), `wasm-pack`, Node 22
 Tests, from `apps/web`:
 
 - `npm test`: vitest unit tests. `npm run lint` and `npm run typecheck` are part of the check.
-- `npm run e2e`: Playwright in Chromium, Firefox and WebKit (`npx playwright install` once). It builds the app, starts its own velvet-server on 127.0.0.1:8080 (`cargo build -p velvet-server` first; `VELVET_SERVER_BIN` overrides the binary, and `VELVET_SYNC_TARGET` points it at an already running velvet-server instead), and uses the `velvet` CLI binary (`cargo build -p velvet-cli` first). Port 4173 must be free or already serving this build.
+- `npm run e2e`: Playwright in Chromium, Firefox and WebKit (`npx playwright install` once). It builds the app and runs two tests at a time (`VELVET_E2E_WORKERS` changes that). Each worker starts its own velvet-server, on 127.0.0.1:8080 and up (`cargo build -p velvet-server` first; `VELVET_SERVER_BIN` overrides the binary, and `VELVET_SYNC_TARGET` points it at an already running velvet-server instead), and uses the `velvet` CLI binary (`cargo build -p velvet-cli` first). Ports 8080 and 8081 must be free, and 4173 and 4174 free or already serving this build. To run the tests of two checkouts at once, give one of them other ports with `VELVET_SYNC_PORT` and `VELVET_E2E_APP_PORT`.
 - The `visual` project compares Chromium screenshots with the baselines in `e2e/__screenshots__/`. It runs by default only on Windows outside CI, or anywhere with `VELVET_VISUAL=1`. To regenerate after an intended UI change: `npx playwright test --project=visual --update-snapshots=all` (without `=all`, images that differ only slightly keep their old version), then review the changed images.
 
 ## Mobile app (Android)

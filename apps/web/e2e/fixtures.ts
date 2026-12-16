@@ -8,11 +8,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { SignInStep } from "../src/engine/rpc";
+import { appUrlOf, syncPortOf } from "./ports";
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
 
-export const syncPort = process.env.VELVET_SYNC_PORT ?? "8080";
+/** This worker's number, from 0; a worker started after a failure gets the number of the one it replaces. */
+const worker = Number(process.env.TEST_PARALLEL_INDEX ?? "0");
+export const syncPort = syncPortOf(worker);
 export const syncTarget = process.env.VELVET_SYNC_TARGET ?? `http://127.0.0.1:${syncPort}`;
 
 /** True when `GET <url>/` answers "Velvet server v…": the server under test is a velvet-server, not a stock one. */
@@ -249,12 +252,14 @@ type Fixtures = {
 };
 
 type WorkerFixtures = {
-  /** The shared server: its URL, and its data dir (null for a `VELVET_SYNC_TARGET`, which this run didn't start). */
+  /** This worker's server: its URL, and its data dir (null for a `VELVET_SYNC_TARGET`, which this run didn't start). */
   sharedServer: { url: string; dataDir: string | null; server: VelvetServer | null };
   syncServer: string;
 };
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
+  baseURL: appUrlOf(worker),
+
   sharedServer: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
