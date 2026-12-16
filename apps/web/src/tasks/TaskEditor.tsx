@@ -29,7 +29,8 @@ type Props = {
   /**
    * `how` says what to open next. `base` holds the values the editor
    * opened with, so the caller can send only what the user changed. Resolves false when the save failed:
-   * the editor then stays open with what was typed.
+   * the editor then stays open with what was typed. After "chain" the caller opens the next editor at once and keeps
+   * this one mounted until the save is done: it shows as a plain row meanwhile, and as the editor again if it failed.
    */
   onSave(v: EditorValues, how: SaveHow, base: EditorValues): Promise<boolean>;
   onCancel(): void;
@@ -49,6 +50,8 @@ const quickChipSx = (selected: boolean) =>
     fontWeight: 500,
   }) as const;
 
+const circleSx = { width: 20, height: 20, mt: 0.25, borderRadius: "50%", border: "2px solid", borderColor: "text.secondary", flexShrink: 0, boxSizing: "border-box" } as const;
+
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
 export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
@@ -61,7 +64,8 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
   }));
   const [values, setValues] = useState<EditorValues>(base);
   const engine = useEngine();
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<SaveHow | null>(null);
+  const busy = saving !== null;
   const [pickerAt, setPickerAt] = useState<HTMLElement | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -86,10 +90,10 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
       return;
     }
     finished.current = true;
-    setBusy(true);
+    setSaving(how);
     void save({ ...v, title }, how, base).then((ok) => {
       if (!ok) finished.current = false; // keep the editor and the typed text
-      setBusy(false);
+      setSaving(null);
     });
   };
 
@@ -138,6 +142,14 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
   const blocked = textLine ?? repeatBlocked({ isSubtask, hasSubtasks, deadline: values.deadline, repeating: base.repeat !== null });
   const customWhen = values.when !== null && !sameWhen(values.when, todayWhen) && !sameWhen(values.when, tomorrowWhen);
 
+  if (saving === "chain")
+    return (
+      <Box data-testid="saving-task" sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1.5, py: 0.75, ml: isSubtask ? 6.5 : 0, opacity: 0.6 }}>
+        <Box sx={circleSx} />
+        <Typography sx={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: "20px", overflowWrap: "anywhere" }}>{values.title.trim()}</Typography>
+      </Box>
+    );
+
   return (
     <Box
       ref={box}
@@ -152,7 +164,7 @@ export function TaskEditor({ initial, isSubtask, hasSubtasks = false, now, tz, o
         }
       }}
     >
-      <Box sx={{ width: 20, height: 20, mt: 0.25, borderRadius: "50%", border: "2px solid", borderColor: "text.secondary", flexShrink: 0, boxSizing: "border-box" }} />
+      <Box sx={circleSx} />
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <InputBase
           multiline

@@ -25,7 +25,8 @@ import { TaskEditor, type EditorValues, type SaveHow } from "./TaskEditor";
 import { type RowActions, TaskRow } from "./TaskRow";
 
 /** `parent` is set when adding a subtask under that task. */
-type Editing = { kind: "new"; key: number; parent: string | null } | { kind: "edit"; id: string } | null;
+type NewEditor = { kind: "new"; key: number; parent: string | null };
+type Editing = NewEditor | { kind: "edit"; id: string } | null;
 
 type Props = {
   title: string;
@@ -119,6 +120,8 @@ type ContentProps = Props & { cid: string; card: RefObject<HTMLElement | null> }
 const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, onMoveList, cid, card }: ContentProps) {
   const run = useRun();
   const [editing, setEditing] = useState<Editing>(null);
+  // Editors left with Enter whose save isn't done, newest first. One whose save failed stays, with its text.
+  const [left, setLeft] = useState<NewEditor[]>([]);
   const keySeq = useRef(1);
   const [roving, setRoving] = useState<string | null>(null);
   const drag = useDragState();
@@ -146,14 +149,27 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   /** Replaces the editor that was just saved with `next`, unless the user opened another meanwhile. */
   const replaceIf = (same: (e: NonNullable<Editing>) => boolean, next: Editing) => setEditing((cur) => (cur && same(cur) ? next : cur));
 
+  const leave = (key: number) => setLeft((l) => l.filter((e) => e.key !== key));
+
   const saveNew = async (parent: string | null, key: number, v: EditorValues, how: SaveHow): Promise<boolean> => {
+    if (how === "chain") {
+      // The next editor opens now, not after the save (which waits for a sync in progress): typing goes on meanwhile.
+      setLeft((l) => (l.some((e) => e.key === key) ? l : [{ kind: "new", key, parent }, ...l]));
+      if (editing?.kind === "new" && editing.key !== key) {
+        // A failed one tried again while the next editor is already open.
+        const titles = card.current?.querySelectorAll<HTMLElement>("textarea[placeholder=Title]") ?? [];
+        [...titles].find((el) => el !== document.activeElement)?.focus();
+      } else setEditing({ kind: "new", key: keySeq.current++, parent });
+    }
     const out = await run<CommandOutput>({ AddTask: { list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat } });
     if (out === undefined) return false;
     const created = typeof out === "object" && "Task" in out ? out.Task : null;
     const justSaved = (e: NonNullable<Editing>) => e.kind === "new" && e.key === key;
-    if (how === "subtask" && created !== null && parent === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: created });
-    else if (how === "close") closeIf(justSaved);
-    else replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent });
+    leave(key);
+    if (how === "subtask") {
+      const next: Editing = { kind: "new", key: keySeq.current++, parent: parent === null && created !== null ? created : parent };
+      setEditing((cur) => (cur === null || justSaved(cur) ? next : cur));
+    } else if (how === "close") closeIf(justSaved);
     return true;
   };
 
@@ -267,10 +283,23 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     );
   };
 
-  const newEditor = (parent: string | null) =>
-    editing?.kind === "new" && editing.parent === parent ? (
-      <TaskEditor key={`new-${editing.key}`} isSubtask={parent !== null} now={now} tz={tz} onSave={(v, how) => saveNew(parent, editing.key, v, how)} onCancel={() => setEditing(null)} />
-    ) : null;
+  // One keyed list, so an editor keeps its state (what was typed) when it moves from `editing` to `left`.
+  const newEditors = (parent: string | null) =>
+    [...(editing?.kind === "new" ? [editing] : []), ...left]
+      .filter((e) => e.parent === parent)
+      .map(({ key }) => (
+        <TaskEditor
+          key={`new-${key}`}
+          isSubtask={parent !== null}
+          now={now}
+          tz={tz}
+          onSave={(v, how) => saveNew(parent, key, v, how)}
+          onCancel={() => {
+            leave(key);
+            closeIf((e) => e.kind === "new" && e.key === key);
+          }}
+        />
+      ));
 
   const empty = open.length === 0 ? (completed.length > 0 ? "done" : starred ? "starred" : "empty") : null;
 
@@ -303,11 +332,11 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
       </ButtonBase>
       <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
         <Box role="list" aria-label={`${title}, ${open.length} ${open.length === 1 ? "task" : "tasks"}`}>
-          {newEditor(null)}
+          {newEditors(null)}
           {open.map((node, i) => (
             <Box key={node.task.id}>
               {renderTask(node.task, 0, node.subtasks.length, i === 0)}
-              {newEditor(node.task.id)}
+              {newEditors(node.task.id)}
               {shown(node).map((s, j) => renderTask(s, 1, 0, j === 0))}
             </Box>
           ))}

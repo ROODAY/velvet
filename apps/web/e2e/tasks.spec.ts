@@ -399,17 +399,106 @@ test("two quick Enter presses add two tasks", async ({ freshPage: page }) => {
   await c.getByRole("button", { name: "Add a task" }).click();
   const title = page.getByPlaceholder("Title");
   await title.fill("Quick one");
-  // Enter saves and opens the next editor; keys typed before that editor exists would go nowhere, so wait for it
-  // (as the chaining test does) and then type and press Enter at once, while the first save may still be in flight.
+  // Enter opens the next editor at once, while the first save may still be in flight.
   await page.keyboard.press("Enter");
-  await expect(title).toHaveValue("");
-  await expect(title).toBeFocused();
   await page.keyboard.type("Quick two");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter"); // a second Enter on the empty editor adds nothing
   await page.keyboard.press("Escape");
   await expect(rowTitles(c)).toHaveText(["Quick two", "Quick one"]);
   await expect(rows(c)).toHaveCount(2);
+});
+
+/** Holds every AddTask the page sends until `release`, as a save waits behind a slow sync; `fail` answers the oldest with an error. */
+async function holdSaves(page: Page) {
+  await page.addInitScript(() => {
+    type Held = { target: EventTarget; send(): void; id: number };
+    const held: Held[] = [];
+    let holding = false;
+    for (const proto of [MessagePort.prototype, Worker.prototype] as { postMessage(m: unknown): void }[]) {
+      const post = proto.postMessage;
+      proto.postMessage = function (this: EventTarget, m: unknown) {
+        const msg = m as { id: number; op?: string; command?: object } | undefined;
+        if (holding && msg?.op === "exec" && "AddTask" in msg.command!) held.push({ target: this, id: msg.id, send: () => post.call(this, m) });
+        else post.call(this, m);
+      };
+    }
+    Object.assign(window, {
+      __saves: {
+        hold: () => void (holding = true),
+        release: () => {
+          holding = false;
+          held.splice(0).forEach((h) => h.send());
+        },
+        fail: () => {
+          const h = held.shift()!;
+          h.target.dispatchEvent(new MessageEvent("message", { data: { id: h.id, ok: false, error: { kind: "storage", message: "Disk full" } } }));
+        },
+        count: () => held.length,
+      },
+    });
+  });
+  type Saves = { hold(): void; release(): void; fail(): void; count(): number };
+  const call = (what: keyof Saves) => page.evaluate((w) => (window as unknown as { __saves: Saves }).__saves[w](), what);
+  return { hold: () => call("hold"), release: () => call("release"), fail: () => call("fail"), count: () => call("count") };
+}
+
+test("typing goes on right after Enter while the saves wait", async ({ freshPage: page }) => {
+  const saves = await holdSaves(page);
+  await openApp(page);
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await saves.hold();
+  // No waits in between: every key must land, in the right task.
+  for (const t of ["One", "Two", "Three"]) {
+    await page.keyboard.type(t);
+    await page.keyboard.press("Enter");
+  }
+  await page.keyboard.type("Fo");
+  expect(await saves.count()).toBe(3);
+  await expect(page.getByTestId("saving-task")).toHaveText(["Three", "Two", "One"]);
+  await saves.release();
+  await expect(rowTitles(c)).toHaveText(["Three", "Two", "One"]);
+  await expect(page.getByTestId("saving-task")).toHaveCount(0);
+  // The editor being typed in is untouched by the saves that finished.
+  await page.keyboard.type("ur");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(rowTitles(c)).toHaveText(["Four", "Three", "Two", "One"]);
+});
+
+test("a save that fails after typing went on brings its text back", async ({ freshPage: page }) => {
+  const saves = await holdSaves(page);
+  await openApp(page);
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await page.getByPlaceholder("Details").fill("Some notes");
+  await page.getByPlaceholder("Title").click();
+  await saves.hold();
+  await page.keyboard.type("One");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Tw");
+  await saves.fail();
+  await expect(snack(page, "Disk full")).toBeVisible();
+  const titles = page.getByPlaceholder("Title");
+  await expect(titles).toHaveCount(2);
+  await expect(titles.nth(1)).toHaveValue("One");
+  await expect(page.getByPlaceholder("Details").nth(1)).toHaveValue("Some notes");
+  // It doesn't take the focus from the task being typed.
+  await page.keyboard.type("o");
+  await expect(titles.nth(0)).toHaveValue("Two");
+  await page.keyboard.press("Enter");
+  await saves.release();
+  await expect(rowTitles(c)).toHaveText(["Two"]);
+  // Enter tries it again, and typing goes on in the empty editor that is already open.
+  await titles.nth(1).click();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Three");
+  await expect(titles).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(rowTitles(c)).toHaveText(["Three", "One", "Two"]);
+  await expect(row(c, "One")).toContainText("Some notes");
+  await expect(titles).toHaveCount(0);
 });
 
 test("a list card keeps its size between empty and filled", async ({ freshPage: page }) => {
