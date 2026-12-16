@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
@@ -28,6 +29,21 @@ Future<bool> showAddTaskSheet(
   );
   return added ?? false;
 }
+
+/// A title is one line of text, however it is shown: pasted line breaks become
+/// spaces, as on the web.
+final _oneLine = TextInputFormatter.withFunction((_, value) {
+  String clean(String s) => s.replaceAll(RegExp(r'[\r\n]+'), ' ');
+  final text = clean(value.text);
+  if (text == value.text) return value;
+  final at = value.selection.extentOffset;
+  return TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(
+      offset: at < 0 ? text.length : clean(value.text.substring(0, at)).length,
+    ),
+  );
+});
 
 class _AddSheet extends StatefulWidget {
   const _AddSheet({required this.list, this.parent, required this.starred});
@@ -174,17 +190,30 @@ class _AddSheetState extends State<_AddSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
-                controller: _title,
-                autofocus: true,
-                textCapitalization: TextCapitalization.sentences,
-                textInputAction: TextInputAction.done,
-                onChanged: (_) => setState(() => _error = null),
-                onSubmitted: (_) => _save(),
-                style: const TextStyle(fontSize: 18),
-                decoration: const InputDecoration(
-                  hintText: 'New task',
-                  border: InputBorder.none,
+              CallbackShortcuts(
+                // A field of several lines would take a keyboard's Enter as a
+                // line break.
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.enter): _save,
+                  const SingleActivator(LogicalKeyboardKey.numpadEnter): _save,
+                },
+                child: TextField(
+                  controller: _title,
+                  autofocus: true,
+                  minLines: 1,
+                  maxLines: null,
+                  // Not the multiline type: its Enter key adds a line break.
+                  keyboardType: TextInputType.text,
+                  inputFormatters: [_oneLine],
+                  textCapitalization: TextCapitalization.sentences,
+                  textInputAction: TextInputAction.done,
+                  onChanged: (_) => setState(() => _error = null),
+                  onSubmitted: (_) => _save(),
+                  style: const TextStyle(fontSize: 18),
+                  decoration: const InputDecoration(
+                    hintText: 'New task',
+                    border: InputBorder.none,
+                  ),
                 ),
               ),
               if (_showDetails)

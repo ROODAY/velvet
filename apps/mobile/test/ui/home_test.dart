@@ -4,6 +4,7 @@ import 'package:velvet/src/core/engine.dart';
 import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/settings.dart';
 import 'package:velvet/src/state/sync_controller.dart';
+import 'package:velvet/src/ui/home/sync_indicator.dart';
 import 'package:velvet/src/ui/theme.dart';
 
 import '../support/fake_engine.dart';
@@ -165,6 +166,151 @@ void main() {
     // only to prove the UI does not read it in local mode.
     expect(find.textContaining('Offline'), findsNothing);
     expect(find.textContaining('sync'), findsNothing);
+    expect(find.byType(SyncIcon), findsOneWidget);
+    expect(tester.getSize(find.byType(SyncIcon)), Size.zero);
+  });
+
+  testWidgets('a sync moves nothing on the screen', (tester) async {
+    final app = await pumpVelvet(tester, _twoLists(), account: _account);
+    Offset tabs() => tester.getTopLeft(find.byType(TabBar));
+    final before = tabs();
+    for (final (status, icon, tip) in [
+      (SyncStatus.syncing, Icons.sync, 'Syncing…'),
+      (SyncStatus.offline, Icons.cloud_off, 'Offline'),
+      (
+        SyncStatus.rotationInProgress,
+        Icons.cloud_off,
+        'Sync paused: your encryption key is being replaced.',
+      ),
+      (SyncStatus.idle, Icons.cloud_outlined, 'Not synced yet'),
+    ]) {
+      app.sync.status = status;
+      app.sync.notifyListeners();
+      await tester.pump();
+      expect(tabs(), before, reason: '$status');
+      expect(find.byIcon(icon), findsOneWidget, reason: '$status');
+      expect(find.byTooltip(tip), findsOneWidget, reason: '$status');
+    }
+    // It sits at the top left, across from Settings.
+    expect(tester.getCenter(find.byType(SyncIcon)).dx, lessThan(60));
+  });
+
+  testWidgets('tapping the sync icon syncs', (tester) async {
+    final engine = _twoLists();
+    await pumpVelvet(
+      tester,
+      engine,
+      account: _account,
+      lastClientId: _account.clientId,
+    );
+    final before = engine.callsTo('syncSession').length;
+    await tester.tap(find.byTooltip('Not synced yet'));
+    await tester.pumpAndSettle();
+    expect(engine.callsTo('syncSession').length, before + 1);
+    expect(find.byIcon(Icons.cloud_done_outlined), findsOneWidget);
+    expect(find.byTooltip('Synced just now'), findsOneWidget);
+  });
+
+  testWidgets('an error stays readable, announced and leads to Settings', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final app = await pumpVelvet(
+      tester,
+      _twoLists(),
+      account: _account,
+      status: SyncStatus.rejected,
+    );
+    final text = find.textContaining('refused');
+    expect(text, findsOneWidget);
+    expect(
+      tester.getSemantics(text),
+      containsSemantics(isLiveRegion: true, hasTapAction: true),
+    );
+    // Trying again doesn't take the line away and put it back.
+    app.sync.status = SyncStatus.syncing;
+    app.sync.notifyListeners();
+    await tester.pump();
+    expect(text, findsOneWidget);
+    app.sync.status = SyncStatus.idle;
+    app.sync.notifyListeners();
+    await tester.pump();
+    expect(text, findsNothing);
+    app.sync.status = SyncStatus.rejected;
+    app.sync.notifyListeners();
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.error_outline).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+    handle.dispose();
+  });
+
+  testWidgets('a row shows its description, two lines at most', (tester) async {
+    final mine = summary('My Tasks');
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [
+          node(item('Plain')),
+          node(item('Noted', details: 'First line\n\nsecond line')),
+          node(item('Long', details: 'word ' * 200)),
+        ],
+        completed: [item('Done', completed: true, details: 'Done note')],
+      );
+    await pumpVelvet(tester, engine);
+    // Line breaks become spaces, as on the web.
+    expect(find.text('First line second line'), findsOneWidget);
+    final long = tester.widget<Text>(find.textContaining('word word'));
+    expect(long.maxLines, 2);
+    expect(long.overflow, TextOverflow.ellipsis);
+    await tester.tap(find.text('Completed (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Done note'), findsOneWidget);
+  });
+
+  group('the list it opens on', () {
+    Future<AppSettings> stored() async {
+      await Future<void>.delayed(Duration.zero);
+      return AppSettings.load();
+    }
+
+    testWidgets('a list that was open is remembered', (tester) async {
+      await pumpVelvet(tester, _twoLists());
+      expect(find.text('Buy milk'), findsOneWidget);
+      await tester.tap(find.text('Errands'));
+      await tester.pumpAndSettle();
+      expect((await tester.runAsync(stored))!.lastList, 'list:Errands');
+      await tester.tap(find.byIcon(Icons.star).first);
+      await tester.pumpAndSettle();
+      expect((await tester.runAsync(stored))!.lastList, 'starred');
+    });
+
+    for (final (name, prefs, shows) in [
+      ('the last list', {'lastList': 'list:Errands'}, 'Post parcel'),
+      ('Starred, the last one', {'lastList': 'starred'}, 'No starred tasks'),
+      (
+        'a chosen list, whatever was last',
+        {'lastList': 'starred', 'startList': 'list:Errands'},
+        'Post parcel',
+      ),
+      (
+        'Starred when chosen',
+        {'lastList': 'list:Errands', 'startList': 'starred'},
+        'No starred tasks',
+      ),
+      ('the first when it is gone', {'lastList': 'list:Old'}, 'Buy milk'),
+      (
+        'the first when the chosen one is gone',
+        {'startList': 'list:Old'},
+        'Buy milk',
+      ),
+    ]) {
+      testWidgets('opens on $name', (tester) async {
+        await pumpVelvet(tester, _twoLists(), prefs: prefs);
+        expect(find.text(shows), findsOneWidget);
+      });
+    }
   });
 
   testWidgets('offline_indicator_is_quiet', (tester) async {
@@ -174,14 +320,14 @@ void main() {
       account: _account,
       status: SyncStatus.offline,
     );
-    expect(find.text('Offline'), findsOneWidget);
+    expect(find.byTooltip('Offline'), findsOneWidget);
     app.sync.lastSynced = app.clock.now().subtract(const Duration(minutes: 5));
     app.sync.status = SyncStatus.idle;
     app.sync.notifyListeners();
     app.sync.status = SyncStatus.offline;
     app.sync.notifyListeners();
     await tester.pump();
-    expect(find.text('Offline · last synced 5 min ago'), findsOneWidget);
+    expect(find.byTooltip('Offline · last synced 5 min ago'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.byType(Dialog), findsNothing);

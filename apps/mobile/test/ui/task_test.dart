@@ -1,6 +1,7 @@
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:velvet/src/core/engine.dart';
@@ -161,6 +162,42 @@ void main() {
     expect(add.field0.when, isNull);
     expect(add.field0.deadline, isNull);
     expect(find.text('New task'), findsNothing);
+  });
+
+  testWidgets('a long title wraps in the add sheet, and Enter saves', (
+    tester,
+  ) async {
+    final engine = _setup();
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    final title = find.widgetWithText(TextField, 'New task');
+    final oneLine = tester.getSize(title).height;
+    // A pasted line break becomes a space: a title is one line of text.
+    await tester.enterText(title, 'Two\r\nlines\nhere ${'long ' * 60}end');
+    await tester.pump();
+    final field = find.widgetWithText(
+      TextField,
+      'Two lines here ${'long ' * 60}end',
+    );
+    expect(tester.getSize(field).height, greaterThan(oneLine * 2));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final add = engine.commands.single as CommandDto_AddTask;
+    expect(add.field0.title, 'Two lines here ${'long ' * 60}end');
+  });
+
+  testWidgets('Enter on a keyboard saves the add sheet', (tester) async {
+    final engine = _setup();
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'New task'), 'Typed');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final add = engine.commands.single as CommandDto_AddTask;
+    expect(add.field0.title, 'Typed');
   });
 
   testWidgets('add_sheet_date_chip_and_next_whole_hour', (tester) async {

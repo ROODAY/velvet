@@ -76,7 +76,9 @@ Always a full pass on the emulator, even when the change is web-only: velvet-cor
 |---|---|---|
 | C1 | Look at the launcher icon. Long-press for the themed icon with Material You themed icons on, if available. | The new Velvet icon, unclipped. The themed version is the plain mark. |
 | C2 | First run. Create an account with server `http://10.0.2.2:8080`, a throwaway email and a password: watch the strength meter while typing. | The 24 words show once, with the save-these note. The meter moves with the password. After confirming the words, the list is empty and Sync shows OK. |
-| C3 | Use the add button's bottom sheet: title, details, date and star. | The task appears at the top of the list. |
+| C3 | Use the add button's bottom sheet: title, details, date and star. | The task appears at the top of the list, with its details under the title (two lines at most). A long title wraps while typing, and the keyboard's Done key saves it. |
+| C3a | Watch the icon at the top left while a sync runs, then turn on airplane mode and tap it. Hold it for its text. Turn airplane mode off. | The icon changes; nothing else on the screen moves. Offline shows the crossed-out cloud, and the text says when it last synced. |
+| C3b | Open another list, force-stop the app and start it again. Then set Settings → Open on to Starred and do the same from a list. | It opens on that list, then on Starred. |
 | C4 | Complete a task with its circle, then tap Undo within about 2 seconds (the sync after an edit ends the undo). A sideways swipe switches lists; it doesn't complete. Long-press and drag to reorder. Drag right or left to make or unmake a subtask. | Each works and survives an app restart. |
 | C5 | Open the task detail screen. Edit every field, including repeat and move to another list. | All changes persist. |
 | C6 | Set a timed task 2 minutes ahead and wait. | The notification shows with the new small icon (the white mark). Tapping it opens the task. |

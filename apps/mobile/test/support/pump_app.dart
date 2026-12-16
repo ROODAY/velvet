@@ -76,10 +76,11 @@ TaskItemDto item(
   RepeatRuleDto? repeat,
   WhenDto? next,
   String? repeatText,
+  String details = '',
 }) => TaskItemDto(
   id: id ?? title,
   title: title,
-  details: '',
+  details: details,
   list: list,
   when: when,
   deadline: deadline,
@@ -126,6 +127,9 @@ Future<TestApp> pumpVelvet(
   Permissions? permissions,
   PushService? push,
   GlobalKey<NavigatorState>? navigatorKey,
+
+  /// Further stored settings.
+  Map<String, Object> prefs = const {},
 }) async {
   tzdata.initializeTimeZones();
   tz.setLocalLocation(tz.UTC);
@@ -141,6 +145,7 @@ Future<TestApp> pumpVelvet(
             : null)),
     // The daily move check was just done.
     'lastMoveCheck': testNow.millisecondsSinceEpoch,
+    ...prefs,
   });
   final settings = await AppSettings.load();
   final clock = FakeClock(testNow);

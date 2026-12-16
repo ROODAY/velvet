@@ -360,6 +360,9 @@ class AccountService {
       settings.lastEmail = null;
       settings.lastMoveCheck = null;
       settings.movedNotice = null;
+      // They can name a list.
+      settings.startList = null;
+      settings.lastList = null;
       settings.mode = DeviceMode.welcome;
     }
   });

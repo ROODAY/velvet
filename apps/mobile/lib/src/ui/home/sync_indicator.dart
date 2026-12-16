@@ -50,11 +50,11 @@ bool needsAction(SyncStatus status) => switch (status) {
   SyncStatus.rotationInProgress => false,
 };
 
-/// A quiet one-line sync status under the title. Nothing in local mode or when
-/// all is well; being offline is a muted note, never an error. A status that
-/// [needsAction] shows an error, and it links to Settings.
-class SyncIndicator extends StatelessWidget {
-  const SyncIndicator({super.key});
+/// The sync status as an icon at the top left (the web's top-bar button). Its
+/// text is the tooltip and what a screen reader says. A tap syncs, or opens
+/// Settings for a status that [needsAction]. Nothing in local mode.
+class SyncIcon extends StatelessWidget {
+  const SyncIcon({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -78,48 +78,96 @@ class SyncIndicator extends StatelessWidget {
         final status = sync.status;
         final isError = needsAction(status);
         final text = switch (status) {
-          SyncStatus.local || SyncStatus.idle => '',
+          SyncStatus.idle => since == null ? 'Not synced yet' : 'Synced $since',
           SyncStatus.offline =>
             since == null ? 'Offline' : 'Offline · last synced $since',
-          SyncStatus.syncing ||
-          SyncStatus.rotationInProgress => syncText(status),
-          SyncStatus.error => "Couldn't sync. Check Settings.",
-          // The account statuses: the web's words, verbatim.
-          SyncStatus.signedOut ||
-          SyncStatus.emailUnconfirmed ||
-          SyncStatus.rotationUnfinished ||
-          SyncStatus.disabled ||
-          SyncStatus.updateRequired => syncText(status),
-          SyncStatus.rejected ||
-          SyncStatus.unknownAccount ||
-          SyncStatus.historyMismatch ||
-          SyncStatus.uploadPending =>
-            '${syncText(status, pendingUpload: sync.unfinishedUploadTo)} '
-                'Check Settings.',
+          _ => syncText(status, pendingUpload: sync.unfinishedUploadTo),
         };
-        if (text.isEmpty) return const SizedBox.shrink();
-        final color = isError ? s.error : s.onSurfaceVariant;
+        final icon = switch (status) {
+          SyncStatus.syncing => Icons.sync,
+          SyncStatus.idle =>
+            since == null ? Icons.cloud_outlined : Icons.cloud_done_outlined,
+          _ => isError ? Icons.error_outline : Icons.cloud_off,
+        };
+        return Semantics(
+          // An error is announced by [SyncError].
+          liveRegion: !isError && status != SyncStatus.idle,
+          child: Tooltip(
+            message: text,
+            excludeFromSemantics: true,
+            child: IconButton(
+              onPressed: isError
+                  ? () => context.push('/settings')
+                  : () => sync.syncNow(reason: 'icon'),
+              icon: Icon(
+                icon,
+                semanticLabel: text,
+                color: isError ? s.error : s.onSurfaceVariant,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A status that [needsAction] in words, under the title; it links to
+/// Settings. Nothing otherwise.
+class SyncError extends StatefulWidget {
+  const SyncError({super.key});
+
+  @override
+  State<SyncError> createState() => _SyncErrorState();
+}
+
+class _SyncErrorState extends State<SyncError> {
+  String? _text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = VelvetScope.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([scope.sync, scope.settings]),
+      builder: (context, _) {
+        final sync = scope.sync;
+        final status = sync.status;
+        if (scope.settings.mode != DeviceMode.synced) {
+          _text = null;
+        } else if (status != SyncStatus.syncing) {
+          // Kept while a sync tries again, so the screen doesn't jump.
+          _text = !needsAction(status)
+              ? null
+              : switch (status) {
+                  SyncStatus.error => "Couldn't sync. Check Settings.",
+                  SyncStatus.rejected ||
+                  SyncStatus.unknownAccount ||
+                  SyncStatus.historyMismatch ||
+                  SyncStatus.uploadPending =>
+                    '${syncText(status, pendingUpload: sync.unfinishedUploadTo)} '
+                        'Check Settings.',
+                  // The account statuses: the web's words, verbatim.
+                  _ => syncText(status),
+                };
+        }
+        final text = _text;
+        if (text == null) return const SizedBox.shrink();
         return Semantics(
           liveRegion: true,
           child: InkWell(
-            onTap: isError ? () => context.push('/settings') : null,
+            onTap: () => context.push('/settings'),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (isError) ...[
-                    Icon(Icons.error_outline, size: 16, color: color),
-                    const SizedBox(width: 6),
-                  ],
-                  Flexible(
-                    child: Text(
-                      text,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: color),
-                    ),
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
                   ),
-                ],
+                ),
               ),
             ),
           ),

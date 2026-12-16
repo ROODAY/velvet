@@ -7,6 +7,10 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
 ## Home
 
 - Top right: Google shows the account avatar. Prio shows a Settings gear. Prio has no accounts. Deliberate.
+- Top left: a sync icon (synced, syncing, offline, error), as in the web app. A tap syncs; holding it shows the status
+  in words. A sync problem that needs the person also shows as a red line above the tabs, which opens Settings.
+  Deliberate (Prio's own sync).
+- The app opens on the last opened list, or on the list chosen under Settings > Open on. Deliberate.
 - Empty states (list, Starred): Google shows an illustration. Prio shows a stock icon in a tinted circle with the same
   title and body text. No artwork. Deliberate (branding/artwork).
 - Starred tab: Google has a sort button. Prio has none, because the engine's `SetListSort` is per list and Starred is a

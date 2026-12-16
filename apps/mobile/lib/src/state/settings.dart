@@ -169,6 +169,21 @@ class AppSettings extends ChangeNotifier {
   bool get wallpaperColors => _prefs.getBool('wallpaperColors') ?? false;
   set wallpaperColors(bool v) => _put('wallpaperColors', v);
 
+  /// The home tab to open on (see `tabIdOf`); null means the last opened one.
+  String? get startList => _prefs.getString('startList');
+  set startList(String? v) => _put('startList', v);
+
+  /// The home tab last opened (see `tabIdOf`). Nothing shows it, so setting
+  /// it tells no listener.
+  String? get lastList => _prefs.getString('lastList');
+  set lastList(String? v) {
+    if (v == null) {
+      _prefs.remove('lastList');
+    } else {
+      _prefs.setString('lastList', v);
+    }
+  }
+
   Map<String, int> get shownReminders {
     final raw = _prefs.getString('shownReminders');
     if (raw == null) return {};

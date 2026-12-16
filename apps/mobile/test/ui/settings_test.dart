@@ -125,6 +125,7 @@ void main() {
       for (final t in [
         'Reminder time for tasks without a time',
         'Theme',
+        'Open on',
         'Import Google Tasks',
         'Velvet backup',
         'Taskwarrior JSON',
@@ -181,6 +182,38 @@ void main() {
     await tester.tap(find.text('Dark'));
     await tester.pumpAndSettle();
     expect(app.settings.theme, ThemeChoice.dark);
+  });
+
+  testWidgets('the list to open on is the last one until chosen', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..listsResult = [summary('My Tasks'), summary('Errands')];
+    final app = await pumpVelvet(tester, engine);
+    await _openSettings(tester);
+    Future<void> choose(String what) async {
+      await tester.ensureVisible(find.text('Open on'));
+      await tester.tap(find.text('Open on'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SimpleDialog),
+          matching: find.text(what),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(what), findsOneWidget);
+    }
+
+    expect(find.text('Last opened list'), findsOneWidget);
+    await choose('Errands');
+    expect(app.settings.startList, 'list:Errands');
+    await choose('Starred');
+    expect(app.settings.startList, 'starred');
+    await choose('My Tasks');
+    expect(app.settings.startList, 'my');
+    await choose('Last opened list');
+    expect(app.settings.startList, isNull);
   });
 
   testWidgets('wallpaper_colors_are_off_until_turned_on', (tester) async {
@@ -259,6 +292,10 @@ void main() {
     final engine = _engine()..execResult = const CommandOutputDto.export_('[]');
     await pumpVelvet(tester, engine, io: io);
     await _openSettings(tester);
+    await tester.ensureVisible(
+      find.text('Taskwarrior JSON', skipOffstage: false),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Taskwarrior JSON'));
     await tester.pumpAndSettle();
     expect(engine.commands.single, const CommandDto.exportTaskwarrior());

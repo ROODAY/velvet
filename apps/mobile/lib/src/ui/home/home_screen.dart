@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../rust/api/types.dart';
+import '../../state/tab_id.dart';
 import '../lists/reorder_lists_sheet.dart';
 import '../scope.dart';
 import 'list_page.dart';
@@ -30,6 +31,38 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   bool _opening = false;
   List<ListSummaryDto> _lists = const [];
 
+  /// The tab to open on, until one is selected. It stays while its list is
+  /// missing (shown as the first list): the lists may still be on their way.
+  String? _startTab;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final settings = VelvetScope.of(context).settings;
+    _startTab = settings.startList ?? settings.lastList;
+  }
+
+  /// Selects a tab ([_starredTab] or a list's key) and remembers it.
+  void _select(Object tab) {
+    VelvetScope.of(context).settings.lastList = tabIdOf(
+      tab is ListKeyDto ? tab : null,
+    );
+    setState(() {
+      _startTab = null;
+      _selected = tab;
+    });
+  }
+
+  /// The selected list was renamed: a setting that names it follows.
+  void _renamed(ListKeyDto from, ListKeyDto to) {
+    final settings = VelvetScope.of(context).settings;
+    if (settings.startList == tabIdOf(from)) settings.startList = tabIdOf(to);
+    _select(to);
+  }
+
   @override
   void dispose() {
     _pager?.dispose();
@@ -38,6 +71,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   int _indexOf(List<ListSummaryDto> lists) {
+    if (_startTab case final start?) {
+      if (start == starredTabId) return 0;
+      final i = lists.indexWhere((l) => tabIdOf(l.key) == start);
+      if (i >= 0) return i + 1;
+    }
     if (identical(_selected, _starredTab)) return 0;
     if (_selected is ListKeyDto) {
       final i = lists.indexWhere((l) => l.key == _selected);
@@ -82,7 +120,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final i = _pager!.index;
     if (_bar!.index != i) _bar!.animateTo(i);
     final next = i == 0 || i > _lists.length ? _starredTab : _lists[i - 1].key;
-    if (next != _selected) setState(() => _selected = next);
+    if (next != _selected) _select(next);
   }
 
   void _onBar() {
@@ -108,13 +146,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final key = await context.push<ListKeyDto>('/lists/new');
     if (key == null || !mounted) return;
     scope.views.refresh();
-    setState(() => _selected = key);
+    _select(key);
   }
 
   Future<void> _reorderLists() async {
     final key = await showReorderListsSheet(context);
     if (key == null || !mounted) return;
-    setState(() => _selected = key);
+    _select(key);
   }
 
   @override
@@ -147,6 +185,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                           ),
                         ),
                       ),
+                      const Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                          padding: EdgeInsetsDirectional.only(start: 16),
+                          child: SyncIcon(),
+                        ),
+                      ),
                       Align(
                         alignment: AlignmentDirectional.centerEnd,
                         child: Padding(
@@ -161,7 +206,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     ],
                   ),
                 ),
-                const SyncIndicator(),
+                const SyncError(),
                 TabBar(
                   controller: bar,
                   isScrollable: true,
@@ -198,7 +243,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         ListPage(
                           l.key,
                           key: ValueKey(l.key),
-                          onListChanged: (k) => setState(() => _selected = k),
+                          onListChanged: (k) => _renamed(l.key, k),
                         ),
                     ],
                   ),

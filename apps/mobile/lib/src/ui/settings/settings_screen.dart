@@ -11,6 +11,7 @@ import '../../platform/platform_info.dart';
 import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
+import '../../state/tab_id.dart';
 import '../../util/date_labels.dart';
 import '../../util/host.dart';
 import '../account/account_screen.dart' show ResendEmail, removeDeviceData;
@@ -211,6 +212,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 16),
               ..._reminders(scope),
               ..._theme(scope),
+              _startList(scope),
               const SizedBox(height: 16),
               ..._data(scope),
               const SizedBox(height: 16),
@@ -351,6 +353,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
               scope.settings.wallpaperColors = !scope.settings.wallpaperColors,
         ),
     ];
+  }
+
+  // ---- The list to open on ----
+
+  Widget _startList(VelvetScope scope) {
+    const last = 'Last opened list';
+    final start = scope.settings.startList;
+    final lists = scope.views.lists;
+    String name() {
+      if (start == null) return last;
+      if (start == starredTabId) return 'Starred';
+      for (final l in lists) {
+        if (tabIdOf(l.key) == start) return l.name;
+      }
+      return 'A list that no longer exists';
+    }
+
+    return SettingsTile(
+      title: 'Open on',
+      subtitle: name(),
+      onTap: () async {
+        final picked = await showDialog<({String? tab})>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: const Text('Open on'),
+            children: [
+              for (final (tab, label) in [
+                (null, last),
+                (starredTabId, 'Starred'),
+                for (final l in lists) (tabIdOf(l.key), l.name),
+              ])
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context, (tab: tab)),
+                  child: Text(label),
+                ),
+            ],
+          ),
+        );
+        if (picked != null) scope.settings.startList = picked.tab;
+      },
+    );
   }
 
   // ---- About ----

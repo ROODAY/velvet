@@ -83,7 +83,7 @@ The README and the website use the light and dark screenshots in `docs/images/`.
 
 ## Releases
 
-There is one version for the whole app: `version` in `apps/mobile/pubspec.yaml` (`X.Y.Z+build`). To release, bump it, merge, then tag `main` as `vX.Y.Z` and push the tag. The tag makes CI publish the web image (tags are listed in [`deploy/web/README.md`](deploy/web/README.md)). The signed Android APKs are built and attached to the GitHub release by hand. The full steps are in [`apps/mobile/README.md`](apps/mobile/README.md), under "Each release".
+There is one version for the whole app: `version` in `apps/mobile/pubspec.yaml` (`X.Y.Z+build`). To release, bump it, merge, then tag `main` as `vX.Y.Z` and push the tag. The tag makes CI publish the web image (tags are listed in [`deploy/web/README.md`](deploy/web/README.md)). It also builds the signed Android APKs and attaches them to the GitHub release. The full steps are in [`apps/mobile/README.md`](apps/mobile/README.md), under "Each release".
 
 When a release changes what self-hosters run, update the image tags in `deploy/docker-compose.yml` in the same PR or right after it.
 

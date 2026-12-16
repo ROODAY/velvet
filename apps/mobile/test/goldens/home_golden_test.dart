@@ -3,7 +3,11 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/state/sync_controller.dart';
 
+import '../support/pump_app.dart';
 import 'golden_support.dart';
 
 void main() {
@@ -15,6 +19,43 @@ void main() {
     'home_completed_expanded',
     richEngine,
     drive: (t) => tapText(t, 'Completed (2)'),
+  );
+
+  goldenTest(
+    'home_descriptions_and_sync_error',
+    () {
+      final engine = richEngine();
+      final mine = engine.listsResult.first;
+      const long =
+          'Passport, tickets and the printed booking. Check the train times '
+          'the evening before, they change at weekends and on holidays.';
+      engine.views[mine.key] = view(
+        mine,
+        open: [
+          node(item('Pack for the trip', id: 'pack', details: long), [
+            withParent(
+              item('Chargers', id: 'c', details: 'Phone, laptop'),
+              'pack',
+            ),
+          ]),
+          node(
+            item(
+              'Pay rent',
+              id: 'rent',
+              details: 'From the joint account',
+              when: const WhenDto.allDay('2026-12-04'),
+            ),
+          ),
+        ],
+      );
+      return engine;
+    },
+    account: const AccountRecord(
+      email: 'a@example.test',
+      clientId: '11111111-1111-4111-8111-111111111111',
+      keyFormat: 2,
+    ),
+    status: SyncStatus.signedOut,
   );
 
   goldenTest('empty_list', emptyEngine);

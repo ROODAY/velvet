@@ -7,7 +7,7 @@ import '../../util/date_labels.dart';
 import '../scope.dart';
 import 'chips.dart';
 
-/// One task: circle, title, chips, star. It shows what the engine's view says
+/// One task: circle, title, description, chips, star. It shows what the engine's view says
 /// and nothing more; completing and starring go through [TaskActions].
 class TaskRow extends StatelessWidget {
   const TaskRow(this.task, {super.key, this.isSubtask = false});
@@ -23,6 +23,9 @@ class TaskRow extends StatelessWidget {
     final today = scope.views.today;
     final done = task.completed;
     final actions = scope.actions;
+
+    // Two lines at most, so line breaks become spaces (as on the web).
+    final details = task.details.trim().replaceAll(RegExp(r'\s+'), ' ');
 
     final chips = <Widget>[];
     if (done) {
@@ -104,6 +107,16 @@ class TaskRow extends StatelessWidget {
                         decoration: done ? TextDecoration.lineThrough : null,
                       ),
                     ),
+                    if (details.isNotEmpty)
+                      Text(
+                        details,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: s.onSurfaceVariant,
+                        ),
+                      ),
                     if (chips.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Wrap(spacing: 12, runSpacing: 4, children: chips),
