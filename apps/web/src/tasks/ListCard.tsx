@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -13,9 +13,8 @@ import { Icon } from "../app/Icon";
 import { useDragState } from "../dnd/DragState";
 import { SortableRow } from "../dnd/SortableRow";
 import { focusSidebar, requestFocus, useRestoreFocus } from "../keyboard/focus";
-import { localTz } from "../lib/dateLabels";
-import { listId } from "../lib/listKey";
-import { keyMove, type MoveAction } from "../lib/moves";
+import { type ListName, listId } from "../lib/listKey";
+import { keyMove } from "../lib/moves";
 import { ListMenu } from "../menus/ListMenu";
 import { clearOpenRequest, useOpenRequest, type OpenRequest } from "../reminders/openTask";
 import "../print.css";
@@ -23,7 +22,7 @@ import { useRun } from "../state/useRun";
 import { CompletedSection } from "./CompletedSection";
 import { EmptyState } from "./EmptyState";
 import { TaskEditor, type EditorValues, type SaveHow } from "./TaskEditor";
-import { TaskRow } from "./TaskRow";
+import { type RowActions, TaskRow } from "./TaskRow";
 
 /** `parent` is set when adding a subtask under that task. */
 type Editing = { kind: "new"; key: number; parent: string | null } | { kind: "edit"; id: string } | null;
@@ -37,29 +36,30 @@ type Props = {
   completed: TaskItem[];
   /** The Starred card: new tasks are starred, and its empty state says so. */
   starred?: boolean;
-  /** Every list (for moving tasks between lists). */
-  lists: ListSummary[];
+  /** Every list, in order (for moving tasks between lists). */
+  lists: ListName[];
+  /** Today's date (YYYY-MM-DD) in `tz`: a new day draws the date labels again. */
+  today: string;
+  tz: string;
   /** This card's list, for its menu; absent on the Starred card, which has no list menu. */
   summary?: ListSummary;
   /** Keyboard list moves, decided by the board (it knows which cards are shown). */
-  onMoveList?(action: "up" | "down" | "top" | "bottom"): void;
+  onMoveList?(key: ListKey, action: ListMove): void;
 };
 
-export function ListCard({ title, addLabel, list, open, completed, starred = false, lists, summary, onMoveList }: Props) {
-  const run = useRun();
-  const [editing, setEditing] = useState<Editing>(null);
-  const keySeq = useRef(1);
-  const [roving, setRoving] = useState<string | null>(null);
-  const drag = useDragState();
-  const now = new Date();
-  const tz = localTz();
+export type ListMove = "up" | "down" | "top" | "bottom";
 
+/**
+ * One list's card: the frame, which drag and drop draws again whenever anything on the board is added or dragged, around
+ * the memoised content. Memoised itself, so every prop must keep its identity between draws.
+ */
+export const ListCard = memo(function ListCard(props: Props) {
+  const { title, list, starred = false, summary } = props;
+  const drag = useDragState();
   const cid = starred ? "starred" : listId(list);
   const card = useRef<HTMLElement | null>(null);
-  const header = useRef<HTMLDivElement>(null);
-  useRestoreFocus(`card:${cid}`, header);
+  useRestoreFocus(`card:${cid}`, () => card.current?.querySelector<HTMLElement>("[data-card-header]") ?? null);
 
-  const myOrder = !starred && summary?.sort === "MyOrder";
   const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, transform, transition, isDragging, isOver: sortOver } = useSortable({ id: `card:${cid}`, disabled: !summary, data: { type: "card", card: cid, key: list } });
   const { setNodeRef: setDropRef, isOver: dropOver } = useDroppable({ id: `drop:${cid}`, disabled: !summary, data: { type: "cardDrop", card: cid } });
   const setCardRef = (el: HTMLElement | null) => {
@@ -68,6 +68,62 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     setDropRef(el);
   };
   const dropHint = drag.kind === "task" && drag.overCard === cid && drag.fromCard !== cid;
+
+  return (
+    <Box
+      component="section"
+      ref={setCardRef}
+      aria-label={title}
+      data-testid="list-card"
+      data-drop-over={sortOver || dropOver ? "" : undefined}
+      style={{ transform: CSS.Transform.toString(transform), transition: transition }}
+      sx={(t) => ({
+        position: "relative",
+        zIndex: isDragging ? 3 : 0,
+        // Google's card: shares the row's width between 300 and 680 px, all cards alike.
+        flex: "1 1 680px",
+        minWidth: 300,
+        maxWidth: 680,
+        mx: "4px",
+        mb: "4px",
+        bgcolor: t.custom.card,
+        borderRadius: 3,
+        pb: 1,
+        overflow: "hidden",
+        outline: dropHint ? "2px solid" : "none",
+        outlineColor: "primary.main",
+        boxShadow: isDragging ? t.shadows[8] : "none",
+        "&:hover .card-handle": { opacity: 1 },
+      })}
+    >
+      {summary && (
+        <Box
+          ref={setActivatorNodeRef}
+          {...listeners}
+          className="card-handle"
+          data-testid="card-handle"
+          title="Drag to reorder list"
+          sx={{ position: "absolute", top: 0, left: "50%", ml: "-24px", width: 48, height: 16, display: "flex", alignItems: "center", justifyContent: "center", cursor: "grab", opacity: isDragging ? 1 : 0, color: "text.secondary", touchAction: "none" }}
+        >
+          <Icon name="drag_handle" size={18} />
+        </Box>
+      )}
+      <CardContent {...props} cid={cid} card={card} />
+    </Box>
+  );
+});
+
+type ContentProps = Props & { cid: string; card: RefObject<HTMLElement | null> };
+
+/** The card's header, tasks and editors. */
+const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, onMoveList, cid, card }: ContentProps) {
+  const run = useRun();
+  const [editing, setEditing] = useState<Editing>(null);
+  const keySeq = useRef(1);
+  const [roving, setRoving] = useState<string | null>(null);
+  const drag = useDragState();
+  const now = new Date();
+  const myOrder = !starred && summary?.sort === "MyOrder";
 
   // A clicked reminder asks the card showing the task to open its editor (and scroll into view).
   const openRequest = useOpenRequest();
@@ -81,7 +137,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     if (!openRequest || openRequest !== handledRequest) return;
     card.current?.querySelector("input[placeholder=Title]")?.scrollIntoView({ block: "nearest" });
     clearOpenRequest(openRequest);
-  }, [openRequest, handledRequest]);
+  }, [openRequest, handledRequest, card]);
 
   const openNew = (parent: string | null) => setEditing({ kind: "new", key: keySeq.current++, parent });
 
@@ -116,13 +172,28 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     return true;
   };
 
-  const moveTask = (id: string, action: MoveAction) => {
-    if (!myOrder) return; // like dragging, keyboard moves only apply in My order
-    const to = keyMove(open, id, action);
-    if (!to) return;
-    requestFocus(id);
-    void run({ MoveTask: { id, to } });
-  };
+  // Where a row can move depends on the rows around it: read when a key is pressed, so a change to them doesn't change `actions`.
+  const openNow = useRef(open);
+  useLayoutEffect(() => {
+    openNow.current = open;
+  }, [open]);
+  const actions = useMemo<RowActions>(
+    () => ({
+      edit: (id) => setEditing({ kind: "edit", id }),
+      addSubtask: (id) => setEditing({ kind: "new", key: keySeq.current++, parent: id }),
+      focused: setRoving,
+      move: starred
+        ? undefined
+        : (id, action) => {
+            if (!myOrder) return; // like dragging, keyboard moves only apply in My order
+            const to = keyMove(openNow.current, id, action);
+            if (!to) return;
+            requestFocus(id);
+            void run({ MoveTask: { id, to } });
+          },
+    }),
+    [starred, myOrder, run],
+  );
 
   const onHeaderKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return;
@@ -130,7 +201,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
     if (mod && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       requestFocus(`card:${cid}`);
-      onMoveList?.(e.key === "ArrowUp" ? (e.shiftKey ? "top" : "up") : e.shiftKey ? "bottom" : "down");
+      onMoveList?.(list, e.key === "ArrowUp" ? (e.shiftKey ? "top" : "up") : e.shiftKey ? "bottom" : "down");
     } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "p") {
       e.preventDefault();
       print();
@@ -177,17 +248,14 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
         key={item.id}
         item={item}
         depth={depth}
+        today={today}
+        tz={tz}
         subtaskCount={subtaskCount}
-        onEdit={() => setEditing({ kind: "edit", id: item.id })}
-        menu={{
-          lists,
-          // Google hides "Move to top" under any sort but My order (the keyboard path guards with `myOrder` too).
-          canMoveTop: myOrder && !isFirst,
-          onAddSubtask: () => openNew(item.id),
-          tabStop: item.id === tabStopId,
-          onFocused: () => setRoving(item.id),
-          onMove: starred ? undefined : (action) => moveTask(item.id, action),
-        }}
+        lists={lists}
+        // Google hides "Move to top" under any sort but My order (the keyboard path guards with `myOrder` too).
+        canMoveTop={myOrder && !isFirst}
+        tabStop={item.id === tabStopId}
+        actions={actions}
       />
     );
     return starred ? (
@@ -207,46 +275,8 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
   const empty = open.length === 0 ? (completed.length > 0 ? "done" : starred ? "starred" : "empty") : null;
 
   return (
-    <Box
-      component="section"
-      ref={setCardRef}
-      aria-label={title}
-      data-testid="list-card"
-      data-drop-over={sortOver || dropOver ? "" : undefined}
-      style={{ transform: CSS.Transform.toString(transform), transition: transition }}
-      sx={(t) => ({
-        position: "relative",
-        zIndex: isDragging ? 3 : 0,
-        // Google's card: shares the row's width between 300 and 680 px, all cards alike.
-        flex: "1 1 680px",
-        minWidth: 300,
-        maxWidth: 680,
-        mx: "4px",
-        mb: "4px",
-        bgcolor: t.custom.card,
-        borderRadius: 3,
-        pb: 1,
-        overflow: "hidden",
-        outline: dropHint ? "2px solid" : "none",
-        outlineColor: "primary.main",
-        boxShadow: isDragging ? t.shadows[8] : "none",
-        "&:hover .card-handle": { opacity: 1 },
-      })}
-    >
-      {summary && (
-        <Box
-          ref={setActivatorNodeRef}
-          {...listeners}
-          className="card-handle"
-          data-testid="card-handle"
-          title="Drag to reorder list"
-          sx={{ position: "absolute", top: 0, left: "50%", ml: "-24px", width: 48, height: 16, display: "flex", alignItems: "center", justifyContent: "center", cursor: "grab", opacity: isDragging ? 1 : 0, color: "text.secondary", touchAction: "none" }}
-        >
-          <Icon name="drag_handle" size={18} />
-        </Box>
-      )}
+    <>
       <Box
-        ref={header}
         data-card-header
         tabIndex={0}
         onKeyDown={onHeaderKey}
@@ -284,7 +314,7 @@ export function ListCard({ title, addLabel, list, open, completed, starred = fal
         </Box>
       </SortableContext>
       {empty && <EmptyState kind={empty} />}
-      <CompletedSection items={completed} />
-    </Box>
+      <CompletedSection items={completed} today={today} tz={tz} />
+    </>
   );
-}
+});

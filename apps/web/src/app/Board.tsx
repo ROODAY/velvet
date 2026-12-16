@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { Box, Typography } from "@mui/material";
 import type { EngineClient } from "../engine/client";
 import type { ListKey } from "../core/generated/ListKey";
@@ -9,8 +9,10 @@ import { BoardDnd } from "../dnd/BoardDnd";
 import { useRun } from "../state/useRun";
 import { useView } from "../state/EngineProvider";
 import { usePrefs } from "../state/prefs";
-import { ListCard } from "../tasks/ListCard";
-import { listId } from "../lib/listKey";
+import { useStable } from "../state/useStable";
+import { ListCard, type ListMove } from "../tasks/ListCard";
+import { localTz, todayYmd } from "../lib/dateLabels";
+import { type ListName, listId } from "../lib/listKey";
 
 /** The page's one h1, for assistive tech only (Google's board has no visible heading). */
 const hiddenSx = {
@@ -56,41 +58,48 @@ const rowSx = {
   "& > :last-of-type": { mr: "auto" },
 } as const;
 
+/** The lists as their cards need them, the same array until one is added, renamed, moved or deleted. */
+const useListNames = (lists: ListSummary[]): ListName[] => useStable(lists.map(({ key, name }) => ({ key, name })));
+
 /** One card per visible list, all from a single `allTasks` call. */
 function AllBoard({ lists }: { lists: ListSummary[] }) {
   const [prefs] = usePrefs();
-  const keysJson = JSON.stringify(
+  const names = useListNames(lists);
+  const keys = useStable<ListKey[]>(
     lists
       .filter((l) => !prefs.hiddenLists.includes(listId(l.key)))
       .map((l) => l.key)
   );
+  const tz = localTz();
+  const today = todayYmd(new Date(), tz);
   const fetchViews = useCallback(
     (c: EngineClient) =>
       c.call<ListView[]>({
         op: "allTasks",
-        keys: JSON.parse(keysJson) as ListKey[],
+        keys,
       }),
-    [keysJson]
+    [keys]
   );
   const { data } = useView(fetchViews);
   const run = useRun();
 
   /** Keyboard list moves go to the neighbouring (or first/last) shown card's position in the full list order. */
-  const moveList = (key: ListKey, action: "up" | "down" | "top" | "bottom") => {
-    if (!data) return;
-    const at = data.findIndex((v) => listId(v.list.key) === listId(key));
-    const target =
-      action === "top"
-        ? 0
-        : action === "bottom"
-          ? data.length - 1
-          : at + (action === "up" ? -1 : 1);
-    if (at < 0 || target < 0 || target >= data.length || target === at) return;
-    const to = lists.findIndex(
-      (l) => listId(l.key) === listId(data[target].list.key)
-    );
-    if (to >= 0) void run({ MoveList: { list: key, to_index: to } });
-  };
+  const moveList = useCallback(
+    (key: ListKey, action: ListMove) => {
+      const at = keys.findIndex((k) => listId(k) === listId(key));
+      const target =
+        action === "top"
+          ? 0
+          : action === "bottom"
+            ? keys.length - 1
+            : at + (action === "up" ? -1 : 1);
+      if (at < 0 || target < 0 || target >= keys.length || target === at)
+        return;
+      const to = names.findIndex((l) => listId(l.key) === listId(keys[target]));
+      if (to >= 0) void run({ MoveList: { list: key, to_index: to } });
+    },
+    [keys, names, run]
+  );
 
   return (
     <Box component="main" sx={boardSx}>
@@ -106,9 +115,11 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
                 list={v.list.key}
                 open={v.open}
                 completed={v.completed}
-                lists={lists}
+                lists={names}
+                today={today}
+                tz={tz}
                 summary={v.list}
-                onMoveList={(action) => moveList(v.list.key, action)}
+                onMoveList={moveList}
               />
             ))}
           </BoardDnd>
@@ -117,6 +128,8 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
     </Box>
   );
 }
+
+const NONE: TaskItem[] = [];
 
 const fetchStarred = (c: EngineClient) => c.call<TaskItem[]>({ op: "starred" });
 
@@ -127,19 +140,27 @@ const fetchStarred = (c: EngineClient) => c.call<TaskItem[]>({ op: "starred" });
  */
 function StarredBoard({ lists }: { lists: ListSummary[] }) {
   const { data } = useView(fetchStarred);
+  const names = useListNames(lists);
+  const tz = localTz();
+  const open = useMemo(
+    () => data?.map((task) => ({ task, subtasks: [] })),
+    [data]
+  );
   return (
     <Box component="main" sx={boardSx}>
       <PageTitle />
       <Box sx={rowSx}>
-        {data && (
+        {open && (
           <ListCard
             title="Starred"
             addLabel="Add a starred task"
             list="MyTasks"
             starred
-            open={data.map((task) => ({ task, subtasks: [] }))}
-            completed={[]}
-            lists={lists}
+            open={open}
+            completed={NONE}
+            lists={names}
+            today={todayYmd(new Date(), tz)}
+            tz={tz}
           />
         )}
       </Box>

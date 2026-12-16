@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from "react";
+import { useLayoutEffect } from "react";
 
 /** A keyboard move that re-parents or re-orders an element loses its focus; this gives it back once it re-renders. */
 let pending: { key: string; until: number } | null = null;
@@ -7,10 +7,13 @@ export function requestFocus(key: string): void {
   pending = { key, until: Date.now() + 3000 };
 }
 
-/** Call from an element that can be refocused after a move; `key` identifies it (a task id, "card:<list>"). */
-export function useRestoreFocus(key: string, ref: RefObject<HTMLElement | null>): void {
+/**
+ * Call from a component that renders again when its element moves; `key` identifies the element (a task id,
+ * "card:<list>") and `find` returns it.
+ */
+export function useRestoreFocus(key: string, find: () => HTMLElement | null): void {
   useLayoutEffect(() => {
-    const el = ref.current;
+    const el = find();
     if (!pending || pending.key !== key || !el) return;
     if (Date.now() > pending.until) pending = null;
     else if (document.activeElement === el) return; // not moved yet: keep waiting

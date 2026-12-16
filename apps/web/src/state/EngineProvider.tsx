@@ -1,10 +1,13 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getEngine, type EngineClient } from "../engine/client";
 import { foldSyncState, type SyncState } from "../engine/rpc";
+import { reuse } from "./reuse";
 
-type EngineContextValue = { engine: EngineClient | null; error: Error | null; syncState: SyncState };
+type EngineContextValue = { engine: EngineClient | null; error: Error | null };
 
 const EngineContext = createContext<EngineContextValue | null>(null);
+// On its own: it changes several times per sync, and every task row uses the engine.
+const SyncStateContext = createContext<SyncState | null>(null);
 
 export function EngineProvider({ children }: { children: ReactNode }) {
   const [engine, setEngine] = useState<EngineClient | null>(null);
@@ -40,9 +43,13 @@ export function EngineProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Memoised: consumers re-render only when one of the three really changes, not on every provider render.
-  const value = useMemo(() => ({ engine, error, syncState }), [engine, error, syncState]);
-  return <EngineContext value={value}>{children}</EngineContext>;
+  // Memoised: consumers re-render only when one of the two really changes, not on every provider render.
+  const value = useMemo(() => ({ engine, error }), [engine, error]);
+  return (
+    <EngineContext value={value}>
+      <SyncStateContext value={syncState}>{children}</SyncStateContext>
+    </EngineContext>
+  );
 }
 
 function useEngineContext(): EngineContextValue {
@@ -57,7 +64,9 @@ export function useEngine(): EngineClient | null {
 }
 
 export function useSyncState(): SyncState {
-  return useEngineContext().syncState;
+  const state = useContext(SyncStateContext);
+  if (!state) throw new Error("useSyncState must be used inside EngineProvider");
+  return state;
 }
 
 export function useEngineError(): Error | null {
@@ -67,7 +76,7 @@ export function useEngineError(): Error | null {
 export type ViewResult<T> = { data: T | undefined; error: Error | null };
 
 /**
- * Fetches a view model and re-fetches it on every `change` event.
+ * Fetches a view model and re-fetches it on every `change` event. What didn't change keeps its object (`reuse`).
  * `fetch` must be stable (module-level or `useCallback`); a new identity re-fetches.
  */
 export function useView<T>(fetch: (c: EngineClient) => Promise<T>): ViewResult<T> {
@@ -82,7 +91,7 @@ export function useView<T>(fetch: (c: EngineClient) => Promise<T>): ViewResult<T
       const mine = ++seq;
       fetch(engine).then(
         (data) => {
-          if (!stale && mine === seq) setState({ data, error: null });
+          if (!stale && mine === seq) setState((s) => ({ data: s.data === undefined ? data : reuse(s.data, data), error: null }));
         },
         (e: unknown) => {
           if (!stale && mine === seq) setState((s) => ({ data: s.data, error: e instanceof Error ? e : new Error(String(e)) }));

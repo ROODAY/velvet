@@ -1,11 +1,11 @@
-import { useRef, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
-import type { ListSummary } from "../core/generated/ListSummary";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
-import { neighbourRow, successorRow, useRestoreFocus } from "../keyboard/focus";
-import { completedLabel, localTz } from "../lib/dateLabels";
+import { neighbourRow, successorRow } from "../keyboard/focus";
+import { completedLabel } from "../lib/dateLabels";
+import type { ListName } from "../lib/listKey";
 import type { MoveAction } from "../lib/moves";
 import { TaskMenu } from "../menus/TaskMenu";
 import { useRun } from "../state/useRun";
@@ -15,29 +15,38 @@ import { useSnack } from "./Snackbar";
 type Props = {
   item: TaskItem;
   depth: 0 | 1;
-  onEdit(): void;
+  /** Today's date (YYYY-MM-DD) in `tz`. Only here so that the row is drawn again, with new date labels, when the day changes. */
+  today: string;
+  tz: string;
   /** Open subtasks shown under this row (for the "N tasks completed" message). */
   subtaskCount?: number;
-  /** Open rows only: the lists the task can move to, whether it is first among its siblings, and how to start a subtask. */
-  menu?: {
-    lists: ListSummary[];
-    canMoveTop: boolean;
-    onAddSubtask(): void;
-    /** Whether this is the board's roving tab stop, and the report that it took focus. */
-    tabStop: boolean;
-    onFocused(): void;
-    /** Keyboard moves; absent where order means nothing (the Starred card). */
-    onMove?(action: MoveAction): void;
-  };
+  /** Open rows only: the lists the task can move to. */
+  lists?: ListName[];
+  /** Whether "Move to top" applies (see `TaskMenu`). */
+  canMoveTop?: boolean;
+  /** Whether this is the board's roving tab stop. */
+  tabStop?: boolean;
+  /** Open rows only. */
+  actions?: RowActions;
+};
+
+/** What a card does for its rows, each called with the row's task id. One object for all of them, the same on every draw. */
+export type RowActions = {
+  edit(id: string): void;
+  addSubtask(id: string): void;
+  /** The row took focus. */
+  focused(id: string): void;
+  /** Keyboard moves; absent where order means nothing (the Starred card). */
+  move?(id: string, action: MoveAction): void;
 };
 
 const stop = (e: MouseEvent) => e.stopPropagation();
 
-export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) {
+/** One task. Memoised: only the rows a change touches are drawn again, so every prop must keep its identity between draws. */
+export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0, lists, canMoveTop = false, tabStop = false, actions }: Props) {
   const run = useRun();
   const snack = useSnack();
   const now = new Date();
-  const tz = localTz();
   const done = item.completed;
 
   const toggleDone = async () => {
@@ -60,12 +69,9 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
     if ((await run({ DeleteTask: { id: item.id } })) !== undefined) snack("Task deleted", { undo: true });
   };
 
-  const el = useRef<HTMLDivElement>(null);
-  useRestoreFocus(item.id, el);
-
   /** Task shortcuts, when the row itself (not a button or field inside it) has focus. */
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (done || !menu || e.target !== e.currentTarget || e.nativeEvent.isComposing) return;
+    if (done || !actions || e.target !== e.currentTarget || e.nativeEvent.isComposing) return;
     const row = e.currentTarget;
     const act = (fn: () => void) => {
       e.preventDefault();
@@ -73,10 +79,10 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
     };
     if (e.ctrlKey || e.metaKey) {
       if (e.altKey) return;
-      if (e.key === "ArrowUp") act(() => menu.onMove?.(e.shiftKey ? "top" : "up"));
-      else if (e.key === "ArrowDown") act(() => menu.onMove?.(e.shiftKey ? "bottom" : "down"));
-      else if (e.key === "]") act(() => menu.onMove?.("indent"));
-      else if (e.key === "[") act(() => menu.onMove?.("unindent"));
+      if (e.key === "ArrowUp") act(() => actions.move?.(item.id, e.shiftKey ? "top" : "up"));
+      else if (e.key === "ArrowDown") act(() => actions.move?.(item.id, e.shiftKey ? "bottom" : "down"));
+      else if (e.key === "]") act(() => actions.move?.(item.id, "indent"));
+      else if (e.key === "[") act(() => actions.move?.(item.id, "unindent"));
       return;
     }
     if (e.altKey) return;
@@ -97,7 +103,7 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
           void toggleDone();
         });
       case "Enter":
-        return act(onEdit);
+        return act(() => actions.edit(item.id));
       case "Backspace":
       case "Delete":
         return act(() => {
@@ -126,14 +132,13 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
       role="listitem"
       data-testid="task-row"
       data-depth={depth}
-      ref={el}
       data-task-id={item.id}
-      data-focus-row={!done && menu ? "" : undefined}
-      tabIndex={done ? undefined : menu && !menu.tabStop ? -1 : 0}
+      data-focus-row={!done && actions ? "" : undefined}
+      tabIndex={done ? undefined : actions && !tabStop ? -1 : 0}
       onFocus={(e) => {
-        if (e.target === e.currentTarget) menu?.onFocused();
+        if (e.target === e.currentTarget) actions?.focused(item.id);
       }}
-      onClick={done ? undefined : onEdit}
+      onClick={done ? undefined : () => actions?.edit(item.id)}
       onKeyDown={onKeyDown}
       sx={{
         display: "flex",
@@ -201,8 +206,8 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
         </IconButton>
       ) : (
         <>
-          {menu && (
-            <TaskMenu item={item} isSubtask={depth === 1} canMoveTop={menu.canMoveTop} lists={menu.lists} now={now} tz={tz} onAddSubtask={menu.onAddSubtask} onDelete={() => void remove()} />
+          {actions && lists && (
+            <TaskMenu item={item} isSubtask={depth === 1} canMoveTop={canMoveTop} lists={lists} now={now} tz={tz} onAddSubtask={() => actions.addSubtask(item.id)} onDelete={() => void remove()} />
           )}
         <IconButton
           size="small"
@@ -221,4 +226,4 @@ export function TaskRow({ item, depth, onEdit, subtaskCount = 0, menu }: Props) 
       )}
     </Box>
   );
-}
+});

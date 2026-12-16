@@ -4,10 +4,8 @@ import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
 import { TaskRow } from "./TaskRow";
 
-const noop = () => {};
-
 /** "Completed (n)", collapsed by default; completed subtasks show flat. */
-export function CompletedSection({ items }: { items: TaskItem[] }) {
+export function CompletedSection({ items, today, tz }: { items: TaskItem[]; today: string; tz: string }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
   return (
@@ -23,7 +21,7 @@ export function CompletedSection({ items }: { items: TaskItem[] }) {
       {open && (
         <Box role="list" aria-label="Completed tasks">
           {items.map((t) => (
-            <TaskRow key={t.id} item={t} depth={0} onEdit={noop} />
+            <TaskRow key={t.id} item={t} depth={0} today={today} tz={tz} />
           ))}
         </Box>
       )}

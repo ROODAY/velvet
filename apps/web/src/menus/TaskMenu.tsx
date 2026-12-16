@@ -2,12 +2,11 @@ import { useState } from "react";
 import { Box, Divider, IconButton, ListItemIcon, Menu, MenuItem } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { ListKey } from "../core/generated/ListKey";
-import type { ListSummary } from "../core/generated/ListSummary";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
 import { DeadlinePicker } from "../dialogs/DeadlinePicker";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
-import { listId } from "../lib/listKey";
+import { type ListName, listId } from "../lib/listKey";
 import { topOf, unindentOf } from "../lib/moves";
 import { useEngine } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
@@ -18,7 +17,7 @@ type Props = {
   isSubtask: boolean;
   /** Whether "Move to top" applies: the list is in My order and the task is not already first. */
   canMoveTop: boolean;
-  lists: ListSummary[];
+  lists: ListName[];
   now: Date;
   tz: string;
   onAddSubtask(): void;

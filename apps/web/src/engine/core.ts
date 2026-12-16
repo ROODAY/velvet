@@ -42,6 +42,7 @@ import {
 } from "./session";
 import { type PendingKey, clearAll, del, get, put, settings } from "./settings";
 import { createLiveStream } from "./liveStream";
+import { type StartupSync, createStartupSync } from "./startupSync";
 import { type PairCode, type Signed as NewSession, createSignIn } from "./signin";
 import { migrateLegacyDatabases } from "./legacyDb";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
@@ -119,6 +120,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   let keyEpoch = 0;
   // True while a sign-in, a join or a key replacement runs: the scheduler stays off the engine until it is done.
   let joining = false;
+  // Set once the engine is open: until then there is nothing to sync.
+  let startup: StartupSync | undefined;
 
   // A sync's one-shot notices (a settled pending key, changes added) when its result was voided by a newer state: they
   // ride on the next state instead of being lost.
@@ -207,6 +210,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   /** Runs a sync; a request that arrives while one runs makes it run once more. */
   function requestSync(): Promise<SyncState> {
+    startup?.done();
     if (inflight) {
       rerun = true;
       return inflight;
@@ -237,6 +241,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   /** A sync nobody asked for (timer, edit, focus): none while the server moved, the account is disabled or Velvet needs an update. */
   function backgroundSync() {
+    startup?.request();
+  }
+
+  function syncUnlessStopped() {
     if (syncState.status === "moved" || syncState.status === "disabled" || syncState.status === "update_required") return;
     syncNow();
   }
@@ -476,8 +484,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "listView":
         return JSON.parse(velvet.listView(JSON.stringify(req.key), today()));
       case "allTasks":
+        startup?.viewed();
         return JSON.parse(velvet.allTasks(JSON.stringify(req.keys), today()));
       case "starred":
+        startup?.viewed();
         return JSON.parse(velvet.starred(today()));
       case "task":
         return JSON.parse(velvet.task(req.taskId));
@@ -739,7 +749,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         }
       if (dropped) reconcileLive();
     }, SWEEP_INTERVAL_MS);
-    backgroundSync();
+    startup = createStartupSync(syncUnlessStopped);
   })();
   ready.catch((e: unknown) => console.error("velvet worker: failed to start", e));
 
