@@ -321,6 +321,7 @@ test("star toggles and Starred card shows it", async ({ freshPage: page }) => {
 test("adding from Starred offers the lists, and keeps the chosen one for the next task", async ({ freshPage: page }) => {
   await openApp(page);
   await exec(page, { CreateList: { name: "Errands" } });
+  await expect(card(page, "Errands")).toBeVisible(); // the new card moves the others, so a click could miss
   const c = card(page);
   await c.getByRole("button", { name: "Add a task" }).click();
   await expect(page.getByPlaceholder("Title")).toBeFocused();
@@ -669,6 +670,103 @@ test("a save that fails after typing went on brings its text back", async ({ fre
   await expect(rowTitles(c)).toHaveText(["Three", "One", "Two"]);
   await expect(row(c, "One")).toContainText("Some notes");
   await expect(titles).toHaveCount(0);
+});
+
+/**
+ * Holds every board re-fetch the page sends until `release`, as a long list takes a while to read. `watch` notes, for
+ * every frame from then on, how many times the card shows `title` (as a row, a task being saved or an open editor).
+ */
+async function holdViews(page: Page) {
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    let holding = false;
+    let counts: number[] = [];
+    for (const proto of [MessagePort.prototype, Worker.prototype] as { postMessage(m: unknown): void }[]) {
+      const post = proto.postMessage;
+      proto.postMessage = function (this: EventTarget, m: unknown) {
+        if (holding && (m as { op?: string } | undefined)?.op === "allTasks") held.push(() => post.call(this, m));
+        else post.call(this, m);
+      };
+    }
+    Object.assign(window, {
+      __views: {
+        hold: () => void (holding = true),
+        release: () => {
+          holding = false;
+          held.splice(0).forEach((send) => send());
+        },
+        watch: (title: string) => {
+          const seen: number[] = (counts = []);
+          const look = () => {
+            if (seen !== counts) return;
+            const card = document.querySelector("[data-testid=list-card]")!;
+            const shown = [...card.querySelectorAll("[data-testid=task-title], [data-testid=saving-task]")].map((e) => e.textContent);
+            const typed = [...card.querySelectorAll<HTMLTextAreaElement>("textarea[placeholder=Title]")].map((e) => e.value);
+            seen.push([...shown, ...typed].filter((t) => t === title).length);
+            requestAnimationFrame(look);
+          };
+          look();
+        },
+        seen: () => [...new Set(counts)],
+      },
+    });
+  });
+  type Views = { hold(): void; release(): void; watch(title: string): void; seen(): number[] };
+  type W = { __views: Views };
+  return {
+    hold: () => page.evaluate(() => (window as unknown as W).__views.hold()),
+    release: () => page.evaluate(() => (window as unknown as W).__views.release()),
+    watch: (title: string) => page.evaluate((t) => (window as unknown as W).__views.watch(t), title),
+    /** The different counts noted so far. */
+    seen: () => page.evaluate(() => (window as unknown as W).__views.seen()),
+  };
+}
+
+/** Waits until the core has an open task called `title`, then for the page to have dealt with the save's answer. */
+async function saved(page: Page, title: string) {
+  await expect
+    .poll(() => page.evaluate(() => window.__velvet!.call<ListView>({ op: "listView", key: "MyTasks" }).then((v) => v.open.flatMap((n) => [n.task.title, ...n.subtasks.map((x) => x.title)]))))
+    .toContain(title);
+  await page.waitForTimeout(200);
+}
+
+for (const [how, key] of [
+  ["and typing goes on", "Enter"],
+  ["and the editor closes", "Escape"],
+  ["and a subtask is next", "Control+Alt+Enter"],
+] as const) {
+  test(`an added task stays in view until its row is there, ${how}`, async ({ freshPage: page }) => {
+    const views = await holdViews(page);
+    await openApp(page);
+    const c = card(page);
+    await c.getByRole("button", { name: "Add a task" }).click();
+    await views.hold();
+    await page.keyboard.type("One");
+    await views.watch("One");
+    await page.keyboard.press(key);
+    await saved(page, "One");
+    await views.release();
+    await expect(rowTitles(c)).toHaveText(["One"]);
+    await page.waitForTimeout(200);
+    expect(await views.seen()).toEqual([1]);
+  });
+}
+
+test("an edited task never shows its old title again", async ({ freshPage: page }) => {
+  const views = await holdViews(page);
+  await openApp(page);
+  const c = card(page);
+  await addTask(page, "Old");
+  await rowTitles(c).click();
+  await page.getByPlaceholder("Title").fill("New");
+  await views.hold();
+  await views.watch("New");
+  await page.keyboard.press("Enter");
+  await saved(page, "New");
+  await views.release();
+  await expect(rowTitles(c)).toHaveText(["New"]);
+  await page.waitForTimeout(200);
+  expect(await views.seen()).toEqual([1]);
 });
 
 test("a list card keeps its size between empty and filled", async ({ freshPage: page }) => {

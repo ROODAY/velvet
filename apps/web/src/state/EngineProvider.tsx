@@ -75,6 +75,18 @@ export function useEngineError(): Error | null {
 
 export type ViewResult<T> = { data: T | undefined; error: Error | null };
 
+// The view fetches under way, in every component.
+const loading = new Set<Promise<void>>();
+
+/**
+ * Resolves once no view is being fetched. The engine announces a change before it answers the command that made it, so
+ * after a command this is when the views show what it did (or failed to load).
+ */
+export async function viewsLoaded(): Promise<void> {
+  // Again while there are any: a change meanwhile makes a view drop the answer it was waiting for and ask anew.
+  while (loading.size > 0) await Promise.all(loading);
+}
+
 /**
  * Fetches a view model and re-fetches it on every `change` event. What didn't change keeps its object (`reuse`).
  * `fetch` must be stable (module-level or `useCallback`); a new identity re-fetches.
@@ -89,7 +101,7 @@ export function useView<T>(fetch: (c: EngineClient) => Promise<T>): ViewResult<T
     let seq = 0;
     const load = () => {
       const mine = ++seq;
-      fetch(engine).then(
+      const done = fetch(engine).then(
         (data) => {
           if (!stale && mine === seq) setState((s) => ({ data: s.data === undefined ? data : reuse(s.data, data), error: null }));
         },
@@ -97,6 +109,8 @@ export function useView<T>(fetch: (c: EngineClient) => Promise<T>): ViewResult<T
           if (!stale && mine === seq) setState((s) => ({ data: s.data, error: e instanceof Error ? e : new Error(String(e)) }));
         },
       );
+      loading.add(done);
+      void done.then(() => loading.delete(done));
     };
     load();
     const off = engine.on((ev) => {

@@ -78,6 +78,34 @@ test("welcome offers create, sign in, code and local only", async ({ freshPage: 
   await expect(page.getByTestId("list-card")).toHaveCount(0);
 });
 
+for (const signup of ["open", "closed"] as const) {
+  test(`the welcome buttons stay put when the server answers that signup is ${signup}`, async ({ freshPage: page }) => {
+    const server = await spawnVelvetServer(await freePort(), { SIGNUP: signup });
+    try {
+      let answer = () => {};
+      const asked = new Promise<void>((resolve) => (answer = resolve));
+      await routeSync(page, server.url);
+      await page.route("**/sync/**", async (route) => {
+        await asked;
+        await route.fallback();
+      });
+      await openApp(page, { paired: false });
+      const local = page.getByRole("button", { name: "Use on this device only" });
+      await expect(local).toBeEnabled();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const before = await local.boundingBox();
+      await expect(page.getByRole("button", { name: "Create account" })).toHaveCount(0);
+      answer();
+      if (signup === "open") await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
+      else await expect(page.getByText("This server isn't taking new accounts.")).toBeVisible();
+      expect(await local.boundingBox()).toEqual(before);
+    } finally {
+      await page.close();
+      await server.stop();
+    }
+  });
+}
+
 test("create account shows the words and needs the checkbox", async ({ freshPage: page }) => {
   await openApp(page, { paired: false });
   const email = newEmail();

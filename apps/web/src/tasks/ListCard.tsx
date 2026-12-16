@@ -18,6 +18,7 @@ import { keyMove } from "../lib/moves";
 import { ListMenu } from "../menus/ListMenu";
 import { clearOpenRequest, useOpenRequest, type OpenRequest } from "../reminders/openTask";
 import "../print.css";
+import { viewsLoaded } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { CompletedSection } from "./CompletedSection";
 import { EmptyState } from "./EmptyState";
@@ -164,6 +165,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     }
     const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat } });
     if (out === undefined) return false;
+    await viewsLoaded(); // what was typed stays in view until the task's own row is there
     const created = typeof out === "object" && "Task" in out ? out.Task : null;
     const justSaved = (e: NonNullable<Editing>) => e.kind === "new" && e.key === key;
     leave(key);
@@ -183,6 +185,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     if (v.deadline !== base.deadline) patch.deadline = v.deadline;
     if (JSON.stringify(v.repeat) !== JSON.stringify(base.repeat)) patch.repeat = v.repeat;
     if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } })) === undefined) return false;
+    await viewsLoaded(); // closed sooner, the row would show the old values for a moment
     const justSaved = (e: NonNullable<Editing>) => e.kind === "edit" && e.id === item.id;
     if (how === "subtask" && item.parent === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
     else closeIf(justSaved);

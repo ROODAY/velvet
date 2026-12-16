@@ -91,10 +91,19 @@ export function Welcome({ onPaired, onSigningIn }: { onPaired(): void; onSigning
             </Alert>
           )}
           {error && <Alert severity="error">{error}</Alert>}
-          {info !== null && info !== "failed" && info.signup !== "closed" && (
-            <Button variant="contained" onClick={() => setMode("create")} disabled={!engine}>
-              Create account
-            </Button>
+          {info !== "failed" && (
+            // Keeps its place until the server has answered, and when it takes no signups: the buttons below would move
+            // under the pointer otherwise.
+            <Box sx={{ position: "relative", display: "flex", flexDirection: "column" }}>
+              <Button variant="contained" onClick={() => setMode("create")} disabled={!engine} sx={{ visibility: info === null || info.signup === "closed" ? "hidden" : undefined }}>
+                Create account
+              </Button>
+              {info?.signup === "closed" && (
+                <Typography variant="body2" color="text.secondary" sx={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  This server isn't taking new accounts.
+                </Typography>
+              )}
+            </Box>
           )}
           <Button variant="outlined" onClick={() => setMode("signin")} disabled={!engine}>
             Sign in
