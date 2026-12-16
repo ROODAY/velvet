@@ -369,25 +369,72 @@ fn key_error(e: taskchampion::Error) -> VelvetError {
     map_sync_error(e)
 }
 
-/// The server every sync goes through: `cfg`'s sync server behind the
-/// [`GuardedServer`] check.
+/// `cfg`'s sync server behind the [`GuardedServer`] check, for one sync.
 pub(crate) async fn connect(cfg: &SyncConfig) -> Result<Box<dyn Server>> {
-    Ok(connect_recording(cfg).await?.0)
+    Ok(Connection::open(cfg).await?.server)
 }
 
-/// The first version an upload added with the nil parent, once the server
-/// accepted it (see [`connect_recording`]).
-pub(crate) type FirstUpload = std::sync::Arc<std::sync::Mutex<Option<VersionId>>>;
-
-/// [`connect`], plus where the guarded server notes the id of the first
-/// version it uploads with the nil parent (a replica's first upload to this
-/// server). It is noted as soon as the server accepts it, so it is known
-/// even when the sync fails afterwards.
-pub(crate) async fn connect_recording(cfg: &SyncConfig) -> Result<(Box<dyn Server>, FirstUpload)> {
-    let guarded = GuardedServer::new(raw_server(cfg).await?);
-    let first = guarded.first_upload.clone();
-    Ok((Box::new(guarded), first))
+/// The server every sync goes through: a config's sync server behind the
+/// [`GuardedServer`] check. Making one derives the encryption key, which is
+/// slow on purpose, so the store keeps it for its next sync.
+pub(crate) struct Connection {
+    cfg: SyncConfig,
+    server: Box<dyn Server>,
+    guard: Guard,
 }
+
+impl Connection {
+    pub(crate) async fn open(cfg: &SyncConfig) -> Result<Connection> {
+        Ok(Connection::over(cfg, raw_server(cfg).await?))
+    }
+
+    fn over(cfg: &SyncConfig, raw: Box<dyn Server>) -> Connection {
+        let guarded = GuardedServer::new(raw);
+        Connection {
+            cfg: cfg.clone(),
+            guard: guarded.guard.clone(),
+            server: Box::new(guarded),
+        }
+    }
+
+    /// Whether this is a connection for `cfg`: the same server, session,
+    /// account and key.
+    pub(crate) fn is_for(&self, cfg: &SyncConfig) -> bool {
+        self.cfg == *cfg
+    }
+
+    /// The server for one sync. What the guard knew from the last one is
+    /// forgotten: the account may be gone since.
+    pub(crate) fn start_sync(&mut self) -> &mut Box<dyn Server> {
+        *self.guard.lock().unwrap_or_else(|e| e.into_inner()) = GuardState::default();
+        &mut self.server
+    }
+
+    /// The first version this sync uploaded with the nil parent (a replica's
+    /// first upload to this server). It is noted as soon as the server
+    /// accepts it, so it is known even when the sync fails afterwards.
+    pub(crate) fn first_upload(&self) -> Option<VersionId> {
+        let guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
+        guard.first_upload
+    }
+
+    /// Stays the same as long as this connection lives.
+    #[cfg(test)]
+    pub(crate) fn id(&self) -> Guard {
+        self.guard.clone()
+    }
+}
+
+/// What a [`GuardedServer`] knows about the sync it is in.
+#[derive(Default)]
+pub(crate) struct GuardState {
+    /// Whether this sync already passed the check.
+    checked: bool,
+    /// See [`Connection::first_upload`].
+    first_upload: Option<VersionId>,
+}
+
+type Guard = std::sync::Arc<std::sync::Mutex<GuardState>>;
 
 async fn raw_server(cfg: &SyncConfig) -> Result<Box<dyn Server>> {
     ServerConfig::Remote {
@@ -447,18 +494,19 @@ pub(crate) fn upload_refusal(probe: ServerProbe) -> VelvetError {
 /// is uploaded and the next upload asks again.
 struct GuardedServer {
     inner: Box<dyn Server>,
-    /// Whether this sync already passed the check.
-    checked: bool,
-    first_upload: FirstUpload,
+    guard: Guard,
 }
 
 impl GuardedServer {
     fn new(inner: Box<dyn Server>) -> GuardedServer {
         GuardedServer {
             inner,
-            checked: false,
-            first_upload: Default::default(),
+            guard: Guard::default(),
         }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, GuardState> {
+        self.guard.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -476,7 +524,7 @@ impl Server for GuardedServer {
         parent_version_id: VersionId,
         history_segment: HistorySegment,
     ) -> TcResult<(AddVersionResult, SnapshotUrgency)> {
-        if !parent_version_id.is_nil() && !self.checked {
+        if !parent_version_id.is_nil() && !self.state().checked {
             match self.inner.get_child_version(Uuid::nil()).await {
                 Ok(GetVersionResult::Version { .. }) => {}
                 Err(taskchampion::Error::Server(s)) if http_status(&s) == Some(410) => {}
@@ -485,7 +533,7 @@ impl Server for GuardedServer {
                 }
                 Err(e) => return Err(e),
             }
-            self.checked = true;
+            self.state().checked = true;
         }
         let out = self
             .inner
@@ -494,8 +542,7 @@ impl Server for GuardedServer {
         if parent_version_id.is_nil()
             && let Ok((AddVersionResult::Ok(id), _)) = &out
         {
-            let mut first = self.first_upload.lock().unwrap_or_else(|e| e.into_inner());
-            first.get_or_insert(*id);
+            self.state().first_upload.get_or_insert(*id);
         }
         out
     }
@@ -1078,7 +1125,10 @@ mod tests {
         let mut g = guarded(transient);
         let e = upload(&mut g).await.unwrap_err();
         assert!(matches!(map_sync_error(e), VelvetError::SyncUnreachable(_)));
-        assert!(!g.checked, "a failed check must not count as passed");
+        assert!(
+            !g.state().checked,
+            "a failed check must not count as passed"
+        );
         let e = upload(&mut g).await.unwrap_err();
         assert!(matches!(map_sync_error(e), VelvetError::SyncUnreachable(_)));
 
@@ -1093,7 +1143,7 @@ mod tests {
         };
         let mut g = guarded(gone);
         upload(&mut g).await.unwrap();
-        assert!(g.checked);
+        assert!(g.state().checked);
 
         let version = || {
             Ok(GetVersionResult::Version {
@@ -1110,6 +1160,50 @@ mod tests {
         let mut g = guarded(none);
         let e = upload(&mut g).await.unwrap_err();
         assert!(matches!(map_sync_error(e), VelvetError::UnknownAccount(_)));
+    }
+
+    /// A kept connection checks the account again in every sync, and notes
+    /// only that sync's first upload.
+    #[tokio::test]
+    async fn a_kept_connection_starts_each_sync_unchecked() {
+        thread_local!(static GONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        let answer = || {
+            Ok(if GONE.get() {
+                GetVersionResult::NoSuchVersion
+            } else {
+                GetVersionResult::Version {
+                    version_id: Uuid::new_v4(),
+                    parent_version_id: Uuid::nil(),
+                    history_segment: Vec::new(),
+                }
+            })
+        };
+        let cfg = SyncConfig {
+            url: "http://h".into(),
+            client_id: Uuid::nil(),
+            secret: b"x".to_vec(),
+            avoid_snapshots: false,
+        };
+        let mut c = Connection::over(
+            &cfg,
+            Box::new(Scripted {
+                check: answer,
+                added: 0,
+            }),
+        );
+        let x = || b"x".to_vec();
+        let server = c.start_sync();
+        server.add_version(Uuid::nil(), x()).await.unwrap();
+        server.add_version(Uuid::new_v4(), x()).await.unwrap();
+        GONE.set(true);
+        // Checked once per sync, so this one still goes through.
+        server.add_version(Uuid::new_v4(), x()).await.unwrap();
+        assert!(c.first_upload().is_some());
+
+        let server = c.start_sync();
+        let e = server.add_version(Uuid::new_v4(), x()).await.unwrap_err();
+        assert!(matches!(map_sync_error(e), VelvetError::UnknownAccount(_)));
+        assert_eq!(c.first_upload(), None);
     }
 
     /// `check_key`'s reading of each answer (the scripted server has no

@@ -230,6 +230,21 @@ async function cutCommit(page: Page, land: boolean): Promise<{ restore(): Promis
   };
 }
 
+/**
+ * `signedUpWithTask`, then waits for the sync the app runs by itself 2 s after an edit (`EDIT_SYNC_DELAY_MS` in
+ * core.ts). Left pending, it could run while the commit is cut off: it can't reach the server, so the status turns to
+ * offline and Cancel the key replacement goes until the next sync.
+ */
+async function signedUpAndSettled(page: Page, task: string): Promise<void> {
+  await signedUpWithTask(page, task);
+  const start = Date.now();
+  // The edit comes after `start`, so its sync can't be earlier than this; the first task's is.
+  const editSync = page.waitForRequest((r) => r.url().includes("/get-child-version/") && Date.now() - start >= 2000);
+  await add(page, "Another");
+  await editSync;
+  expect((await sync(page)).status).toBe("idle");
+}
+
 const UNKNOWN = "Couldn't tell whether the key was replaced. Velvet keeps the new key on this device and finishes when the server answers.";
 
 async function replaceInPanel(page: Page, section: Locator) {
@@ -241,7 +256,7 @@ async function replaceInPanel(page: Page, section: Locator) {
 }
 
 test("an unknown replacement's warning goes when it is cancelled in the panel", async ({ freshPage: page }) => {
-  await signedUpWithTask(page, "Mine");
+  await signedUpAndSettled(page, "Mine");
   const old = (await account(page))!;
   secrets.push((await showKey(page)).raw);
   const dialog = await openAccount(page);
@@ -267,7 +282,7 @@ test("an unknown replacement's warning goes when it is cancelled in the panel", 
 const WENT_THROUGH = "Your key replacement went through: this device now uses the new key. Your other devices need its words to sign in again: Show encryption key to see them.";
 
 test("cancelling an unknown replacement that had gone through adopts it and says so", async ({ freshPage: page }) => {
-  await signedUpWithTask(page, "Mine");
+  await signedUpAndSettled(page, "Mine");
   const old = (await account(page))!;
   secrets.push((await showKey(page)).raw);
   const dialog = await openAccount(page);

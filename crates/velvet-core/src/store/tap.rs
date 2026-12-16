@@ -8,6 +8,9 @@
 //! The same code works on SQLite, IndexedDB and memory.
 
 use async_trait::async_trait;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use taskchampion::Operation;
 use taskchampion::server::VersionId;
@@ -28,21 +31,39 @@ pub(crate) enum Want {
 
 pub(crate) type Shared = Arc<Mutex<Want>>;
 
-/// Wraps any storage; every call is delegated unchanged.
+/// What the storage saw, for the store.
+#[derive(Debug, Default)]
+pub(crate) struct Seen {
+    /// The last sync to get to its end had nothing to send and pulled
+    /// nothing (see [`TapTxn::sync_complete`]).
+    pub(crate) idle_sync: AtomicBool,
+    /// How often every record was read, and a sync was finished.
+    #[cfg(test)]
+    pub(crate) full_reads: AtomicUsize,
+    #[cfg(test)]
+    pub(crate) sync_completes: AtomicUsize,
+}
+
+/// Wraps any storage; every call is delegated unchanged, except the end of a
+/// sync that had nothing to do (see [`TapTxn::sync_complete`]).
 pub struct Tap<S: Storage> {
     inner: S,
     want: Shared,
+    seen: Arc<Seen>,
 }
 
 impl<S: Storage> Tap<S> {
-    pub(crate) fn new(inner: S) -> (Tap<S>, Shared) {
+    pub(crate) fn new(inner: S) -> (Tap<S>, Shared, Arc<Seen>) {
         let want = Shared::default();
+        let seen = Arc::<Seen>::default();
         (
             Tap {
                 inner,
                 want: want.clone(),
+                seen: seen.clone(),
             },
             want,
+            seen,
         )
     }
 }
@@ -54,6 +75,9 @@ impl<S: Storage> Storage for Tap<S> {
         Ok(Box::new(TapTxn {
             inner,
             want: self.want.clone(),
+            seen: self.seen.clone(),
+            wrote: false,
+            all_synced: false,
         }))
     }
 }
@@ -61,6 +85,11 @@ impl<S: Storage> Storage for Tap<S> {
 struct TapTxn<'a> {
     inner: Box<dyn StorageTxn + Send + 'a>,
     want: Shared,
+    seen: Arc<Seen>,
+    /// This transaction changed a task, an operation or the base version.
+    wrote: bool,
+    /// It read the unsynced operations and there were none.
+    all_synced: bool,
 }
 
 impl TapTxn<'_> {
@@ -88,15 +117,20 @@ impl StorageTxn for TapTxn<'_> {
         self.inner.get_pending_tasks().await
     }
     async fn create_task(&mut self, uuid: Uuid) -> TcResult<bool> {
+        self.wrote = true;
         self.inner.create_task(uuid).await
     }
     async fn set_task(&mut self, uuid: Uuid, task: TaskMap) -> TcResult<()> {
+        self.wrote = true;
         self.inner.set_task(uuid, task).await
     }
     async fn delete_task(&mut self, uuid: Uuid) -> TcResult<bool> {
+        self.wrote = true;
         self.inner.delete_task(uuid).await
     }
     async fn all_tasks(&mut self) -> TcResult<Vec<(Uuid, TaskMap)>> {
+        #[cfg(test)]
+        self.seen.full_reads.fetch_add(1, Ordering::Relaxed);
         self.inner.all_tasks().await
     }
     async fn all_task_uuids(&mut self) -> TcResult<Vec<Uuid>> {
@@ -106,6 +140,7 @@ impl StorageTxn for TapTxn<'_> {
         self.inner.base_version().await
     }
     async fn set_base_version(&mut self, version: VersionId) -> TcResult<()> {
+        self.wrote = true;
         self.inner.set_base_version(version).await
     }
     async fn get_task_operations(&mut self, uuid: Uuid) -> TcResult<Vec<Operation>> {
@@ -117,6 +152,7 @@ impl StorageTxn for TapTxn<'_> {
     async fn unsynced_operations(&mut self) -> TcResult<Vec<Operation>> {
         let ops = self.inner.unsynced_operations().await?;
         self.keep(&ops);
+        self.all_synced = ops.is_empty();
         Ok(ops)
     }
     async fn num_unsynced_operations(&mut self) -> TcResult<usize> {
@@ -127,12 +163,25 @@ impl StorageTxn for TapTxn<'_> {
         self.inner.num_unsynced_operations().await
     }
     async fn add_operation(&mut self, op: Operation) -> TcResult<()> {
+        self.wrote = true;
         self.inner.add_operation(op).await
     }
     async fn remove_operation(&mut self, op: Operation) -> TcResult<()> {
+        self.wrote = true;
         self.inner.remove_operation(op).await
     }
+    /// Marks every operation as synced and drops those of tasks that are
+    /// gone, which walks the whole history on IndexedDB. With nothing written
+    /// in this sync and no unsynced operation (undo points count), the last
+    /// sync already did both, so it is skipped.
     async fn sync_complete(&mut self) -> TcResult<()> {
+        let idle = self.all_synced && !self.wrote;
+        self.seen.idle_sync.store(idle, Ordering::Relaxed);
+        if idle {
+            return Ok(());
+        }
+        #[cfg(test)]
+        self.seen.sync_completes.fetch_add(1, Ordering::Relaxed);
         self.inner.sync_complete().await
     }
     async fn get_working_set(&mut self) -> TcResult<Vec<Option<Uuid>>> {
