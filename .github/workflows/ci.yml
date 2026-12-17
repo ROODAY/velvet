@@ -605,20 +605,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-          cache: gradle
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.38.6
-          channel: stable
-          cache: true
+      # With main's Gradle cache: a tag can't read one saved by another tag.
+      - uses: ./.github/actions/android-setup
       - run: flutter pub get
         working-directory: apps/mobile
+      # Maven Central sometimes refuses GitHub's runners for a while (429).
       - name: Build signed release APKs
-        run: flutter build apk --release --split-per-abi --dart-define=VELVET_COMMIT=${{ github.sha }}
+        run: |
+          for wait in 60 300 0; do
+            flutter build apk --release --split-per-abi --dart-define=VELVET_COMMIT=${{ github.sha }} && exit 0
+            [ "$wait" = 0 ] || { echo "::warning::the build failed; trying again in $wait s"; sleep "$wait"; }
+          done
+          exit 1
         working-directory: apps/mobile
       - name: Remove the signing config
         if: always()
@@ -649,7 +647,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color -shellcheck= -pyflakes=
+        # From GitHub, not Docker Hub, which sometimes refuses its runners (429).
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color -shellcheck= -pyflakes=
 
   android-emulator:
     needs: changes
