@@ -4,7 +4,7 @@ use crate::error::{Result, VelvetError};
 use crate::index::Index;
 use crate::model::*;
 use crate::successor::successor_id;
-use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -290,6 +290,31 @@ pub fn all_tasks(
         .collect()
 }
 
+/// The date group a day falls in; `none` is the group of tasks without one.
+fn group_heading(day: Option<NaiveDate>, today: NaiveDate, none: Heading) -> Heading {
+    match day {
+        None => none,
+        Some(d) if d < today => Heading::Past,
+        Some(d) if d == today => Heading::Today,
+        Some(d) if Some(d) == today.succ_opt() => Heading::Tomorrow,
+        Some(d) => Heading::On(d),
+    }
+}
+
+/// The text of a date heading, e.g. "Sat, Dec 19", or "Sat, Jan 2, 2027" when
+/// the day is not in `today`'s year.
+pub fn heading_label(h: &Heading, today: NaiveDate) -> String {
+    match h {
+        Heading::Past => "Past".into(),
+        Heading::Today => "Today".into(),
+        Heading::Tomorrow => "Tomorrow".into(),
+        Heading::NoDate => "No date".into(),
+        Heading::NoDeadline => "No deadline".into(),
+        Heading::On(d) if d.year() == today.year() => d.format("%a, %b %-d").to_string(),
+        Heading::On(d) => d.format("%a, %b %-d, %Y").to_string(),
+    }
+}
+
 fn entry_view(
     index: &Index,
     entry: &Entry,
@@ -367,14 +392,27 @@ fn entry_view(
         }),
     }
 
+    let mut prev: Option<Heading> = None;
     let open = top
         .into_iter()
         .map(|t| {
             let mut subs = children.remove(&t.id).unwrap_or_default();
             subs.sort_by(|a, b| my_order(a, b));
+            let group = match entry.sort {
+                SortMode::Date => Some(group_heading(
+                    t.when.as_ref().map(|w| when_date(w, tz)),
+                    today,
+                    Heading::NoDate,
+                )),
+                SortMode::Deadline => Some(group_heading(t.deadline, today, Heading::NoDeadline)),
+                _ => None,
+            };
+            let heading = if group != prev { group.clone() } else { None };
+            prev = group;
             TaskNode {
                 task: item(index, t),
                 subtasks: subs.into_iter().map(|s| item(index, s)).collect(),
+                heading,
             }
         })
         .collect();
@@ -1041,6 +1079,158 @@ mod tests {
             titles(&list_view(&idx, &named("L"), td(), nn()).unwrap()),
             vec!["early", "late-a", "late-b", "none-a", "none-b"]
         );
+    }
+
+    fn dated(n: u128, title: &str, when: Option<When>, deadline: Option<NaiveDate>) -> TaskRecord {
+        let mut t = task(n, title, named("L"));
+        t.order = Some(format!("{n:03}"));
+        t.when = when;
+        t.deadline = deadline;
+        t
+    }
+    fn heads(v: &ListView) -> Vec<Option<Heading>> {
+        v.open.iter().map(|n| n.heading.clone()).collect()
+    }
+    fn sorted_list(mode: SortMode) -> ListRecord {
+        let mut r = list_rec(100, "L", None);
+        r.sort = mode;
+        r
+    }
+    fn day(n: i64) -> NaiveDate {
+        td() + Duration::days(n)
+    }
+
+    #[test]
+    fn date_sort_groups() {
+        let d = |n: i64| Some(When::AllDay(day(n)));
+        let timed = Some(When::At(
+            Utc.from_utc_datetime(&day(0).and_hms_opt(23, 0, 0).unwrap()),
+        ));
+        let idx = build(
+            vec![
+                dated(1, "yesterday", d(-1), None),
+                dated(2, "five ago", d(-5), None),
+                dated(3, "today", d(0), None),
+                dated(4, "today timed", timed, None),
+                dated(5, "tomorrow", d(1), None),
+                dated(6, "plus3", d(3), None),
+                dated(7, "none", None, None),
+            ],
+            vec![sorted_list(SortMode::Date)],
+            None,
+        );
+        let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
+        assert_eq!(
+            titles(&v),
+            vec![
+                "five ago",
+                "yesterday",
+                "today",
+                "today timed",
+                "tomorrow",
+                "plus3",
+                "none"
+            ]
+        );
+        assert_eq!(
+            heads(&v),
+            vec![
+                Some(Heading::Past),
+                None,
+                Some(Heading::Today),
+                None,
+                Some(Heading::Tomorrow),
+                Some(Heading::On(day(3))),
+                Some(Heading::NoDate),
+            ]
+        );
+    }
+
+    #[test]
+    fn deadline_sort_groups() {
+        let idx = build(
+            vec![
+                dated(1, "past", None, Some(day(-2))),
+                dated(2, "today", None, Some(day(0))),
+                dated(3, "none", None, None),
+            ],
+            vec![sorted_list(SortMode::Deadline)],
+            None,
+        );
+        let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
+        assert_eq!(
+            heads(&v),
+            vec![
+                Some(Heading::Past),
+                Some(Heading::Today),
+                Some(Heading::NoDeadline)
+            ]
+        );
+    }
+
+    #[test]
+    fn timed_task_grouped_in_account_zone() {
+        // 03:00Z on Dec 12 is 19:00 on Dec 11 in Los Angeles.
+        let mut t = dated(
+            1,
+            "timed",
+            Some(When::At(
+                Utc.with_ymd_and_hms(2026, 12, 12, 3, 0, 0).unwrap(),
+            )),
+            None,
+        );
+        t.order = Some("a".into());
+        let mut idx = build(vec![t], vec![sorted_list(SortMode::Date)], None);
+        idx.tz = Los_Angeles;
+        let today = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let v = list_view(&idx, &named("L"), today, nn()).unwrap();
+        assert_eq!(heads(&v), vec![Some(Heading::Today)]);
+    }
+
+    #[test]
+    fn subtasks_carry_no_heading() {
+        let parent = dated(1, "parent", Some(When::AllDay(day(0))), None);
+        let mut sub = dated(2, "sub", Some(When::AllDay(day(1))), None);
+        sub.parent = Some(TaskId(u(1)));
+        let idx = build(vec![parent, sub], vec![sorted_list(SortMode::Date)], None);
+        let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
+        assert_eq!(v.open.len(), 1);
+        assert_eq!(v.open[0].heading, Some(Heading::Today));
+        assert_eq!(v.open[0].subtasks.len(), 1);
+    }
+
+    #[test]
+    fn other_sorts_have_no_headings() {
+        for mode in [
+            SortMode::MyOrder,
+            SortMode::Title,
+            SortMode::StarredRecently,
+        ] {
+            let idx = build(
+                vec![
+                    dated(1, "a", Some(When::AllDay(day(-1))), Some(day(0))),
+                    dated(2, "b", None, None),
+                ],
+                vec![sorted_list(mode)],
+                None,
+            );
+            let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
+            assert_eq!(heads(&v), vec![None, None], "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn heading_labels() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        let l = |h: Heading| heading_label(&h, today);
+        assert_eq!(l(Heading::Past), "Past");
+        assert_eq!(l(Heading::Today), "Today");
+        assert_eq!(l(Heading::Tomorrow), "Tomorrow");
+        assert_eq!(l(Heading::NoDate), "No date");
+        assert_eq!(l(Heading::NoDeadline), "No deadline");
+        let on = |y, m, d| Heading::On(NaiveDate::from_ymd_opt(y, m, d).unwrap());
+        assert_eq!(l(on(2026, 12, 19)), "Sat, Dec 19");
+        assert_eq!(l(on(2027, 1, 2)), "Sat, Jan 2, 2027");
     }
 
     #[test]

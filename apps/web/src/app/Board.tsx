@@ -6,6 +6,7 @@ import type { ListSummary } from "../core/generated/ListSummary";
 import type { ListView } from "../core/generated/ListView";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { BoardDnd } from "../dnd/BoardDnd";
+import { HeldProvider } from "../motion/HeldProvider";
 import { useRun } from "../state/useRun";
 import { useView } from "../state/EngineProvider";
 import { usePrefs } from "../state/prefs";
@@ -143,7 +144,7 @@ function StarredBoard({ lists }: { lists: ListSummary[] }) {
   const names = useListNames(lists);
   const tz = localTz();
   const open = useMemo(
-    () => data?.map((task) => ({ task, subtasks: [] })),
+    () => data?.map((task) => ({ task, subtasks: [], heading: null })),
     [data]
   );
   return (
@@ -175,12 +176,18 @@ export function Board({
   view: "all" | "starred";
   lists: ListSummary[] | undefined;
 }) {
-  if (view === "starred") return <StarredBoard lists={lists ?? []} />;
-  return lists ? (
-    <AllBoard lists={lists} />
-  ) : (
-    <Box component="main" sx={boardSx}>
-      <PageTitle />
-    </Box>
+  // One provider for both pages, so a task completed on one is still kept when the other shows.
+  return (
+    <HeldProvider>
+      {view === "starred" ? (
+        <StarredBoard lists={lists ?? []} />
+      ) : lists ? (
+        <AllBoard lists={lists} />
+      ) : (
+        <Box component="main" sx={boardSx}>
+          <PageTitle />
+        </Box>
+      )}
+    </HeldProvider>
   );
 }

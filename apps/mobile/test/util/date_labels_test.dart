@@ -303,4 +303,16 @@ void main() {
       );
     });
   });
+
+  test('headingLabel', () {
+    const today = '2026-12-16';
+    String l(HeadingDto h) => headingLabel(h, today);
+    expect(l(const HeadingDto.past()), 'Past');
+    expect(l(const HeadingDto.today()), 'Today');
+    expect(l(const HeadingDto.tomorrow()), 'Tomorrow');
+    expect(l(const HeadingDto.noDate()), 'No date');
+    expect(l(const HeadingDto.noDeadline()), 'No deadline');
+    expect(l(HeadingDto.on_('2026-12-19')), 'Sat, Dec 19');
+    expect(l(HeadingDto.on_('2027-01-02')), 'Sat, Jan 2, 2027');
+  });
 }

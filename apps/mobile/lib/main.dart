@@ -36,6 +36,7 @@ import 'src/state/settings.dart';
 import 'src/state/sync_controller.dart';
 import 'src/state/views.dart';
 import 'src/util/bounded.dart';
+import 'src/ui/home/held.dart';
 import 'src/ui/home/home_screen.dart';
 import 'src/ui/lists/new_list_screen.dart';
 import 'src/ui/account/account_screen.dart';
@@ -383,6 +384,9 @@ class _VelvetAppState extends State<VelvetApp> {
   /// The app's snackbars outside any one page (the key notice).
   final _messenger = GlobalKey<ScaffoldMessengerState>();
 
+  /// Rows completed here that stay on screen a moment.
+  final _held = HeldController();
+
   @override
   void initState() {
     super.initState();
@@ -502,6 +506,7 @@ class _VelvetAppState extends State<VelvetApp> {
   @override
   void dispose() {
     widget.sync.removeListener(_synced);
+    _held.dispose();
     _router.dispose();
     _mode.dispose();
     super.dispose();
@@ -538,6 +543,7 @@ class _VelvetAppState extends State<VelvetApp> {
             secrets: widget.secrets,
             accounts: widget.accounts,
             signIn: widget.signIn,
+            held: _held,
             io: widget.io,
             platform: widget.platform,
             hooks: widget.hooks,

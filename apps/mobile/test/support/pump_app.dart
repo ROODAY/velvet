@@ -92,8 +92,11 @@ TaskItemDto item(
   repeatText: repeatText,
 );
 
-TaskNodeDto node(TaskItemDto t, [List<TaskItemDto> subs = const []]) =>
-    TaskNodeDto(task: t, subtasks: subs);
+TaskNodeDto node(
+  TaskItemDto t, [
+  List<TaskItemDto> subs = const [],
+  HeadingDto? heading,
+]) => TaskNodeDto(task: t, subtasks: subs, heading: heading);
 
 ListViewDto view(
   ListSummaryDto list, {

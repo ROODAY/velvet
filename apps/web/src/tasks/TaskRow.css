@@ -1,0 +1,10 @@
+/* A held copy's check grows into its circle (TaskRow; its timing is MOTION.check). In a stylesheet loaded with the app,
+   not added when the first copy is drawn: adding a rule then makes the browser restyle the whole page. */
+@keyframes velvet-check-in {
+  from {
+    transform: scale(0);
+  }
+  to {
+    transform: scale(1);
+  }
+}

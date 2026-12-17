@@ -2149,6 +2149,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HeadingDto dco_decode_box_autoadd_heading_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_heading_dto(raw);
+  }
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_i_64(raw);
@@ -2413,6 +2419,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HeadingDto dco_decode_heading_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return HeadingDto_Past();
+      case 1:
+        return HeadingDto_Today();
+      case 2:
+        return HeadingDto_Tomorrow();
+      case 3:
+        return HeadingDto_On(dco_decode_String(raw[1]));
+      case 4:
+        return HeadingDto_NoDate();
+      case 5:
+        return HeadingDto_NoDeadline();
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   int dco_decode_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -2669,6 +2696,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_bool(raw);
+  }
+
+  @protected
+  HeadingDto? dco_decode_opt_box_autoadd_heading_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_heading_dto(raw);
   }
 
   @protected
@@ -2998,11 +3031,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskNodeDto dco_decode_task_node_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return TaskNodeDto(
       task: dco_decode_task_item_dto(arr[0]),
       subtasks: dco_decode_list_task_item_dto(arr[1]),
+      heading: dco_decode_opt_box_autoadd_heading_dto(arr[2]),
     );
   }
 
@@ -3176,6 +3210,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CommandDto sse_decode_box_autoadd_command_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_command_dto(deserializer));
+  }
+
+  @protected
+  HeadingDto sse_decode_box_autoadd_heading_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_heading_dto(deserializer));
   }
 
   @protected
@@ -3459,6 +3499,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_grant = sse_decode_String(deserializer);
     var var_expiresMs = sse_decode_i_64(deserializer);
     return GrantDto(grant: var_grant, expiresMs: var_expiresMs);
+  }
+
+  @protected
+  HeadingDto sse_decode_heading_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        return HeadingDto_Past();
+      case 1:
+        return HeadingDto_Today();
+      case 2:
+        return HeadingDto_Tomorrow();
+      case 3:
+        var var_field0 = sse_decode_String(deserializer);
+        return HeadingDto_On(var_field0);
+      case 4:
+        return HeadingDto_NoDate();
+      case 5:
+        return HeadingDto_NoDeadline();
+      default:
+        throw UnimplementedError('');
+    }
   }
 
   @protected
@@ -3805,6 +3869,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_bool(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  HeadingDto? sse_decode_opt_box_autoadd_heading_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_heading_dto(deserializer));
     } else {
       return null;
     }
@@ -4217,7 +4294,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_task = sse_decode_task_item_dto(deserializer);
     var var_subtasks = sse_decode_list_task_item_dto(deserializer);
-    return TaskNodeDto(task: var_task, subtasks: var_subtasks);
+    var var_heading = sse_decode_opt_box_autoadd_heading_dto(deserializer);
+    return TaskNodeDto(
+      task: var_task,
+      subtasks: var_subtasks,
+      heading: var_heading,
+    );
   }
 
   @protected
@@ -4416,6 +4498,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_command_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_heading_dto(
+    HeadingDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_heading_dto(self, serializer);
   }
 
   @protected
@@ -4710,6 +4801,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_heading_dto(HeadingDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case HeadingDto_Past():
+        sse_encode_i_32(0, serializer);
+      case HeadingDto_Today():
+        sse_encode_i_32(1, serializer);
+      case HeadingDto_Tomorrow():
+        sse_encode_i_32(2, serializer);
+      case HeadingDto_On(field0: final field0):
+        sse_encode_i_32(3, serializer);
+        sse_encode_String(field0, serializer);
+      case HeadingDto_NoDate():
+        sse_encode_i_32(4, serializer);
+      case HeadingDto_NoDeadline():
+        sse_encode_i_32(5, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putInt32(self);
@@ -4999,6 +5110,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_bool(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_heading_dto(
+    HeadingDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_heading_dto(self, serializer);
     }
   }
 
@@ -5337,6 +5461,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_task_item_dto(self.task, serializer);
     sse_encode_list_task_item_dto(self.subtasks, serializer);
+    sse_encode_opt_box_autoadd_heading_dto(self.heading, serializer);
   }
 
   @protected

@@ -2391,6 +2391,37 @@ impl SseDecode for crate::api::types::GrantDto {
     }
 }
 
+impl SseDecode for crate::api::types::HeadingDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                return crate::api::types::HeadingDto::Past;
+            }
+            1 => {
+                return crate::api::types::HeadingDto::Today;
+            }
+            2 => {
+                return crate::api::types::HeadingDto::Tomorrow;
+            }
+            3 => {
+                let mut var_field0 = <String>::sse_decode(deserializer);
+                return crate::api::types::HeadingDto::On(var_field0);
+            }
+            4 => {
+                return crate::api::types::HeadingDto::NoDate;
+            }
+            5 => {
+                return crate::api::types::HeadingDto::NoDeadline;
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseDecode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2777,6 +2808,17 @@ impl SseDecode for Option<bool> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<bool>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::types::HeadingDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::types::HeadingDto>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -3233,9 +3275,11 @@ impl SseDecode for crate::api::types::TaskNodeDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_task = <crate::api::types::TaskItemDto>::sse_decode(deserializer);
         let mut var_subtasks = <Vec<crate::api::types::TaskItemDto>>::sse_decode(deserializer);
+        let mut var_heading = <Option<crate::api::types::HeadingDto>>::sse_decode(deserializer);
         return crate::api::types::TaskNodeDto {
             task: var_task,
             subtasks: var_subtasks,
+            heading: var_heading,
         };
     }
 }
@@ -3708,6 +3752,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::GrantDto>
     for crate::api::types::GrantDto
 {
     fn into_into_dart(self) -> crate::api::types::GrantDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::HeadingDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::types::HeadingDto::Past => [0.into_dart()].into_dart(),
+            crate::api::types::HeadingDto::Today => [1.into_dart()].into_dart(),
+            crate::api::types::HeadingDto::Tomorrow => [2.into_dart()].into_dart(),
+            crate::api::types::HeadingDto::On(field0) => {
+                [3.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::types::HeadingDto::NoDate => [4.into_dart()].into_dart(),
+            crate::api::types::HeadingDto::NoDeadline => [5.into_dart()].into_dart(),
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::types::HeadingDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::HeadingDto>
+    for crate::api::types::HeadingDto
+{
+    fn into_into_dart(self) -> crate::api::types::HeadingDto {
         self
     }
 }
@@ -4460,6 +4530,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskNodeDto {
         [
             self.task.into_into_dart().into_dart(),
             self.subtasks.into_into_dart().into_dart(),
+            self.heading.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4872,6 +4943,36 @@ impl SseEncode for crate::api::types::GrantDto {
     }
 }
 
+impl SseEncode for crate::api::types::HeadingDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::types::HeadingDto::Past => {
+                <i32>::sse_encode(0, serializer);
+            }
+            crate::api::types::HeadingDto::Today => {
+                <i32>::sse_encode(1, serializer);
+            }
+            crate::api::types::HeadingDto::Tomorrow => {
+                <i32>::sse_encode(2, serializer);
+            }
+            crate::api::types::HeadingDto::On(field0) => {
+                <i32>::sse_encode(3, serializer);
+                <String>::sse_encode(field0, serializer);
+            }
+            crate::api::types::HeadingDto::NoDate => {
+                <i32>::sse_encode(4, serializer);
+            }
+            crate::api::types::HeadingDto::NoDeadline => {
+                <i32>::sse_encode(5, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseEncode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5183,6 +5284,16 @@ impl SseEncode for Option<bool> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <bool>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::types::HeadingDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::types::HeadingDto>::sse_encode(value, serializer);
         }
     }
 }
@@ -5546,6 +5657,7 @@ impl SseEncode for crate::api::types::TaskNodeDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::types::TaskItemDto>::sse_encode(self.task, serializer);
         <Vec<crate::api::types::TaskItemDto>>::sse_encode(self.subtasks, serializer);
+        <Option<crate::api::types::HeadingDto>>::sse_encode(self.heading, serializer);
     }
 }
 

@@ -3,8 +3,8 @@
 // moves the sync by hand (no `testTick`, no `sync` call) after the setup. The stream's requests belong to the
 // SharedWorker, which Playwright can't see: streams are counted from velvet-server's own log (`openStreams`).
 import type { Page } from "@playwright/test";
-import type { SessionInfo, SignInStep } from "../src/engine/rpc";
-import { type Cli, type VelvetServer, cliJoin, expect, openApp, openStreams, streamAccounts, test } from "./fixtures";
+import type { SessionInfo } from "../src/engine/rpc";
+import { type Cli, type VelvetServer, cliJoin, expect, openApp, openStreams, pairedDevice, streamAccounts, test } from "./fixtures";
 
 let server: VelvetServer;
 
@@ -39,15 +39,6 @@ function setVisible(page: Page, visible: boolean) {
     Object.defineProperty(document, "visibilityState", { value: v ? "visible" : "hidden", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
   }, visible);
-}
-
-async function pairedDevice(a: Page): Promise<Page> {
-  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
-  const b = await (await a.context().browser()!.newContext()).newPage();
-  await openApp(b, { paired: false });
-  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
-  expect(step.step).toBe("done");
-  return b;
 }
 
 /**

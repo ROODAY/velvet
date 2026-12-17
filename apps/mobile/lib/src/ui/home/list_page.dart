@@ -5,8 +5,9 @@ import '../../rust/api/types.dart';
 import '../../state/settings.dart';
 import '../scope.dart';
 import '../theme.dart';
-import 'completed_section.dart';
 import 'empty_state.dart';
+import 'flip.dart';
+import 'held.dart';
 import 'reorderable_tasks.dart';
 import 'task_row.dart';
 
@@ -37,6 +38,7 @@ class ListPage extends StatelessWidget {
         final tasks = ReorderableTasks(
           listKey: listKey,
           open: view.open,
+          today: scope.views.today,
           enabled: view.list.sort == SortModeDto.myOrder,
           header: _CardHeader(
             title: view.list.name,
@@ -59,9 +61,7 @@ class ListPage extends StatelessWidget {
                   title: 'All tasks completed',
                   body: 'Nice work!',
                 ),
-          completed: view.completed.isEmpty
-              ? null
-              : CompletedSection(tasks: view.completed),
+          completed: view.completed,
         );
         // Pull down to sync, on a synced device only.
         if (scope.settings.mode != DeviceMode.synced) return tasks;
@@ -84,24 +84,7 @@ class StarredPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([scope.views, scope.sync]),
       builder: (context, _) {
-        final tasks = scope.views.starred;
-        final page = _PageScroll(
-          card: _ListCard(
-            title: 'Starred',
-            // The engine has one fixed order for starred tasks and no command
-            // to change it, so there is no sort button here.
-            children: tasks.isEmpty
-                ? const [
-                    EmptyState(
-                      icon: Icons.star_border,
-                      title: 'No starred tasks',
-                      body:
-                          'Mark important tasks with a star so you can easily find them here',
-                    ),
-                  ]
-                : [for (final t in tasks) TaskRow(t, key: ValueKey(t.id))],
-          ),
-        );
+        final page = _StarredRows(tasks: scope.views.starred);
         // Pull down to sync, on a synced device only.
         if (scope.settings.mode != DeviceMode.synced) return page;
         return RefreshIndicator(
@@ -109,6 +92,102 @@ class StarredPage extends StatelessWidget {
           child: page,
         );
       },
+    );
+  }
+}
+
+/// The Starred tab's rows, with the held copies (see [HeldRows]).
+class _StarredRows extends StatefulWidget {
+  const _StarredRows({required this.tasks});
+
+  final List<TaskItemDto> tasks;
+
+  @override
+  State<_StarredRows> createState() => _StarredRowsState();
+}
+
+class _StarredRowsState extends State<_StarredRows> {
+  HeldRows? _held;
+  List<TaskNodeDto> _rows = const [];
+
+  /// The rows' ids: a new list only when the rows change, since a new one is
+  /// a change to slide (see [FlipScope]).
+  List<Object> _ids = const [];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final c = VelvetScope.of(context).held;
+    if (identical(_held?.controller, c)) return;
+    _held?.controller.removeListener(_heldChanged);
+    _held = HeldRows(c);
+    c.addListener(_heldChanged);
+    _merge();
+  }
+
+  @override
+  void didUpdateWidget(_StarredRows old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.tasks, widget.tasks)) _merge();
+  }
+
+  @override
+  void dispose() {
+    _held?.controller.removeListener(_heldChanged);
+    super.dispose();
+  }
+
+  /// A hold started or ended: redrawn only when it touches this list.
+  void _heldChanged() {
+    if (_held!.touched) setState(_merge);
+  }
+
+  void _merge() {
+    _rows = _held!.update([
+      for (final t in widget.tasks) TaskNodeDto(task: t, subtasks: const []),
+    ]);
+    _ids = [for (final n in _rows) n.task.id];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final copies = _held!.copies;
+    final card = cardColor(Theme.of(context).colorScheme);
+    return FlipScope(
+      ids: _ids,
+      child: _PageScroll(
+        card: _ListCard(
+          title: 'Starred',
+          // The engine has one fixed order for starred tasks and no command
+          // to change it, so there is no sort button here.
+          children: _rows.isEmpty
+              ? [
+                  Material(
+                    color: card,
+                    child: const EmptyState(
+                      icon: Icons.star_border,
+                      title: 'No starred tasks',
+                      body:
+                          'Mark important tasks with a star so you can easily find them here',
+                    ),
+                  ),
+                ]
+              : [
+                  for (final n in _rows)
+                    FlipBox(
+                      key: ValueKey(n.task.id),
+                      flipKey: n.task.id,
+                      child: Material(
+                        color: card,
+                        child: TaskRow(
+                          n.task,
+                          held: copies.contains(n.task.id),
+                        ),
+                      ),
+                    ),
+                ],
+        ),
+      ),
     );
   }
 }
@@ -128,6 +207,9 @@ class _PageScroll extends StatelessWidget {
   }
 }
 
+/// The card in pieces: its top with the header, [children] (each paints the
+/// card's colour, so a row's slide moves its piece of the card), and its end,
+/// which slides with the rows (see [FlipScope]).
 class _ListCard extends StatelessWidget {
   const _ListCard({required this.title, required this.children});
 
@@ -136,20 +218,27 @@ class _ListCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = Theme.of(context).colorScheme;
-    return Material(
-      color: cardColor(s),
-      borderRadius: BorderRadius.circular(28),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Column(
-          children: [
-            _CardHeader(title: title),
-            ...children,
-          ],
+    final card = cardColor(Theme.of(context).colorScheme);
+    const radius = Radius.circular(28);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: card,
+          borderRadius: const BorderRadius.vertical(top: radius),
+          child: _CardHeader(title: title),
         ),
-      ),
+        ...children,
+        FlipBox(
+          flipKey: FlipAfter.cardEnd,
+          child: Material(
+            key: const ValueKey('card-end'),
+            color: card,
+            borderRadius: const BorderRadius.vertical(bottom: radius),
+            child: const SizedBox(height: 12),
+          ),
+        ),
+      ],
     );
   }
 }

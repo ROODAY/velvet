@@ -458,6 +458,8 @@ test("Undo in the snackbar while an editor is open undoes the toast and keeps th
   await snack(page, "Task completed").getByRole("button", { name: "Undo" }).click();
   // The completion is undone; the editor was neither saved nor closed.
   await expect(rowTitles(c)).toHaveText(["Finished"]); // Other is in its editor, not a row
+  // The real row, not the completed copy kept for a moment.
+  await expect(row(c, "Finished").getByRole("button", { name: "Mark complete" })).toBeVisible();
   await expect(page.getByPlaceholder("Title")).toHaveValue("Other, unsaved");
   const view = await page.evaluate(() => window.__velvet!.call<{ open: { task: { title: string } }[] }>({ op: "listView", key: "MyTasks" }));
   expect(view.open.map((n) => n.task.title).sort()).toEqual(["Finished", "Other"]);
@@ -784,4 +786,48 @@ test("a list card keeps its size between empty and filled", async ({ freshPage: 
   await expect(rows(card(page))).toHaveCount(2);
   expect((await c.locator("[data-card-header]").boundingBox())!.height).toBe(header.height);
   expect((await c.boundingBox())!.width).toBe(empty.width);
+});
+
+test("date sort groups tasks under headings", async ({ freshPage: page }) => {
+  await openApp(page);
+  const today = new Date();
+  const inDays = (n: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + n);
+  const label = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", ...(inDays(3).getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) }).format(inDays(3));
+  await addTask(page, "Old", { when: { AllDay: ymd(inDays(-1)) } });
+  await addTask(page, "Now", { when: { AllDay: ymd(today) } });
+  await addTask(page, "Next", { when: { AllDay: ymd(inDays(1)) } });
+  await addTask(page, "Later", { when: { AllDay: ymd(inDays(3)) } });
+  await addTask(page, "Undated");
+  const c = card(page);
+  const headings = c.getByTestId("date-heading");
+  const sortBy = async (name: string) => {
+    await c.getByRole("button", { name: "List options" }).click();
+    await page.getByRole("menu").getByRole("menuitemradio", { name }).click();
+  };
+  await expect(headings).toHaveCount(0);
+  await sortBy("Date");
+  await expect(headings).toHaveText(["Past", "Today", "Tomorrow", label, "No date"]);
+  await sortBy("Deadline");
+  await expect(headings).toHaveText(["No deadline"]);
+  await sortBy("My order");
+  await expect(headings).toHaveCount(0);
+});
+
+test("headings follow the day change", async ({ freshPage: page }) => {
+  const today = new Date();
+  const at = (h: number, m: number, d = 0) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + d, h, m);
+  const setNow = async (d: Date) => {
+    await page.clock.setFixedTime(d);
+    await page.evaluate(() => window.__velvet!.call({ op: "testNow", ms: Date.now() }));
+  };
+  await page.clock.setFixedTime(at(23, 59));
+  await openApp(page);
+  await setNow(at(23, 59));
+  await addTask(page, "Dated", { when: { AllDay: ymd(at(0, 0, 1)) } });
+  const c = card(page);
+  await c.getByRole("button", { name: "List options" }).click();
+  await page.getByRole("menu").getByRole("menuitemradio", { name: "Date" }).click();
+  await expect(c.getByTestId("date-heading")).toHaveText(["Tomorrow"]);
+  await setNow(at(0, 1, 1));
+  await expect(c.getByTestId("date-heading")).toHaveText(["Today"]);
 });

@@ -414,6 +414,33 @@ impl TryFrom<TaskItemDto> for core::TaskItem {
 pub struct TaskNodeDto {
     pub task: TaskItemDto,
     pub subtasks: Vec<TaskItemDto>,
+    /// Set on the first node of each date group (Date and Deadline sorts).
+    pub heading: Option<HeadingDto>,
+}
+
+/// A date group's heading.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HeadingDto {
+    Past,
+    Today,
+    Tomorrow,
+    /// `YYYY-MM-DD`.
+    On(String),
+    NoDate,
+    NoDeadline,
+}
+
+impl From<core::Heading> for HeadingDto {
+    fn from(h: core::Heading) -> Self {
+        match h {
+            core::Heading::Past => HeadingDto::Past,
+            core::Heading::Today => HeadingDto::Today,
+            core::Heading::Tomorrow => HeadingDto::Tomorrow,
+            core::Heading::On(d) => HeadingDto::On(d.to_string()),
+            core::Heading::NoDate => HeadingDto::NoDate,
+            core::Heading::NoDeadline => HeadingDto::NoDeadline,
+        }
+    }
 }
 
 impl From<core::TaskNode> for TaskNodeDto {
@@ -421,6 +448,7 @@ impl From<core::TaskNode> for TaskNodeDto {
         TaskNodeDto {
             task: n.task.into(),
             subtasks: n.subtasks.into_iter().map(Into::into).collect(),
+            heading: n.heading.map(Into::into),
         }
     }
 }

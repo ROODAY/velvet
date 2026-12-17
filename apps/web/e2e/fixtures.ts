@@ -407,3 +407,18 @@ export async function signUp(page: Page): Promise<{ email: string; password: str
   );
   return { email, password };
 }
+
+/** A second browser on `a`'s account (a new context, paired with a setup code), as another device would be. */
+export async function pairedDevice(a: Page): Promise<Page> {
+  const code = await a.evaluate(() => window.__velvet!.call<{ code: string }>({ op: "pairCode" }).then((r) => r.code));
+  const b = await (await a.context().browser()!.newContext()).newPage();
+  await openApp(b, { paired: false });
+  const step = await b.evaluate((c) => window.__velvet!.call<SignInStep>({ op: "redeemCode", code: c }), code);
+  expect(step.step).toBe("done");
+  return b;
+}
+
+/** Waits until no row is sliding into place (a test's own setup makes rows slide too). */
+export async function settle(page: Page): Promise<void> {
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-flip-id]")].every((el) => el.getAnimations().length === 0));
+}

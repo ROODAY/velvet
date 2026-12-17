@@ -31,6 +31,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:velvet/src/account/account_service.dart';
 import 'package:velvet/src/account/signin.dart';
+import 'package:velvet/src/ui/home/held.dart';
 import 'package:velvet/src/ui/home/list_page.dart';
 import 'package:velvet/src/ui/scope.dart';
 import 'package:velvet/src/ui/theme.dart';
@@ -142,6 +143,7 @@ Future<ViewsController> _pumpPages(
         secrets: rig.secrets,
         accounts: accounts,
         signIn: signIn,
+        held: HeldController(),
         child: Scaffold(
           body: ValueListenableBuilder<ListKeyDto>(
             valueListenable: shown,

@@ -76,6 +76,37 @@ fn newer_schema_data_is_read_only() {
 }
 
 #[test]
+fn show_prints_date_headings_only_for_date_and_deadline_sorts() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    velvet(a, &["list-create", "Work"]);
+    velvet(a, &["add", "old", "--list", "Work", "--date", "2020-01-01"]);
+    velvet(a, &["add", "open-ended", "--list", "Work"]);
+
+    let plain = velvet(a, &["show", "Work"]);
+    assert!(
+        !plain.contains("Past") && !plain.contains("No date"),
+        "{plain}"
+    );
+
+    velvet(a, &["sort", "Work", "date"]);
+    let shown = velvet(a, &["show", "Work"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[0], "Past", "{shown}");
+    assert!(lines[1].contains("old"), "{shown}");
+    assert_eq!(lines[2], "No date", "{shown}");
+    assert!(lines[3].contains("open-ended"), "{shown}");
+
+    let view = json(a, &["show", "Work"]);
+    assert_eq!(view["open"][0]["heading"], "Past");
+    assert_eq!(view["open"][1]["heading"], "NoDate");
+
+    velvet(a, &["sort", "Work", "my_order"]);
+    let view = json(a, &["show", "Work"]);
+    assert!(view["open"][0]["heading"].is_null());
+}
+
+#[test]
 fn cli_roundtrip() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();

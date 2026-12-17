@@ -12,6 +12,8 @@ export function SortableRow({ id, card, depth, draggable, children }: Props) {
     id,
     data: { type: "task", card, depth },
     disabled: { draggable: !draggable, droppable: false },
+    // The rows' slides after a drop are `useFlip`'s (from where the drag left them); dnd-kit's own would add to them.
+    animateLayoutChanges: () => false,
   });
   const el = useRef<HTMLElement | null>(null);
   // Here, not in the row: a row whose task didn't change isn't drawn again when it moves.

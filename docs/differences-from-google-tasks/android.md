@@ -61,6 +61,14 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
   only). Notification permission is asked when the user leaves it. Deliberate (Prio needs the sync choice).
 - Branding and artwork: app icon, name and illustrations are Prio's own. Deliberate.
 
+## Motion and date headings
+
+- Rows slide when a task is added, completed, moved or changed by a sync, with the web's timings (300 ms to add, a 500 ms stay then a 150 ms close for a completed task, 150 ms for moves), measured on Google Tasks. Google's exact curves and the editor-sheet transitions were not measured; Prio uses the `ease` curve everywhere. Guess.
+- Moving a task to another list (in the detail screen) shows no "moved" message, and going back leaves you on the list you came from while its gap closes. The web keeps its "Task moved to..." snackbar with Undo. Deliberate (the owner called it clutter).
+- Date headings (Past, Today, Tomorrow, one per later date, No date) follow what Google shows for the date sort. Google's deadline sort was observed only for "No deadline", so Prio's deadline groups are inferred from the date sort. Guess.
+- With Remove animations on (the system setting), every slide is off. Google's behaviour was not observed.
+- Speed of scrolling very long lists with the slides was checked on the web only; the emulator pass covers Android.
+
 ## Notifications
 
 - Date-only tasks remind at a default time of 9:00, configurable in Settings. Google's time for date-only tasks was

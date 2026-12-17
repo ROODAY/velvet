@@ -6,6 +6,7 @@ import type { TaskItem } from "../core/generated/TaskItem";
 import type { When } from "../core/generated/When";
 import { Icon } from "../app/Icon";
 import { addDays, todayYmd } from "../lib/dateLabels";
+import { MOTION, reducedMotion } from "../lib/motion";
 import { type ListName, listId } from "../lib/listKey";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
@@ -76,6 +77,8 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   const [pickerAt, setPickerAt] = useState<HTMLElement | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const outer = useRef<HTMLDivElement>(null);
+  const slide = useRef<Animation | null>(null);
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
 
@@ -103,6 +106,24 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
       setSaving(null);
     });
   };
+
+  // The editor opens with a height slide (the rows below follow). Input doesn't wait for it: the field has focus at once.
+  // `clip`, not `hidden`, so focusing the field can't scroll the box.
+  useLayoutEffect(() => {
+    const el = outer.current;
+    if (!el || reducedMotion()) return;
+    el.style.overflow = "clip";
+    const anim = el.animate([{ height: "0px" }, { height: `${el.offsetHeight}px` }], { duration: MOTION.editor, easing: MOTION.editorEase });
+    const done = () => (el.style.overflow = "");
+    anim.onfinish = done;
+    anim.oncancel = done;
+    slide.current = anim;
+    return () => anim.cancel();
+  }, []);
+  // The saving row has a height of its own: a slide still going on (Enter pressed early) ends at once.
+  useLayoutEffect(() => {
+    if (saving === "chain") slide.current?.cancel();
+  }, [saving]);
 
   // A layout effect so the field has focus as soon as the editor shows (typing right after a shortcut must not be lost).
   useLayoutEffect(() => {
@@ -152,152 +173,157 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   const detailsLinks = linkProps(values.details, initial !== undefined);
   const customWhen = values.when !== null && !sameWhen(values.when, todayWhen) && !sameWhen(values.when, tomorrowWhen);
 
+  // The outer box is the one that slides open.
   if (saving === "chain")
     return (
-      <Box data-testid="saving-task" sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1.5, py: 0.75, ml: isSubtask ? 6.5 : 0, opacity: 0.6 }}>
-        <Box sx={circleSx} />
-        <Typography sx={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: "20px", overflowWrap: "anywhere" }}>{values.title.trim()}</Typography>
+      <Box ref={outer}>
+        <Box data-testid="saving-task" sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1.5, py: 0.75, ml: isSubtask ? 6.5 : 0, opacity: 0.6 }}>
+          <Box sx={circleSx} />
+          <Typography sx={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: "20px", overflowWrap: "anywhere" }}>{values.title.trim()}</Typography>
+        </Box>
       </Box>
     );
 
   return (
-    <Box
-      ref={box}
-      data-testid="task-editor"
-      sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1.5, py: 1, bgcolor: "action.hover", ml: isSubtask ? 6.5 : 0 }}
-      onKeyDown={(e) => {
-        // Escape is "Exit edit mode", same as Shift+Enter: it saves (an empty draft is discarded).
-        // Escape in a picker or dialog (rendered in a portal) is not for the editor.
-        if (e.key === "Escape" && box.current?.contains(e.target as Node)) {
-          e.preventDefault();
-          finish("close");
-        }
-      }}
-    >
-      <Box sx={circleSx} />
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <InputBase
-          multiline
-          fullWidth
-          value={values.title}
-          // The title is a single line: Enter saves, Shift+Enter inserts nothing, pasted line breaks become spaces.
-          // (Escape, handled on the editor box, saves too.)
-          onChange={(e) => set({ title: e.target.value.replace(/[\r\n]+/g, " ") })}
-          inputRef={titleInput}
-          placeholder="Title"
-          readOnly={busy}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              // Shift+Enter leaves edit mode (saving); Ctrl+Alt+Enter continues with a subtask.
-              finish(e.shiftKey ? "close" : e.ctrlKey && e.altKey ? "subtask" : initial === undefined ? "chain" : "close");
-            }
-          }}
-          endAdornment={titleLinks.endAdornment}
-          sx={[{ fontSize: 14, p: 0, "& textarea": { overflowWrap: "anywhere" } }, titleLinks.sx]}
-        />
-        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, color: "text.secondary" }}>
-          <Box sx={{ mt: 0.25 }}>
-            <Icon name="notes" size={16} />
-          </Box>
+    <Box ref={outer}>
+      <Box
+        ref={box}
+        data-testid="task-editor"
+        sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1.5, py: 1, bgcolor: "action.hover", ml: isSubtask ? 6.5 : 0 }}
+        onKeyDown={(e) => {
+          // Escape is "Exit edit mode", same as Shift+Enter: it saves (an empty draft is discarded).
+          // Escape in a picker or dialog (rendered in a portal) is not for the editor.
+          if (e.key === "Escape" && box.current?.contains(e.target as Node)) {
+            e.preventDefault();
+            finish("close");
+          }
+        }}
+      >
+        <Box sx={circleSx} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
           <InputBase
             multiline
             fullWidth
-            value={values.details}
-            onChange={(e) => set({ details: e.target.value })}
-            placeholder="Details"
+            value={values.title}
+            // The title is a single line: Enter saves, Shift+Enter inserts nothing, pasted line breaks become spaces.
+            // (Escape, handled on the editor box, saves too.)
+            onChange={(e) => set({ title: e.target.value.replace(/[\r\n]+/g, " ") })}
+            inputRef={titleInput}
+            placeholder="Title"
             readOnly={busy}
-            endAdornment={detailsLinks.endAdornment}
-            sx={[{ fontSize: 12, p: 0, "& textarea": { overflowWrap: "anywhere" } }, detailsLinks.sx]}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                // Shift+Enter leaves edit mode (saving); Ctrl+Alt+Enter continues with a subtask.
+                finish(e.shiftKey ? "close" : e.ctrlKey && e.altKey ? "subtask" : initial === undefined ? "chain" : "close");
+              }
+            }}
+            endAdornment={titleLinks.endAdornment}
+            sx={[{ fontSize: 14, p: 0, "& textarea": { overflowWrap: "anywhere" } }, titleLinks.sx]}
           />
+          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, color: "text.secondary" }}>
+            <Box sx={{ mt: 0.25 }}>
+              <Icon name="notes" size={16} />
+            </Box>
+            <InputBase
+              multiline
+              fullWidth
+              value={values.details}
+              onChange={(e) => set({ details: e.target.value })}
+              placeholder="Details"
+              readOnly={busy}
+              endAdornment={detailsLinks.endAdornment}
+              sx={[{ fontSize: 12, p: 0, "& textarea": { overflowWrap: "anywhere" } }, detailsLinks.sx]}
+            />
+          </Box>
+          <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, mt: 1 }}>
+            <ButtonBase onClick={() => quick(todayWhen)} sx={quickChipSx(sameWhen(values.when, todayWhen))}>
+              Today
+            </ButtonBase>
+            <ButtonBase onClick={() => quick(tomorrowWhen)} sx={quickChipSx(sameWhen(values.when, tomorrowWhen))}>
+              Tomorrow
+            </ButtonBase>
+            <IconButton size="small" aria-label="Set date and time" onClick={(e) => setPickerAt(e.currentTarget)} sx={{ p: 0.5, border: "1px solid", borderColor: "divider" }}>
+              <Icon name="schedule" size={16} />
+            </IconButton>
+            {(customWhen || values.repeat !== null) && values.when && (
+              <DateChip when={values.when} repeating={values.repeat !== null} now={now} tz={tz} onClear={() => set({ when: null, repeat: null })} />
+            )}
+            {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
+            {pick && values.list !== null && (
+              <Select
+                variant="standard"
+                disableUnderline
+                value={listId(values.list)}
+                onChange={(e) => {
+                  const l = pick.lists.find((x) => listId(x.key) === e.target.value);
+                  if (l) set({ list: l.key });
+                }}
+                SelectDisplayProps={{ "aria-label": "List" }}
+                MenuProps={{ disableRestoreFocus: true, slotProps: { transition: { onExited: () => titleInput.current?.focus() } } }} // so Enter still saves
+                sx={{ height: 24, pl: 1.25, borderRadius: 3, border: "1px solid", borderColor: "divider", fontSize: 12, fontWeight: 500, maxWidth: 180, "& .MuiSelect-select": { py: 0 } }}
+              >
+                {pick.lists.map((l) => (
+                  <MenuItem key={listId(l.key)} value={listId(l.key)}>
+                    {l.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            )}
+            <Box sx={{ flex: 1 }} />
+            {textLine ? (
+              // A repeat Velvet can't edit (Taskwarrior's `every monday`): a line instead of the editor control.
+              <Typography variant="caption" color="text.secondary" data-testid="repeat-text">
+                {textLine}
+              </Typography>
+            ) : (
+              !isSubtask && (
+                // A disabled button gets no pointer events, so the span shows the reason (MUI's pattern).
+                <span title={blocked ?? undefined} style={{ display: "inline-flex" }}>
+                  <IconButton size="small" aria-label="Repeat" disabled={blocked !== null} onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
+                    <Icon name="repeat" size={18} />
+                  </IconButton>
+                </span>
+              )
+            )}
+          </Box>
         </Box>
-        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, mt: 1 }}>
-          <ButtonBase onClick={() => quick(todayWhen)} sx={quickChipSx(sameWhen(values.when, todayWhen))}>
-            Today
-          </ButtonBase>
-          <ButtonBase onClick={() => quick(tomorrowWhen)} sx={quickChipSx(sameWhen(values.when, tomorrowWhen))}>
-            Tomorrow
-          </ButtonBase>
-          <IconButton size="small" aria-label="Set date and time" onClick={(e) => setPickerAt(e.currentTarget)} sx={{ p: 0.5, border: "1px solid", borderColor: "divider" }}>
-            <Icon name="schedule" size={16} />
-          </IconButton>
-          {(customWhen || values.repeat !== null) && values.when && (
-            <DateChip when={values.when} repeating={values.repeat !== null} now={now} tz={tz} onClear={() => set({ when: null, repeat: null })} />
-          )}
-          {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
-          {pick && values.list !== null && (
-            <Select
-              variant="standard"
-              disableUnderline
-              value={listId(values.list)}
-              onChange={(e) => {
-                const l = pick.lists.find((x) => listId(x.key) === e.target.value);
-                if (l) set({ list: l.key });
-              }}
-              SelectDisplayProps={{ "aria-label": "List" }}
-              MenuProps={{ disableRestoreFocus: true, slotProps: { transition: { onExited: () => titleInput.current?.focus() } } }} // so Enter still saves
-              sx={{ height: 24, pl: 1.25, borderRadius: 3, border: "1px solid", borderColor: "divider", fontSize: 12, fontWeight: 500, maxWidth: 180, "& .MuiSelect-select": { py: 0 } }}
-            >
-              {pick.lists.map((l) => (
-                <MenuItem key={listId(l.key)} value={listId(l.key)}>
-                  {l.name}
-                </MenuItem>
-              ))}
-            </Select>
-          )}
-          <Box sx={{ flex: 1 }} />
-          {textLine ? (
-            // A repeat Velvet can't edit (Taskwarrior's `every monday`): a line instead of the editor control.
-            <Typography variant="caption" color="text.secondary" data-testid="repeat-text">
-              {textLine}
-            </Typography>
-          ) : (
-            !isSubtask && (
-              // A disabled button gets no pointer events, so the span shows the reason (MUI's pattern).
-              <span title={blocked ?? undefined} style={{ display: "inline-flex" }}>
-                <IconButton size="small" aria-label="Repeat" disabled={blocked !== null} onClick={() => setRepeatOpen(true)} sx={{ p: 0.5 }}>
-                  <Icon name="repeat" size={18} />
-                </IconButton>
-              </span>
-            )
-          )}
-        </Box>
+        <DateTimePicker
+          anchorEl={pickerAt}
+          when={values.when}
+          rule={values.repeat}
+          repeatBlocked={blocked}
+          checkRepeat={(rule, when) => checkRepeat(engine, rule, when, values.deadline)}
+          now={now}
+          tz={tz}
+          onClose={() => setPickerAt(null)}
+          onClosed={() => titleInput.current?.focus()} // so Enter still saves
+          onDone={(when, repeat) => {
+            set({ when, repeat });
+            setPickerAt(null);
+          }}
+        />
+        <RepeatDialog
+          open={repeatOpen}
+          rule={values.repeat}
+          when={values.when}
+          now={now}
+          tz={tz}
+          onClose={() => setRepeatOpen(false)}
+          onClosed={() => titleInput.current?.focus()}
+          onDone={async (repeat, when) => {
+            // Ask the core whether this would save (nothing is written: the repeat stays a draft until the editor saves).
+            const error = await checkRepeat(engine, repeat, when, values.deadline);
+            if (error !== undefined) return error; // the dialog shows it and stays open
+            set({ when, repeat });
+            setRepeatOpen(false);
+          }}
+          onRemove={() => {
+            set({ repeat: null });
+            setRepeatOpen(false);
+          }}
+        />
       </Box>
-      <DateTimePicker
-        anchorEl={pickerAt}
-        when={values.when}
-        rule={values.repeat}
-        repeatBlocked={blocked}
-        checkRepeat={(rule, when) => checkRepeat(engine, rule, when, values.deadline)}
-        now={now}
-        tz={tz}
-        onClose={() => setPickerAt(null)}
-        onClosed={() => titleInput.current?.focus()} // so Enter still saves
-        onDone={(when, repeat) => {
-          set({ when, repeat });
-          setPickerAt(null);
-        }}
-      />
-      <RepeatDialog
-        open={repeatOpen}
-        rule={values.repeat}
-        when={values.when}
-        now={now}
-        tz={tz}
-        onClose={() => setRepeatOpen(false)}
-        onClosed={() => titleInput.current?.focus()}
-        onDone={async (repeat, when) => {
-          // Ask the core whether this would save (nothing is written: the repeat stays a draft until the editor saves).
-          const error = await checkRepeat(engine, repeat, when, values.deadline);
-          if (error !== undefined) return error; // the dialog shows it and stays open
-          set({ when, repeat });
-          setRepeatOpen(false);
-        }}
-        onRemove={() => {
-          set({ repeat: null });
-          setRepeatOpen(false);
-        }}
-      />
     </Box>
   );
 }

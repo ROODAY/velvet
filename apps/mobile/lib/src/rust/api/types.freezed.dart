@@ -2544,6 +2544,416 @@ as BridgeError,
 }
 
 /// @nodoc
+mixin _$HeadingDto {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is HeadingDto);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'HeadingDto()';
+}
+
+
+}
+
+/// @nodoc
+class $HeadingDtoCopyWith<$Res>  {
+$HeadingDtoCopyWith(HeadingDto _, $Res Function(HeadingDto) __);
+}
+
+
+/// Adds pattern-matching-related methods to [HeadingDto].
+extension HeadingDtoPatterns on HeadingDto {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( HeadingDto_Past value)?  past,TResult Function( HeadingDto_Today value)?  today,TResult Function( HeadingDto_Tomorrow value)?  tomorrow,TResult Function( HeadingDto_On value)?  on_,TResult Function( HeadingDto_NoDate value)?  noDate,TResult Function( HeadingDto_NoDeadline value)?  noDeadline,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case HeadingDto_Past() when past != null:
+return past(_that);case HeadingDto_Today() when today != null:
+return today(_that);case HeadingDto_Tomorrow() when tomorrow != null:
+return tomorrow(_that);case HeadingDto_On() when on_ != null:
+return on_(_that);case HeadingDto_NoDate() when noDate != null:
+return noDate(_that);case HeadingDto_NoDeadline() when noDeadline != null:
+return noDeadline(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( HeadingDto_Past value)  past,required TResult Function( HeadingDto_Today value)  today,required TResult Function( HeadingDto_Tomorrow value)  tomorrow,required TResult Function( HeadingDto_On value)  on_,required TResult Function( HeadingDto_NoDate value)  noDate,required TResult Function( HeadingDto_NoDeadline value)  noDeadline,}){
+final _that = this;
+switch (_that) {
+case HeadingDto_Past():
+return past(_that);case HeadingDto_Today():
+return today(_that);case HeadingDto_Tomorrow():
+return tomorrow(_that);case HeadingDto_On():
+return on_(_that);case HeadingDto_NoDate():
+return noDate(_that);case HeadingDto_NoDeadline():
+return noDeadline(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( HeadingDto_Past value)?  past,TResult? Function( HeadingDto_Today value)?  today,TResult? Function( HeadingDto_Tomorrow value)?  tomorrow,TResult? Function( HeadingDto_On value)?  on_,TResult? Function( HeadingDto_NoDate value)?  noDate,TResult? Function( HeadingDto_NoDeadline value)?  noDeadline,}){
+final _that = this;
+switch (_that) {
+case HeadingDto_Past() when past != null:
+return past(_that);case HeadingDto_Today() when today != null:
+return today(_that);case HeadingDto_Tomorrow() when tomorrow != null:
+return tomorrow(_that);case HeadingDto_On() when on_ != null:
+return on_(_that);case HeadingDto_NoDate() when noDate != null:
+return noDate(_that);case HeadingDto_NoDeadline() when noDeadline != null:
+return noDeadline(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  past,TResult Function()?  today,TResult Function()?  tomorrow,TResult Function( String field0)?  on_,TResult Function()?  noDate,TResult Function()?  noDeadline,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case HeadingDto_Past() when past != null:
+return past();case HeadingDto_Today() when today != null:
+return today();case HeadingDto_Tomorrow() when tomorrow != null:
+return tomorrow();case HeadingDto_On() when on_ != null:
+return on_(_that.field0);case HeadingDto_NoDate() when noDate != null:
+return noDate();case HeadingDto_NoDeadline() when noDeadline != null:
+return noDeadline();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  past,required TResult Function()  today,required TResult Function()  tomorrow,required TResult Function( String field0)  on_,required TResult Function()  noDate,required TResult Function()  noDeadline,}) {final _that = this;
+switch (_that) {
+case HeadingDto_Past():
+return past();case HeadingDto_Today():
+return today();case HeadingDto_Tomorrow():
+return tomorrow();case HeadingDto_On():
+return on_(_that.field0);case HeadingDto_NoDate():
+return noDate();case HeadingDto_NoDeadline():
+return noDeadline();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  past,TResult? Function()?  today,TResult? Function()?  tomorrow,TResult? Function( String field0)?  on_,TResult? Function()?  noDate,TResult? Function()?  noDeadline,}) {final _that = this;
+switch (_that) {
+case HeadingDto_Past() when past != null:
+return past();case HeadingDto_Today() when today != null:
+return today();case HeadingDto_Tomorrow() when tomorrow != null:
+return tomorrow();case HeadingDto_On() when on_ != null:
+return on_(_that.field0);case HeadingDto_NoDate() when noDate != null:
+return noDate();case HeadingDto_NoDeadline() when noDeadline != null:
+return noDeadline();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class HeadingDto_Past extends HeadingDto {
+  const HeadingDto_Past(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is HeadingDto_Past);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'HeadingDto.past()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class HeadingDto_Today extends HeadingDto {
+  const HeadingDto_Today(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is HeadingDto_Today);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'HeadingDto.today()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class HeadingDto_Tomorrow extends HeadingDto {
+  const HeadingDto_Tomorrow(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is HeadingDto_Tomorrow);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'HeadingDto.tomorrow()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class HeadingDto_On extends HeadingDto {
+  const HeadingDto_On(this.field0): super._();
+  
+
+ final  String field0;
+
+/// Create a copy of HeadingDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$HeadingDto_OnCopyWith<HeadingDto_On> get copyWith => _$HeadingDto_OnCopyWithImpl<HeadingDto_On>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is HeadingDto_On&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,field0);
+
+@override
+String toString() {
+  return 'HeadingDto.on_(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $HeadingDto_OnCopyWith<$Res> implements $HeadingDtoCopyWith<$Res> {
+  factory $HeadingDto_OnCopyWith(HeadingDto_On value, $Res Function(HeadingDto_On) _then) = _$HeadingDto_OnCopyWithImpl;
+@useResult
+$Res call({
+ String field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$HeadingDto_OnCopyWithImpl<$Res>
+    implements $HeadingDto_OnCopyWith<$Res> {
+  _$HeadingDto_OnCopyWithImpl(this._self, this._then);
+
+  final HeadingDto_On _self;
+  final $Res Function(HeadingDto_On) _then;
+
+/// Create a copy of HeadingDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(HeadingDto_On(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class HeadingDto_NoDate extends HeadingDto {
+  const HeadingDto_NoDate(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is HeadingDto_NoDate);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'HeadingDto.noDate()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class HeadingDto_NoDeadline extends HeadingDto {
+  const HeadingDto_NoDeadline(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is HeadingDto_NoDeadline);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'HeadingDto.noDeadline()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$ListKeyDto {
 
 

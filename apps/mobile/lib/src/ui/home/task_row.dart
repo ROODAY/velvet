@@ -4,16 +4,27 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
+import '../motion.dart';
 import '../scope.dart';
 import 'chips.dart';
 
 /// One task: circle, title, description, chips, star. It shows what the engine's view says
 /// and nothing more; completing and starring go through [TaskActions].
+///
+/// A [held] row is a task just completed with its circle, kept a moment
+/// before it goes: it looks open with the check in its circle, takes no taps
+/// and isn't read out.
 class TaskRow extends StatelessWidget {
-  const TaskRow(this.task, {super.key, this.isSubtask = false});
+  const TaskRow(
+    this.task, {
+    super.key,
+    this.isSubtask = false,
+    this.held = false,
+  });
 
   final TaskItemDto task;
   final bool isSubtask;
+  final bool held;
 
   @override
   Widget build(BuildContext context) {
@@ -21,7 +32,7 @@ class TaskRow extends StatelessWidget {
     final s = Theme.of(context).colorScheme;
     final now = scope.clock.now();
     final today = scope.views.today;
-    final done = task.completed;
+    final done = task.completed && !held;
     final actions = scope.actions;
 
     // Two lines at most, so line breaks become spaces (as on the web).
@@ -62,7 +73,7 @@ class TaskRow extends StatelessWidget {
       }
     }
 
-    return InkWell(
+    final row = InkWell(
       onTap: () => context.push('/task/${task.id}'),
       child: Padding(
         padding: EdgeInsetsDirectional.only(
@@ -72,25 +83,7 @@ class TaskRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Semantics(
-              button: true,
-              label: done ? 'Mark as not complete' : 'Mark complete',
-              excludeSemantics: true,
-              child: InkResponse(
-                radius: 24,
-                onTap: () => done
-                    ? actions.uncomplete(context, task)
-                    : actions.complete(context, task),
-                child: SizedBox(
-                  width: 48,
-                  height: 48,
-                  child: Icon(
-                    done ? Icons.check : Icons.radio_button_unchecked,
-                    color: done ? s.primary : s.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
+            _Circle(task: task, done: done, held: held),
             const SizedBox(width: 4),
             Expanded(
               child: Padding(
@@ -135,6 +128,86 @@ class TaskRow extends StatelessWidget {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+    // The same tree held or not, so an undo turns the copy back into the row
+    // in place.
+    return IgnorePointer(
+      ignoring: held,
+      child: ExcludeSemantics(excluding: held, child: row),
+    );
+  }
+}
+
+/// The circle: completes the task (holding its row a moment), or a completed
+/// task's tick, which uncompletes it. The check fills in over [Motion.check]
+/// from the tap.
+class _Circle extends StatefulWidget {
+  const _Circle({required this.task, required this.done, required this.held});
+
+  final TaskItemDto task;
+  final bool done;
+  final bool held;
+
+  @override
+  State<_Circle> createState() => _CircleState();
+}
+
+class _CircleState extends State<_Circle> {
+  /// Tapped, and the task not yet gone or held.
+  bool _checking = false;
+
+  @override
+  void didUpdateWidget(_Circle old) {
+    super.didUpdateWidget(old);
+    if (old.held != widget.held || old.task.id != widget.task.id) {
+      _checking = false;
+    }
+  }
+
+  Future<void> _tap() async {
+    // Already completing: a second Complete would restart (or, failing,
+    // end) the hold the first one started.
+    if (_checking) return;
+    final actions = VelvetScope.of(context).actions;
+    if (widget.done) {
+      await actions.uncomplete(context, widget.task);
+      return;
+    }
+    setState(() => _checking = true);
+    await actions.complete(context, widget.task, hold: true);
+    // Failed, or the list still shows it: the circle shows the task again.
+    if (mounted && _checking) setState(() => _checking = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
+    final done = widget.done;
+    final checked = done || widget.held || _checking;
+    return Semantics(
+      button: true,
+      label: done ? 'Mark as not complete' : 'Mark complete',
+      excludeSemantics: true,
+      child: InkResponse(
+        radius: 24,
+        onTap: _tap,
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: AnimatedSwitcher(
+            duration: reduceMotion(context) ? Duration.zero : Motion.check,
+            switchInCurve: Motion.ease,
+            switchOutCurve: Motion.ease,
+            transitionBuilder: (child, a) =>
+                ScaleTransition(scale: a, child: child),
+            child: Icon(
+              checked ? Icons.check : Icons.radio_button_unchecked,
+              key: ValueKey(checked),
+              color: checked ? s.primary : s.onSurfaceVariant,
+            ),
+          ),
         ),
       ),
     );

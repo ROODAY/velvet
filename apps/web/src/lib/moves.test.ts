@@ -18,7 +18,7 @@ const item = (id: string, parent: string | null = null): TaskItem => ({
   repeat_text: null,
   next: null,
 });
-const node = (id: string, ...subs: string[]): TaskNode => ({ task: item(id), subtasks: subs.map((s) => item(s, id)) });
+const node = (id: string, ...subs: string[]): TaskNode => ({ task: item(id), subtasks: subs.map((s) => item(s, id)), heading: null });
 const open = [node("a"), node("b", "b1", "b2"), node("c"), node("d")];
 
 describe("keyMove", () => {

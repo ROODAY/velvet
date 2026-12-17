@@ -5,6 +5,8 @@ import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { ListView } from "../core/generated/ListView";
 import { listId } from "../lib/listKey";
+import { flipDrop, flipDropSettled } from "../motion/useFlip";
+import { viewsLoaded } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { useSnack } from "../tasks/Snackbar";
 import { DragStateContext, IDLE, type DragState } from "./DragState";
@@ -47,7 +49,17 @@ export function BoardDnd({ views, lists, children }: Props) {
   };
 
   const onDragEnd = async (e: DragEndEvent) => {
+    flipDrop(); // before the drop is drawn
     setState(IDLE);
+    try {
+      await drop(e);
+    } finally {
+      // Rows the move didn't change (or a failed one) slide to their places, once its views have been drawn.
+      void viewsLoaded().then(() => setTimeout(flipDropSettled));
+    }
+  };
+
+  const drop = async (e: DragEndEvent) => {
     const { active, over } = e;
     const a = active.data.current;
     const o = over?.data.current;

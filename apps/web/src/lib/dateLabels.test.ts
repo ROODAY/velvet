@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { When } from "../core/generated/When";
-import { civilToIso, completedLabel, deadlineLabel, fullDate, fullDateTime, nextHalfHour, nextLabel, relativeTime, whenLabel } from "./dateLabels";
+import { civilToIso, completedLabel, deadlineLabel, fullDate, fullDateTime, nextHalfHour, headingLabel, nextLabel, relativeTime, whenLabel } from "./dateLabels";
 
 const LA = "America/Los_Angeles";
 const at = (iso: string) => new Date(iso);
@@ -153,5 +153,19 @@ describe("relativeTime", () => {
   });
   it("uses the given zone for the date", () => {
     expect(relativeTime(Date.UTC(2026, 10, 1, 23, 30), now, "Asia/Tokyo")).toBe("Nov 2");
+  });
+});
+
+describe("headingLabel", () => {
+  it("names each group as the core does", () => {
+    expect(headingLabel("Past", NOON, LA)).toBe("Past");
+    expect(headingLabel("Today", NOON, LA)).toBe("Today");
+    expect(headingLabel("Tomorrow", NOON, LA)).toBe("Tomorrow");
+    expect(headingLabel("NoDate", NOON, LA)).toBe("No date");
+    expect(headingLabel("NoDeadline", NOON, LA)).toBe("No deadline");
+  });
+  it("gives a weekday and date, with the year only in another year", () => {
+    expect(headingLabel({ On: "2026-12-19" }, NOON, LA)).toBe("Sat, Dec 19");
+    expect(headingLabel({ On: "2027-01-02" }, NOON, LA)).toBe("Sat, Jan 2, 2027");
   });
 });

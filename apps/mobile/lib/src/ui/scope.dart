@@ -15,8 +15,10 @@ import '../state/views.dart';
 import 'common/run_command.dart';
 import 'common/undo_snackbar.dart';
 import 'device_io.dart';
+import 'home/held.dart';
 import 'lists/list_menu_sheet.dart';
 import 'lists/sort_sheet.dart';
+import 'motion.dart';
 import 'task/add_task_sheet.dart';
 
 /// What the rows, the FAB and the sheets do when touched. The defaults are the
@@ -24,16 +26,31 @@ import 'task/add_task_sheet.dart';
 class TaskActions {
   const TaskActions();
 
-  /// The circle: Complete, then "Task completed" with Undo.
-  Future<void> complete(BuildContext context, TaskItemDto task) async {
+  /// Complete, then "Task completed" with Undo. With [hold] (the row's
+  /// circle) the row stays a moment first (see [HeldController]); not with
+  /// reduced motion.
+  Future<void> complete(
+    BuildContext context,
+    TaskItemDto task, {
+    bool hold = false,
+  }) async {
     final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final held = hold && !reduceMotion(context) ? scope.held : null;
+    held?.hold(task, null);
     final out = await runCommand(
       scope,
       CommandDto.complete(id: task.id),
       failed: (_) => showNote(messenger, 'Couldn\'t complete the task'),
     );
-    if (out == null) return;
+    if (out == null) {
+      held?.release(task.id);
+      return;
+    }
+    // A repeating task's next occurrence waits for the row to go.
+    if (out case CommandOutputDto_Successor(:final field0?)) {
+      held?.hold(task, field0);
+    }
     showUndoSnackbar(messenger, 'Task completed', () => undo(scope, messenger));
   }
 
@@ -101,6 +118,7 @@ class VelvetScope extends InheritedWidget {
     required this.secrets,
     required this.accounts,
     required this.signIn,
+    required this.held,
     this.io = const PlatformIo(),
     this.platform = const PlatformInfo(),
     this.hooks = const AppHooks(),
@@ -125,6 +143,9 @@ class VelvetScope extends InheritedWidget {
   /// The app's one sign-in; run its steps through
   /// [AccountService.signInOp].
   final SignIn signIn;
+
+  /// Rows completed here that stay on screen a moment.
+  final HeldController held;
 
   /// Camera, file picker and share sheet; tests replace it.
   final DeviceIo io;
@@ -159,6 +180,7 @@ class VelvetScope extends InheritedWidget {
       secrets != old.secrets ||
       accounts != old.accounts ||
       signIn != old.signIn ||
+      held != old.held ||
       io != old.io ||
       platform != old.platform ||
       hooks != old.hooks ||

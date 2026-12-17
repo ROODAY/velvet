@@ -546,6 +546,9 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 return print_json(&view);
             }
             for node in &view.open {
+                if let Some(h) = &node.heading {
+                    println!("{}", views::heading_label(h, today));
+                }
                 println!("{}", format_task(&node.task, tz));
                 for sub in &node.subtasks {
                     println!("  {}", format_task(sub, tz));

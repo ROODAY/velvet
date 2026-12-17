@@ -115,6 +115,31 @@ String _dayLabel(int y, int m, int d, DateTime now, tz.Location loc) {
   return '${_months[m - 1]} $d, $y';
 }
 
+/// A date group's heading: "Past", "Today", "Tomorrow", "Sat, Dec 19" (with
+/// the year when it is not [todayYmdStr]'s), "No date", "No deadline". The
+/// same texts as the core's `heading_label`.
+String headingLabel(HeadingDto h, String todayYmdStr) {
+  switch (h) {
+    case HeadingDto_Past():
+      return 'Past';
+    case HeadingDto_Today():
+      return 'Today';
+    case HeadingDto_Tomorrow():
+      return 'Tomorrow';
+    case HeadingDto_NoDate():
+      return 'No date';
+    case HeadingDto_NoDeadline():
+      return 'No deadline';
+    case HeadingDto_On(:final field0):
+      final c = _parseYmd(field0);
+      if (c == null) return '';
+      final today = _parseYmd(todayYmdStr);
+      return today != null && c.y == today.y
+          ? _shortDate(c.y, c.m, c.d)
+          : '${_shortDate(c.y, c.m, c.d)}, ${c.y}';
+  }
+}
+
 String _clock(int h, int min) =>
     '${h % 12 == 0 ? 12 : h % 12}:${min.toString().padLeft(2, '0')} ${h < 12 ? 'AM' : 'PM'}';
 

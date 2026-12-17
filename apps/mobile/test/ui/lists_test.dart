@@ -348,4 +348,78 @@ void main() {
     // The fake keeps its scripted order, so the last row is still Errands.
     expect(find.text('Post parcel'), findsOneWidget);
   });
+
+  group('headings', () {
+    const key = _myTasks;
+    ListSummaryDto dated(SortModeDto sort) =>
+        ListSummaryDto(key: key, name: 'My Tasks', sort: sort, openCount: 4);
+
+    testWidgets('date sort shows headings', (tester) async {
+      final s = dated(SortModeDto.date);
+      final engine = FakeEngineApi()
+        ..listsResult = [s]
+        ..views[key] = view(
+          s,
+          open: [
+            node(item('Old', id: 'o'), const [], const HeadingDto.past()),
+            node(item('Now', id: 'n'), const [], const HeadingDto.today()),
+            node(item('Soon', id: 's'), const [], const HeadingDto.tomorrow()),
+            node(item('Never', id: 'z'), const [], const HeadingDto.noDate()),
+          ],
+        );
+      await pumpVelvet(tester, engine);
+      double y(String t) => tester.getTopLeft(find.text(t)).dy;
+      for (final h in ['Past', 'Today', 'Tomorrow', 'No date']) {
+        expect(find.text(h), findsOneWidget);
+      }
+      expect(y('Past'), lessThan(y('Old')));
+      expect(y('Old'), lessThan(y('Today')));
+      expect(y('Today'), lessThan(y('Now')));
+      expect(y('Now'), lessThan(y('Tomorrow')));
+      expect(y('Tomorrow'), lessThan(y('Soon')));
+      expect(y('Soon'), lessThan(y('No date')));
+      expect(y('No date'), lessThan(y('Never')));
+    });
+
+    testWidgets('my order shows none', (tester) async {
+      final engine = _setup();
+      await pumpVelvet(tester, engine);
+      for (final h in ['Past', 'Today', 'Tomorrow', 'No date']) {
+        expect(find.text(h), findsNothing);
+      }
+    });
+
+    testWidgets('headings follow the day change', (tester) async {
+      final s = dated(SortModeDto.date);
+      final engine = FakeEngineApi()
+        ..listsResult = [s]
+        ..views[key] = view(
+          s,
+          open: [
+            node(item('A', id: 'a'), const [], const HeadingDto.today()),
+            node(item('B', id: 'b'), const [], const HeadingDto.tomorrow()),
+          ],
+        );
+      final app = await pumpVelvet(tester, engine);
+      double y(String t) => tester.getTopLeft(find.text(t)).dy;
+      expect(y('Tomorrow'), lessThan(y('B')));
+      expect(y('Tomorrow'), greaterThan(y('Today')));
+
+      // Past midnight the engine regroups: B is now today, A is past.
+      app.clock.set(app.clock.now().add(const Duration(days: 1)));
+      engine.views[key] = view(
+        s,
+        open: [
+          node(item('A', id: 'a'), const [], const HeadingDto.past()),
+          node(item('B', id: 'b'), const [], const HeadingDto.today()),
+        ],
+      );
+      app.views.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Tomorrow'), findsNothing);
+      expect(y('Past'), lessThan(y('A')));
+      expect(y('Today'), greaterThan(y('A')));
+      expect(y('Today'), lessThan(y('B')));
+    });
+  });
 }

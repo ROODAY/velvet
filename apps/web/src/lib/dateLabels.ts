@@ -1,6 +1,7 @@
 // Date labels for task chips. Everything takes the time zone explicitly (Intl with timeZone),
 // so results never depend on the machine's zone. Day arithmetic is done on civil dates, so DST
 // changes cannot shift a label.
+import type { Heading } from "../core/generated/Heading";
 import type { When } from "../core/generated/When";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -152,4 +153,15 @@ export function relativeTime(ms: number, nowMs: number, tz: string): string {
   const c = zonedParts(ms, tz);
   const label = `${MONTHS[c.m - 1]} ${c.d}`;
   return c.y === zonedParts(nowMs, tz).y ? label : `${label}, ${c.y}`;
+}
+
+/** The text of a date or deadline group heading; the same wording as the core's `heading_label`. */
+export function headingLabel(h: Heading, now: Date, tz: string): string {
+  if (h === "Past" || h === "Today" || h === "Tomorrow") return h;
+  if (h === "NoDate") return "No date";
+  if (h === "NoDeadline") return "No deadline";
+  const c = parseYmd(h.On);
+  if (!c) return "";
+  const label = shortDate(c);
+  return c.y === zonedParts(now.getTime(), tz).y ? label : `${label}, ${c.y}`;
 }
