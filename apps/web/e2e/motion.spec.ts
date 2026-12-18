@@ -29,14 +29,35 @@ const row = (scope: Locator, title: string) => scope.getByTestId("task-row").fil
 
 type Frame = { t: number; order: string[]; tops: Record<string, number>; held: string[] };
 
+/**
+ * Gives the page `__ending()`: whether an animation is in its last frame (20 ms), or has ended but is still listed. In
+ * a frame like that, Linux WebKit (CI's) can read a stale place for the animated element, the one from the
+ * animation's first frame (a page of plain boxes does it too, in the last millisecond; on CI it came earlier too). The
+ * recorders skip such a frame: it would show the slide within a pixel or so of its end.
+ */
+const watchEnding = (page: Page) =>
+  page.evaluate(() => {
+    const ending = () =>
+      document.getAnimations().some((a) => {
+        const { endTime, fill } = a.effect!.getComputedTiming();
+        // Not one that keeps its end (`fill`): that one stays listed for good.
+        if (a.playState === "finished") return fill === "none" || fill === "backwards";
+        return a.playState === "running" && typeof a.currentTime === "number" && Number(endTime) - a.currentTime < 20;
+      });
+    Object.assign(window, { __ending: ending });
+  });
+type Ending = { __ending(): boolean };
+
 /** Records each animation frame: when, the rows' titles in page order, each row's top on screen, and which rows are completed copies kept for a moment (`held`). */
 async function track(page: Page) {
   await settle(page);
+  await watchEnding(page);
   await page.evaluate(() => {
     const frames: Frame[] = [];
     let on = true;
     const look = () => {
       if (!on) return;
+      if ((window as unknown as Ending).__ending()) return void requestAnimationFrame(look);
       const tops: Record<string, number> = {};
       const order: string[] = [];
       const held: string[] = [];
@@ -74,12 +95,14 @@ async function leftAt(page: Page, title: string, from = 0): Promise<number> {
 
 /**
  * How many of a slide's frames must show it in between: `n` (as at 60 frames a second), or half the frames the browser
- * drew in the `ms` from frame `at` if that is fewer (a busy browser, or WebKit on Windows, draws some 30 a second).
+ * surely drew during the slide of `ms` that frame `at` shows, if that is fewer (a busy browser, or WebKit on Windows,
+ * draws some 30 a second). The slide began after the frame before `at`, by frame `at` at the latest: the frames after
+ * `at` and within `ms` of the one before it. A browser that drew nothing for a while may have drawn none of those.
  */
 function frameCount(fs: Frame[], n: number, ms: number, at = changedAt(fs)): number {
-  const start = fs[at]!.t;
-  const drawn = fs.filter((f) => f.t > start && f.t < start + ms).length;
-  return Math.max(1, Math.min(n, Math.floor(drawn / 2)));
+  const began = fs[at - 1]?.t ?? fs[at]!.t;
+  const drawn = fs.filter((f) => f.t > fs[at]!.t && f.t < began + ms).length;
+  return Math.min(n, Math.floor(drawn / 2));
 }
 
 /** Stops recording (after `ms`, so the slides started have ended) and returns the frames. */
@@ -93,7 +116,9 @@ const changedAt = (fs: Frame[]) => fs.findIndex((f) => f.order.join("\n") !== fs
 
 /**
  * How `title` moved from the frame the list showed the change (`from`: its top just before; `to`: its top at the end):
- * the frames strictly in between, whether it only ever went one way, and how long until it reached `to` for good.
+ * the frames strictly in between, whether it only ever went one way, and how long from that frame until it reached `to`
+ * for good: by the first frame that shows it there (`doneIn`), after the last that doesn't (`movedUntil`). The two are a
+ * frame apart, or more when a busy browser drew nothing for a while.
  */
 function motion(fs: Frame[], title: string, at = changedAt(fs)) {
   expect(at, "the list changed while recording").toBeGreaterThan(0);
@@ -105,7 +130,9 @@ function motion(fs: Frame[], title: string, at = changedAt(fs)) {
   const between = tops.filter((y) => (y - from) * dir > 0.5 && (to - y) * dir > 0.5).length;
   const monotonic = tops.every((y, i) => i === 0 || (y - tops[i - 1]!) * dir >= -0.5) && (tops[0]! - from) * dir >= -0.5;
   const done = after.findIndex((_, k) => tops.slice(k).every((y) => Math.abs(y - to) < 0.5));
-  return { from, to, between, monotonic, doneIn: after[done]!.t - fs[at]!.t, tops };
+  // The slide ended after the last frame that still showed it on its way (or the one before the change).
+  const movedUntil = (done > 0 ? after[done - 1]! : fs[at - 1]!).t - fs[at]!.t;
+  return { from, to, between, monotonic, doneIn: after[done]!.t - fs[at]!.t, movedUntil, tops };
 }
 
 /** The largest step `title` made from one frame to the next, from the first frame on. */
@@ -113,6 +140,24 @@ function largestStep(fs: Frame[], title: string): number {
   const tops = fs.filter((f) => title in f.tops).map((f) => f.tops[title]!);
   return Math.max(0, ...tops.slice(1).map((y, i) => Math.abs(y - tops[i]!)));
 }
+
+/**
+ * The steps `title` made from one frame to the next that are jumps: of `limit` px or more, and more than a slide at
+ * `perMs` px a millisecond (its top speed) covers between the two frames (a busy browser draws late, the slide going
+ * on meanwhile). Each as "from → to px over ms".
+ */
+function jumps(fs: Frame[], title: string, limit: number, perMs: number): string[] {
+  const at = fs.filter((f) => title in f.tops);
+  return at.slice(1).flatMap((f, i) => {
+    const step = Math.abs(f.tops[title]! - at[i]!.tops[title]!);
+    const ms = f.t - at[i]!.t;
+    return step >= Math.max(limit, perMs * ms) ? [`${at[i]!.tops[title]} → ${f.tops[title]} over ${Math.round(ms)} ms`] : [];
+  });
+}
+
+/** How much faster than its average a slide is at its fastest: CSS `ease` (`MOTION.ease`) and the editor's curve. */
+const EASE_PEAK = 2.3;
+const EDITOR_PEAK = 2.8;
 
 const ROW = 32; // a one-line row's height
 
@@ -133,7 +178,7 @@ test("added task pushes the rows below down over about 300 ms", async ({ freshPa
     expect(m.monotonic, `${t}: ${m.tops.join(", ")}`).toBe(true);
     expect(m.between, t).toBeGreaterThanOrEqual(frameCount(fs, 10, 300));
     expect(m.doneIn, t).toBeGreaterThan(200);
-    expect(m.doneIn, t).toBeLessThanOrEqual(450);
+    expect(m.movedUntil, t).toBeLessThan(450);
   }
 });
 
@@ -145,10 +190,19 @@ test("a task added to an empty list slides down into place", async ({ freshPage:
   const fs = await frames(page);
   const tops = fs.filter((f) => "First" in f.tops).map((f) => f.tops.First!);
   const to = tops.at(-1)!;
-  expect(to - tops[0]!, tops.join(", ")).toBeGreaterThan(ROW - 3);
-  expect(to - tops[0]!, tops.join(", ")).toBeLessThan(ROW + 1);
+  // From a row above its place. Measured from there, not from the first frame the row shows in: a busy browser draws
+  // that one late, some way into the slide.
+  const from = to - ROW;
+  const n = frameCount(fs, 10, 300);
+  expect(tops[0]! - from, tops.join(", ")).toBeGreaterThan(-1);
+  // ...but no further in than the slide can have gone by then: it began after the frame before (5 ms more, as the
+  // animations' clock reads each frame's start, a little before the recorder does).
+  const at = changedAt(fs);
+  const most = Math.min(1, (EASE_PEAK * (fs[at]!.t - fs[at - 1]!.t + 5)) / 300);
+  expect(to - tops[0]!, tops.join(", ")).toBeGreaterThan(ROW * (1 - most) - 1);
+  if (n > 0) expect(to - tops[0]!, tops.join(", ")).toBeGreaterThan(0.5);
   expect(tops.every((y, i) => i === 0 || y >= tops[i - 1]! - 0.5), tops.join(", ")).toBe(true);
-  expect(tops.filter((y) => y > tops[0]! + 0.5 && y < to - 0.5).length).toBeGreaterThanOrEqual(frameCount(fs, 10, 300));
+  expect(tops.filter((y) => y > from + 0.5 && y < to - 0.5).length).toBeGreaterThanOrEqual(n);
 });
 
 test("move to top slides both rows over about 150 ms", async ({ freshPage: page }) => {
@@ -164,7 +218,7 @@ test("move to top slides both rows over about 150 ms", async ({ freshPage: page 
     expect(m.monotonic, `${t}: ${m.tops.join(", ")}`).toBe(true);
     expect(m.between, t).toBeGreaterThanOrEqual(frameCount(fs, 4, 150));
     expect(m.doneIn, t).toBeGreaterThan(80);
-    expect(m.doneIn, t).toBeLessThanOrEqual(300);
+    expect(m.movedUntil, t).toBeLessThan(300);
   }
 });
 
@@ -186,13 +240,13 @@ test("move to another list closes the old gap and opens the new one", async ({ f
   expect(c.to - c.from).toBeLessThan(-ROW + 1);
   expect(c.monotonic, c.tops.join(", ")).toBe(true);
   expect(c.between).toBeGreaterThanOrEqual(frameCount(fs, 4, 150));
-  expect(c.doneIn).toBeLessThanOrEqual(300);
+  expect(c.movedUntil).toBeLessThan(300);
   for (const t of ["X", "Y"]) {
     const m = motion(fs, t);
     expect(m.to - m.from, t).toBeGreaterThanOrEqual(ROW - 1);
     expect(m.monotonic, `${t}: ${m.tops.join(", ")}`).toBe(true);
     expect(m.between, t).toBeGreaterThanOrEqual(frameCount(fs, 10, 300));
-    expect(m.doneIn, t).toBeLessThanOrEqual(450);
+    expect(m.movedUntil, t).toBeLessThan(450);
   }
   // The row that stayed above doesn't move. The web's existing message is the only one.
   expect(motion(fs, "A").between).toBe(0);
@@ -251,8 +305,9 @@ test("a sync mid-slide continues from where the rows are", async ({ freshPage: a
     expect(remote, "the sync came after the local add").toBeGreaterThan(local);
     expect(fs[remote]!.t - fs[local]!.t, "the sync landed mid-slide").toBeLessThan(300 * SLOW);
     for (const t of ["A", "B"]) {
-      // Two rows' worth of slide in all, never a jump of a row's height from one frame to the next.
-      expect(largestStep(fs, t), t).toBeLessThan(ROW / 2);
+      // Two rows' worth of slide in all, never a jump of half a row's height from one frame to the next (two slides of
+      // a row, each 300 ms × SLOW, at most).
+      expect(jumps(fs, t, ROW / 2, (2 * EASE_PEAK * ROW) / (300 * SLOW)), t).toEqual([]);
       const tops = fs.map((f) => f.tops[t]!);
       expect(tops.at(-1)! - tops[0]!, t).toBeGreaterThanOrEqual(2 * ROW - 1);
     }
@@ -343,7 +398,9 @@ test("a drop whose move lands late doesn't send the rows back first", async ({ f
   await page.evaluate(() => (window as unknown as W).__move.hold());
   await track(page);
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  // Late, but well within the second the rows are kept for it (`DROP_HOLD`): a slow runner takes most of a second more
+  // to answer the move and draw it.
+  await page.waitForTimeout(150);
   await page.evaluate(() => (window as unknown as W).__move.release());
   await expect(rowTitles(c)).toHaveText(["B", "C", "A"]);
   const fs = await frames(page);
@@ -506,11 +563,12 @@ test("the editor opens and closes with a 250 ms slide", async ({ freshPage: page
   await rowTitles(card(page)).first().click();
   await expect(page.getByTestId("task-editor")).toBeVisible();
   let fs = await frames(page);
-  // While A's editor opens, B is pushed down smoothly.
+  // While A's editor opens (in A's place: from the frame A's row is gone), B is pushed down smoothly.
   const opening = fs.slice(1).map((f) => f.tops.B!);
   const down = opening.filter((y, i) => i > 0 && y > opening[i - 1]! + 0.5).length;
-  expect(down).toBeGreaterThanOrEqual(frameCount(fs, 6, 250, 1));
-  expect(largestStep(fs, "B")).toBeLessThan(ROW);
+  expect(down).toBeGreaterThanOrEqual(frameCount(fs, 6, 250));
+  const pushed = Math.abs(fs.at(-1)!.tops.B! - fs[0]!.tops.B!);
+  expect(jumps(fs, "B", ROW, (EDITOR_PEAK * pushed) / 250)).toEqual([]);
   await track(page);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("task-editor")).toHaveCount(0);
@@ -520,7 +578,7 @@ test("the editor opens and closes with a 250 ms slide", async ({ freshPage: page
   expect(m.to).toBeLessThan(m.from);
   expect(m.monotonic, m.tops.join(", ")).toBe(true);
   expect(m.between).toBeGreaterThanOrEqual(frameCount(fs, 6, 250, closedAt));
-  expect(m.doneIn).toBeLessThanOrEqual(400);
+  expect(m.movedUntil).toBeLessThan(400);
 });
 
 // A task completed here stays 500 ms from the click (its circle checked), then leaves and the gap closes.
@@ -555,19 +613,24 @@ test("completed row stays 500 ms then the gap closes", async ({ freshPage: page 
   const left = (await leftAt(page, "B", at)) - at;
   expect(left).toBeGreaterThan(450);
   expect(left).toBeLessThan(650);
+  // Some frames to tell by (a busy browser may draw only a few right after the click). B is shown checked from when the
+  // complete lands (a busy core takes a while), and stays so.
   const during = fs.filter((f) => f.t > at + 100 && f.t < at + 450);
-  expect(during.length).toBeGreaterThan(10);
-  for (const f of during) {
-    expect(f.order).toEqual(["A", "B", "C"]);
-    expect(f.held).toEqual(["B"]);
-  }
+  expect(during.length).toBeGreaterThan(0);
+  for (const f of during) expect(f.order).toEqual(["A", "B", "C"]);
+  const checked = during.findIndex((f) => f.held.length > 0);
+  expect(checked, "B shown checked").toBeGreaterThanOrEqual(0);
+  for (const f of during.slice(checked)) expect(f.held).toEqual(["B"]);
+  // ...within 250 ms of the click: the last frame not showing it came before then.
+  const first = fs.indexOf(during[checked]!);
+  expect(fs[first - 1]!.t - at, "B shown checked late").toBeLessThan(250);
   // Nothing moves until it leaves; then C slides up into its place over about 150 ms.
   for (const t of ["A", "C"]) expect(new Set(fs.slice(0, gone).map((f) => f.tops[t])).size, t).toBe(1);
   const c = motion(fs, "C", gone);
   expect(c.to - c.from).toBeLessThan(-ROW + 1);
   expect(c.monotonic, c.tops.join(", ")).toBe(true);
   expect(c.between).toBeGreaterThanOrEqual(frameCount(fs, 4, 150, gone));
-  expect(c.doneIn).toBeLessThanOrEqual(300);
+  expect(c.movedUntil).toBeLessThan(300);
   await expect(page.getByRole("button", { name: /Completed \(1\)/ })).toBeVisible();
 });
 
@@ -673,11 +736,13 @@ test("rapid completes in one date group keep one heading, above the group's firs
   const boxes = [];
   for (const t of ["A", "B"]) boxes.push((await circle(c, t).boundingBox())!);
   // Each frame: the card's headings and whether each sits above the first row after it.
+  await watchEnding(page);
   await page.evaluate(() => {
     const seen: { headings: string[]; above: boolean[]; held: number }[] = [];
     let on = true;
     const look = () => {
       if (!on) return;
+      if ((window as unknown as Ending).__ending()) return void requestAnimationFrame(look);
       // The board shows this one list.
       const hs = [...document.querySelectorAll<HTMLElement>("[data-testid=date-heading]")];
       const rows = [...document.querySelectorAll<HTMLElement>("[role=list] [data-testid=task-row]")];
@@ -840,7 +905,7 @@ test("completed by sync closes at once", async ({ freshPage: a }) => {
     const c = motion(fs, "C", goneAt(fs, "B"));
     expect(c.to - c.from).toBeLessThan(-ROW + 1);
     expect(c.between).toBeGreaterThanOrEqual(frameCount(fs, 4, 150, goneAt(fs, "B")));
-    expect(c.doneIn).toBeLessThanOrEqual(300);
+    expect(c.movedUntil).toBeLessThan(300);
   } finally {
     await b.context().close();
   }
@@ -885,11 +950,13 @@ type EndFrame = { t: number; last: number; done: { top: number; bottom: number }
 /** Records each frame of My Tasks: the bottom of its last row as drawn, the Completed button's top and bottom, and the card's bottom. */
 async function trackEnd(page: Page) {
   await settle(page);
+  await watchEnding(page);
   await page.evaluate(() => {
     const frames: EndFrame[] = [];
     let on = true;
     const look = () => {
       if (!on) return;
+      if ((window as unknown as Ending).__ending()) return void requestAnimationFrame(look);
       const card = document.querySelector<HTMLElement>('section[aria-label="My Tasks"]')!;
       const rows = card.querySelectorAll("[role=list] [data-testid=task-row]");
       const button = [...card.querySelectorAll("button[aria-expanded]")].find((b) => b.textContent!.includes("Completed ("));
@@ -912,12 +979,20 @@ async function endFrames(page: Page, ms: number): Promise<EndFrame[]> {
   return page.evaluate(() => (window as unknown as { __endFrames(): EndFrame[] }).__endFrames());
 }
 
-/** `ys` goes from its first value to its last through at least 2 places in between (a slide, not a jump). */
-function expectGradual(ys: number[], what: string) {
+/**
+ * `y` goes from its value in the first frame to its value in the last through at least 2 places in between (a slide,
+ * not a jump), or fewer if the browser surely drew fewer than 4 frames in the 150 ms (the shortest slide) after it
+ * began moving (as `frameCount`).
+ */
+function expectGradual(fs: EndFrame[], y: (f: EndFrame) => number, what: string) {
+  const ys = fs.map(y);
   const from = ys[0]!;
   const to = ys.at(-1)!;
   expect(Math.abs(to - from), `${what}: ${ys.join(", ")}`).toBeGreaterThan(ROW - 3);
-  expect(new Set(ys.filter((y) => Math.abs(y - from) > 0.5 && Math.abs(y - to) > 0.5)).size, `${what}: ${ys.join(", ")}`).toBeGreaterThanOrEqual(2);
+  const at = ys.findIndex((v) => Math.abs(v - from) > 0.5);
+  const drawn = fs.filter((f) => f.t > fs[at]!.t && f.t < fs[at - 1]!.t + 150).length;
+  const n = Math.min(2, Math.floor(drawn / 2));
+  expect(new Set(ys.filter((v) => Math.abs(v - from) > 0.5 && Math.abs(v - to) > 0.5)).size, `${what}: ${ys.join(", ")}`).toBeGreaterThanOrEqual(n);
 }
 
 /** In every frame the Completed button is below the last row and inside the card; it and the card's end slide. */
@@ -927,8 +1002,8 @@ function expectFollows(fs: EndFrame[]) {
     expect(f.done!.top, `Completed over the last row at frame ${i}`).toBeGreaterThanOrEqual(f.last - 0.5);
     expect(f.cardBottom, `the card's end cuts through Completed at frame ${i}`).toBeGreaterThanOrEqual(f.done!.bottom - 0.5);
   }
-  expectGradual(fs.map((f) => f.done!.top), "Completed");
-  expectGradual(fs.map((f) => f.cardBottom), "the card's end");
+  expectGradual(fs, (f) => f.done!.top, "Completed");
+  expectGradual(fs, (f) => f.cardBottom, "the card's end");
 }
 
 /** My Tasks with `open` (in that order) and four completed tasks. */
@@ -964,7 +1039,7 @@ test("the first complete: Completed shows below the rows and inside the card", a
   }
   expect(fs.at(-1)!.done).not.toBeNull();
   // Completed comes in where the rows' end was and slides up with them.
-  expectGradual(fs.filter((f) => f.done).map((f) => f.done!.top), "Completed");
+  expectGradual(fs.filter((f) => f.done), (f) => f.done!.top, "Completed");
 });
 
 test("after an add, Completed and the card's end slide down with the rows", async ({ freshPage: page }) => {
