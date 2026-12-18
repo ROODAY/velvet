@@ -95,6 +95,7 @@ export function ImportExport() {
       const json = await file.text();
       hideUndo();
       const out = await engine!.call<CommandOutput>({ op: "exec", command: { ImportGoogle: { json } } });
+      hideUndo(); // again: the command before this one may have answered, and shown its button, since
       if (typeof out === "object" && "Import" in out) setReport(out.Import);
     });
 
@@ -112,6 +113,7 @@ export function ImportExport() {
     void run(async () => {
       hideUndo();
       const out = await engine!.call<CommandOutput>({ op: "exec", command: { ImportTaskwarrior: { json: file.json } } });
+      hideUndo(); // again: the command before this one may have answered, and shown its button, since
       if (typeof out === "object" && "TwPreview" in out) setAdded(twAddedText(out.TwPreview.new_tasks));
     });
   };

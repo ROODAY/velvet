@@ -422,3 +422,36 @@ export async function pairedDevice(a: Page): Promise<Page> {
 export async function settle(page: Page): Promise<void> {
   await page.waitForFunction(() => [...document.querySelectorAll("[data-flip-id]")].every((el) => el.getAnimations().length === 0));
 }
+
+/**
+ * Call before `openApp`. `hold` keeps the MoveTask and MoveList commands sent from then on from reaching the core, as a core busy with
+ * a sync would; `release` sends them on, in order.
+ */
+export async function holdMoves(page: Page): Promise<{ hold(): Promise<void>; release(): Promise<void> }> {
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    let holding = false;
+    for (const proto of [MessagePort.prototype, Worker.prototype] as { postMessage(m: unknown): void }[]) {
+      const post = proto.postMessage;
+      proto.postMessage = function (this: EventTarget, m: unknown) {
+        const command = (m as { op?: string; command?: object } | undefined)?.command;
+        if (holding && command && ("MoveTask" in command || "MoveList" in command)) held.push(() => post.call(this, m));
+        else post.call(this, m);
+      };
+    }
+    Object.assign(window, {
+      __move: {
+        hold: () => void (holding = true),
+        release: () => {
+          holding = false;
+          held.splice(0).forEach((send) => send());
+        },
+      },
+    });
+  });
+  type W = { __move: { hold(): void; release(): void } };
+  return {
+    hold: () => page.evaluate(() => (window as unknown as W).__move.hold()),
+    release: () => page.evaluate(() => (window as unknown as W).__move.release()),
+  };
+}

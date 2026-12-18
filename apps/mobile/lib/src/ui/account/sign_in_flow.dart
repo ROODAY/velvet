@@ -402,22 +402,8 @@ class _SignInFlowState extends State<SignInFlow> {
     );
   }
 
-  Widget _status(String text) => Padding(
-    padding: const EdgeInsets.only(top: 12),
-    child: Row(
-      children: [
-        const SizedBox.square(
-          dimension: 18,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-        const SizedBox(width: 12),
-        Expanded(child: Semantics(liveRegion: true, child: Text(text))),
-      ],
-    ),
-  );
-
   List<Widget> _feedback(String busyText) => [
-    if (_busy) _status(busyText),
+    if (_busy) BusyStatus(busyText),
     if (_error case final e?) InlineError(e),
   ];
 
@@ -1083,4 +1069,64 @@ class _QuestionStepState extends State<_QuestionStep> {
       ],
     );
   }
+}
+
+/// A step that is running: a spinner and [text]. A new device's first
+/// download can take long with many tasks, so after [patience] it says that
+/// it is still at work.
+class BusyStatus extends StatefulWidget {
+  const BusyStatus(this.text, {super.key});
+
+  final String text;
+
+  static const patience = Duration(seconds: 4);
+
+  @override
+  State<BusyStatus> createState() => _BusyStatusState();
+}
+
+class _BusyStatusState extends State<BusyStatus> {
+  bool _long = false;
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(BusyStatus.patience, () => setState(() => _long = true));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 12),
+    child: Row(
+      children: [
+        const SizedBox.square(
+          dimension: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.text),
+                if (_long)
+                  const Text(
+                    'Still working. With many tasks this can take a minute.',
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }

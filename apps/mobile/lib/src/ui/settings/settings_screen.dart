@@ -14,6 +14,7 @@ import '../../state/sync_controller.dart';
 import '../../state/tab_id.dart';
 import '../../util/date_labels.dart';
 import '../../util/host.dart';
+import '../../util/versions.dart';
 import '../account/account_screen.dart' show ResendEmail, removeDeviceData;
 import '../account/key_panel.dart' show CancelRotation, rotationPending;
 import '../account/password_prompt.dart' show passwordErrorText;
@@ -142,6 +143,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// "0.7.0 (6)"; null until read (or when the platform can't say).
   String? _version;
 
+  /// "0.7.0", to compare with [_serverVersion].
+  String? _versionName;
+
   /// The signed-in server's version; null when local-only, signed out, or
   /// the server can't be reached.
   String? _serverVersion;
@@ -180,7 +184,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final scope = VelvetScope.of(context);
     try {
       final v = await scope.platform.version();
-      if (mounted) setState(() => _version = '${v.name} (${v.code})');
+      if (mounted) {
+        setState(() {
+          _version = '${v.name} (${v.code})';
+          _versionName = v.name;
+        });
+      }
     } on Object {
       // No version to show; the tile stays out.
     }
@@ -398,11 +407,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // ---- About ----
 
+  Widget _versionsDiffer(OlderSide older) {
+    final s = Theme.of(context).colorScheme;
+    return ListTileTheme.merge(
+      tileColor: s.errorContainer,
+      textColor: s.onErrorContainer,
+      iconColor: s.onErrorContainer,
+      child: SettingsTile(
+        icon: Icons.warning_amber,
+        title: 'The app and the server are on different versions',
+        subtitle: older == OlderSide.app
+            ? 'Update the app.'
+            : 'The server needs an update.',
+      ),
+    );
+  }
+
   List<Widget> _about(VelvetScope scope) => [
     if (_version case final v?) SettingsTile(title: 'Version', subtitle: v),
     SettingsTile(title: 'Build', subtitle: shortCommit()),
     if (_serverVersion case final v?)
       SettingsTile(title: 'Server', subtitle: v),
+    if ((_versionName, _serverVersion) case (final app?, final server?))
+      if (olderSide(app, server) case final older?) _versionsDiffer(older),
     SettingsTile(
       icon: Icons.code,
       title: 'Source code',

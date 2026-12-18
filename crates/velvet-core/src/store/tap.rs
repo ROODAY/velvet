@@ -45,7 +45,8 @@ pub(crate) struct Seen {
 }
 
 /// Wraps any storage; every call is delegated unchanged, except the end of a
-/// sync that had nothing to do (see [`TapTxn::sync_complete`]).
+/// sync that had nothing to do (see [`TapTxn::sync_complete`]) and the working
+/// set, which isn't kept (see [`TapTxn::get_working_set`]).
 pub struct Tap<S: Storage> {
     inner: S,
     want: Shared,
@@ -113,8 +114,11 @@ impl StorageTxn for TapTxn<'_> {
     async fn get_task(&mut self, uuid: Uuid) -> TcResult<Option<TaskMap>> {
         self.inner.get_task(uuid).await
     }
+    /// Reads the tasks of the working set, which isn't kept.
     async fn get_pending_tasks(&mut self) -> TcResult<Vec<(Uuid, TaskMap)>> {
-        self.inner.get_pending_tasks().await
+        Err(taskchampion::Error::Database(
+            "Velvet keeps no working set".into(),
+        ))
     }
     async fn create_task(&mut self, uuid: Uuid) -> TcResult<bool> {
         self.wrote = true;
@@ -184,17 +188,22 @@ impl StorageTxn for TapTxn<'_> {
         self.seen.sync_completes.fetch_add(1, Ordering::Relaxed);
         self.inner.sync_complete().await
     }
+    /// The working set is Taskwarrior's short numbers for the pending tasks.
+    /// Velvet never reads it, and TaskChampion rebuilds it after every sync: on
+    /// IndexedDB each task added walks the whole set (3.2), which took minutes
+    /// on a new device with 5,000 tasks. So it always reads as empty, and
+    /// nothing is written to it.
     async fn get_working_set(&mut self) -> TcResult<Vec<Option<Uuid>>> {
-        self.inner.get_working_set().await
+        Ok(vec![None])
     }
-    async fn add_to_working_set(&mut self, uuid: Uuid) -> TcResult<usize> {
-        self.inner.add_to_working_set(uuid).await
+    async fn add_to_working_set(&mut self, _: Uuid) -> TcResult<usize> {
+        Ok(1)
     }
-    async fn set_working_set_item(&mut self, index: usize, uuid: Option<Uuid>) -> TcResult<()> {
-        self.inner.set_working_set_item(index, uuid).await
+    async fn set_working_set_item(&mut self, _: usize, _: Option<Uuid>) -> TcResult<()> {
+        Ok(())
     }
     async fn clear_working_set(&mut self) -> TcResult<()> {
-        self.inner.clear_working_set().await
+        Ok(())
     }
     async fn is_empty(&mut self) -> TcResult<bool> {
         self.inner.is_empty().await
@@ -280,5 +289,43 @@ mod tests {
         .await
         .unwrap();
         reads_through(sqlite, &Account::new(&srv).await).await;
+    }
+
+    #[tokio::test]
+    async fn no_working_set_is_written() {
+        let Some(srv) = spawn_velvet_server() else {
+            return;
+        };
+        let acct = Account::new(&srv).await;
+        let mut a = Store::open(InMemoryStorage::new(), TZ).await.unwrap();
+        a.add_task(task("one")).await.unwrap();
+        a.sync(&acct.config(false)).await.unwrap();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let sqlite = || {
+            SqliteStorage::new(
+                tmp.path(),
+                taskchampion::storage::AccessMode::ReadWrite,
+                true,
+            )
+        };
+        let mut b = Store::open(sqlite().await.unwrap(), TZ).await.unwrap();
+        b.sync(&acct.config(false)).await.unwrap();
+        b.add_task(task("two")).await.unwrap();
+        b.sync(&acct.config(false)).await.unwrap();
+        assert_eq!(b.index().tasks.len(), 2);
+        drop(b);
+        let mut raw = sqlite().await.unwrap();
+        let mut txn = raw.txn().await.unwrap();
+        assert_eq!(txn.get_working_set().await.unwrap(), vec![None]);
+        assert_eq!(
+            txn.all_tasks()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|(_, t)| t.get("status").is_some_and(|s| s == "pending"))
+                .count(),
+            2
+        );
     }
 }

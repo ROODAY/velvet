@@ -65,6 +65,7 @@ function Body({ lists, now, tz, onClose }: Props) {
           AddTask: { list, parent: null, title: title.trim(), details, when: partsToWhen({ ymd, time: allDay ? null : at }, tz), deadline: null, starred: false, repeat: rule },
         },
       });
+      hideUndo(); // again: the command before this one may have answered, and shown its button, since
       onClose();
     } catch (e) {
       setError(errorText(e));

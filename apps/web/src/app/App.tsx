@@ -18,6 +18,7 @@ import { useEngine, useEngineError, useSyncState, useView } from "../state/Engin
 import { changesReport } from "../engine/signin";
 import { KEY_ADOPTED } from "../account/KeyPanel";
 import { usePrefs } from "../state/prefs";
+import { useServerVersion } from "../state/useServerVersion";
 import { makeTheme } from "../theme";
 import { SnackProvider, useHideUndo, useSnack } from "../tasks/Snackbar";
 import { Board } from "./Board";
@@ -122,6 +123,8 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   const [creatingList, setCreatingList] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [settings, setSettings] = useState(false);
+  const { mode } = useDeviceMode();
+  const serverVersion = useServerVersion(mode === "synced", settings);
 
   const createList = async (name: string) => {
     if (!engine) throw new Error("Engine not ready");
@@ -135,7 +138,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   return (
     <Box sx={{ height: "100vh", display: "flex", flexDirection: "column" }}>
       <GlobalShortcuts onCreate={openCreate} onNewList={() => setCreatingList(true)} onShortcuts={() => setShortcuts(true)} />
-      <TopBar onMenu={onMenu} onShortcuts={() => setShortcuts(true)} onSettings={() => setSettings(true)} />
+      <TopBar onMenu={onMenu} onShortcuts={() => setShortcuts(true)} onSettings={() => setSettings(true)} versionsDiffer={serverVersion !== null && serverVersion !== __VELVET_VERSION__} />
       {failure && <Alert severity="error">{failure.message}</Alert>}
       <Reminders />
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
@@ -145,7 +148,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
       <CreateDialog open={createOpenedAt !== null} lists={lists ?? []} now={createOpenedAt ?? new Date()} tz={localTz()} onClose={() => setCreateOpenedAt(null)} />
       <ListNameDialog open={creatingList} title="Create new list" onSubmit={createList} onClose={() => setCreatingList(false)} />
       <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
-      <SettingsDialog open={settings} onClose={() => setSettings(false)} />
+      <SettingsDialog open={settings} onClose={() => setSettings(false)} serverVersion={serverVersion} />
     </Box>
   );
 }

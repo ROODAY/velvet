@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { ListView } from "../src/core/generated/ListView";
-import { cliJoin, expect, openApp, test } from "./fixtures";
+import { cliJoin, expect, holdMoves, openApp, test } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
@@ -144,7 +144,7 @@ test("ctrl+up and ctrl+down move a task", async ({ freshPage: page }) => {
   await page.keyboard.press("Control+ArrowDown");
   await expect(rowTitles(c)).toHaveText(["One", "Three", "Two"]);
   await expect(row(c, "Two")).toBeFocused();
-  expect(await order(page)).toEqual(["One", "Three", "Two"]);
+  await expect.poll(() => order(page)).toEqual(["One", "Three", "Two"]);
 });
 
 test("keyboard moves do nothing outside My order", async ({ freshPage: page }) => {
@@ -317,6 +317,27 @@ test("ctrl+up and ctrl+down move a list, ctrl+shift to top and bottom", async ({
   await expect(header(card(page, "Errands"))).toBeFocused();
   // The sidebar follows.
   await expect(page.getByRole("navigation", { name: "Sidebar" }).getByRole("listitem")).toHaveText([/My Tasks/, /Reading/, /Errands/]);
+});
+
+test("list moves made while the core is busy build on each other", async ({ freshPage: page }) => {
+  const moves = await holdMoves(page);
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  await exec(page, { CreateList: { name: "Reading" } });
+  const titles = page.getByTestId("card-title");
+  await expect(titles).toHaveText(["My Tasks", "Errands", "Reading"]);
+  await header(card(page, "Errands")).focus();
+  await moves.hold();
+  await page.keyboard.press("Control+ArrowDown");
+  await expect(titles).toHaveText(["My Tasks", "Reading", "Errands"]);
+  await expect(header(card(page, "Errands"))).toBeFocused();
+  await page.keyboard.press("Control+ArrowUp");
+  await expect(titles).toHaveText(["My Tasks", "Errands", "Reading"]);
+  await page.keyboard.press("Control+ArrowUp");
+  await expect(titles).toHaveText(["Errands", "My Tasks", "Reading"]);
+  await moves.release();
+  await expect(page.getByRole("navigation", { name: "Sidebar" }).getByRole("listitem")).toHaveText([/Errands/, /My Tasks/, /Reading/]);
+  await expect(titles).toHaveText(["Errands", "My Tasks", "Reading"]);
 });
 
 test("ctrl+p prints the focused list", async ({ freshPage: page }) => {

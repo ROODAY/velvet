@@ -41,6 +41,7 @@ export function ListMenu({ list, index, completedCount, onPrint }: Props) {
     if (!engine) throw new Error("Engine not ready");
     hideUndo();
     await engine.call({ op: "exec", command: { RenameList: { list: list.key, name } } });
+    hideUndo(); // again: the command before this one may have answered, and shown its button, since
     setRenaming(false);
   };
 

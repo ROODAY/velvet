@@ -3,7 +3,7 @@ import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { ListView } from "../src/core/generated/ListView";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
-import { expect, openApp, settle, test } from "./fixtures";
+import { expect, holdMoves, openApp, settle, test } from "./fixtures";
 
 // A wide window shows every card at full width, as these drags assume. The off-to-the-side test below sets its own
 // (narrow) size.
@@ -65,7 +65,7 @@ test("reorder within list persists", async ({ freshPage: page }) => {
   await expect(rowTitles(c)).toHaveText(["A", "B", "C"]);
   await drag(page, row(c, "A"), row(c, "C"), { yFrac: 0.7 });
   await expect(rowTitles(c)).toHaveText(["B", "C", "A"]);
-  expect((await view(page)).open.map((n) => n.task.title)).toEqual(["B", "C", "A"]);
+  await expect.poll(async () => (await view(page)).open.map((n) => n.task.title)).toEqual(["B", "C", "A"]);
   await page.reload();
   await page.waitForFunction(() => window.__velvet !== undefined);
   await expect(rowTitles(card(page))).toHaveText(["B", "C", "A"]);
@@ -82,12 +82,11 @@ test("drag right indents, left outdents", async ({ freshPage: page }) => {
   await expect(rowTitles(c)).toHaveText(["Parent", "Child"]);
   await drag(page, row(c, "Child"), row(c, "Child"), { dx: 40 });
   await expect(row(c, "Child")).toHaveAttribute("data-depth", "1");
-  const v = await view(page);
-  expect(v.open).toHaveLength(1);
-  expect(v.open[0].subtasks.map((s) => s.title)).toEqual(["Child"]);
+  // The screen shows a move before the core has it.
+  await expect.poll(async () => (await view(page)).open.map((n) => [n.task.title, ...n.subtasks.map((s) => s.title)])).toEqual([["Parent", "Child"]]);
   await drag(page, row(c, "Child"), row(c, "Child"), { dx: -40 });
   await expect(row(c, "Child")).toHaveAttribute("data-depth", "0");
-  expect((await view(page)).open.map((n) => n.task.title)).toEqual(["Parent", "Child"]);
+  await expect.poll(async () => (await view(page)).open.map((n) => n.task.title)).toEqual(["Parent", "Child"]);
 });
 
 test("drag to another card moves list", async ({ freshPage: page }) => {
@@ -102,6 +101,7 @@ test("drag to another card moves list", async ({ freshPage: page }) => {
   await expect(rowTitles(home)).toHaveText(["Stays", "Mover"]); // the rows are rendered before their positions are read
   await drag(page, row(home, "Mover"), row(errands, "Existing"), { yFrac: 0.8 });
   await expect(rowTitles(errands)).toHaveText(["Existing", "Mover"]);
+  await expect(row(errands, "Mover")).toHaveAttribute("data-depth", "0"); // the way to the right is no indent
   await expect(rowTitles(home)).toHaveText(["Stays"]);
   await expect(page.getByTestId("snackbar").filter({ hasText: "Task moved to Errands" })).toBeVisible();
   // Onto the card itself (below its rows) appends.
@@ -168,6 +168,66 @@ test("invalid indent snaps back with message", async ({ freshPage: page }) => {
   await expect(page.getByTestId("snackbar").filter({ hasText: /repeating task can't become a subtask/ })).toBeVisible();
   await expect(row(c, "Repeater")).toHaveAttribute("data-depth", "0");
   await expect(rowTitles(c)).toHaveText(["Parent", "Repeater"]);
+});
+
+test("a drop into a sorted list shows where it was dropped, then where the list sorts it", async ({ freshPage: page }) => {
+  const moves = await holdMoves(page);
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  await exec(page, { SetListSort: { list: { Named: "Errands" }, sort: "Title" } });
+  for (const t of ["B", "C"]) await addTask(page, t, { list: { Named: "Errands" } });
+  await addTask(page, "A");
+  const errands = card(page, "Errands");
+  await expect(rowTitles(errands)).toHaveText(["B", "C"]);
+  await moves.hold();
+  await drag(page, row(card(page), "A"), row(errands, "C"), { yFrac: 0.8 });
+  await expect(rowTitles(errands)).toHaveText(["B", "C", "A"]);
+  await expect(rows(card(page))).toHaveCount(0);
+  await moves.release();
+  await expect(rowTitles(errands)).toHaveText(["A", "B", "C"]);
+  await expect(page.getByTestId("snackbar").filter({ hasText: "Task moved to Errands" })).toBeVisible();
+});
+
+test("a move the core refuses late goes back with a message", async ({ freshPage: page }) => {
+  const moves = await holdMoves(page);
+  await openApp(page);
+  await addTask(page, "Repeater", { repeat: daily });
+  await addTask(page, "Parent"); // Parent, Repeater
+  const c = card(page);
+  await expect(rowTitles(c)).toHaveText(["Parent", "Repeater"]);
+  await moves.hold();
+  await drag(page, row(c, "Repeater"), row(c, "Repeater"), { dx: 40 });
+  await expect(row(c, "Repeater")).toHaveAttribute("data-depth", "1");
+  await moves.release();
+  await expect(page.getByTestId("snackbar").filter({ hasText: /repeating task can't become a subtask/ })).toBeVisible();
+  await expect(row(c, "Repeater")).toHaveAttribute("data-depth", "0");
+});
+
+test("moves made while the core is busy build on each other, and on changes that arrive meanwhile", async ({ freshPage: page }) => {
+  const moves = await holdMoves(page);
+  await openApp(page);
+  for (const t of ["D", "C", "B", "A"]) await addTask(page, t);
+  const c = card(page);
+  await expect(rowTitles(c)).toHaveText(["A", "B", "C", "D"]);
+  await moves.hold();
+  await row(c, "A").focus();
+  await page.keyboard.press("Control+ArrowDown");
+  await expect(rowTitles(c)).toHaveText(["B", "A", "C", "D"]);
+  await page.keyboard.press("Control+ArrowDown");
+  await expect(rowTitles(c)).toHaveText(["B", "C", "A", "D"]);
+  await addTask(page, "New"); // the core answers with views that don't have the moves yet
+  await expect(rowTitles(c)).toHaveText(["New", "B", "C", "A", "D"]);
+  // From here on, every order the list shows.
+  await page.evaluate(() => {
+    const read = () => [...document.querySelectorAll("[data-testid=task-title]")].map((e) => e.textContent).join(" ");
+    const seen = new Set([read()]);
+    new MutationObserver(() => seen.add(read())).observe(document.body, { childList: true, subtree: true });
+    Object.assign(window, { __orders: () => [...seen] });
+  });
+  await moves.release();
+  await expect.poll(async () => (await view(page)).open.map((n) => n.task.title)).toEqual(["New", "B", "C", "A", "D"]);
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  expect(await page.evaluate(() => (window as unknown as { __orders(): string[] }).__orders())).toEqual(["New B C A D"]);
 });
 
 test("rows are not draggable outside My order", async ({ freshPage: page }) => {

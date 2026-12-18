@@ -37,4 +37,11 @@ describe("AboutLinks", () => {
     expect(rowValue(render("0.7.0"), "Server")).toBe("0.7.0");
     expect(render(null)).not.toContain("Server");
   });
+
+  it("about_says_when_the_versions_differ_and_which_to_update", () => {
+    expect(render(null)).not.toContain("different versions");
+    expect(render(crateVersion)).not.toContain("different versions");
+    expect(render("0.0.1")).toContain("The server needs an update");
+    expect(render("999.0.0")).toContain("Reload this page");
+  });
 });

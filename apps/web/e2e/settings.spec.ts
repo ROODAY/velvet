@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
-import { expect, openApp, velvetAdmin, signUp, test, writeSettings } from "./fixtures";
+import { expect, openApp, velvetAdmin, routeSync, signUp, syncTarget, test, writeSettings } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 const syncNow = (page: Page) => page.evaluate(() => window.__velvet!.call({ op: "sync" }));
@@ -177,4 +177,28 @@ test("settings About shows the version, build and the server's version", async (
   // The server row appears once the server's info arrives (the test server is this checkout's build, so the same version).
   await expect(about.getByText("Server", { exact: true })).toBeVisible();
   await expect(about.getByText("Source code")).toBeVisible();
+});
+
+test("a dot on Settings says the server's version differs, and Settings says which to update", async ({ freshPage: page }) => {
+  // Routed, so the engine is a dedicated worker whose requests the test can answer.
+  let version: string | null = null;
+  await routeSync(page, syncTarget);
+  await page.route("**/sync/**/info", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...((await response.json()) as object), ...(version && { version }) } });
+  });
+  await openApp(page);
+  const dot = page.getByTestId("settings-dot").locator(".MuiBadge-dot");
+  const dialog = await openSettings(page);
+  const about = dialog.getByRole("region", { name: "About" });
+  await expect(about.getByText("Server", { exact: true })).toBeVisible();
+  await expect(about.getByText("different versions")).toHaveCount(0);
+  await expect(dot).toHaveClass(/MuiBadge-invisible/);
+  // The server was updated; the next start finds out, before Settings is opened.
+  version = "999.0.0";
+  await page.reload();
+  await expect(dot).not.toHaveClass(/MuiBadge-invisible/);
+  await page.getByRole("button", { name: "Settings (app and server versions differ)" }).click();
+  await expect(about.getByText("999.0.0")).toBeVisible();
+  await expect(about.getByText(/different versions.*Reload this page/)).toBeVisible();
 });

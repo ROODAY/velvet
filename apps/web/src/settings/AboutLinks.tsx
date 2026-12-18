@@ -1,4 +1,5 @@
-import { Link, Typography } from "@mui/material";
+import { Alert, Link, Typography } from "@mui/material";
+import { olderSide } from "../lib/versions";
 
 export const SOURCE_URL = "https://github.com/ROODAY/velvet";
 
@@ -17,12 +18,18 @@ function Row({ label, value }: { label: string; value: string }) {
 
 /** `serverVersion`: the signed-in server's version; null (no Server row) when signed out or not known yet. */
 export function AboutLinks({ serverVersion }: { serverVersion: string | null }) {
+  const older = serverVersion === null ? null : olderSide(__VELVET_VERSION__, serverVersion);
   return (
     <>
       <Typography variant="body2">Velvet Tasks</Typography>
       <Row label="Version" value={__VELVET_VERSION__} />
       <Row label="Build" value={__VELVET_COMMIT__} />
       {serverVersion !== null && <Row label="Server" value={serverVersion} />}
+      {older !== null && (
+        <Alert severity="warning">
+          The app and the server are on different versions. {older === "app" ? "Reload this page to update the app." : "The server needs an update."}
+        </Alert>
+      )}
       <Typography variant="body2">
         <Link href={SOURCE_URL} target="_blank" rel="noopener noreferrer">
           Source code

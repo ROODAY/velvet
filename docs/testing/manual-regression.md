@@ -73,6 +73,8 @@ The web keeps the default server on the sign-in form, `http://localhost:5173/syn
 | B21 | Sync change, web. Two origins on one account. On the second, add, complete, delete and reorder tasks. On the first, watch, and make an edit of your own while a slide is running. | A change from the other device animates the same way as your own. An edit made mid-slide doesn't make a row jump, flicker or show twice. |
 | B22 | Reduced motion. Turn on the operating system's reduced-motion setting (or emulate `prefers-reduced-motion: reduce` in DevTools) and repeat B20. | Everything is instant, as before 0.10. A completed task leaves at once. |
 | B23 | Headings, web. Sort a list by Date: give tasks past, today, tomorrow, a later date, another year and no date. Then sort by Deadline with deadlines set. Check My order, Title, Starred recently and the Starred view. With a task due tomorrow, leave the tab open across midnight (or set the system clock past it). | Date sort shows Past (red), Today (blue), Tomorrow, one grey heading per later date ("Sat, Dec 19", with the year when it isn't this year), then No date last; subtasks stay under their parent. Deadline sort shows the same groups with No deadline last. The other sorts and Starred show no headings. After midnight "Tomorrow" becomes "Today" with no reload. Completing a task in a group removes the group's heading when it empties. |
+| B24 | Long lists, web. Generate a list of a few thousand tasks (with the CLI). Open it, scroll to the end and back, use Home, End and the arrow keys, drag a task while the board scrolls, open an editor and scroll it away and back. Expand a long Completed section. Print the list. | It opens without a wait, no blank stretch stays on screen, and nothing jumps while you scroll. The editor keeps what was typed. The print preview has every task. |
+| B25 | Versions, web. Run the app against a server of another version (any difference counts). | A small dot on Settings. Settings says which side is older. With the same version, neither shows. |
 
 ## C. Android (emulator)
 
@@ -102,6 +104,7 @@ Always a full pass on the emulator, even when the change is web-only: velvet-cor
 | C17 | Instant sync, phone. Needs a UnifiedPush distributor, so run the automated scenario: `apps/mobile/tool/e2e.sh instant_sync` (a local ntfy in Docker through WSL, and the ntfy app's APK, downloaded and checked by hash; see the script's header). It signs in, checks Settings says "On, through ntfy", kills the app and checks a CLI edit arrives within 10 s, repeats with the app open and sent home, and checks a revoked session reads signed out within 10 s. Then by hand on the emulator with the ntfy app installed and a different edit from the web: look at Settings → Sync → Instant sync, turn its switch off and on, and uninstall ntfy. | The scenario passes. The row reads "On, through ntfy" with a working switch; off reads "Off" and the phone stops getting pushes (edits arrive by the timer); without a push app it shows the install line, with no prompt or dialog. |
 | C18 | Motion, Android. Repeat B20 on the emulator: add, complete (the circle fills, the row stays about half a second), three completes in a row, move to top, and move a task to another list from its detail screen, then go back. Scroll a list of a few thousand tasks (generate them with the CLI) while a sync lands. Turn on Settings → Accessibility → Remove animations and repeat. | The rows slide into place and the Tab order is unchanged. After a move you stay on the list you came from, its gap closes as the screen returns, and no "moved" message shows. A long list scrolls as before, with no ANR or CPU stuck high. With animations removed everything is instant. |
 | C19 | Headings, Android. Repeat B23 on the emulator, in a list and on Starred. | The same headings, colours and order as the web. No headings under My order, Title, Starred recently or on Starred. |
+| C20 | Versions and setup, Android. As B25. Then sign in on a fresh install to an account with thousands of tasks. | The same dot and note. The spinner keeps turning during the download, and after a few seconds a second line says it is still working. |
 
 ## D. Cross-client
 
@@ -120,8 +123,8 @@ Copy this into the PR:
 Manual regression (docs/testing/manual-regression.md), <date>, <commit>
 Server: velvet-server <version> in WSL Docker
 A1-A9: pass | fail (<id>: <what happened>)
-B1-B23: …
-C1-C19: …
+B1-B25: …
+C1-C20: …
 D1-D2: …
 Skipped: <id> (<why>)
 ```

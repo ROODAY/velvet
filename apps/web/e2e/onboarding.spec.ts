@@ -632,3 +632,28 @@ test("signing in to a second account asks about this device's tasks", async ({ f
     await b.context().close();
   }
 });
+
+test("a long first download says that it is still at work", async ({ freshPage: a }) => {
+  await accountWithTask(a);
+  const code = await pairCode(a);
+  // A dedicated engine worker, whose requests Playwright can hold.
+  const b = await (await a.context().browser()!.newContext()).newPage();
+  await b.addInitScript(noShared);
+  await openApp(b, { paired: false });
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await b.context().route("**/sync/s/**", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await b.getByRole("button", { name: "Set up with a code" }).click();
+  await b.getByLabel("Code").fill(code);
+  await b.getByRole("button", { name: "Continue" }).click();
+  const status = b.getByRole("status").filter({ hasText: "Setting up this device…" });
+  await expect(status).toBeVisible();
+  await expect(status).not.toContainText("Still working");
+  await expect(status).toContainText("Still working", { timeout: 10_000 });
+  release();
+  await expect(taskTitle(b, "From A")).toBeVisible();
+  await b.context().close();
+});

@@ -7,9 +7,9 @@ import type { ListView } from "../core/generated/ListView";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { BoardDnd } from "../dnd/BoardDnd";
 import { HeldProvider } from "../motion/HeldProvider";
-import { useRun } from "../state/useRun";
 import { useView } from "../state/EngineProvider";
 import { usePrefs } from "../state/prefs";
+import { useMoves } from "../state/useMoves";
 import { useStable } from "../state/useStable";
 import { ListCard, type ListMove } from "../tasks/ListCard";
 import { localTz, todayYmd } from "../lib/dateLabels";
@@ -81,25 +81,27 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
       }),
     [keys]
   );
-  const { data } = useView(fetchViews);
-  const run = useRun();
+  const { data: loaded } = useView(fetchViews);
+  const listOrder = useMemo(() => names.map((l) => l.key), [names]);
+  const { views: data, order, move } = useMoves(loaded, listOrder);
 
   /** Keyboard list moves go to the neighbouring (or first/last) shown card's position in the full list order. */
   const moveList = useCallback(
     (key: ListKey, action: ListMove) => {
-      const at = keys.findIndex((k) => listId(k) === listId(key));
+      const shown = order.filter((k) => keys.some((l) => listId(l) === listId(k)));
+      const at = shown.findIndex((k) => listId(k) === listId(key));
       const target =
         action === "top"
           ? 0
           : action === "bottom"
-            ? keys.length - 1
+            ? shown.length - 1
             : at + (action === "up" ? -1 : 1);
-      if (at < 0 || target < 0 || target >= keys.length || target === at)
+      if (at < 0 || target < 0 || target >= shown.length || target === at)
         return;
-      const to = names.findIndex((l) => listId(l.key) === listId(keys[target]));
-      if (to >= 0) void run({ MoveList: { list: key, to_index: to } });
+      const to = order.findIndex((k) => listId(k) === listId(shown[target]));
+      if (to >= 0) void move({ MoveList: { list: key, to_index: to } });
     },
-    [keys, names, run]
+    [keys, order, move]
   );
 
   return (
@@ -107,7 +109,7 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
       <PageTitle />
       <Box sx={rowSx}>
         {data && (
-          <BoardDnd views={data} lists={lists}>
+          <BoardDnd views={data} order={order} move={move}>
             {data.map((v) => (
               <ListCard
                 key={listId(v.list.key)}
@@ -121,6 +123,7 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
                 tz={tz}
                 summary={v.list}
                 onMoveList={moveList}
+                move={move}
               />
             ))}
           </BoardDnd>

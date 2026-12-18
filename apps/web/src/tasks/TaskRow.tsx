@@ -1,4 +1,4 @@
-import { memo, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { TaskItem } from "../core/generated/TaskItem";
@@ -10,6 +10,7 @@ import type { MoveAction } from "../lib/moves";
 import { MOTION } from "../lib/motion";
 import { TaskMenu } from "../menus/TaskMenu";
 import { useHold } from "../motion/HeldProvider";
+import { viewsLoaded } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { DateChip, DeadlineChip, NextChip } from "./DateChip";
 import { useSnack } from "./Snackbar";
@@ -62,7 +63,21 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
   // A held copy keeps the open row's look (and height), only its circle is checked.
   const done = item.completed && !held;
 
+  // Until the row shows what the last click did: a second one of a double click would send the command again, which does
+  // nothing but put up an Undo that has nothing to undo.
+  const toggling = useRef(false);
   const toggleDone = async () => {
+    if (toggling.current) return;
+    toggling.current = true;
+    try {
+      await sendDone();
+    } finally {
+      await viewsLoaded();
+      toggling.current = false;
+    }
+  };
+
+  const sendDone = async () => {
     if (item.completed) {
       if ((await run({ Uncomplete: { id: item.id } })) !== undefined) snack("Task marked uncompleted", { undo: true });
       return;

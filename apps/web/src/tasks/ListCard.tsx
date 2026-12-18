@@ -5,6 +5,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { Command } from "../core/generated/Command";
 import type { CommandOutput } from "../core/generated/CommandOutput";
+import type { Heading } from "../core/generated/Heading";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { TaskItem } from "../core/generated/TaskItem";
@@ -22,16 +23,24 @@ import { useFlip } from "../motion/useFlip";
 import { clearOpenRequest, useOpenRequest, type OpenRequest } from "../reminders/openTask";
 import "../print.css";
 import { viewsLoaded } from "../state/EngineProvider";
+import type { RunMove } from "../state/useMoves";
 import { useRun } from "../state/useRun";
 import { CompletedSection } from "./CompletedSection";
 import { DateHeading } from "./DateHeading";
 import { EmptyState } from "./EmptyState";
 import { TaskEditor, type EditorValues, type SaveHow } from "./TaskEditor";
 import { type RowActions, TaskRow } from "./TaskRow";
+import { rowHeight } from "./rowHeight";
+import { type Entry, VirtualRows } from "./VirtualRows";
 
 /** `parent` is set when adding a subtask under that task. */
 type NewEditor = { kind: "new"; key: number; parent: string | null; /** The list chosen on the Starred card. */ list?: ListKey };
 type Editing = NewEditor | { kind: "edit"; id: string } | null;
+
+type CardEntry = Entry &
+  ({ kind: "heading"; heading: Heading } | { kind: "new"; editor: NewEditor } | { kind: "task"; item: TaskItem; depth: 0 | 1; subtasks: number; /** Of its siblings. */ first: boolean });
+const HEADING_HEIGHT = 34;
+const EDITOR_HEIGHT = 160;
 
 type Props = {
   title: string;
@@ -51,6 +60,8 @@ type Props = {
   summary?: ListSummary;
   /** Keyboard list moves, decided by the board (it knows which cards are shown). */
   onMoveList?(key: ListKey, action: ListMove): void;
+  /** Makes a move and shows it at once; none on the Starred card, whose tasks don't move. */
+  move?: RunMove;
 };
 
 export type ListMove = "up" | "down" | "top" | "bottom";
@@ -122,7 +133,7 @@ export const ListCard = memo(function ListCard(props: Props) {
 type ContentProps = Props & { cid: string; card: RefObject<HTMLElement | null> };
 
 /** The card's header, tasks and editors. */
-const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, onMoveList, cid, card }: ContentProps) {
+const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, onMoveList, move, cid, card }: ContentProps) {
   const run = useRun();
   const [editing, setEditing] = useState<Editing>(null);
   // Editors left with Enter whose save isn't done, newest first. One whose save failed stays, with its text.
@@ -163,7 +174,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
 
   // Rows slide into place after a change; an editor opening or closing moves the rows below with its own timing. What
   // follows them (the empty text, Completed) and the card's end slide with them.
-  useFlip(rowsBox, [rows], [editing, left], afterRows);
+  useFlip(rowsBox, rows, [editing, left], afterRows);
 
   // A clicked reminder asks the card showing the task to open its editor (and scroll into view).
   const openRequest = useOpenRequest();
@@ -175,7 +186,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   }
   useEffect(() => {
     if (!openRequest || openRequest !== handledRequest) return;
-    card.current?.querySelector("input[placeholder=Title]")?.scrollIntoView({ block: "nearest" });
+    card.current?.querySelector("textarea[placeholder=Title]")?.scrollIntoView({ block: "nearest" });
     clearOpenRequest(openRequest);
   }, [openRequest, handledRequest, card]);
 
@@ -241,14 +252,14 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
       move: starred
         ? undefined
         : (id, action) => {
-            if (!myOrder) return; // like dragging, keyboard moves only apply in My order
+            if (!myOrder || !move) return; // like dragging, keyboard moves only apply in My order
             const to = keyMove(openNow.current, id, action);
             if (!to) return;
             requestFocus(id);
-            void run({ MoveTask: { id, to } });
+            void move({ MoveTask: { id, to } });
           },
     }),
-    [starred, myOrder, run],
+    [starred, myOrder, move],
   );
 
   const onHeaderKey = (e: KeyboardEvent<HTMLElement>) => {
@@ -298,35 +309,31 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   // The same array while its ids are: a new one makes every row's `useSortable` draw again (a hold ending, an editor opening).
   const sortIds = useMemo(() => open.flatMap((n) => [n.task.id, ...(n.task.id === dragged ? [] : n.subtasks.map((x) => x.id))]).filter((id) => id !== editingId), [open, dragged, editingId]);
 
-  const renderTask = (item: TaskItem, depth: 0 | 1, subtaskCount: number, isFirst: boolean) => {
-    if (editing?.kind === "edit" && editing.id === item.id)
-      return <TaskEditor key={`edit-${item.id}`} initial={item} isSubtask={depth === 1} hasSubtasks={subtaskCount > 0 || completed.some((c) => c.parent === item.id)} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => setEditing(null)} />;
-    return (
-      <Row
-        key={item.id}
-        item={item}
-        depth={depth}
-        today={today}
-        tz={tz}
-        subtaskCount={subtaskCount}
-        lists={lists}
-        // Google hides "Move to top" under any sort but My order (the keyboard path guards with `myOrder` too).
-        canMoveTop={myOrder && !isFirst}
-        tabStop={item.id === tabStopId}
-        actions={actions}
-        card={starred ? null : cid}
-        draggable={myOrder}
-      />
-    );
-  };
+  const newEditors = (parent: string | null): CardEntry[] =>
+    [...(editing?.kind === "new" ? [editing] : []), ...left].filter((e) => e.parent === parent).map((editor) => ({ key: `new-${editor.key}`, estimate: EDITOR_HEIGHT, kind: "new", editor }));
+  const taskEntry = (item: TaskItem, depth: 0 | 1, subtasks: number, first: boolean): CardEntry => ({ key: item.id, estimate: rowHeight(item), kind: "task", item, depth, subtasks, first });
+  // One flat list, so that a row keeps its state and focus when it changes depth, and an editor its text when it moves
+  // from `editing` to `left`.
+  const entries: CardEntry[] = [
+    ...newEditors(null),
+    ...rows.flatMap((node, i) => [
+      ...(node.heading !== null ? [{ key: `heading:${JSON.stringify(node.heading)}`, estimate: HEADING_HEIGHT, kind: "heading" as const, heading: node.heading }] : []),
+      taskEntry(node.task, 0, node.subtasks.length, i === 0),
+      ...newEditors(node.task.id),
+      ...shown(node).map((s, j) => taskEntry(s, 1, 0, j === 0)),
+    ]),
+  ];
+  // Drawn even when scrolled away: what is edited or dragged, the tab stop with its neighbours (the arrow keys go there),
+  // and the first and last tasks (Home and End).
+  const tabAt = ids.indexOf(tabStopId);
+  const keep = [ids[0], ids[ids.length - 1], ids[tabAt - 1], tabStopId, ids[tabAt + 1], dragged, editingId, ...entries.flatMap((e) => (e.kind === "new" ? [e.key] : []))].filter((id) => id != null);
 
-  // One keyed list, so an editor keeps its state (what was typed) when it moves from `editing` to `left`.
-  const newEditors = (parent: string | null) =>
-    [...(editing?.kind === "new" ? [editing] : []), ...left]
-      .filter((e) => e.parent === parent)
-      .map(({ key, list: chosen }) => (
+  const renderEntry = (e: CardEntry) => {
+    if (e.kind === "heading") return <DateHeading heading={e.heading} now={now} tz={tz} />;
+    if (e.kind === "new") {
+      const { key, parent, list: chosen } = e.editor;
+      return (
         <TaskEditor
-          key={`new-${key}`}
           isSubtask={parent !== null}
           pick={starred && parent === null ? { lists, first: chosen ?? list } : undefined}
           now={now}
@@ -334,19 +341,31 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
           onSave={(v, how) => saveNew(parent, key, v, how)}
           onCancel={() => {
             leave(key);
-            closeIf((e) => e.kind === "new" && e.key === key);
+            closeIf((x) => x.kind === "new" && x.key === key);
           }}
         />
-      ));
-
-  const renderNode = (node: TaskNode, i: number) => (
-    <Box key={node.task.id}>
-      {node.heading !== null && <DateHeading heading={node.heading} now={now} tz={tz} />}
-      {renderTask(node.task, 0, node.subtasks.length, i === 0)}
-      {newEditors(node.task.id)}
-      {shown(node).map((s, j) => renderTask(s, 1, 0, j === 0))}
-    </Box>
-  );
+      );
+    }
+    const { item, depth, subtasks, first } = e;
+    if (editingId === item.id)
+      return <TaskEditor initial={item} isSubtask={depth === 1} hasSubtasks={subtasks > 0 || completed.some((c) => c.parent === item.id)} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => setEditing(null)} />;
+    return (
+      <Row
+        item={item}
+        depth={depth}
+        today={today}
+        tz={tz}
+        subtaskCount={subtasks}
+        lists={lists}
+        // Google hides "Move to top" under any sort but My order (the keyboard path guards with `myOrder` too).
+        canMoveTop={myOrder && !first}
+        tabStop={item.id === tabStopId}
+        actions={actions}
+        card={starred ? null : cid}
+        draggable={myOrder}
+      />
+    );
+  };
 
   const empty = rows.length === 0 ? (done.length > 0 ? "done" : starred ? "starred" : "empty") : null;
 
@@ -378,10 +397,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         {addLabel}
       </ButtonBase>
       <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
-        <Box ref={rowsBox} role="list" aria-label={`${title}, ${open.length} ${open.length === 1 ? "task" : "tasks"}`}>
-          {newEditors(null)}
-          {rows.map(renderNode)}
-        </Box>
+        <VirtualRows boxRef={rowsBox} label={`${title}, ${open.length} ${open.length === 1 ? "task" : "tasks"}`} entries={entries} keep={keep} render={renderEntry} />
       </SortableContext>
       <Box ref={afterRows}>
         {empty && <EmptyState kind={empty} />}

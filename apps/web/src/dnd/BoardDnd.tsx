@@ -2,12 +2,10 @@ import { useState, type ReactNode } from "react";
 import { DndContext, PointerSensor, closestCenter, pointerWithin, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
 import type { ListKey } from "../core/generated/ListKey";
-import type { ListSummary } from "../core/generated/ListSummary";
 import type { ListView } from "../core/generated/ListView";
 import { listId } from "../lib/listKey";
-import { flipDrop, flipDropSettled } from "../motion/useFlip";
-import { viewsLoaded } from "../state/EngineProvider";
-import { useRun } from "../state/useRun";
+import { flipDrop } from "../motion/useFlip";
+import type { RunMove } from "../state/useMoves";
 import { useSnack } from "../tasks/Snackbar";
 import { DragStateContext, IDLE, type DragState } from "./DragState";
 import { computeDrop, flatRows } from "./drop";
@@ -23,11 +21,10 @@ const collision: CollisionDetection = (args) => {
   return rows.length > 0 ? rows : pointerWithin({ ...args, droppableContainers: of("cardDrop") });
 };
 
-type Props = { views: ListView[]; lists: ListSummary[]; children: ReactNode };
+type Props = { views: ListView[]; /** Every list's key, as shown. */ order: ListKey[]; /** Makes a move and shows it at once, in the drop's own draw. */ move: RunMove; children: ReactNode };
 
 /** Drag and drop for the board: tasks within and between cards, and the cards themselves. */
-export function BoardDnd({ views, lists, children }: Props) {
-  const run = useRun();
+export function BoardDnd({ views, order, move, children }: Props) {
   const snack = useSnack();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const [state, setState] = useState<DragState>(IDLE);
@@ -48,15 +45,10 @@ export function BoardDnd({ views, lists, children }: Props) {
     setState((s) => (s.overCard === overCard ? s : { ...s, overCard }));
   };
 
-  const onDragEnd = async (e: DragEndEvent) => {
+  const onDragEnd = (e: DragEndEvent) => {
     flipDrop(); // before the drop is drawn
     setState(IDLE);
-    try {
-      await drop(e);
-    } finally {
-      // Rows the move didn't change (or a failed one) slide to their places, once its views have been drawn.
-      void viewsLoaded().then(() => setTimeout(flipDropSettled));
-    }
+    void drop(e);
   };
 
   const drop = async (e: DragEndEvent) => {
@@ -66,8 +58,8 @@ export function BoardDnd({ views, lists, children }: Props) {
     if (!a || !o) return;
     if (a.type === "card") {
       if (o.type !== "card" || active.id === over?.id) return;
-      const to = lists.findIndex((l) => listId(l.key) === o.card);
-      if (to >= 0) await run({ MoveList: { list: a.key as ListKey, to_index: to } });
+      const to = order.findIndex((k) => listId(k) === o.card);
+      if (to >= 0) await move({ MoveList: { list: a.key as ListKey, to_index: to } });
       return;
     }
     const target = views.find((v) => listId(v.list.key) === o.card);
@@ -82,15 +74,15 @@ export function BoardDnd({ views, lists, children }: Props) {
       overId: o.type === "task" ? String(over?.id) : null,
       sameCard,
       below: !!over && pointerY > over.rect.top + over.rect.height / 2,
-      dx: e.delta.x,
+      dx: sameCard ? e.delta.x : 0, // the way to another card says nothing about the depth
     });
     if (!to) return;
-    const out = await run({ MoveTask: { id: String(active.id), to } });
+    const out = await move({ MoveTask: { id: String(active.id), to } });
     if (out !== undefined && !sameCard) snack(`Task moved to ${target.list.name}`, { undo: true });
   };
 
   return (
-    <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={(e) => void onDragEnd(e)} onDragCancel={() => setState(IDLE)}>
+    <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={() => setState(IDLE)}>
       <SortableContext items={views.map((v) => cardSortId(v.list.key))} strategy={rectSortingStrategy}>
         <DragStateContext value={state}>{children}</DragStateContext>
       </SortableContext>

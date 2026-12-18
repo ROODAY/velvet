@@ -38,6 +38,19 @@ void showUndoSnackbar(
   });
 }
 
+/// [showNote], once no Undo is offered: for news the person didn't ask for,
+/// which mustn't take the button away early.
+Future<void> showNoteAfterUndo(
+  ScaffoldMessengerState messenger,
+  String message,
+) async {
+  for (var c = _active; c != null; c = _active) {
+    await c.closed;
+    if (identical(_active, c)) _active = null;
+  }
+  if (messenger.mounted) showNote(messenger, message);
+}
+
 /// A plain message snackbar (an error, for instance).
 void showNote(ScaffoldMessengerState messenger, String message) {
   messenger

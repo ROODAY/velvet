@@ -97,6 +97,59 @@ void main() {
     expect(ys, [...ys]..sort());
   });
 
+  testWidgets('a dot and a tile say when the server version differs', (
+    tester,
+  ) async {
+    ServerInfoDto info(String version) => ServerInfoDto(
+      signup: 'open',
+      smtp: false,
+      emailConfirmation: false,
+      version: version,
+      push: false,
+    );
+    final engine = _engine()..serverInfoResult = info('0.7.0');
+    await pumpVelvet(
+      tester,
+      engine,
+      account: _account,
+      platform: FakePlatformInfo(name: '0.7.0', code: 6),
+    );
+    Finder button(String tooltip) => find.byTooltip(tooltip);
+    const differs = 'Settings (app and server versions differ)';
+    expect(button('Settings'), findsOneWidget);
+
+    // The server is updated; coming back to the app finds out.
+    engine.serverInfoResult = info('0.7.1');
+    for (final s in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await tester.pumpAndSettle();
+    expect(button(differs), findsOneWidget);
+    expect(
+      tester
+          .widget<Badge>(
+            find.descendant(of: button(differs), matching: find.byType(Badge)),
+          )
+          .isLabelVisible,
+      isTrue,
+    );
+    await tester.tap(button(differs));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Source code'), 200);
+    expect(
+      find.text('The app and the server are on different versions'),
+      findsOneWidget,
+    );
+    expect(find.text('Update the app.'), findsOneWidget);
+  });
+
   testWidgets('about_has_no_server_tile_in_local_mode', (tester) async {
     await pumpVelvet(tester, _engine(), mode: DeviceMode.local);
     await _openSettings(tester);

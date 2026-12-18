@@ -1,8 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from "@mui/material";
 import { usePrefs, type Prefs } from "../state/prefs";
-import type { AccountState, ServerInfo } from "../engine/rpc";
-import { useEngine } from "../state/EngineProvider";
 import { ImportExport } from "./ImportExport";
 import { useDeviceMode } from "../state/useDeviceMode";
 import { SyncPanel, SyncedPanel } from "./SyncPanel";
@@ -27,30 +25,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-/** The signed-in server's version while the dialog is open; null when signed out, offline or not known yet. */
-function useServerVersion(open: boolean, synced: boolean): string | null {
-  const engine = useEngine();
-  const [version, setVersion] = useState<string | null>(null);
-  useEffect(() => {
-    if (!engine || !open || !synced) return;
-    let stale = false;
-    void (async () => {
-      const account = await engine.call<AccountState>({ op: "account" });
-      if (account === null) return;
-      const info = await engine.call<ServerInfo>({ op: "serverInfo", server: account.server });
-      if (!stale) setVersion(info.version);
-    })().catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [engine, open, synced]);
-  return synced ? version : null;
-}
-
-export function SettingsDialog({ open, onClose }: { open: boolean; onClose(): void }) {
+/** `serverVersion`: the signed-in server's version; null when signed out or not known yet. */
+export function SettingsDialog({ open, onClose, serverVersion }: { open: boolean; onClose(): void; serverVersion: string | null }) {
   const { mode } = useDeviceMode();
   const [prefs, setPrefs] = usePrefs();
-  const serverVersion = useServerVersion(open, mode === "synced");
   // A sign-in started in the local panel keeps it up until the flow ends, even once the device has an account.
   const [signingIn, setSigningIn] = useState(false);
   const choices = prefs.reminderMinutes !== null && !REMINDER_CHOICES.includes(prefs.reminderMinutes) ? [...REMINDER_CHOICES, prefs.reminderMinutes].sort((a, b) => a - b) : REMINDER_CHOICES;

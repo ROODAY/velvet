@@ -34,6 +34,26 @@ import { errorText } from "../lib/errorText";
 export const SAVE_WORDS = "Save these in your password manager. Without them, nobody can recover your tasks.";
 const ROTATED = "This account's encryption key was replaced on another device: enter the new one.";
 
+/** How long a step runs (ms) before it says that it is still at work: a first download with many tasks takes a while. */
+const PATIENCE = 4000;
+
+function BusyStatus({ text }: { text: string }) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLong(true), PATIENCE);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <FormHelperText component="div" role="status" sx={{ mx: 0, display: "flex", alignItems: "center", gap: 1 }}>
+      <CircularProgress size={14} aria-hidden="true" />
+      <div>
+        {text}
+        {long && <div>Still working. With many tasks this can take a minute.</div>}
+      </div>
+    </FormHelperText>
+  );
+}
+
 export const CHOICES: { mode: JoinMode; label: string; help: string }[] = [
   { mode: "Merge", label: "Merge", help: "Keep both. Lists with the same name are combined." },
   { mode: "KeepLocal", label: "Keep this device's tasks", help: "Replace the tasks on the server with this device's. Your other devices will lose their tasks the next time they sync." },
@@ -235,13 +255,7 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
     }
   };
 
-  const status = (text: string) =>
-    busy && (
-      <FormHelperText role="status" sx={{ mx: 0, display: "flex", alignItems: "center", gap: 1 }}>
-        <CircularProgress size={14} aria-hidden="true" />
-        {text}
-      </FormHelperText>
-    );
+  const status = (text: string) => busy && <BusyStatus text={text} />;
   const errorLine = error && <Alert severity="error">{error}</Alert>;
   // Back stays on while a form's op runs (a hung sign-in can be left), but not while a step's does: cancelling a join
   // midway can leave the server's tasks changed with this device not signed in, and a retried Merge would add them again.

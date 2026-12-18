@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Box, IconButton, Menu, MenuItem, Typography, useTheme } from "@mui/material";
+import { Badge, Box, IconButton, Menu, MenuItem, Typography, useTheme } from "@mui/material";
 import { Icon } from "./Icon";
 import { SyncStatus } from "./SyncStatus";
 
@@ -20,7 +20,9 @@ function Logo() {
   );
 }
 
-export function TopBar({ onMenu, onShortcuts, onSettings }: { onMenu: () => void; onShortcuts: () => void; onSettings: () => void }) {
+type Props = { onMenu: () => void; onShortcuts: () => void; onSettings: () => void; /** The app and its server are on different versions: a dot on Settings, which says more. */ versionsDiffer: boolean };
+
+export function TopBar({ onMenu, onShortcuts, onSettings, versionsDiffer }: Props) {
   const [help, setHelp] = useState<HTMLElement | null>(null);
   return (
     <Box component="header" sx={{ height: 64, display: "flex", alignItems: "center", px: 1, gap: 0.5, flexShrink: 0 }}>
@@ -48,8 +50,10 @@ export function TopBar({ onMenu, onShortcuts, onSettings }: { onMenu: () => void
         </MenuItem>
       </Menu>
       <SyncStatus onSettings={onSettings} />
-      <IconButton aria-label="Settings" onClick={onSettings}>
-        <Icon name="settings" />
+      <IconButton aria-label={versionsDiffer ? "Settings (app and server versions differ)" : "Settings"} onClick={onSettings}>
+        <Badge variant="dot" color="warning" overlap="circular" invisible={!versionsDiffer} data-testid="settings-dot">
+          <Icon name="settings" />
+        </Badge>
       </IconButton>
     </Box>
   );

@@ -6,6 +6,7 @@ import '../../state/tab_id.dart';
 import '../lists/reorder_lists_sheet.dart';
 import '../scope.dart';
 import 'list_page.dart';
+import 'settings_button.dart';
 import 'sync_indicator.dart';
 
 /// Tab 0 is Starred, then one tab per list in the engine's order, then
@@ -192,15 +193,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                           child: SyncIcon(),
                         ),
                       ),
-                      Align(
+                      const Align(
                         alignment: AlignmentDirectional.centerEnd,
                         child: Padding(
-                          padding: const EdgeInsets.only(right: 16),
-                          child: IconButton.filledTonal(
-                            tooltip: 'Settings',
-                            onPressed: () => context.push('/settings'),
-                            icon: const Icon(Icons.settings_outlined),
-                          ),
+                          padding: EdgeInsets.only(right: 16),
+                          child: SettingsButton(),
                         ),
                       ),
                     ],

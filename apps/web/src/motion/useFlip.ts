@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import type { TaskNode } from "../core/generated/TaskNode";
 import { useDragState } from "../dnd/DragState";
 import { MOTION, reducedMotion } from "../lib/motion";
+import { idsOf } from "./held";
 
 /**
  * How far each row must slide (px, from where it is drawn to its new place) after a change, by id. `prev` and `next`
@@ -36,27 +38,15 @@ type Timing = { duration: number; easing: string };
 /** How far the first rows of an empty list slide down into place (px). */
 const EMPTY_DROP = 32;
 
-/** How long rows stay where a drop left them (ms) if the move never changes them; then they slide to their places. */
-const DROP_HOLD = 1000;
-
 /** Every mounted list, for `flipDrop`. */
 const flippers = new Set<Flipper>();
 
 /**
- * Call when a drag ends, before the drop is drawn: remembers where each row is drawn now (where dnd-kit's drag put it).
- * The drop's draw, which still has the old rows, keeps each row drawn there; once the move lands and the rows change,
- * they slide on from there to their new places (never back toward their old ones first).
+ * Call when a drag ends, before the drop is drawn: remembers where each row is drawn now (where dnd-kit's drag put it),
+ * so that the drop's draw slides it on from there to its place.
  */
 export function flipDrop(): void {
   for (const f of flippers) f.snapshot();
-}
-
-/**
- * Call once a drop's command has answered and the views have loaded: rows still kept where the drop left them (the
- * move changed nothing, or failed) slide to their places. A no-op when the rows have changed since.
- */
-export function flipDropSettled(): void {
-  for (const f of flippers) f.settle();
 }
 
 /** The nearest ancestor that scrolls vertically, which bounds what is "near" the screen. */
@@ -68,22 +58,16 @@ function scroller(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
-/** One list's rows: their last measured places, their slides, and which of them are within a screen of the viewport. */
+/** One list's rows: their last measured places and their slides. Only the rows near the screen are drawn (`VirtualRows`). */
 class Flipper {
-  /** Each near row's place: its top relative to the list, without its slide. */
+  /** Each drawn row's place: its top relative to the list, without its slide. */
   private pos = new Map<string, number>();
-  /** Every row's id at the last change; null before the first. */
+  /** Every task's id at the last change, drawn or not; null before the first. */
   private ids: Set<string> | null = null;
   private slides = new Map<string, { el: HTMLElement; anim: Animation }>();
-  /** Rows of `slides` kept where a drop left them (`update`'s `hold`), until the rows next change. */
-  private holds = new Set<string>();
-  /** Rows the IntersectionObserver reported within a screen of the viewport. A row it hasn't reported yet is in neither. */
-  private near = new Set<HTMLElement>();
-  private far = new WeakSet<HTMLElement>();
-  private observed = new Set<HTMLElement>();
   /** `pos` holds where the rows were drawn when a drag ended (`flipDrop`), for the drop's draw to slide from. */
   dropped = false;
-  private io: IntersectionObserver;
+  private mo: MutationObserver;
   private ro: ResizeObserver;
   paused = false;
 
@@ -100,24 +84,15 @@ class Flipper {
     private after: RefObject<HTMLElement | null>,
   ) {
     this.root = scroller(list);
-    this.io = new IntersectionObserver(
-      (entries) => {
-        const top = this.list.getBoundingClientRect().top;
-        for (const { target, isIntersecting } of entries) {
-          const el = target as HTMLElement;
-          if (isIntersecting) {
-            this.near.add(el);
-            this.far.delete(el);
-            if (!this.paused && el.isConnected) this.pos.set(el.dataset.flipId!, this.place(el, top));
-          } else {
-            this.near.delete(el);
-            this.far.add(el);
-            this.pos.delete(el.dataset.flipId!);
-          }
-        }
-      },
-      { root: this.root, rootMargin: "100% 0px" },
-    );
+    // Rows drawn since the last change (scrolled to): remember their places, for the next one to slide them from.
+    this.mo = new MutationObserver(() => {
+      if (this.paused) return;
+      let top: number | undefined;
+      const pos = new Map<string, number>();
+      for (const el of this.rows()) pos.set(el.dataset.flipId!, this.pos.get(el.dataset.flipId!) ?? this.place(el, (top ??= this.list.getBoundingClientRect().top)));
+      this.pos = pos;
+    });
+    this.mo.observe(list, { childList: true });
     // A layout change that isn't a change of rows (the window resized, a title wrapping differently) moves rows
     // without a slide: remember their new places, or the next change would slide them from the old ones.
     this.ro = new ResizeObserver(() => {
@@ -130,7 +105,7 @@ class Flipper {
   }
 
   dispose() {
-    this.io.disconnect();
+    this.mo.disconnect();
     this.ro.disconnect();
     flippers.delete(this);
   }
@@ -138,46 +113,19 @@ class Flipper {
   snapshot() {
     const top = this.list.getBoundingClientRect().top;
     this.pos = new Map();
-    for (const el of this.near) if (el.isConnected) this.pos.set(el.dataset.flipId!, el.getBoundingClientRect().top - top - this.offset(el));
+    for (const el of this.rows()) this.pos.set(el.dataset.flipId!, el.getBoundingClientRect().top - top - this.offset(el));
     this.dropped = true;
   }
 
-  /**
-   * The rows of `fresh` within a screen of the viewport, like the observer's. Rows are in page order, so the reading of
-   * their places stops at the first one below that window.
-   */
-  private nearFresh(fresh: [string, HTMLElement][]): [string, HTMLElement][] {
-    const r = this.root?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight, height: innerHeight };
-    const out: [string, HTMLElement][] = [];
-    for (const [id, el] of fresh) {
-      const box = el.getBoundingClientRect();
-      if (box.top > r.bottom + r.height) break;
-      if (box.bottom >= r.top - r.height) out.push([id, el]);
-    }
-    return out;
+  private rows() {
+    return this.list.querySelectorAll<HTMLElement>("[data-flip-id]");
   }
 
   private track(id: string, el: HTMLElement, anim: Animation) {
     this.slides.set(id, { el, anim });
-    this.holds.delete(id);
     anim.onfinish = () => {
-      if (this.slides.get(id)?.anim !== anim) return;
-      this.slides.delete(id);
-      this.holds.delete(id);
+      if (this.slides.get(id)?.anim === anim) this.slides.delete(id);
     };
-  }
-
-  /** Rows kept where a drop left them slide from there to their places. */
-  settle(timing: Timing = { duration: MOTION.reorder, easing: MOTION.ease }) {
-    for (const id of this.holds) {
-      const s = this.slides.get(id);
-      if (!s) continue;
-      const vis = s.el.isConnected ? this.offset(s.el) : 0;
-      s.anim.cancel();
-      this.slides.delete(id);
-      if (Math.abs(vis) >= 1) this.track(id, s.el, s.el.animate([{ transform: `translateY(${vis}px)` }, { transform: "translateY(0)" }], timing));
-    }
-    this.holds.clear();
   }
 
   /** How far `el` is drawn from its place by its slide. */
@@ -196,51 +144,31 @@ class Flipper {
   private remeasure() {
     const { top, height } = this.list.getBoundingClientRect();
     this.height = height;
-    for (const el of this.near) if (el.isConnected) this.pos.set(el.dataset.flipId!, this.place(el, top));
+    for (const el of this.rows()) this.pos.set(el.dataset.flipId!, this.place(el, top));
   }
 
   /**
-   * After a change: slides each near row whose place moved from where it is drawn now; with `animate` false it only
-   * measures. With `hold` (a drop's draw, before its move lands) each such row is kept where it is drawn instead, until
-   * the next change (or `settle`, or `DROP_HOLD` if neither comes).
+   * After a change to the tasks `ids`: slides each row near the screen whose place moved from where it is drawn now; with
+   * `animate` false it only measures.
    */
-  update(editor: boolean, animate: boolean, hold = false) {
-    // Read only once a row is measured: at the first measuring no row is near yet, and reading it would lay out the
-    // page for nothing.
+  update(ids: Set<string>, editor: boolean, animate: boolean) {
     let listTop: number | undefined;
-    const els = this.list.querySelectorAll<HTMLElement>("[data-flip-id]");
-    /** New rows the observer hasn't reported yet, in page order: not measured, but they may slide into an empty list. */
-    const fresh: [string, HTMLElement][] = [];
-    const ids = new Set<string>();
-    const current = new Set<HTMLElement>();
+    const r = this.root?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight, height: innerHeight };
     const next = new Map<string, number>();
     const running = new Map<string, number>();
-    const byId = new Map<string, HTMLElement>();
-    for (const el of els) {
+    /** Rows within a screen of the viewport: the others (kept drawn for the keyboard, say) only get measured. */
+    const near = new Map<string, HTMLElement>();
+    const drawn = new Set<string>();
+    for (const el of this.rows()) {
       const id = el.dataset.flipId!;
-      ids.add(id);
-      current.add(el);
-      if (!this.observed.has(el)) {
-        this.observed.add(el);
-        this.io.observe(el);
-      }
-      // Only rows the observer reported near are measured; it measures the others when they come near.
-      if (!this.near.has(el)) {
-        if (!this.far.has(el)) fresh.push([id, el]);
-        continue;
-      }
+      const box = el.getBoundingClientRect();
       const vis = this.offset(el);
       listTop ??= this.list.getBoundingClientRect().top;
-      next.set(id, el.getBoundingClientRect().top - listTop - vis);
+      drawn.add(id);
+      next.set(id, box.top - listTop - vis);
       running.set(id, vis);
-      byId.set(id, el);
+      if (box.top - vis < r.bottom + r.height && box.bottom - vis > r.top - r.height) near.set(id, el);
     }
-    for (const el of this.observed)
-      if (!current.has(el)) {
-        this.observed.delete(el);
-        this.near.delete(el);
-        this.io.unobserve(el);
-      }
 
     if (animate && this.ids !== null) {
       const prevIds = this.ids;
@@ -250,38 +178,22 @@ class Flipper {
         ? { duration: MOTION.editor, easing: MOTION.editorEase }
         : { duration: added ? MOTION.appear : removed ? MOTION.disappear : MOTION.reorder, easing: MOTION.ease };
       // Into an empty list (the web's editor aside, whose typed row becomes the real one in place): the rows slide down.
-      const isRow = (id: string) => !id.startsWith("heading:");
-      if (!hold && this.after.current) this.slideAfter(this.after.current, timing, [...prevIds].some(isRow) && [...ids].some(isRow));
-      if (!editor && ![...prevIds].some(isRow) && [...ids].some(isRow))
-        for (const [id, el] of this.nearFresh(fresh)) {
+      if (this.after.current) this.slideAfter(this.after.current, timing, prevIds.size > 0 && ids.size > 0);
+      if (!editor && prevIds.size === 0 && ids.size > 0)
+        for (const [id, el] of near) {
           const anim = el.animate([{ transform: `translateY(-${EMPTY_DROP}px)` }, { transform: "translateY(0)" }], { duration: MOTION.appear, easing: MOTION.ease });
           this.track(id, el, anim);
         }
       for (const [id, delta] of flipDeltas(this.pos, next, running)) {
-        const el = byId.get(id)!;
+        const el = near.get(id);
         this.slides.get(id)?.anim.cancel();
         this.slides.delete(id);
-        this.holds.delete(id);
-        if (Math.abs(delta) < 1) continue;
-        if (!hold) {
-          this.track(id, el, el.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], timing));
-          continue;
-        }
-        // Kept at `delta` for `DROP_HOLD`, then (if nothing changed meanwhile) a slide of the usual length.
-        const at = `translateY(${delta}px)`;
-        const end = DROP_HOLD + MOTION.reorder;
-        const keep = el.animate([{ transform: at }, { transform: at, offset: DROP_HOLD / end, easing: MOTION.ease }, { transform: "translateY(0)" }], { duration: end, easing: "linear" });
-        this.track(id, el, keep);
-        this.holds.add(id);
+        if (!el || Math.abs(delta) < 1) continue;
+        this.track(id, el, el.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], timing));
       }
-      // Rows a drop kept in place that this change didn't move: they slide to their places from where they are.
-      if (!hold) this.settle(timing);
     }
     for (const id of this.slides.keys())
-      if (!ids.has(id)) {
-        this.slides.delete(id);
-        this.holds.delete(id);
-      }
+      if (!drawn.has(id)) this.slides.delete(id);
     this.pos = next;
     this.ids = ids;
     this.dropped = false;
@@ -317,17 +229,17 @@ class Flipper {
 
 const NO_AFTER: RefObject<HTMLElement | null> = { current: null };
 
-type Draw = { deps: readonly unknown[]; editor: readonly unknown[]; dragging: boolean };
+type Draw = { tasks: readonly TaskNode[]; editor: readonly unknown[]; dragging: boolean };
 
 /**
- * Slides the rows (`[data-flip-id]` elements) inside `list` into place after each draw where `deps` or `editor`
+ * Slides the rows (`[data-flip-id]` elements) inside `list` into place after each draw where `tasks` or `editor`
  * changed: each row within a screen of the viewport whose place moved slides from where it was drawn to its new place.
  * The slide takes `MOTION.appear` when a row is new, else `MOTION.disappear` when one left, else `MOTION.reorder`; when
  * `editor` changed (an editor opened or closed), the editor's timing, so the rows below follow its height. `after`, the
  * box after the list to the card's end, slides with the rows by the change of the list's height, the card's end too.
  * Nothing slides during a drag, nor with reduced motion.
  */
-export function useFlip(list: RefObject<HTMLElement | null>, deps: readonly unknown[], editor: readonly unknown[] = [], after: RefObject<HTMLElement | null> = NO_AFTER): void {
+export function useFlip(list: RefObject<HTMLElement | null>, tasks: readonly TaskNode[], editor: readonly unknown[] = [], after: RefObject<HTMLElement | null> = NO_AFTER): void {
   const dragging = useDragState().kind !== null;
   const flipper = useRef<Flipper | null>(null);
   /** What the rows were measured for last. */
@@ -335,8 +247,7 @@ export function useFlip(list: RefObject<HTMLElement | null>, deps: readonly unkn
   /** The latest draw's. */
   const latest = useRef<Draw | null>(null);
 
-  // Set up after the first draw rather than in it: nothing has moved yet, and finding the scroller reads styles, which
-  // in that draw would style the whole page before it can show (90 ms on 2,000 rows).
+  // Set up after the first draw rather than in it: nothing has moved yet.
   useEffect(() => {
     const el = list.current;
     if (!el) return;
@@ -345,27 +256,25 @@ export function useFlip(list: RefObject<HTMLElement | null>, deps: readonly unkn
     const now = latest.current!;
     last.current = now;
     f.paused = now.dragging;
-    if (!now.dragging) f.update(false, false);
+    if (!now.dragging) f.update(idsOf(now.tasks), false, false);
     return () => {
       f.dispose();
       flipper.current = null;
     };
   }, [list, after]);
 
-  // Every draw; only a change of `deps`, `editor` or the drag does something.
+  // Every draw; only a change of `tasks`, `editor` or the drag does something.
   useLayoutEffect(() => {
-    latest.current = { deps, editor, dragging };
+    latest.current = { tasks, editor, dragging };
     const f = flipper.current;
     if (!f) return;
     const prev = last.current;
     const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
     const editorChanged = prev !== null && !same(prev.editor, editor);
-    if (prev !== null && same(prev.deps, deps) && !editorChanged && prev.dragging === dragging) return;
-    last.current = { deps, editor, dragging };
+    if (prev !== null && prev.tasks === tasks && !editorChanged && prev.dragging === dragging) return;
+    last.current = { tasks, editor, dragging };
     f.paused = dragging;
     if (dragging) return; // dnd-kit moves the rows; after the drop they slide on from where it left them (`flipDrop`)
-    // The drop's own draw still has the rows from before the move: they stay where the drag left them until it lands.
-    const dropDraw = prev !== null && prev.dragging && f.dropped && same(prev.deps, deps) && !editorChanged;
-    f.update(editorChanged, prev !== null && (!prev.dragging || f.dropped) && !reducedMotion(), dropDraw);
+    f.update(idsOf(tasks), editorChanged, prev !== null && (!prev.dragging || f.dropped) && !reducedMotion());
   });
 }

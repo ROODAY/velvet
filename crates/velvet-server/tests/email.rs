@@ -87,6 +87,7 @@ async fn mailing_with(data_dir: Option<&Path>, smtp: bool, confirm: bool) -> Mai
     let (m, c) = (mailer.clone(), clock.clone());
     let tweak = move |cfg: &mut Config| {
         cfg.signup = SignupMode::Open;
+        cfg.limits.rate_signup_per_hour = 100;
         if smtp {
             cfg.smtp_url = Some("smtp://localhost:2525".into());
             cfg.smtp_from = Some("Velvet <velvet@example.com>".into());
@@ -293,20 +294,42 @@ async fn decoy_signups_answer_a_random_uid() {
     );
 }
 
+/// Both hash a password: the same timing class. The fastest of several, since
+/// a busy machine makes any one of them slow.
+#[tokio::test(flavor = "multi_thread")]
+async fn signup_for_a_taken_address_takes_as_long() {
+    let m = mailing(true, true).await;
+    let s = &m.server;
+    let took = async |email: &str| {
+        let started = Instant::now();
+        let made = signup(s, email).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        started.elapsed()
+    };
+    took("ana@example.com").await;
+    let link = m.token_mailed("ana@example.com", VERIFY_SUBJECT).await;
+    assert_eq!(verify(s, &link).await.status, 204);
+    let (mut real, mut decoy) = (Duration::MAX, Duration::MAX);
+    for i in 0..5 {
+        real = real.min(took(&format!("new{i}@example.com")).await);
+        decoy = decoy.min(took("ana@example.com").await);
+    }
+    assert!(
+        decoy * 3 >= real && decoy <= real * 3,
+        "real {real:?}, decoy {decoy:?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn signup_for_a_taken_address_looks_identical() {
     let m = mailing(true, true).await;
     let s = &m.server;
-    let started = Instant::now();
     let real = signup(s, "ana@example.com").await;
-    let real_took = started.elapsed();
     assert_eq!(real.status, 201, "{}", real.body);
     let link = m.token_mailed("ana@example.com", VERIFY_SUBJECT).await;
     assert_eq!(verify(s, &link).await.status, 204);
 
-    let started = Instant::now();
     let decoy = signup(s, "Ana@example.com").await;
-    let decoy_took = started.elapsed();
     assert_eq!(decoy.status, real.status, "{}", decoy.body);
     let keys = |a: &Answer| {
         let mut k: Vec<String> = a.body.as_object().unwrap().keys().cloned().collect();
@@ -318,11 +341,6 @@ async fn signup_for_a_taken_address_looks_identical() {
     assert_eq!(token_of(&decoy).len(), token_of(&real).len());
     let decoy_client = client_of(&decoy);
     assert_ne!(decoy_client, client_of(&real));
-    // Both hash a password: the same timing class.
-    assert!(
-        decoy_took * 3 >= real_took && decoy_took <= real_took * 3,
-        "real {real_took:?}, decoy {decoy_took:?}"
-    );
 
     // The decoy can't sync or use the account API, whatever id it names.
     let decoy_token = token_of(&decoy);

@@ -221,6 +221,22 @@ test("clicking a notification opens the task in its list, even a hidden one", as
   await expect(page.getByPlaceholder("Title")).toHaveValue("Buy stamps");
 });
 
+test("clicking a notification scrolls to a task far down a long list", async ({ freshPage: page }) => {
+  await stubNotifications(page, { permission: "granted" });
+  await startAt(page, T0);
+  await openApp(page);
+  for (let i = 0; i < 60; i++) await addTask(page, `Below ${i}`, null);
+  await addTask(page, "Call Sam", at(10));
+  for (let i = 0; i < 60; i++) await addTask(page, `Above ${i}`, null);
+  await settle(page);
+  await expect(page.getByTestId("task-title").filter({ hasText: "Call Sam" })).toHaveCount(0); // not drawn
+  await page.clock.runFor(10 * MIN + JUST_AFTER);
+  await expect.poll(() => notes(page)).toHaveLength(1);
+  await page.evaluate(() => window.__notes[0].onclick?.());
+  await expect(page.getByPlaceholder("Title")).toHaveValue("Call Sam");
+  await expect(page.getByPlaceholder("Title")).toBeInViewport();
+});
+
 test("no Notification API: the app still works and nothing throws", async ({ freshPage: page }) => {
   await page.addInitScript(() => {
     delete (window as unknown as { Notification?: unknown }).Notification;

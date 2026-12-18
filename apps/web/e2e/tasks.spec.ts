@@ -4,7 +4,7 @@ import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { ListView } from "../src/core/generated/ListView";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import type { When } from "../src/core/generated/When";
-import { cliJoin, expect, openApp, test } from "./fixtures";
+import { cliJoin, expect, openApp, settle, test } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
@@ -107,6 +107,40 @@ test("a double click on Undo undoes one command", async ({ freshPage: page }) =>
   await expect(rowTitles(c)).toHaveText(["Finish me"]);
   await expect(page.getByTestId("snackbar")).toBeHidden();
   await expect(rowTitles(c)).toHaveText(["Finish me"]); // adding it wasn't undone as well
+});
+
+test("a double click on a task's circle completes it once, and Undo works", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Finish me");
+  const c = card(page);
+  await settle(page);
+  // Both before the page is drawn again.
+  await row(c, "Finish me").getByRole("button", { name: "Mark complete" }).evaluate((b: HTMLElement) => (b.click(), b.click()));
+  await expect(c.getByRole("button", { name: "Completed (1)" })).toBeVisible();
+  await snack(page, "Task completed").getByRole("button", { name: "Undo" }).click();
+  await expect(rowTitles(c)).toHaveText(["Finish me"]);
+  await expect(snack(page, "Couldn't undo")).toHaveCount(0);
+  // It can be completed again.
+  await row(c, "Finish me").getByRole("button", { name: "Mark complete" }).click();
+  await expect(c.getByRole("button", { name: "Completed (1)" })).toBeVisible();
+});
+
+test("a dialog's command sent before the last one answered takes its Undo button away", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Alpha");
+  const c = card(page);
+  await settle(page);
+  await page.keyboard.press("c");
+  await page.getByRole("dialog").getByPlaceholder("Add title").fill("Bravo");
+  const save = await page.getByRole("dialog").getByRole("button", { name: "Save" }).elementHandle();
+  // Not by role: an open dialog hides the rows from those.
+  await page.locator("[data-testid=task-row] [aria-label='Mark complete']").evaluate((complete: HTMLElement, save) => {
+    complete.click();
+    (save as HTMLElement).click();
+  }, save);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(rowTitles(c)).toHaveText(["Bravo"]);
+  await expect(page.getByTestId("snackbar")).toBeHidden({ timeout: 2000 });
 });
 
 test("one snackbar at a time and it hides itself", async ({ freshPage: page }) => {
@@ -451,6 +485,7 @@ test("Undo in the snackbar while an editor is open undoes the toast and keeps th
   await addTask(page, "Other");
   await addTask(page, "Finished");
   const c = card(page);
+  await settle(page); // a row still sliding can leave the pointer between the press and the release
   await row(c, "Finished").getByRole("button", { name: "Mark complete" }).click();
   await expect(snack(page, "Task completed")).toBeVisible();
   await rowTitles(c).filter({ hasText: "Other" }).click();

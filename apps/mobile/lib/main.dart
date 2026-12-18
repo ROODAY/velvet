@@ -23,12 +23,12 @@ import 'src/debug_seed.dart';
 import 'src/debug_sign_in.dart';
 import 'src/platform/platform_info.dart';
 import 'src/push/push_service.dart';
+import 'src/reminders/mark_completed.dart';
 import 'src/reminders/notification_responder.dart';
 import 'src/reminders/notifier.dart';
 import 'src/reminders/permissions.dart';
 import 'src/reminders/reminder_scheduler.dart';
 import 'src/reminders/reschedule.dart';
-import 'src/rust/api/types.dart';
 import 'src/state/clock.dart';
 import 'src/state/device_tz.dart';
 import 'src/state/secret_store.dart';
@@ -220,14 +220,8 @@ Future<void> _start(Directory dir, String deviceZone) async {
       router.push('/task/$id');
     }),
     reschedule: (id) => whenReady((c) => showRescheduleSheet(c, id)),
-    complete: (id) async {
-      // As in runCommand: it ends the Undo offer for an earlier command.
-      dismissUndoSnackbar();
-      await engine.exec(CommandDto.complete(id: id));
-      dismissUndoSnackbar();
-      sync.onLocalEdit();
-      views.refresh();
-    },
+    complete: (id) =>
+        markCompleted(id, engine: engine, sync: sync, views: views),
   );
   debugNotificationResponder = responder;
   final notifier = LocalNotifier(plugin);
@@ -411,7 +405,7 @@ class _VelvetAppState extends State<VelvetApp> {
       return;
     }
     final m = _messenger.currentState;
-    if (m != null) showNote(m, text);
+    if (m != null) unawaited(showNoteAfterUndo(m, text));
   }
 
   /// Leaving Welcome is seen here, however it happens (a sign-in may finish

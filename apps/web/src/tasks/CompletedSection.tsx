@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Box, ButtonBase } from "@mui/material";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
+import { rowHeight } from "./rowHeight";
 import { TaskRow } from "./TaskRow";
+import { VirtualRows } from "./VirtualRows";
 
 /** "Completed (n)", collapsed by default; completed subtasks show flat. */
 export function CompletedSection({ items, today, tz }: { items: TaskItem[]; today: string; tz: string }) {
   const [open, setOpen] = useState(false);
+  const entries = useMemo(() => items.map((item) => ({ key: item.id, estimate: rowHeight(item), item })), [items]);
   if (items.length === 0) return null;
   return (
     <Box>
@@ -19,11 +22,7 @@ export function CompletedSection({ items, today, tz }: { items: TaskItem[]; toda
         Completed ({items.length})
       </ButtonBase>
       {open && (
-        <Box role="list" aria-label="Completed tasks">
-          {items.map((t) => (
-            <TaskRow key={t.id} item={t} depth={0} today={today} tz={tz} />
-          ))}
-        </Box>
+        <VirtualRows label="Completed tasks" entries={entries} render={(e) => <TaskRow item={e.item} depth={0} today={today} tz={tz} />} />
       )}
     </Box>
   );
