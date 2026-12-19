@@ -43,7 +43,7 @@ Building for wasm32 needs clang. On Windows, put the Android NDK's `llvm/prebuil
 
 ## Web app
 
-Prerequisites: Rust (the pinned toolchain installs itself), `wasm-pack`, Node 22+, and clang for the wasm build (see above).
+Prerequisites: Rust (the pinned toolchain installs itself), `wasm-pack`, Node (the version in `.node-version`; fnm and similar tools read it), and clang for the wasm build (see above).
 
 1. Start a sync server: `cargo build -p velvet-server`, then `LISTEN=127.0.0.1:8080 DATA_DIR=<tmp> WEB_URL=http://localhost:5173 SIGNUP=open target/debug/velvet-server` (`SIGNUP=open` lets you create throwaway accounts from the web app).
 2. From `apps/web`, `npm ci`, then either:
@@ -62,7 +62,7 @@ Tests, from `apps/web`:
 
 ## Mobile app (Android)
 
-Prerequisites: Flutter 3.38.6 stable (the version CI uses), the Android SDK with an emulator image, and Rust.
+Prerequisites: Flutter (the version in `apps/mobile/.fvmrc`, which CI uses and fvm reads), the Android SDK with an emulator image, and Rust.
 
 1. Start a sync server on the host: `cargo build -p velvet-server`, then `LISTEN=127.0.0.1:8080 DATA_DIR=<tmp> WEB_URL=http://web.test SIGNUP=open RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 target/debug/velvet-server` (anyone may sign up; the raised limits are for `tool/e2e.sh`, which makes many accounts). The emulator reaches the host at `10.0.2.2:8080`, so sign up on the emulator with the server `http://10.0.2.2:8080`.
 2. Start an emulator (or plug in a device), then from `apps/mobile`: `flutter run`.

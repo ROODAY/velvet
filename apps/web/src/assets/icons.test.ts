@@ -31,6 +31,6 @@ describe("icon font subset", () => {
     const used = usedIcons();
     expect(used.size).toBeGreaterThan(20); // the scan itself works
     const missing = [...used].filter((n) => !listed.has(n));
-    expect(missing, "add these to src/assets/icons.json and run `python -I scripts/subset-icons.py`").toEqual([]);
+    expect(missing, "add these to src/assets/icons.json and run `uv run scripts/subset-icons.py`").toEqual([]);
   });
 });
