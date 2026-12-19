@@ -11,6 +11,7 @@ use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, map_sync_error};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use taskchampion::server::Server;
 use taskchampion::storage::Storage;
 use taskchampion::storage::inmemory::InMemoryStorage;
 use taskchampion::{Operations, Replica, TaskData};
@@ -72,12 +73,13 @@ pub struct RemoteSummary {
 /// opens a [`crate::store::Store`], so it creates no meta record, commits
 /// nothing and uploads nothing, not even to an empty account.
 pub async fn probe_remote(cfg: &SyncConfig) -> Result<RemoteSummary> {
-    let mut server = crate::sync::connect(cfg).await?;
+    probe_remote_on(&mut crate::sync::connect(cfg).await?).await
+}
+
+/// [`probe_remote`] over a server that is already connected.
+pub(crate) async fn probe_remote_on(server: &mut Box<dyn Server>) -> Result<RemoteSummary> {
     let mut replica = Replica::new(InMemoryStorage::new());
-    replica
-        .sync(&mut server, true)
-        .await
-        .map_err(map_sync_error)?;
+    replica.sync(server, true).await.map_err(map_sync_error)?;
     let all = replica.all_task_data().await?;
     Ok(summarize(all.iter().map(|(uuid, data)| {
         let map: HashMap<String, String> =

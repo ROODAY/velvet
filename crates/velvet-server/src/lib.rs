@@ -49,6 +49,11 @@ use uuid::Uuid;
 
 use sync::storage::SyncStorage;
 
+/// After how many versions a device is asked for a snapshot (a phone waits for
+/// half as many again). A new device fetches every version since the last one,
+/// one request each.
+const SNAPSHOT_VERSIONS: u32 = 25;
+
 pub use config::{Config, DEFAULT_DATA_DIR, DEFAULT_LISTEN, Limits, SignupMode};
 pub use push::PUSH_BODY;
 pub use push_store::Registration;
@@ -321,7 +326,13 @@ impl VelvetServer {
                 pusher,
                 events,
                 vapid,
-                sync: Server::new(ServerConfig::default(), sync_storage.clone()),
+                sync: Server::new(
+                    ServerConfig {
+                        snapshot_versions: SNAPSHOT_VERSIONS,
+                        ..ServerConfig::default()
+                    },
+                    sync_storage.clone(),
+                ),
                 sync_storage,
             }),
         })

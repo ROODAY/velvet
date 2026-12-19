@@ -7,6 +7,7 @@
 //! for the count, and the transaction copies the operations it reads out.
 //! The same code works on SQLite, IndexedDB and memory.
 
+use crate::keys::META_UUID;
 use async_trait::async_trait;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
@@ -16,6 +17,9 @@ use taskchampion::Operation;
 use taskchampion::server::VersionId;
 use taskchampion::storage::{Storage, StorageTxn, TaskMap};
 use uuid::Uuid;
+
+/// How many sent operations [`TapTxn::sync_complete`] takes out one by one.
+pub(crate) const REMOVE_AT_MOST: usize = 50;
 
 type TcResult<T> = std::result::Result<T, taskchampion::Error>;
 
@@ -37,6 +41,11 @@ pub(crate) struct Seen {
     /// The last sync to get to its end had nothing to send and pulled
     /// nothing (see [`TapTxn::sync_complete`]).
     pub(crate) idle_sync: AtomicBool,
+    /// Set for a sync that takes an account's data in place of this device's
+    /// settings (see [`TapTxn::drop_settings`]).
+    pub(crate) drops_settings: AtomicBool,
+    /// That sync was refused: there was more here than the settings.
+    pub(crate) holds_more: AtomicBool,
     /// How often every record was read, and a sync was finished.
     #[cfg(test)]
     pub(crate) full_reads: AtomicUsize,
@@ -44,9 +53,10 @@ pub(crate) struct Seen {
     pub(crate) sync_completes: AtomicUsize,
 }
 
-/// Wraps any storage; every call is delegated unchanged, except the end of a
-/// sync that had nothing to do (see [`TapTxn::sync_complete`]) and the working
-/// set, which isn't kept (see [`TapTxn::get_working_set`]).
+/// Wraps any storage; every call is delegated unchanged, except for two things
+/// Velvet never reads, which aren't kept: the operations of earlier syncs (see
+/// [`TapTxn::sync_complete`]) and the working set (see
+/// [`TapTxn::get_working_set`]).
 pub struct Tap<S: Storage> {
     inner: S,
     want: Shared,
@@ -79,6 +89,8 @@ impl<S: Storage> Storage for Tap<S> {
             seen: self.seen.clone(),
             wrote: false,
             all_synced: false,
+            held: Vec::new(),
+            rebuilds_working_set: false,
         }))
     }
 }
@@ -91,6 +103,12 @@ struct TapTxn<'a> {
     wrote: bool,
     /// It read the unsynced operations and there were none.
     all_synced: bool,
+    /// Operations added and not passed on yet. The ones a sync pulled are
+    /// added just before [`TapTxn::sync_complete`], which drops them; anything
+    /// that looks at the operations, and the commit, passes them on.
+    held: Vec<Operation>,
+    /// It read the working set, so it is rebuilding it.
+    rebuilds_working_set: bool,
 }
 
 impl TapTxn<'_> {
@@ -106,6 +124,47 @@ impl TapTxn<'_> {
         if matches!(*want, Want::Armed) {
             *want = Want::Got(ops.to_vec());
         }
+    }
+
+    /// Takes out the settings record of a replica that never synced, with its
+    /// operations, so that TaskChampion finds it empty and starts from the
+    /// server's snapshot. In the sync's own transaction: a sync that fails
+    /// puts them back, and another process can't add anything in between.
+    async fn drop_settings(&mut self) -> TcResult<()> {
+        let ops = self.inner.unsynced_operations().await?;
+        let of_settings = |op: &Operation| match op {
+            Operation::Create { uuid }
+            | Operation::Delete { uuid, .. }
+            | Operation::Update { uuid, .. } => *uuid == META_UUID,
+            Operation::UndoPoint => true,
+        };
+        if !self.inner.base_version().await?.is_nil()
+            || !ops.iter().all(of_settings)
+            || self
+                .inner
+                .all_task_uuids()
+                .await?
+                .iter()
+                .any(|u| *u != META_UUID)
+        {
+            self.seen.holds_more.store(true, Ordering::Relaxed);
+            return Err(taskchampion::Error::Database(
+                "this device holds more than its settings".into(),
+            ));
+        }
+        self.wrote = true;
+        for op in ops.into_iter().rev() {
+            self.inner.remove_operation(op).await?;
+        }
+        self.inner.delete_task(META_UUID).await?;
+        Ok(())
+    }
+
+    async fn pass_on_held(&mut self) -> TcResult<()> {
+        for op in std::mem::take(&mut self.held) {
+            self.inner.add_operation(op).await?;
+        }
+        Ok(())
     }
 }
 
@@ -133,6 +192,10 @@ impl StorageTxn for TapTxn<'_> {
         self.inner.delete_task(uuid).await
     }
     async fn all_tasks(&mut self) -> TcResult<Vec<(Uuid, TaskMap)>> {
+        if self.rebuilds_working_set {
+            // It only looks for tasks to add to the working set.
+            return Ok(Vec::new());
+        }
         #[cfg(test)]
         self.seen.full_reads.fetch_add(1, Ordering::Relaxed);
         self.inner.all_tasks().await
@@ -148,18 +211,21 @@ impl StorageTxn for TapTxn<'_> {
         self.inner.set_base_version(version).await
     }
     async fn get_task_operations(&mut self, uuid: Uuid) -> TcResult<Vec<Operation>> {
+        self.pass_on_held().await?;
         self.inner.get_task_operations(uuid).await
     }
     // TaskChampion 3.2 counts local operations by reading them all, so the
     // copy is taken here; `num_unsynced_operations` below covers a version
     // that counts them directly.
     async fn unsynced_operations(&mut self) -> TcResult<Vec<Operation>> {
+        self.pass_on_held().await?;
         let ops = self.inner.unsynced_operations().await?;
         self.keep(&ops);
         self.all_synced = ops.is_empty();
         Ok(ops)
     }
     async fn num_unsynced_operations(&mut self) -> TcResult<usize> {
+        self.pass_on_held().await?;
         if self.armed() {
             let ops = self.inner.unsynced_operations().await?;
             self.keep(&ops);
@@ -168,25 +234,40 @@ impl StorageTxn for TapTxn<'_> {
     }
     async fn add_operation(&mut self, op: Operation) -> TcResult<()> {
         self.wrote = true;
-        self.inner.add_operation(op).await
+        self.held.push(op);
+        Ok(())
     }
     async fn remove_operation(&mut self, op: Operation) -> TcResult<()> {
         self.wrote = true;
+        self.pass_on_held().await?;
         self.inner.remove_operation(op).await
     }
-    /// Marks every operation as synced and drops those of tasks that are
-    /// gone, which walks the whole history on IndexedDB. With nothing written
-    /// in this sync and no unsynced operation (undo points count), the last
-    /// sync already did both, so it is skipped.
+    /// TaskChampion keeps every operation and marks it as synced here, which
+    /// on IndexedDB writes each one twice and walks the whole history at every
+    /// sync. Nothing needs them: undo after a sync has its own record
+    /// ([`super::undo`]), and a replica that starts from a snapshot has none
+    /// either. So the pulled ones are dropped and the sent ones taken out.
+    /// Operations that earlier versions kept stay, unread.
     async fn sync_complete(&mut self) -> TcResult<()> {
         let idle = self.all_synced && !self.wrote;
         self.seen.idle_sync.store(idle, Ordering::Relaxed);
-        if idle {
+        self.held.clear();
+        if self.all_synced {
             return Ok(());
         }
         #[cfg(test)]
         self.seen.sync_completes.fetch_add(1, Ordering::Relaxed);
-        self.inner.sync_complete().await
+        let sent = self.inner.unsynced_operations().await?;
+        // Taking one out reads them all, so a big upload is marked instead.
+        if sent.len() > REMOVE_AT_MOST {
+            return self.inner.sync_complete().await;
+        }
+        for op in sent.into_iter().rev() {
+            if self.inner.remove_operation(op).await.is_err() {
+                return self.inner.sync_complete().await;
+            }
+        }
+        Ok(())
     }
     /// The working set is Taskwarrior's short numbers for the pending tasks.
     /// Velvet never reads it, and TaskChampion rebuilds it after every sync: on
@@ -194,6 +275,7 @@ impl StorageTxn for TapTxn<'_> {
     /// on a new device with 5,000 tasks. So it always reads as empty, and
     /// nothing is written to it.
     async fn get_working_set(&mut self) -> TcResult<Vec<Option<Uuid>>> {
+        self.rebuilds_working_set = true;
         Ok(vec![None])
     }
     async fn add_to_working_set(&mut self, _: Uuid) -> TcResult<usize> {
@@ -206,9 +288,19 @@ impl StorageTxn for TapTxn<'_> {
         Ok(())
     }
     async fn is_empty(&mut self) -> TcResult<bool> {
+        if self.seen.drops_settings.swap(false, Ordering::Relaxed) {
+            self.pass_on_held().await?;
+            self.drop_settings().await?;
+        }
+        // It reads every task to find out; a replica that synced isn't empty.
+        if !self.inner.base_version().await?.is_nil() {
+            return Ok(false);
+        }
+        self.pass_on_held().await?;
         self.inner.is_empty().await
     }
     async fn commit(&mut self) -> TcResult<()> {
+        self.pass_on_held().await?;
         self.inner.commit().await
     }
 }
@@ -289,6 +381,35 @@ mod tests {
         .await
         .unwrap();
         reads_through(sqlite, &Account::new(&srv).await).await;
+    }
+
+    /// Only the end of a sync makes an operation history: anything else that
+    /// is committed is stored, to be sent later.
+    #[tokio::test]
+    async fn held_operations_survive_a_commit_without_a_sync() {
+        let uuid = uuid::Uuid::new_v4();
+        let op = |p: &str| Operation::Update {
+            uuid,
+            property: p.into(),
+            old_value: None,
+            value: Some("v".into()),
+            timestamp: chrono::Utc::now(),
+        };
+        let (one, two, three) = (op("one"), op("two"), op("three"));
+        let (mut tap, _, _) = super::Tap::new(InMemoryStorage::new());
+        let mut txn = tap.txn().await.unwrap();
+        txn.create_task(uuid).await.unwrap();
+        txn.add_operation(one.clone()).await.unwrap();
+        txn.add_operation(two.clone()).await.unwrap();
+        assert_eq!(txn.num_unsynced_operations().await.unwrap(), 2);
+        txn.remove_operation(two).await.unwrap();
+        txn.add_operation(three.clone()).await.unwrap();
+        txn.commit().await.unwrap();
+        drop(txn);
+        let mut txn = tap.txn().await.unwrap();
+        let want = vec![one, three];
+        assert_eq!(txn.unsynced_operations().await.unwrap(), want);
+        assert_eq!(txn.get_task_operations(uuid).await.unwrap(), want);
     }
 
     #[tokio::test]

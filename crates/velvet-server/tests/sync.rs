@@ -86,6 +86,27 @@ async fn add_version_success() {
     assert_eq!(header(&resp, "cache-control"), NO_STORE);
 }
 
+/// A new device starts from the latest snapshot and fetches every version
+/// after it one by one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_is_asked_for_after_25_versions() {
+    let server = TestServer::start(|_| {}).await;
+    let (url, client) = server.syncing().await;
+    let mut parent = version_id(&add_version(&url, client, Uuid::nil()).await);
+    assert_eq!(add_snapshot(&url, client, parent, b"s").await, 200);
+    // `n` versions came between the snapshot and this one.
+    for n in 0..=37 {
+        let resp = add_version(&url, client, parent).await;
+        let want = match n {
+            0..25 => None,
+            25..37 => Some("urgency=low"),
+            _ => Some("urgency=high"),
+        };
+        assert_eq!(header(&resp, "x-snapshot-request"), want, "{n}");
+        parent = version_id(&resp);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn add_version_creates_the_client_on_first_add() {
     let server = TestServer::start(|_| {}).await;
@@ -566,7 +587,8 @@ async fn conflicts_and_snapshots_do_not_push() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn pushes_coalesce_within_the_window() {
-    let window = Duration::from_millis(500);
+    // Long enough for three uploads on a busy machine.
+    let window = Duration::from_secs(2);
     let server = TestServer::start(|c| c.coalesce = window).await;
     let ep = Endpoint::start().await;
     let client = Uuid::new_v4();

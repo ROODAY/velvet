@@ -284,10 +284,9 @@ test("a sync mid-slide continues from where the rows are", async ({ freshPage: a
   await sync(a);
   const b = await pairedDevice(a);
   try {
-    await addTask(b, "Remote");
     // Every slide here takes SLOW times as long, so the sync (a round trip for each device) surely lands while the
     // rows are still sliding from the local add, and a late frame can't make a step as big as a jump.
-    const SLOW = 4;
+    const SLOW = 8;
     await a.evaluate((k) => {
       const animate = Element.prototype.animate;
       Element.prototype.animate = function (this: Element, frames: Parameters<Element["animate"]>[0], o?: number | KeyframeAnimationOptions) {
@@ -297,6 +296,8 @@ test("a sync mid-slide continues from where the rows are", async ({ freshPage: a
     await track(a);
     await addTask(a, "Local");
     await expect(rowTitles(card(a)).first()).toHaveText("Local");
+    // Only now: b also syncs by itself 2 s after an edit, which on a slow machine came before the local add.
+    await addTask(b, "Remote");
     await sync(b);
     await sync(a);
     await expect(rowTitles(card(a))).toHaveCount(4);
@@ -746,11 +747,13 @@ test("held task deleted by sync", async ({ freshPage: a }) => {
   await sync(a);
   const b = await pairedDevice(a);
   try {
-    // b sends the delete only after the click: the server's push would otherwise have a fetch it first.
-    await exec(b, { DeleteTask: { id: ids.B! } });
     await track(a);
     await circle(card(a), "B").click();
     const at = await clickedAt(a);
+    // b deletes it only once it is completed here: completing a deleted task fails, which ends the hold at once. (And b
+    // syncs by itself 2 s after an edit, so not any earlier.)
+    await expect(a.getByTestId("snackbar")).toHaveText(/Task completed/);
+    await exec(b, { DeleteTask: { id: ids.B! } });
     await sync(b);
     await sync(a);
     const fs = await frames(a, 1000);

@@ -4,7 +4,7 @@
 
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
-use crate::join::{JoinCheck, JoinMode, RemoteSummary, probe_remote};
+use crate::join::{JoinCheck, JoinMode, RemoteSummary};
 use crate::model::{
     ImportReport, ListKey, MetaRecord, MoveTo, NewTask, SortMode, TaskId, TaskPatch,
 };
@@ -366,7 +366,8 @@ impl Engine {
     /// Joins the sync key and syncs, in one step that no other command can
     /// interleave with. `mode` may be `None` only when [`Engine::check_join`]
     /// would say `ask == false` (else `InvalidInput(CHOOSE_JOIN)`);
-    /// when no question is needed it is ignored. On a retry pass the same
+    /// when no question is needed it is ignored, except that `KeepRemote`
+    /// always discards this device's data. On a retry pass the same
     /// `mode` and `last_client_id` as the first call. The caller stores
     /// `last_client_id` (this key's client id) after this succeeds; the core
     /// keeps nothing. A failure leaves this device's data intact, and
@@ -808,7 +809,9 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 let _ = reply.send(out);
             }
             Msg::CheckJoin(cfg, last, reply) => {
-                let _ = reply.send(check_join(&mut store, &cfg, last).await);
+                let out = check_join(&mut store, &cfg, last).await;
+                store.release_connection();
+                let _ = reply.send(out);
             }
             Msg::Join {
                 cfg,
@@ -851,6 +854,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                         return;
                     }
                 }
+                store.release_connection();
                 publish(&store, false);
                 let _ = reply.send(out);
             }
@@ -896,7 +900,7 @@ async fn check_join<S: Storage>(
     cfg: &SyncConfig,
     last: Option<Uuid>,
 ) -> Result<JoinCheck> {
-    let remote = probe_remote(cfg).await?;
+    let remote = store.probe_remote(cfg).await?;
     let (own_has, local_tasks) = store.own_summary(&remote.record_uuids).await?;
     let same_account = last == Some(cfg.client_id);
     Ok(JoinCheck {
@@ -919,7 +923,7 @@ fn inject(fail: Option<&'static str>, at: &str) -> Result<()> {
 /// reopened after a failed wipe).
 ///
 /// Retries: callers pass the same `mode` and `last` again. A mode that is not
-/// needed (no question) is ignored.
+/// needed (no question) is ignored, except `KeepRemote`.
 ///
 /// With `discard` (a `KeepRemote` join while an upload is pending) the
 /// question is not asked: this replica, rebuilt for the upload, is always
@@ -952,7 +956,7 @@ where
         let out = store.sync(cfg).await;
         return (Some(store), out);
     }
-    let remote: RemoteSummary = match probe_remote(cfg).await {
+    let remote: RemoteSummary = match store.probe_remote(cfg).await {
         Ok(r) => r,
         Err(e) => return (Some(store), Err(e)),
     };
@@ -969,8 +973,11 @@ where
         );
     }
     // The question is only asked when both sides have data; otherwise there
-    // is nothing to choose and `mode` is ignored.
-    let mode = if discard.is_some() {
+    // is nothing to choose and `mode` is ignored. Except for keep-remote: what
+    // is here may be older copies of the server's tasks with unsent edits,
+    // which would upload.
+    let keep_remote = mode == Some(JoinMode::KeepRemote) && remote.has_data;
+    let mode = if discard.is_some() || keep_remote {
         Some(JoinMode::KeepRemote)
     } else if remote.has_data && own_has {
         match mode {
@@ -1001,6 +1008,64 @@ where
             fail,
         };
         let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
+        return match reopened {
+            Some(s) => {
+                let out = out.map(|()| changed(&s));
+                (Some(s), out)
+            }
+            None => (
+                None,
+                out.map(|()| SyncOutcome {
+                    changed: true,
+                    sent: false,
+                }),
+            ),
+        };
+    }
+
+    // The account's data replaces what is here: there is nothing here to
+    // keep, or it is to be discarded. TaskChampion then starts from the
+    // server's snapshot instead of replaying every version, and this device's
+    // settings are never sent. Only for an account with current settings: the
+    // steps below also see to one that has none or old ones.
+    let current = |m: &MetaRecord| m.schema == crate::keys::SCHEMA_VERSION;
+    let current = remote.meta.as_ref().is_some_and(current);
+    // Never synced: it happens within the sync, without moving the data aside,
+    // as another process (`velvet add`) may be at work.
+    if current && mode.is_none() && last.is_none() {
+        let synced = match store.holds_only_settings().await {
+            Ok(true) => store.sync_in_place_of_settings(cfg).await,
+            Ok(false) => Ok(None),
+            Err(e) => Err(e),
+        };
+        match synced {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                let out = changed(&store);
+                return (Some(store), Ok(out));
+            }
+            Err(e) => return (Some(store), Err(e)),
+        }
+    }
+    let replaces = match mode {
+        _ if !current => Ok(false),
+        Some(JoinMode::KeepRemote) => Ok(true),
+        Some(_) => Ok(false),
+        None if last.is_none() || own_has => Ok(false),
+        None => store.has_unsynced_ops().await.map(|pending| !pending),
+    };
+    let replaces = match replaces {
+        Ok(r) => r,
+        Err(e) => return (Some(store), Err(e)),
+    };
+    if replaces {
+        let body = Body::Pull { cfg, fail };
+        let (reopened, out) = wipe_store(store, true, make, wipe, body).await;
+        // The rebuilt replica is gone: nothing is pending any more.
+        let out = match (out, discard) {
+            (Ok(()), Some(slot)) => slot.write(None).await,
+            (out, _) => out,
+        };
         return match reopened {
             Some(s) => {
                 let out = out.map(|()| changed(&s));
@@ -1445,6 +1510,13 @@ enum Body<'a> {
         fail: Option<&'static str>,
         counts: &'a mut (usize, usize),
     },
+    /// Take the account's data in place of this device's. As with keep-local,
+    /// a failure rolls back to the original replica; the error stays the
+    /// sync's own.
+    Pull {
+        cfg: &'a SyncConfig,
+        fail: Option<&'static str>,
+    },
 }
 
 /// Exports (if asked), drops the store, wipes the storage, reopens it empty
@@ -1474,6 +1546,12 @@ where
     } else {
         Vec::new()
     };
+    // A rebuild that syncs goes on with this connection.
+    let connection = match body {
+        Body::None => None,
+        _ => store.take_connection(),
+    };
+    let keeps_error = matches!(body, Body::Pull { .. });
     // An open SQLite handle would block moving its file, so close the store
     // first.
     drop(store);
@@ -1483,9 +1561,12 @@ where
         let storage = make().await?;
         let mut fresh = match body {
             // No meta record of its own: nothing may upload on the pull.
-            Body::KeepLocal { .. } | Body::Rejoin { .. } => Store::open_bare(storage, tz).await?,
+            Body::KeepLocal { .. } | Body::Rejoin { .. } | Body::Pull { .. } => {
+                Store::open_bare(storage, tz).await?
+            }
             Body::None => Store::open_readable(storage, tz).await?,
         };
+        fresh.hand_connection(connection);
         match body {
             Body::None => {
                 if keep_data {
@@ -1530,6 +1611,11 @@ where
                 fresh.sync(cfg).await?;
                 inject(fail, "after_push")?;
             }
+            Body::Pull { cfg, fail } => {
+                inject(fail, "after_wipe")?;
+                fresh.sync(cfg).await?;
+                inject(fail, "after_pull")?;
+            }
         }
         // The commit point. If it fails the wipe failed: `fresh` is dropped
         // on the way out and the rollback below runs.
@@ -1562,8 +1648,9 @@ where
                 None => (None, false),
             };
             // A refused rejoin keeps its kind once the replica is back:
-            // callers offer the other choices.
-            if restored && crate::rejoin::is_other_tasks(&e) {
+            // callers offer the other choices. So does a failed pull: they
+            // tell offline from signed out.
+            if restored && (keeps_error || crate::rejoin::is_other_tasks(&e)) {
                 return (back, Err(e));
             }
             let note = if restored {
@@ -3155,8 +3242,7 @@ mod tests {
             let (k, s, s_ids) = account(&srv).await;
             let (_dir, b) = device(sqlite).await;
             add(&b, "mine").await;
-            // The wipe is done (this device's data is discarded, as chosen)
-            // when the sync step fails.
+            // This device's data is only discarded once the account's is here.
             let err = b
                 .join_failing_at(
                     k.config(false),
@@ -3167,7 +3253,7 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(err.to_string().contains("injected"));
-            assert!(live_ids(&b).is_empty());
+            assert_eq!(live_ids(&b).len(), 1);
             b.join(k.config(false), None, Some(JoinMode::KeepRemote))
                 .await
                 .unwrap();
@@ -3189,6 +3275,105 @@ mod tests {
             b.join(k.config(false), Some(other), None).await.unwrap();
             s.sync(k.config(false)).await.unwrap();
             assert_eq!(s.snapshot().tasks[&id].title, "edited");
+        }
+    }
+
+    /// How many versions the account has on the server.
+    #[cfg(feature = "native")]
+    async fn versions(k: &Account) -> usize {
+        use taskchampion::server::GetVersionResult;
+        let mut server = crate::sync::connect(&k.config(false)).await.unwrap();
+        let (mut parent, mut n) = (uuid::Uuid::nil(), 0);
+        while let GetVersionResult::Version { version_id, .. } =
+            server.get_child_version(parent).await.unwrap()
+        {
+            (parent, n) = (version_id, n + 1);
+        }
+        n
+    }
+
+    /// A new device takes the account as it is: it pulls into an empty
+    /// replica, so TaskChampion can start from the server's snapshot, and
+    /// has nothing of its own to send, its default settings included.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_new_device_only_takes() {
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        for sqlite in [false, true] {
+            let (k, s, s_ids) = account(&srv).await;
+            let before = versions(&k).await;
+            let (dir, b) = device(sqlite).await;
+            // Settings alone are not data of its own.
+            b.exec(Command::RenameList {
+                list: ListKey::MyTasks,
+                name: "Mine".into(),
+            })
+            .await
+            .unwrap();
+            assert!(b.join(k.config(false), None, None).await.unwrap().changed);
+            assert_eq!(live_ids(&b), s_ids.iter().map(|t| t.0).collect());
+            assert_eq!(b.snapshot().meta, s.snapshot().meta);
+            assert_eq!(versions(&k).await, before, "sqlite={sqlite}");
+            assert_clean(&dir);
+            // It works as any other device from here on.
+            let mine = add(&b, "from b").await;
+            assert!(b.sync(k.config(false)).await.unwrap().sent);
+            s.sync(k.config(false)).await.unwrap();
+            assert!(live_ids(&s).contains(&mine.0));
+        }
+    }
+
+    /// A deleted task is still a record of this device: it goes along.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_device_with_only_trash_keeps_it() {
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        let (k, s, s_ids) = account(&srv).await;
+        let (_dir, b) = device(true).await;
+        let gone = add(&b, "gone").await;
+        b.exec(Command::DeleteTask { id: gone }).await.unwrap();
+        b.join(k.config(false), None, None).await.unwrap();
+        assert_eq!(live_ids(&b), s_ids.iter().map(|t| t.0).collect());
+        s.sync(k.config(false)).await.unwrap();
+        assert!(s.snapshot().tasks.contains_key(&gone));
+    }
+
+    /// The sign-in also asks a device whose tasks are all on the server
+    /// already (an older key's copy of them). "Keep the server's" then
+    /// discards its unsent edits too, instead of uploading its copies.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn keep_remote_discards_edits_to_tasks_the_server_has() {
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        for sqlite in [false, true] {
+            let (k, s, s_ids) = account(&srv).await;
+            let (_dir, b) = device(sqlite).await;
+            b.join(k.config(false), None, None).await.unwrap();
+            let id = s_ids[0];
+            let title = |e: &Engine| e.snapshot().tasks[&id].title.clone();
+            let before = title(&s);
+            b.exec(Command::UpdateTask {
+                id,
+                patch: crate::TaskPatch {
+                    title: Some("old copy".into()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+            let last = Some(Uuid::new_v4());
+            b.join(k.config(false), last, Some(JoinMode::KeepRemote))
+                .await
+                .unwrap();
+            assert_eq!(title(&b), before, "sqlite={sqlite}");
+            s.sync(k.config(false)).await.unwrap();
+            assert_eq!(title(&s), before, "sqlite={sqlite}");
         }
     }
 
