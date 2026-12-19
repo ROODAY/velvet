@@ -270,20 +270,23 @@ test("completed section collapsed with count", async ({ freshPage: page }) => {
   await expect(c.getByRole("button", { name: /Completed/ })).toHaveCount(0);
 });
 
-test("repeating task completes with reappear message and Next chip", async ({ freshPage: page }) => {
+test("completing a repeating task shows the next one at once and names its date", async ({ freshPage: page }) => {
   await openApp(page);
   const today = ymd(new Date());
   await addTask(page, "Water plants", { when: { AllDay: today }, repeat: daily });
   const c = card(page);
   await expect(row(c, "Water plants").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
   await row(c, "Water plants").getByRole("button", { name: "Mark complete" }).click();
-  await expect(snack(page, "Task completed and will reappear on its next scheduled day")).toBeVisible();
-  await expect(rows(c)).toHaveCount(0);
+  await expect(snack(page, "Task completed. Next: Tomorrow")).toBeVisible();
+  await expect(c.getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Tomorrow");
   await c.getByRole("button", { name: "Completed (1)" }).click();
-  await expect(row(c, "Water plants").getByTestId("next-chip").getByTestId("chip-label")).toHaveText("Next: Tomorrow");
+  await expect(c.getByTestId("next-chip").getByTestId("chip-label")).toHaveText("Next: Tomorrow");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(rows(c)).toHaveCount(1);
+  await expect(c.getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
 });
 
-test("successor appears after midnight", async ({ freshPage: page }) => {
+test("the next occurrence is due today after midnight", async ({ freshPage: page }) => {
   // The core stamps a completion with the real clock, and a repeat's next instance is the first one after that
   // (Taskwarrior's fixed+ rule), so the days here are the real today and tomorrow.
   const today = new Date();
@@ -302,7 +305,7 @@ test("successor appears after midnight", async ({ freshPage: page }) => {
   const c = card(page);
   await expect(row(c, "Daily").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
   await row(c, "Daily").getByRole("button", { name: "Mark complete" }).click();
-  await expect(rows(c)).toHaveCount(0);
+  await expect(row(c, "Daily").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Tomorrow");
   await setNow(at(0, 1, 1));
   await expect(rowTitles(c)).toHaveText(["Daily"]);
   await expect(row(c, "Daily").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");

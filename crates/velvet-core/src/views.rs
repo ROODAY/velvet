@@ -144,17 +144,18 @@ fn when_date(when: &When, tz: Tz) -> NaiveDate {
 }
 
 /// An open task kept out of the lists: one still waiting (`wait` after `now`;
-/// equal counts as passed), or a later instance of a repeating task
-/// (`iter_count` past 1) whose day has not come yet. Completing an instance
-/// creates the next one at once; it stays out of the lists until its day. The
-/// first instance shows whatever its date.
-fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
-    own_hidden(index, t, today, now)
+/// equal counts as passed), or one its series has moved past.
+fn hidden(index: &Index, t: &TaskRecord, now: DateTime<Utc>) -> bool {
+    waiting(t, now)
         || superseded(index, t)
         // A subtask goes with its parent: the whole family waits together.
         || t.parent
             .and_then(|p| index.tasks.get(&p))
-            .is_some_and(|p| own_hidden(index, p, today, now))
+            .is_some_and(|p| waiting(p, now))
+}
+
+fn waiting(t: &TaskRecord, now: DateTime<Utc>) -> bool {
+    t.status == TaskStatus::Open && t.wait.is_some_and(|w| w > now)
 }
 
 /// Every later instance of the series of `id` that is stored, in order.
@@ -172,16 +173,6 @@ pub(crate) fn superseded(index: &Index, t: &TaskRecord) -> bool {
         && later_instances(index, t.id).any(|l| l.status != TaskStatus::Deleted)
 }
 
-fn own_hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
-    t.status == TaskStatus::Open
-        && (t.wait.is_some_and(|w| w > now)
-            || (t.iter.is_some()
-                && t.iter_count > 1
-                && t.when
-                    .as_ref()
-                    .is_some_and(|w| when_date(w, index.tz) > today)))
-}
-
 fn summarize(e: &Entry, open_count: usize) -> ListSummary {
     ListSummary {
         key: e.key.clone(),
@@ -193,11 +184,11 @@ fn summarize(e: &Entry, open_count: usize) -> ListSummary {
 
 /// One pass over the tasks counts the visible open ones per list; the cost is
 /// linear in tasks plus lists.
-pub fn lists(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<ListSummary> {
+pub fn lists(index: &Index, _today: NaiveDate, now: DateTime<Utc>) -> Vec<ListSummary> {
     let mt = my_tasks_norm(index);
     let mut counts: HashMap<Norm, usize> = HashMap::new();
     for t in index.tasks.values() {
-        if t.status == TaskStatus::Open && !hidden(index, t, today, now) {
+        if t.status == TaskStatus::Open && !hidden(index, t, now) {
             *counts.entry(norm_with(&mt, &t.list)).or_default() += 1;
         }
     }
@@ -350,7 +341,7 @@ fn entry_view(
     let open: Vec<&TaskRecord> = in_list
         .iter()
         .copied()
-        .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, today, now))
+        .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, now))
         .collect();
     let summary = summarize(entry, open.len());
 
@@ -452,12 +443,12 @@ fn entry_view(
     }
 }
 
-pub fn starred_view(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<TaskItem> {
+pub fn starred_view(index: &Index, _today: NaiveDate, now: DateTime<Utc>) -> Vec<TaskItem> {
     let mut v: Vec<&TaskRecord> = index
         .tasks
         .values()
         .filter(|t| {
-            t.status == TaskStatus::Open && t.starred_at.is_some() && !hidden(index, t, today, now)
+            t.status == TaskStatus::Open && t.starred_at.is_some() && !hidden(index, t, now)
         })
         .collect();
     v.sort_by(|a, b| {
@@ -502,11 +493,6 @@ pub fn reminders(
             {
                 return None;
             }
-            // A repeat successor is hidden from views until its day, but its
-            // reminder fires on time, so `hidden` is deliberately not consulted
-            // here: judged at the task's own fire date it can never be true
-            // (the fire date is the task's date, or later in a DST gap). `wait` is the
-            // exception, handled above.
             (from <= fire_at && fire_at < to).then(|| Reminder {
                 task: t.id,
                 title: t.title.clone(),
@@ -1360,55 +1346,41 @@ mod tests {
     }
 
     #[test]
-    fn later_instance_hidden_until_its_day() {
-        let idx = later_instance(Some("FREQ=DAILY;INTERVAL=1"), 2);
-        assert_eq!(open_count(&idx, date(9)), 0);
-        assert_eq!(lists(&idx, date(9), nn())[0].open_count, 0);
-        assert_eq!(open_count(&idx, date(10)), 1);
-    }
-
-    #[test]
-    fn first_instance_and_plain_tasks_show_whatever_their_date() {
-        let first = later_instance(Some("FREQ=DAILY;INTERVAL=1"), 1);
-        assert_eq!(open_count(&first, date(5)), 1);
-        // Without an `iter` the count means nothing.
-        let plain = later_instance(None, 2);
-        assert_eq!(open_count(&plain, date(5)), 1);
+    fn every_instance_shows_whatever_its_date() {
+        for count in [1, 2] {
+            let idx = later_instance(Some("FREQ=DAILY;INTERVAL=1"), count);
+            assert_eq!(open_count(&idx, date(5)), 1);
+            assert_eq!(lists(&idx, date(5), nn())[0].open_count, 1);
+        }
     }
 
     #[tokio::test]
-    async fn successor_hidden_until_its_day() {
+    async fn successor_shows_at_once_in_the_same_place() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
-        let id = s
-            .add_task(NewTask {
-                list: ListKey::MyTasks,
-                parent: None,
-                title: "water".into(),
-                details: String::new(),
-                when: Some(When::AllDay(far(3))),
-                deadline: None,
-                starred: true,
-                repeat: Some(daily()),
-            })
-            .await
-            .unwrap();
+        let new = |title: &str, repeat| NewTask {
+            list: ListKey::MyTasks,
+            parent: None,
+            title: title.into(),
+            details: String::new(),
+            when: Some(When::AllDay(far(3))),
+            deadline: None,
+            starred: true,
+            repeat,
+        };
+        s.add_task(new("below", None)).await.unwrap();
+        let id = s.add_task(new("water", Some(daily()))).await.unwrap();
+        s.add_task(new("above", None)).await.unwrap();
         let succ = s.complete(id).await.unwrap().unwrap();
 
         let v = list_view(s.index(), &ListKey::MyTasks, far(3), nn()).unwrap();
-        assert!(v.open.is_empty());
-        assert_eq!(v.list.open_count, 0);
-        assert_eq!(lists(s.index(), far(3), nn())[0].open_count, 0);
-        assert!(starred_view(s.index(), far(3), nn()).is_empty());
+        assert_eq!(titles(&v), ["above", "water", "below"]);
+        assert_eq!(v.open[1].task.id, succ);
+        assert_eq!(v.open[1].task.when, Some(When::AllDay(far(4))));
+        assert_eq!(v.list.open_count, 3);
+        assert_eq!(lists(s.index(), far(3), nn())[0].open_count, 3);
+        assert_eq!(starred_view(s.index(), far(3), nn()).len(), 3);
         assert_eq!(v.completed.len(), 1);
         assert_eq!(v.completed[0].next, Some(When::AllDay(far(4))));
-        // The successor itself is still reachable by id.
-        assert_eq!(task_lookup_id(s.index(), succ).unwrap().next, None);
-
-        let v = list_view(s.index(), &ListKey::MyTasks, far(4), nn()).unwrap();
-        assert_eq!(v.open.len(), 1);
-        assert_eq!(v.open[0].task.id, succ);
-        assert_eq!(v.list.open_count, 1);
-        assert_eq!(starred_view(s.index(), far(4), nn()).len(), 1);
     }
 
     #[tokio::test]
@@ -1475,10 +1447,6 @@ mod tests {
             Some("every monday")
         );
         assert_eq!(super::task(&idx, TaskId(u(2))).unwrap().repeat_text, None);
-    }
-
-    fn task_lookup_id(idx: &Index, id: TaskId) -> Option<TaskItem> {
-        super::task(idx, id)
     }
 
     #[test]
