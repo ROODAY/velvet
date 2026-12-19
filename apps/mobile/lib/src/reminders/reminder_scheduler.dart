@@ -165,7 +165,7 @@ class ReminderScheduler {
           notificationId(f.key),
           f.late_ ? lateTitle(r.title) : r.title,
           null,
-          r.task,
+          reminderPayload(r.task, r.fireAt),
           allDay: r.allDay,
         );
         shown[f.key] = r.fireAt;
@@ -205,7 +205,7 @@ class ReminderScheduler {
         notificationId(key),
         r.title,
         null,
-        r.task,
+        reminderPayload(r.task, r.fireAt),
         DateTime.fromMillisecondsSinceEpoch(nowMs + t.inMs, isUtc: true),
         exact: exact,
         allDay: r.allDay,

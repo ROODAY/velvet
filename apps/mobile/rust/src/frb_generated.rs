@@ -2268,34 +2268,42 @@ impl SseDecode for crate::api::types::CommandDto {
             }
             9 => {
                 let mut var_id = <String>::sse_decode(deserializer);
-                return crate::api::types::CommandDto::Uncomplete { id: var_id };
+                let mut var_fireAt = <i64>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::CompleteReminded {
+                    id: var_id,
+                    fire_at: var_fireAt,
+                };
             }
             10 => {
                 let mut var_id = <String>::sse_decode(deserializer);
-                return crate::api::types::CommandDto::DeleteTask { id: var_id };
+                return crate::api::types::CommandDto::Uncomplete { id: var_id };
             }
             11 => {
+                let mut var_id = <String>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::DeleteTask { id: var_id };
+            }
+            12 => {
                 let mut var_list = <crate::api::types::ListKeyDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::DeleteCompleted { list: var_list };
             }
-            12 => {
+            13 => {
                 return crate::api::types::CommandDto::Undo;
             }
-            13 => {
+            14 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::ImportGoogle { json: var_json };
             }
-            14 => {
+            15 => {
                 return crate::api::types::CommandDto::ExportJson;
             }
-            15 => {
+            16 => {
                 return crate::api::types::CommandDto::ExportTaskwarrior;
             }
-            16 => {
+            17 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::PreviewTaskwarriorImport { json: var_json };
             }
-            17 => {
+            18 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::ImportTaskwarrior { json: var_json };
             }
@@ -3621,26 +3629,32 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::CommandDto {
             crate::api::types::CommandDto::Complete { id } => {
                 [8.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::types::CommandDto::CompleteReminded { id, fire_at } => [
+                9.into_dart(),
+                id.into_into_dart().into_dart(),
+                fire_at.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::types::CommandDto::Uncomplete { id } => {
-                [9.into_dart(), id.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::types::CommandDto::DeleteTask { id } => {
                 [10.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::types::CommandDto::DeleteTask { id } => {
+                [11.into_dart(), id.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::types::CommandDto::DeleteCompleted { list } => {
-                [11.into_dart(), list.into_into_dart().into_dart()].into_dart()
+                [12.into_dart(), list.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::CommandDto::Undo => [12.into_dart()].into_dart(),
+            crate::api::types::CommandDto::Undo => [13.into_dart()].into_dart(),
             crate::api::types::CommandDto::ImportGoogle { json } => {
-                [13.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [14.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::CommandDto::ExportJson => [14.into_dart()].into_dart(),
-            crate::api::types::CommandDto::ExportTaskwarrior => [15.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportJson => [15.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportTaskwarrior => [16.into_dart()].into_dart(),
             crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
-                [16.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [17.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::ImportTaskwarrior { json } => {
-                [17.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [18.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -4832,37 +4846,42 @@ impl SseEncode for crate::api::types::CommandDto {
                 <i32>::sse_encode(8, serializer);
                 <String>::sse_encode(id, serializer);
             }
-            crate::api::types::CommandDto::Uncomplete { id } => {
+            crate::api::types::CommandDto::CompleteReminded { id, fire_at } => {
                 <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(id, serializer);
+                <i64>::sse_encode(fire_at, serializer);
             }
-            crate::api::types::CommandDto::DeleteTask { id } => {
+            crate::api::types::CommandDto::Uncomplete { id } => {
                 <i32>::sse_encode(10, serializer);
                 <String>::sse_encode(id, serializer);
             }
-            crate::api::types::CommandDto::DeleteCompleted { list } => {
+            crate::api::types::CommandDto::DeleteTask { id } => {
                 <i32>::sse_encode(11, serializer);
+                <String>::sse_encode(id, serializer);
+            }
+            crate::api::types::CommandDto::DeleteCompleted { list } => {
+                <i32>::sse_encode(12, serializer);
                 <crate::api::types::ListKeyDto>::sse_encode(list, serializer);
             }
             crate::api::types::CommandDto::Undo => {
-                <i32>::sse_encode(12, serializer);
+                <i32>::sse_encode(13, serializer);
             }
             crate::api::types::CommandDto::ImportGoogle { json } => {
-                <i32>::sse_encode(13, serializer);
+                <i32>::sse_encode(14, serializer);
                 <String>::sse_encode(json, serializer);
             }
             crate::api::types::CommandDto::ExportJson => {
-                <i32>::sse_encode(14, serializer);
-            }
-            crate::api::types::CommandDto::ExportTaskwarrior => {
                 <i32>::sse_encode(15, serializer);
             }
-            crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
+            crate::api::types::CommandDto::ExportTaskwarrior => {
                 <i32>::sse_encode(16, serializer);
+            }
+            crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
+                <i32>::sse_encode(17, serializer);
                 <String>::sse_encode(json, serializer);
             }
             crate::api::types::CommandDto::ImportTaskwarrior { json } => {
-                <i32>::sse_encode(17, serializer);
+                <i32>::sse_encode(18, serializer);
                 <String>::sse_encode(json, serializer);
             }
             _ => {

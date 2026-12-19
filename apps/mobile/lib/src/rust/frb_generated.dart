@@ -2333,26 +2333,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 8:
         return CommandDto_Complete(id: dco_decode_String(raw[1]));
       case 9:
-        return CommandDto_Uncomplete(id: dco_decode_String(raw[1]));
+        return CommandDto_CompleteReminded(
+          id: dco_decode_String(raw[1]),
+          fireAt: dco_decode_i_64(raw[2]),
+        );
       case 10:
-        return CommandDto_DeleteTask(id: dco_decode_String(raw[1]));
+        return CommandDto_Uncomplete(id: dco_decode_String(raw[1]));
       case 11:
+        return CommandDto_DeleteTask(id: dco_decode_String(raw[1]));
+      case 12:
         return CommandDto_DeleteCompleted(
           list: dco_decode_box_autoadd_list_key_dto(raw[1]),
         );
-      case 12:
-        return CommandDto_Undo();
       case 13:
-        return CommandDto_ImportGoogle(json: dco_decode_String(raw[1]));
+        return CommandDto_Undo();
       case 14:
-        return CommandDto_ExportJson();
+        return CommandDto_ImportGoogle(json: dco_decode_String(raw[1]));
       case 15:
-        return CommandDto_ExportTaskwarrior();
+        return CommandDto_ExportJson();
       case 16:
+        return CommandDto_ExportTaskwarrior();
+      case 17:
         return CommandDto_PreviewTaskwarriorImport(
           json: dco_decode_String(raw[1]),
         );
-      case 17:
+      case 18:
         return CommandDto_ImportTaskwarrior(json: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -3416,26 +3421,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return CommandDto_Complete(id: var_id);
       case 9:
         var var_id = sse_decode_String(deserializer);
-        return CommandDto_Uncomplete(id: var_id);
+        var var_fireAt = sse_decode_i_64(deserializer);
+        return CommandDto_CompleteReminded(id: var_id, fireAt: var_fireAt);
       case 10:
         var var_id = sse_decode_String(deserializer);
-        return CommandDto_DeleteTask(id: var_id);
+        return CommandDto_Uncomplete(id: var_id);
       case 11:
+        var var_id = sse_decode_String(deserializer);
+        return CommandDto_DeleteTask(id: var_id);
+      case 12:
         var var_list = sse_decode_box_autoadd_list_key_dto(deserializer);
         return CommandDto_DeleteCompleted(list: var_list);
-      case 12:
-        return CommandDto_Undo();
       case 13:
+        return CommandDto_Undo();
+      case 14:
         var var_json = sse_decode_String(deserializer);
         return CommandDto_ImportGoogle(json: var_json);
-      case 14:
-        return CommandDto_ExportJson();
       case 15:
-        return CommandDto_ExportTaskwarrior();
+        return CommandDto_ExportJson();
       case 16:
+        return CommandDto_ExportTaskwarrior();
+      case 17:
         var var_json = sse_decode_String(deserializer);
         return CommandDto_PreviewTaskwarriorImport(json: var_json);
-      case 17:
+      case 18:
         var var_json = sse_decode_String(deserializer);
         return CommandDto_ImportTaskwarrior(json: var_json);
       default:
@@ -4727,29 +4736,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case CommandDto_Complete(id: final id):
         sse_encode_i_32(8, serializer);
         sse_encode_String(id, serializer);
-      case CommandDto_Uncomplete(id: final id):
+      case CommandDto_CompleteReminded(id: final id, fireAt: final fireAt):
         sse_encode_i_32(9, serializer);
         sse_encode_String(id, serializer);
-      case CommandDto_DeleteTask(id: final id):
+        sse_encode_i_64(fireAt, serializer);
+      case CommandDto_Uncomplete(id: final id):
         sse_encode_i_32(10, serializer);
         sse_encode_String(id, serializer);
-      case CommandDto_DeleteCompleted(list: final list):
+      case CommandDto_DeleteTask(id: final id):
         sse_encode_i_32(11, serializer);
+        sse_encode_String(id, serializer);
+      case CommandDto_DeleteCompleted(list: final list):
+        sse_encode_i_32(12, serializer);
         sse_encode_box_autoadd_list_key_dto(list, serializer);
       case CommandDto_Undo():
-        sse_encode_i_32(12, serializer);
-      case CommandDto_ImportGoogle(json: final json):
         sse_encode_i_32(13, serializer);
+      case CommandDto_ImportGoogle(json: final json):
+        sse_encode_i_32(14, serializer);
         sse_encode_String(json, serializer);
       case CommandDto_ExportJson():
-        sse_encode_i_32(14, serializer);
-      case CommandDto_ExportTaskwarrior():
         sse_encode_i_32(15, serializer);
-      case CommandDto_PreviewTaskwarriorImport(json: final json):
+      case CommandDto_ExportTaskwarrior():
         sse_encode_i_32(16, serializer);
+      case CommandDto_PreviewTaskwarriorImport(json: final json):
+        sse_encode_i_32(17, serializer);
         sse_encode_String(json, serializer);
       case CommandDto_ImportTaskwarrior(json: final json):
-        sse_encode_i_32(17, serializer);
+        sse_encode_i_32(18, serializer);
         sse_encode_String(json, serializer);
     }
   }

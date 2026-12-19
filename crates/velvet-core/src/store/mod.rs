@@ -49,6 +49,8 @@ pub struct Store<S: Storage> {
     /// The connection of the last sync, if that went through.
     connection: Option<Connection>,
     history: undo::History,
+    /// Added to the clock; zero but in tests.
+    clock_offset: chrono::Duration,
 }
 
 impl<S: Storage> Store<S> {
@@ -94,6 +96,7 @@ impl<S: Storage> Store<S> {
             keep_connection: cfg!(target_arch = "wasm32"),
             connection: None,
             history: undo::History::new(),
+            clock_offset: chrono::Duration::zero(),
         };
         // Checked before anything is written, expiry included.
         let all = store.all_data().await?;
@@ -146,7 +149,19 @@ impl<S: Storage> Store<S> {
 
     /// Today's date in the store's time zone.
     pub(crate) fn today(&self) -> chrono::NaiveDate {
-        chrono::Utc::now().with_timezone(&self.tz).date_naive()
+        self.now().with_timezone(&self.tz).date_naive()
+    }
+
+    #[doc(hidden)]
+    pub fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        chrono::Utc::now() + self.clock_offset
+    }
+
+    /// For tests: this device's clock runs ahead by `offset`, or behind. What
+    /// it changes is stamped with that time too, as a sync compares it.
+    #[doc(hidden)]
+    pub fn set_clock_offset(&mut self, offset: chrono::Duration) {
+        self.clock_offset = offset;
     }
 
     /// What `cfg`'s account holds on its server. The connection is left for
@@ -339,6 +354,13 @@ impl<S: Storage> Store<S> {
             return Ok(());
         }
         let mut ops = ops;
+        if !self.clock_offset.is_zero() {
+            for op in &mut ops {
+                if let Operation::Update { timestamp, .. } = op {
+                    *timestamp += self.clock_offset;
+                }
+            }
+        }
         self.stamp_modified(&mut ops).await?;
         let step = match ops.first() {
             Some(Operation::UndoPoint) if import => Some(undo::Step::import(&ops)),
@@ -386,7 +408,7 @@ impl<S: Storage> Store<S> {
                 current.insert(*uuid, data.and_then(|d| d.get(MODIFIED).map(String::from)));
             }
         }
-        let now = chrono::Utc::now();
+        let now = self.now();
         let stamp = encode_ts(now);
         for uuid in touched {
             let old_value = current.remove(&uuid).flatten();

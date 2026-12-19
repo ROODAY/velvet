@@ -307,6 +307,38 @@ test("a timed task turns red when its time passes, with no reload", async ({ fre
   expect(red[0]).toBeGreaterThan(red[2]! + 80);
 });
 
+test("a missed repeat moves on to its current occurrence", async ({ freshPage: page }) => {
+  // On the real clock, which the core completes by.
+  const day = (n: number) => {
+    const d = new Date();
+    return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
+  };
+  await openApp(page);
+  await addTask(page, "Daily", { when: { AllDay: day(-3) }, repeat: daily });
+  await addTask(page, "Weekly", { when: { AllDay: day(-3) }, repeat: { ...daily, freq: "Weekly" } });
+  const c = card(page);
+  const chip = (title: string) => row(c, title).getByTestId("date-chip");
+  const label = (title: string) => chip(title).getByTestId("chip-label");
+  await expect(label("Daily")).toHaveText("Today");
+  await expect(chip("Daily")).not.toContainText("Overdue");
+  // Its next day hasn't come: the missed one stays, in red.
+  await expect(chip("Weekly")).toContainText("Overdue");
+
+  await row(c, "Daily").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snack(page, "Task completed. Next: Tomorrow")).toBeVisible();
+  await expect(label("Daily")).toHaveText("Tomorrow");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(label("Daily")).toHaveText("Today");
+
+  // A day later, with the page open.
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  await page.clock.setFixedTime(tomorrow);
+  await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), tomorrow.getTime());
+  await expect(label("Daily")).toHaveText("Today");
+  await expect(chip("Daily")).not.toContainText("Overdue");
+});
+
 test("the next occurrence is due today after midnight", async ({ freshPage: page }) => {
   // The core stamps a completion with the real clock, and a repeat's next instance is the first one after that
   // (Taskwarrior's fixed+ rule), so the days here are the real today and tomorrow.

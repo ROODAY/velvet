@@ -318,7 +318,7 @@ impl<S: Storage> Store<S> {
         if !self.unchanged_since(&changes, empty_lists, revived, &stored) {
             return Ok(false);
         }
-        let now = chrono::Utc::now();
+        let now = self.now();
         let mut ops = Operations::new();
         for (uuid, change) in &changes {
             let Some(data) = stored.get_mut(uuid) else {

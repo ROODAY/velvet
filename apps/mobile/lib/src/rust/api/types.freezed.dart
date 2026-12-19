@@ -55,7 +55,7 @@ extension CommandDtoPatterns on CommandDto {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommandDto_CreateList value)?  createList,TResult Function( CommandDto_RenameList value)?  renameList,TResult Function( CommandDto_DeleteList value)?  deleteList,TResult Function( CommandDto_MoveList value)?  moveList,TResult Function( CommandDto_SetListSort value)?  setListSort,TResult Function( CommandDto_AddTask value)?  addTask,TResult Function( CommandDto_UpdateTask value)?  updateTask,TResult Function( CommandDto_MoveTask value)?  moveTask,TResult Function( CommandDto_Complete value)?  complete,TResult Function( CommandDto_Uncomplete value)?  uncomplete,TResult Function( CommandDto_DeleteTask value)?  deleteTask,TResult Function( CommandDto_DeleteCompleted value)?  deleteCompleted,TResult Function( CommandDto_Undo value)?  undo,TResult Function( CommandDto_ImportGoogle value)?  importGoogle,TResult Function( CommandDto_ExportJson value)?  exportJson,TResult Function( CommandDto_ExportTaskwarrior value)?  exportTaskwarrior,TResult Function( CommandDto_PreviewTaskwarriorImport value)?  previewTaskwarriorImport,TResult Function( CommandDto_ImportTaskwarrior value)?  importTaskwarrior,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommandDto_CreateList value)?  createList,TResult Function( CommandDto_RenameList value)?  renameList,TResult Function( CommandDto_DeleteList value)?  deleteList,TResult Function( CommandDto_MoveList value)?  moveList,TResult Function( CommandDto_SetListSort value)?  setListSort,TResult Function( CommandDto_AddTask value)?  addTask,TResult Function( CommandDto_UpdateTask value)?  updateTask,TResult Function( CommandDto_MoveTask value)?  moveTask,TResult Function( CommandDto_Complete value)?  complete,TResult Function( CommandDto_CompleteReminded value)?  completeReminded,TResult Function( CommandDto_Uncomplete value)?  uncomplete,TResult Function( CommandDto_DeleteTask value)?  deleteTask,TResult Function( CommandDto_DeleteCompleted value)?  deleteCompleted,TResult Function( CommandDto_Undo value)?  undo,TResult Function( CommandDto_ImportGoogle value)?  importGoogle,TResult Function( CommandDto_ExportJson value)?  exportJson,TResult Function( CommandDto_ExportTaskwarrior value)?  exportTaskwarrior,TResult Function( CommandDto_PreviewTaskwarriorImport value)?  previewTaskwarriorImport,TResult Function( CommandDto_ImportTaskwarrior value)?  importTaskwarrior,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CommandDto_CreateList() when createList != null:
@@ -67,7 +67,8 @@ return setListSort(_that);case CommandDto_AddTask() when addTask != null:
 return addTask(_that);case CommandDto_UpdateTask() when updateTask != null:
 return updateTask(_that);case CommandDto_MoveTask() when moveTask != null:
 return moveTask(_that);case CommandDto_Complete() when complete != null:
-return complete(_that);case CommandDto_Uncomplete() when uncomplete != null:
+return complete(_that);case CommandDto_CompleteReminded() when completeReminded != null:
+return completeReminded(_that);case CommandDto_Uncomplete() when uncomplete != null:
 return uncomplete(_that);case CommandDto_DeleteTask() when deleteTask != null:
 return deleteTask(_that);case CommandDto_DeleteCompleted() when deleteCompleted != null:
 return deleteCompleted(_that);case CommandDto_Undo() when undo != null:
@@ -94,7 +95,7 @@ return importTaskwarrior(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommandDto_CreateList value)  createList,required TResult Function( CommandDto_RenameList value)  renameList,required TResult Function( CommandDto_DeleteList value)  deleteList,required TResult Function( CommandDto_MoveList value)  moveList,required TResult Function( CommandDto_SetListSort value)  setListSort,required TResult Function( CommandDto_AddTask value)  addTask,required TResult Function( CommandDto_UpdateTask value)  updateTask,required TResult Function( CommandDto_MoveTask value)  moveTask,required TResult Function( CommandDto_Complete value)  complete,required TResult Function( CommandDto_Uncomplete value)  uncomplete,required TResult Function( CommandDto_DeleteTask value)  deleteTask,required TResult Function( CommandDto_DeleteCompleted value)  deleteCompleted,required TResult Function( CommandDto_Undo value)  undo,required TResult Function( CommandDto_ImportGoogle value)  importGoogle,required TResult Function( CommandDto_ExportJson value)  exportJson,required TResult Function( CommandDto_ExportTaskwarrior value)  exportTaskwarrior,required TResult Function( CommandDto_PreviewTaskwarriorImport value)  previewTaskwarriorImport,required TResult Function( CommandDto_ImportTaskwarrior value)  importTaskwarrior,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommandDto_CreateList value)  createList,required TResult Function( CommandDto_RenameList value)  renameList,required TResult Function( CommandDto_DeleteList value)  deleteList,required TResult Function( CommandDto_MoveList value)  moveList,required TResult Function( CommandDto_SetListSort value)  setListSort,required TResult Function( CommandDto_AddTask value)  addTask,required TResult Function( CommandDto_UpdateTask value)  updateTask,required TResult Function( CommandDto_MoveTask value)  moveTask,required TResult Function( CommandDto_Complete value)  complete,required TResult Function( CommandDto_CompleteReminded value)  completeReminded,required TResult Function( CommandDto_Uncomplete value)  uncomplete,required TResult Function( CommandDto_DeleteTask value)  deleteTask,required TResult Function( CommandDto_DeleteCompleted value)  deleteCompleted,required TResult Function( CommandDto_Undo value)  undo,required TResult Function( CommandDto_ImportGoogle value)  importGoogle,required TResult Function( CommandDto_ExportJson value)  exportJson,required TResult Function( CommandDto_ExportTaskwarrior value)  exportTaskwarrior,required TResult Function( CommandDto_PreviewTaskwarriorImport value)  previewTaskwarriorImport,required TResult Function( CommandDto_ImportTaskwarrior value)  importTaskwarrior,}){
 final _that = this;
 switch (_that) {
 case CommandDto_CreateList():
@@ -106,7 +107,8 @@ return setListSort(_that);case CommandDto_AddTask():
 return addTask(_that);case CommandDto_UpdateTask():
 return updateTask(_that);case CommandDto_MoveTask():
 return moveTask(_that);case CommandDto_Complete():
-return complete(_that);case CommandDto_Uncomplete():
+return complete(_that);case CommandDto_CompleteReminded():
+return completeReminded(_that);case CommandDto_Uncomplete():
 return uncomplete(_that);case CommandDto_DeleteTask():
 return deleteTask(_that);case CommandDto_DeleteCompleted():
 return deleteCompleted(_that);case CommandDto_Undo():
@@ -129,7 +131,7 @@ return importTaskwarrior(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommandDto_CreateList value)?  createList,TResult? Function( CommandDto_RenameList value)?  renameList,TResult? Function( CommandDto_DeleteList value)?  deleteList,TResult? Function( CommandDto_MoveList value)?  moveList,TResult? Function( CommandDto_SetListSort value)?  setListSort,TResult? Function( CommandDto_AddTask value)?  addTask,TResult? Function( CommandDto_UpdateTask value)?  updateTask,TResult? Function( CommandDto_MoveTask value)?  moveTask,TResult? Function( CommandDto_Complete value)?  complete,TResult? Function( CommandDto_Uncomplete value)?  uncomplete,TResult? Function( CommandDto_DeleteTask value)?  deleteTask,TResult? Function( CommandDto_DeleteCompleted value)?  deleteCompleted,TResult? Function( CommandDto_Undo value)?  undo,TResult? Function( CommandDto_ImportGoogle value)?  importGoogle,TResult? Function( CommandDto_ExportJson value)?  exportJson,TResult? Function( CommandDto_ExportTaskwarrior value)?  exportTaskwarrior,TResult? Function( CommandDto_PreviewTaskwarriorImport value)?  previewTaskwarriorImport,TResult? Function( CommandDto_ImportTaskwarrior value)?  importTaskwarrior,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommandDto_CreateList value)?  createList,TResult? Function( CommandDto_RenameList value)?  renameList,TResult? Function( CommandDto_DeleteList value)?  deleteList,TResult? Function( CommandDto_MoveList value)?  moveList,TResult? Function( CommandDto_SetListSort value)?  setListSort,TResult? Function( CommandDto_AddTask value)?  addTask,TResult? Function( CommandDto_UpdateTask value)?  updateTask,TResult? Function( CommandDto_MoveTask value)?  moveTask,TResult? Function( CommandDto_Complete value)?  complete,TResult? Function( CommandDto_CompleteReminded value)?  completeReminded,TResult? Function( CommandDto_Uncomplete value)?  uncomplete,TResult? Function( CommandDto_DeleteTask value)?  deleteTask,TResult? Function( CommandDto_DeleteCompleted value)?  deleteCompleted,TResult? Function( CommandDto_Undo value)?  undo,TResult? Function( CommandDto_ImportGoogle value)?  importGoogle,TResult? Function( CommandDto_ExportJson value)?  exportJson,TResult? Function( CommandDto_ExportTaskwarrior value)?  exportTaskwarrior,TResult? Function( CommandDto_PreviewTaskwarriorImport value)?  previewTaskwarriorImport,TResult? Function( CommandDto_ImportTaskwarrior value)?  importTaskwarrior,}){
 final _that = this;
 switch (_that) {
 case CommandDto_CreateList() when createList != null:
@@ -141,7 +143,8 @@ return setListSort(_that);case CommandDto_AddTask() when addTask != null:
 return addTask(_that);case CommandDto_UpdateTask() when updateTask != null:
 return updateTask(_that);case CommandDto_MoveTask() when moveTask != null:
 return moveTask(_that);case CommandDto_Complete() when complete != null:
-return complete(_that);case CommandDto_Uncomplete() when uncomplete != null:
+return complete(_that);case CommandDto_CompleteReminded() when completeReminded != null:
+return completeReminded(_that);case CommandDto_Uncomplete() when uncomplete != null:
 return uncomplete(_that);case CommandDto_DeleteTask() when deleteTask != null:
 return deleteTask(_that);case CommandDto_DeleteCompleted() when deleteCompleted != null:
 return deleteCompleted(_that);case CommandDto_Undo() when undo != null:
@@ -167,7 +170,7 @@ return importTaskwarrior(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  createList,TResult Function( ListKeyDto list,  String name)?  renameList,TResult Function( ListKeyDto list)?  deleteList,TResult Function( ListKeyDto list,  int toIndex)?  moveList,TResult Function( ListKeyDto list,  SortModeDto sort)?  setListSort,TResult Function( NewTaskDto field0)?  addTask,TResult Function( String id,  TaskPatchDto patch)?  updateTask,TResult Function( String id,  MoveToDto to)?  moveTask,TResult Function( String id)?  complete,TResult Function( String id)?  uncomplete,TResult Function( String id)?  deleteTask,TResult Function( ListKeyDto list)?  deleteCompleted,TResult Function()?  undo,TResult Function( String json)?  importGoogle,TResult Function()?  exportJson,TResult Function()?  exportTaskwarrior,TResult Function( String json)?  previewTaskwarriorImport,TResult Function( String json)?  importTaskwarrior,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  createList,TResult Function( ListKeyDto list,  String name)?  renameList,TResult Function( ListKeyDto list)?  deleteList,TResult Function( ListKeyDto list,  int toIndex)?  moveList,TResult Function( ListKeyDto list,  SortModeDto sort)?  setListSort,TResult Function( NewTaskDto field0)?  addTask,TResult Function( String id,  TaskPatchDto patch)?  updateTask,TResult Function( String id,  MoveToDto to)?  moveTask,TResult Function( String id)?  complete,TResult Function( String id,  PlatformInt64 fireAt)?  completeReminded,TResult Function( String id)?  uncomplete,TResult Function( String id)?  deleteTask,TResult Function( ListKeyDto list)?  deleteCompleted,TResult Function()?  undo,TResult Function( String json)?  importGoogle,TResult Function()?  exportJson,TResult Function()?  exportTaskwarrior,TResult Function( String json)?  previewTaskwarriorImport,TResult Function( String json)?  importTaskwarrior,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CommandDto_CreateList() when createList != null:
 return createList(_that.name);case CommandDto_RenameList() when renameList != null:
@@ -178,7 +181,8 @@ return setListSort(_that.list,_that.sort);case CommandDto_AddTask() when addTask
 return addTask(_that.field0);case CommandDto_UpdateTask() when updateTask != null:
 return updateTask(_that.id,_that.patch);case CommandDto_MoveTask() when moveTask != null:
 return moveTask(_that.id,_that.to);case CommandDto_Complete() when complete != null:
-return complete(_that.id);case CommandDto_Uncomplete() when uncomplete != null:
+return complete(_that.id);case CommandDto_CompleteReminded() when completeReminded != null:
+return completeReminded(_that.id,_that.fireAt);case CommandDto_Uncomplete() when uncomplete != null:
 return uncomplete(_that.id);case CommandDto_DeleteTask() when deleteTask != null:
 return deleteTask(_that.id);case CommandDto_DeleteCompleted() when deleteCompleted != null:
 return deleteCompleted(_that.list);case CommandDto_Undo() when undo != null:
@@ -205,7 +209,7 @@ return importTaskwarrior(_that.json);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  createList,required TResult Function( ListKeyDto list,  String name)  renameList,required TResult Function( ListKeyDto list)  deleteList,required TResult Function( ListKeyDto list,  int toIndex)  moveList,required TResult Function( ListKeyDto list,  SortModeDto sort)  setListSort,required TResult Function( NewTaskDto field0)  addTask,required TResult Function( String id,  TaskPatchDto patch)  updateTask,required TResult Function( String id,  MoveToDto to)  moveTask,required TResult Function( String id)  complete,required TResult Function( String id)  uncomplete,required TResult Function( String id)  deleteTask,required TResult Function( ListKeyDto list)  deleteCompleted,required TResult Function()  undo,required TResult Function( String json)  importGoogle,required TResult Function()  exportJson,required TResult Function()  exportTaskwarrior,required TResult Function( String json)  previewTaskwarriorImport,required TResult Function( String json)  importTaskwarrior,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  createList,required TResult Function( ListKeyDto list,  String name)  renameList,required TResult Function( ListKeyDto list)  deleteList,required TResult Function( ListKeyDto list,  int toIndex)  moveList,required TResult Function( ListKeyDto list,  SortModeDto sort)  setListSort,required TResult Function( NewTaskDto field0)  addTask,required TResult Function( String id,  TaskPatchDto patch)  updateTask,required TResult Function( String id,  MoveToDto to)  moveTask,required TResult Function( String id)  complete,required TResult Function( String id,  PlatformInt64 fireAt)  completeReminded,required TResult Function( String id)  uncomplete,required TResult Function( String id)  deleteTask,required TResult Function( ListKeyDto list)  deleteCompleted,required TResult Function()  undo,required TResult Function( String json)  importGoogle,required TResult Function()  exportJson,required TResult Function()  exportTaskwarrior,required TResult Function( String json)  previewTaskwarriorImport,required TResult Function( String json)  importTaskwarrior,}) {final _that = this;
 switch (_that) {
 case CommandDto_CreateList():
 return createList(_that.name);case CommandDto_RenameList():
@@ -216,7 +220,8 @@ return setListSort(_that.list,_that.sort);case CommandDto_AddTask():
 return addTask(_that.field0);case CommandDto_UpdateTask():
 return updateTask(_that.id,_that.patch);case CommandDto_MoveTask():
 return moveTask(_that.id,_that.to);case CommandDto_Complete():
-return complete(_that.id);case CommandDto_Uncomplete():
+return complete(_that.id);case CommandDto_CompleteReminded():
+return completeReminded(_that.id,_that.fireAt);case CommandDto_Uncomplete():
 return uncomplete(_that.id);case CommandDto_DeleteTask():
 return deleteTask(_that.id);case CommandDto_DeleteCompleted():
 return deleteCompleted(_that.list);case CommandDto_Undo():
@@ -239,7 +244,7 @@ return importTaskwarrior(_that.json);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  createList,TResult? Function( ListKeyDto list,  String name)?  renameList,TResult? Function( ListKeyDto list)?  deleteList,TResult? Function( ListKeyDto list,  int toIndex)?  moveList,TResult? Function( ListKeyDto list,  SortModeDto sort)?  setListSort,TResult? Function( NewTaskDto field0)?  addTask,TResult? Function( String id,  TaskPatchDto patch)?  updateTask,TResult? Function( String id,  MoveToDto to)?  moveTask,TResult? Function( String id)?  complete,TResult? Function( String id)?  uncomplete,TResult? Function( String id)?  deleteTask,TResult? Function( ListKeyDto list)?  deleteCompleted,TResult? Function()?  undo,TResult? Function( String json)?  importGoogle,TResult? Function()?  exportJson,TResult? Function()?  exportTaskwarrior,TResult? Function( String json)?  previewTaskwarriorImport,TResult? Function( String json)?  importTaskwarrior,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  createList,TResult? Function( ListKeyDto list,  String name)?  renameList,TResult? Function( ListKeyDto list)?  deleteList,TResult? Function( ListKeyDto list,  int toIndex)?  moveList,TResult? Function( ListKeyDto list,  SortModeDto sort)?  setListSort,TResult? Function( NewTaskDto field0)?  addTask,TResult? Function( String id,  TaskPatchDto patch)?  updateTask,TResult? Function( String id,  MoveToDto to)?  moveTask,TResult? Function( String id)?  complete,TResult? Function( String id,  PlatformInt64 fireAt)?  completeReminded,TResult? Function( String id)?  uncomplete,TResult? Function( String id)?  deleteTask,TResult? Function( ListKeyDto list)?  deleteCompleted,TResult? Function()?  undo,TResult? Function( String json)?  importGoogle,TResult? Function()?  exportJson,TResult? Function()?  exportTaskwarrior,TResult? Function( String json)?  previewTaskwarriorImport,TResult? Function( String json)?  importTaskwarrior,}) {final _that = this;
 switch (_that) {
 case CommandDto_CreateList() when createList != null:
 return createList(_that.name);case CommandDto_RenameList() when renameList != null:
@@ -250,7 +255,8 @@ return setListSort(_that.list,_that.sort);case CommandDto_AddTask() when addTask
 return addTask(_that.field0);case CommandDto_UpdateTask() when updateTask != null:
 return updateTask(_that.id,_that.patch);case CommandDto_MoveTask() when moveTask != null:
 return moveTask(_that.id,_that.to);case CommandDto_Complete() when complete != null:
-return complete(_that.id);case CommandDto_Uncomplete() when uncomplete != null:
+return complete(_that.id);case CommandDto_CompleteReminded() when completeReminded != null:
+return completeReminded(_that.id,_that.fireAt);case CommandDto_Uncomplete() when uncomplete != null:
 return uncomplete(_that.id);case CommandDto_DeleteTask() when deleteTask != null:
 return deleteTask(_that.id);case CommandDto_DeleteCompleted() when deleteCompleted != null:
 return deleteCompleted(_that.list);case CommandDto_Undo() when undo != null:
@@ -901,6 +907,74 @@ class _$CommandDto_CompleteCopyWithImpl<$Res>
   return _then(CommandDto_Complete(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommandDto_CompleteReminded extends CommandDto {
+  const CommandDto_CompleteReminded({required this.id, required this.fireAt}): super._();
+  
+
+ final  String id;
+ final  PlatformInt64 fireAt;
+
+/// Create a copy of CommandDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommandDto_CompleteRemindedCopyWith<CommandDto_CompleteReminded> get copyWith => _$CommandDto_CompleteRemindedCopyWithImpl<CommandDto_CompleteReminded>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is CommandDto_CompleteReminded&&(identical(other.id, id) || other.id == id)&&(identical(other.fireAt, fireAt) || other.fireAt == fireAt));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,id,fireAt);
+
+@override
+String toString() {
+  return 'CommandDto.completeReminded(id: $id, fireAt: $fireAt)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommandDto_CompleteRemindedCopyWith<$Res> implements $CommandDtoCopyWith<$Res> {
+  factory $CommandDto_CompleteRemindedCopyWith(CommandDto_CompleteReminded value, $Res Function(CommandDto_CompleteReminded) _then) = _$CommandDto_CompleteRemindedCopyWithImpl;
+@useResult
+$Res call({
+ String id, PlatformInt64 fireAt
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommandDto_CompleteRemindedCopyWithImpl<$Res>
+    implements $CommandDto_CompleteRemindedCopyWith<$Res> {
+  _$CommandDto_CompleteRemindedCopyWithImpl(this._self, this._then);
+
+  final CommandDto_CompleteReminded _self;
+  final $Res Function(CommandDto_CompleteReminded) _then;
+
+/// Create a copy of CommandDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? id = null,Object? fireAt = null,}) {
+  return _then(CommandDto_CompleteReminded(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,fireAt: null == fireAt ? _self.fireAt : fireAt // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,
   ));
 }
 

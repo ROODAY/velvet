@@ -4,6 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velvet/src/reminders/notification_responder.dart';
 import 'package:velvet/src/reminders/notifier.dart';
+import 'package:velvet/src/rust/api/types.dart';
 
 void main() {
   final log = <String>[];
@@ -44,6 +45,29 @@ void main() {
       ),
     );
     expect(log, ['complete:task-1', 'reschedule:task-1']);
+  });
+
+  test('the_moment_goes_only_to_complete', () {
+    final payload = reminderPayload('task-1', 1000);
+    responder.handle(
+      resp(NotificationResponseType.selectedNotification, payload: payload),
+    );
+    for (final action in [actionComplete, actionReschedule]) {
+      responder.handle(
+        resp(
+          NotificationResponseType.selectedNotificationAction,
+          action: action,
+          payload: payload,
+        ),
+      );
+    }
+    expect(log, ['open:task-1', 'complete:$payload', 'reschedule:task-1']);
+    expect(
+      completeCommand(payload),
+      const CommandDto.completeReminded(id: 'task-1', fireAt: 1000),
+    );
+    // A notification from an older Velvet.
+    expect(completeCommand('task-1'), const CommandDto.complete(id: 'task-1'));
   });
 
   test('an_action_removes_its_notification', () {

@@ -11,6 +11,7 @@ use crate::model::{
 use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, SyncOutcome};
 use crate::tw_json::TwImportPreview;
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use futures::channel::{mpsc, oneshot};
 use std::future::Future;
@@ -51,6 +52,12 @@ pub enum Command {
     },
     Complete {
         id: TaskId,
+    },
+    /// [`Command::Complete`] from a reminder, which names the occurrence it was
+    /// for: nothing happens once the task has moved on from that day.
+    CompleteReminded {
+        id: TaskId,
+        fire_at: DateTime<Utc>,
     },
     Uncomplete {
         id: TaskId,
@@ -1707,6 +1714,9 @@ async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<C
             O::Done
         }
         Command::Complete { id } => O::Successor(store.complete(id).await?),
+        Command::CompleteReminded { id, fire_at } => {
+            O::Successor(store.complete_reminded(id, fire_at).await?)
+        }
         Command::Uncomplete { id } => {
             store.uncomplete(id).await?;
             O::Done

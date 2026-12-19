@@ -3,6 +3,7 @@
 use super::Store;
 use super::lists::assign_orders;
 use super::undo::Step;
+use crate::current;
 use crate::error::{Result, VelvetError};
 use crate::keys::{
     DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, SCHEDULED, START, STATUS, STATUS_ITERATIVE, encode_when,
@@ -11,9 +12,9 @@ use crate::model::*;
 use crate::order::key_between;
 use crate::record::write_task_fields;
 use crate::repeat::check_schedule;
-use crate::successor::{complete_iterative, successor_id};
-use crate::views::{later_instances, my_order, my_tasks_norm, norm_with, superseded};
-use chrono::Utc;
+use crate::successor::{complete_iterative, move_dates, successor_id};
+use crate::views::{later_instances, my_order, my_tasks_norm, norm_with, superseded, when_date};
+use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use taskchampion::Operations;
 use taskchampion::TaskData;
@@ -104,6 +105,27 @@ impl<S: Storage> Store<S> {
         Ok(())
     }
 
+    /// Stores the date a missed repeat shows, and returns the task with it.
+    async fn save_shown(&mut self, ops: &mut Operations, t: TaskRecord) -> Result<TaskRecord> {
+        let days = current::days_moved(&t, self.today(), self.tz);
+        if days == 0 {
+            return Ok(t);
+        }
+        let mut data = self
+            .load_data(t.id.0)
+            .await?
+            .ok_or_else(|| VelvetError::Corrupt(format!("task {} vanished", t.id)))?;
+        let mut map: HashMap<String, String> =
+            data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        move_dates(&mut map, days, self.tz);
+        for (k, v) in map {
+            if data.get(&k) != Some(v.as_str()) {
+                data.update(k, Some(v), ops);
+            }
+        }
+        Ok(current::moved_by(&t, days, self.tz))
+    }
+
     /// Adds or removes the dependency Taskwarrior writes for
     /// `task <parent> modify depends:<child>`: `dep_<child>` = `x` and the
     /// child's uuid in the comma-separated `depends`. Only Velvet's own
@@ -172,7 +194,7 @@ impl<S: Storage> Store<S> {
         } else {
             key_between(None, orders.min())
         };
-        let now = Utc::now();
+        let now = self.now();
         let id = TaskId(Uuid::new_v4());
         let (iter, iter_type) = match &t.repeat {
             Some(rule) => (Some(rule.to_iter(self.tz)), Some(FIXED_PLUS.to_string())),
@@ -210,7 +232,12 @@ impl<S: Storage> Store<S> {
     }
 
     pub async fn update_task(&mut self, id: TaskId, p: TaskPatch) -> Result<()> {
-        let prev = self.live_task(id)?;
+        let mut prev = self.live_task(id)?;
+        let mut ops = self.begin();
+        // The rule counts from the date, so changing it keeps the date shown.
+        if p.repeat.is_some() && p.when.is_none() && p.deadline.is_none() {
+            prev = self.save_shown(&mut ops, prev).await?;
+        }
         let mut rec = prev.clone();
         let touches_schedule = p.repeat.is_some() || p.when.is_some() || p.deadline.is_some();
         if let Some(title) = p.title {
@@ -272,12 +299,11 @@ impl<S: Storage> Store<S> {
         }
         if let Some(star) = p.starred {
             match (star, rec.starred_at) {
-                (true, None) => rec.starred_at = Some(Utc::now()),
+                (true, None) => rec.starred_at = Some(self.now()),
                 (false, Some(_)) => rec.starred_at = None,
                 _ => {}
             }
         }
-        let mut ops = self.begin();
         self.put(&mut ops, &prev, &rec).await?;
         self.commit(ops).await
     }
@@ -399,7 +425,7 @@ impl<S: Storage> Store<S> {
             self.history.add(Step::Nothing);
             return Ok(self.open_successor(id));
         }
-        let now = Utc::now();
+        let now = self.now();
         let mut ops = self.begin();
         let mut successor = None;
         let mut data = self
@@ -421,6 +447,12 @@ impl<S: Storage> Store<S> {
             {
                 *scheduled = encode_when(when, self.tz).0;
             }
+            // It is the occurrence shown that is done, and the next one
+            // follows that. Otherwise a missed 23:00 done at 21:00 would give
+            // today's 23:00 again. The completed task keeps its stored date:
+            // another device may be setting it, and a write could undo that.
+            let days = current::days_moved(&prev, self.today(), self.tz);
+            move_dates(&mut map, days, self.tz);
             map.entry(ITER_TYPE.to_string())
                 .or_insert_with(|| FIXED_PLUS.to_string());
             let done = complete_iterative(&map, id.0, now, self.tz)?;
@@ -457,6 +489,28 @@ impl<S: Storage> Store<S> {
         Ok(successor)
     }
 
+    /// [`Store::complete`] from a reminder that was for `fire_at`. Does nothing
+    /// when that occurrence is completed, or the repeat has moved on from it.
+    pub async fn complete_reminded(
+        &mut self,
+        id: TaskId,
+        fire_at: DateTime<Utc>,
+    ) -> Result<Option<TaskId>> {
+        let t = self.live_task(id)?;
+        let gone = if t.iter.is_some() {
+            let shown = current::shown(&t, self.today(), self.tz);
+            let day = shown.when.as_ref().map(|w| when_date(w, self.tz));
+            day != Some(fire_at.with_timezone(&self.tz).date_naive())
+        } else {
+            t.status == TaskStatus::Completed
+        };
+        if gone {
+            self.history.add(Step::Nothing);
+            return Ok(None);
+        }
+        self.complete(id).await
+    }
+
     /// Reopens a completed task and the subtasks that completed with it.
     ///
     /// A repeating task takes its rule back from its open successor, which is
@@ -469,7 +523,7 @@ impl<S: Storage> Store<S> {
             self.history.add(Step::Nothing);
             return Ok(());
         }
-        let now = Utc::now();
+        let now = self.now();
         let mut ops = self.begin();
         let mut rec = prev.clone();
         rec.status = TaskStatus::Open;
@@ -529,7 +583,7 @@ impl<S: Storage> Store<S> {
     pub async fn delete_task(&mut self, id: TaskId) -> Result<()> {
         let prev = self.live_task(id)?;
         let mut ops = self.begin();
-        let now = Utc::now();
+        let now = self.now();
         // Instances the series has moved past would show again without it.
         let mut past: Vec<TaskRecord> = self
             .index
@@ -607,7 +661,7 @@ mod tests {
     use crate::successor::successor_id;
     use crate::test_support::mem_store;
     use crate::views;
-    use chrono::{NaiveDate, TimeZone};
+    use chrono::{DateTime, NaiveDate, TimeZone, Utc};
     use chrono_tz::Tz;
     use std::collections::HashMap;
     use taskchampion::TaskData;
@@ -1628,7 +1682,7 @@ mod tests {
         let view = views::list_view(
             s.index(),
             &ListKey::Named("Work".into()),
-            crate::test_support::today(),
+            chrono::NaiveDate::from_ymd_opt(2099, 1, 5).unwrap(),
             crate::test_support::now(),
         )
         .unwrap();
@@ -1655,6 +1709,120 @@ mod tests {
         s.set_tz(chrono_tz::America::Los_Angeles).await.unwrap();
         let next = s.complete(id).await.unwrap().unwrap();
         assert_eq!(s.index().task(next).unwrap().when, Some(fut(12)));
+    }
+
+    /// `2026-12-<day> <hour>:<minute>` in UTC.
+    fn dec(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, day, hour, minute, 0)
+            .unwrap()
+    }
+
+    /// A store whose clock says `now`.
+    async fn store_at(now: DateTime<Utc>) -> Store<InMemoryStorage> {
+        let mut s = mem_store(TZ).await;
+        s.set_clock_offset(now - Utc::now());
+        s
+    }
+
+    fn stored_when(s: &Store<InMemoryStorage>, id: TaskId) -> Option<When> {
+        s.index().task(id).unwrap().when.clone()
+    }
+
+    #[tokio::test]
+    async fn completing_a_missed_repeat_completes_the_occurrence_shown() {
+        // Daily at 23:14, missed for three days, done today at 21:14.
+        let mut s = store_at(dec(19, 21, 14)).await;
+        let id = s
+            .add_task(NewTask {
+                when: Some(When::At(dec(16, 23, 14))),
+                ..repeating("r")
+            })
+            .await
+            .unwrap();
+        let next = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(stored_when(&s, next), Some(When::At(dec(20, 23, 14))));
+        assert_eq!(stored_when(&s, id), Some(When::At(dec(16, 23, 14))));
+
+        // One Undo takes back all of it.
+        assert!(s.undo().await.unwrap());
+        assert_eq!(stored_when(&s, id), Some(When::At(dec(16, 23, 14))));
+        assert_eq!(status(&s, id), TaskStatus::Open);
+        assert_eq!(s.index().tasks.len(), 1);
+
+        // Un-completed, it shows the same day again.
+        s.complete(id).await.unwrap();
+        s.uncomplete(id).await.unwrap();
+        let item = views::task(s.index(), id, s.today(), s.now()).unwrap();
+        assert_eq!(item.when, Some(When::At(dec(19, 23, 14))));
+        assert!(item.repeat.is_some());
+    }
+
+    #[tokio::test]
+    async fn only_a_new_rule_saves_the_date_shown() {
+        let mut s = store_at(dec(19, 12, 0)).await;
+        let on = |d: u32| Some(When::AllDay(dec(d, 0, 0).date_naive()));
+        let missed = || NewTask {
+            when: on(16),
+            ..repeating("r")
+        };
+        let id = s.add_task(missed()).await.unwrap();
+        let other = TaskPatch {
+            title: Some("renamed".into()),
+            details: Some("d".into()),
+            starred: Some(true),
+            ..Default::default()
+        };
+        s.update_task(id, other).await.unwrap();
+        assert_eq!(stored_when(&s, id), on(16));
+
+        // Every other day, from today and not from the missed one.
+        let rule = RepeatRule {
+            interval: 2,
+            ..daily(RepeatEnd::Never)
+        };
+        for repeat in [Some(rule), None] {
+            let id = s.add_task(missed()).await.unwrap();
+            let patch = TaskPatch {
+                repeat: Some(repeat),
+                ..Default::default()
+            };
+            s.update_task(id, patch).await.unwrap();
+            assert_eq!(stored_when(&s, id), on(19));
+            assert!(s.undo().await.unwrap());
+            assert_eq!(stored_when(&s, id), on(16));
+        }
+
+        // A date picked along with the rule is the one that counts.
+        let patch = TaskPatch {
+            when: Some(on(25)),
+            repeat: Some(Some(daily(RepeatEnd::Never))),
+            ..Default::default()
+        };
+        s.update_task(id, patch).await.unwrap();
+        assert_eq!(stored_when(&s, id), on(25));
+    }
+
+    #[tokio::test]
+    async fn a_taskwarrior_repeat_keeps_its_due_time() {
+        let mut s = store_at(dec(19, 12, 0)).await;
+        let at = |t: DateTime<Utc>| t.timestamp().to_string();
+        let id = put_raw(
+            &mut s,
+            &[
+                ("status", "iterative"),
+                ("description", "tw"),
+                ("iter", "FREQ=DAILY"),
+                ("iter_type", "fixed+"),
+                ("due", &at(dec(16, 17, 0))),
+                ("wait", &at(dec(16, 8, 0))),
+            ],
+        )
+        .await;
+        let next = s.complete(id).await.unwrap().unwrap();
+        let (done, next) = (map_of(&mut s, id).await, map_of(&mut s, next).await);
+        assert_eq!(done["due"], at(dec(16, 17, 0)));
+        assert_eq!(next["due"], at(dec(20, 17, 0)));
+        assert_eq!(next["wait"], at(dec(20, 8, 0)));
     }
 
     #[tokio::test]

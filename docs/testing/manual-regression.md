@@ -75,6 +75,7 @@ The web keeps the default server on the sign-in form, `http://localhost:5173/syn
 | B23 | Headings, web. Sort a list by Date: give tasks past, today, tomorrow, a later date, another year and no date. Then sort by Deadline with deadlines set. Check My order, Title, Starred recently and the Starred view. With a task due tomorrow, leave the tab open across midnight (or set the system clock past it). | Date sort shows Past (red), Today (blue), Tomorrow, one grey heading per later date ("Sat, Dec 19", with the year when it isn't this year), then No date last; subtasks stay under their parent. Deadline sort shows the same groups with No deadline last. The other sorts and Starred show no headings. After midnight "Tomorrow" becomes "Today" with no reload. Completing a task in a group removes the group's heading when it empties. |
 | B24 | Long lists, web. Generate a list of a few thousand tasks (with the CLI). Open it, scroll to the end and back, use Home, End and the arrow keys, drag a task while the board scrolls, open an editor and scroll it away and back. Expand a long Completed section. Print the list. | It opens without a wait, no blank stretch stays on screen, and nothing jumps while you scroll. The editor keeps what was typed. The print preview has every task. |
 | B25 | Versions, web. Run the app against a server of another version (any difference counts). | A small dot on Settings. Settings says which side is older. With the same version, neither shows. |
+| B26 | Missed repeats, web. With the CLI, add a daily and a weekly repeat (`--repeat FREQ=DAILY`, `--repeat FREQ=WEEKLY`) dated three days ago, and a task timed two minutes from now. Keep the tab open. | The daily one shows Today, not red. The weekly one keeps its missed date, in red. The timed one turns red when its time passes, with no reload. Completing the daily one gives tomorrow; Undo brings back today. |
 
 ## C. Android (emulator)
 
@@ -105,6 +106,7 @@ Always a full pass on the emulator, even when the change is web-only: velvet-cor
 | C18 | Motion, Android. Repeat B20 on the emulator: add, complete (the circle fills, the row stays about half a second), three completes in a row, move to top, and move a task to another list from its detail screen, then go back. Scroll a list of a few thousand tasks (generate them with the CLI) while a sync lands. Turn on Settings → Accessibility → Remove animations and repeat. | The rows slide into place and the Tab order is unchanged. After a move you stay on the list you came from, its gap closes as the screen returns, and no "moved" message shows. A long list scrolls as before, with no ANR or CPU stuck high. With animations removed everything is instant. |
 | C19 | Headings, Android. Repeat B23 on the emulator, in a list and on Starred. | The same headings, colours and order as the web. No headings under My order, Title, Starred recently or on Starred. |
 | C20 | Versions and setup, Android. As B25. Then sign in on a fresh install to an account with thousands of tasks. | The same dot and note. The spinner keeps turning during the download, and after a few seconds a second line says it is still working. |
+| C21 | Missed repeats, Android. As B26, on the emulator. Then set a daily repeat for a few minutes from now, let its reminder show, move the clock to the next day and tap "Mark completed" on it. | As on the web. Today's occurrence stays open: the notification was for yesterday's. Today's reminder still comes. |
 
 ## D. Cross-client
 
@@ -113,6 +115,7 @@ Put Android and the web on one account. Where a step names two clients, use Andr
 | ID | Steps | Expected |
 |---|---|---|
 | D1 | Put Android and the web (or the CLI) on one account. Complete a repeating task offline on both, then sync both. | Exactly one successor exists. |
+| D3 | As D1, with a daily repeat that was missed for a few days. | Both show today's date before and after a sync. Completed on both, there is one next occurrence, tomorrow's. |
 | D2 | Rename a list on one client while adding a task to it offline on another. | The rename holds, and the offline task arrives in an auto-surfaced list with the old name (the v1 spec §7 trade-off). Nothing is lost. |
 
 ## Record

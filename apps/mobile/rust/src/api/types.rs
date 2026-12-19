@@ -671,24 +671,63 @@ impl From<core::MoveTo> for MoveToDto {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandDto {
-    CreateList { name: String },
-    RenameList { list: ListKeyDto, name: String },
-    DeleteList { list: ListKeyDto },
-    MoveList { list: ListKeyDto, to_index: u32 },
-    SetListSort { list: ListKeyDto, sort: SortModeDto },
+    CreateList {
+        name: String,
+    },
+    RenameList {
+        list: ListKeyDto,
+        name: String,
+    },
+    DeleteList {
+        list: ListKeyDto,
+    },
+    MoveList {
+        list: ListKeyDto,
+        to_index: u32,
+    },
+    SetListSort {
+        list: ListKeyDto,
+        sort: SortModeDto,
+    },
     AddTask(NewTaskDto),
-    UpdateTask { id: String, patch: TaskPatchDto },
-    MoveTask { id: String, to: MoveToDto },
-    Complete { id: String },
-    Uncomplete { id: String },
-    DeleteTask { id: String },
-    DeleteCompleted { list: ListKeyDto },
+    UpdateTask {
+        id: String,
+        patch: TaskPatchDto,
+    },
+    MoveTask {
+        id: String,
+        to: MoveToDto,
+    },
+    Complete {
+        id: String,
+    },
+    /// From a reminder that was for `fire_at` (epoch ms): does nothing once the
+    /// task has moved on from that day.
+    CompleteReminded {
+        id: String,
+        fire_at: i64,
+    },
+    Uncomplete {
+        id: String,
+    },
+    DeleteTask {
+        id: String,
+    },
+    DeleteCompleted {
+        list: ListKeyDto,
+    },
     Undo,
-    ImportGoogle { json: String },
+    ImportGoogle {
+        json: String,
+    },
     ExportJson,
     ExportTaskwarrior,
-    PreviewTaskwarriorImport { json: String },
-    ImportTaskwarrior { json: String },
+    PreviewTaskwarriorImport {
+        json: String,
+    },
+    ImportTaskwarrior {
+        json: String,
+    },
 }
 
 impl TryFrom<CommandDto> for Command {
@@ -720,6 +759,10 @@ impl TryFrom<CommandDto> for Command {
             },
             CommandDto::Complete { id } => Command::Complete {
                 id: parse_task_id(&id)?,
+            },
+            CommandDto::CompleteReminded { id, fire_at } => Command::CompleteReminded {
+                id: parse_task_id(&id)?,
+                fire_at: instant(fire_at)?,
             },
             CommandDto::Uncomplete { id } => Command::Uncomplete {
                 id: parse_task_id(&id)?,
@@ -768,6 +811,10 @@ impl From<Command> for CommandDto {
                 to: to.into(),
             },
             Command::Complete { id } => CommandDto::Complete { id: id.to_string() },
+            Command::CompleteReminded { id, fire_at } => CommandDto::CompleteReminded {
+                id: id.to_string(),
+                fire_at: fire_at.timestamp_millis(),
+            },
             Command::Uncomplete { id } => CommandDto::Uncomplete { id: id.to_string() },
             Command::DeleteTask { id } => CommandDto::DeleteTask { id: id.to_string() },
             Command::DeleteCompleted { list } => CommandDto::DeleteCompleted { list: list.into() },
@@ -1473,6 +1520,10 @@ mod tests {
                 to: mv,
             },
             CommandDto::Complete { id: id.clone() },
+            CommandDto::CompleteReminded {
+                id: id.clone(),
+                fire_at: 1_800_000_000_000,
+            },
             CommandDto::Uncomplete { id: id.clone() },
             CommandDto::DeleteTask { id: id.clone() },
             CommandDto::DeleteCompleted {

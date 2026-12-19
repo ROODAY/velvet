@@ -234,27 +234,21 @@ async fn perf_5000_tasks() {
         .max_by_key(|k| index.tasks.values().filter(|t| &t.list == k).count())
         .unwrap();
     let size = index.tasks.values().filter(|t| t.list == largest).count();
-    list_view(
-        index,
-        &largest,
-        velvet_core::test_support::today(),
-        velvet_core::test_support::now(),
-    )
-    .unwrap(); // warm-up
-    let mut view = Vec::new();
-    for _ in 0..5 {
-        let t = Instant::now();
-        let v = list_view(
-            index,
-            &largest,
-            velvet_core::test_support::today(),
-            velvet_core::test_support::now(),
-        )
-        .unwrap();
-        view.push(t.elapsed());
-        assert!(!v.open.is_empty());
-    }
-    let view = median(view);
+    // After every date in the data, so all repeats are missed, some by a year.
+    let now = Utc.with_ymd_and_hms(2027, 2, 6, 12, 0, 0).unwrap();
+    let time_view = |now: chrono::DateTime<Utc>| {
+        let mut view = Vec::new();
+        for _ in 0..6 {
+            let t = Instant::now();
+            let v = list_view(index, &largest, now.date_naive(), now).unwrap();
+            view.push(t.elapsed());
+            assert!(!v.open.is_empty());
+        }
+        median(view.split_off(1)) // the first one warms up
+    };
+    let view = time_view(now);
+    // Not a budget: how the cost grows for repeats nobody has touched for long.
+    let view_2100 = time_view(velvet_core::test_support::now());
     drop(store);
 
     // Edit: one AddTask round-trip through the engine.
@@ -290,6 +284,7 @@ async fn perf_5000_tasks() {
         "list_view, largest list ({size} tasks): {:.2} ms (budget 20)",
         ms(view)
     );
+    println!("the same in the year 2100: {:.2} ms", ms(view_2100));
     println!("exec(AddTask) round-trip: {:.1} ms (budget 150)", ms(edit));
 
     #[cfg(debug_assertions)]

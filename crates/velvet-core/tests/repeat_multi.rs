@@ -7,8 +7,9 @@
 //! runs one seed and prints its steps.
 #![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::OnceLock;
 use taskchampion::SqliteStorage;
 use taskchampion::storage::AccessMode;
 use tempfile::TempDir;
@@ -16,13 +17,25 @@ use velvet_core::keys::MODIFIED;
 use velvet_core::store::Store;
 use velvet_core::successor::successor_id;
 use velvet_core::sync::SyncConfig;
-use velvet_core::test_support::{Account, VelvetServer, now, spawn_velvet_server, today};
-use velvet_core::views::{list_view, lists, reminders, starred_view};
+use velvet_core::test_support::{Account, VelvetServer, spawn_velvet_server};
+use velvet_core::views::{list_view, lists, reminders, starred_view, task};
 use velvet_core::{
-    Freq, ListKey, NewTask, RepeatEnd, RepeatRule, TaskId, TaskPatch, TaskStatus, When,
+    Freq, ListKey, NewTask, RepeatEnd, RepeatRule, TaskId, TaskItem, TaskPatch, TaskStatus, When,
 };
 
 const TZ: chrono_tz::Tz = chrono_tz::UTC;
+
+/// When the tests started. Every device's clock starts at noon (UTC) of that
+/// day, so that no test sees a midnight it didn't ask for.
+fn start() -> DateTime<Utc> {
+    static START: OnceLock<DateTime<Utc>> = OnceLock::new();
+    *START.get_or_init(Utc::now)
+}
+
+fn clock(ahead: Duration) -> Duration {
+    let noon = NaiveTime::from_hms_opt(12, 0, 0).unwrap();
+    start().date_naive().and_time(noon).and_utc() - start() + ahead
+}
 
 struct Device {
     store: Store<SqliteStorage>,
@@ -36,8 +49,10 @@ impl Device {
         let storage = SqliteStorage::new(dir.path(), AccessMode::ReadWrite, true)
             .await
             .unwrap();
+        let mut store = Store::open(storage, TZ).await.unwrap();
+        store.set_clock_offset(clock(Duration::zero()));
         Device {
-            store: Store::open(storage, TZ).await.unwrap(),
+            store,
             cfg: account.config(false),
             _dir: dir,
         }
@@ -64,17 +79,34 @@ impl Device {
             .collect()
     }
 
-    /// The open tasks the list shows, on a day far enough ahead that nothing
-    /// is hidden for being in the future.
+    /// Moves this device's clock to noon, `days` after the start.
+    fn on_day(&mut self, days: i64) {
+        self.store.set_clock_offset(clock(Duration::days(days)));
+    }
+
+    /// Today, where this device is.
+    fn today(&self) -> NaiveDate {
+        let tz = &self.store.index().tz;
+        self.store.now().with_timezone(tz).date_naive()
+    }
+
+    /// The open tasks the list shows.
     fn shown(&self) -> Vec<TaskId> {
-        let view = list_view(self.store.index(), &ListKey::MyTasks, today(), now()).unwrap();
+        let (today, now) = (self.today(), self.store.now());
+        let view = list_view(self.store.index(), &ListKey::MyTasks, today, now).unwrap();
         view.open.into_iter().map(|n| n.task.id).collect()
+    }
+
+    /// A task as the apps show it.
+    fn item(&self, id: TaskId) -> TaskItem {
+        task(self.store.index(), id, self.today(), self.store.now()).unwrap()
     }
 
     fn status(&self, id: TaskId) -> Option<TaskStatus> {
         self.store.index().task(id).map(|t| t.status)
     }
 
+    /// The stored date.
     fn when(&self, id: TaskId) -> Option<When> {
         self.store.index().task(id).unwrap().when.clone()
     }
@@ -93,7 +125,7 @@ impl Device {
 }
 
 fn day(n: i64) -> NaiveDate {
-    Utc::now().date_naive() + Duration::days(n)
+    start().date_naive() + Duration::days(n)
 }
 
 fn all_day(n: i64) -> When {
@@ -111,6 +143,10 @@ fn daily() -> RepeatRule {
 }
 
 async fn seed(d: &mut Device, when: When) -> TaskId {
+    seed_rule(d, when, daily()).await
+}
+
+async fn seed_rule(d: &mut Device, when: When, rule: RepeatRule) -> TaskId {
     let task = NewTask {
         list: ListKey::MyTasks,
         parent: None,
@@ -119,7 +155,7 @@ async fn seed(d: &mut Device, when: When) -> TaskId {
         when: Some(when),
         deadline: None,
         starred: true,
-        repeat: Some(daily()),
+        repeat: Some(rule),
     };
     d.store.add_task(task).await.unwrap()
 }
@@ -226,11 +262,12 @@ async fn uncompleting_behind_another_device_shows_one_task() {
         for d in [&a, &b] {
             assert_eq!(d.status(first), Some(TaskStatus::Open), "still stored");
             let index = d.store.index();
-            assert_eq!(lists(index, today(), now())[0].open_count, 1);
-            let starred = starred_view(index, today(), now());
+            let (today, now) = (d.today(), d.store.now());
+            assert_eq!(lists(index, today, now)[0].open_count, 1);
+            let starred = starred_view(index, today, now);
             assert_eq!(starred.iter().map(|t| t.id).collect::<Vec<_>>(), [third]);
-            let nine = chrono::NaiveTime::from_hms_opt(9, 0, 0);
-            let (from, to) = (Utc::now() - Duration::days(30), now());
+            let nine = NaiveTime::from_hms_opt(9, 0, 0);
+            let (from, to) = (now - Duration::days(30), now + Duration::days(30));
             let reminded = reminders(index, from, to, nine);
             assert!(reminded.iter().all(|r| r.task != first), "{reminded:?}");
         }
@@ -241,6 +278,205 @@ async fn uncompleting_behind_another_device_shows_one_task() {
         assert_eq!(settle(&mut a, &mut b, b_first).await, [fourth]);
         a.store.delete_task(fourth).await.unwrap();
         assert_eq!(settle(&mut a, &mut b, b_first).await, []);
+    }
+}
+
+/// A missed repeat shows its current occurrence on every device, and nothing
+/// is stored for it: not by showing it, by a new day or by syncing.
+#[tokio::test]
+async fn a_missed_repeat_moves_without_a_write() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (mut a, mut b, id) = pair(&srv).await;
+    let stored = a.records().await;
+    for today in 0..4 {
+        a.on_day(today);
+        // The other one is offline, and some days behind.
+        b.on_day(today / 2);
+        assert_eq!(a.item(id).when, Some(all_day(today)));
+        assert!(!a.item(id).overdue);
+        assert_eq!(b.item(id).when, Some(all_day(today / 2)));
+        assert_eq!(settle(&mut a, &mut b, today % 2 == 0).await, [id]);
+        assert_eq!(a.records().await, stored);
+        assert_eq!(b.records().await, stored);
+    }
+}
+
+/// Two devices complete the same missed occurrence, on the same day or not.
+#[tokio::test]
+async fn completing_a_missed_repeat_on_two_devices() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        for (a_day, b_day) in [(0, 0), (0, 1), (1, 0), (0, 7)] {
+            let (mut a, mut b, id) = pair(&srv).await;
+            a.on_day(a_day);
+            b.on_day(b_day);
+            let next = a.complete(id).await;
+            assert_eq!(a.when(next), Some(all_day(a_day + 1)));
+            assert_eq!(b.complete(id).await, next);
+            assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+            // The next date comes from the device that completed it last.
+            assert_eq!(a.when(next), Some(all_day(a_day.max(b_day) + 1)));
+            assert_eq!(a.when(id), Some(all_day(-3)), "no date was written");
+        }
+
+        // One goes on for a week while the other, offline, completes the
+        // first one at the end of it.
+        let (mut a, mut b, id) = pair(&srv).await;
+        let mut open = id;
+        for today in 0..7 {
+            a.on_day(today);
+            open = a.complete(open).await;
+        }
+        b.on_day(7);
+        b.complete(id).await;
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [open]);
+        assert_eq!(a.when(open), Some(all_day(7)));
+    }
+}
+
+/// A date someone picks is kept, also when it is missed on the other device.
+#[tokio::test]
+async fn a_picked_date_outlives_a_missed_one() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        let (mut a, mut b, id) = pair(&srv).await;
+        a.reschedule(id, all_day(5)).await;
+        b.on_day(1);
+        assert_eq!(b.item(id).when, Some(all_day(1)));
+        // An edit that has nothing to do with the date.
+        let patch = TaskPatch {
+            title: Some("renamed".into()),
+            ..Default::default()
+        };
+        b.store.update_task(id, patch).await.unwrap();
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [id]);
+        for d in [&a, &b] {
+            assert_eq!(d.item(id).when, Some(all_day(5)));
+            assert_eq!(d.item(id).title, "renamed");
+        }
+    }
+}
+
+/// Two time zones where the day differs, and clocks that are a day wrong.
+#[tokio::test]
+async fn time_zones_and_wrong_clocks() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        // Noon in UTC is the next day already on Kiritimati (UTC+14).
+        let (mut a, mut b, id) = pair(&srv).await;
+        a.store
+            .set_tz(chrono_tz::America::Los_Angeles)
+            .await
+            .unwrap();
+        b.store
+            .set_tz(chrono_tz::Pacific::Kiritimati)
+            .await
+            .unwrap();
+        assert_eq!(a.item(id).when, Some(all_day(0)));
+        assert_eq!(b.item(id).when, Some(all_day(1)));
+        let next = a.complete(id).await;
+        assert_eq!(b.complete(id).await, next);
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+        assert_eq!(a.item(next).when, b.item(next).when);
+        assert_eq!(a.item(next).when, Some(all_day(2)));
+
+        // One clock a day ahead, then a day behind.
+        for wrong in [1, -1] {
+            let (mut a, mut b, id) = pair(&srv).await;
+            b.on_day(wrong);
+            let next = a.complete(id).await;
+            b.complete(id).await;
+            assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+            // Set right again, both show the same.
+            b.on_day(0);
+            assert_eq!(a.item(next).when, b.item(next).when);
+        }
+    }
+}
+
+/// An all-day repeat keeps its weekday, whichever zone completes it.
+#[tokio::test]
+async fn a_weekday_stays_the_same_in_another_zone() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let zones = [
+        chrono_tz::America::Los_Angeles,
+        chrono_tz::Asia::Tokyo,
+        chrono_tz::Pacific::Kiritimati,
+    ];
+    for made_in in zones {
+        for done_in in zones {
+            let account = Account::new(&srv).await;
+            let (mut a, mut b) = (Device::new(&account).await, Device::new(&account).await);
+            a.store.set_tz(made_in).await.unwrap();
+            b.store.set_tz(done_in).await.unwrap();
+            let monday = (1..8)
+                .map(day)
+                .find(|d| d.weekday() == chrono::Weekday::Mon);
+            let monday = monday.unwrap() - Duration::days(21);
+            let rule = RepeatRule {
+                freq: Freq::Weekly,
+                weekdays: vec![chrono::Weekday::Mon],
+                ..daily()
+            };
+            let id = seed_rule(&mut a, When::AllDay(monday), rule).await;
+            a.sync().await;
+            b.sync().await;
+            let last_monday = (0..7).map(|n| b.today() - Duration::days(n));
+            let last_monday = last_monday
+                .into_iter()
+                .find(|d| d.weekday() == chrono::Weekday::Mon)
+                .unwrap();
+            let case = format!("made in {made_in}, done in {done_in}");
+            assert_eq!(b.item(id).when, Some(When::AllDay(last_monday)), "{case}");
+            let next = b.complete(id).await;
+            let want = When::AllDay(last_monday + Duration::days(7));
+            assert_eq!(b.item(next).when, Some(want.clone()), "{case}");
+            b.sync().await;
+            a.sync().await;
+            assert_eq!(a.item(next).when, Some(want), "{case}");
+        }
+    }
+}
+
+/// "Mark completed" on a notification is for the day it was shown for.
+#[tokio::test]
+async fn completing_from_an_old_notification() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        let (mut a, mut b, id) = pair(&srv).await;
+        let nine = |n| Utc.from_utc_datetime(&day(n).and_hms_opt(9, 0, 0).unwrap());
+
+        // Yesterday's, on the day after: nothing happens.
+        a.on_day(1);
+        assert_eq!(a.store.complete_reminded(id, nine(0)).await.unwrap(), None);
+        assert_eq!(a.item(id).when, Some(all_day(1)));
+
+        // The other device did today's already.
+        b.on_day(1);
+        let next = b.complete(id).await;
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+        assert_eq!(a.store.complete_reminded(id, nine(1)).await.unwrap(), None);
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+
+        // Both do today's, not knowing of each other.
+        a.on_day(2);
+        b.on_day(2);
+        let third = a.store.complete_reminded(next, nine(2)).await.unwrap();
+        assert_eq!(b.complete(next).await, third.unwrap());
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [third.unwrap()]);
+        assert_eq!(a.when(third.unwrap()), Some(all_day(3)));
     }
 }
 
@@ -271,19 +507,43 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
     for _ in 0..3 {
         devices.push(Device::new(&account).await);
     }
+    // In some runs one clock is a day wrong, or the devices are in other zones.
+    let wrong_clock = match rng.below(6) {
+        0 => 1,
+        1 => -1,
+        _ => 0,
+    };
+    let mut day_now = 0;
+    devices[2].on_day(wrong_clock);
+    if rng.below(3) == 0 {
+        let store = &mut devices[1].store;
+        store.set_tz(chrono_tz::America::Los_Angeles).await.unwrap();
+        let store = &mut devices[2].store;
+        store.set_tz(chrono_tz::Pacific::Kiritimati).await.unwrap();
+    }
     let root = seed(&mut devices[0], all_day(-3)).await;
     for d in devices.iter_mut() {
         d.sync().await;
     }
-    let mut log = Vec::new();
+    let mut log = vec![format!("device 2 is {wrong_clock} days off")];
     // The dates people set, while nothing they did later replaced them.
     let mut set: HashMap<TaskId, When> = HashMap::new();
+    // Every date picked so far. TaskChampion drops the later of two equal
+    // edits, so a third device's edit in between can win over a date picked twice.
+    let mut picked: HashSet<(TaskId, i64)> = HashSet::new();
     // The steps that complete or reopen, and which of them each device (and the
     // server, last) has seen: a delete only ends what its device knew about.
     let mut moves: HashSet<usize> = HashSet::new();
     let mut seen: Vec<HashSet<usize>> = vec![HashSet::new(); 4];
     let mut seen_by_delete = None;
-    for step in 0..16 {
+    for step in 0..20 {
+        if rng.below(4) == 0 {
+            day_now += 1 + rng.below(3) as i64;
+            for (n, d) in devices.iter_mut().enumerate() {
+                d.on_day(day_now + if n == 2 { wrong_clock } else { 0 });
+            }
+            log.push(format!("day {day_now}"));
+        }
         let i = rng.below(3) as usize;
         let d = &mut devices[i];
         let open = d.shown().last().copied();
@@ -320,13 +580,17 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
                 }
             }
             (8 | 9, Some(id)) => {
-                let n = rng.below(6) as i64;
+                let n = day_now + rng.below(6) as i64 - 1;
                 // The date it already has is no edit: nothing is written.
                 if d.when(id) != Some(all_day(n)) {
                     d.reschedule(id, all_day(n)).await;
-                    set.insert(id, all_day(n));
+                    if picked.insert((id, n)) {
+                        set.insert(id, all_day(n));
+                    } else {
+                        set.remove(&id);
+                    }
                 }
-                log.push(format!("{i} reschedule +{n}"));
+                log.push(format!("{i} reschedule to day {n}"));
             }
             (10, Some(id)) => {
                 let interval = 1 + rng.below(3) as u32;
@@ -338,7 +602,12 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
                     repeat: Some(Some(rule)),
                     ..Default::default()
                 };
+                let before = d.when(id);
                 d.store.update_task(id, patch).await.unwrap();
+                // On a missed one this saves the date it shows.
+                if d.when(id) != before {
+                    set.remove(&id);
+                }
                 log.push(format!("{i} every {interval} days"));
             }
             (11, Some(id)) if rng.below(4) == 0 => {
@@ -379,6 +648,21 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
     // See `deleting_and_completing_one_occurrence` for the exception.
     if seen_by_delete.is_some_and(|seen| moves.is_subset(&seen)) && !shown.is_empty() {
         wrong.push("a deleted series is back".to_string());
+    }
+    // Missed or not, it is never a whole interval behind.
+    for d in &devices {
+        for id in d.shown() {
+            let item = d.item(id);
+            if let (Some(When::AllDay(on)), Some(rule)) = (item.when, item.repeat)
+                && (d.today() - on).num_days() >= i64::from(rule.interval)
+            {
+                wrong.push(format!("shows {on} on {}", d.today()));
+            }
+        }
+    }
+    // "Later" means nothing when a clock is wrong.
+    if wrong_clock != 0 {
+        set.clear();
     }
     for (id, when) in &set {
         if d.status(*id) == Some(TaskStatus::Open) && d.when(*id).as_ref() != Some(when) {

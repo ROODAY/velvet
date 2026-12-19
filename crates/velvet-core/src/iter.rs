@@ -12,7 +12,7 @@
 //! the same; `tests/iter_parity.rs` checks that against TaskChampion itself.
 
 use crate::error::{Result, VelvetError as Error};
-use chrono::{DateTime, Datelike, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use rrule::{Frequency, NWeekday, RRule, RRuleSet, Tz, Unvalidated, Weekday};
 use std::str::FromStr;
 
@@ -400,6 +400,52 @@ pub fn next_anchor(
         .get_count()
         .is_none_or(|c| iter_count.saturating_add(1) <= c);
     Ok(if within_count { next } else { None })
+}
+
+/// Calls `f` with the local day of every occurrence after `anchor`'s own day,
+/// in order, up to the day `last`. None when the series is at its `COUNT`
+/// (`iter_count` is the 1-based position of the one at `anchor`), and none for
+/// a rule that repeats within a day.
+pub fn each_later_day(
+    iter: &str,
+    anchor: DateTime<Utc>,
+    iter_count: u32,
+    last: NaiveDate,
+    tz: chrono_tz::Tz,
+    mut f: impl FnMut(NaiveDate),
+) -> Result<()> {
+    let rule = parse_iter(iter)?;
+    let by_day = matches!(
+        rule.get_freq(),
+        Frequency::Daily | Frequency::Weekly | Frequency::Monthly | Frequency::Yearly
+    );
+    if !by_day || rule.get_count().is_some_and(|c| iter_count >= c) {
+        return Ok(());
+    }
+    let anchor = anchor.with_timezone(&Tz::Tz(tz));
+    let Some(set) = anchored_set(&without_count(&rule)?, anchor)? else {
+        return Ok(());
+    };
+    let set = set.limit();
+    for day in (&set).into_iter().map(|d| d.date_naive()) {
+        if day > last {
+            break;
+        }
+        if day > anchor.date_naive() {
+            f(day);
+        }
+    }
+    Ok(())
+}
+
+/// `date` moved by whole days in `tz`, keeping its local time of day.
+pub fn shift_days(date: DateTime<Utc>, days: i64, tz: chrono_tz::Tz) -> DateTime<Utc> {
+    let by = chrono::Duration::days(days);
+    match tz.from_local_datetime(&(date.with_timezone(&tz).naive_local() + by)) {
+        chrono::LocalResult::Single(t) => t.with_timezone(&Utc),
+        chrono::LocalResult::Ambiguous(earliest, _) => earliest.with_timezone(&Utc),
+        chrono::LocalResult::None => date + by,
+    }
 }
 
 /// Move `date` by the same wall-clock delta as the anchor moved
