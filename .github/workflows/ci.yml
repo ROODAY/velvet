@@ -148,7 +148,7 @@ jobs:
           version: v0.15.1
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - name: Check generated types are current
@@ -197,7 +197,7 @@ jobs:
           version: v0.15.1
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: cargo build -p velvet-cli -p velvet-server
@@ -241,7 +241,7 @@ jobs:
       - run: tar -xzf web-e2e.tar.gz
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
@@ -900,7 +900,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.38.6
+          flutter-version-file: apps/mobile/.fvmrc
           channel: stable
           cache: true
       - name: Build and start velvet-server

@@ -11,7 +11,7 @@ The owner's icon and mark. The SVGs have the C2PA `<metadata>` block and `xmlns:
 
 ## Generated from the geometry
 
-`tool/icons/render_icons.py` draws the mark at 4x and downsamples with LANCZOS (Pillow required). It writes:
+`tool/icons/render_icons.py` draws the mark at 4x and downsamples with LANCZOS (run it with [uv](https://docs.astral.sh/uv/), which installs the pinned Python and Pillow). It writes:
 
 - Android `mipmap-*/ic_launcher.webp` (rounded tile, lossless) and `ic_launcher_foreground.webp` (mark in light colours on transparent, fitted to the 66 dp safe zone of the 108 dp canvas), and `values/ic_launcher_background.xml` (`#1E1533`);
 - web `icon-192.png`, `icon-512.png`, `favicon.ico` (16, 32, 48) and `apple-touch-icon.png` (180, square, opaque);
@@ -25,5 +25,5 @@ Hand-written vector drawables (not generated; same geometry, all rows opaque whi
 Regenerate from the repo root:
 
 ```
-python -I tool/icons/render_icons.py
+uv run tool/icons/render_icons.py
 ```

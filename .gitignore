@@ -45,6 +45,7 @@ test-results/
 
 # Mobile app
 apps/mobile/android/key.properties
+.fvm/
 
 # Python
 __pycache__/
