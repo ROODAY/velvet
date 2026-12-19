@@ -4,7 +4,12 @@ import type { RepeatRule } from "./RepeatRule";
 import type { TaskId } from "./TaskId";
 import type { When } from "./When";
 
-export type TaskItem = { id: TaskId, title: string, details: string, list: ListKey, parent: TaskId | null, when: When | null, deadline: string | null, starred: boolean, completed: boolean, completed_at: string | null, repeat: RepeatRule | null, 
+export type TaskItem = { id: TaskId, title: string, details: string, list: ListKey, parent: TaskId | null, when: When | null, 
+/**
+ * An open task whose date has passed: a timed one from its time on, an
+ * all-day one from the next day.
+ */
+overdue: boolean, deadline: string | null, starred: boolean, completed: boolean, completed_at: string | null, repeat: RepeatRule | null, 
 /**
  * The raw `iter` text of an open repeating task whose rule Velvet can't
  * represent (a Taskwarrior shorthand such as `every monday`); `repeat` is

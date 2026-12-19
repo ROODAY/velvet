@@ -8,6 +8,7 @@ TaskItemDto _item(String id, [String? parent]) => TaskItemDto(
   details: '',
   list: const ListKeyDto.myTasks(),
   parent: parent,
+  overdue: false,
   starred: false,
   completed: false,
 );

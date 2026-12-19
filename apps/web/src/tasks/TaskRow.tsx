@@ -240,7 +240,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
         )}
         {((!done && (item.when || item.deadline)) || (done && item.next)) && (
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.5 }}>
-            {!done && item.when && <DateChip when={item.when} repeating={item.repeat !== null} now={now} tz={tz} />}
+            {!done && item.when && <DateChip when={item.when} overdue={item.overdue} repeating={item.repeat !== null} now={now} tz={tz} />}
             {!done && item.deadline && <DeadlineChip deadline={item.deadline} now={now} tz={tz} />}
             {done && item.next && <NextChip next={item.next} now={now} tz={tz} />}
           </Box>

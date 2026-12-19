@@ -19,13 +19,13 @@ class ViewsController extends ChangeNotifier {
   final Map<ListKeyDto, ListViewDto> _cache = {};
   StreamSubscription<int>? _sub;
   StreamSubscription<void>? _zoneSub;
-  Timer? _midnight;
+  Timer? _redraw;
   bool _disposed = false;
 
   ViewsController(this._engine, this._clock) {
     _load();
     _sub = _engine.changes().listen((_) => refresh());
-    _armMidnight();
+    _armRedraw();
   }
 
   void _load() {
@@ -40,33 +40,39 @@ class ViewsController extends ChangeNotifier {
   ListViewDto viewOf(ListKeyDto key) =>
       _cache[key] ??= _engine.listView(key, today);
 
-  /// Refetches everything. Runs on every engine change, at local midnight and
-  /// on resume.
+  /// Refetches everything. Runs on every engine change, at local midnight,
+  /// when a task's time passes and on resume.
   void refresh() {
     if (_disposed) return;
     _load();
     // Midnight is in the current zone, which may have just changed.
-    _armMidnight();
+    _armRedraw();
     notifyListeners();
   }
 
-  /// Refreshes (and so re-arms midnight) each time the device zone changes.
+  /// Refreshes (and so re-arms the timer) each time the device zone changes.
   void followZone(Stream<void> changed) {
     _zoneSub?.cancel();
     _zoneSub = changed.listen((_) => refresh());
   }
 
-  void _armMidnight() {
-    _midnight?.cancel();
+  void _armRedraw() {
+    _redraw?.cancel();
     final now = tz.TZDateTime.fromMillisecondsSinceEpoch(
       tz.local,
       _clock.now().millisecondsSinceEpoch,
     );
-    final next = tz.TZDateTime(tz.local, now.year, now.month, now.day + 1);
-    _midnight = Timer(next.difference(now), () {
-      refresh();
-      _armMidnight();
-    });
+    final midnight = tz.TZDateTime(tz.local, now.year, now.month, now.day + 1);
+    var wait = midnight.difference(now);
+    final change = _engine.nextChange();
+    if (change != null) {
+      // A little after, so the time has passed for the core's clock too.
+      final until = Duration(
+        milliseconds: change - now.millisecondsSinceEpoch + 20,
+      );
+      if (until < wait) wait = until;
+    }
+    _redraw = Timer(wait, refresh);
   }
 
   @override
@@ -74,7 +80,7 @@ class ViewsController extends ChangeNotifier {
     _disposed = true;
     _sub?.cancel();
     _zoneSub?.cancel();
-    _midnight?.cancel();
+    _redraw?.cancel();
     super.dispose();
   }
 }

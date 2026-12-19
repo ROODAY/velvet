@@ -43,6 +43,10 @@ abstract class EngineApi {
   ListViewDto listView(ListKeyDto key, String today);
   List<TaskItemDto> starred(String today);
   TaskItemDto? task(String id);
+
+  /// When the views next change within the day (epoch ms): a task's time
+  /// passes, or a waiting one shows. Null when nothing is left.
+  int? nextChange();
   List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes);
 
   /// A broadcast stream of engine revisions, one per change.
@@ -296,6 +300,9 @@ class RustEngineApi implements EngineApi {
 
   @override
   TaskItemDto? task(String id) => _guard(() => rust.task(id: id));
+
+  @override
+  int? nextChange() => _guard(() => rust.nextChange());
 
   @override
   List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes) =>

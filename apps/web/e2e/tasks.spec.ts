@@ -286,6 +286,27 @@ test("completing a repeating task shows the next one at once and names its date"
   await expect(c.getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
 });
 
+test("a timed task turns red when its time passes, with no reload", async ({ freshPage: page }) => {
+  await openApp(page);
+  await page.evaluate(() => window.__velvet!.call({ op: "testTz", tz: "UTC" }));
+  const noon = Date.UTC(2027, 5, 14, 12, 0);
+  await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), noon - 4000);
+  await page.evaluate(() =>
+    window.__velvet!.call({
+      op: "exec",
+      command: { AddTask: { list: "MyTasks", parent: null, title: "Call", details: "", when: { At: "2027-06-14T12:00:00Z" }, deadline: null, starred: false, repeat: null } },
+    }),
+  );
+  const chip = row(card(page), "Call").getByTestId("date-chip");
+  await expect(chip).toBeVisible();
+  await expect(chip).not.toContainText("Overdue");
+  await expect(chip).toContainText("Overdue", { timeout: 10_000 });
+  // The same red as the "Past" heading.
+  const red = await chip.evaluate((el) => getComputedStyle(el).color.match(/[\d.]+/g)!.map(Number));
+  expect(red[0]).toBeGreaterThan(red[1]! + 80);
+  expect(red[0]).toBeGreaterThan(red[2]! + 80);
+});
+
 test("the next occurrence is due today after midnight", async ({ freshPage: page }) => {
   // The core stamps a completion with the real clock, and a repeat's next instance is the first one after that
   // (Taskwarrior's fixed+ rule), so the days here are the real today and tomorrow.

@@ -1048,7 +1048,15 @@ mod tests {
         assert_eq!(status(&s, p), TaskStatus::Deleted);
         assert_eq!(status(&s, a), TaskStatus::Deleted);
         assert_eq!(status(&s, other), TaskStatus::Open);
-        assert!(views::task(s.index(), a).is_none());
+        assert!(
+            views::task(
+                s.index(),
+                a,
+                crate::test_support::today(),
+                crate::test_support::now()
+            )
+            .is_none()
+        );
         assert!(matches!(
             s.delete_task(p).await,
             Err(VelvetError::NotFound(_))
@@ -1564,7 +1572,13 @@ mod tests {
         let t = s.index().task(id).unwrap();
         assert_eq!(t.status, TaskStatus::Open);
         assert_eq!(t.repeat, Some(daily(RepeatEnd::Never)));
-        let item = views::task(s.index(), id).unwrap();
+        let item = views::task(
+            s.index(),
+            id,
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .unwrap();
         assert_eq!((item.repeat, item.repeat_text), (t.repeat.clone(), None));
     }
 
@@ -1778,7 +1792,13 @@ mod tests {
             ("scheduled", due.as_str()),
         ];
         let no_rule = put_raw(&mut s, &raw).await;
-        let item = views::task(s.index(), no_rule).unwrap();
+        let item = views::task(
+            s.index(),
+            no_rule,
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .unwrap();
         assert_eq!((item.repeat, item.repeat_text), (None, None));
         assert_eq!(s.complete(no_rule).await.unwrap(), None);
         assert_eq!(status(&s, no_rule), TaskStatus::Completed);
@@ -1818,7 +1838,13 @@ mod tests {
         )
         .await;
         let before = map_of(&mut s, id).await;
-        let item = views::task(s.index(), id).unwrap();
+        let item = views::task(
+            s.index(),
+            id,
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .unwrap();
         assert_eq!(item.repeat, None);
         assert_eq!(item.repeat_text.as_deref(), Some("every monday"));
         s.update_task(
@@ -1843,7 +1869,13 @@ mod tests {
             assert_eq!(after.get(k), before.get(k), "{k}");
         }
         assert_eq!(after["description"], "renamed");
-        let item = views::task(s.index(), id).unwrap();
+        let item = views::task(
+            s.index(),
+            id,
+            crate::test_support::today(),
+            crate::test_support::now(),
+        )
+        .unwrap();
         assert_eq!(item.repeat_text.as_deref(), Some("every monday"));
     }
 
@@ -2170,7 +2202,15 @@ mod tests {
         let succ = s.complete(id).await.unwrap().unwrap();
         assert!(s.undo().await.unwrap());
         assert_eq!(status(&s, id), TaskStatus::Open);
-        assert!(views::task(s.index(), succ).is_none());
+        assert!(
+            views::task(
+                s.index(),
+                succ,
+                crate::test_support::today(),
+                crate::test_support::now()
+            )
+            .is_none()
+        );
         assert_eq!(s.index().tasks.len(), 1);
         assert_eq!(map_of(&mut s, id).await["status"], "iterative");
     }

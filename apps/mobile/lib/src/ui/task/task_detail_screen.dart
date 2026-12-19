@@ -140,6 +140,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     list: b.list,
     parent: b.parent,
     when: _when,
+    overdue: b.overdue && _when == b.when,
     deadline: _deadline,
     starred: _starred,
     completed: b.completed,
@@ -577,6 +578,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
               ? _Prompt('Add date/time', _pickDate)
               : _Chip(
                   whenLabel(_when!, now, tz.local),
+                  overdue: task.overdue && _when == task.when,
                   onTap: _pickDate,
                   onClear: () => setState(() {
                     _when = null;
@@ -695,12 +697,14 @@ class _Chip extends StatelessWidget {
     required this.onTap,
     required this.onClear,
     required this.clearTooltip,
+    this.overdue = false,
   });
 
   final String label;
   final VoidCallback onTap;
   final VoidCallback onClear;
   final String clearTooltip;
+  final bool overdue;
 
   @override
   Widget build(BuildContext context) {
@@ -711,6 +715,7 @@ class _Chip extends StatelessWidget {
         onPressed: onTap,
         onDeleted: onClear,
         deleteButtonTooltipMessage: clearTooltip,
+        overdue: overdue,
       ),
     );
   }

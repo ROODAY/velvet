@@ -168,6 +168,9 @@ pub struct TaskItem {
     pub list: ListKey,
     pub parent: Option<TaskId>,
     pub when: Option<When>,
+    /// An open task whose date has passed: a timed one from its time on, an
+    /// all-day one from the next day.
+    pub overdue: bool,
     pub deadline: Option<NaiveDate>,
     pub starred: bool,
     pub completed: bool,

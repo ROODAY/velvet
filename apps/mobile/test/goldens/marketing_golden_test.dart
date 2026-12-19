@@ -26,6 +26,7 @@ TaskItemDto _withDetails(TaskItemDto t, String details) => TaskItemDto(
   list: t.list,
   parent: t.parent,
   when: t.when,
+  overdue: t.overdue,
   deadline: t.deadline,
   starred: t.starred,
   completed: t.completed,

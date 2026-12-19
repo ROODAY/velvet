@@ -37,6 +37,9 @@ List<TaskItemDto> starred({required String today}) =>
 TaskItemDto? task({required String id}) =>
     RustLib.instance.api.crateApiEngineTask(id: id);
 
+/// When the views next change within the day (epoch ms), if they do.
+PlatformInt64? nextChange() => RustLib.instance.api.crateApiEngineNextChange();
+
 /// Reminders firing in `[from_ms, to_ms]`; all-day tasks fire at
 /// `all_day_minutes` past local midnight when given.
 List<ReminderDto> reminders({

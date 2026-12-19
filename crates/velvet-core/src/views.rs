@@ -211,7 +211,36 @@ fn next_of(index: &Index, t: &TaskRecord) -> Option<When> {
         .flatten()
 }
 
-fn item(index: &Index, t: &TaskRecord) -> TaskItem {
+fn overdue(t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
+    t.status == TaskStatus::Open
+        && match t.when {
+            Some(When::At(at)) => at <= now,
+            Some(When::AllDay(day)) => day < today,
+            None => false,
+        }
+}
+
+/// The next instant after `now` at which the views change with no edit and
+/// within the same day: a task's time passes, or a waiting task shows. A new
+/// day changes them too; that is for the caller to watch.
+pub fn next_change(index: &Index, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    index
+        .tasks
+        .values()
+        .filter(|t| t.status == TaskStatus::Open && !superseded(index, t))
+        .flat_map(|t| {
+            let time = match t.when {
+                Some(When::At(at)) => Some(at),
+                _ => None,
+            };
+            [time, t.wait]
+        })
+        .flatten()
+        .filter(|at| *at > now)
+        .min()
+}
+
+fn item(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> TaskItem {
     TaskItem {
         id: t.id,
         title: t.title.clone(),
@@ -219,6 +248,7 @@ fn item(index: &Index, t: &TaskRecord) -> TaskItem {
         list: t.list.clone(),
         parent: t.parent,
         when: t.when.clone(),
+        overdue: overdue(t, today, now),
         deadline: t.deadline,
         starred: t.starred_at.is_some(),
         completed: t.status == TaskStatus::Completed,
@@ -419,8 +449,11 @@ fn entry_view(
             let heading = if group != prev { group.clone() } else { None };
             prev = group;
             TaskNode {
-                task: item(index, t),
-                subtasks: subs.into_iter().map(|s| item(index, s)).collect(),
+                task: item(index, t, today, now),
+                subtasks: subs
+                    .into_iter()
+                    .map(|s| item(index, s, today, now))
+                    .collect(),
                 heading,
             }
         })
@@ -439,11 +472,14 @@ fn entry_view(
     ListView {
         list: summary,
         open,
-        completed: done.into_iter().map(|t| item(index, t)).collect(),
+        completed: done
+            .into_iter()
+            .map(|t| item(index, t, today, now))
+            .collect(),
     }
 }
 
-pub fn starred_view(index: &Index, _today: NaiveDate, now: DateTime<Utc>) -> Vec<TaskItem> {
+pub fn starred_view(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<TaskItem> {
     let mut v: Vec<&TaskRecord> = index
         .tasks
         .values()
@@ -456,15 +492,15 @@ pub fn starred_view(index: &Index, _today: NaiveDate, now: DateTime<Utc>) -> Vec
             .cmp(&a.starred_at)
             .then_with(|| a.id.0.cmp(&b.id.0))
     });
-    v.into_iter().map(|t| item(index, t)).collect()
+    v.into_iter().map(|t| item(index, t, today, now)).collect()
 }
 
 /// `None` for unknown and Deleted tasks.
-pub fn task(index: &Index, id: TaskId) -> Option<TaskItem> {
+pub fn task(index: &Index, id: TaskId, today: NaiveDate, now: DateTime<Utc>) -> Option<TaskItem> {
     index
         .task(id)
         .filter(|t| t.status != TaskStatus::Deleted)
-        .map(|t| item(index, t))
+        .map(|t| item(index, t, today, now))
 }
 
 pub fn reminders(
@@ -859,7 +895,7 @@ mod tests {
         assert!(task_lookup(&idx, 77).is_none());
     }
     fn task_lookup(idx: &Index, n: u128) -> Option<TaskItem> {
-        super::task(idx, TaskId(u(n)))
+        super::task(idx, TaskId(u(n)), td(), nn())
     }
 
     #[test]
@@ -1346,6 +1382,51 @@ mod tests {
     }
 
     #[test]
+    fn overdue_once_the_time_or_the_day_has_passed() {
+        let at = |h, m| Utc.with_ymd_and_hms(2026, 12, 10, h, m, 0).unwrap();
+        let is = |when: When, now: DateTime<Utc>, status| {
+            let mut t = task(1, "x", ListKey::MyTasks);
+            t.when = Some(when);
+            t.status = status;
+            let idx = build(vec![t], vec![], None);
+            super::task(&idx, TaskId(u(1)), now.date_naive(), now)
+                .unwrap()
+                .overdue
+        };
+        let open = TaskStatus::Open;
+        assert!(!is(When::At(at(20, 0)), at(19, 59), open));
+        assert!(is(When::At(at(20, 0)), at(20, 0), open));
+        assert!(!is(When::AllDay(date(10)), at(23, 59), open));
+        assert!(is(When::AllDay(date(9)), at(0, 0), open));
+        assert!(!is(When::At(at(20, 0)), at(21, 0), TaskStatus::Completed));
+    }
+
+    #[test]
+    fn next_change_is_the_next_time_to_pass() {
+        let at = |h| Utc.with_ymd_and_hms(2026, 12, 10, h, 0, 0).unwrap();
+        let timed = |n, h| {
+            let mut t = task(n, "x", ListKey::MyTasks);
+            t.when = Some(When::At(at(h)));
+            t
+        };
+        let mut waits = task(3, "waits", ListKey::MyTasks);
+        waits.wait = Some(at(17));
+        let mut done = timed(4, 13);
+        done.status = TaskStatus::Completed;
+        let mut day = task(5, "day", ListKey::MyTasks);
+        day.when = Some(When::AllDay(date(11)));
+        let idx = build(
+            vec![timed(1, 15), timed(2, 20), waits, done, day],
+            vec![],
+            None,
+        );
+        assert_eq!(next_change(&idx, at(12)), Some(at(15)));
+        assert_eq!(next_change(&idx, at(15)), Some(at(17)));
+        assert_eq!(next_change(&idx, at(17)), Some(at(20)));
+        assert_eq!(next_change(&idx, at(20)), None);
+    }
+
+    #[test]
     fn every_instance_shows_whatever_its_date() {
         for count in [1, 2] {
             let idx = later_instance(Some("FREQ=DAILY;INTERVAL=1"), count);
@@ -1440,13 +1521,18 @@ mod tests {
         done.status = TaskStatus::Completed;
         let idx = build(vec![t, done], vec![], None);
         assert_eq!(
-            super::task(&idx, TaskId(u(1)))
+            super::task(&idx, TaskId(u(1)), td(), nn())
                 .unwrap()
                 .repeat_text
                 .as_deref(),
             Some("every monday")
         );
-        assert_eq!(super::task(&idx, TaskId(u(2))).unwrap().repeat_text, None);
+        assert_eq!(
+            super::task(&idx, TaskId(u(2)), td(), nn())
+                .unwrap()
+                .repeat_text,
+            None
+        );
     }
 
     #[test]
@@ -1499,7 +1585,10 @@ mod tests {
         let r = reminders(&idx, now, now + Duration::hours(3), None);
         assert!(r.is_empty());
         // Opening by id still works.
-        assert_eq!(super::task(&idx, TaskId(u(1))).unwrap().title, "later");
+        assert_eq!(
+            super::task(&idx, TaskId(u(1)), td(), nn()).unwrap().title,
+            "later"
+        );
     }
 
     #[test]

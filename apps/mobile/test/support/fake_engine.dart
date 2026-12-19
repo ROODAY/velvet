@@ -223,6 +223,11 @@ class FakeEngineApi implements EngineApi {
     return tasks[id];
   }
 
+  int? nextChangeMs;
+
+  @override
+  int? nextChange() => nextChangeMs;
+
   @override
   List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes) {
     calls.add('reminders:$fromMs-$toMs');
