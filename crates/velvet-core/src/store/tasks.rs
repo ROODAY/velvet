@@ -4,7 +4,9 @@ use super::Store;
 use super::lists::assign_orders;
 use super::undo::Step;
 use crate::error::{Result, VelvetError};
-use crate::keys::{DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, START, STATUS, STATUS_ITERATIVE};
+use crate::keys::{
+    DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, SCHEDULED, START, STATUS, STATUS_ITERATIVE, encode_when,
+};
 use crate::model::*;
 use crate::order::key_between;
 use crate::record::write_task_fields;
@@ -411,6 +413,14 @@ impl<S: Storage> Store<S> {
             // everything else on the record stays as it is.
             let mut map: HashMap<String, String> =
                 data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            // An all-day date set in another time zone is midnight there, which
+            // can be the day before here: a rule for Mondays would count from a
+            // Sunday.
+            if let Some(when @ When::AllDay(_)) = &prev.when
+                && let Some(scheduled) = map.get_mut(SCHEDULED)
+            {
+                *scheduled = encode_when(when, self.tz).0;
+            }
             map.entry(ITER_TYPE.to_string())
                 .or_insert_with(|| FIXED_PLUS.to_string());
             let done = complete_iterative(&map, id.0, now, self.tz)?;
@@ -1624,6 +1634,27 @@ mod tests {
         .unwrap();
         assert!(view.open.iter().any(|n| n.task.id == succ));
         assert_eq!(view.completed[0].next, Some(fut(6)));
+    }
+
+    #[tokio::test]
+    async fn a_weekday_stays_the_same_when_completed_in_another_zone() {
+        // Midnight on Monday 2099-01-05 in Tokyo is still Sunday in Los Angeles.
+        let mut s = mem_store(chrono_tz::Asia::Tokyo).await;
+        let mondays = RepeatRule {
+            freq: Freq::Weekly,
+            weekdays: vec![chrono::Weekday::Mon],
+            ..daily(RepeatEnd::Never)
+        };
+        let id = s
+            .add_task(NewTask {
+                repeat: Some(mondays),
+                ..repeating("r")
+            })
+            .await
+            .unwrap();
+        s.set_tz(chrono_tz::America::Los_Angeles).await.unwrap();
+        let next = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(s.index().task(next).unwrap().when, Some(fut(12)));
     }
 
     #[tokio::test]
