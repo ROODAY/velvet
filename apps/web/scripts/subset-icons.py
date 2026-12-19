@@ -1,7 +1,11 @@
+# /// script
+# requires-python = "==3.13.*"
+# dependencies = ["fonttools==4.69.1", "brotli==1.2.1"]
+# ///
 """Rebuilds src/assets/material-symbols-subset.woff2 from src/assets/icons.json.
 
-Authoring-time only (nothing runs at build or runtime): pip install fonttools brotli, then
-  python -I scripts/subset-icons.py
+Authoring-time only (nothing runs at build or runtime). uv installs the pinned Python and packages:
+  uv run scripts/subset-icons.py
 The source is the fontsource variable font (FILL and wght axes). The subset keeps both axes and keeps only the glyphs (and their .fill variants) for the listed icon names plus the letters the
 ligature lookups read, so the "liga"-style name-to-glyph substitution still works for those names.
 """

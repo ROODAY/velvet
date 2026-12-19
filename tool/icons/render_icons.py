@@ -1,7 +1,11 @@
+# /// script
+# requires-python = "==3.13.*"
+# dependencies = ["pillow==13.0.0"]
+# ///
 """Render every app icon from the Velvet mark geometry (see docs/brand/README.md).
 
-Run from the repo root:  python -I tool/icons/render_icons.py
-Needs Pillow. Draws at 4x and downsamples with LANCZOS. Idempotent.
+Run from the repo root:  uv run tool/icons/render_icons.py
+Needs uv, which installs the pinned Python and Pillow. Draws at 4x and downsamples with LANCZOS. Idempotent.
 """
 from pathlib import Path
 

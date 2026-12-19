@@ -30,6 +30,7 @@ needs() {
     # What the image's own checks depend on: the CSP, the build and its dependencies.
     apps/web/index.html | apps/web/vite.config.ts | apps/web/package.json | apps/web/package-lock.json) echo web web_image ;;
     apps/web/*) echo web ;;
+    .node-version) echo web ;;
     deploy/web/*) echo web_image ;;
     deploy/server/* | tool/taskwarrior/*) echo server ;;
     .dockerignore) echo server web_image ;;
@@ -84,6 +85,8 @@ selftest() {
   on 'apps/mobile/rust/src/lib.rs\n' 'core server mobile app'
   on 'apps/web/src/main.tsx\n' 'web'
   on 'apps/web/index.html\n' 'web web_image'
+  on '.node-version\n' 'web'
+  on 'apps/mobile/.fvmrc\n' 'mobile app'
   on 'apps/web/src/a.ts\napps/mobile/lib/b.dart\n' 'web mobile app'
   on 'apps/web/public/licenses-rust.txt\n' 'core licenses web'
   on 'deploy/web/nginx.conf\n' 'web_image'
