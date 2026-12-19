@@ -53,6 +53,13 @@ describe("computeDrop into another card", () => {
     expect(into({ rows: [], overId: null })).toEqual({ list: { Named: "Other" }, parent: null, after: null });
     expect(into({ overId: null })).toEqual({ list: { Named: "Other" }, parent: null, after: "y" });
   });
+  it("a subtask lands at the top level, never under another task", () => {
+    const rows = [top("x"), sub("x1", "x"), top("y")];
+    const named = { Named: "Other" };
+    expect(into({ rows, activeId: "b1", activeDepth: 1, overId: "x", below: true })).toEqual({ list: named, parent: null, after: "x" });
+    expect(into({ rows, activeId: "b1", activeDepth: 1, overId: "x1", below: true })).toEqual({ list: named, parent: null, after: "x" });
+    expect(into({ rows, activeId: "b1", activeDepth: 1, overId: null })).toEqual({ list: named, parent: null, after: "y" });
+  });
   it("indent offset nests under the row above", () => {
     expect(into({ below: true, dx: 40 })).toEqual({ list: { Named: "Other" }, parent: "x", after: null });
   });

@@ -286,6 +286,57 @@ test("escape and shift+enter exit edit mode, enter adds, ctrl+alt+enter adds a s
   expect(v.open[0].subtasks.map((s) => s.title)).toEqual(["Sub"]);
 });
 
+test("leaving the editor with the keyboard gives the focus back", async ({ freshPage: page }) => {
+  await openApp(page);
+  await seed(page, ["Three", "Two", "One"]);
+  const c = card(page);
+  const closed = () => expect(page.getByPlaceholder("Title")).toHaveCount(0);
+  // Unchanged, then changed.
+  await row(c, "Two").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await closed();
+  await expect(row(c, "Two")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await page.keyboard.press("Escape");
+  await closed();
+  await expect(row(c, "Two!")).toBeFocused();
+  // An empty draft has no row: back to the last one.
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await page.keyboard.press("Escape");
+  await closed();
+  await expect(row(c, "Two!")).toBeFocused();
+  // A new task's own row.
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await page.keyboard.type("New");
+  await page.keyboard.press("Escape");
+  await closed();
+  await expect(row(c, "New")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(row(c, "New")).not.toBeFocused();
+  // A click elsewhere closes it too, and keeps the focus where it went.
+  await row(c, "New").click();
+  await page.mouse.click(5, page.viewportSize()!.height - 5);
+  await closed();
+  await expect(page.locator("[data-focus-row]:focus")).toHaveCount(0);
+});
+
+test("leaving the editor gives the focus back in Starred too", async ({ freshPage: page }) => {
+  await openApp(page);
+  await seed(page, ["One"]);
+  await row(card(page), "One").focus();
+  await page.keyboard.press("s");
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
+  const starred = page.getByTestId("list-card").first();
+  await row(starred, "One").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(page.getByPlaceholder("Title")).toHaveCount(0);
+  await expect(row(starred, "One")).toBeFocused();
+});
+
 test("task shortcuts are ignored while a text field has focus", async ({ freshPage: page }) => {
   await openApp(page);
   await seed(page, ["One"]);

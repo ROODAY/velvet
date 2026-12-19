@@ -2038,6 +2038,38 @@ fn add_local_tasks_flag_uploads_them() {
     assert_eq!(last["email"], b.email);
 }
 
+/// Another account on the same server, with tasks: its key wasn't replaced,
+/// and `--rejoin` would be refused.
+#[test]
+fn adding_to_an_account_with_tasks_doesnt_suggest_rejoin() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (a, _) = signed_out_device_with_task(&srv, "mine");
+    let a = a.path();
+    let b = new_account(&srv);
+    let other = engine();
+    add(&other, "theirs");
+    block_on(other.sync(b.config(false))).unwrap();
+    let words = b.key.to_words();
+    let out = login(a, &srv.url, &b.email, &[&words], &[ADD_FLAG]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    assert!(
+        !out.stderr.contains("--rejoin") && !out.stderr.contains("key was probably replaced"),
+        "{}",
+        out.all()
+    );
+    assert!(
+        out.stderr.contains("--add-local-tasks and --merge"),
+        "{}",
+        out.all()
+    );
+    assert_eq!(cli_titles(a), ["mine"]);
+    // What it suggests works.
+    login_ok(a, &srv.url, &b.email, &[&words], &[ADD_FLAG, "--merge"]);
+    assert_eq!(cli_titles(a), ["mine", "theirs"]);
+}
+
 #[test]
 fn remove_local_tasks_flag_clears_then_signs_in() {
     let Some(srv) = spawn_velvet_server() else {

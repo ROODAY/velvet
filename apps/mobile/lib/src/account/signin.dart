@@ -308,6 +308,9 @@ class _Pending {
   /// verified.
   bool removeLocal = false;
 
+  /// "Add them" was chosen: this device's tasks are another account's.
+  bool addLocal = false;
+
   /// The pairing code's key, kept while the other-account question waits.
   String? given;
 
@@ -648,6 +651,11 @@ class SignIn {
   bool _syncedHere(_Pending p, String? last) =>
       last != null && settings.serverUrl == p.server;
 
+  /// Whether this device likely holds the account's own tasks under an older
+  /// key: not when they are another account's.
+  bool _recommendRejoin(_Pending p, String? last) =>
+      !p.addLocal && _syncedHere(p, last);
+
   /// Rule 6: how this device's tasks meet the account's, when nothing was
   /// chosen.
   Future<SignInStep> _mode(_Pending p) async {
@@ -669,7 +677,10 @@ class SignIn {
     // Rejoin adds the changes since this replica last synced: a replica that
     // never synced has none to add.
     if (replaced || (await engine.checkJoinSession(_cfgOf(p), last)).ask) {
-      return QuestionStep(recommendRejoin: here, rejoin: last != null);
+      return QuestionStep(
+        recommendRejoin: _recommendRejoin(p, last),
+        rejoin: last != null,
+      );
     }
     return _join(p, null);
   }
@@ -705,7 +716,7 @@ class SignIn {
       }
       if (e.code == 'choose_join') {
         return QuestionStep(
-          recommendRejoin: _syncedHere(p, last),
+          recommendRejoin: _recommendRejoin(p, last),
           rejoin: last != null,
         );
       }
@@ -781,6 +792,7 @@ class SignIn {
           throw refuse();
         }
         p.removeLocal = choice is RemoveLocalChoice;
+        p.addLocal = !p.removeLocal;
         return _pickKey(p, p.given);
       case WordsStep():
         if (choice is! WordsSavedChoice) throw refuse();

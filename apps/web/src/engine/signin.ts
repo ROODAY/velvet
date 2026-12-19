@@ -349,6 +349,9 @@ export function createSignIn(deps: SignInDeps) {
     return last !== null && (await s.get("server")) === p.server;
   }
 
+  /** Whether this device likely holds the account's own tasks under an older key: not when they are another account's ("Add them"). */
+  const recommendRejoin = async (p: Pending, last: string | null) => p.removeLocal === undefined && (await syncedHere(p, last));
+
   /** Rule 6: how this device's tasks meet the account's, when nothing was chosen. */
   async function mode(p: Pending): Promise<SignInStep> {
     const id = p.signed.client_id;
@@ -363,7 +366,7 @@ export function createSignIn(deps: SignInDeps) {
     const here = await syncedHere(p, last);
     const replaced = here && last !== null && last !== id && p.found === "unlocks";
     // Rejoin adds the changes since this replica last synced: a replica that never synced has none to add.
-    if (replaced || (await deps.checkJoinSession(cfgOf(p), last)).ask) return { step: "question", recommendRejoin: here, rejoin: last !== null };
+    if (replaced || (await deps.checkJoinSession(cfgOf(p), last)).ask) return { step: "question", recommendRejoin: await recommendRejoin(p, last), rejoin: last !== null };
     return join(p, null);
   }
 
@@ -381,7 +384,7 @@ export function createSignIn(deps: SignInDeps) {
       if (body.code === "other_tasks") return { step: "question", recommendRejoin: false, rejoin: false };
       if (body.code === "no_tasks" || body.kind === "unknown_account") return { step: "upload" };
       if (body.kind === "history_mismatch") return { step: "question", recommendRejoin: true, rejoin: true };
-      if (body.code === "choose_join") return { step: "question", recommendRejoin: await syncedHere(p, last), rejoin: last !== null };
+      if (body.code === "choose_join") return { step: "question", recommendRejoin: await recommendRejoin(p, last), rejoin: last !== null };
       if (body.kind === "upload_pending") {
         const upload = await deps.pendingUpload();
         if (upload !== null && upload !== p.server) return { step: "upload_pending", server: upload };

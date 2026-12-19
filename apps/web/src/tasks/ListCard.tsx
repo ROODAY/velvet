@@ -190,10 +190,32 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     clearOpenRequest(openRequest);
   }, [openRequest, handledRequest, card]);
 
+  // An editor left with the keyboard gives the focus to the task's row, in the draw that closes it.
+  const editingNow = useRef(editing);
+  const focusRow = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    editingNow.current = editing;
+    const id = focusRow.current;
+    focusRow.current = null;
+    // Focus that went elsewhere meanwhile stays there.
+    if (id === null || editing !== null || document.activeElement !== document.body) return;
+    // Not from `card`, which is null here when the whole card is drawn again.
+    rowsBox.current?.querySelector<HTMLElement>(`[data-focus-row][data-task-id="${id}"]`)?.focus();
+  }, [editing]);
+
   const openNew = (parent: string | null) => setEditing({ kind: "new", key: keySeq.current++, parent });
 
   // A save that finishes after the user moved on to another editor must not close that one.
-  const closeIf = (same: (e: NonNullable<Editing>) => boolean) => setEditing((cur) => (cur && same(cur) ? null : cur));
+  const closeIf = (same: (e: NonNullable<Editing>) => boolean, row: string | null) => {
+    const cur = editingNow.current;
+    const focused = document.activeElement?.closest("[data-testid=task-editor]");
+    // A click outside has taken the focus out of the editor already.
+    if (row !== null && cur && same(cur) && focused && rowsBox.current?.contains(focused)) {
+      focusRow.current = row;
+      setRoving(row); // the row is drawn even when scrolled away
+    }
+    setEditing((cur) => (cur && same(cur) ? null : cur));
+  };
   /** Replaces the editor that was just saved with `next`, unless the user opened another meanwhile. */
   const replaceIf = (same: (e: NonNullable<Editing>) => boolean, next: Editing) => setEditing((cur) => (cur && same(cur) ? next : cur));
 
@@ -219,7 +241,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     if (how === "subtask") {
       const next: Editing = { kind: "new", key: keySeq.current++, parent: parent === null && created !== null ? created : parent };
       setEditing((cur) => (cur === null || justSaved(cur) ? next : cur));
-    } else if (how === "close") closeIf(justSaved);
+    } else if (how === "close") closeIf(justSaved, created);
     return true;
   };
 
@@ -235,7 +257,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     await viewsLoaded(); // closed sooner, the row would show the old values for a moment
     const justSaved = (e: NonNullable<Editing>) => e.kind === "edit" && e.id === item.id;
     if (how === "subtask" && item.parent === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
-    else closeIf(justSaved);
+    else closeIf(justSaved, item.id);
     return true;
   };
 
@@ -341,14 +363,14 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
           onSave={(v, how) => saveNew(parent, key, v, how)}
           onCancel={() => {
             leave(key);
-            closeIf((x) => x.kind === "new" && x.key === key);
+            closeIf((x) => x.kind === "new" && x.key === key, parent ?? tabStopId ?? null);
           }}
         />
       );
     }
     const { item, depth, subtasks, first } = e;
     if (editingId === item.id)
-      return <TaskEditor initial={item} isSubtask={depth === 1} hasSubtasks={subtasks > 0 || completed.some((c) => c.parent === item.id)} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => setEditing(null)} />;
+      return <TaskEditor initial={item} isSubtask={depth === 1} hasSubtasks={subtasks > 0 || completed.some((c) => c.parent === item.id)} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => closeIf((x) => x.kind === "edit" && x.id === item.id, item.id)} />;
     return (
       <Row
         item={item}

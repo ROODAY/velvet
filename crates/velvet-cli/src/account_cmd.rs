@@ -533,7 +533,9 @@ async fn signed_in(
             let replaced =
                 here_before && last.is_some_and(|l| l != client_id) && found == KeyCheck::Unlocks;
             if replaced || engine.check_join(cfg.clone(), last).await?.ask {
-                return Err(anyhow!(if args.paired {
+                return Err(anyhow!(if local == Some(LocalTasks::Add) {
+                    add_to_account_question(args.paired)
+                } else if args.paired {
                     join_question_paired(here_before)
                 } else {
                     join_question(here_before)
@@ -968,6 +970,19 @@ pub fn other_tasks_question(paired: bool) -> String {
     };
     format!(
         "This account holds other tasks than the ones this device synced (it may have been deleted and created again), so `--rejoin` would drop this device's tasks. {rerun} with {OTHER_CHOICES}."
+    )
+}
+
+/// The question when this device's tasks are another account's and are to be
+/// added to one that has tasks: a rejoin would be refused.
+fn add_to_account_question(paired: bool) -> String {
+    let rerun = if paired {
+        "make a new pairing code (this one is used up) and run `velvet join <code>`"
+    } else {
+        "rerun `velvet login`"
+    };
+    format!(
+        "This account already has tasks: {rerun} with --add-local-tasks and --merge (keeps both sides' tasks) or --keep-local (replaces the tasks on the server and your other devices), or with --remove-local-tasks (removes this device's tasks)."
     )
 }
 

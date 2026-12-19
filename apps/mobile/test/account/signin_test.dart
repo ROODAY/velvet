@@ -1059,6 +1059,22 @@ void main() {
       expect(f.log, isNot(contains('clear')));
     });
 
+    test('add_local to another account on the same server does not recommend '
+        'rejoin', () async {
+      final f = await fakes(
+        prefs: synced({'serverUrl': server}),
+        local: true,
+        uid: uidB,
+        ask: true,
+      );
+      await f.signIn.login(server, email, 'pw');
+      await f.signIn.continueWith(SignInChoice.addLocal);
+      expect(
+        await f.signIn.key(key),
+        const QuestionStep(recommendRejoin: false, rejoin: true),
+      );
+    });
+
     test('remove_local_clears_before_joining', () async {
       final f = await fakes(prefs: synced(), local: true, uid: uidB);
       await f.signIn.login(server, email, 'pw');

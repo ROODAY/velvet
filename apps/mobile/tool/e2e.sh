@@ -682,7 +682,8 @@ case "$SCENARIO" in
     # ---- `reminders`: the on-device tests; those that sync sign in to the
     # CLI's account with a setup code. (flutter
     # test removes the app when it ends, so this comes last.)
-    stamp() { date -d "$1" +%Y-%m-%dT%H:%M; }
+    # Not 00:00: a task due at midnight counts as one without a time.
+    stamp() { date -d "$1" +%Y-%m-%dT%H:%M | sed s/T00:00/T00:01/; }
     cli add "E2E late" --date "$(stamp '10 minutes ago')" > /dev/null
     SHOWN="$(cli add "E2E elsewhere shown" --date "$(stamp '1 minute ago')")"
     ELSEWHERE="$(cli add "E2E elsewhere" --date "$(stamp '30 minutes')")"
@@ -712,7 +713,8 @@ case "$SCENARIO" in
     ;;
   worker_syncs | worker_foreground | worker_tap | action_complete | worker_unreachable)
     # The background sync and the notification action, on the device.
-    stamp() { date -d "$1" +%Y-%m-%dT%H:%M; }
+    # Not 00:00: a task due at midnight counts as one without a time.
+    stamp() { date -d "$1" +%Y-%m-%dT%H:%M | sed s/T00:00/T00:01/; }
     case "$SCENARIO" in
       worker_syncs)
         cli add "Worker task" > /dev/null

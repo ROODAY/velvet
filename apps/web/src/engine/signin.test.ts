@@ -474,6 +474,13 @@ describe("changesAdded", () => {
       expect(f.log).not.toContain("clear");
     });
 
+    it("add_local to another account on the same server doesn't recommend rejoin", async () => {
+      const f = fakes(synced({ server: SERVER, mode: "local" }), { local: true, uid: UID_B });
+      await f.signIn.login(SERVER, EMAIL, "pw");
+      await f.signIn.continue("add_local");
+      expect(await f.signIn.key(KEY)).toEqual({ step: "question", recommendRejoin: false, rejoin: true });
+    });
+
     it("remove_local_clears_before_joining", async () => {
       const f = fakes(synced(), { local: true, uid: UID_B });
       await f.signIn.login(SERVER, EMAIL, "pw");

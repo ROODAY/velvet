@@ -30,7 +30,7 @@ export type DropInput = {
 
 /**
  * Where a drop lands: below the row that ends up above the dragged one, at the depth the horizontal offset
- * asks for (the dragged task's own depth when the offset is small). Pure presentation: whether the move is
+ * asks for (when the offset is small: the dragged task's own depth, or the top level in another card). Pure presentation: whether the move is
  * allowed (repeating tasks, tasks with subtasks) is up to the core. Null when nothing changes.
  */
 export function computeDrop(i: DropInput): MoveTo | null {
@@ -53,7 +53,7 @@ export function computeDrop(i: DropInput): MoveTo | null {
     above = rest[at - 1];
   }
 
-  let depth: 0 | 1 = i.dx >= INDENT_PX ? 1 : i.dx <= -INDENT_PX ? 0 : i.activeDepth;
+  let depth: 0 | 1 = i.dx >= INDENT_PX ? 1 : i.dx <= -INDENT_PX || !i.sameCard ? 0 : i.activeDepth;
   if (!above) depth = 0;
   let to: MoveTo;
   if (depth === 1 && above) to = above.depth === 0 ? { list: i.list, parent: above.id, after: null } : { list: i.list, parent: above.parent, after: above.id };
