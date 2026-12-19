@@ -150,10 +150,26 @@ fn when_date(when: &When, tz: Tz) -> NaiveDate {
 /// first instance shows whatever its date.
 fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
     own_hidden(index, t, today, now)
+        || superseded(index, t)
         // A subtask goes with its parent: the whole family waits together.
         || t.parent
             .and_then(|p| index.tasks.get(&p))
             .is_some_and(|p| own_hidden(index, p, today, now))
+}
+
+/// Every later instance of the series of `id` that is stored, in order.
+pub(crate) fn later_instances(index: &Index, id: TaskId) -> impl Iterator<Item = &TaskRecord> {
+    let next = |t: TaskId| index.task(TaskId(successor_id(t.0)));
+    std::iter::successors(next(id), move |t| next(t.id))
+}
+
+/// An open instance the series has moved past: one device un-completed it while
+/// another completed later ones. Only the last one counts. A task un-completed
+/// as a one-off (it no longer repeats) is not part of the series.
+pub(crate) fn superseded(index: &Index, t: &TaskRecord) -> bool {
+    t.status == TaskStatus::Open
+        && t.iter.is_some()
+        && later_instances(index, t.id).any(|l| l.status != TaskStatus::Deleted)
 }
 
 fn own_hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
@@ -218,7 +234,9 @@ fn item(index: &Index, t: &TaskRecord) -> TaskItem {
         completed_at: t.completed_at,
         repeat: t.repeat.clone(),
         repeat_text: match (&t.repeat, &t.iter) {
-            (None, Some(text)) if t.status == TaskStatus::Open => Some(text.clone()),
+            (None, Some(text)) if t.status == TaskStatus::Open && !text.is_empty() => {
+                Some(text.clone())
+            }
             _ => None,
         },
         next: next_of(index, t),
@@ -467,7 +485,7 @@ pub fn reminders(
     let mut out: Vec<Reminder> = index
         .tasks
         .values()
-        .filter(|t| t.status == TaskStatus::Open)
+        .filter(|t| t.status == TaskStatus::Open && !superseded(index, t))
         .filter_map(|t| {
             let (fire_at, all_day) = match t.when.as_ref()? {
                 When::At(at) => (*at, false),

@@ -4,13 +4,13 @@ use super::Store;
 use super::lists::assign_orders;
 use super::undo::Step;
 use crate::error::{Result, VelvetError};
-use crate::keys::{DEP_PREFIX, DEPENDS, START, STATUS, STATUS_ITERATIVE};
+use crate::keys::{DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, START, STATUS, STATUS_ITERATIVE};
 use crate::model::*;
 use crate::order::key_between;
 use crate::record::write_task_fields;
 use crate::repeat::check_schedule;
 use crate::successor::{complete_iterative, successor_id};
-use crate::views::{my_order, my_tasks_norm, norm_with};
+use crate::views::{later_instances, my_order, my_tasks_norm, norm_with, superseded};
 use chrono::Utc;
 use std::collections::HashMap;
 use taskchampion::Operations;
@@ -404,11 +404,15 @@ impl<S: Storage> Store<S> {
             .load_data(id.0)
             .await?
             .ok_or_else(|| VelvetError::Corrupt(format!("task {id} vanished")))?;
-        if data.get(STATUS) == Some(STATUS_ITERATIVE) {
+        // Merging an un-complete with another device's complete can take the
+        // rule (the task then completes as a one-off) or only its type.
+        if data.get(STATUS) == Some(STATUS_ITERATIVE) && data.has(ITER) {
             // Only the keys TaskChampion changes on completion are written;
             // everything else on the record stays as it is.
-            let map: HashMap<String, String> =
+            let mut map: HashMap<String, String> =
                 data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            map.entry(ITER_TYPE.to_string())
+                .or_insert_with(|| FIXED_PLUS.to_string());
             let done = complete_iterative(&map, id.0, now, self.tz)?;
             // TaskChampion's changes, plus what Taskwarrior's `done` does: it
             // stops the clock.
@@ -516,8 +520,24 @@ impl<S: Storage> Store<S> {
         let prev = self.live_task(id)?;
         let mut ops = self.begin();
         let now = Utc::now();
+        // Instances the series has moved past would show again without it.
+        let mut past: Vec<TaskRecord> = self
+            .index
+            .tasks
+            .values()
+            .filter(|t| superseded(&self.index, t))
+            .filter(|t| later_instances(&self.index, t.id).any(|l| l.id == id))
+            .cloned()
+            .collect();
+        if prev.status != TaskStatus::Open {
+            past.clear();
+        }
+        past.sort_by_key(|t| t.id.0);
         // A deleted parent keeps its own dep_*/depends, as in Taskwarrior.
-        for old in std::iter::once(prev.clone()).chain(self.subtasks_of(id)) {
+        for old in std::iter::once(prev.clone())
+            .chain(self.subtasks_of(id))
+            .chain(past)
+        {
             let mut rec = old.clone();
             rec.status = TaskStatus::Deleted;
             // Taskwarrior stamps `end` on delete when it is missing.
@@ -1745,6 +1765,30 @@ mod tests {
         assert_eq!(status(&s, succ), TaskStatus::Completed);
         assert_eq!(status(&s, third), TaskStatus::Open);
         assert_eq!(open_instances(&s).len(), 2);
+    }
+
+    /// What merging one device's un-complete with another's complete can leave.
+    #[tokio::test]
+    async fn repeat_without_its_rule_or_type_can_be_completed() {
+        let mut s = mem_store(TZ).await;
+        let due = secs(2099, 1, 5, 12);
+        let raw = [
+            ("description", "r"),
+            ("status", "iterative"),
+            ("scheduled", due.as_str()),
+        ];
+        let no_rule = put_raw(&mut s, &raw).await;
+        let item = views::task(s.index(), no_rule).unwrap();
+        assert_eq!((item.repeat, item.repeat_text), (None, None));
+        assert_eq!(s.complete(no_rule).await.unwrap(), None);
+        assert_eq!(status(&s, no_rule), TaskStatus::Completed);
+
+        let no_type = [&raw[..], &[("iter", "FREQ=DAILY;INTERVAL=1")]].concat();
+        let no_type = put_raw(&mut s, &no_type).await;
+        let next = s.complete(no_type).await.unwrap().unwrap();
+        let m = map_of(&mut s, next).await;
+        assert_eq!(m["iter_type"], "fixed+");
+        assert_eq!(m["scheduled"], secs(2099, 1, 6, 12));
     }
 
     #[tokio::test]
