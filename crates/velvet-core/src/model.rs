@@ -103,7 +103,8 @@ pub struct TaskRecord {
     pub status: TaskStatus,
     /// Derived from `iter` when Velvet can represent it.
     pub repeat: Option<RepeatRule>,
-    /// Taskwarrior's `iter`: the RRULE (or shorthand) text, as stored.
+    /// Taskwarrior's `iter`: the RRULE (or shorthand) text, as stored. Empty
+    /// when the status says that the task repeats but a merge took its rule.
     pub iter: Option<String>,
     /// Taskwarrior's `iter_type`: `fixed`, `fixed+` or `chained`, as stored.
     pub iter_type: Option<String>,
@@ -167,6 +168,9 @@ pub struct TaskItem {
     pub list: ListKey,
     pub parent: Option<TaskId>,
     pub when: Option<When>,
+    /// An open task whose date has passed: a timed one from its time on, an
+    /// all-day one from the next day.
+    pub overdue: bool,
     pub deadline: Option<NaiveDate>,
     pub starred: bool,
     pub completed: bool,

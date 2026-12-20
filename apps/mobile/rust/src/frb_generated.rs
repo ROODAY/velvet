@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -242306045;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1733768578;
 
 // Section: executor
 
@@ -805,6 +805,35 @@ fn wire__crate__api__account__new_key_impl(
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::account::new_key())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__engine__next_change_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "next_change",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::types::BridgeError>((move || {
+                let output_ok = crate::api::engine::next_change()?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -2239,34 +2268,42 @@ impl SseDecode for crate::api::types::CommandDto {
             }
             9 => {
                 let mut var_id = <String>::sse_decode(deserializer);
-                return crate::api::types::CommandDto::Uncomplete { id: var_id };
+                let mut var_fireAt = <i64>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::CompleteReminded {
+                    id: var_id,
+                    fire_at: var_fireAt,
+                };
             }
             10 => {
                 let mut var_id = <String>::sse_decode(deserializer);
-                return crate::api::types::CommandDto::DeleteTask { id: var_id };
+                return crate::api::types::CommandDto::Uncomplete { id: var_id };
             }
             11 => {
+                let mut var_id = <String>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::DeleteTask { id: var_id };
+            }
+            12 => {
                 let mut var_list = <crate::api::types::ListKeyDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::DeleteCompleted { list: var_list };
             }
-            12 => {
+            13 => {
                 return crate::api::types::CommandDto::Undo;
             }
-            13 => {
+            14 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::ImportGoogle { json: var_json };
             }
-            14 => {
+            15 => {
                 return crate::api::types::CommandDto::ExportJson;
             }
-            15 => {
+            16 => {
                 return crate::api::types::CommandDto::ExportTaskwarrior;
             }
-            16 => {
+            17 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::PreviewTaskwarriorImport { json: var_json };
             }
-            17 => {
+            18 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::ImportTaskwarrior { json: var_json };
             }
@@ -3245,6 +3282,7 @@ impl SseDecode for crate::api::types::TaskItemDto {
         let mut var_list = <crate::api::types::ListKeyDto>::sse_decode(deserializer);
         let mut var_parent = <Option<String>>::sse_decode(deserializer);
         let mut var_when = <Option<crate::api::types::WhenDto>>::sse_decode(deserializer);
+        let mut var_overdue = <bool>::sse_decode(deserializer);
         let mut var_deadline = <Option<String>>::sse_decode(deserializer);
         let mut var_starred = <bool>::sse_decode(deserializer);
         let mut var_completed = <bool>::sse_decode(deserializer);
@@ -3259,6 +3297,7 @@ impl SseDecode for crate::api::types::TaskItemDto {
             list: var_list,
             parent: var_parent,
             when: var_when,
+            overdue: var_overdue,
             deadline: var_deadline,
             starred: var_starred,
             completed: var_completed,
@@ -3457,32 +3496,32 @@ fn pde_ffi_dispatcher_primary_impl(
         18 => wire__crate__api__account__login_impl(port, ptr, rust_vec_len, data_len),
         19 => wire__crate__api__account__logout_impl(port, ptr, rust_vec_len, data_len),
         20 => wire__crate__api__account__me_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__engine__open_engine_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__account__pair_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__types__patch_date_default_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__types__patch_repeat_default_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__types__patch_when_default_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__engine__pending_upload_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__account__probe_session_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__account__push_register_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__account__push_unregister_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__account__redeem_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__engine__rejoin_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__account__reset_request_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__account__revoke_session_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__account__rotate_abort_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__account__rotate_commit_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__engine__rotate_prepare_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__account__sessions_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__engine__set_tz_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__account__signup_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__engine__sync_session_impl(port, ptr, rust_vec_len, data_len),
-        54 => {
+        24 => wire__crate__api__engine__open_engine_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__account__pair_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__types__patch_date_default_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__types__patch_repeat_default_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__types__patch_when_default_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__engine__pending_upload_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__account__probe_session_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__account__push_register_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__account__push_unregister_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__account__redeem_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__engine__rejoin_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__account__reset_request_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__account__revoke_session_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__account__rotate_abort_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__account__rotate_commit_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__engine__rotate_prepare_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__account__sessions_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__engine__set_tz_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__account__signup_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__engine__sync_session_impl(port, ptr, rust_vec_len, data_len),
+        55 => {
             wire__crate__api__types__task_patch_dto_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        56 => wire__crate__api__engine__upload_session_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__engine__upload_session_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3502,19 +3541,20 @@ fn pde_ffi_dispatcher_sync_impl(
         16 => wire__crate__api__engine__list_view_impl(ptr, rust_vec_len, data_len),
         17 => wire__crate__api__engine__lists_impl(ptr, rust_vec_len, data_len),
         21 => wire__crate__api__account__new_key_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__keys__normalize_server_impl(ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__account__pair_link_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__account__parse_key_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__account__parse_pair_code_impl(ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__policy__plan_reminders_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__policy__prune_shown_impl(ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__policy__reminder_key_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__engine__reminders_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__engine__revision_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__engine__starred_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__account__strength_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__engine__task_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__account__taskwarrior_settings_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__engine__next_change_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__keys__normalize_server_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__account__pair_link_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__account__parse_key_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__account__parse_pair_code_impl(ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__policy__plan_reminders_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__policy__prune_shown_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__policy__reminder_key_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__engine__reminders_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__engine__revision_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__engine__starred_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__account__strength_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__engine__task_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__account__taskwarrior_settings_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3589,26 +3629,32 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::CommandDto {
             crate::api::types::CommandDto::Complete { id } => {
                 [8.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::types::CommandDto::CompleteReminded { id, fire_at } => [
+                9.into_dart(),
+                id.into_into_dart().into_dart(),
+                fire_at.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::types::CommandDto::Uncomplete { id } => {
-                [9.into_dart(), id.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::types::CommandDto::DeleteTask { id } => {
                 [10.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::types::CommandDto::DeleteTask { id } => {
+                [11.into_dart(), id.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::types::CommandDto::DeleteCompleted { list } => {
-                [11.into_dart(), list.into_into_dart().into_dart()].into_dart()
+                [12.into_dart(), list.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::CommandDto::Undo => [12.into_dart()].into_dart(),
+            crate::api::types::CommandDto::Undo => [13.into_dart()].into_dart(),
             crate::api::types::CommandDto::ImportGoogle { json } => {
-                [13.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [14.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::CommandDto::ExportJson => [14.into_dart()].into_dart(),
-            crate::api::types::CommandDto::ExportTaskwarrior => [15.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportJson => [15.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportTaskwarrior => [16.into_dart()].into_dart(),
             crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
-                [16.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [17.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::ImportTaskwarrior { json } => {
-                [17.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [18.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -4502,6 +4548,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskItemDto {
             self.list.into_into_dart().into_dart(),
             self.parent.into_into_dart().into_dart(),
             self.when.into_into_dart().into_dart(),
+            self.overdue.into_into_dart().into_dart(),
             self.deadline.into_into_dart().into_dart(),
             self.starred.into_into_dart().into_dart(),
             self.completed.into_into_dart().into_dart(),
@@ -4799,37 +4846,42 @@ impl SseEncode for crate::api::types::CommandDto {
                 <i32>::sse_encode(8, serializer);
                 <String>::sse_encode(id, serializer);
             }
-            crate::api::types::CommandDto::Uncomplete { id } => {
+            crate::api::types::CommandDto::CompleteReminded { id, fire_at } => {
                 <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(id, serializer);
+                <i64>::sse_encode(fire_at, serializer);
             }
-            crate::api::types::CommandDto::DeleteTask { id } => {
+            crate::api::types::CommandDto::Uncomplete { id } => {
                 <i32>::sse_encode(10, serializer);
                 <String>::sse_encode(id, serializer);
             }
-            crate::api::types::CommandDto::DeleteCompleted { list } => {
+            crate::api::types::CommandDto::DeleteTask { id } => {
                 <i32>::sse_encode(11, serializer);
+                <String>::sse_encode(id, serializer);
+            }
+            crate::api::types::CommandDto::DeleteCompleted { list } => {
+                <i32>::sse_encode(12, serializer);
                 <crate::api::types::ListKeyDto>::sse_encode(list, serializer);
             }
             crate::api::types::CommandDto::Undo => {
-                <i32>::sse_encode(12, serializer);
+                <i32>::sse_encode(13, serializer);
             }
             crate::api::types::CommandDto::ImportGoogle { json } => {
-                <i32>::sse_encode(13, serializer);
+                <i32>::sse_encode(14, serializer);
                 <String>::sse_encode(json, serializer);
             }
             crate::api::types::CommandDto::ExportJson => {
-                <i32>::sse_encode(14, serializer);
-            }
-            crate::api::types::CommandDto::ExportTaskwarrior => {
                 <i32>::sse_encode(15, serializer);
             }
-            crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
+            crate::api::types::CommandDto::ExportTaskwarrior => {
                 <i32>::sse_encode(16, serializer);
+            }
+            crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
+                <i32>::sse_encode(17, serializer);
                 <String>::sse_encode(json, serializer);
             }
             crate::api::types::CommandDto::ImportTaskwarrior { json } => {
-                <i32>::sse_encode(17, serializer);
+                <i32>::sse_encode(18, serializer);
                 <String>::sse_encode(json, serializer);
             }
             _ => {
@@ -5642,6 +5694,7 @@ impl SseEncode for crate::api::types::TaskItemDto {
         <crate::api::types::ListKeyDto>::sse_encode(self.list, serializer);
         <Option<String>>::sse_encode(self.parent, serializer);
         <Option<crate::api::types::WhenDto>>::sse_encode(self.when, serializer);
+        <bool>::sse_encode(self.overdue, serializer);
         <Option<String>>::sse_encode(self.deadline, serializer);
         <bool>::sse_encode(self.starred, serializer);
         <bool>::sse_encode(self.completed, serializer);

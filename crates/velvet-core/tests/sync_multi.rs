@@ -106,7 +106,13 @@ async fn edits_to_different_fields_both_survive() {
     b.sync().await;
     a.sync().await;
     for d in [&a, &b] {
-        let t = velvet_core::views::task(d.store.index(), id).unwrap();
+        let t = velvet_core::views::task(
+            d.store.index(),
+            id,
+            chrono::Utc::now().date_naive(),
+            chrono::Utc::now(),
+        )
+        .unwrap();
         assert_eq!(t.title, "new");
         assert!(t.starred);
     }
@@ -232,7 +238,13 @@ async fn rename_with_offline_add_surfaces_old_name() {
         .collect();
         assert!(names.contains(&"Job".to_string()), "{names:?}");
         assert!(names.contains(&"Work".to_string()), "{names:?}");
-        let t = velvet_core::views::task(d.store.index(), id).unwrap();
+        let t = velvet_core::views::task(
+            d.store.index(),
+            id,
+            chrono::Utc::now().date_naive(),
+            chrono::Utc::now(),
+        )
+        .unwrap();
         assert_eq!(t.title, "offline task");
         assert_eq!(titles(d, &ListKey::Named("Work".into())), ["offline task"]);
     }

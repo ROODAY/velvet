@@ -688,12 +688,14 @@ case "$SCENARIO" in
     SHOWN="$(cli add "E2E elsewhere shown" --date "$(stamp '1 minute ago')")"
     ELSEWHERE="$(cli add "E2E elsewhere" --date "$(stamp '30 minutes')")"
     cli sync > /dev/null
-    # The first two need no account: no setup code.
+    # The first three need no account: no setup code.
     PHONE_SIGNIN=none
     run_granted reminders_test.dart timed_reminder_notifies_in_background
     echo "reminders: timed_reminder_notifies_in_background ok"
     run_granted reminders_test.dart tap_opens_task
     echo "reminders: tap_opens_task ok"
+    run_granted reminders_test.dart missed_repeat_reminds
+    echo "reminders: missed_repeat_reminds ok"
     PHONE_SIGNIN=code
     # A task that came late through a sync fires at once, marked late.
     run_granted reminders_test.dart late_after_sync

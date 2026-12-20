@@ -15,7 +15,8 @@ deadline: string | null, starred_at: string | null, status: TaskStatus,
  */
 repeat: RepeatRule | null, 
 /**
- * Taskwarrior's `iter`: the RRULE (or shorthand) text, as stored.
+ * Taskwarrior's `iter`: the RRULE (or shorthand) text, as stored. Empty
+ * when the status says that the task repeats but a merge took its rule.
  */
 iter: string | null, 
 /**

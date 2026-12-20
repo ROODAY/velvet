@@ -220,8 +220,8 @@ Future<void> _start(Directory dir, String deviceZone) async {
       router.push('/task/$id');
     }),
     reschedule: (id) => whenReady((c) => showRescheduleSheet(c, id)),
-    complete: (id) =>
-        markCompleted(id, engine: engine, sync: sync, views: views),
+    complete: (payload) =>
+        markCompleted(payload, engine: engine, sync: sync, views: views),
   );
   debugNotificationResponder = responder;
   final notifier = LocalNotifier(plugin);

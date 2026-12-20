@@ -270,20 +270,76 @@ test("completed section collapsed with count", async ({ freshPage: page }) => {
   await expect(c.getByRole("button", { name: /Completed/ })).toHaveCount(0);
 });
 
-test("repeating task completes with reappear message and Next chip", async ({ freshPage: page }) => {
+test("completing a repeating task shows the next one at once and names its date", async ({ freshPage: page }) => {
   await openApp(page);
   const today = ymd(new Date());
   await addTask(page, "Water plants", { when: { AllDay: today }, repeat: daily });
   const c = card(page);
   await expect(row(c, "Water plants").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
   await row(c, "Water plants").getByRole("button", { name: "Mark complete" }).click();
-  await expect(snack(page, "Task completed and will reappear on its next scheduled day")).toBeVisible();
-  await expect(rows(c)).toHaveCount(0);
+  await expect(snack(page, "Task completed. Next: Tomorrow")).toBeVisible();
+  await expect(c.getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Tomorrow");
   await c.getByRole("button", { name: "Completed (1)" }).click();
-  await expect(row(c, "Water plants").getByTestId("next-chip").getByTestId("chip-label")).toHaveText("Next: Tomorrow");
+  await expect(c.getByTestId("next-chip").getByTestId("chip-label")).toHaveText("Next: Tomorrow");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(rows(c)).toHaveCount(1);
+  await expect(c.getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
 });
 
-test("successor appears after midnight", async ({ freshPage: page }) => {
+test("a timed task turns red when its time passes, with no reload", async ({ freshPage: page }) => {
+  await openApp(page);
+  await page.evaluate(() => window.__velvet!.call({ op: "testTz", tz: "UTC" }));
+  const noon = Date.UTC(2027, 5, 14, 12, 0);
+  await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), noon - 4000);
+  await page.evaluate(() =>
+    window.__velvet!.call({
+      op: "exec",
+      command: { AddTask: { list: "MyTasks", parent: null, title: "Call", details: "", when: { At: "2027-06-14T12:00:00Z" }, deadline: null, starred: false, repeat: null } },
+    }),
+  );
+  const chip = row(card(page), "Call").getByTestId("date-chip");
+  await expect(chip).toBeVisible();
+  await expect(chip).not.toContainText("Overdue");
+  await expect(chip).toContainText("Overdue", { timeout: 10_000 });
+  // The same red as the "Past" heading.
+  const red = await chip.evaluate((el) => getComputedStyle(el).color.match(/[\d.]+/g)!.map(Number));
+  expect(red[0]).toBeGreaterThan(red[1]! + 80);
+  expect(red[0]).toBeGreaterThan(red[2]! + 80);
+});
+
+test("a missed repeat moves on to its current occurrence", async ({ freshPage: page }) => {
+  // On the real clock, which the core completes by.
+  const day = (n: number) => {
+    const d = new Date();
+    return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
+  };
+  await openApp(page);
+  await addTask(page, "Daily", { when: { AllDay: day(-3) }, repeat: daily });
+  await addTask(page, "Weekly", { when: { AllDay: day(-3) }, repeat: { ...daily, freq: "Weekly" } });
+  const c = card(page);
+  const chip = (title: string) => row(c, title).getByTestId("date-chip");
+  const label = (title: string) => chip(title).getByTestId("chip-label");
+  await expect(label("Daily")).toHaveText("Today");
+  await expect(chip("Daily")).not.toContainText("Overdue");
+  // Its next day hasn't come: the missed one stays, in red.
+  await expect(chip("Weekly")).toContainText("Overdue");
+
+  await row(c, "Daily").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snack(page, "Task completed. Next: Tomorrow")).toBeVisible();
+  await expect(label("Daily")).toHaveText("Tomorrow");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(label("Daily")).toHaveText("Today");
+
+  // A day later, with the page open.
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  await page.clock.setFixedTime(tomorrow);
+  await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), tomorrow.getTime());
+  await expect(label("Daily")).toHaveText("Today");
+  await expect(chip("Daily")).not.toContainText("Overdue");
+});
+
+test("the next occurrence is due today after midnight", async ({ freshPage: page }) => {
   // The core stamps a completion with the real clock, and a repeat's next instance is the first one after that
   // (Taskwarrior's fixed+ rule), so the days here are the real today and tomorrow.
   const today = new Date();
@@ -302,7 +358,7 @@ test("successor appears after midnight", async ({ freshPage: page }) => {
   const c = card(page);
   await expect(row(c, "Daily").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");
   await row(c, "Daily").getByRole("button", { name: "Mark complete" }).click();
-  await expect(rows(c)).toHaveCount(0);
+  await expect(row(c, "Daily").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Tomorrow");
   await setNow(at(0, 1, 1));
   await expect(rowTitles(c)).toHaveText(["Daily"]);
   await expect(row(c, "Daily").getByTestId("date-chip").getByTestId("chip-label")).toHaveText("Today");

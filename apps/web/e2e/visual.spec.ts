@@ -65,7 +65,8 @@ async function seed(page: Page) {
   await addTask(page, "Book flights", { parent });
   await addTask(page, "Reserve a hotel", { parent, when: { AllDay: "2026-12-04" } });
   const done = await addTask(page, "Send invoices");
-  const doneRepeat = await addTask(page, "Take vitamins", { when: { AllDay: "2026-12-03" }, repeat: daily });
+  // Far ahead: the next one is the first after both its date and the real day, so this keeps it the same every day.
+  const doneRepeat = await addTask(page, "Take vitamins", { when: { AllDay: "2090-01-01" }, repeat: daily });
   // Completion times come from the engine's real clock at one-second resolution, and the completed list shows the
   // newest first (ties broken by uuid, which is random). Complete them a second apart so the order is fixed.
   await exec(page, { Complete: { id: doneRepeat } });

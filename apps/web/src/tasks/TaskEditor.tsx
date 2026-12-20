@@ -247,7 +247,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
               <Icon name="schedule" size={16} />
             </IconButton>
             {(customWhen || values.repeat !== null) && values.when && (
-              <DateChip when={values.when} repeating={values.repeat !== null} now={now} tz={tz} onClear={() => set({ when: null, repeat: null })} />
+              <DateChip when={values.when} overdue={initial?.overdue && sameWhen(values.when, base.when)} repeating={values.repeat !== null} now={now} tz={tz} onClear={() => set({ when: null, repeat: null })} />
             )}
             {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
             {pick && values.list !== null && (

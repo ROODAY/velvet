@@ -16,7 +16,6 @@ import '../push/push_service.dart';
 import '../push/unified_push_port.dart';
 import '../reminders/notifier.dart';
 import '../reminders/reminder_scheduler.dart';
-import '../rust/api/types.dart';
 import '../state/clock.dart';
 import '../state/secret_store.dart';
 import '../state/settings.dart';
@@ -258,8 +257,8 @@ Future<void> runNotificationAction(
   Future<AppSettings> Function() loadSettings = AppSettings.load,
 }) async {
   if (response.actionId != actionComplete) return;
-  final id = response.payload;
-  if (id == null || id.isEmpty) return;
+  final payload = response.payload;
+  if (payload == null || payload.isEmpty) return;
   final BackgroundContext c;
   try {
     c = await open();
@@ -273,7 +272,7 @@ Future<void> runNotificationAction(
         loadSettings(),
         const Duration(seconds: 20),
       );
-      await s.addPendingAction(completeAction(id));
+      await s.addPendingAction(completeAction(payload));
     } on Object catch (e2) {
       debugPrint('Mark completed could not be kept: ${e2.runtimeType}');
     }
@@ -283,7 +282,7 @@ Future<void> runNotificationAction(
     // The completion itself always runs; only its sync waits for a push or
     // worker sync in this isolate to end, so two do not overlap.
     await replayPendingActions(c.engine, c.settings);
-    await c.engine.exec(CommandDto.complete(id: id));
+    await c.engine.exec(completeCommand(payload));
     while (!await _exclusive(() => c.syncIfSynced())) {
       await _syncGuard;
     }

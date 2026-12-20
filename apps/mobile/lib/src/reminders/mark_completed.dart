@@ -1,19 +1,19 @@
 import '../core/engine.dart';
-import '../rust/api/types.dart';
 import '../state/sync_controller.dart';
 import '../state/views.dart';
 import '../ui/common/undo_snackbar.dart';
+import 'notifier.dart';
 
-/// A notification's "Mark completed".
+/// "Mark completed" on the notification with [payload].
 Future<void> markCompleted(
-  String id, {
+  String payload, {
   required EngineApi engine,
   required SyncController sync,
   required ViewsController views,
 }) async {
   // As in runCommand: it ends the Undo offer for an earlier command.
   dismissUndoSnackbar();
-  await engine.exec(CommandDto.complete(id: id));
+  await engine.exec(completeCommand(payload));
   dismissUndoSnackbar();
   sync.onLocalEdit();
   views.refresh();

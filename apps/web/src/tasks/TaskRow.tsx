@@ -4,13 +4,13 @@ import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
 import { neighbourRow, successorRow } from "../keyboard/focus";
-import { completedLabel } from "../lib/dateLabels";
+import { completedLabel, nextLabel } from "../lib/dateLabels";
 import type { ListName } from "../lib/listKey";
 import type { MoveAction } from "../lib/moves";
 import { MOTION } from "../lib/motion";
 import { TaskMenu } from "../menus/TaskMenu";
 import { useHold } from "../motion/HeldProvider";
-import { viewsLoaded } from "../state/EngineProvider";
+import { useEngine, viewsLoaded } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { DateChip, DeadlineChip, NextChip } from "./DateChip";
 import { useSnack } from "./Snackbar";
@@ -56,6 +56,7 @@ const CHECK_IN = "velvet-check-in";
 
 /** One task. Memoised: only the rows a change touches are drawn again, so every prop must keep its identity between draws. */
 export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0, lists, canMoveTop = false, tabStop = false, actions, held = false }: Props) {
+  const engine = useEngine();
   const run = useRun();
   const snack = useSnack();
   const { hold, release } = useHold();
@@ -88,7 +89,9 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
     if (out === undefined) return release(item.id);
     const successor = typeof out === "object" && "Successor" in out ? out.Successor : null;
     if (successor !== null) hold(item, successor);
-    if (item.repeat && successor !== null) snack("Task completed and will reappear on its next scheduled day", { undo: true });
+    // Only for the message: without it, the task is completed all the same.
+    const next = successor === null ? null : await engine?.call<TaskItem | null>({ op: "task", taskId: successor }).catch(() => null);
+    if (next?.when) snack(`Task completed. ${nextLabel(next.when, new Date(), tz)}`, { undo: true });
     else if (subtaskCount > 0) snack(`${1 + subtaskCount} tasks completed`, { undo: true });
     else snack("Task completed", { undo: true });
   };
@@ -237,7 +240,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
         )}
         {((!done && (item.when || item.deadline)) || (done && item.next)) && (
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.5 }}>
-            {!done && item.when && <DateChip when={item.when} repeating={item.repeat !== null} now={now} tz={tz} />}
+            {!done && item.when && <DateChip when={item.when} overdue={item.overdue} repeating={item.repeat !== null} now={now} tz={tz} />}
             {!done && item.deadline && <DeadlineChip deadline={item.deadline} now={now} tz={tz} />}
             {done && item.next && <NextChip next={item.next} now={now} tz={tz} />}
           </Box>

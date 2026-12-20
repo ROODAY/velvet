@@ -60,6 +60,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
             my_tasks_sort: sort,
         });
     }
+    let iterative = status == STATUS_ITERATIVE;
     let status = match status {
         "pending" | "waiting" | STATUS_ITERATIVE => TaskStatus::Open,
         "completed" => TaskStatus::Completed,
@@ -68,7 +69,12 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
     };
     let ts = |k: &str| nonempty(data, k).and_then(decode_ts);
     let entry = ts(ENTRY);
-    let iter = nonempty(data, ITER).map(str::to_string);
+    // One device un-completed the task and another, later, completed it: the
+    // status can say that it repeats while the rule is gone. `Some("")` keeps
+    // that apart from a one-off.
+    let iter = nonempty(data, ITER)
+        .or(iterative.then_some(""))
+        .map(str::to_string);
     // Starred iff `velvet_starred_at` decodes. A bare `tag_starred` (set by
     // another Taskwarrior client) counts as starred at `entry`, or the Unix epoch.
     let starred_at = ts(STARRED_AT).or_else(|| {

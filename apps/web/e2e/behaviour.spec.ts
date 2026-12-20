@@ -143,14 +143,17 @@ test("time zone change applies without reload", async ({ freshPage: page }) => {
   await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), instant);
   await setZone("America/Los_Angeles");
 
-  // A daily task due "today" in Los Angeles; completing it hides the successor (tomorrow) until its day comes.
+  // A daily task due "today" in Los Angeles; completing it leaves the next one, due tomorrow.
   const add = (title: string, when: { AllDay: string }, repeat: RepeatRule | null) =>
     exec(page, { AddTask: { list: "MyTasks", parent: null, title, details: "", when, deadline: null, starred: false, repeat } });
   await add("Daily", { AllDay: "2027-06-14" }, { freq: "Daily", interval: 1, weekdays: [], monthly: null, end: "Never" });
   await add("Plain", { AllDay: "2027-06-20" }, null);
   const c = card(page);
   await row(c, "Daily").getByRole("button", { name: "Mark complete" }).click();
-  await expect(rows(c)).toHaveCount(1);
+  // The headings follow the engine's day (the chip's label follows the page's zone, which this test doesn't change).
+  await exec(page, { SetListSort: { list: "MyTasks", sort: "Date" } });
+  const firstHeading = c.getByTestId("date-heading").first();
+  await expect(firstHeading).toHaveText("Tomorrow");
   // When the all-day task reminds depends on the engine's zone: 9:00 local.
   const reminderAt = () =>
     page.evaluate(async () => {
@@ -160,14 +163,13 @@ test("time zone change applies without reload", async ({ freshPage: page }) => {
   const la = await reminderAt();
   expect(la).toMatch(/^2027-06-20T16:00:00/); // 9:00 PDT
 
-  // Travel with the tab open and no reload: the hidden successor is now due today, and the reminder moves with the zone.
+  // Travel with the tab open and no reload: the next one is now due today, and the reminder moves with the zone.
   await setZone("Pacific/Auckland");
-  await expect(rows(c)).toHaveCount(2);
-  await expect(row(c, "Daily")).toBeVisible();
+  await expect(firstHeading).toHaveText("Today");
   expect(await reminderAt()).toMatch(/^2027-06-19T21:00:00/); // 9:00 NZST on the 20th is 21:00 UTC on the 19th
   // And back again.
   await setZone("America/Los_Angeles");
-  await expect(rows(c)).toHaveCount(1);
+  await expect(firstHeading).toHaveText("Tomorrow");
   expect(await reminderAt()).toMatch(/^2027-06-20T16:00:00/);
   await setZone(null);
 });

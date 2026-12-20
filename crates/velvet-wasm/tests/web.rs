@@ -10,6 +10,8 @@ use wasm_bindgen_test::*;
 wasm_bindgen_test_configure!(run_in_browser);
 
 const TODAY: &str = "2026-12-03";
+/// Noon on that day in Los Angeles.
+const NOW: f64 = 1_796_328_000_000.0;
 const SERVER: &str = "http://127.0.0.1:1";
 
 fn db() -> String {
@@ -55,17 +57,25 @@ async fn open_add_view_roundtrip() {
     let out = p.exec(add("buy milk")).await.expect("exec");
     assert!(out.contains("Task"), "{out}");
     let v = p
-        .list_view("\"MyTasks\"".into(), TODAY.into())
+        .list_view("\"MyTasks\"".into(), TODAY.into(), NOW)
         .expect("view");
     assert!(v.contains("buy milk"), "{v}");
     let id = serde_json::from_str::<serde_json::Value>(&out).unwrap()["Task"]
         .as_str()
         .unwrap()
         .to_string();
-    assert!(p.task(id).expect("task").contains("buy milk"));
+    assert!(
+        p.task(id, TODAY.into(), NOW)
+            .expect("task")
+            .contains("buy milk")
+    );
     assert_eq!(
-        p.task("00000000-0000-0000-0000-000000000000".into())
-            .expect("task"),
+        p.task(
+            "00000000-0000-0000-0000-000000000000".into(),
+            TODAY.into(),
+            NOW
+        )
+        .expect("task"),
         "null"
     );
 }
@@ -75,7 +85,9 @@ async fn errors_are_json_with_kind() {
     let p = open(&db()).await;
     let e = p.exec(add("")).await.expect_err("empty title fails");
     assert_eq!(err_kind(e), "invalid_input");
-    let e = p.lists("not-a-date".into()).expect_err("bad date fails");
+    let e = p
+        .lists("not-a-date".into(), NOW)
+        .expect_err("bad date fails");
     assert_eq!(err_kind(e), "invalid_input");
     let Err(e) = VelvetWasm::open(db(), "Not/AZone".into()).await else {
         panic!("bad tz");
@@ -133,7 +145,7 @@ async fn reopen_persists() {
     sleep(50).await;
     let p = open(&name).await;
     let v = p
-        .list_view("\"MyTasks\"".into(), TODAY.into())
+        .list_view("\"MyTasks\"".into(), TODAY.into(), NOW)
         .expect("view");
     assert!(v.contains("persist me"), "{v}");
 }
@@ -151,10 +163,16 @@ async fn patch_null_clears_the_date() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(p.task(id.clone()).ok().unwrap().contains("2026-12-05"));
+    assert!(
+        p.task(id.clone(), TODAY.into(), NOW)
+            .ok()
+            .unwrap()
+            .contains("2026-12-05")
+    );
     let patch = serde_json::json!({"UpdateTask": {"id": id, "patch": {"when": null}}}).to_string();
     p.exec(patch).await.expect("patch");
-    let t: serde_json::Value = serde_json::from_str(&p.task(id).ok().unwrap()).unwrap();
+    let t: serde_json::Value =
+        serde_json::from_str(&p.task(id, TODAY.into(), NOW).ok().unwrap()).unwrap();
     assert!(t["when"].is_null(), "{t}");
     assert_eq!(t["title"], "dated");
 }

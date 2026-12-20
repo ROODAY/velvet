@@ -13,6 +13,7 @@ const item = (id: string, parent: string | null = null): TaskItem => ({
   when: null,
   deadline: null,
   starred: false,
+  overdue: false,
   completed: false,
   completed_at: null,
   repeat: null,

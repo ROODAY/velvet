@@ -444,32 +444,39 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     editTimer = setTimeout(backgroundSync, EDIT_SYNC_DELAY_MS);
   }
 
-  // ---- day rollover ----
+  // ---- redraws as time passes: a new day, or a task's time ----
 
   let lastToday = todayIn(currentTz(), now());
 
   // Follows a time-zone change (travel) while idle: the engine's republish broadcasts a change,
-  // and the midnight timer moves to the new zone.
+  // and the redraw timer moves to the new zone.
   async function syncZone() {
-    if (zone && (await zone.sync())) armMidnight();
+    if (zone && (await zone.sync())) armRedraw();
   }
 
   async function checkDay() {
     await syncZone();
     const t = todayIn(currentTz(), now());
-    if (t !== lastToday) {
+    if (t !== lastToday || (nextChange !== undefined && now() >= nextChange)) {
       lastToday = t;
+      armRedraw();
       broadcast({ type: "change", revision: velvet.revision() });
     }
   }
 
-  let midnightTimer: ReturnType<typeof setTimeout> | undefined;
-  function armMidnight() {
-    clearTimeout(midnightTimer);
-    midnightTimer = setTimeout(() => {
-      void checkDay();
-      armMidnight();
-    }, msUntilMidnight(currentTz(), now()) + 250);
+  let redrawTimer: ReturnType<typeof setTimeout> | undefined;
+  // When a task's time next passes (ms); undefined when none is left.
+  let nextChange: number | undefined;
+  function armRedraw() {
+    clearTimeout(redrawTimer);
+    const t = now();
+    nextChange = velvet.nextChange(t);
+    const midnight = msUntilMidnight(currentTz(), t) + 250;
+    redrawTimer = setTimeout(
+      // A timer can fire a little early: then nothing has changed yet, and it is set again.
+      () => void checkDay().then(armRedraw),
+      nextChange === undefined ? midnight : Math.min(midnight, nextChange - t + 20),
+    );
   }
 
   // ---- requests ----
@@ -486,17 +493,17 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return out;
       }
       case "lists":
-        return JSON.parse(velvet.lists(today()));
+        return JSON.parse(velvet.lists(today(), now()));
       case "listView":
-        return JSON.parse(velvet.listView(JSON.stringify(req.key), today()));
+        return JSON.parse(velvet.listView(JSON.stringify(req.key), today(), now()));
       case "allTasks":
         startup?.viewed();
-        return JSON.parse(velvet.allTasks(JSON.stringify(req.keys), today()));
+        return JSON.parse(velvet.allTasks(JSON.stringify(req.keys), today(), now()));
       case "starred":
         startup?.viewed();
-        return JSON.parse(velvet.starred(today()));
+        return JSON.parse(velvet.starred(today(), now()));
       case "task":
-        return JSON.parse(velvet.task(req.taskId));
+        return JSON.parse(velvet.task(req.taskId, today(), now()));
       case "reminders":
         return JSON.parse(velvet.reminders(req.fromMs, req.toMs, req.allDayMinutes ?? undefined));
       case "planReminders":
@@ -739,12 +746,13 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     );
     velvet.onChange((revision: number) => {
       try {
+        armRedraw();
         broadcast({ type: "change", revision });
       } catch (e) {
         console.error("velvet worker: change callback", e);
       }
     });
-    armMidnight();
+    armRedraw();
     setInterval(checkDayAndSyncIfVisible, VISIBLE_SYNC_INTERVAL_MS);
     setInterval(() => {
       const cutoff = Date.now() - PORT_TIMEOUT_MS;

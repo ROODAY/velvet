@@ -47,11 +47,11 @@ void main() {
     await make().replan();
 
     expect(notifier.shown.map((n) => n.title), ['T due']);
-    expect(notifier.shown.single.payload, 'due');
+    expect(notifier.shown.single.payload, 'due|${nowMs - 1000}');
     expect(notifier.shown.single.body, isNull);
     expect(notifier.pending, hasLength(1));
     final s = notifier.pending.single;
-    expect(s.payload, 'later');
+    expect(s.payload, 'later|${nowMs + 60000}');
     expect(s.title, 'T later');
     expect(s.body, isNull);
     expect(
@@ -266,8 +266,8 @@ void main() {
     ];
     await make().replan();
     expect(notifier.pending, hasLength(400));
-    expect(notifier.pending.first.payload, 't0');
-    expect(notifier.pending.last.payload, 't399');
+    expect(notifier.pending.first.payload, 't0|${nowMs + 1000}');
+    expect(notifier.pending.last.payload, 't399|${nowMs + 1399}');
   });
 
   test('notification_ids_are_stable_and_positive', () {
@@ -365,7 +365,7 @@ void main() {
       clock,
       policy: policy,
     ).replan();
-    expect(notifier.shown.map((n) => n.payload), ['x']);
+    expect(notifier.shown.map((n) => payloadTask(n.payload)), ['x']);
     // B loaded before that: its cache has no shown entry. It must not fire X.
     expect(b.shownReminders, isEmpty);
     await ReminderScheduler(
@@ -375,7 +375,7 @@ void main() {
       clock,
       policy: policy,
     ).replan();
-    expect(notifier.shown.map((n) => n.payload), ['x']);
+    expect(notifier.shown.map((n) => payloadTask(n.payload)), ['x']);
     // And what B saved still holds X.
     SharedPreferences.resetStatic();
     final fresh = await AppSettings.load();

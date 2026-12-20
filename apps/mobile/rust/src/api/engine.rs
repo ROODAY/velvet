@@ -96,7 +96,17 @@ pub fn starred(today: String) -> BridgeResult<Vec<TaskItemDto>> {
 pub fn task(id: String) -> BridgeResult<Option<TaskItemDto>> {
     let id = parse_task_id(&id)?;
     let e = engine()?;
-    Ok(views::task(&e.snapshot(), id).map(Into::into))
+    let index = e.snapshot();
+    let now = chrono::Utc::now();
+    let today = now.with_timezone(&index.tz).date_naive();
+    Ok(views::task(&index, id, today, now).map(Into::into))
+}
+
+/// When the views next change within the day (epoch ms), if they do.
+#[flutter_rust_bridge::frb(sync)]
+pub fn next_change() -> BridgeResult<Option<i64>> {
+    let e = engine()?;
+    Ok(views::next_change(&e.snapshot(), chrono::Utc::now()).map(|t| t.timestamp_millis()))
 }
 
 /// Reminders firing in `[from_ms, to_ms]`; all-day tasks fire at

@@ -1,11 +1,13 @@
 //! View models derived from the index. Pure.
 
+use crate::current;
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
 use crate::model::*;
 use crate::successor::successor_id;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -136,7 +138,7 @@ pub(crate) fn named_entries(index: &Index) -> Vec<(String, Option<String>)> {
 }
 
 /// The local calendar day of a task's date, in `tz`.
-fn when_date(when: &When, tz: Tz) -> NaiveDate {
+pub(crate) fn when_date(when: &When, tz: Tz) -> NaiveDate {
     match when {
         When::AllDay(d) => *d,
         When::At(t) => t.with_timezone(&tz).date_naive(),
@@ -144,26 +146,36 @@ fn when_date(when: &When, tz: Tz) -> NaiveDate {
 }
 
 /// An open task kept out of the lists: one still waiting (`wait` after `now`;
-/// equal counts as passed), or a later instance of a repeating task
-/// (`iter_count` past 1) whose day has not come yet. Completing an instance
-/// creates the next one at once; it stays out of the lists until its day. The
-/// first instance shows whatever its date.
+/// equal counts as passed), or one its series has moved past.
 fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
-    own_hidden(index, t, today, now)
+    let waiting = |t: &TaskRecord| {
+        t.status == TaskStatus::Open
+            && t.wait.is_some()
+            && current::shown(t, today, index.tz)
+                .wait
+                .is_some_and(|w| w > now)
+    };
+    waiting(t)
+        || superseded(index, t)
         // A subtask goes with its parent: the whole family waits together.
         || t.parent
             .and_then(|p| index.tasks.get(&p))
-            .is_some_and(|p| own_hidden(index, p, today, now))
+            .is_some_and(waiting)
 }
 
-fn own_hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
+/// Every later instance of the series of `id` that is stored, in order.
+pub(crate) fn later_instances(index: &Index, id: TaskId) -> impl Iterator<Item = &TaskRecord> {
+    let next = |t: TaskId| index.task(TaskId(successor_id(t.0)));
+    std::iter::successors(next(id), move |t| next(t.id))
+}
+
+/// An open instance the series has moved past: one device un-completed it while
+/// another completed later ones. Only the last one counts. A task un-completed
+/// as a one-off (it no longer repeats) is not part of the series.
+pub(crate) fn superseded(index: &Index, t: &TaskRecord) -> bool {
     t.status == TaskStatus::Open
-        && (t.wait.is_some_and(|w| w > now)
-            || (t.iter.is_some()
-                && t.iter_count > 1
-                && t.when
-                    .as_ref()
-                    .is_some_and(|w| when_date(w, index.tz) > today)))
+        && t.iter.is_some()
+        && later_instances(index, t.id).any(|l| l.status != TaskStatus::Deleted)
 }
 
 fn summarize(e: &Entry, open_count: usize) -> ListSummary {
@@ -194,17 +206,49 @@ pub fn lists(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<ListSum
 /// The date of a completed repeating task's successor while that is open and
 /// still repeating. A completed task has no `iter` any more, so the successor's
 /// id (derived from the task's) is looked up for every completed task.
-fn next_of(index: &Index, t: &TaskRecord) -> Option<When> {
+fn next_of(index: &Index, t: &TaskRecord, today: NaiveDate) -> Option<When> {
     if t.status != TaskStatus::Completed {
         return None;
     }
     let s = index.tasks.get(&TaskId(successor_id(t.id.0)))?;
     (s.status == TaskStatus::Open && s.iter.is_some())
-        .then(|| s.when.clone())
+        .then(|| current::shown(s, today, index.tz).when.clone())
         .flatten()
 }
 
-fn item(index: &Index, t: &TaskRecord) -> TaskItem {
+fn overdue(t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
+    t.status == TaskStatus::Open
+        && match t.when {
+            Some(When::At(at)) => at <= now,
+            Some(When::AllDay(day)) => day < today,
+            None => false,
+        }
+}
+
+/// The next instant after `now` at which the views change with no edit and
+/// within the same day: a task's time passes, or a waiting task shows. A new
+/// day changes them too; that is for the caller to watch.
+pub fn next_change(index: &Index, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let today = now.with_timezone(&index.tz).date_naive();
+    index
+        .tasks
+        .values()
+        .filter(|t| t.status == TaskStatus::Open && !superseded(index, t))
+        .flat_map(|t| {
+            let t = current::shown(t, today, index.tz);
+            let time = match t.when {
+                Some(When::At(at)) => Some(at),
+                _ => None,
+            };
+            [time, t.wait]
+        })
+        .flatten()
+        .filter(|at| *at > now)
+        .min()
+}
+
+/// `t` is the task as it shows today (`current::shown`).
+fn item(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> TaskItem {
     TaskItem {
         id: t.id,
         title: t.title.clone(),
@@ -212,16 +256,19 @@ fn item(index: &Index, t: &TaskRecord) -> TaskItem {
         list: t.list.clone(),
         parent: t.parent,
         when: t.when.clone(),
+        overdue: overdue(t, today, now),
         deadline: t.deadline,
         starred: t.starred_at.is_some(),
         completed: t.status == TaskStatus::Completed,
         completed_at: t.completed_at,
         repeat: t.repeat.clone(),
         repeat_text: match (&t.repeat, &t.iter) {
-            (None, Some(text)) if t.status == TaskStatus::Open => Some(text.clone()),
+            (None, Some(text)) if t.status == TaskStatus::Open && !text.is_empty() => {
+                Some(text.clone())
+            }
             _ => None,
         },
-        next: next_of(index, t),
+        next: next_of(index, t, today),
     }
 }
 
@@ -335,6 +382,14 @@ fn entry_view(
         .filter(|t| t.status == TaskStatus::Open && !hidden(index, t, today, now))
         .collect();
     let summary = summarize(entry, open.len());
+    let moved: HashMap<TaskId, TaskRecord> = open
+        .iter()
+        .filter_map(|t| match current::shown(t, today, index.tz) {
+            Cow::Owned(m) => Some((t.id, m)),
+            Cow::Borrowed(_) => None,
+        })
+        .collect();
+    let open = open.into_iter().map(|t| moved.get(&t.id).unwrap_or(t));
 
     // A subtask has an Open, same-list parent that is itself top-level.
     let parent_of = |t: &TaskRecord| -> Option<TaskId> {
@@ -410,8 +465,11 @@ fn entry_view(
             let heading = if group != prev { group.clone() } else { None };
             prev = group;
             TaskNode {
-                task: item(index, t),
-                subtasks: subs.into_iter().map(|s| item(index, s)).collect(),
+                task: item(index, t, today, now),
+                subtasks: subs
+                    .into_iter()
+                    .map(|s| item(index, s, today, now))
+                    .collect(),
                 heading,
             }
         })
@@ -430,7 +488,10 @@ fn entry_view(
     ListView {
         list: summary,
         open,
-        completed: done.into_iter().map(|t| item(index, t)).collect(),
+        completed: done
+            .into_iter()
+            .map(|t| item(index, t, today, now))
+            .collect(),
     }
 }
 
@@ -447,17 +508,21 @@ pub fn starred_view(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<
             .cmp(&a.starred_at)
             .then_with(|| a.id.0.cmp(&b.id.0))
     });
-    v.into_iter().map(|t| item(index, t)).collect()
+    v.into_iter()
+        .map(|t| item(index, &current::shown(t, today, index.tz), today, now))
+        .collect()
 }
 
 /// `None` for unknown and Deleted tasks.
-pub fn task(index: &Index, id: TaskId) -> Option<TaskItem> {
+pub fn task(index: &Index, id: TaskId, today: NaiveDate, now: DateTime<Utc>) -> Option<TaskItem> {
     index
         .task(id)
         .filter(|t| t.status != TaskStatus::Deleted)
-        .map(|t| item(index, t))
+        .map(|t| item(index, &current::shown(t, today, index.tz), today, now))
 }
 
+/// The reminders due from `from` until `to`. A repeat has one for each of its
+/// occurrences: the stored one, and those it moves on to if that is missed.
 pub fn reminders(
     index: &Index,
     from: DateTime<Utc>,
@@ -467,7 +532,20 @@ pub fn reminders(
     let mut out: Vec<Reminder> = index
         .tasks
         .values()
-        .filter(|t| t.status == TaskStatus::Open)
+        .filter(|t| t.status == TaskStatus::Open && !superseded(index, t))
+        .flat_map(|t| {
+            let mut all = vec![Cow::Borrowed(t)];
+            if let Some(day) = t.when.as_ref().map(|w| when_date(w, index.tz)) {
+                let local = |t: DateTime<Utc>| t.with_timezone(&index.tz).date_naive();
+                let first = (local(from) - day).num_days();
+                current::each_later(t, local(to), index.tz, |days| {
+                    if days >= first {
+                        all.push(Cow::Owned(current::moved_by(t, days, index.tz)));
+                    }
+                });
+            }
+            all
+        })
         .filter_map(|t| {
             let (fire_at, all_day) = match t.when.as_ref()? {
                 When::At(at) => (*at, false),
@@ -477,18 +555,13 @@ pub fn reminders(
             // the fire time (not the clock), so a reminder planned ahead for
             // after the wait is kept.
             let waits = |t: &TaskRecord| t.wait.is_some_and(|w| w > fire_at);
-            if waits(t)
+            if waits(&t)
                 || t.parent
                     .and_then(|p| index.tasks.get(&p))
                     .is_some_and(waits)
             {
                 return None;
             }
-            // A repeat successor is hidden from views until its day, but its
-            // reminder fires on time, so `hidden` is deliberately not consulted
-            // here: judged at the task's own fire date it can never be true
-            // (the fire date is the task's date, or later in a DST gap). `wait` is the
-            // exception, handled above.
             (from <= fire_at && fire_at < to).then(|| Reminder {
                 task: t.id,
                 title: t.title.clone(),
@@ -855,7 +928,7 @@ mod tests {
         assert!(task_lookup(&idx, 77).is_none());
     }
     fn task_lookup(idx: &Index, n: u128) -> Option<TaskItem> {
-        super::task(idx, TaskId(u(n)))
+        super::task(idx, TaskId(u(n)), td(), nn())
     }
 
     #[test]
@@ -1342,55 +1415,155 @@ mod tests {
     }
 
     #[test]
-    fn later_instance_hidden_until_its_day() {
-        let idx = later_instance(Some("FREQ=DAILY;INTERVAL=1"), 2);
-        assert_eq!(open_count(&idx, date(9)), 0);
-        assert_eq!(lists(&idx, date(9), nn())[0].open_count, 0);
-        assert_eq!(open_count(&idx, date(10)), 1);
+    fn overdue_once_the_time_or_the_day_has_passed() {
+        let at = |h, m| Utc.with_ymd_and_hms(2026, 12, 10, h, m, 0).unwrap();
+        let is = |when: When, now: DateTime<Utc>, status| {
+            let mut t = task(1, "x", ListKey::MyTasks);
+            t.when = Some(when);
+            t.status = status;
+            let idx = build(vec![t], vec![], None);
+            super::task(&idx, TaskId(u(1)), now.date_naive(), now)
+                .unwrap()
+                .overdue
+        };
+        let open = TaskStatus::Open;
+        assert!(!is(When::At(at(20, 0)), at(19, 59), open));
+        assert!(is(When::At(at(20, 0)), at(20, 0), open));
+        assert!(!is(When::AllDay(date(10)), at(23, 59), open));
+        assert!(is(When::AllDay(date(9)), at(0, 0), open));
+        assert!(!is(When::At(at(20, 0)), at(21, 0), TaskStatus::Completed));
     }
 
     #[test]
-    fn first_instance_and_plain_tasks_show_whatever_their_date() {
-        let first = later_instance(Some("FREQ=DAILY;INTERVAL=1"), 1);
-        assert_eq!(open_count(&first, date(5)), 1);
-        // Without an `iter` the count means nothing.
-        let plain = later_instance(None, 2);
-        assert_eq!(open_count(&plain, date(5)), 1);
+    fn next_change_is_the_next_time_to_pass() {
+        let at = |h| Utc.with_ymd_and_hms(2026, 12, 10, h, 0, 0).unwrap();
+        let timed = |n, h| {
+            let mut t = task(n, "x", ListKey::MyTasks);
+            t.when = Some(When::At(at(h)));
+            t
+        };
+        let mut waits = task(3, "waits", ListKey::MyTasks);
+        waits.wait = Some(at(17));
+        let mut done = timed(4, 13);
+        done.status = TaskStatus::Completed;
+        let mut day = task(5, "day", ListKey::MyTasks);
+        day.when = Some(When::AllDay(date(11)));
+        let idx = build(
+            vec![timed(1, 15), timed(2, 20), waits, done, day],
+            vec![],
+            None,
+        );
+        assert_eq!(next_change(&idx, at(12)), Some(at(15)));
+        assert_eq!(next_change(&idx, at(15)), Some(at(17)));
+        assert_eq!(next_change(&idx, at(17)), Some(at(20)));
+        assert_eq!(next_change(&idx, at(20)), None);
+    }
+
+    #[test]
+    fn a_missed_repeat_counts_as_its_current_occurrence() {
+        let at = |d, h| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let daily = |n, title: &str, when| {
+            let mut t = task(n, title, named("L"));
+            t.iter = Some("FREQ=DAILY".into());
+            t.when = Some(when);
+            t.starred_at = Some(ts(n as i64));
+            t
+        };
+        let mut plain = task(3, "plain", named("L"));
+        plain.when = Some(When::AllDay(date(16)));
+        let mut list = list_rec(100, "L", None);
+        list.sort = SortMode::Date;
+        let missed = daily(1, "timed", When::At(at(16, 20)));
+        let all_day = daily(2, "all day", When::AllDay(date(17)));
+        let idx = build(vec![missed, all_day, plain], vec![list], None);
+
+        // Sorted, grouped and dated as of today.
+        let v = list_view(&idx, &named("L"), date(19), at(19, 12)).unwrap();
+        assert_eq!(titles(&v), ["plain", "all day", "timed"]);
+        let headings: Vec<_> = v.open.iter().map(|n| n.heading.clone()).collect();
+        assert_eq!(headings, [Some(Heading::Past), Some(Heading::Today), None]);
+        let overdue: Vec<_> = v.open.iter().map(|n| n.task.overdue).collect();
+        assert_eq!(overdue, [true, false, false]);
+        let today = Some(When::At(at(19, 20)));
+        assert_eq!(v.open[2].task.when, today);
+        let starred = starred_view(&idx, date(19), at(19, 12));
+        assert!(starred.iter().any(|t| t.when == today));
+        assert_eq!(
+            super::task(&idx, TaskId(u(1)), date(19), at(19, 12))
+                .unwrap()
+                .when,
+            today
+        );
+
+        // Red from its time today, when the lists redraw.
+        assert_eq!(next_change(&idx, at(19, 12)), Some(at(19, 20)));
+        let late = super::task(&idx, TaskId(u(1)), date(19), at(19, 20)).unwrap();
+        assert!(late.overdue);
+    }
+
+    #[test]
+    fn every_occurrence_of_a_repeat_reminds() {
+        let at = |d, h| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let mut t = task(1, "water", ListKey::MyTasks);
+        t.iter = Some("FREQ=DAILY".into());
+        t.when = Some(When::At(at(16, 20)));
+        let fire = |t: &TaskRecord, from, to| -> Vec<_> {
+            let idx = build(vec![t.clone()], vec![], None);
+            let nine = NaiveTime::from_hms_opt(9, 0, 0);
+            reminders(&idx, from, to, nine)
+                .iter()
+                .map(|r| r.fire_at)
+                .collect()
+        };
+        // Missed since the 16th; the window starts after its time on the 18th.
+        let got = fire(&t, at(18, 21), at(21, 20));
+        assert_eq!(got, [at(19, 20), at(20, 20)]);
+        assert_eq!(fire(&t, at(16, 0), at(17, 0)), [at(16, 20)]);
+        t.when = Some(When::AllDay(date(16)));
+        assert_eq!(fire(&t, at(18, 0), at(20, 0)), [at(18, 9), at(19, 9)]);
+        // Taskwarrior's wait moves along, so it doesn't hold them back.
+        t.wait = Some(at(16, 8));
+        assert_eq!(fire(&t, at(18, 0), at(19, 0)), [at(18, 9)]);
+        t.iter = Some("FREQ=DAILY;COUNT=1".into());
+        assert_eq!(fire(&t, at(16, 0), at(20, 0)), [at(16, 9)]);
+    }
+
+    #[test]
+    fn every_instance_shows_whatever_its_date() {
+        for count in [1, 2] {
+            let idx = later_instance(Some("FREQ=DAILY;INTERVAL=1"), count);
+            assert_eq!(open_count(&idx, date(5)), 1);
+            assert_eq!(lists(&idx, date(5), nn())[0].open_count, 1);
+        }
     }
 
     #[tokio::test]
-    async fn successor_hidden_until_its_day() {
+    async fn successor_shows_at_once_in_the_same_place() {
         let mut s = crate::test_support::mem_store(Tz::UTC).await;
-        let id = s
-            .add_task(NewTask {
-                list: ListKey::MyTasks,
-                parent: None,
-                title: "water".into(),
-                details: String::new(),
-                when: Some(When::AllDay(far(3))),
-                deadline: None,
-                starred: true,
-                repeat: Some(daily()),
-            })
-            .await
-            .unwrap();
+        let new = |title: &str, repeat| NewTask {
+            list: ListKey::MyTasks,
+            parent: None,
+            title: title.into(),
+            details: String::new(),
+            when: Some(When::AllDay(far(3))),
+            deadline: None,
+            starred: true,
+            repeat,
+        };
+        s.add_task(new("below", None)).await.unwrap();
+        let id = s.add_task(new("water", Some(daily()))).await.unwrap();
+        s.add_task(new("above", None)).await.unwrap();
         let succ = s.complete(id).await.unwrap().unwrap();
 
         let v = list_view(s.index(), &ListKey::MyTasks, far(3), nn()).unwrap();
-        assert!(v.open.is_empty());
-        assert_eq!(v.list.open_count, 0);
-        assert_eq!(lists(s.index(), far(3), nn())[0].open_count, 0);
-        assert!(starred_view(s.index(), far(3), nn()).is_empty());
+        assert_eq!(titles(&v), ["above", "water", "below"]);
+        assert_eq!(v.open[1].task.id, succ);
+        assert_eq!(v.open[1].task.when, Some(When::AllDay(far(4))));
+        assert_eq!(v.list.open_count, 3);
+        assert_eq!(lists(s.index(), far(3), nn())[0].open_count, 3);
+        assert_eq!(starred_view(s.index(), far(3), nn()).len(), 3);
         assert_eq!(v.completed.len(), 1);
         assert_eq!(v.completed[0].next, Some(When::AllDay(far(4))));
-        // The successor itself is still reachable by id.
-        assert_eq!(task_lookup_id(s.index(), succ).unwrap().next, None);
-
-        let v = list_view(s.index(), &ListKey::MyTasks, far(4), nn()).unwrap();
-        assert_eq!(v.open.len(), 1);
-        assert_eq!(v.open[0].task.id, succ);
-        assert_eq!(v.list.open_count, 1);
-        assert_eq!(starred_view(s.index(), far(4), nn()).len(), 1);
     }
 
     #[tokio::test]
@@ -1450,17 +1623,18 @@ mod tests {
         done.status = TaskStatus::Completed;
         let idx = build(vec![t, done], vec![], None);
         assert_eq!(
-            super::task(&idx, TaskId(u(1)))
+            super::task(&idx, TaskId(u(1)), td(), nn())
                 .unwrap()
                 .repeat_text
                 .as_deref(),
             Some("every monday")
         );
-        assert_eq!(super::task(&idx, TaskId(u(2))).unwrap().repeat_text, None);
-    }
-
-    fn task_lookup_id(idx: &Index, id: TaskId) -> Option<TaskItem> {
-        super::task(idx, id)
+        assert_eq!(
+            super::task(&idx, TaskId(u(2)), td(), nn())
+                .unwrap()
+                .repeat_text,
+            None
+        );
     }
 
     #[test]
@@ -1513,7 +1687,10 @@ mod tests {
         let r = reminders(&idx, now, now + Duration::hours(3), None);
         assert!(r.is_empty());
         // Opening by id still works.
-        assert_eq!(super::task(&idx, TaskId(u(1))).unwrap().title, "later");
+        assert_eq!(
+            super::task(&idx, TaskId(u(1)), td(), nn()).unwrap().title,
+            "later"
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! addition is Velvet's: its day keys move with the dates (`move_day_keys`).
 
 use crate::error::{Result, VelvetError as Error};
-use crate::iter::{IterType, next_anchor, shift_date};
+use crate::iter::{IterType, next_anchor, shift_date, shift_days};
 use crate::keys::{ALLDAY, DEADLINE, ITERATIVE_NAMESPACE, decode_deadline, decode_when};
 use crate::model::When;
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
@@ -130,6 +130,18 @@ pub fn complete_iterative(
         ],
         successor,
     })
+}
+
+/// Moves every date of a task's map by whole days: a missed repeat that takes
+/// the date it shows (see `crate::current`).
+pub(crate) fn move_dates(map: &mut HashMap<String, String>, days: i64, tz: chrono_tz::Tz) {
+    let before = map.clone();
+    for key in ["due", "scheduled", "wait", "until"] {
+        if let Some(d) = date(&before, key) {
+            map.insert(key.into(), shift_days(d, days, tz).timestamp().to_string());
+        }
+    }
+    move_day_keys(&before, map, tz);
 }
 
 /// Velvet's own addition to TaskChampion's successor: the day keys

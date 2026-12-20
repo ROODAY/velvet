@@ -79,11 +79,6 @@ fn instant(ms: f64) -> Res<DateTime<Utc>> {
     DateTime::from_timestamp_millis(ms as i64).ok_or_else(|| invalid("timestamp out of range"))
 }
 
-/// The current instant, from the browser clock.
-fn now() -> DateTime<Utc> {
-    DateTime::from_timestamp_millis(js_sys::Date::now() as i64).unwrap_or_default()
-}
-
 #[wasm_bindgen]
 pub struct VelvetWasm {
     engine: Engine,
@@ -123,45 +118,64 @@ impl VelvetWasm {
         to_json(&out)
     }
 
-    pub fn lists(&self, today_str: String) -> Res<String> {
+    pub fn lists(&self, today_str: String, now_ms: f64) -> Res<String> {
         to_json(&views::lists(
             &self.engine.snapshot(),
             today(&today_str)?,
-            now(),
+            instant(now_ms)?,
         ))
     }
 
     #[wasm_bindgen(js_name = listView)]
-    pub fn list_view(&self, key_json: String, today_str: String) -> Res<String> {
+    pub fn list_view(&self, key_json: String, today_str: String, now_ms: f64) -> Res<String> {
         let key: ListKey = parse("list key", &key_json)?;
-        let v = views::list_view(&self.engine.snapshot(), &key, today(&today_str)?, now())
-            .map_err(js_err)?;
+        let v = views::list_view(
+            &self.engine.snapshot(),
+            &key,
+            today(&today_str)?,
+            instant(now_ms)?,
+        )
+        .map_err(js_err)?;
         to_json(&v)
     }
 
     #[wasm_bindgen(js_name = allTasks)]
-    pub fn all_tasks(&self, keys_json: String, today_str: String) -> Res<String> {
+    pub fn all_tasks(&self, keys_json: String, today_str: String, now_ms: f64) -> Res<String> {
         let keys: Vec<ListKey> = parse("list keys", &keys_json)?;
         to_json(&views::all_tasks(
             &self.engine.snapshot(),
             &keys,
             today(&today_str)?,
-            now(),
+            instant(now_ms)?,
         ))
     }
 
-    pub fn starred(&self, today_str: String) -> Res<String> {
+    pub fn starred(&self, today_str: String, now_ms: f64) -> Res<String> {
         to_json(&views::starred_view(
             &self.engine.snapshot(),
             today(&today_str)?,
-            now(),
+            instant(now_ms)?,
         ))
     }
 
     /// A `TaskItem` or `null`.
-    pub fn task(&self, id: String) -> Res<String> {
+    pub fn task(&self, id: String, today_str: String, now_ms: f64) -> Res<String> {
         let id: TaskId = parse("task id", &to_json(&id)?)?;
-        to_json(&views::task(&self.engine.snapshot(), id))
+        to_json(&views::task(
+            &self.engine.snapshot(),
+            id,
+            today(&today_str)?,
+            instant(now_ms)?,
+        ))
+    }
+
+    /// When the views next change within the day (ms), if they do.
+    #[wasm_bindgen(js_name = nextChange)]
+    pub fn next_change(&self, now_ms: f64) -> Res<Option<f64>> {
+        Ok(
+            views::next_change(&self.engine.snapshot(), instant(now_ms)?)
+                .map(|t| t.timestamp_millis() as f64),
+        )
     }
 
     pub fn reminders(&self, from_ms: f64, to_ms: f64, all_day_minutes: Option<u32>) -> Res<String> {

@@ -109,6 +109,7 @@ TaskItemDto withParent(TaskItemDto t, String parent) => TaskItemDto(
   list: t.list,
   parent: parent,
   when: t.when,
+  overdue: t.overdue,
   deadline: t.deadline,
   starred: t.starred,
   completed: t.completed,
@@ -146,7 +147,12 @@ FakeEngineApi richEngine() {
     ),
     node(item('Submit report', id: 'report', deadline: '2026-12-04')),
     node(
-      item('File taxes', id: 'taxes', when: const WhenDto.allDay('2026-12-01')),
+      item(
+        'File taxes',
+        id: 'taxes',
+        when: const WhenDto.allDay('2026-12-01'),
+        overdue: true,
+      ),
     ),
     node(item('Book flights', id: 'flights', starred: true)),
   ];
@@ -195,6 +201,7 @@ FakeEngineApi detailEngine() {
     details: 'Book the hotel and check train times.',
     list: mine.key,
     when: WhenDto.at(utcMs(5, 9, 30)),
+    overdue: false,
     deadline: '2026-12-08',
     starred: true,
     completed: false,
