@@ -1,7 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type RefObject } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { Command } from "../core/generated/Command";
 import type { CommandOutput } from "../core/generated/CommandOutput";
@@ -77,7 +76,7 @@ export const ListCard = memo(function ListCard(props: Props) {
   const card = useRef<HTMLElement | null>(null);
   useRestoreFocus(`card:${cid}`, () => card.current?.querySelector<HTMLElement>("[data-card-header]") ?? null);
 
-  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, transform, transition, isDragging, isOver: sortOver } = useSortable({ id: `card:${cid}`, disabled: !summary, data: { type: "card", card: cid, key: list } });
+  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, isDragging, isOver: sortOver } = useSortable({ id: `card:${cid}`, disabled: !summary, data: { type: "card", card: cid, key: list, name: title } });
   const { setNodeRef: setDropRef, isOver: dropOver } = useDroppable({ id: `drop:${cid}`, disabled: !summary, data: { type: "cardDrop", card: cid } });
   const setCardRef = (el: HTMLElement | null) => {
     card.current = el;
@@ -93,10 +92,14 @@ export const ListCard = memo(function ListCard(props: Props) {
       aria-label={title}
       data-testid="list-card"
       data-drop-over={sortOver || dropOver ? "" : undefined}
-      style={{ transform: CSS.Transform.toString(transform), transition: transition }}
+      // The handle, or anywhere on the header but its buttons, picks the card up (as in Google Tasks). The card stays
+      // where it is, faded, while a chip with its name follows the pointer (`ListDragFeedback`).
+      onPointerDown={(e) => {
+        const at = e.target as Element;
+        if (summary && at.closest("[data-card-header]") && !at.closest("button")) listeners?.onPointerDown?.(e);
+      }}
       sx={(t) => ({
         position: "relative",
-        zIndex: isDragging ? 3 : 0,
         // Google's card: shares the row's width between 300 and 680 px, all cards alike.
         flex: "1 1 680px",
         minWidth: 300,
@@ -109,7 +112,7 @@ export const ListCard = memo(function ListCard(props: Props) {
         overflow: "hidden",
         outline: dropHint ? "2px solid" : "none",
         outlineColor: "primary.main",
-        boxShadow: isDragging ? t.shadows[8] : "none",
+        opacity: isDragging ? 0.25 : 1,
         "&:hover .card-handle": { opacity: 1 },
       })}
     >

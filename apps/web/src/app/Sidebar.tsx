@@ -1,8 +1,14 @@
+import { useRef, useState } from "react";
+import { DndContext, PointerSensor, useDraggable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { Box, ButtonBase, Checkbox, IconButton, Typography } from "@mui/material";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
+import { ListDragFeedback, pointerGap } from "../dnd/ListDragFeedback";
+import { listDropIndex } from "../dnd/listDrop";
 import { listId } from "../lib/listKey";
+import { moveKey } from "../lib/moves";
 import { usePrefs } from "../state/prefs";
+import { useRun } from "../state/useRun";
 import { Icon } from "./Icon";
 import { RouteLink, useRoute, type Route } from "./routes";
 
@@ -38,6 +44,77 @@ function NavItem({ to, icon, label, current }: { to: Route; icon: string; label:
     >
       <Icon name={icon} size={20} />
       {label}
+    </Box>
+  );
+}
+
+const sideName = (d: Record<string, unknown> | undefined) => (d?.type === "sideList" ? String(d.name) : null);
+
+/**
+ * The lists, each with its checkbox (shown on the board or not). A list is dragged to another place as the board's cards
+ * are (`ListDragFeedback`); the new order shows at once, before the core has it.
+ */
+function SidebarLists({ lists, hidden, toggle }: { lists: ListSummary[]; hidden: string[]; toggle(key: ListKey): void }) {
+  const run = useRun();
+  const box = useRef<HTMLElement | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  // A move's order, until the lists it was made on are replaced by the core's next answer.
+  const [moved, setMoved] = useState<{ from: ListSummary[]; order: ListSummary[] } | null>(null);
+  const shown = moved?.from === lists ? moved.order : lists;
+  const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[role=listitem]") ?? [])];
+
+  const onDragEnd = ({ active }: DragEndEvent) => {
+    const d = active.data.current;
+    if (d?.type !== "sideList") return;
+    const keys = shown.map((l) => l.key);
+    const to = listDropIndex(keys, keys, d.key as ListKey, pointerGap(rows(), "y"));
+    if (to === null) return;
+    const at = new Map(shown.map((l) => [listId(l.key), l]));
+    setMoved({ from: lists, order: moveKey(keys, d.key as ListKey, to).map((k) => at.get(listId(k))!) });
+    void run({ MoveList: { list: d.key as ListKey, to_index: to } }).then((out) => {
+      if (out === undefined) setMoved(null);
+    });
+  };
+
+  return (
+    // The click a drop's release makes doesn't tick or untick a list: dnd-kit stops every click for 50 ms after a drag.
+    <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+      <Box ref={box} role="list" aria-label="Lists">
+        {shown.map((l) => (
+          <SidebarList key={listId(l.key)} list={l} shown={!hidden.includes(listId(l.key))} toggle={toggle} />
+        ))}
+      </Box>
+      <ListDragFeedback nameOf={sideName} boxes={rows} bounds={() => box.current?.getBoundingClientRect() ?? null} axis="y" />
+    </DndContext>
+  );
+}
+
+function SidebarList({ list: l, shown, toggle }: { list: ListSummary; shown: boolean; toggle(key: ListKey): void }) {
+  // Not dnd-kit's `attributes`: the row keeps its role and tab order.
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: `side:${listId(l.key)}`, data: { type: "sideList", key: l.key, name: l.name } });
+  return (
+    <Box
+      ref={setNodeRef}
+      {...listeners}
+      role="listitem"
+      onClick={() => toggle(l.key)}
+      sx={{ ...rowSx, pl: 0.5, cursor: "pointer", gap: 0.5, opacity: isDragging ? 0.25 : 1 }}
+    >
+      <Checkbox
+        size="small"
+        checked={shown}
+        sx={(t) => ({ color: "text.secondary", "&.Mui-checked": { color: t.custom.neutralCheck } })}
+        tabIndex={0}
+        slotProps={{ input: { "aria-label": l.name } }}
+        onClick={(e) => e.stopPropagation()}
+        onChange={() => toggle(l.key)}
+      />
+      <Box component="span" sx={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {l.name}
+      </Box>
+      <Box component="span" data-testid="open-count" sx={{ color: "text.secondary", fontSize: 12 }}>
+        {l.open_count > 0 ? l.open_count : ""}
+      </Box>
     </Box>
   );
 }
@@ -89,37 +166,7 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
         </IconButton>
       </Box>
 
-      {prefs.listsOpen && (
-        <Box role="list" aria-label="Lists">
-          {lists?.map((l) => {
-            const shown = !prefs.hiddenLists.includes(listId(l.key));
-            return (
-              <Box
-                key={listId(l.key)}
-                role="listitem"
-                onClick={() => toggle(l.key)}
-                sx={{ ...rowSx, pl: 0.5, cursor: "pointer", gap: 0.5 }}
-              >
-                <Checkbox
-                  size="small"
-                  checked={shown}
-                  sx={(t) => ({ color: "text.secondary", "&.Mui-checked": { color: t.custom.neutralCheck } })}
-                  tabIndex={0}
-                  slotProps={{ input: { "aria-label": l.name } }}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={() => toggle(l.key)}
-                />
-                <Box component="span" sx={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {l.name}
-                </Box>
-                <Box component="span" data-testid="open-count" sx={{ color: "text.secondary", fontSize: 12 }}>
-                  {l.open_count > 0 ? l.open_count : ""}
-                </Box>
-              </Box>
-            );
-          })}
-        </Box>
-      )}
+      {prefs.listsOpen && lists && <SidebarLists lists={lists} hidden={prefs.hiddenLists} toggle={toggle} />}
 
       <ButtonBase onClick={onNewList} sx={{ ...rowSx, mt: 0.5, color: "text.primary" }}>
         <Icon name="add" size={20} />

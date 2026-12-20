@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { DndContext, PointerSensor, closestCenter, pointerWithin, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent } from "@dnd-kit/core";
-import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
+import { SortableContext, type SortingStrategy } from "@dnd-kit/sortable";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListView } from "../core/generated/ListView";
 import { listId } from "../lib/listKey";
@@ -9,8 +9,17 @@ import type { RunMove } from "../state/useMoves";
 import { useSnack } from "../tasks/Snackbar";
 import { DragStateContext, IDLE, type DragState } from "./DragState";
 import { computeDrop, flatRows } from "./drop";
+import { ListDragFeedback, pointerGap } from "./ListDragFeedback";
+import { listDropIndex } from "./listDrop";
 
 const cardSortId = (list: ListKey) => `card:${listId(list)}`;
+
+/** No card moves aside while one is dragged: a line shows where it would land (`ListDragFeedback`). */
+const stay: SortingStrategy = () => null;
+/** The cards on the board, in order. */
+const cardEls = () => [...document.querySelectorAll<HTMLElement>("main [data-testid=list-card]")];
+const boardRect = () => document.querySelector("main")?.getBoundingClientRect() ?? null;
+const cardName = (d: Record<string, unknown> | undefined) => (d?.type === "card" ? String(d.name) : null);
 
 /** Tasks are dropped on rows (or on the card, below its rows); cards only on cards. */
 const collision: CollisionDetection = (args) => {
@@ -55,13 +64,13 @@ export function BoardDnd({ views, order, move, children }: Props) {
     const { active, over } = e;
     const a = active.data.current;
     const o = over?.data.current;
-    if (!a || !o) return;
-    if (a.type === "card") {
-      if (o.type !== "card" || active.id === over?.id) return;
-      const to = order.findIndex((k) => listId(k) === o.card);
-      if (to >= 0) await move({ MoveList: { list: a.key as ListKey, to_index: to } });
+    if (a?.type === "card") {
+      // Into the gap the line was in, wherever the pointer is.
+      const to = listDropIndex(order, views.map((v) => v.list.key), a.key as ListKey, pointerGap(cardEls(), "x"));
+      if (to !== null) await move({ MoveList: { list: a.key as ListKey, to_index: to } });
       return;
     }
+    if (!a || !o) return;
     const target = views.find((v) => listId(v.list.key) === o.card);
     if (!target) return;
     const pointerY = (e.activatorEvent as PointerEvent).clientY + e.delta.y;
@@ -83,9 +92,10 @@ export function BoardDnd({ views, order, move, children }: Props) {
 
   return (
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={() => setState(IDLE)}>
-      <SortableContext items={views.map((v) => cardSortId(v.list.key))} strategy={rectSortingStrategy}>
+      <SortableContext items={views.map((v) => cardSortId(v.list.key))} strategy={stay}>
         <DragStateContext value={state}>{children}</DragStateContext>
       </SortableContext>
+      <ListDragFeedback nameOf={cardName} boxes={cardEls} bounds={boardRect} axis="x" />
     </DndContext>
   );
 }

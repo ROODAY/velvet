@@ -177,7 +177,8 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   if (saving === "chain")
     return (
       <Box ref={outer}>
-        <Box data-testid="saving-task" sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1.5, py: 0.75, ml: isSubtask ? 6.5 : 0, opacity: 0.6 }}>
+        {/* Drawn as the task's row will be (its padding, and the height its 30 px buttons give it), so nothing changes when the row takes its place: a save can wait seconds for a sync. */}
+        <Box data-testid="saving-task" sx={{ display: "flex", gap: 1.5, pl: 2, pr: 1, py: 0.75, minHeight: 42, boxSizing: "border-box", ml: isSubtask ? 4.5 : 0 }}>
           <Box sx={circleSx} />
           <Typography sx={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: "20px", overflowWrap: "anywhere" }}>{values.title.trim()}</Typography>
         </Box>
