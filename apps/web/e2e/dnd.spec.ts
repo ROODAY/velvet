@@ -336,12 +336,16 @@ test("lists are reordered by dragging them in the sidebar, without ticking or un
   await expect(items).toHaveText([/Reading/, /My Tasks/, /Errands/]);
   await expect(page.getByTestId("card-title")).toHaveText(["Reading", "My Tasks", "Errands"]);
   for (const name of ["Reading", "My Tasks", "Errands"]) await expect(page.getByRole("checkbox", { name })).toBeChecked();
-  // Dropped on itself: no move, and the release doesn't untick it.
-  await carry(page, await centre(item("Errands").getByText("Errands")), await centre(item("Errands").getByText("Errands")));
+  // Picked up by its checkbox and dropped there: no move, and the release doesn't untick it, not even the box
+  // as drawn (a click the app never hears of still flips a checkbox).
+  const box = page.getByRole("checkbox", { name: "Errands" });
+  await carry(page, await centre(box), await centre(box));
   await page.mouse.up();
   await expect(items).toHaveText([/Reading/, /My Tasks/, /Errands/]);
-  await expect(page.getByRole("checkbox", { name: "Errands" })).toBeChecked();
-  // A plain click still unticks it.
+  await expect(box).toBeChecked();
+  expect(await box.evaluate((el: HTMLInputElement) => el.checked)).toBe(true);
+  // A plain click still unticks it. Not within 50 ms of the drop: dnd-kit drops every click until then.
+  await page.waitForTimeout(100);
   await item("Errands").click();
   await expect(page.getByRole("checkbox", { name: "Errands" })).not.toBeChecked();
 });

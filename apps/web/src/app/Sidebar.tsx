@@ -62,13 +62,6 @@ function SidebarLists({ lists, hidden, toggle }: { lists: ListSummary[]; hidden:
   const [moved, setMoved] = useState<{ from: ListSummary[]; order: ListSummary[] } | null>(null);
   const shown = moved?.from === lists ? moved.order : lists;
   const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[role=listitem]") ?? [])];
-  // Whether the press now ending was a drag: then the click its release makes doesn't tick or untick a list. Cleared
-  // by the next press or key, so it holds whichever comes first, the drop or the click.
-  const dragged = useRef(false);
-  const clear = () => void (dragged.current = false);
-  const toggleUnlessDragged = (key: ListKey) => {
-    if (!dragged.current) toggle(key);
-  };
 
   const onDragEnd = ({ active }: DragEndEvent) => {
     const d = active.data.current;
@@ -84,10 +77,11 @@ function SidebarLists({ lists, hidden, toggle }: { lists: ListSummary[]; hidden:
   };
 
   return (
-    <DndContext sensors={sensors} onDragStart={() => void (dragged.current = true)} onDragEnd={onDragEnd}>
-      <Box ref={box} role="list" aria-label="Lists" onPointerDownCapture={clear} onKeyDownCapture={clear}>
+    // The click a drop's release makes doesn't tick or untick a list: dnd-kit stops every click for 50 ms after a drag.
+    <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+      <Box ref={box} role="list" aria-label="Lists">
         {shown.map((l) => (
-          <SidebarList key={listId(l.key)} list={l} shown={!hidden.includes(listId(l.key))} toggle={toggleUnlessDragged} />
+          <SidebarList key={listId(l.key)} list={l} shown={!hidden.includes(listId(l.key))} toggle={toggle} />
         ))}
       </Box>
       <ListDragFeedback nameOf={sideName} boxes={rows} bounds={() => box.current?.getBoundingClientRect() ?? null} axis="y" />
