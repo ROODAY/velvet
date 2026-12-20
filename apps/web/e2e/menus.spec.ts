@@ -309,9 +309,11 @@ test("delete all completed", async ({ freshPage: page }) => {
 });
 
 test("create dialog creates timed repeating task in chosen list", async ({ freshPage: page }) => {
-  // Thursday 2026-12-03, 17:50: the default time is the next half hour, 6:00 PM.
-  await page.clock.setFixedTime(new Date(2026, 11, 3, 17, 50));
+  // Thursday 2026-12-03, 17:50: the default time is the next half hour, 6:00 PM. The worker too, or the repeat is missed.
+  const now = new Date(2026, 11, 3, 17, 50);
+  await page.clock.setFixedTime(now);
   await openApp(page);
+  await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), now.getTime());
   await exec(page, { CreateList: { name: "Errands" } });
   await page.getByRole("button", { name: "Create", exact: true }).click();
   const dialog = page.getByRole("dialog");
@@ -370,9 +372,11 @@ test("create dialog: Enter in the time field saves with the typed time", async (
 });
 
 test("repeat dialog roundtrip for monthly nth weekday ending after 3", async ({ freshPage: page }) => {
-  // Dec 3 2026 is the 1st Thursday of its month.
-  await page.clock.setFixedTime(new Date(2026, 11, 3, 17, 50));
+  // Dec 3 2026 is the 1st Thursday of its month. The worker's clock too, or the repeat is missed.
+  const now = new Date(2026, 11, 3, 17, 50);
+  await page.clock.setFixedTime(now);
   await openApp(page);
+  await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), now.getTime());
   await page.getByRole("button", { name: "Create", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByPlaceholder("Add title").fill("Book club");
