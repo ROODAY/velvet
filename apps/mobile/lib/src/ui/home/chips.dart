@@ -94,6 +94,7 @@ class DateChip extends StatelessWidget {
   }
 }
 
+/// The task's deadline, red once its day has passed.
 class DeadlineChip extends StatelessWidget {
   const DeadlineChip({
     super.key,
@@ -113,7 +114,8 @@ class DeadlineChip extends StatelessWidget {
     return _Chip(
       icon: deadlineIcon,
       label: label,
-      accent: deadline.compareTo(today) <= 0,
+      accent: deadline == today,
+      overdue: deadline.compareTo(today) < 0,
     );
   }
 }

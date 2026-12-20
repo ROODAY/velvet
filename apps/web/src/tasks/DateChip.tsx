@@ -52,12 +52,15 @@ export function DateChip({ when, overdue, repeating, now, tz, onClear }: Common 
   );
 }
 
+/** The deadline chip; red once its day has passed. */
 export function DeadlineChip({ deadline, now, tz, onClear }: Common & { deadline: string }) {
   const label = deadlineLabel(deadline, now, tz);
   if (label === "") return null;
+  const overdue = deadline < todayYmd(now, tz);
   return (
-    <Box data-testid="deadline-chip" sx={{ ...chipSx, color: "text.secondary", borderColor: "divider" }}>
+    <Box data-testid="deadline-chip" sx={{ ...chipSx, color: overdue ? "error.main" : "text.secondary", borderColor: overdue ? "error.main" : "divider" }}>
       <Icon name="target" size={14} />
+      {overdue && <span style={visuallyHidden}>Overdue:</span>}
       <span data-testid="chip-label">{label}</span>
       {onClear && <Clear onClear={onClear} label="Clear deadline" />}
     </Box>
