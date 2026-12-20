@@ -1111,6 +1111,21 @@ void main() {
     expect(u.patch.deadline, const PatchDate.set_('2026-12-11'));
   });
 
+  testWidgets('a_passed_deadline_is_red_in_the_details', (tester) async {
+    final engine = _setup(
+      extra: [item('Filed', id: 'f', deadline: '2026-12-03')],
+    );
+    await pumpVelvet(tester, engine);
+    await _openDetail(tester, 'Filed');
+    final chip = tester.widget<OutlinedInputChip>(
+      find.ancestor(
+        of: find.text('Due yesterday'),
+        matching: find.byType(OutlinedInputChip),
+      ),
+    );
+    expect(chip.overdue, isTrue);
+  });
+
   testWidgets('deadline_can_be_cleared', (tester) async {
     final d = item('Filed', id: 'f', deadline: '2026-12-20');
     final engine2 = _setup(extra: [d]);
