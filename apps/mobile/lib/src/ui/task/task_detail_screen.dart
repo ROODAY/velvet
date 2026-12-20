@@ -567,6 +567,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                 ? _Prompt('Add deadline', _pickDeadline)
                 : _Chip(
                     deadlineLabel(_deadline!, now, tz.local),
+                    overdue: _deadline!.compareTo(todayYmd(now, tz.local)) < 0,
                     onTap: _pickDeadline,
                     onClear: () => setState(() => _deadline = null),
                     clearTooltip: 'Clear deadline',

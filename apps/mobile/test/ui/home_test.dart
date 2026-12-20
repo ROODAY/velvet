@@ -126,6 +126,27 @@ void main() {
     expect(find.byIcon(Icons.repeat), findsNWidgets(2));
   });
 
+  testWidgets('a_passed_deadline_is_red', (tester) async {
+    final mine = summary('My Tasks');
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [
+          node(item('Passed', deadline: '2026-12-03')),
+          node(item('Due', deadline: '2026-12-04')),
+        ],
+      );
+    await pumpVelvet(tester, engine);
+    final s = Theme.of(tester.element(find.text('Due today'))).colorScheme;
+    final passed = tester.widget<Text>(find.text('Due yesterday'));
+    expect(passed.style!.color, s.error);
+    expect(passed.semanticsLabel, 'Overdue: Due yesterday');
+    final due = tester.widget<Text>(find.text('Due today'));
+    expect(due.style!.color, s.primary);
+    expect(due.semanticsLabel, isNull);
+  });
+
   testWidgets('completed_collapsed_by_default_and_counts', (tester) async {
     final mine = summary('My Tasks');
     final engine = FakeEngineApi()

@@ -307,6 +307,23 @@ test("a timed task turns red when its time passes, with no reload", async ({ fre
   expect(red[0]).toBeGreaterThan(red[2]! + 80);
 });
 
+test("a deadline is red once its day has passed", async ({ freshPage: page }) => {
+  const day = (n: number) => {
+    const d = new Date();
+    return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
+  };
+  await openApp(page);
+  for (const [title, n] of [["Passed", -1], ["Current", 0]] as const) {
+    await exec(page, { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: day(n), starred: false, repeat: null } });
+  }
+  const chip = (title: string) => row(card(page), title).getByTestId("deadline-chip");
+  const color = (title: string) => chip(title).evaluate((e) => getComputedStyle(e).color);
+  await expect(chip("Passed")).toContainText("Overdue:Due yesterday");
+  await expect(chip("Current")).toContainText("Due today");
+  await expect(chip("Current")).not.toContainText("Overdue");
+  expect(await color("Passed")).not.toBe(await color("Current"));
+});
+
 test("a missed repeat moves on to its current occurrence", async ({ freshPage: page }) => {
   // On the real clock, which the core completes by.
   const day = (n: number) => {
