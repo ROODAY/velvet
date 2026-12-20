@@ -148,6 +148,56 @@ void main() {
     );
   });
 
+  // A daily repeat nobody completed for three days: today's and the coming
+  // days' reminders are armed, and yesterday's notification can't complete
+  // today's occurrence.
+  loggedTestWidgets('missed_repeat_reminds', (tester) async {
+    final r = await _boot();
+    final now = DateTime.now();
+    int at(int days) => DateTime(
+      now.year,
+      now.month,
+      now.day + days,
+      23,
+      59,
+    ).millisecondsSinceEpoch;
+    final out = await r.engine.exec(
+      CommandDto.addTask(
+        NewTaskDto(
+          list: const ListKeyDto.myTasks(),
+          title: 'E2E missed',
+          details: '',
+          starred: false,
+          when: WhenDto.at(at(-3)),
+          repeat: const RepeatRuleDto(
+            freq: FreqDto.daily,
+            interval: 1,
+            weekdays: [],
+            end: RepeatEndDto.never(),
+          ),
+        ),
+      ),
+    );
+    final id = (out as CommandOutputDto_Task).field0;
+    expect(r.engine.task(id)!.when, WhenDto.at(at(0)));
+    await r.scheduler.replan();
+    final armed = (await r.plugin.pendingNotificationRequests())
+        .map((p) => p.payload)
+        .toList();
+    for (final day in [0, 1, 2]) {
+      expect(armed, contains(reminderPayload(id, at(day))));
+    }
+
+    await r.engine.exec(completeCommand(reminderPayload(id, at(-1))));
+    expect(r.engine.task(id)!.completed, isFalse);
+    final done = await r.engine.exec(
+      completeCommand(reminderPayload(id, at(0))),
+    );
+    expect(r.engine.task(id)!.completed, isTrue);
+    final next = (done as CommandOutputDto_Successor).field0!;
+    expect(r.engine.task(next)!.when, WhenDto.at(at(1)));
+  });
+
   // The app's real response handler, called with what a tap delivers, opens
   // the task's detail screen.
   loggedTestWidgets('tap_opens_task', (tester) async {

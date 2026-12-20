@@ -62,6 +62,7 @@ extension on TaskItemDto {
     list: list,
     parent: parent,
     when: when,
+    overdue: overdue,
     deadline: deadline,
     starred: starred,
     completed: completed,

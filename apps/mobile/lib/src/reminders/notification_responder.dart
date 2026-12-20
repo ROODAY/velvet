@@ -5,7 +5,7 @@ import '../core/engine.dart' show VelvetException;
 import 'notifier.dart';
 
 /// What to do with a tap or action on one of our notifications. The payload
-/// is the task id.
+/// names the task ([reminderPayload]).
 class NotificationResponder {
   const NotificationResponder({
     required this.openTask,
@@ -21,8 +21,8 @@ class NotificationResponder {
   final void Function(String taskId) reschedule;
 
   /// "Mark completed", when it reaches the running app (normally it goes to
-  /// [reminderBackgroundHandler]).
-  final Future<void> Function(String taskId) complete;
+  /// [reminderBackgroundHandler]). Gets the whole payload.
+  final Future<void> Function(String payload) complete;
 
   /// Removes the notification a tapped action belongs to (the plugin only
   /// does this for background actions).
@@ -30,8 +30,8 @@ class NotificationResponder {
 
   /// "Mark completed" in the running app: a failure (a task gone, a store
   /// error) is logged by kind or type, never an unhandled error.
-  void _complete(String id) {
-    complete(id).catchError((Object e) {
+  void _complete(String payload) {
+    complete(payload).catchError((Object e) {
       debugPrint(
         'Mark completed failed: ${e is VelvetException ? e.kind : e.runtimeType}',
       );
@@ -39,8 +39,9 @@ class NotificationResponder {
   }
 
   void handle(NotificationResponse r) {
-    final id = r.payload;
-    if (id == null || id.isEmpty) return;
+    final payload = r.payload;
+    if (payload == null || payload.isEmpty) return;
+    final id = payloadTask(payload);
     switch (r.notificationResponseType) {
       case NotificationResponseType.selectedNotification:
         openTask(id);
@@ -49,7 +50,7 @@ class NotificationResponder {
         if (n != null) dismiss?.call(n);
         switch (r.actionId) {
           case actionComplete:
-            _complete(id);
+            _complete(payload);
           case actionReschedule:
             reschedule(id);
         }

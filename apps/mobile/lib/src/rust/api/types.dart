@@ -66,6 +66,13 @@ sealed class CommandDto with _$CommandDto {
     required MoveToDto to,
   }) = CommandDto_MoveTask;
   const factory CommandDto.complete({required String id}) = CommandDto_Complete;
+
+  /// From a reminder that was for `fire_at` (epoch ms): does nothing once the
+  /// task has moved on from that day.
+  const factory CommandDto.completeReminded({
+    required String id,
+    required PlatformInt64 fireAt,
+  }) = CommandDto_CompleteReminded;
   const factory CommandDto.uncomplete({required String id}) =
       CommandDto_Uncomplete;
   const factory CommandDto.deleteTask({required String id}) =
@@ -878,6 +885,9 @@ class TaskItemDto {
   final ListKeyDto list;
   final String? parent;
   final WhenDto? when;
+
+  /// Open, and its date (or time) has passed.
+  final bool overdue;
   final String? deadline;
   final bool starred;
   final bool completed;
@@ -896,6 +906,7 @@ class TaskItemDto {
     required this.list,
     this.parent,
     this.when,
+    required this.overdue,
     this.deadline,
     required this.starred,
     required this.completed,
@@ -913,6 +924,7 @@ class TaskItemDto {
       list.hashCode ^
       parent.hashCode ^
       when.hashCode ^
+      overdue.hashCode ^
       deadline.hashCode ^
       starred.hashCode ^
       completed.hashCode ^
@@ -932,6 +944,7 @@ class TaskItemDto {
           list == other.list &&
           parent == other.parent &&
           when == other.when &&
+          overdue == other.overdue &&
           deadline == other.deadline &&
           starred == other.starred &&
           completed == other.completed &&

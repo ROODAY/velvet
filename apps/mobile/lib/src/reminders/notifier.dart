@@ -4,9 +4,28 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../rust/api/types.dart';
+
 /// Action ids, as the plugin reports them back.
 const actionComplete = 'complete';
 const actionReschedule = 'reschedule';
+
+/// A notification's payload: its task, and the moment (epoch ms) it was for.
+String reminderPayload(String taskId, int fireAt) => '$taskId|$fireAt';
+
+/// The task of a payload. One from an older Velvet is the
+/// task id alone.
+String payloadTask(String payload) => payload.split('|').first;
+
+/// "Mark completed" on a notification: only the occurrence it was for, as a
+/// missed repeat has moved on to another by the next one's day.
+CommandDto completeCommand(String payload) {
+  final parts = payload.split('|');
+  final fireAt = parts.length == 2 ? int.tryParse(parts[1]) : null;
+  return fireAt == null
+      ? CommandDto.complete(id: parts.first)
+      : CommandDto.completeReminded(id: parts.first, fireAt: fireAt);
+}
 
 const _channelTimed = 'timed';
 const _channelDue = 'due';

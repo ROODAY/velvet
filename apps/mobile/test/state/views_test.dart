@@ -70,6 +70,30 @@ void main() {
     });
   });
 
+  test('redraws when the next task time passes', () {
+    fakeAsync((fa) {
+      final start = DateTime.utc(2026, 12, 3, 12);
+      final clock = FakeClock(start);
+      final engine = FakeEngineApi()
+        ..nextChangeMs = start
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch;
+      final c = ViewsController(engine, clock);
+      var redraws = 0;
+      c.addListener(() => redraws++);
+      fa.elapse(const Duration(minutes: 4, seconds: 59));
+      expect(redraws, 0);
+      clock.set(start.add(const Duration(minutes: 5, seconds: 1)));
+      engine.nextChangeMs = null;
+      fa.elapse(const Duration(seconds: 2));
+      expect(redraws, 1);
+      // Nothing left today: the next one is midnight's.
+      fa.elapse(const Duration(hours: 11));
+      expect(redraws, 1);
+      c.dispose();
+    });
+  });
+
   test('refresh on resume picks up a new day', () {
     fakeAsync((fa) {
       final clock = FakeClock(DateTime.utc(2026, 12, 3, 12));

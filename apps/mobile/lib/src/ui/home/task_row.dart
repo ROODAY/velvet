@@ -61,6 +61,7 @@ class TaskRow extends StatelessWidget {
         chips.add(
           DateChip(
             when: when,
+            overdue: task.overdue,
             repeating: task.repeat != null,
             now: now,
             today: today,

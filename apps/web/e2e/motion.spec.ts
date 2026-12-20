@@ -808,9 +808,9 @@ test("repeating task: next occurrence appears only after the hold, where the dat
   await openApp(page);
   await page.evaluate((ms) => window.__velvet!.call({ op: "testNow", ms }), instant);
   await page.evaluate(() => window.__velvet!.call({ op: "testTz", tz: "UTC" }));
-  // Daily at 23:59, last due yesterday: the next occurrence is today at 23:59, so it shows in the list at once.
-  const daily: RepeatRule = { freq: "Daily", interval: 1, weekdays: [], monthly: null, end: "Never" };
-  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Rep", details: "", when: { At: "2027-06-13T23:59:00Z" }, deadline: null, starred: false, repeat: daily } });
+  // Weekly, last due yesterday: the next occurrence is in six days, so it moves from the top to the bottom.
+  const weekly: RepeatRule = { freq: "Weekly", interval: 1, weekdays: [], monthly: null, end: "Never" };
+  await exec(page, { AddTask: { list: "MyTasks", parent: null, title: "Rep", details: "", when: { At: "2027-06-13T23:59:00Z" }, deadline: null, starred: false, repeat: weekly } });
   for (const [title, day] of [["Now", "2027-06-14"], ["Later", "2027-06-17"]] as const)
     await exec(page, { AddTask: { list: "MyTasks", parent: null, title, details: "", when: { AllDay: day }, deadline: null, starred: false, repeat: null } });
   await exec(page, { SetListSort: { list: "MyTasks", sort: "Date" } });

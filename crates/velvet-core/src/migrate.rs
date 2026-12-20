@@ -1633,8 +1633,18 @@ mod tests {
                 );
                 for f in &rows {
                     assert_eq!(
-                        views::task(mi, TaskId(u(f.id))),
-                        views::task(ei, TaskId(u(f.id)))
+                        views::task(
+                            mi,
+                            TaskId(u(f.id)),
+                            crate::test_support::today(),
+                            crate::test_support::now()
+                        ),
+                        views::task(
+                            ei,
+                            TaskId(u(f.id)),
+                            crate::test_support::today(),
+                            crate::test_support::now()
+                        )
                     );
                 }
             }

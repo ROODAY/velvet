@@ -9,10 +9,10 @@
 //! and `spawn_successor` in `src/task/task.rs`. TaskChampion computes in
 //! `local_tz()` (UTC on wasm, the process's zone elsewhere); here the zone is a
 //! parameter, so every platform gives the same answer. Behaviour is otherwise
-//! the same; `tests/iter_parity.rs` checks that against TaskChampion itself.
+//! the same, but for a bug in `without_count`; `tests/iter_parity.rs` checks that against TaskChampion itself.
 
 use crate::error::{Result, VelvetError as Error};
-use chrono::{DateTime, Datelike, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use rrule::{Frequency, NWeekday, RRule, RRuleSet, Tz, Unvalidated, Weekday};
 use std::str::FromStr;
 
@@ -44,6 +44,15 @@ impl IterType {
     }
 }
 
+/// The value of the rule's `BYDAY`.
+fn by_day(rule: &RRule<Unvalidated>) -> String {
+    let days = rule.get_by_weekday().iter().map(|day| match day {
+        NWeekday::Nth(n, d) => format!("{n}{}", NWeekday::Every(*d)),
+        every => every.to_string(),
+    });
+    days.collect::<Vec<_>>().join(",")
+}
+
 enum DayKind {
     Weekday,
     Weekend,
@@ -62,7 +71,8 @@ pub fn selects_within_period(rule: &RRule<Unvalidated>) -> bool {
         || !rule.get_by_second().is_empty()
 }
 
-/// A copy of `rule` with any `COUNT` removed.
+/// A copy of `rule` with any `COUNT` removed. Unlike TaskChampion's, it keeps
+/// "the first Thursday": rrule writes `1TH` as `TH`, every Thursday.
 pub fn without_count(rule: &RRule<Unvalidated>) -> Result<RRule<Unvalidated>> {
     if rule.get_count().is_none() {
         return Ok(rule.clone());
@@ -71,6 +81,10 @@ pub fn without_count(rule: &RRule<Unvalidated>) -> Result<RRule<Unvalidated>> {
         .to_string()
         .split(';')
         .filter(|part| !part.starts_with("COUNT="))
+        .map(|part| match part.starts_with("BYDAY=") {
+            true => format!("BYDAY={}", by_day(rule)),
+            false => part.to_string(),
+        })
         .collect::<Vec<_>>()
         .join(";");
     RRule::<Unvalidated>::from_str(&stripped).map_err(|e| {
@@ -402,6 +416,52 @@ pub fn next_anchor(
     Ok(if within_count { next } else { None })
 }
 
+/// Calls `f` with the local day of every occurrence after `anchor`'s own day,
+/// in order, up to the day `last`. None when the series is at its `COUNT`
+/// (`iter_count` is the 1-based position of the one at `anchor`), and none for
+/// a rule that repeats within a day.
+pub fn each_later_day(
+    iter: &str,
+    anchor: DateTime<Utc>,
+    iter_count: u32,
+    last: NaiveDate,
+    tz: chrono_tz::Tz,
+    mut f: impl FnMut(NaiveDate),
+) -> Result<()> {
+    let rule = parse_iter(iter)?;
+    let by_day = matches!(
+        rule.get_freq(),
+        Frequency::Daily | Frequency::Weekly | Frequency::Monthly | Frequency::Yearly
+    );
+    if !by_day || rule.get_count().is_some_and(|c| iter_count >= c) {
+        return Ok(());
+    }
+    let anchor = anchor.with_timezone(&Tz::Tz(tz));
+    let Some(set) = anchored_set(&without_count(&rule)?, anchor)? else {
+        return Ok(());
+    };
+    let set = set.limit();
+    for day in (&set).into_iter().map(|d| d.date_naive()) {
+        if day > last {
+            break;
+        }
+        if day > anchor.date_naive() {
+            f(day);
+        }
+    }
+    Ok(())
+}
+
+/// `date` moved by whole days in `tz`, keeping its local time of day.
+pub fn shift_days(date: DateTime<Utc>, days: i64, tz: chrono_tz::Tz) -> DateTime<Utc> {
+    let by = chrono::Duration::days(days);
+    match tz.from_local_datetime(&(date.with_timezone(&tz).naive_local() + by)) {
+        chrono::LocalResult::Single(t) => t.with_timezone(&Utc),
+        chrono::LocalResult::Ambiguous(earliest, _) => earliest.with_timezone(&Utc),
+        chrono::LocalResult::None => date + by,
+    }
+}
+
 /// Move `date` by the same wall-clock delta as the anchor moved
 /// (`anchor_old` to `next_anchor`), in `tz`, keeping its local time of day
 /// across DST changes. A local time that does not exist (spring forward) falls
@@ -427,6 +487,30 @@ pub fn shift_date(
 mod test {
     use super::*;
     use rrule::Validated;
+
+    /// rrule writes `1TH` as `TH`, which is every Thursday.
+    #[test]
+    fn first_weekday_of_the_month_with_a_count() {
+        let tz = chrono_tz::UTC;
+        let day = |y, m, d| Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).unwrap();
+        for (iter, next) in [
+            ("FREQ=MONTHLY;BYDAY=1TH;COUNT=3", day(2027, 1, 7)),
+            ("FREQ=MONTHLY;BYDAY=1TH,3TH;COUNT=3", day(2026, 12, 17)),
+            ("FREQ=MONTHLY;BYDAY=-1TH;COUNT=3", day(2026, 12, 31)),
+            ("FREQ=WEEKLY;BYDAY=TH;COUNT=3", day(2026, 12, 10)),
+        ] {
+            let anchor = day(2026, 12, 3);
+            let got = next_anchor(iter, IterType::FixedPlus, anchor, anchor, 1, tz).unwrap();
+            assert_eq!(got, Some(next), "{iter}");
+            let mut first = None;
+            let last = day(2027, 3, 1).date_naive();
+            each_later_day(iter, anchor, 1, last, tz, |d| {
+                first.get_or_insert(d);
+            })
+            .unwrap();
+            assert_eq!(first, Some(next.date_naive()), "{iter}");
+        }
+    }
 
     /// Validate an rrule string input and return its validated form.
     fn validate_rrule(input: &str) -> RRule<Validated> {

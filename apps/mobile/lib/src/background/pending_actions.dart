@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart';
 
 import '../core/engine.dart';
-import '../rust/api/types.dart';
+import '../reminders/notifier.dart';
 import '../state/settings.dart';
 import '../ui/common/undo_snackbar.dart';
 
-/// The `pendingActions` entry for "Mark completed" on [taskId].
-String completeAction(String taskId) => 'complete:$taskId';
+/// The `pendingActions` entry for "Mark completed" on the notification with
+/// [payload].
+String completeAction(String payload) => 'complete:$payload';
 
 /// Runs the actions a background run could not (the engine did not open in
 /// time), each at most once: the list is de-duplicated, an action is removed
@@ -21,11 +22,11 @@ Future<int> replayPendingActions(EngineApi engine, AppSettings settings) async {
         await settings.removePendingAction(action);
         continue;
       }
-      final id = action.substring('complete:'.length);
+      final payload = action.substring('complete:'.length);
       try {
         // As in runCommand: it ends the Undo offer for an earlier command.
         dismissUndoSnackbar();
-        await engine.exec(CommandDto.complete(id: id));
+        await engine.exec(completeCommand(payload));
         dismissUndoSnackbar();
         ran++;
         await settings.removePendingAction(action);

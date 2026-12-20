@@ -15,6 +15,7 @@ TaskItemDto _sub(String title, String id, String parent) => TaskItemDto(
   details: '',
   list: _myTasks,
   parent: parent,
+  overdue: false,
   starred: false,
   completed: false,
 );

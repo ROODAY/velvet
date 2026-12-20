@@ -63,6 +63,7 @@ class OutlinedInputChip extends StatelessWidget {
     required this.onPressed,
     required this.onDeleted,
     required this.deleteButtonTooltipMessage,
+    this.overdue = false,
   });
 
   final String label;
@@ -70,13 +71,21 @@ class OutlinedInputChip extends StatelessWidget {
   final VoidCallback onDeleted;
   final String deleteButtonTooltipMessage;
 
+  /// Shown in red, and said by screen readers.
+  final bool overdue;
+
   @override
   Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
     return InputChip(
-      label: Text(label),
-      labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+      label: Text(label, semanticsLabel: overdue ? 'Overdue: $label' : null),
+      labelStyle: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        color: overdue ? s.error : null,
+      ),
       backgroundColor: Colors.transparent,
-      side: BorderSide(color: Theme.of(context).colorScheme.outline),
+      side: BorderSide(color: overdue ? s.error : s.outline),
       visualDensity: VisualDensity.compact,
       onPressed: onPressed,
       onDeleted: onDeleted,

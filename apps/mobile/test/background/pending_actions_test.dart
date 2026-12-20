@@ -44,13 +44,13 @@ void main() {
   test('pending_actions_replay_once_and_clear', () async {
     final s = await _settings();
     await s.addPendingAction(completeAction('a'));
-    await s.addPendingAction(completeAction('b'));
+    await s.addPendingAction(completeAction(reminderPayload('b', 5)));
     await s.addPendingAction(completeAction('a'));
     final engine = FakeEngineApi();
     expect(await replayPendingActions(engine, s), 2);
     expect(engine.commands, [
       const CommandDto.complete(id: 'a'),
-      const CommandDto.complete(id: 'b'),
+      const CommandDto.completeReminded(id: 'b', fireAt: 5),
     ]);
     expect(s.pendingActions, isEmpty);
     expect(await replayPendingActions(engine, s), 0);

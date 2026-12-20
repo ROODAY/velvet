@@ -12,18 +12,24 @@ class _Chip extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.accent,
+    this.overdue = false,
     this.trailing,
   });
 
   final IconData icon;
   final String label;
   final bool accent;
+  final bool overdue;
   final IconData? trailing;
 
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
-    final color = accent ? s.primary : s.onSurfaceVariant;
+    final color = overdue
+        ? s.error
+        : accent
+        ? s.primary
+        : s.onSurfaceVariant;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -32,6 +38,7 @@ class _Chip extends StatelessWidget {
         Flexible(
           child: Text(
             label,
+            semanticsLabel: overdue ? 'Overdue: $label' : null,
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w400,
@@ -48,18 +55,20 @@ class _Chip extends StatelessWidget {
   }
 }
 
-/// The task's date (and time) with a repeat icon when it repeats. Today and
-/// earlier use the primary colour. Renders nothing for a malformed value.
+/// The task's date (and time) with a repeat icon when it repeats. An overdue
+/// one is red, today's uses the primary colour. Renders nothing for a malformed value.
 class DateChip extends StatelessWidget {
   const DateChip({
     super.key,
     required this.when,
+    required this.overdue,
     required this.repeating,
     required this.now,
     required this.today,
   });
 
   final WhenDto when;
+  final bool overdue;
   final bool repeating;
   final DateTime now;
   final String today;
@@ -78,7 +87,8 @@ class DateChip extends StatelessWidget {
     return _Chip(
       icon: Icons.schedule,
       label: label,
-      accent: day.compareTo(today) <= 0,
+      accent: day == today,
+      overdue: overdue,
       trailing: repeating ? Icons.repeat : null,
     );
   }
