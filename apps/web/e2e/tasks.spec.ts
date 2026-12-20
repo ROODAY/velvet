@@ -98,6 +98,29 @@ test("complete and undo", async ({ freshPage: page }) => {
   await expect(rowTitles(c)).toHaveText(["Finish me"]);
 });
 
+test("completing a task deleted elsewhere says so in words", async ({ freshPage: page }) => {
+  // The engine's change events don't reach the page while held: its rows stay as they were, as when another device's
+  // delete has come in and the views are still loading.
+  await page.addInitScript(() => {
+    const desc = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage")!;
+    Object.defineProperty(MessagePort.prototype, "onmessage", {
+      ...desc,
+      set(this: MessagePort, fn: ((e: MessageEvent) => void) | null) {
+        desc.set!.call(this, fn && ((e: MessageEvent) => ((window as { __holdChanges?: boolean }).__holdChanges && e.data?.type === "change" ? undefined : fn(e))));
+      },
+    });
+  });
+  await openApp(page);
+  const id = await addTask(page, "Deleted elsewhere");
+  const c = card(page);
+  await expect(rowTitles(c)).toHaveText(["Deleted elsewhere"]);
+  await page.evaluate(() => ((window as { __holdChanges?: boolean }).__holdChanges = true));
+  await exec(page, { DeleteTask: { id } });
+  await row(c, "Deleted elsewhere").getByRole("button", { name: "Mark complete" }).click();
+  await expect(page.getByTestId("snackbar")).toHaveText(/This task no longer exists\. It may have been deleted on another device\./);
+  await expect(page.getByTestId("snackbar")).not.toContainText("not found");
+});
+
 test("a double click on Undo undoes one command", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Finish me");
