@@ -31,6 +31,17 @@ export function makeTheme(mode: "light" | "dark"): Theme {
       fieldHover,
     },
     components: {
+      // Thin scrollbars, as Google Tasks has: an 8 px rounded thumb in the divider colour, no track or arrows. Chrome,
+      // Edge and Safari style them with `::-webkit-scrollbar`, which Chrome ignores on an element that has
+      // `scrollbar-width` or `scrollbar-color`; so the standard properties only where that selector isn't (Firefox).
+      MuiCssBaseline: {
+        styleOverrides: (t: Theme) => ({
+          "*::-webkit-scrollbar": { width: 8, height: 8, background: "none" },
+          "*::-webkit-scrollbar-thumb": { background: t.palette.divider, borderRadius: 4 },
+          "*::-webkit-scrollbar-corner": { background: "none" },
+          "@supports not selector(::-webkit-scrollbar)": { "*": { scrollbarWidth: "thin", scrollbarColor: `${t.palette.divider} transparent` } },
+        }),
+      },
       MuiButton: { styleOverrides: { root: { textTransform: "none" } } },
       // No dark-mode elevation overlay: surfaces are explicit colours.
       MuiPaper: { styleOverrides: { root: { backgroundImage: "none" } } },
