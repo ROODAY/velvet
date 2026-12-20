@@ -265,3 +265,87 @@ test("reorder cards reorders sidebar", async ({ freshPage: page }) => {
   await expect(titles).toHaveText(["Reading", "My Tasks", "Errands"]);
   await expect(sidebarItems).toHaveText([/Reading/, /My Tasks/, /Errands/]);
 });
+
+/** Presses on `from` and carries the pointer to `to` in small steps, leaving it pressed. */
+async function carry(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 4, from.y + 4, { steps: 3 });
+  await page.mouse.move(to.x, to.y, { steps: 20 });
+}
+const centre = async (l: Locator) => {
+  const b = (await l.boundingBox())!;
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+};
+const chip = (page: Page) => page.getByTestId("list-drag-chip");
+const line = (page: Page) => page.getByTestId("list-drop-line");
+
+test("a card dragged by its header stays put while a line shows where it lands, as in Google Tasks", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  await exec(page, { CreateList: { name: "Reading" } });
+  const titles = page.getByTestId("card-title");
+  await expect(titles).toHaveText(["My Tasks", "Errands", "Reading"]);
+  const before = await Promise.all(["My Tasks", "Errands"].map((n) => card(page, n).boundingBox()));
+  const [mine, errands] = before.map((b) => b!);
+  // From Reading's title to the left part of Errands: the gap between My Tasks and Errands.
+  await carry(page, await centre(card(page, "Reading").getByTestId("card-title")), { x: errands.x + 40, y: errands.y + 30 });
+  await expect(chip(page)).toHaveText("Reading");
+  const l = (await line(page).boundingBox())!;
+  expect(l.width).toBe(2);
+  expect(l.x + 1).toBeGreaterThanOrEqual(mine.x + mine.width);
+  expect(l.x + 1).toBeLessThanOrEqual(errands.x);
+  // Nothing moves aside; the dragged card is faded where it was.
+  expect(await card(page, "Errands").boundingBox()).toEqual(errands);
+  await expect(card(page, "Reading")).toHaveCSS("opacity", "0.25");
+  await page.mouse.up();
+  await expect(titles).toHaveText(["My Tasks", "Reading", "Errands"]);
+  await expect(chip(page)).toHaveCount(0);
+  await expect(line(page)).toHaveCount(0);
+  await expect(card(page, "Reading")).toHaveCSS("opacity", "1");
+});
+
+test("a card dropped next to where it was stays, and the header's menu button still opens its menu", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  const titles = page.getByTestId("card-title");
+  const errands = (await card(page, "Errands").boundingBox())!;
+  await carry(page, await centre(card(page, "My Tasks").getByTestId("card-title")), { x: errands.x + 20, y: errands.y + 30 });
+  await page.mouse.up();
+  await expect(titles).toHaveText(["My Tasks", "Errands"]);
+  await card(page, "Errands").getByRole("button", { name: "List options" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+});
+
+test("lists are reordered by dragging them in the sidebar, without ticking or unticking them", async ({ freshPage: page }) => {
+  await openApp(page);
+  await exec(page, { CreateList: { name: "Errands" } });
+  await exec(page, { CreateList: { name: "Reading" } });
+  const items = page.getByRole("navigation", { name: "Sidebar" }).getByRole("listitem");
+  const item = (name: string) => items.filter({ hasText: name });
+  await expect(items).toHaveText([/My Tasks/, /Errands/, /Reading/]);
+  const top = (await item("My Tasks").boundingBox())!;
+  // Reading to the upper half of My Tasks: before it.
+  await carry(page, await centre(item("Reading").getByText("Reading")), { x: top.x + 60, y: top.y + 6 });
+  await expect(chip(page)).toHaveText("Reading");
+  const l = (await line(page).boundingBox())!;
+  expect(l.height).toBe(2);
+  expect(Math.abs(l.y + 1 - (top.y - 2))).toBeLessThanOrEqual(1);
+  await expect(item("Reading")).toHaveCSS("opacity", "0.25");
+  await page.mouse.up();
+  await expect(items).toHaveText([/Reading/, /My Tasks/, /Errands/]);
+  await expect(page.getByTestId("card-title")).toHaveText(["Reading", "My Tasks", "Errands"]);
+  for (const name of ["Reading", "My Tasks", "Errands"]) await expect(page.getByRole("checkbox", { name })).toBeChecked();
+  // Picked up by its checkbox and dropped there: no move, and the release doesn't untick it, not even the box
+  // as drawn (a click the app never hears of still flips a checkbox).
+  const box = page.getByRole("checkbox", { name: "Errands" });
+  await carry(page, await centre(box), await centre(box));
+  await page.mouse.up();
+  await expect(items).toHaveText([/Reading/, /My Tasks/, /Errands/]);
+  await expect(box).toBeChecked();
+  expect(await box.evaluate((el: HTMLInputElement) => el.checked)).toBe(true);
+  // A plain click still unticks it. Not within 50 ms of the drop: dnd-kit drops every click until then.
+  await page.waitForTimeout(100);
+  await item("Errands").click();
+  await expect(page.getByRole("checkbox", { name: "Errands" })).not.toBeChecked();
+});

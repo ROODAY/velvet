@@ -101,6 +101,25 @@ test("theme follows system and can be forced", async ({ freshPage: page }) => {
   await expect.poll(() => bodyBg(page)).toBe("rgb(250, 248, 253)");
 });
 
+test("scrollbars are thin, a rounded thumb in the divider colour, as in Google Tasks", async ({ freshPage: page, browserName }) => {
+  // Headless browsers draw no scrollbars at all, so this reads the style the page gives them, in both themes.
+  const scrollbar = () =>
+    page.getByRole("navigation", { name: "Sidebar" }).evaluate((nav) => {
+      const bar = getComputedStyle(nav, "::-webkit-scrollbar");
+      const thumb = getComputedStyle(nav, "::-webkit-scrollbar-thumb");
+      return { width: bar.width, thumb: thumb.backgroundColor, radius: thumb.borderTopLeftRadius, stdColor: getComputedStyle(nav).scrollbarColor };
+    });
+  for (const [scheme, divider] of [["light", "rgb(196, 199, 197)"], ["dark", "rgb(68, 71, 70)"]] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openApp(page);
+    const s = await scrollbar();
+    // Firefox has no `::-webkit-scrollbar`; it gets the standard properties instead. Playwright's Firefox forces
+    // `scrollbar-width: none` over the page's (it reads "none" with or without ours), so only the colour shows here.
+    if (browserName === "firefox") expect(s.stdColor).toBe(`${divider} rgba(0, 0, 0, 0)`);
+    else expect([s.width, s.thumb, s.radius]).toEqual(["8px", divider, "4px"]);
+  }
+});
+
 test("menu button collapses sidebar", async ({ freshPage: page }) => {
   await openApp(page);
   await expect(sidebar(page)).toBeVisible();

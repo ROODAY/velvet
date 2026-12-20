@@ -4,7 +4,7 @@ import type { CommandOutput } from "../src/core/generated/CommandOutput";
 import type { ListView } from "../src/core/generated/ListView";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import type { When } from "../src/core/generated/When";
-import { cliJoin, expect, openApp, settle, test } from "./fixtures";
+import { cliJoin, expect, openApp, settle, syncTarget, test } from "./fixtures";
 
 const exec = (page: Page, command: Command) => page.evaluate((c) => window.__velvet!.call<CommandOutput>({ op: "exec", command: c }), command);
 
@@ -49,6 +49,44 @@ test("add task inline with Enter chaining", async ({ freshPage: page }) => {
   await c.getByTestId("card-title").click();
   await expect(page.getByPlaceholder("Title")).toHaveCount(0);
   await expect(rows(c)).toHaveCount(3);
+});
+
+test("a task added with Enter during a slow sync looks the same until its row takes its place", async ({ freshPage: page }) => {
+  // The save waits for the sync under way. Each sync request takes 1.5 s once `slow` is set; Playwright sees the
+  // engine's requests only from a dedicated worker, the app's fallback without SharedWorker.
+  let slow = false;
+  let inFlight!: () => void;
+  const slowStarted = new Promise<void>((r) => (inFlight = r));
+  await page.addInitScript(() => delete (window as unknown as { SharedWorker?: unknown }).SharedWorker);
+  await page.route("**/sync/**", async (route) => {
+    if (slow) {
+      inFlight();
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    const u = new URL(route.request().url());
+    const response = await route.fetch({ url: syncTarget + u.pathname.replace(/^\/sync/, "") + u.search, maxRedirects: 0 }).catch(() => null);
+    if (response) await route.fulfill({ response }).catch(() => {});
+    else await route.abort().catch(() => {});
+  });
+  await openApp(page);
+  const c = card(page);
+  await c.getByRole("button", { name: "Add a task" }).click();
+  await page.getByPlaceholder("Title").fill("New one");
+  slow = true;
+  void page.evaluate(() => window.__velvet!.call({ op: "sync" })).catch(() => {});
+  await slowStarted;
+  await page.keyboard.press("Enter");
+  /** The typed title's look: its box's height and its opacity as drawn (the product of its ancestors'). */
+  const look = (sel: string) =>
+    page.locator(sel).filter({ has: page.getByText("New one", { exact: true }) }).evaluate((el) => {
+      let opacity = 1;
+      for (let n: Element | null = el; n; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity);
+      return { height: el.getBoundingClientRect().height, opacity };
+    });
+  const saving = await look("[data-testid=saving-task]");
+  await expect(rowTitles(c)).toHaveText(["New one"]);
+  expect(saving).toEqual(await look("[data-testid=task-row]"));
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("today and tomorrow chips set the date", async ({ freshPage: page }) => {
@@ -96,6 +134,29 @@ test("complete and undo", async ({ freshPage: page }) => {
   await expect(snack(page, "Task completed")).toBeVisible();
   await snack(page, "Task completed").getByRole("button", { name: "Undo" }).click();
   await expect(rowTitles(c)).toHaveText(["Finish me"]);
+});
+
+test("completing a task deleted elsewhere says so in words", async ({ freshPage: page }) => {
+  // The engine's change events don't reach the page while held: its rows stay as they were, as when another device's
+  // delete has come in and the views are still loading.
+  await page.addInitScript(() => {
+    const desc = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage")!;
+    Object.defineProperty(MessagePort.prototype, "onmessage", {
+      ...desc,
+      set(this: MessagePort, fn: ((e: MessageEvent) => void) | null) {
+        desc.set!.call(this, fn && ((e: MessageEvent) => ((window as { __holdChanges?: boolean }).__holdChanges && e.data?.type === "change" ? undefined : fn(e))));
+      },
+    });
+  });
+  await openApp(page);
+  const id = await addTask(page, "Deleted elsewhere");
+  const c = card(page);
+  await expect(rowTitles(c)).toHaveText(["Deleted elsewhere"]);
+  await page.evaluate(() => ((window as { __holdChanges?: boolean }).__holdChanges = true));
+  await exec(page, { DeleteTask: { id } });
+  await row(c, "Deleted elsewhere").getByRole("button", { name: "Mark complete" }).click();
+  await expect(page.getByTestId("snackbar")).toHaveText(/This task no longer exists\. It may have been deleted on another device\./);
+  await expect(page.getByTestId("snackbar")).not.toContainText("not found");
 });
 
 test("a double click on Undo undoes one command", async ({ freshPage: page }) => {
