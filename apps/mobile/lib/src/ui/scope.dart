@@ -78,14 +78,13 @@ class TaskActions {
     );
   }
 
-  /// [task]'s open subtasks in its list's view (0 for a subtask, or when the
-  /// list can't be read).
+  /// [task]'s open subtasks, as its list's view counts them: waiting ones and
+  /// ones in other lists too (0 for a subtask, or when the list can't be
+  /// read).
   static int _openSubtasks(VelvetScope scope, TaskItemDto task) {
     try {
       for (final n in scope.views.viewOf(task.list).open) {
-        if (n.task.id == task.id) {
-          return n.subtasks.where((s) => !s.completed).length;
-        }
+        if (n.task.id == task.id) return n.openSubtasks;
       }
     } on VelvetException {
       // The list is gone: the message just says "Task completed".

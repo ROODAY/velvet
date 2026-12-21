@@ -540,6 +540,33 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('completing_counts_open_subtasks_the_list_does_not_show', (
+    tester,
+  ) async {
+    final mine = summary('My Tasks', open: 1);
+    final milk = item('Buy milk', id: 'a');
+    final oat = item('Oat', id: 'a1').withParent('a');
+    // Oat is shown; a waiting subtask and one in another list are not, but
+    // completing Buy milk completes them too.
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [
+          node(milk, [oat], null, 3),
+        ],
+      );
+    engine.tasks['a'] = milk;
+    engine.tasks['a1'] = oat;
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump();
+    expect(engine.commands.single, const CommandDto.complete(id: 'a'));
+    expect(find.text('4 tasks completed'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 6));
+  });
+
   testWidgets('snackbar_goes_after_five_seconds', (tester) async {
     await pumpVelvet(tester, _setup());
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
