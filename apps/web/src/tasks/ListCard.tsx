@@ -2,7 +2,6 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
-import type { Command } from "../core/generated/Command";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { Heading } from "../core/generated/Heading";
 import type { ListKey } from "../core/generated/ListKey";
@@ -26,6 +25,7 @@ import type { RunMove } from "../state/useMoves";
 import { useRun } from "../state/useRun";
 import { CompletedSection } from "./CompletedSection";
 import { DateHeading } from "./DateHeading";
+import { editPatch } from "./editPatch";
 import { EmptyState } from "./EmptyState";
 import { TaskEditor, type EditorValues, type SaveHow } from "./TaskEditor";
 import { type RowActions, TaskRow } from "./TaskRow";
@@ -249,13 +249,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   };
 
   const saveEdit = async (item: TaskItem, v: EditorValues, base: EditorValues, how: SaveHow): Promise<boolean> => {
-    // Only what the user changed since the editor opened; fields that changed elsewhere (sync) stay as they are.
-    const patch: Extract<Command, { UpdateTask: unknown }>["UpdateTask"]["patch"] = {};
-    if (v.title !== base.title) patch.title = v.title;
-    if (v.details !== base.details) patch.details = v.details;
-    if (JSON.stringify(v.when) !== JSON.stringify(base.when)) patch.when = v.when;
-    if (v.deadline !== base.deadline) patch.deadline = v.deadline;
-    if (JSON.stringify(v.repeat) !== JSON.stringify(base.repeat)) patch.repeat = v.repeat;
+    const patch = editPatch(v, base);
     if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } })) === undefined) return false;
     await viewsLoaded(); // closed sooner, the row would show the old values for a moment
     const justSaved = (e: NonNullable<Editing>) => e.kind === "edit" && e.id === item.id;

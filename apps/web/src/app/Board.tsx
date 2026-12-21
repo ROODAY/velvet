@@ -14,6 +14,8 @@ import { useStable } from "../state/useStable";
 import { ListCard, type ListMove } from "../tasks/ListCard";
 import { localTz, todayYmd } from "../lib/dateLabels";
 import { type ListName, listId } from "../lib/listKey";
+import { SearchPage } from "../search/SearchPage";
+import type { Route } from "./routes";
 
 /** The page's one h1, for assistive tech only (Google's board has no visible heading). */
 const hiddenSx = {
@@ -172,24 +174,25 @@ function StarredBoard({ lists }: { lists: ListSummary[] }) {
   );
 }
 
-export function Board({
-  view,
-  lists,
-}: {
-  view: "all" | "starred";
-  lists: ListSummary[] | undefined;
-}) {
-  // One provider for both pages, so a task completed on one is still kept when the other shows.
+export function Board({ route, lists }: { route: Route; lists: ListSummary[] | undefined }) {
+  // One provider for every page, so a task completed on one is still kept when another shows.
   return (
     <HeldProvider>
-      {view === "starred" ? (
+      {route.page === "starred" ? (
         <StarredBoard lists={lists ?? []} />
-      ) : lists ? (
-        <AllBoard lists={lists} />
-      ) : (
+      ) : !lists ? (
         <Box component="main" sx={boardSx}>
           <PageTitle />
         </Box>
+      ) : route.page === "search" ? (
+        <Box component="main" sx={boardSx}>
+          <PageTitle />
+          <Box sx={rowSx}>
+            <SearchPage text={route.text} filters={route.filters} lists={lists} />
+          </Box>
+        </Box>
+      ) : (
+        <AllBoard lists={lists} />
       )}
     </HeldProvider>
   );

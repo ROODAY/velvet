@@ -31,7 +31,7 @@ const rowSx = {
 } as const;
 
 function NavItem({ to, icon, label, current }: { to: Route; icon: string; label: string; current: Route }) {
-  const selected = current === to;
+  const selected = current.page === to.page;
   return (
     <Box
       component={RouteLink}
@@ -149,8 +149,8 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
         <Icon name="add" />
         Create
       </ButtonBase>
-      <NavItem to="/" icon="task_alt" label="All tasks" current={route} />
-      <NavItem to="/starred" icon="star" label="Starred" current={route} />
+      <NavItem to={{ page: "board" }} icon="task_alt" label="All tasks" current={route} />
+      <NavItem to={{ page: "starred" }} icon="star" label="Starred" current={route} />
 
       <Box sx={{ display: "flex", alignItems: "center", pl: 1.5, mt: 2, height: 32 }}>
         <Typography component="h2" sx={{ flex: 1, fontSize: 12, color: "text.secondary" }}>

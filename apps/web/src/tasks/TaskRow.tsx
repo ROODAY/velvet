@@ -4,7 +4,7 @@ import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
 import { neighbourRow, successorRow } from "../keyboard/focus";
-import { completedLabel, nextLabel } from "../lib/dateLabels";
+import { completedLabel, nextLabel, todayYmd } from "../lib/dateLabels";
 import type { ListName } from "../lib/listKey";
 import type { MoveAction } from "../lib/moves";
 import { MOTION } from "../lib/motion";
@@ -37,12 +37,17 @@ type Props = {
    * circle checked, and it takes no clicks, keys or focus and is hidden from screen readers.
    */
   held?: boolean;
+  /** Small text above the title, on rows away from their list (search, the agenda): the list, or a subtask's parent. */
+  context?: string | null;
+  /** The agenda's row for the task's deadline: "Deadline" before the title, and no date chip (the date has its own row). */
+  deadlineRow?: boolean;
 };
 
 /** What a card does for its rows, each called with the row's task id. One object for all of them, the same on every draw. */
 export type RowActions = {
   edit(id: string): void;
-  addSubtask(id: string): void;
+  /** Absent where subtasks can't be added (search, the agenda): the task menu leaves the item out. */
+  addSubtask?(id: string): void;
   /** The row took focus. */
   focused(id: string): void;
   /** Keyboard moves; absent where order means nothing (the Starred card). */
@@ -55,7 +60,7 @@ const stop = (e: MouseEvent) => e.stopPropagation();
 const CHECK_IN = "velvet-check-in";
 
 /** One task. Memoised: only the rows a change touches are drawn again, so every prop must keep its identity between draws. */
-export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0, lists, canMoveTop = false, tabStop = false, actions, held = false }: Props) {
+export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0, lists, canMoveTop = false, tabStop = false, actions, held = false, context = null, deadlineRow = false }: Props) {
   const engine = useEngine();
   const run = useRun();
   const snack = useSnack();
@@ -222,11 +227,26 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
         ) : done ? <Icon name="check" size={20} /> : <Box className="check" sx={{ opacity: 0, display: "flex", color: "text.secondary" }}><Icon name="check" size={14} /></Box>}
       </ButtonBase>
       <Box sx={{ flex: 1, minWidth: 0 }}>
+        {context && (
+          <Typography data-testid="task-context" sx={{ fontSize: 12, lineHeight: "16px", color: "text.secondary", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {context}
+          </Typography>
+        )}
         <Typography
-          data-testid="task-title"
+          data-testid={deadlineRow ? undefined : "task-title"}
           sx={{ fontSize: 14, lineHeight: "20px", overflowWrap: "anywhere", color: done ? "text.secondary" : "text.primary" }}
         >
-          {item.title}
+          {deadlineRow ? (
+            <>
+              {/* Red once the deadline has passed, as its chip is (the core's `overdue` is about the date only). */}
+              <Box component="span" data-testid="deadline-label" sx={{ fontWeight: 500, mr: 0.75, color: item.deadline !== null && item.deadline < todayYmd(now, tz) ? "error.main" : "text.secondary" }}>
+                Deadline
+              </Box>
+              <span data-testid="task-title">{item.title}</span>
+            </>
+          ) : (
+            item.title
+          )}
         </Typography>
         {item.details && (
           <Typography sx={{ fontSize: 12, color: "text.secondary", overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
@@ -240,7 +260,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
         )}
         {((!done && (item.when || item.deadline)) || (done && item.next)) && (
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.5 }}>
-            {!done && item.when && <DateChip when={item.when} overdue={item.overdue} repeating={item.repeat !== null} now={now} tz={tz} />}
+            {!done && item.when && !deadlineRow && <DateChip when={item.when} overdue={item.overdue} repeating={item.repeat !== null} now={now} tz={tz} />}
             {!done && item.deadline && <DeadlineChip deadline={item.deadline} now={now} tz={tz} />}
             {done && item.next && <NextChip next={item.next} now={now} tz={tz} />}
           </Box>
@@ -253,7 +273,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
       ) : (
         <>
           {actions && lists && (
-            <TaskMenu item={item} isSubtask={depth === 1} canMoveTop={canMoveTop} lists={lists} now={now} tz={tz} onAddSubtask={() => actions.addSubtask(item.id)} onDelete={() => void remove()} />
+            <TaskMenu item={item} isSubtask={depth === 1 || item.parent !== null} canMoveTop={canMoveTop} lists={lists} now={now} tz={tz} onAddSubtask={actions.addSubtask && (() => actions.addSubtask?.(item.id))} onDelete={() => void remove()} />
           )}
         <IconButton
           size="small"

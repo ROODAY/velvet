@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useEngine } from "../state/EngineProvider";
 import { undoLast } from "../state/undo";
 import { useHideUndo, useSnack } from "../tasks/Snackbar";
+import { SEARCH_FIELD_ID, closeSearch, openSearch } from "../search/search";
 import { focusMainPanel, isTextEntry } from "./focus";
 
 type Props = { onCreate(): void; onNewList(): void; onShortcuts(): void };
@@ -18,12 +19,22 @@ export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || isTextEntry(e.target)) return;
+      if (e.defaultPrevented || e.isComposing) return;
       // A dialog or menu is open: its own keys win.
       if (document.querySelector(".MuiModal-root")) return;
-      const { onCreate, onNewList, onShortcuts, engine, snack, hideUndo } = latest.current;
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.altKey && !e.shiftKey && e.key === "/") {
+      // Ctrl+F opens search from anywhere, a field too; pressed again in search's own field, it is the browser's find.
+      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        if ((e.target as Element | null)?.id === SEARCH_FIELD_ID) return;
+        e.preventDefault();
+        openSearch();
+        return;
+      }
+      if (isTextEntry(e.target)) return;
+      const { onCreate, onNewList, onShortcuts, engine, snack, hideUndo } = latest.current;
+      if (!mod && !e.altKey && !e.shiftKey && e.key === "Escape" && location.pathname === "/search") {
+        closeSearch();
+      } else if (mod && !e.altKey && !e.shiftKey && e.key === "/") {
         e.preventDefault();
         onShortcuts();
       } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z") {

@@ -52,6 +52,7 @@ export const SHORTCUTS: ShortcutSection[] = [
   {
     title: "Application",
     items: [
+      { label: "Search", keys: "Ctrl+F" },
       { label: "Undo", keys: "Ctrl+Z" },
       { label: "Open shortcuts dialog", keys: "Ctrl+/" },
       { label: "Jump to main panel", keys: "Ctrl+Alt+," },
