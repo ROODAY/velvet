@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Box, ButtonBase, Divider, ListItemIcon, Menu, MenuItem } from "@mui/material";
 import { Icon } from "../app/Icon";
 import { RouteLink, navigate } from "../app/routes";
@@ -24,12 +24,23 @@ export function CardTitleLink({ name }: { name: string }) {
   );
 }
 
+/** The page a choice in the title's menu went to (its menu key): that page's title takes the focus when it shows. */
+let focusNext: string | null = null;
+
 /**
  * The title of the single-list page's card: a menu of the pages it can show, Starred first, then every list in the
- * sidebar's order. Choosing one goes to its address as a new page, so Back returns.
+ * sidebar's order. Choosing one goes to its address as a new page, so Back returns, and the new page's title has the
+ * focus (choosing the page shown, the menu gives the focus back to this title).
  */
 export function CardSwitcher({ title, lists, current }: { title: string; lists: ListName[]; /** The list shown, or null on Starred. */ current: ListName["key"] | null }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const button = useRef<HTMLButtonElement | null>(null);
+  const id = current === null ? "starred" : listId(current);
+  useEffect(() => {
+    if (focusNext !== id) return;
+    focusNext = null;
+    button.current?.focus();
+  }, [id]);
   const close = () => setAnchor(null);
   const item = (label: string, selected: boolean, go: () => void, key: string) => (
     <MenuItem
@@ -38,7 +49,9 @@ export function CardSwitcher({ title, lists, current }: { title: string; lists: 
       aria-checked={selected}
       onClick={() => {
         close();
-        if (!selected) go();
+        if (selected) return;
+        focusNext = key;
+        go();
       }}
     >
       <ListItemIcon sx={{ minWidth: 32 }}>{selected && <Icon name="check" size={18} />}</ListItemIcon>
@@ -48,6 +61,7 @@ export function CardSwitcher({ title, lists, current }: { title: string; lists: 
   return (
     <>
       <ButtonBase
+        ref={button}
         aria-haspopup="menu"
         aria-label={`${title}, choose a list`}
         onClick={(e) => setAnchor(e.currentTarget)}

@@ -142,3 +142,88 @@ test("Starred is sorted from its menu, with the date headings, and keeps its sor
   await cards(page).getByRole("button", { name: "List options" }).click();
   await expect(page.getByRole("menuitemradio", { name: "Date" })).toHaveAttribute("aria-checked", "true");
 });
+
+test("after choosing in the title's dropdown, by keyboard or mouse, the new page's title has the focus", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addList(page, "Home");
+  await sidebar(page).getByRole("link", { name: "Starred" }).click();
+  await expect(titles(page)).toHaveText(["Starred"]);
+
+  // Keyboard: the menu opens on Starred; the next item is My Tasks.
+  await switcher(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "Starred" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/list\/My%20Tasks\?test=1$/);
+  await expect(page.getByRole("button", { name: "My Tasks, choose a list" })).toBeFocused();
+
+  // The page already shown, by keyboard: the title keeps the focus.
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "Starred" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/list\/My%20Tasks\?test=1$/);
+  await expect(page.getByRole("button", { name: "My Tasks, choose a list" })).toBeFocused();
+
+  // Mouse, to another list.
+  await switcher(page).click();
+  await page.getByRole("menuitemradio", { name: "Home" }).click();
+  await expect(page).toHaveURL(/\/list\/Home\?test=1$/);
+  await expect(page.getByRole("button", { name: "Home, choose a list" })).toBeFocused();
+
+  // The page already shown, by mouse.
+  await switcher(page).click();
+  await page.getByRole("menuitemradio", { name: "Home" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Home, choose a list" })).toBeFocused();
+});
+
+test("on a list's page its row in the sidebar is the current page, also after a rename; a click still ticks it", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addList(page, "Home");
+  await addList(page, "Work");
+  const rows = sidebar(page).getByRole("listitem");
+  const row = (name: string) => rows.filter({ has: page.getByRole("checkbox", { name, exact: true }) });
+  const current = sidebar(page).locator("[aria-current=page]");
+  await expect(rows).toHaveCount(3);
+  // The board: only All tasks.
+  await expect(current).toHaveCount(1);
+  await expect(sidebar(page).getByRole("link", { name: "All tasks" })).toHaveAttribute("aria-current", "page");
+
+  // By its address in another case, as the page finds it.
+  await page.goto("/list/home?test=1");
+  await expect(titles(page)).toHaveText(["Home"]);
+  await expect(row("Home")).toHaveAttribute("aria-current", "page");
+  await expect(current).toHaveCount(1);
+
+  // Renamed on its page: the row follows.
+  await cards(page).getByRole("button", { name: "List options" }).click();
+  await page.getByRole("menuitem", { name: "Rename list" }).click();
+  await page.getByLabel("Enter name").fill("House");
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page).toHaveURL(/\/list\/House\?test=1$/);
+  await expect(row("House")).toHaveAttribute("aria-current", "page");
+  await expect(current).toHaveCount(1);
+
+  // A click on the current row still hides or shows the list on the board.
+  const box = row("House").getByRole("checkbox");
+  await expect(box).toBeChecked();
+  await row("House").getByText("House", { exact: true }).click();
+  await expect(box).not.toBeChecked();
+  await expect(row("House")).toHaveAttribute("aria-current", "page");
+  await row("House").getByText("House", { exact: true }).click();
+  await expect(box).toBeChecked();
+
+  // My Tasks renamed: its page by the new name.
+  await exec(page, { RenameList: { list: "MyTasks", name: "Inbox" } });
+  await page.goto("/list/Inbox?test=1");
+  await expect(titles(page)).toHaveText(["Inbox"]);
+  await expect(row("Inbox")).toHaveAttribute("aria-current", "page");
+  await expect(current).toHaveCount(1);
+
+  await sidebar(page).getByRole("link", { name: "Starred" }).click();
+  await expect(sidebar(page).getByRole("link", { name: "Starred" })).toHaveAttribute("aria-current", "page");
+  await expect(current).toHaveCount(1);
+});
