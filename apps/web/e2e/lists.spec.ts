@@ -129,6 +129,31 @@ test("a list renamed or deleted elsewhere while its page shows: the board, sayin
   await expect(message).toBeVisible();
 });
 
+test("lists named \".\" and \"..\" have addresses of their own", async ({ freshPage: page }) => {
+  await openApp(page);
+  const dot = await addList(page, ".");
+  await addList(page, "..");
+  await addTask(page, "Dot task", { list: dot });
+  await expect(titles(page)).toHaveText(["My Tasks", ".", ".."]);
+
+  await cards(page).getByRole("link", { name: ".", exact: true }).click();
+  await expect(titles(page)).toHaveText(["."]);
+  await expect(rowTitles(cards(page))).toHaveText(["Dot task"]);
+  await page.reload();
+  await expect(titles(page)).toHaveText(["."]);
+
+  await switcher(page).click();
+  await page.getByRole("menuitemradio", { name: "..", exact: true }).click();
+  await expect(titles(page)).toHaveText([".."]);
+  await page.reload();
+  await expect(titles(page)).toHaveText([".."]);
+  await expect(page.getByText("List not found")).toHaveCount(0);
+  // Other names keep their plain address.
+  await switcher(page).click();
+  await page.getByRole("menuitemradio", { name: "My Tasks" }).click();
+  await expect(page).toHaveURL(/\/list\/My%20Tasks\?test=1$/);
+});
+
 test("an address that names no list shows the board with \"List not found\"", async ({ freshPage: page }) => {
   await openApp(page);
   await page.goto("/list/Nowhere?test=1");

@@ -37,6 +37,9 @@ describe("routeHref", () => {
       { page: "agenda" },
       { page: "list", name: "Home stuff" },
       { page: "list", name: "50% & more/less?" },
+      { page: "list", name: "." },
+      { page: "list", name: ".." },
+      { page: "list", name: "..." },
       { page: "search", text: "", filters: NO_FILTERS },
       { page: "search", text: "a&b=c", filters: { status: "Completed", fields: "TitleAndDetails", lists: ["Home", "Work"] } },
     ];
@@ -51,6 +54,14 @@ describe("routeHref", () => {
     expect(routeHref({ page: "list", name: "Home stuff" })).toBe("/list/Home%20stuff");
     expect(routeHref({ page: "list", name: "Inbox" })).toBe("/list/Inbox");
     expect(encodeListName("a.b")).toBe("a.b");
+    expect(routeHref({ page: "list", name: "..." })).toBe("/list/...");
+  });
+
+  it("gives lists named '.' and '..' a query address, which browsers leave as it is", () => {
+    expect(routeHref({ page: "list", name: "." })).toBe("/list?name=.");
+    expect(routeHref({ page: "list", name: ".." }, "?test=1")).toBe("/list?test=1&name=..");
+    expect(routeHref({ page: "starred" }, "?test=1&name=..")).toBe("/starred?test=1");
+    expect(parseRoute("/list", "?name=")).toEqual({ page: "board" });
   });
 
   it("keeps other parameters and drops search's when leaving search", () => {

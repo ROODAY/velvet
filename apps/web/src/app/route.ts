@@ -17,8 +17,17 @@ export type Route =
   | { page: "list"; name: string }
   | { page: "search"; text: string; filters: SearchFilters };
 
-/** The query parameters search owns; any other (such as `test=1`) stays from page to page. */
-const SEARCH_PARAMS = ["q", "status", "in", "list"];
+/**
+ * The query parameters pages own: search's, and the name of a list whose name can't be a path segment (`listNameParam`).
+ * Any other (such as `test=1`) stays from page to page.
+ */
+const PAGE_PARAMS = ["q", "status", "in", "list", "name"];
+
+/**
+ * A list named "." or ".." has its name in the query (`/list?name=..`): browsers resolve those path segments, escaped or
+ * not, before the app sees them.
+ */
+const listNameParam = (name: string): boolean => name === "." || name === "..";
 
 const STATUS: Record<string, SearchStatus> = { completed: "Completed", both: "Both" };
 
@@ -35,6 +44,10 @@ export function parseRoute(pathname: string, search: string): Route {
       filters: { status: STATUS[p.get("status") ?? ""] ?? "Open", fields: p.get("in") === "details" ? "TitleAndDetails" : "Title", lists: lists.length > 0 ? lists : null },
     };
   }
+  if (pathname === "/list") {
+    const name = new URLSearchParams(search).get("name") ?? "";
+    return name === "" ? { page: "board" } : { page: "list", name };
+  }
   if (pathname.startsWith("/list/")) {
     let name: string;
     try {
@@ -47,16 +60,13 @@ export function parseRoute(pathname: string, search: string): Route {
   return { page: "board" };
 }
 
-/**
- * A list's name as an address segment: "Home stuff" is `Home%20stuff`. A list named "." or ".." has no address of its own:
- * browsers resolve those segments, escaped or not, before the app sees them.
- */
+/** A list's name as an address segment: "Home stuff" is `Home%20stuff` (not for "." and "..", see `listNameParam`). */
 export const encodeListName = (name: string): string => encodeURIComponent(name);
 
 /** The address of `route`; `current` is the query string now, whose parameters other than search's are kept. */
 export function routeHref(route: Route, current = ""): string {
   const p = new URLSearchParams(current);
-  for (const k of SEARCH_PARAMS) p.delete(k);
+  for (const k of PAGE_PARAMS) p.delete(k);
   let path: string;
   switch (route.page) {
     case "board":
@@ -69,7 +79,10 @@ export function routeHref(route: Route, current = ""): string {
       path = "/agenda";
       break;
     case "list":
-      path = `/list/${encodeListName(route.name)}`;
+      if (listNameParam(route.name)) {
+        path = "/list";
+        p.set("name", route.name);
+      } else path = `/list/${encodeListName(route.name)}`;
       break;
     case "search": {
       path = "/search";
