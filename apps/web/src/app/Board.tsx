@@ -14,6 +14,7 @@ import { useStable } from "../state/useStable";
 import { ListCard, type ListMove } from "../tasks/ListCard";
 import { localTz, todayYmd } from "../lib/dateLabels";
 import { type ListName, listId } from "../lib/listKey";
+import { AgendaPage } from "../agenda/AgendaPage";
 import { SearchPage } from "../search/SearchPage";
 import type { Route } from "./routes";
 
@@ -184,12 +185,10 @@ export function Board({ route, lists }: { route: Route; lists: ListSummary[] | u
         <Box component="main" sx={boardSx}>
           <PageTitle />
         </Box>
-      ) : route.page === "search" ? (
+      ) : route.page === "search" || route.page === "agenda" ? (
         <Box component="main" sx={boardSx}>
           <PageTitle />
-          <Box sx={rowSx}>
-            <SearchPage text={route.text} filters={route.filters} lists={lists} />
-          </Box>
+          <Box sx={rowSx}>{route.page === "search" ? <SearchPage text={route.text} filters={route.filters} lists={lists} /> : <AgendaPage lists={lists} />}</Box>
         </Box>
       ) : (
         <AllBoard lists={lists} />

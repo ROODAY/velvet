@@ -7,7 +7,8 @@ import { searchQuery, type SearchFilters } from "../app/route";
 import { localTz, todayYmd } from "../lib/dateLabels";
 import { useView } from "../state/EngineProvider";
 import { useStable } from "../state/useStable";
-import { FlatCard, flatRow, type FlatEntry } from "../tasks/FlatCard";
+import { FlatCard } from "../tasks/FlatCard";
+import { flatRow, type FlatEntry } from "../tasks/flatEntry";
 import { setFilters } from "./SearchBar";
 
 /**

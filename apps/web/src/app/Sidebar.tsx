@@ -151,6 +151,7 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
       </ButtonBase>
       <NavItem to={{ page: "board" }} icon="task_alt" label="All tasks" current={route} />
       <NavItem to={{ page: "starred" }} icon="star" label="Starred" current={route} />
+      <NavItem to={{ page: "agenda" }} icon="calendar_today" label="Agenda" current={route} />
 
       <Box sx={{ display: "flex", alignItems: "center", pl: 1.5, mt: 2, height: 32 }}>
         <Typography component="h2" sx={{ flex: 1, fontSize: 12, color: "text.secondary" }}>
