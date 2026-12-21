@@ -356,6 +356,41 @@ void main() {
     });
   });
 
+  testWidgets('completing a repeat names the next date', (tester) async {
+    final water = item(
+      'Water plants',
+      id: 'water',
+      when: const WhenDto.allDay('2026-12-04'),
+      repeat: const RepeatRuleDto(
+        freq: FreqDto.daily,
+        interval: 1,
+        weekdays: [],
+        end: RepeatEndDto.never(),
+      ),
+    );
+    final engine =
+        _engine(
+            agenda: AgendaViewDto(
+              days: [
+                AgendaDayDto(
+                  heading: const HeadingDto.today(),
+                  rows: [_row(water, day: '2026-12-04')],
+                ),
+              ],
+            ),
+          )
+          ..execResult = const CommandOutputDto.successor('water2')
+          ..tasks['water2'] = item(
+            'Water plants',
+            id: 'water2',
+            when: const WhenDto.allDay('2026-12-05'),
+          );
+    await _openAgenda(tester, engine);
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked));
+    await tester.pumpAndSettle();
+    expect(find.text('Task completed. Next: Tomorrow'), findsOneWidget);
+  });
+
   testWidgets('redraws on refresh (midnight, an engine change)', (
     tester,
   ) async {

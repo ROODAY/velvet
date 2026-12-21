@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../account/account_service.dart';
 import '../account/signin.dart';
@@ -12,6 +13,7 @@ import '../state/secret_store.dart';
 import '../state/settings.dart';
 import '../state/sync_controller.dart';
 import '../state/views.dart';
+import '../util/date_labels.dart';
 import 'common/run_command.dart';
 import 'common/undo_snackbar.dart';
 import 'device_io.dart';
@@ -27,8 +29,9 @@ class TaskActions {
   const TaskActions();
 
   /// Complete, then "Task completed" with Undo ("3 tasks completed" for a
-  /// parent with two open subtasks). With [hold] (the row's circle) the row
-  /// stays a moment first (see [HeldController]); not with reduced motion.
+  /// parent with two open subtasks, "Task completed. Next: Tomorrow" for a
+  /// repeat). With [hold] (the row's circle) the row stays a moment first
+  /// (see [HeldController]); not with reduced motion.
   /// [openSubtasks] is what completing the task completes besides it, when
   /// the caller knows (search, the agenda); else it is read from the list.
   Future<void> complete(
@@ -53,12 +56,24 @@ class TaskActions {
       return;
     }
     // A repeating task's next occurrence waits for the row to go.
+    var next = '';
     if (out case CommandOutputDto_Successor(:final field0?)) {
       held?.hold(task, field0);
+      // Only for the message: without it, the task is completed all the same.
+      try {
+        final when = scope.engine.task(field0)?.when;
+        if (when != null) next = nextLabel(when, scope.clock.now(), tz.local);
+      } on VelvetException {
+        // "Task completed" then.
+      }
     }
     showUndoSnackbar(
       messenger,
-      subtasks > 0 ? '${1 + subtasks} tasks completed' : 'Task completed',
+      next.isNotEmpty
+          ? 'Task completed. $next'
+          : subtasks > 0
+          ? '${1 + subtasks} tasks completed'
+          : 'Task completed',
       () => undo(scope, messenger),
     );
   }

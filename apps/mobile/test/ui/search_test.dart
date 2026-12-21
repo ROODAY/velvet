@@ -320,4 +320,44 @@ void main() {
       expect(find.text('3 tasks completed'), findsOneWidget);
     });
   });
+
+  testWidgets('completing a repeat names the next date', (tester) async {
+    final water = item(
+      'Water plants',
+      id: 'water',
+      when: const WhenDto.allDay('2026-12-04'),
+      repeat: const RepeatRuleDto(
+        freq: FreqDto.daily,
+        interval: 1,
+        weekdays: [],
+        end: RepeatEndDto.never(),
+      ),
+    );
+    final engine = _engine()
+      ..execResult = const CommandOutputDto.successor('water2')
+      ..tasks['water2'] = item(
+        'Water plants',
+        id: 'water2',
+        when: const WhenDto.allDay('2026-12-05'),
+      )
+      ..searchResult = SearchResultDto(
+        groups: [
+          SearchGroupDto(
+            list: _mine,
+            count: 1,
+            open: [
+              SearchHitDto(task: water, hasSubtasks: false, openSubtasks: 0),
+            ],
+            completed: const [],
+          ),
+        ],
+        moreInCompleted: false,
+        moreInDetails: false,
+      );
+    await _open(tester, engine);
+    await _type(tester, 'water');
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked));
+    await tester.pumpAndSettle();
+    expect(find.text('Task completed. Next: Tomorrow'), findsOneWidget);
+  });
 }
