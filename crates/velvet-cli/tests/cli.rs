@@ -161,6 +161,81 @@ fn starred_follows_its_sort() {
 }
 
 #[test]
+fn search_groups_by_list_with_filters() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    velvet(a, &["list-create", "Work"]);
+    velvet(a, &["list-create", "Home"]);
+    let parent = json(a, &["add", "Groceries", "--list", "Home"])["Task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    velvet(a, &["add", "Oat milk", "--parent", &parent]);
+    velvet(a, &["add", "Café milk", "--list", "Work"]);
+    velvet(
+        a,
+        &["add", "Call", "--list", "Work", "--details", "about milk"],
+    );
+    let old = json(a, &["add", "Milk run", "--list", "Work"])["Task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    velvet(a, &["done", &old]);
+
+    // Grouped in the lists' order (Work, then Home), each with its count.
+    let shown = velvet(a, &["search", "MILK", "cafe"]);
+    assert_eq!(shown.lines().count(), 2, "{shown}");
+    let shown = velvet(a, &["search", "milk"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[0], "Work (1)", "{shown}");
+    assert!(lines[1].contains("Café milk"), "{shown}");
+    assert_eq!(lines[2], "", "{shown}");
+    assert_eq!(lines[3], "Home (1)", "{shown}");
+    assert!(
+        lines[4].contains("Oat milk") && lines[4].contains("Groceries"),
+        "{shown}"
+    );
+    assert_eq!(lines.len(), 5, "{shown}");
+
+    let r = json(
+        a,
+        &["search", "milk", "--all", "--details", "--list", "work"],
+    );
+    let groups = r["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{r}");
+    assert_eq!(groups[0]["list"]["name"], "Work");
+    assert_eq!(groups[0]["count"], 3);
+    assert_eq!(groups[0]["completed"][0]["task"]["title"], "Milk run");
+    let r = json(a, &["search", "milk"]);
+    assert_eq!(r["groups"][1]["open"][0]["parent_title"], "Groceries");
+
+    let completed = velvet(a, &["search", "milk", "--completed"]);
+    assert!(
+        completed.contains("Milk run") && !completed.contains("Café"),
+        "{completed}"
+    );
+
+    // Nothing open in Work by that name: the hints say what would find it.
+    let none = velvet(a, &["search", "run", "--list", "Work"]);
+    assert!(none.starts_with("No tasks match"), "{none}");
+    assert!(none.contains("--all"), "{none}");
+    let none = velvet(a, &["search", "about"]);
+    assert!(
+        none.contains("--details") && !none.contains("--all"),
+        "{none}"
+    );
+
+    for args in [
+        &["search", "milk", "--list", "Nowhere"][..],
+        &["search", "milk", "--completed", "--all"],
+        &["search"],
+    ] {
+        let out = run(a, args, "");
+        assert_ne!(out.code, 0, "{args:?}: {}", out.all());
+    }
+}
+
+#[test]
 fn cli_roundtrip() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use velvet_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use velvet_core::index::Index;
 use velvet_core::join::JoinMode;
+use velvet_core::search::{SearchIn, SearchQuery, SearchStatus, search};
 use velvet_core::views;
 use velvet_core::{
     ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch, TaskStatus, When,
@@ -45,6 +46,23 @@ enum Cmd {
     },
     /// Show starred tasks.
     Starred,
+    /// Find tasks whose title has every word (open ones, in every list).
+    Search {
+        #[arg(required = true)]
+        text: Vec<String>,
+        /// Search completed tasks instead of open ones.
+        #[arg(long, conflicts_with = "all")]
+        completed: bool,
+        /// Search open and completed tasks.
+        #[arg(long)]
+        all: bool,
+        /// Search details too.
+        #[arg(long)]
+        details: bool,
+        /// Search only this list (repeatable).
+        #[arg(long = "list")]
+        lists: Vec<String>,
+    },
     /// Add a task.
     Add {
         title: String,
@@ -576,6 +594,55 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     println!("{}", views::heading_label(h, today));
                 }
                 println!("{}", format_task(&node.task, tz));
+            }
+        }
+        Cmd::Search {
+            text,
+            completed,
+            all,
+            details,
+            lists,
+        } => {
+            let query = SearchQuery {
+                text: text.join(" "),
+                status: match (completed, all) {
+                    (true, _) => SearchStatus::Completed,
+                    (_, true) => SearchStatus::Both,
+                    _ => SearchStatus::Open,
+                },
+                fields: if details {
+                    SearchIn::TitleAndDetails
+                } else {
+                    SearchIn::Title
+                },
+                lists: (!lists.is_empty())
+                    .then(|| lists.iter().map(|l| resolve_list(&idx, l)).collect())
+                    .transpose()?,
+            };
+            let result = search(&idx, &query, today, now);
+            if json {
+                return print_json(&result);
+            }
+            if result.groups.is_empty() {
+                println!("No tasks match");
+                if result.more_in_completed {
+                    println!("Completed tasks match: add --all");
+                }
+                if result.more_in_details {
+                    println!("Details match: add --details");
+                }
+            }
+            for (i, group) in result.groups.iter().enumerate() {
+                if i > 0 {
+                    println!();
+                }
+                println!("{} ({})", group.list.name, group.count);
+                for hit in group.open.iter().chain(&group.completed) {
+                    match &hit.parent_title {
+                        Some(p) => println!("{} (in {p})", format_task(&hit.task, tz)),
+                        None => println!("{}", format_task(&hit.task, tz)),
+                    }
+                }
             }
         }
         Cmd::Add {
