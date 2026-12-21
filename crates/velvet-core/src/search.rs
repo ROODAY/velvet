@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::is_combining_mark;
 
 /// Which tasks a search looks at, by status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -75,7 +74,20 @@ pub struct SearchResult {
     pub more_in_details: bool,
 }
 
-/// Lowercase and without accents: NFD, then the combining marks dropped.
+/// The combining diacritics (accents). Not every combining mark: vowel signs
+/// (Devanagari, Thai) and the Japanese sound marks are part of the letter.
+fn is_accent(c: char) -> bool {
+    matches!(c,
+        '\u{0300}'..='\u{036F}'
+        | '\u{1AB0}'..='\u{1AFF}'
+        | '\u{1DC0}'..='\u{1DFF}'
+        | '\u{20D0}'..='\u{20FF}'
+        | '\u{FE20}'..='\u{FE2F}')
+}
+
+/// Lowercase and without accents: NFD, the accents dropped, then NFC again
+/// (so "か" doesn't match inside "が"). "ß" is "ss" and a final sigma a
+/// sigma, so the usual spellings match.
 fn fold(s: &str) -> Cow<'_, str> {
     if s.is_ascii() {
         if s.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -84,12 +96,20 @@ fn fold(s: &str) -> Cow<'_, str> {
             Cow::Borrowed(s)
         }
     } else {
-        Cow::Owned(
-            s.nfd()
-                .filter(|c| !is_combining_mark(*c))
-                .flat_map(char::to_lowercase)
-                .collect(),
-        )
+        let mut out = String::with_capacity(s.len());
+        for c in s
+            .nfd()
+            .filter(|c| !is_accent(*c))
+            .nfc()
+            .flat_map(char::to_lowercase)
+        {
+            match c {
+                'ß' => out.push_str("ss"),
+                'ς' => out.push('σ'),
+                c => out.push(c),
+            }
+        }
+        Cow::Owned(out)
     }
 }
 
@@ -355,6 +375,36 @@ mod tests {
         let mut milk = titles(&idx, "  milk ");
         milk.sort();
         assert_eq!(milk, ["Buy MILK", "milkshake"]);
+    }
+
+    #[test]
+    fn vowel_signs_and_sound_marks_are_kept() {
+        // Not accents: dropping them would make different words match.
+        let idx = build(
+            vec![
+                task(1, "दान", ListKey::MyTasks),
+                task(2, "が", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        assert!(titles(&idx, "दिन").is_empty());
+        assert!(titles(&idx, "か").is_empty());
+        assert_eq!(titles(&idx, "दान"), ["दान"]);
+    }
+
+    #[test]
+    fn sharp_s_and_final_sigma_fold() {
+        let idx = build(
+            vec![
+                task(1, "Straße", ListKey::MyTasks),
+                task(2, "ΟΔΟΣ", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        assert_eq!(titles(&idx, "strasse"), ["Straße"]);
+        assert_eq!(titles(&idx, "οδος"), ["ΟΔΟΣ"]);
     }
 
     #[test]
