@@ -131,6 +131,7 @@ export type Request = { id: number } & (
   | { op: "starred" }
   /** Resolves to a `SearchResult`. */
   | { op: "search"; query: SearchQuery }
+  | { op: "agenda" }
   | { op: "task"; taskId: string }
   | { op: "reminders"; fromMs: number; toMs: number; allDayMinutes: number | null }
   /** The core's reminder policy: what to show now and what to arm timers for. `shown` maps key to fire time (ms). */

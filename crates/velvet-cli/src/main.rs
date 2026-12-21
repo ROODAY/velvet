@@ -12,13 +12,15 @@ use chrono_tz::Tz;
 use clap::{CommandFactory, Parser, Subcommand};
 use files::create_data_dir;
 use std::path::{Path, PathBuf};
+use velvet_core::agenda::{self, AgendaKind, AgendaRow};
 use velvet_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use velvet_core::index::Index;
 use velvet_core::join::JoinMode;
 use velvet_core::search::{SearchIn, SearchQuery, SearchStatus, search};
 use velvet_core::views;
 use velvet_core::{
-    ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch, TaskStatus, When,
+    Heading, ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch,
+    TaskStatus, When,
 };
 
 const MIN_ID_PREFIX: usize = 6;
@@ -62,6 +64,12 @@ enum Cmd {
         /// Search only this list (repeatable).
         #[arg(long = "list")]
         lists: Vec<String>,
+    },
+    /// Show tasks with a date or deadline by day: Past, Today and the next days.
+    Agenda {
+        /// How many days after today to show (with --json too).
+        #[arg(long, default_value_t = 14)]
+        days: u32,
     },
     /// Add a task.
     Add {
@@ -645,6 +653,30 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 }
             }
         }
+        Cmd::Agenda { days } => {
+            let mut view = agenda::agenda(&idx, today, now);
+            // Past and Today always; later days up to `days` after today.
+            let last = today
+                .checked_add_days(chrono::Days::new(days.into()))
+                .unwrap_or(NaiveDate::MAX);
+            for g in &mut view.days {
+                g.rows.retain(|r| r.day <= last);
+            }
+            view.days
+                .retain(|g| g.heading == Heading::Today || !g.rows.is_empty());
+            if json {
+                return print_json(&view);
+            }
+            for g in &view.days {
+                println!("{}", views::heading_label(&g.heading, today));
+                if g.heading == Heading::Today && g.rows.is_empty() {
+                    println!("Nothing today");
+                }
+                for r in &g.rows {
+                    println!("{}", format_agenda_row(r, g.heading == Heading::Past, tz));
+                }
+            }
+        }
         Cmd::Add {
             title,
             list,
@@ -1080,6 +1112,35 @@ fn format_task(t: &TaskItem, tz: Tz) -> String {
     }
     if t.starred {
         s.push_str(" \u{2605}");
+    }
+    s
+}
+
+/// `id [ ] [day] [time] [Deadline: ]title [due date] [star] (list[ / parent])`;
+/// the day only under Past, where rows of many days meet.
+fn format_agenda_row(r: &AgendaRow, past: bool, tz: Tz) -> String {
+    let t = &r.task;
+    let mut s = format!("{} [ ] ", short_id(t.id));
+    if past {
+        s.push_str(&format!("{} ", r.day.format("%Y-%m-%d")));
+    }
+    match (r.kind, &t.when) {
+        (AgendaKind::Date, Some(When::At(at))) => {
+            s.push_str(&format!("{} ", at.with_timezone(&tz).format("%H:%M")));
+        }
+        (AgendaKind::Deadline, _) => s.push_str("Deadline: "),
+        _ => {}
+    }
+    s.push_str(&t.title);
+    if let (AgendaKind::Date, Some(d)) = (r.kind, t.deadline) {
+        s.push_str(&format!(" [due {}]", d.format("%Y-%m-%d")));
+    }
+    if t.starred {
+        s.push_str(" \u{2605}");
+    }
+    match &r.parent_title {
+        Some(p) => s.push_str(&format!(" ({} / {p})", r.list_name)),
+        None => s.push_str(&format!(" ({})", r.list_name)),
     }
     s
 }

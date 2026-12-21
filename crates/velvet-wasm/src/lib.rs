@@ -180,6 +180,15 @@ impl VelvetWasm {
         ))
     }
 
+    /// An `AgendaView`: every open task with a date or deadline, by day.
+    pub fn agenda(&self, today_str: String, now_ms: f64) -> Res<String> {
+        to_json(&velvet_core::agenda::agenda(
+            &self.engine.snapshot(),
+            today(&today_str)?,
+            instant(now_ms)?,
+        ))
+    }
+
     /// A `TaskItem` or `null`.
     pub fn task(&self, id: String, today_str: String, now_ms: f64) -> Res<String> {
         let id: TaskId = parse("task id", &to_json(&id)?)?;

@@ -236,6 +236,62 @@ fn search_groups_by_list_with_filters() {
 }
 
 #[test]
+fn agenda_shows_past_today_and_the_next_days() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    velvet(a, &["list-create", "Work"]);
+    velvet(a, &["add", "old", "--list", "Work", "--date", "2020-01-01"]);
+    velvet(a, &["add", "late", "--deadline", "2020-01-02"]);
+    velvet(a, &["add", "far", "--date", "2099-06-01"]);
+    let parent = velvet(a, &["add", "parent", "--list", "Work"]);
+    velvet(
+        a,
+        &[
+            "add",
+            "sub",
+            "--parent",
+            parent.trim(),
+            "--date",
+            "2020-01-03",
+        ],
+    );
+    velvet(a, &["add", "undated"]);
+
+    let shown = velvet(a, &["agenda"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 6, "{shown}");
+    assert_eq!(lines[0], "Past", "{shown}");
+    assert!(
+        lines[1].contains("2020-01-01 old") && lines[1].ends_with("(Work)"),
+        "{shown}"
+    );
+    assert!(
+        lines[2].contains("2020-01-02 Deadline: late") && lines[2].ends_with("(My Tasks)"),
+        "{shown}"
+    );
+    assert!(
+        lines[3].contains("2020-01-03 sub") && lines[3].ends_with("(Work / parent)"),
+        "{shown}"
+    );
+    assert_eq!(lines[4], "Today", "{shown}");
+    assert_eq!(lines[5], "Nothing today", "{shown}");
+
+    // `--days` reaches further; `--json` has the same days.
+    let shown = velvet(a, &["agenda", "--days", "100000"]);
+    assert!(shown.contains("far"), "{shown}");
+    let view = json(a, &["agenda"]);
+    let days = view["days"].as_array().unwrap();
+    assert_eq!(days.len(), 2, "{view}");
+    assert_eq!(days[0]["heading"], "Past");
+    assert_eq!(days[0]["rows"][1]["kind"], "Deadline");
+    assert_eq!(days[0]["rows"][2]["parent_title"], "parent");
+    assert_eq!(days[1]["heading"], "Today");
+    let view = json(a, &["agenda", "--days", "100000"]);
+    assert_eq!(view["days"].as_array().unwrap().len(), 3, "{view}");
+    assert_eq!(view["days"][2]["heading"]["On"], "2099-06-01");
+}
+
+#[test]
 fn cli_roundtrip() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
