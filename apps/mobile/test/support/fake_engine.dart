@@ -41,6 +41,7 @@ class FakeEngineApi implements EngineApi {
 
   List<ListSummaryDto> listsResult = const [];
   final Map<ListKeyDto, ListViewDto> views = {};
+
   /// Starred's tasks, as nodes in [starredSort] without headings; or the
   /// whole view, [starredView], when set.
   List<TaskItemDto> starredResult = const [];

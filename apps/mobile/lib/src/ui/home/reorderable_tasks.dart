@@ -11,6 +11,7 @@ import '../error_text.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'completed_section.dart';
+import 'date_heading.dart';
 import 'flip.dart';
 import 'held.dart';
 import 'task_row.dart';
@@ -423,28 +424,8 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     );
   }
 
-  Widget _headingRow(String label, Color card) {
-    final s = Theme.of(context).colorScheme;
-    final color = switch (label) {
-      'Past' => s.error,
-      'Today' => s.primary,
-      _ => s.onSurfaceVariant,
-    };
-    return Material(
-      color: card,
-      child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(24, 12, 12, 4),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: color,
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _headingRow(String label, Color card) =>
+      DateHeading(label, color: card);
 
   Widget _slot(TaskItemDto t, bool isSub, bool held, Color card) {
     final lifted = _active == t.id;

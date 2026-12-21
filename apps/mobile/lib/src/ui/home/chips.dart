@@ -120,6 +120,42 @@ class DeadlineChip extends StatelessWidget {
   }
 }
 
+/// A timed task's time alone, where its day is the heading above (the
+/// agenda). Red once it has passed.
+class TimeChip extends StatelessWidget {
+  const TimeChip({
+    super.key,
+    required this.at,
+    required this.overdue,
+    required this.repeating,
+  });
+
+  /// Milliseconds since the epoch.
+  final int at;
+  final bool overdue;
+  final bool repeating;
+
+  @override
+  Widget build(BuildContext context) => _Chip(
+    icon: Icons.schedule,
+    label: timeLabel(at, tz.local),
+    accent: false,
+    overdue: overdue,
+    trailing: repeating ? Icons.repeat : null,
+  );
+}
+
+/// The list a row comes from, where rows of many lists meet (the agenda).
+class ListChip extends StatelessWidget {
+  const ListChip({super.key, required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) =>
+      _Chip(icon: Icons.list, label: name, accent: false);
+}
+
 /// On a completed repeating task: when its successor is due.
 class NextChip extends StatelessWidget {
   const NextChip({super.key, required this.next, required this.now});

@@ -118,6 +118,19 @@ TaskItemDto withParent(TaskItemDto t, String parent) => TaskItemDto(
   next: t.next,
 );
 
+/// An agenda row of [t], from My Tasks.
+AgendaRowDto agendaRow(
+  TaskItemDto t, {
+  required String day,
+  AgendaKindDto kind = AgendaKindDto.date,
+}) => AgendaRowDto(
+  kind: kind,
+  day: day,
+  task: t,
+  list: t.list,
+  listName: 'My Tasks',
+);
+
 int utcMs(int d, int h, int m) =>
     DateTime.utc(2026, 12, d, h, m).millisecondsSinceEpoch;
 
@@ -179,7 +192,47 @@ FakeEngineApi richEngine() {
       errands,
       open: [node(item('Post parcel', id: 'parcel', list: errands.key))],
     )
-    ..starredResult = [open.last.task];
+    ..starredResult = [open.last.task]
+    ..agendaResult = AgendaViewDto(
+      days: [
+        AgendaDayDto(
+          heading: const HeadingDto.past(),
+          rows: [agendaRow(open[6].task, day: '2026-12-01')],
+        ),
+        AgendaDayDto(
+          heading: const HeadingDto.today(),
+          rows: [
+            agendaRow(open[1].task, day: '2026-12-04'),
+            agendaRow(open[4].task, day: '2026-12-04'),
+            agendaRow(
+              open[5].task,
+              day: '2026-12-04',
+              kind: AgendaKindDto.deadline,
+            ),
+            agendaRow(open[3].task, day: '2026-12-04'),
+          ],
+        ),
+        AgendaDayDto(
+          heading: const HeadingDto.on_('2026-12-09'),
+          rows: [agendaRow(open[2].task, day: '2026-12-09')],
+        ),
+      ],
+    )
+    ..searchResult = SearchResultDto(
+      groups: [
+        SearchGroupDto(
+          list: mine,
+          count: 3,
+          open: [
+            SearchHitDto(task: milk),
+            SearchHitDto(task: oat, parentTitle: milk.title),
+          ],
+          completed: [SearchHitDto(task: completed.first)],
+        ),
+      ],
+      moreInCompleted: false,
+      moreInDetails: false,
+    );
   for (final n in open) {
     engine.tasks[n.task.id] = n.task;
     for (final s in n.subtasks) {

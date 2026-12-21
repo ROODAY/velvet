@@ -21,6 +21,9 @@ class TaskRow extends StatelessWidget {
     this.isSubtask = false,
     this.held = false,
     this.parentTitle,
+    this.prefix,
+    this.prefixColor,
+    this.chips,
   });
 
   final TaskItemDto task;
@@ -30,6 +33,14 @@ class TaskRow extends StatelessWidget {
   /// A subtask's parent, in small text above the title, where the row stands
   /// away from its parent (search, the agenda).
   final String? parentTitle;
+
+  /// A word before the title, in [prefixColor]: the agenda's "Deadline".
+  final String? prefix;
+  final Color? prefixColor;
+
+  /// Replaces an open task's date and deadline chips (the agenda, whose day
+  /// headings already say the date).
+  final List<Widget>? chips;
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +71,8 @@ class TaskRow extends StatelessWidget {
       }
       final next = task.next;
       if (next != null) chips.add(NextChip(next: next, now: now));
+    } else if (this.chips case final own?) {
+      chips.addAll(own);
     } else {
       final when = task.when;
       if (when != null) {
@@ -108,8 +121,20 @@ class TaskRow extends StatelessWidget {
                           color: s.onSurfaceVariant,
                         ),
                       ),
-                    Text(
-                      task.title,
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          if (prefix case final p?)
+                            TextSpan(
+                              text: '$p  ',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w500,
+                                color: prefixColor,
+                              ),
+                            ),
+                          TextSpan(text: task.title),
+                        ],
+                      ),
                       style: TextStyle(
                         fontSize: 16,
                         height: 1.5,

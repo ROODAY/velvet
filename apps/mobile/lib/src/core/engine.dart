@@ -309,8 +309,7 @@ class RustEngineApi implements EngineApi {
       _guard(() => rust.search(query: query, today: today));
 
   @override
-  AgendaViewDto agenda(String today) =>
-      _guard(() => rust.agenda(today: today));
+  AgendaViewDto agenda(String today) => _guard(() => rust.agenda(today: today));
 
   @override
   TaskItemDto? task(String id) => _guard(() => rust.task(id: id));

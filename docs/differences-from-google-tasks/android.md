@@ -10,7 +10,12 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
 - Top left: a sync icon (synced, syncing, offline, error), as in the web app. A tap syncs; holding it shows the status
   in words. A sync problem that needs the person also shows as a red line above the tabs, which opens Settings.
   Deliberate (Prio's own sync).
-- The app opens on the last opened list, or on the list chosen under Settings > Open on. Deliberate.
+- The app opens on the last opened list, or on the list chosen under Settings > Open on (the Agenda and Starred
+  included). Deliberate.
+- Search: Google Tasks has none. Velvet has a search button left of Settings that opens a full-screen search with
+  filter chips (status, title or details, lists), results grouped by list. Velvet's own (0.11.0).
+- Agenda tab, before Starred: every dated task from every list by day, like Google Calendar's Schedule view. Google
+  Tasks has none. No adding there (a new task needs a list) and no dragging. Velvet's own (0.11.0).
 - Empty states (list, Starred): Google shows an illustration. Prio shows a stock icon in a tinted circle with the same
   title and body text. No artwork. Deliberate (branding/artwork).
 - Starred tab: Google has a sort button. Prio has none, because the engine's `SetListSort` is per list and Starred is a

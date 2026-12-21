@@ -70,6 +70,25 @@ void main() {
   );
 
   goldenTest(
+    'agenda',
+    richEngine,
+    drive: (t) async {
+      await t.tap(find.byIcon(Icons.event));
+      await t.pumpAndSettle();
+    },
+  );
+
+  goldenTest(
+    'search_results',
+    richEngine,
+    drive: (t) async {
+      await tapTip(t, 'Search');
+      await t.enterText(find.byType(TextField), 'milk');
+      await t.pump(const Duration(milliseconds: 150));
+    },
+  );
+
+  goldenTest(
     'sort_sheet',
     richEngine,
     drive: (t) => tapTip(t, 'Change sort order'),
