@@ -24,6 +24,7 @@ class TaskRow extends StatelessWidget {
     this.prefix,
     this.prefixColor,
     this.chips,
+    this.openSubtasks,
   });
 
   final TaskItemDto task;
@@ -41,6 +42,10 @@ class TaskRow extends StatelessWidget {
   /// Replaces an open task's date and deadline chips (the agenda, whose day
   /// headings already say the date).
   final List<Widget>? chips;
+
+  /// What completing the task completes besides it, when known (search and
+  /// the agenda, which show no subtasks); see [TaskActions.complete].
+  final int? openSubtasks;
 
   @override
   Widget build(BuildContext context) {
@@ -102,7 +107,12 @@ class TaskRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _Circle(task: task, done: done, held: held),
+            _Circle(
+              task: task,
+              done: done,
+              held: held,
+              openSubtasks: openSubtasks,
+            ),
             const SizedBox(width: 4),
             Expanded(
               child: Padding(
@@ -186,11 +196,17 @@ class TaskRow extends StatelessWidget {
 /// task's tick, which uncompletes it. The check fills in over [Motion.check]
 /// from the tap.
 class _Circle extends StatefulWidget {
-  const _Circle({required this.task, required this.done, required this.held});
+  const _Circle({
+    required this.task,
+    required this.done,
+    required this.held,
+    this.openSubtasks,
+  });
 
   final TaskItemDto task;
   final bool done;
   final bool held;
+  final int? openSubtasks;
 
   @override
   State<_Circle> createState() => _CircleState();
@@ -218,7 +234,12 @@ class _CircleState extends State<_Circle> {
       return;
     }
     setState(() => _checking = true);
-    await actions.complete(context, widget.task, hold: true);
+    await actions.complete(
+      context,
+      widget.task,
+      hold: true,
+      openSubtasks: widget.openSubtasks,
+    );
     // Failed, or the list still shows it: the circle shows the task again.
     if (mounted && _checking) setState(() => _checking = false);
   }

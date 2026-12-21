@@ -179,6 +179,7 @@ class AgendaRow extends StatelessWidget {
     return TaskRow(
       t,
       parentTitle: row.parentTitle,
+      openSubtasks: row.openSubtasks,
       prefix: deadlineRow ? 'Deadline' : null,
       prefixColor: !deadlineRow
           ? null

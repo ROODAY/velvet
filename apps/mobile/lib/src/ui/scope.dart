@@ -26,18 +26,23 @@ import 'task/add_task_sheet.dart';
 class TaskActions {
   const TaskActions();
 
-  /// Complete, then "Task completed" with Undo. With [hold] (the row's
-  /// circle) the row stays a moment first (see [HeldController]); not with
-  /// reduced motion.
+  /// Complete, then "Task completed" with Undo ("3 tasks completed" for a
+  /// parent with two open subtasks). With [hold] (the row's circle) the row
+  /// stays a moment first (see [HeldController]); not with reduced motion.
+  /// [openSubtasks] is what completing the task completes besides it, when
+  /// the caller knows (search, the agenda); else it is read from the list.
   Future<void> complete(
     BuildContext context,
     TaskItemDto task, {
     bool hold = false,
+    int? openSubtasks,
   }) async {
     final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final held = hold && !reduceMotion(context) ? scope.held : null;
     held?.hold(task, null);
+    // Read before the views refresh without it.
+    final subtasks = openSubtasks ?? _openSubtasks(scope, task);
     final out = await runCommand(
       scope,
       CommandDto.complete(id: task.id),
@@ -51,7 +56,26 @@ class TaskActions {
     if (out case CommandOutputDto_Successor(:final field0?)) {
       held?.hold(task, field0);
     }
-    showUndoSnackbar(messenger, 'Task completed', () => undo(scope, messenger));
+    showUndoSnackbar(
+      messenger,
+      subtasks > 0 ? '${1 + subtasks} tasks completed' : 'Task completed',
+      () => undo(scope, messenger),
+    );
+  }
+
+  /// [task]'s open subtasks in its list's view (0 for a subtask, or when the
+  /// list can't be read).
+  static int _openSubtasks(VelvetScope scope, TaskItemDto task) {
+    try {
+      for (final n in scope.views.viewOf(task.list).open) {
+        if (n.task.id == task.id) {
+          return n.subtasks.where((s) => !s.completed).length;
+        }
+      }
+    } on VelvetException {
+      // The list is gone: the message just says "Task completed".
+    }
+    return 0;
   }
 
   /// A completed task's filled tick.

@@ -530,7 +530,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(engine.commands.single, const CommandDto.complete(id: 'a'));
-    expect(find.text('Task completed'), findsOneWidget);
+    // Buy milk and its open subtask.
+    expect(find.text('2 tasks completed'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('Undo'));
     await tester.pump();
@@ -544,14 +545,14 @@ void main() {
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
-    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.text('2 tasks completed'), findsOneWidget);
     // Let it slide in first: the five seconds count from there.
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 4200));
-    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.text('2 tasks completed'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.text('Task completed'), findsNothing);
+    expect(find.text('2 tasks completed'), findsNothing);
   });
 
   testWidgets('completed_tick_sends_uncomplete', (tester) async {
@@ -1167,10 +1168,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
-    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.text('2 tasks completed'), findsOneWidget);
     // Past the 2 s edit debounce, snackbar still up: the sync has run.
     await tester.pump(const Duration(seconds: 3));
-    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.text('2 tasks completed'), findsOneWidget);
     expect(engine.callsTo('syncSession'), hasLength(1));
     await tester.tap(find.text('Undo'));
     await tester.pump();

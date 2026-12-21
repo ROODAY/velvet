@@ -16,6 +16,7 @@ AgendaRowDto _row(
   required String day,
   String listName = 'My Tasks',
   String? parentTitle,
+  int openSubtasks = 0,
 }) => AgendaRowDto(
   kind: kind,
   day: day,
@@ -23,8 +24,8 @@ AgendaRowDto _row(
   list: t.list,
   listName: listName,
   parentTitle: parentTitle,
-  hasSubtasks: false,
-  openSubtasks: 0,
+  hasSubtasks: openSubtasks > 0,
+  openSubtasks: openSubtasks,
 );
 
 final _trip = item(
@@ -303,6 +304,56 @@ void main() {
     await tester.tap(find.textContaining('Call mum'));
     await tester.pumpAndSettle();
     expect(engine.calls, contains('task:mum'));
+  });
+
+  group('a parent on the agenda', () {
+    final parent = item(
+      'Move house',
+      id: 'move',
+      when: const WhenDto.allDay('2026-12-04'),
+    );
+
+    FakeEngineApi engine() {
+      final mine = summary('My Tasks', open: 1);
+      return _engine(
+          agenda: AgendaViewDto(
+            days: [
+              AgendaDayDto(
+                heading: const HeadingDto.today(),
+                rows: [_row(parent, day: '2026-12-04', openSubtasks: 2)],
+              ),
+            ],
+          ),
+        )
+        ..views[mine.key] = view(
+          mine,
+          open: [
+            node(parent, [
+              item('Pack', id: 'pack'),
+              item('Clean', id: 'clean'),
+            ]),
+          ],
+        )
+        ..tasks['move'] = parent;
+    }
+
+    testWidgets('its editor does not offer Repeat', (tester) async {
+      await _openAgenda(tester, engine());
+      await tester.tap(find.textContaining('Move house'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Today'));
+      await tester.pumpAndSettle();
+      final tile = find.widgetWithText(ListTile, 'Repeat');
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      expect(find.text('Tasks with subtasks can\'t repeat.'), findsOneWidget);
+    });
+
+    testWidgets('completing it counts its open subtasks', (tester) async {
+      await _openAgenda(tester, engine());
+      await tester.tap(find.byIcon(Icons.radio_button_unchecked));
+      await tester.pumpAndSettle();
+      expect(find.text('3 tasks completed'), findsOneWidget);
+    });
   });
 
   testWidgets('redraws on refresh (midnight, an engine change)', (

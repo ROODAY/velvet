@@ -460,6 +460,7 @@ class _GroupCard extends StatelessWidget {
                 h.task,
                 key: ValueKey(h.task.id),
                 parentTitle: h.parentTitle,
+                openSubtasks: h.openSubtasks,
               ),
           ],
         ),

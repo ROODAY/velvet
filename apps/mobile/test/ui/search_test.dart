@@ -277,4 +277,47 @@ void main() {
     await _type(tester, 'milk');
     expect(engine.queries.last.status, SearchStatusDto.open);
   });
+
+  group('a parent found', () {
+    final parent = item('Groceries', id: 'groc');
+    final subs = [item('Eggs', id: 'eggs'), item('Bread', id: 'bread')];
+
+    FakeEngineApi engine() => _engine()
+      ..views[_mine.key] = view(_mine, open: [node(parent, subs)])
+      ..tasks['groc'] = parent
+      ..searchResult = SearchResultDto(
+        groups: [
+          SearchGroupDto(
+            list: _mine,
+            count: 1,
+            open: [
+              SearchHitDto(task: parent, hasSubtasks: true, openSubtasks: 2),
+            ],
+            completed: const [],
+          ),
+        ],
+        moreInCompleted: false,
+        moreInDetails: false,
+      );
+
+    testWidgets('its editor does not offer Repeat', (tester) async {
+      await _open(tester, engine());
+      await _type(tester, 'groc');
+      await tester.tap(find.text('Groceries'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add date/time'));
+      await tester.pumpAndSettle();
+      final tile = find.widgetWithText(ListTile, 'Repeat');
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      expect(find.text('Tasks with subtasks can\'t repeat.'), findsOneWidget);
+    });
+
+    testWidgets('completing it counts its open subtasks', (tester) async {
+      await _open(tester, engine());
+      await _type(tester, 'groc');
+      await tester.tap(find.byIcon(Icons.radio_button_unchecked));
+      await tester.pumpAndSettle();
+      expect(find.text('3 tasks completed'), findsOneWidget);
+    });
+  });
 }
