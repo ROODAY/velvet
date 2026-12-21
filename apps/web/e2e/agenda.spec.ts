@@ -102,6 +102,24 @@ test("a parent on the agenda can't repeat, and completing it counts its open sub
   await page.context().close();
 });
 
+test("a completed row stays in place for a moment with its other row, then both leave", async ({ browser }) => {
+  const page = await utcPage(browser);
+  await addTask(page, "Both", { when: { AllDay: "2026-12-22" }, deadline: "2026-12-24" });
+  await addTask(page, "Other", { when: { AllDay: "2026-12-22" } });
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Agenda" }).click();
+  const a = agenda(page);
+  await expect(a.getByTestId("task-title")).toHaveText(["Other", "Both", "Both"]);
+  const held = a.locator("[data-testid=task-row][aria-hidden=true]");
+  await row(a, "Both").nth(1).getByRole("button", { name: "Mark complete" }).click();
+  // Both rows checked in their places (the deadline's day keeps its heading meanwhile), then both gone.
+  await expect(held).toHaveCount(2);
+  await expect(a.getByTestId("date-heading")).toHaveText(["Today", "Tomorrow", "Thu, Dec 24"]);
+  await expect(held).toHaveCount(0);
+  await expect(a.getByTestId("task-title")).toHaveText(["Other"]);
+  await expect(a.getByTestId("date-heading")).toHaveText(["Today", "Tomorrow"]);
+  await page.context().close();
+});
+
 test("the agenda moves on at midnight", async ({ browser }) => {
   const page = await utcPage(browser);
   await addTask(page, "Tomorrow's", { when: { AllDay: "2026-12-22" } });

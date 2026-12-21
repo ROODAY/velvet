@@ -192,6 +192,29 @@ test("a result is completed, undone, starred and edited as in a list", async ({ 
   await expect(field(page)).toBeVisible();
 });
 
+test("a completed result stays in place for a moment, then leaves; Undo meanwhile keeps it", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Buy milk");
+  await addTask(page, "Buy bread");
+  await page.keyboard.press("Control+f");
+  await field(page).fill("buy");
+  await expect(titles(results(page))).toHaveText(["Buy bread", "Buy milk"]);
+  const held = results(page).locator("[data-testid=task-row][aria-hidden=true]");
+  await row(results(page), "Buy bread").getByRole("button", { name: "Mark complete" }).click();
+  // Checked, in its place, then gone.
+  await expect(held).toHaveCount(1);
+  await expect(titles(results(page))).toHaveText(["Buy bread", "Buy milk"]);
+  await expect(held).toHaveCount(0);
+  await expect(titles(results(page))).toHaveText(["Buy milk"]);
+
+  await row(results(page), "Buy milk").getByRole("button", { name: "Mark complete" }).click();
+  await expect(held).toHaveCount(1);
+  await page.keyboard.press("Control+z");
+  await expect(row(results(page), "Buy milk").getByRole("button", { name: "Mark complete" })).toBeVisible();
+  await expect(held).toHaveCount(0);
+  await expect(titles(results(page))).toHaveText(["Buy milk"]);
+});
+
 test("a parent in the results can't repeat, and completing it counts its open subtasks", async ({ freshPage: page }) => {
   await openApp(page);
   const parent = await addTask(page, "Errands");

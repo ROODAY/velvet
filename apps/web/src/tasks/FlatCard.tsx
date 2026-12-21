@@ -1,15 +1,17 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Box, Typography } from "@mui/material";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { focusSidebar } from "../keyboard/focus";
 import type { ListName } from "../lib/listKey";
+import type { Held } from "../motion/held";
+import { useHeldStore } from "../motion/HeldProvider";
 import { viewsLoaded } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { DateHeading } from "./DateHeading";
 import { editPatch } from "./editPatch";
 import { TaskEditor, type EditorValues } from "./TaskEditor";
 import { type RowActions, TaskRow } from "./TaskRow";
-import type { FlatEntry } from "./flatEntry";
+import { type FlatEntry, withHeldRows } from "./flatEntry";
 import { VirtualRows } from "./VirtualRows";
 
 type Props = {
@@ -37,6 +39,21 @@ export function FlatCard({ title, entries, lists, today, tz, footer }: Props) {
   const now = new Date();
 
   const rows = useMemo(() => entries.flatMap((e) => (e.kind === "row" ? [e] : [])), [entries]);
+
+  // The rows drawn: `entries` with the tasks just completed here kept in their places for a moment (`withHeldRows`), as a
+  // list's card keeps them (`ListCard`). `entries` itself stays what the keyboard and the tab stop go by.
+  const store = useHeldStore();
+  const [merged, setMerged] = useState(() => ({ entries, held: store.get(), shown: withHeldRows([], entries, store.get()) }));
+  const prevIds = useMemo(() => new Set(merged.shown.flatMap((e) => (e.kind === "row" ? [e.item.id] : []))), [merged.shown]);
+  const openIds = useMemo(() => new Set(rows.flatMap((r) => (r.item.completed ? [] : [r.item.id]))), [rows]);
+  const selected = useRef<ReadonlyMap<string, Held>>(merged.held);
+  const held = useSyncExternalStore(store.subscribe, () => (selected.current = store.select(prevIds, openIds, selected.current)));
+  let shown = merged.shown;
+  if (merged.entries !== entries || merged.held !== held) {
+    shown = withHeldRows(merged.shown, entries, held);
+    setMerged({ entries, held, shown });
+  }
+  useLayoutEffect(() => store.seen(held, openIds), [store, held, openIds]);
   // The row last pressed on: a click doesn't always focus the row before `edit` (a click on its text does).
   const clicked = useRef<string | null>(null);
   // `edit` gets a task id; the row clicked (or with focus) is the one whose editor opens.
@@ -105,7 +122,7 @@ export function FlatCard({ title, entries, lists, today, tz, footer }: Props) {
           return <TaskEditor initial={item} isSubtask={item.parent !== null} hasSubtasks={e.hasSubtasks} now={now} tz={tz} onSave={(v, _how, base) => save(e.key, item, v, base)} onCancel={() => close(e.key)} />;
         return (
           <Box data-row-key={e.key} onPointerDownCapture={() => (clicked.current = e.key)}>
-            <TaskRow item={item} depth={0} today={today} tz={tz} subtaskCount={e.openSubtasks} lists={lists} tabStop={e.key === tabStopKey} actions={actions} context={e.context} deadlineRow={e.deadlineRow} />
+            <TaskRow item={item} depth={0} today={today} tz={tz} subtaskCount={e.openSubtasks} lists={lists} tabStop={e.key === tabStopKey} actions={actions} context={e.context} deadlineRow={e.deadlineRow} held={e.held} />
           </Box>
         );
       }
@@ -141,7 +158,7 @@ export function FlatCard({ title, entries, lists, today, tz, footer }: Props) {
           {title}
         </Typography>
       </Box>
-      <VirtualRows label={title} entries={entries} keep={keep} render={render} />
+      <VirtualRows label={title} entries={shown} keep={keep} render={render} />
       {footer}
     </Box>
   );
