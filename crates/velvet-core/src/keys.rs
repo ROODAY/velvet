@@ -25,6 +25,8 @@ pub const ALLDAY: &str = "velvet_allday";
 pub const STARRED_AT: &str = "velvet_starred_at";
 pub const COMPLETED_WITH: &str = "velvet_completed_with";
 pub const SORT: &str = "velvet_sort";
+/// Starred's sort, on the settings record; absent while it is Starred recently.
+pub const STARRED_SORT: &str = "velvet_starred_sort";
 pub const SCHEMA: &str = "velvet_schema";
 pub const MY_TASKS_NAME: &str = "velvet_my_tasks_name";
 pub const GOOGLE_ID: &str = "velvet_google_id";

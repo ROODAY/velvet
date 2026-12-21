@@ -158,6 +158,16 @@ impl VelvetWasm {
         ))
     }
 
+    /// A `StarredView`: Starred's sort, and its tasks with their headings.
+    #[wasm_bindgen(js_name = starredView)]
+    pub fn starred_sorted(&self, today_str: String, now_ms: f64) -> Res<String> {
+        to_json(&views::starred(
+            &self.engine.snapshot(),
+            today(&today_str)?,
+            instant(now_ms)?,
+        ))
+    }
+
     /// A `TaskItem` or `null`.
     pub fn task(&self, id: String, today_str: String, now_ms: f64) -> Res<String> {
         let id: TaskId = parse("task id", &to_json(&id)?)?;

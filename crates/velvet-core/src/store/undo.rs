@@ -633,7 +633,7 @@ mod tests {
         }
     }
 
-    const COMMANDS: [&str; 27] = [
+    const COMMANDS: [&str; 28] = [
         "title",
         "details",
         "when",
@@ -659,6 +659,7 @@ mod tests {
         "move list",
         "sort My Tasks",
         "sort a list",
+        "sort Starred",
         "add a subtask",
         "create a list",
     ];
@@ -740,6 +741,7 @@ mod tests {
                 .set_list_sort(&named("Work"), SortMode::Title)
                 .await
                 .unwrap(),
+            "sort Starred" => s.set_starred_sort(SortMode::Deadline).await.unwrap(),
             "add a subtask" => drop(s.add_task(sub(f.parent, "p3")).await.unwrap()),
             "create a list" => drop(s.create_list("Shop").await.unwrap()),
             _ => panic!("no command {command}"),

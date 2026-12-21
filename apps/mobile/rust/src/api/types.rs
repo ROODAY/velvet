@@ -826,6 +826,7 @@ impl From<Command> for CommandDto {
                 CommandDto::PreviewTaskwarriorImport { json }
             }
             Command::ImportTaskwarrior { json } => CommandDto::ImportTaskwarrior { json },
+            Command::SetStarredSort { .. } => unreachable!("the app doesn't sort Starred yet"),
         }
     }
 }

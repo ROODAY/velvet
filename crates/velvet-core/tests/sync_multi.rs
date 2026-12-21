@@ -1102,3 +1102,80 @@ async fn no_own_data_after_switching_account_keeps_unsynced_edits_only() {
         }
     }
 }
+
+/// Starred's sort lives on the settings record, so every device gets it, and
+/// each mode's order and headings follow. Undo goes back to the order before.
+#[tokio::test]
+async fn starred_sort_syncs_between_devices() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let k = Account::new(&srv).await;
+    let (a, b) = (J::new(&k).await, J::new(&k).await);
+    let starred = |d: &J| {
+        velvet_core::views::starred(
+            &d.engine.snapshot(),
+            velvet_core::test_support::today(),
+            velvet_core::test_support::now(),
+        )
+    };
+    let early = velvet_core::test_support::today() - chrono::Duration::days(2);
+    for (title, deadline) in [("b", None), ("a", Some(early))] {
+        a.run(Command::AddTask(NewTask {
+            starred: true,
+            deadline,
+            ..new_task(ListKey::MyTasks, title)
+        }))
+        .await;
+    }
+    a.sync().await;
+    b.sync().await;
+    assert_eq!(starred(&b).sort, SortMode::StarredRecently);
+
+    for sort in [SortMode::Title, SortMode::Deadline, SortMode::Date] {
+        a.run(Command::SetStarredSort { sort }).await;
+        a.sync().await;
+        b.sync().await;
+        let v = starred(&b);
+        assert_eq!(v.sort, sort);
+        assert_eq!(v, starred(&a), "{sort:?}");
+    }
+    let v = starred(&b);
+    assert_eq!(v.open[0].heading, Some(velvet_core::Heading::NoDate));
+
+    b.run(Command::SetStarredSort {
+        sort: SortMode::Deadline,
+    })
+    .await;
+    b.sync().await;
+    a.sync().await;
+    let v = starred(&a);
+    assert_eq!(v.sort, SortMode::Deadline);
+    let titles: Vec<_> = v.open.iter().map(|n| n.task.title.as_str()).collect();
+    assert_eq!(titles, ["a", "b"]);
+    assert_eq!(v.open[0].heading, Some(velvet_core::Heading::Past));
+    assert_eq!(v.open[1].heading, Some(velvet_core::Heading::NoDeadline));
+
+    // My order isn't a Starred sort.
+    let err = a
+        .engine
+        .exec(Command::SetStarredSort {
+            sort: SortMode::MyOrder,
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(err, VelvetError::InvalidInput(_)), "{err:?}");
+
+    // Undo, as after a list's sort.
+    a.run(Command::SetStarredSort {
+        sort: SortMode::Title,
+    })
+    .await;
+    assert_eq!(
+        a.engine.exec(Command::Undo).await.unwrap(),
+        CommandOutput::Undone(true)
+    );
+    a.sync().await;
+    b.sync().await;
+    assert_eq!(starred(&b).sort, SortMode::Deadline);
+}

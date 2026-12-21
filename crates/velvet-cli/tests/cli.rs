@@ -107,6 +107,60 @@ fn show_prints_date_headings_only_for_date_and_deadline_sorts() {
 }
 
 #[test]
+fn starred_follows_its_sort() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    // A list called Starred is still a list.
+    velvet(a, &["list-create", "Starred"]);
+    velvet(a, &["add", "zebra", "--star", "--date", "2020-01-01"]);
+    velvet(a, &["add", "apple", "--star", "--list", "Starred"]);
+
+    // Starred recently, without headings. (Both were starred in the same
+    // second, so their order isn't checked here.)
+    let recent = velvet(a, &["starred"]);
+    assert_eq!(recent.lines().count(), 2, "{recent}");
+    assert_eq!(json(a, &["starred"])["sort"], "StarredRecently");
+
+    velvet(a, &["sort", "--starred", "title"]);
+    let shown = velvet(a, &["starred"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].contains("apple") && lines[1].contains("zebra"),
+        "{shown}"
+    );
+    let view = json(a, &["starred"]);
+    assert_eq!(view["sort"], "Title");
+
+    velvet(a, &["sort", "--starred", "date"]);
+    let shown = velvet(a, &["starred"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[0], "Past", "{shown}");
+    assert!(lines[1].contains("zebra"), "{shown}");
+    assert_eq!(lines[2], "No date", "{shown}");
+    assert!(lines[3].contains("apple"), "{shown}");
+    let view = json(a, &["starred"]);
+    assert_eq!(view["open"][0]["heading"], "Past");
+
+    // The list named Starred keeps its own sort.
+    velvet(a, &["sort", "Starred", "title"]);
+    let lists = json(a, &["lists"]);
+    assert_eq!(lists[1]["name"], "Starred");
+    assert_eq!(lists[1]["sort"], "Title");
+    assert_eq!(json(a, &["starred"])["sort"], "Date");
+
+    for args in [
+        &["sort", "--starred", "my_order"][..],
+        &["sort", "--starred", "sideways"],
+        &["sort", "Starred", "date", "--starred", "title"],
+        &["sort", "Starred"],
+    ] {
+        let out = run(a, args, "");
+        assert_ne!(out.code, 0, "{args:?}: {}", out.all());
+    }
+    assert_eq!(json(a, &["starred"])["sort"], "Date");
+}
+
+#[test]
 fn cli_roundtrip() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();

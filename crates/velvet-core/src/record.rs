@@ -58,6 +58,10 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
             my_tasks_name: nonempty(data, MY_TASKS_NAME).map(str::to_string),
             my_tasks_order: order,
             my_tasks_sort: sort,
+            starred_sort: nonempty(data, STARRED_SORT)
+                .map(SortMode::parse)
+                .filter(|s| *s != SortMode::MyOrder)
+                .unwrap_or(SortMode::StarredRecently),
         });
     }
     let iterative = status == STATUS_ITERATIVE;
@@ -271,6 +275,12 @@ fn meta_fields(r: &MetaRecord) -> Fields {
         ),
         (ORDER, r.my_tasks_order.clone().filter(|s| !s.is_empty())),
         (SORT, Some(r.my_tasks_sort.as_str().to_string())),
+        (
+            STARRED_SORT,
+            Some(r.starred_sort)
+                .filter(|s| !matches!(s, SortMode::StarredRecently | SortMode::MyOrder))
+                .map(|s| s.as_str().to_string()),
+        ),
     ]
 }
 
@@ -678,11 +688,13 @@ mod tests {
             my_tasks_name: Some("Inbox".into()),
             my_tasks_order: Some("c".into()),
             my_tasks_sort: SortMode::Date,
+            starred_sort: SortMode::Deadline,
         };
         let mut ops = Operations::new();
         let mut d = TaskData::create(META_UUID, &mut ops);
         write_meta_fields(&mut d, &rec, None, &mut ops);
         assert_eq!(d.get("status"), Some("prio-meta"));
+        assert_eq!(d.get("velvet_starred_sort"), Some("deadline"));
         assert_eq!(d.get("velvet_kind"), Some("settings"));
         assert_eq!(
             parse_record(META_UUID, &to_map(&d), LA),
@@ -695,6 +707,44 @@ mod tests {
         write_meta_fields(&mut d, &next, Some(&rec), &mut ops);
         assert_eq!(d.get("velvet_my_tasks_name"), None);
         assert_eq!(parse_record(META_UUID, &to_map(&d), LA), Record::Meta(next));
+    }
+
+    /// Starred's sort: a settings record from before it (or with a value this
+    /// version can't use) reads as Starred recently, which isn't written.
+    #[test]
+    fn meta_starred_sort_defaults_to_recently() {
+        let old = map(&[
+            ("velvet_kind", "settings"),
+            ("status", "prio-meta"),
+            ("velvet_schema", "3"),
+            ("velvet_sort", "date"),
+        ]);
+        let Record::Meta(m) = parse_record(META_UUID, &old, LA) else {
+            panic!("expected the settings record");
+        };
+        assert_eq!(m.starred_sort, SortMode::StarredRecently);
+        assert_eq!(m.my_tasks_sort, SortMode::Date);
+        for bad in ["my_order", "sideways", ""] {
+            let mut m2 = old.clone();
+            m2.insert("velvet_starred_sort".into(), bad.into());
+            let Record::Meta(m) = parse_record(META_UUID, &m2, LA) else {
+                panic!("expected the settings record");
+            };
+            assert_eq!(m.starred_sort, SortMode::StarredRecently, "{bad:?}");
+        }
+        let mut ops = Operations::new();
+        let mut d = TaskData::create(META_UUID, &mut ops);
+        write_meta_fields(&mut d, &MetaRecord::default(), None, &mut ops);
+        assert_eq!(d.get("velvet_starred_sort"), None);
+        let titled = MetaRecord {
+            starred_sort: SortMode::Title,
+            ..MetaRecord::default()
+        };
+        write_meta_fields(&mut d, &titled, Some(&MetaRecord::default()), &mut ops);
+        assert_eq!(d.get("velvet_starred_sort"), Some("title"));
+        // Back to the default removes the key.
+        write_meta_fields(&mut d, &MetaRecord::default(), Some(&titled), &mut ops);
+        assert_eq!(d.get("velvet_starred_sort"), None);
     }
 
     #[test]

@@ -115,10 +115,15 @@ enum Cmd {
         list: Option<String>,
     },
     Undo,
-    /// Set a list's sort: my_order, date, deadline, starred_recently or title.
+    /// Set a list's sort (my_order, date, deadline, starred_recently or title), or Starred's.
     Sort {
-        list: String,
-        mode: String,
+        #[arg(required_unless_present = "starred")]
+        list: Option<String>,
+        #[arg(required_unless_present = "starred")]
+        mode: Option<String>,
+        /// Set Starred's sort instead: starred_recently, date, deadline or title.
+        #[arg(long, value_name = "MODE", conflicts_with_all = ["list", "mode"])]
+        starred: Option<String>,
     },
     ListCreate {
         name: String,
@@ -562,12 +567,15 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             }
         }
         Cmd::Starred => {
-            let tasks = views::starred_view(&idx, today, now);
+            let view = views::starred(&idx, today, now);
             if json {
-                return print_json(&tasks);
+                return print_json(&view);
             }
-            for t in &tasks {
-                println!("{}", format_task(t, tz));
+            for node in &view.open {
+                if let Some(h) = &node.heading {
+                    println!("{}", views::heading_label(h, today));
+                }
+                println!("{}", format_task(&node.task, tz));
             }
         }
         Cmd::Add {
@@ -699,17 +707,34 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 "completed tasks cleared",
             )?;
         }
-        Cmd::Sort { list, mode } => {
-            let list = resolve_list(&idx, &list)?;
-            let sort = match mode.trim() {
-                "my_order" => SortMode::MyOrder,
-                "date" => SortMode::Date,
-                "deadline" => SortMode::Deadline,
-                "starred_recently" => SortMode::StarredRecently,
-                "title" => SortMode::Title,
-                _ => bail!("unknown sort; use my_order, date, deadline, starred_recently or title"),
+        Cmd::Sort {
+            list,
+            mode,
+            starred,
+        } => {
+            let parse = |mode: &str| -> Result<SortMode> {
+                Ok(match mode.trim() {
+                    "my_order" => SortMode::MyOrder,
+                    "date" => SortMode::Date,
+                    "deadline" => SortMode::Deadline,
+                    "starred_recently" => SortMode::StarredRecently,
+                    "title" => SortMode::Title,
+                    _ => bail!(
+                        "unknown sort; use my_order, date, deadline, starred_recently or title"
+                    ),
+                })
             };
-            report(exec(Command::SetListSort { list, sort }).await?, "sort set")?;
+            let cmd = match (starred, list, mode) {
+                (Some(mode), _, _) => Command::SetStarredSort {
+                    sort: parse(&mode)?,
+                },
+                (None, Some(list), Some(mode)) => Command::SetListSort {
+                    list: resolve_list(&idx, &list)?,
+                    sort: parse(&mode)?,
+                },
+                _ => bail!("give a list and a sort, or --starred and a sort"),
+            };
+            report(exec(cmd).await?, "sort set")?;
         }
         Cmd::Undo => {
             report(exec(Command::Undo).await?, "undone")?;
