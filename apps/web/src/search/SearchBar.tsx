@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Button, Checkbox, Divider, IconButton, InputBase, ListItemIcon, Menu, MenuItem } from "@mui/material";
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { SearchIn } from "../core/generated/SearchIn";
 import type { SearchStatus } from "../core/generated/SearchStatus";
 import { Icon } from "../app/Icon";
-import type { SearchFilters } from "../app/route";
+import { liveListFilter, type SearchFilters } from "../app/route";
 import { navigate } from "../app/routes";
 import { debounce } from "../lib/debounce";
 import { SEARCH_FIELD_ID, closeSearch, currentSearch, leaveEditor } from "./search";
@@ -76,7 +76,15 @@ export function SearchBar({ text: initial, filters, lists }: { text: string; fil
   );
   useEffect(() => () => write.cancel(), [write]);
 
-  const chosen = filters.lists;
+  // Lists renamed or deleted meanwhile leave the filter (the address too, with no new history entry); My Tasks renamed is
+  // followed. The label never shows a name that names no list.
+  const chosen = liveListFilter(filters.lists, lists);
+  const listsBefore = useRef(lists);
+  useLayoutEffect(() => {
+    const live = liveListFilter(filters.lists, lists, listsBefore.current);
+    listsBefore.current = lists;
+    if (JSON.stringify(live) !== JSON.stringify(filters.lists)) setFilters({ lists: live });
+  }, [filters.lists, lists]);
   const listLabel = chosen === null ? "All lists" : chosen.length === 1 ? chosen[0] : `${chosen.length} lists`;
   const toggleList = (name: string) => {
     write.flush();

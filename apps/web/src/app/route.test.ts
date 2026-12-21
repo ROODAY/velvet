@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_FILTERS, encodeListName, findList, parseRoute, routeHref, searchQuery, type Route } from "./route";
+import { NO_FILTERS, encodeListName, findList, liveListFilter, parseRoute, routeHref, searchQuery, type Route } from "./route";
 
 describe("parseRoute", () => {
   it("reads the fixed pages, and shows the board for anything else", () => {
@@ -80,5 +80,26 @@ describe("searchQuery", () => {
   it("searches every list when no name is known", () => {
     expect(searchQuery("x", { ...NO_FILTERS, lists: ["Gone"] }, lists).lists).toBeNull();
     expect(searchQuery("x", NO_FILTERS, lists).lists).toBeNull();
+  });
+});
+
+describe("liveListFilter", () => {
+  const inbox = { key: "MyTasks" as const, name: "Inbox" };
+  const home = { key: { Named: "Home" }, name: "Home" };
+  const work = { key: { Named: "Work" }, name: "Work" };
+  it("keeps the names of lists there are, as the lists spell them", () => {
+    expect(liveListFilter(["home", "Inbox"], [inbox, home])).toEqual(["Home", "Inbox"]);
+    expect(liveListFilter(null, [inbox, home])).toBeNull();
+  });
+  it("drops names that name no list, and is every list when none is left", () => {
+    expect(liveListFilter(["Home", "Work"], [inbox, home])).toEqual(["Home"]);
+    expect(liveListFilter(["Gone"], [inbox, home])).toBeNull();
+  });
+  it("follows a list whose key stays through a rename (My Tasks), not a named list's", () => {
+    const before = [{ key: "MyTasks" as const, name: "My Tasks" }, home, work];
+    expect(liveListFilter(["My Tasks", "Work"], [inbox, home, { key: { Named: "Job" }, name: "Job" }], before)).toEqual(["Inbox"]);
+  });
+  it("keeps the names while the lists are still loading", () => {
+    expect(liveListFilter(["Home"], [])).toEqual(["Home"]);
   });
 });

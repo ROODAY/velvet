@@ -100,5 +100,25 @@ export function searchQuery(text: string, filters: SearchFilters, lists: readonl
   return { text, status: filters.status, fields: filters.fields, lists: keys.length > 0 ? keys : null };
 }
 
+/**
+ * The Lists filter's names that name a list now, each as the list spells it; null (every list) when none does. A name
+ * whose list is gone may have followed it to a new name: `before` is the lists as they were, and one of them with the
+ * same key now (My Tasks renamed: its key isn't its name) gives the new name. A named list renamed has a new key: it is
+ * another list, and its old name is dropped. With no lists yet (still loading), the names stay as they are.
+ */
+export function liveListFilter(chosen: string[] | null, lists: readonly { key: ListKey; name: string }[], before: readonly { key: ListKey; name: string }[] = []): string[] | null {
+  if (chosen === null || lists.length === 0) return chosen;
+  const out: string[] = [];
+  for (const n of chosen) {
+    let l = findList(lists, n);
+    if (!l) {
+      const was = findList(before, n);
+      l = was && lists.find((x) => JSON.stringify(x.key) === JSON.stringify(was.key));
+    }
+    if (l && !out.includes(l.name)) out.push(l.name);
+  }
+  return out.length > 0 ? out : null;
+}
+
 /** Same page and same address. */
 export const sameRoute = (a: Route, b: Route): boolean => routeHref(a) === routeHref(b);

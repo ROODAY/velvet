@@ -221,6 +221,36 @@ test("Esc with focus tabbed out of a result's editor saves and closes the editor
   await expect(field(page)).toHaveCount(0);
 });
 
+test("a list chosen in the Lists filter that is renamed or deleted meanwhile leaves the filter", async ({ freshPage: page }) => {
+  await openApp(page);
+  const home = await addList(page, "Home");
+  const work = await addList(page, "Work");
+  await addTask(page, "Paint the door", { list: home });
+  await addTask(page, "Paint the office", { list: work });
+  await addTask(page, "Paint the fence");
+
+  await page.goto("/search?test=1&q=paint&list=Home&list=Work&list=My%20Tasks");
+  await expect(page.getByRole("button", { name: "Lists: 3 lists" })).toBeVisible();
+  // Deleted: the rest stay.
+  await exec(page, { DeleteList: { list: work } });
+  await expect(page.getByRole("button", { name: "Lists: 2 lists" })).toBeVisible();
+  await expect(page).toHaveURL(/q=paint&list=Home&list=My\+Tasks$/);
+  // My Tasks renamed (its key stays): the filter follows the new name.
+  await exec(page, { RenameList: { list: "MyTasks", name: "Inbox" } });
+  await expect(page).toHaveURL(/q=paint&list=Home&list=Inbox$/);
+  await expect(titles(results(page))).toHaveText(["Paint the fence", "Paint the door"]);
+  // A named list renamed is another list now: dropped, and with none left the filter is All lists.
+  await page.goto("/search?test=1&q=paint&list=Home");
+  await expect(page.getByRole("button", { name: "Lists: Home" })).toBeVisible();
+  await exec(page, { RenameList: { list: home, name: "House" } });
+  await expect(page.getByRole("button", { name: "Lists: All lists" })).toBeVisible();
+  await expect(page).toHaveURL(/\/search\?test=1&q=paint$/);
+  // Names in the address that name no list never show.
+  await page.goto("/search?test=1&q=paint&list=Gone");
+  await expect(page.getByRole("button", { name: "Lists: All lists" })).toBeVisible();
+  await expect(page).toHaveURL(/\/search\?test=1&q=paint$/);
+});
+
 test("a completed result stays in place for a moment, then leaves; Undo meanwhile keeps it", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Buy milk");
