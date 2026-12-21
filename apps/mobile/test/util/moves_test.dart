@@ -15,6 +15,7 @@ TaskItemDto _item(String id, [String? parent]) => TaskItemDto(
 TaskNodeDto _node(String id, [List<String> subs = const []]) => TaskNodeDto(
   task: _item(id),
   subtasks: [for (final s in subs) _item(s, id)],
+  openSubtasks: subs.length,
 );
 
 MoveToDto _mt(String? parent, String? after) =>

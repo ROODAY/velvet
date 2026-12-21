@@ -192,6 +192,9 @@ pub struct TaskItem {
 pub struct TaskNode {
     pub task: TaskItem,
     pub subtasks: Vec<TaskItem>,
+    /// The task's open subtasks, which completing it completes too: those in
+    /// `subtasks`, and also waiting ones and ones in other lists.
+    pub open_subtasks: u32,
     /// Set on the first node of each date group, when the list is sorted by
     /// date or deadline; `None` otherwise.
     pub heading: Option<Heading>,

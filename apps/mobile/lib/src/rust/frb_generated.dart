@@ -3288,12 +3288,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskNodeDto dco_decode_task_node_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return TaskNodeDto(
       task: dco_decode_task_item_dto(arr[0]),
       subtasks: dco_decode_list_task_item_dto(arr[1]),
-      heading: dco_decode_opt_box_autoadd_heading_dto(arr[2]),
+      openSubtasks: dco_decode_u_32(arr[2]),
+      heading: dco_decode_opt_box_autoadd_heading_dto(arr[3]),
     );
   }
 
@@ -4774,10 +4775,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_task = sse_decode_task_item_dto(deserializer);
     var var_subtasks = sse_decode_list_task_item_dto(deserializer);
+    var var_openSubtasks = sse_decode_u_32(deserializer);
     var var_heading = sse_decode_opt_box_autoadd_heading_dto(deserializer);
     return TaskNodeDto(
       task: var_task,
       subtasks: var_subtasks,
+      openSubtasks: var_openSubtasks,
       heading: var_heading,
     );
   }
@@ -6138,6 +6141,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_task_item_dto(self.task, serializer);
     sse_encode_list_task_item_dto(self.subtasks, serializer);
+    sse_encode_u_32(self.openSubtasks, serializer);
     sse_encode_opt_box_autoadd_heading_dto(self.heading, serializer);
   }
 

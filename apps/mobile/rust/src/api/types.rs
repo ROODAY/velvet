@@ -418,6 +418,9 @@ impl TryFrom<TaskItemDto> for core::TaskItem {
 pub struct TaskNodeDto {
     pub task: TaskItemDto,
     pub subtasks: Vec<TaskItemDto>,
+    /// The open subtasks completing it completes too: those in `subtasks`,
+    /// and also waiting ones and ones in other lists.
+    pub open_subtasks: u32,
     /// Set on the first node of each date group (Date and Deadline sorts).
     pub heading: Option<HeadingDto>,
 }
@@ -452,6 +455,7 @@ impl From<core::TaskNode> for TaskNodeDto {
         TaskNodeDto {
             task: n.task.into(),
             subtasks: n.subtasks.into_iter().map(Into::into).collect(),
+            open_subtasks: n.open_subtasks,
             heading: n.heading.map(Into::into),
         }
     }

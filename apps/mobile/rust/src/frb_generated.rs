@@ -3609,10 +3609,12 @@ impl SseDecode for crate::api::types::TaskNodeDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_task = <crate::api::types::TaskItemDto>::sse_decode(deserializer);
         let mut var_subtasks = <Vec<crate::api::types::TaskItemDto>>::sse_decode(deserializer);
+        let mut var_openSubtasks = <u32>::sse_decode(deserializer);
         let mut var_heading = <Option<crate::api::types::HeadingDto>>::sse_decode(deserializer);
         return crate::api::types::TaskNodeDto {
             task: var_task,
             subtasks: var_subtasks,
+            open_subtasks: var_openSubtasks,
             heading: var_heading,
         };
     }
@@ -5118,6 +5120,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskNodeDto {
         [
             self.task.into_into_dart().into_dart(),
             self.subtasks.into_into_dart().into_dart(),
+            self.open_subtasks.into_into_dart().into_dart(),
             self.heading.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -6440,6 +6443,7 @@ impl SseEncode for crate::api::types::TaskNodeDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::types::TaskItemDto>::sse_encode(self.task, serializer);
         <Vec<crate::api::types::TaskItemDto>>::sse_encode(self.subtasks, serializer);
+        <u32>::sse_encode(self.open_subtasks, serializer);
         <Option<crate::api::types::HeadingDto>>::sse_encode(self.heading, serializer);
     }
 }

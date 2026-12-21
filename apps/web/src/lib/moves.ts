@@ -90,7 +90,7 @@ export function applyMove(views: ListView[], id: string, to: MoveTo): ListView[]
     if (listId(v.list.key) === target) {
       if (to.parent === null) {
         const subtasks = node?.subtasks.map((s) => ({ ...s, list: to.list })) ?? [];
-        const into = insertAfter(open, { task: moved, subtasks, heading: null }, to.after, nodeId);
+        const into = insertAfter(open, { task: moved, subtasks, open_subtasks: node?.open_subtasks ?? 0, heading: null }, to.after, nodeId);
         if (into) [open, placed] = [into, true];
       } else {
         open = open.map((n) => {

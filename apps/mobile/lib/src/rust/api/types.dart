@@ -1194,13 +1194,26 @@ class TaskNodeDto {
   final TaskItemDto task;
   final List<TaskItemDto> subtasks;
 
+  /// The open subtasks completing it completes too: those in `subtasks`,
+  /// and also waiting ones and ones in other lists.
+  final int openSubtasks;
+
   /// Set on the first node of each date group (Date and Deadline sorts).
   final HeadingDto? heading;
 
-  const TaskNodeDto({required this.task, required this.subtasks, this.heading});
+  const TaskNodeDto({
+    required this.task,
+    required this.subtasks,
+    required this.openSubtasks,
+    this.heading,
+  });
 
   @override
-  int get hashCode => task.hashCode ^ subtasks.hashCode ^ heading.hashCode;
+  int get hashCode =>
+      task.hashCode ^
+      subtasks.hashCode ^
+      openSubtasks.hashCode ^
+      heading.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1209,6 +1222,7 @@ class TaskNodeDto {
           runtimeType == other.runtimeType &&
           task == other.task &&
           subtasks == other.subtasks &&
+          openSubtasks == other.openSubtasks &&
           heading == other.heading;
 }
 

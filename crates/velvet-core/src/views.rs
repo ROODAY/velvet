@@ -348,7 +348,8 @@ pub fn list_view(
                 ListKey::Named(n) => n.clone(),
             })
         })?;
-    Ok(entry_view(index, &entry, &mt, today, now))
+    let subtasks = subtask_counts(index);
+    Ok(entry_view(index, &entry, &mt, &subtasks, today, now))
 }
 
 /// One view per given list, in synced list order; unknown keys are skipped.
@@ -360,10 +361,11 @@ pub fn all_tasks(
 ) -> Vec<ListView> {
     let mt = my_tasks_norm(index);
     let wanted: Vec<Norm> = lists.iter().map(|k| norm_with(&mt, k)).collect();
+    let subtasks = subtask_counts(index);
     entries(index)
         .iter()
         .filter(|e| wanted.contains(&e.norm))
-        .map(|e| entry_view(index, e, &mt, today, now))
+        .map(|e| entry_view(index, e, &mt, &subtasks, today, now))
         .collect()
 }
 
@@ -446,6 +448,7 @@ fn entry_view(
     index: &Index,
     entry: &Entry,
     mt: &str,
+    open_subtasks: &HashMap<TaskId, u32>,
     today: NaiveDate,
     now: DateTime<Utc>,
 ) -> ListView {
@@ -505,6 +508,7 @@ fn entry_view(
                     .into_iter()
                     .map(|s| item(index, s, today, now))
                     .collect(),
+                open_subtasks: open_subtasks.get(&t.id).copied().unwrap_or(0),
                 heading,
             }
         })
@@ -544,6 +548,7 @@ pub fn starred_view(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<
 /// deadline have the headings a list has.
 pub fn starred(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> StarredView {
     let tz = index.tz;
+    let subtasks = subtask_counts(index);
     let sort = match index.meta.starred_sort {
         SortMode::MyOrder => SortMode::StarredRecently,
         s => s,
@@ -592,6 +597,7 @@ pub fn starred(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> StarredVi
             TaskNode {
                 task: item(index, &t, today, now),
                 subtasks: Vec::new(),
+                open_subtasks: subtasks.get(&t.id).copied().unwrap_or(0),
                 heading,
             }
         })
@@ -1014,6 +1020,51 @@ mod tests {
         assert_eq!(task_lookup(&idx, 1).unwrap().title, "a");
         assert!(task_lookup(&idx, 77).is_none());
     }
+    /// A node counts every open subtask completing it completes: waiting ones
+    /// and ones in other lists too, not completed or deleted ones. Starred's
+    /// flat nodes as well.
+    #[test]
+    fn nodes_count_open_subtasks_the_view_does_not_show() {
+        let sub = |n: u128, title: &str, list: ListKey, parent: u128| TaskRecord {
+            parent: Some(TaskId(u(parent))),
+            ..task(n, title, list)
+        };
+        let mut p = task(1, "p", ListKey::MyTasks);
+        p.starred_at = Some(ts(1));
+        let mut done = sub(13, "done", ListKey::MyTasks, 1);
+        done.status = TaskStatus::Completed;
+        let mut gone = sub(14, "gone", ListKey::MyTasks, 1);
+        gone.status = TaskStatus::Deleted;
+        let mut waiting = sub(12, "waiting", ListKey::MyTasks, 1);
+        waiting.wait = Some(nn() + Duration::days(3));
+        let idx = build(
+            vec![
+                p,
+                sub(11, "shown", ListKey::MyTasks, 1),
+                waiting,
+                done,
+                gone,
+                sub(15, "elsewhere", named("Work"), 1),
+                task(2, "alone", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        let v = list_view(&idx, &ListKey::MyTasks, td(), nn()).unwrap();
+        let got: HashMap<&str, (usize, u32)> = v
+            .open
+            .iter()
+            .map(|n| (n.task.title.as_str(), (n.subtasks.len(), n.open_subtasks)))
+            .collect();
+        assert_eq!(got["p"], (1, 3));
+        assert_eq!(got["alone"], (0, 0));
+        let v = all_tasks(&idx, &[ListKey::MyTasks], td(), nn());
+        assert_eq!(v[0].open[0].open_subtasks, 3);
+        let s = starred(&idx, td(), nn());
+        assert_eq!(s.open[0].task.title, "p");
+        assert_eq!(s.open[0].open_subtasks, 3);
+    }
+
     fn task_lookup(idx: &Index, n: u128) -> Option<TaskItem> {
         super::task(idx, TaskId(u(n)), td(), nn())
     }

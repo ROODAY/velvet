@@ -79,6 +79,7 @@ List<TaskNodeDto> withHeld(
                     for (final s in n.subtasks)
                       if (!successors.contains(s.id)) s,
                   ],
+                  openSubtasks: n.openSubtasks,
                   heading: n.heading,
                 )
               : n,
@@ -115,6 +116,7 @@ List<TaskNodeDto> withHeld(
         : TaskNodeDto(
             task: _done(p.task),
             subtasks: [for (final s in subtasks) _done(s)],
+            openSubtasks: p.openSubtasks,
             heading: p.heading,
           );
     group[copy] = heading;
@@ -138,7 +140,12 @@ List<TaskNodeDto> withHeld(
     result.add(
       want == n.heading
           ? n
-          : TaskNodeDto(task: n.task, subtasks: n.subtasks, heading: want),
+          : TaskNodeDto(
+              task: n.task,
+              subtasks: n.subtasks,
+              openSubtasks: n.openSubtasks,
+              heading: want,
+            ),
     );
   }
 
@@ -172,7 +179,12 @@ TaskNodeDto _withSubtasks(
       subtasks.insert(++after, _done(s));
     }
   }
-  return TaskNodeDto(task: n.task, subtasks: subtasks, heading: n.heading);
+  return TaskNodeDto(
+    task: n.task,
+    subtasks: subtasks,
+    openSubtasks: n.openSubtasks,
+    heading: n.heading,
+  );
 }
 
 /// [next] with the items of [prev] that are missing from it and [keep] put

@@ -9,6 +9,7 @@ TaskNodeDto _node(String id, [List<String> subs = const [], HeadingDto? h]) =>
     TaskNodeDto(
       task: item(id),
       subtasks: [for (final s in subs) item(s)],
+      openSubtasks: subs.length,
       heading: h,
     );
 List<TaskNodeDto> _nodes(List<String> ids) => [for (final id in ids) _node(id)];
