@@ -79,11 +79,17 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
     let iter = nonempty(data, ITER)
         .or(iterative.then_some(""))
         .map(str::to_string);
-    // Starred iff `velvet_starred_at` decodes. A bare `tag_starred` (set by
-    // another Taskwarrior client) counts as starred at `entry`, or the Unix epoch.
-    let starred_at = ts(STARRED_AT).or_else(|| {
-        data.contains_key(TAG_STARRED)
-            .then(|| entry.unwrap_or(DateTime::UNIX_EPOCH))
+    // Starred iff `tag_starred` is there, so `task modify -starred` unstars.
+    // Its time is `velvet_starred_at` when Velvet set the tag (empty value);
+    // a tag Taskwarrior set ("x") may sit next to a time left from a star it
+    // removed, so that one, like a time that doesn't decode, counts as
+    // starred at `entry`, or the Unix epoch.
+    let starred_at = data.get(TAG_STARRED).map(|tag| {
+        tag.is_empty()
+            .then(|| ts(STARRED_AT))
+            .flatten()
+            .or(entry)
+            .unwrap_or(DateTime::UNIX_EPOCH)
     });
     Record::Task(TaskRecord {
         id: TaskId(uuid),
@@ -543,6 +549,39 @@ mod tests {
             panic!()
         };
         assert_eq!(t.starred_at, Some(ts(1_700_000_000)));
+    }
+
+    fn starred_at(pairs: &[(&str, &str)]) -> Option<DateTime<Utc>> {
+        let mut all = vec![("status", "pending"), ("entry", "1700000000")];
+        all.extend_from_slice(pairs);
+        let Record::Task(t) = parse_record(u(1), &map(&all), LA) else {
+            panic!("expected task")
+        };
+        t.starred_at
+    }
+
+    #[test]
+    fn the_starred_tag_decides_whether_a_task_is_starred() {
+        // Velvet's star: the empty tag and its time.
+        let both = [("tag_starred", ""), ("velvet_starred_at", "1700000100")];
+        assert_eq!(starred_at(&both), Some(ts(1_700_000_100)));
+        // `task modify -starred` removes only the tag: not starred.
+        assert_eq!(starred_at(&[("velvet_starred_at", "1700000100")]), None);
+        // `task modify +starred` writes "x": starred at the task's creation.
+        assert_eq!(starred_at(&[("tag_starred", "x")]), Some(ts(1_700_000_000)));
+        // Unstarred, then starred again, in Taskwarrior: Velvet's old time is
+        // stale, so the task counts as starred at its creation.
+        let again = [("tag_starred", "x"), ("velvet_starred_at", "1700000100")];
+        assert_eq!(starred_at(&again), Some(ts(1_700_000_000)));
+        // A tag whose time doesn't decode: at the task's creation.
+        let bad = [("tag_starred", ""), ("velvet_starred_at", "soon")];
+        assert_eq!(starred_at(&bad), Some(ts(1_700_000_000)));
+        // Without `entry` either: the Unix epoch.
+        let m = map(&[("status", "pending"), ("tag_starred", "x")]);
+        let Record::Task(t) = parse_record(u(1), &m, LA) else {
+            panic!("expected task")
+        };
+        assert_eq!(t.starred_at, Some(DateTime::UNIX_EPOCH));
     }
 
     #[test]
