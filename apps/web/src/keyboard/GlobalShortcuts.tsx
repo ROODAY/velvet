@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useEngine } from "../state/EngineProvider";
 import { undoLast } from "../state/undo";
 import { useHideUndo, useSnack } from "../tasks/Snackbar";
-import { SEARCH_FIELD_ID, closeSearch, openSearch } from "../search/search";
+import { SEARCH_FIELD_ID, closeSearch, leaveEditor, openSearch } from "../search/search";
 import { focusMainPanel, isTextEntry } from "./focus";
 
 type Props = { onCreate(): void; onNewList(): void; onShortcuts(): void };
@@ -36,7 +36,8 @@ export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
       if (isTextEntry(e.target)) return;
       const { onCreate, onNewList, onShortcuts, engine, snack, hideUndo } = latest.current;
       if (!mod && !e.altKey && !e.shiftKey && e.key === "Escape" && location.pathname === "/search") {
-        closeSearch();
+        // An editor open there, the focus tabbed out of it: Esc leaves the editor first (saving), as in it.
+        if (!leaveEditor()) closeSearch();
       } else if (mod && !e.altKey && !e.shiftKey && e.key === "/") {
         e.preventDefault();
         onShortcuts();

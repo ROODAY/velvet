@@ -192,6 +192,35 @@ test("a result is completed, undone, starred and edited as in a list", async ({ 
   await expect(field(page)).toBeVisible();
 });
 
+test("Esc with focus tabbed out of a result's editor saves and closes the editor first; the next Esc closes search", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Buy milk");
+  await addTask(page, "Buy bread");
+  await page.keyboard.press("Control+f");
+  await field(page).fill("buy");
+  await row(results(page), "Buy milk").getByTestId("task-title").click();
+  const title = results(page).getByPlaceholder("Title");
+  await title.fill("Buy oat milk");
+  // Out of the editor with the keyboard (not a click, which saves).
+  await page.keyboard.press("Shift+Tab");
+  expect(await page.evaluate(() => !!document.activeElement?.closest("[data-testid=task-editor]"))).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("task-editor")).toHaveCount(0);
+  await expect(field(page)).toBeVisible();
+  await expect(titles(results(page))).toHaveText(["Buy bread", "Buy oat milk"]);
+
+  // From the search field too.
+  await row(results(page), "Buy bread").getByTestId("task-title").click();
+  await title.fill("Buy rye bread");
+  await field(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("task-editor")).toHaveCount(0);
+  await expect(field(page)).toBeVisible();
+  await expect(titles(results(page))).toHaveText(["Buy rye bread", "Buy oat milk"]);
+  await page.keyboard.press("Escape");
+  await expect(field(page)).toHaveCount(0);
+});
+
 test("a completed result stays in place for a moment, then leaves; Undo meanwhile keeps it", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Buy milk");

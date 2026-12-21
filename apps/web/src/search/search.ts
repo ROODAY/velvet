@@ -18,6 +18,17 @@ export function openSearch(): void {
   navigate({ page: "search", text: "", filters: NO_FILTERS }, { state: OPENED_HERE });
 }
 
+/**
+ * Leaves a result's open editor as Esc in it does, saving, wherever the focus is (tabbed out of it, in the search field).
+ * False when no editor is open. Esc on the search page does this before it closes search, so an edit isn't lost.
+ */
+export function leaveEditor(): boolean {
+  const editor = document.querySelector("[data-testid=task-editor]");
+  if (!editor) return false;
+  editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  return true;
+}
+
 /** Returns to the page search was opened from; the board when it was opened by its address (a reload or a link). */
 export function closeSearch(): void {
   if (openedHere()) history.back();

@@ -7,7 +7,7 @@ import { Icon } from "../app/Icon";
 import type { SearchFilters } from "../app/route";
 import { navigate } from "../app/routes";
 import { debounce } from "../lib/debounce";
-import { SEARCH_FIELD_ID, closeSearch, currentSearch } from "./search";
+import { SEARCH_FIELD_ID, closeSearch, currentSearch, leaveEditor } from "./search";
 
 /** How long typing pauses before the results follow. */
 export const SEARCH_DEBOUNCE_MS = 150;
@@ -106,6 +106,7 @@ export function SearchBar({ text: initial, filters, lists }: { text: string; fil
           onKeyDown={(e) => {
             if (e.key === "Escape" && !e.nativeEvent.isComposing) {
               e.preventDefault();
+              if (leaveEditor()) return;
               write.cancel();
               closeSearch();
             } else if (e.key === "Enter") write.flush();
