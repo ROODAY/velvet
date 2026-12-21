@@ -23,6 +23,8 @@ AgendaRowDto _row(
   list: t.list,
   listName: listName,
   parentTitle: parentTitle,
+  hasSubtasks: false,
+  openSubtasks: 0,
 );
 
 final _trip = item(

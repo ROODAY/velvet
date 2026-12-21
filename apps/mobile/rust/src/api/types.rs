@@ -545,11 +545,15 @@ impl From<SearchQueryDto> for core::search::SearchQuery {
     }
 }
 
-/// A matching task; `parent_title` on a subtask.
+/// A matching task; `parent_title` on a subtask. `has_subtasks`: it has
+/// subtasks (open or completed, in any list), so it can't repeat;
+/// `open_subtasks`: the open ones, which completing it completes too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchHitDto {
     pub task: TaskItemDto,
     pub parent_title: Option<String>,
+    pub has_subtasks: bool,
+    pub open_subtasks: u32,
 }
 
 impl From<core::search::SearchHit> for SearchHitDto {
@@ -557,6 +561,8 @@ impl From<core::search::SearchHit> for SearchHitDto {
         SearchHitDto {
             task: h.task.into(),
             parent_title: h.parent_title,
+            has_subtasks: h.has_subtasks,
+            open_subtasks: h.open_subtasks,
         }
     }
 }
@@ -620,6 +626,7 @@ impl From<core::agenda::AgendaKind> for AgendaKindDto {
 }
 
 /// One task on one day. `day` is `YYYY-MM-DD` (rows under Past keep theirs).
+/// `has_subtasks` and `open_subtasks` as on [`SearchHitDto`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgendaRowDto {
     pub kind: AgendaKindDto,
@@ -628,6 +635,8 @@ pub struct AgendaRowDto {
     pub list: ListKeyDto,
     pub list_name: String,
     pub parent_title: Option<String>,
+    pub has_subtasks: bool,
+    pub open_subtasks: u32,
 }
 
 impl From<core::agenda::AgendaRow> for AgendaRowDto {
@@ -639,6 +648,8 @@ impl From<core::agenda::AgendaRow> for AgendaRowDto {
             list: r.list.into(),
             list_name: r.list_name,
             parent_title: r.parent_title,
+            has_subtasks: r.has_subtasks,
+            open_subtasks: r.open_subtasks,
         }
     }
 }
@@ -1870,6 +1881,8 @@ mod tests {
                     list: core::ListKey::Named("Work".into()),
                     list_name: "Work".into(),
                     parent_title: Some("Parent".into()),
+                    has_subtasks: true,
+                    open_subtasks: 2,
                 }],
             }],
         });
@@ -1881,6 +1894,38 @@ mod tests {
         assert_eq!(r.list, ListKeyDto::Named("Work".into()));
         assert_eq!(r.list_name, "Work");
         assert_eq!(r.parent_title.as_deref(), Some("Parent"));
+        assert!(r.has_subtasks);
+        assert_eq!(r.open_subtasks, 2);
+    }
+
+    #[test]
+    fn search_hit_maps_subtasks() {
+        let task = core::TaskItem::try_from(TaskItemDto {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: "t".into(),
+            details: String::new(),
+            list: ListKeyDto::MyTasks,
+            parent: None,
+            when: None,
+            overdue: false,
+            deadline: None,
+            starred: false,
+            completed: false,
+            completed_at: None,
+            repeat: None,
+            repeat_text: None,
+            next: None,
+        })
+        .unwrap();
+        let h = SearchHitDto::from(core::search::SearchHit {
+            task,
+            parent_title: None,
+            has_subtasks: true,
+            open_subtasks: 3,
+        });
+        assert!(h.has_subtasks);
+        assert_eq!(h.open_subtasks, 3);
+        assert_eq!(h.parent_title, None);
     }
 
     #[test]

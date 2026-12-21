@@ -34,6 +34,7 @@ class AgendaDayDto {
 enum AgendaKindDto { date, deadline }
 
 /// One task on one day. `day` is `YYYY-MM-DD` (rows under Past keep theirs).
+/// `has_subtasks` and `open_subtasks` as on [`SearchHitDto`].
 class AgendaRowDto {
   final AgendaKindDto kind;
   final String day;
@@ -41,6 +42,8 @@ class AgendaRowDto {
   final ListKeyDto list;
   final String listName;
   final String? parentTitle;
+  final bool hasSubtasks;
+  final int openSubtasks;
 
   const AgendaRowDto({
     required this.kind,
@@ -49,6 +52,8 @@ class AgendaRowDto {
     required this.list,
     required this.listName,
     this.parentTitle,
+    required this.hasSubtasks,
+    required this.openSubtasks,
   });
 
   @override
@@ -58,7 +63,9 @@ class AgendaRowDto {
       task.hashCode ^
       list.hashCode ^
       listName.hashCode ^
-      parentTitle.hashCode;
+      parentTitle.hashCode ^
+      hasSubtasks.hashCode ^
+      openSubtasks.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -70,7 +77,9 @@ class AgendaRowDto {
           task == other.task &&
           list == other.list &&
           listName == other.listName &&
-          parentTitle == other.parentTitle;
+          parentTitle == other.parentTitle &&
+          hasSubtasks == other.hasSubtasks &&
+          openSubtasks == other.openSubtasks;
 }
 
 /// Past (if anything has passed), Today (always) and each later day with rows.
@@ -785,15 +794,28 @@ class SearchGroupDto {
           completed == other.completed;
 }
 
-/// A matching task; `parent_title` on a subtask.
+/// A matching task; `parent_title` on a subtask. `has_subtasks`: it has
+/// subtasks (open or completed, in any list), so it can't repeat;
+/// `open_subtasks`: the open ones, which completing it completes too.
 class SearchHitDto {
   final TaskItemDto task;
   final String? parentTitle;
+  final bool hasSubtasks;
+  final int openSubtasks;
 
-  const SearchHitDto({required this.task, this.parentTitle});
+  const SearchHitDto({
+    required this.task,
+    this.parentTitle,
+    required this.hasSubtasks,
+    required this.openSubtasks,
+  });
 
   @override
-  int get hashCode => task.hashCode ^ parentTitle.hashCode;
+  int get hashCode =>
+      task.hashCode ^
+      parentTitle.hashCode ^
+      hasSubtasks.hashCode ^
+      openSubtasks.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -801,7 +823,9 @@ class SearchHitDto {
       other is SearchHitDto &&
           runtimeType == other.runtimeType &&
           task == other.task &&
-          parentTitle == other.parentTitle;
+          parentTitle == other.parentTitle &&
+          hasSubtasks == other.hasSubtasks &&
+          openSubtasks == other.openSubtasks;
 }
 
 enum SearchInDto { title, titleAndDetails }

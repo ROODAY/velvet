@@ -22,4 +22,14 @@ list: ListKey, list_name: string,
 /**
  * A subtask's parent, when the list shows it under one.
  */
-parent_title: string | null, };
+parent_title: string | null, 
+/**
+ * The task has subtasks (open or completed, in any list), so it can't
+ * repeat.
+ */
+has_subtasks: boolean, 
+/**
+ * Its open subtasks (waiting ones and those in other lists too):
+ * completing the task completes these with it.
+ */
+open_subtasks: number, };

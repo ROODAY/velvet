@@ -129,6 +129,8 @@ AgendaRowDto agendaRow(
   task: t,
   list: t.list,
   listName: 'My Tasks',
+  hasSubtasks: false,
+  openSubtasks: 0,
 );
 
 int utcMs(int d, int h, int m) =>
@@ -224,10 +226,21 @@ FakeEngineApi richEngine() {
           list: mine,
           count: 3,
           open: [
-            SearchHitDto(task: milk),
-            SearchHitDto(task: oat, parentTitle: milk.title),
+            SearchHitDto(task: milk, hasSubtasks: false, openSubtasks: 0),
+            SearchHitDto(
+              task: oat,
+              parentTitle: milk.title,
+              hasSubtasks: false,
+              openSubtasks: 0,
+            ),
           ],
-          completed: [SearchHitDto(task: completed.first)],
+          completed: [
+            SearchHitDto(
+              task: completed.first,
+              hasSubtasks: false,
+              openSubtasks: 0,
+            ),
+          ],
         ),
       ],
       moreInCompleted: false,

@@ -34,6 +34,12 @@ pub struct AgendaRow {
     pub list_name: String,
     /// A subtask's parent, when the list shows it under one.
     pub parent_title: Option<String>,
+    /// The task has subtasks (open or completed, in any list), so it can't
+    /// repeat.
+    pub has_subtasks: bool,
+    /// Its open subtasks (waiting ones and those in other lists too):
+    /// completing the task completes these with it.
+    pub open_subtasks: u32,
 }
 
 /// A group of rows: Past, Today, Tomorrow or a later day.
@@ -129,6 +135,7 @@ pub fn agenda(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> AgendaView
             .then_with(|| views::my_order(&shown[a.task], &shown[b.task]))
     });
 
+    let subtasks = views::subtask_counts(index);
     let row = |p: Placed| {
         let t = &shown[p.task];
         let (_, key, name) = &lists[p.list];
@@ -139,6 +146,8 @@ pub fn agenda(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> AgendaView
             list: key.clone(),
             list_name: name.clone(),
             parent_title: parent(index, &mt, t).map(|p| p.title.clone()),
+            has_subtasks: subtasks.contains_key(&t.id),
+            open_subtasks: subtasks.get(&t.id).copied().unwrap_or(0),
         }
     };
     let mut days: Vec<AgendaDay> = Vec::new();
@@ -443,6 +452,64 @@ mod tests {
         assert_eq!(r.parent_title.as_deref(), Some("Parent"));
         assert_eq!(r.list, ListKey::Named("Work".into()));
         assert_eq!(r.list_name, "Work");
+    }
+
+    #[test]
+    fn agenda_rows_say_whether_a_task_has_subtasks_and_how_many_are_open() {
+        let sub = |n: u128, title: &str, parent: u128| TaskRecord {
+            parent: Some(TaskId(Uuid::from_u128(parent))),
+            ..task(n, title)
+        };
+        let idx = build(
+            vec![
+                on(1, "p open", "2026-12-22"),
+                sub(11, "open sub", 1),
+                on(2, "p completed", "2026-12-22"),
+                TaskRecord {
+                    status: TaskStatus::Completed,
+                    completed_at: Some(utc("2026-12-20 12:00")),
+                    ..sub(12, "done sub", 2)
+                },
+                on(3, "p deleted", "2026-12-22"),
+                TaskRecord {
+                    status: TaskStatus::Deleted,
+                    ..sub(13, "deleted sub", 3)
+                },
+                on(4, "p other list", "2026-12-22"),
+                TaskRecord {
+                    list: ListKey::Named("Work".into()),
+                    ..sub(14, "elsewhere sub", 4)
+                },
+                on(5, "p waiting", "2026-12-22"),
+                TaskRecord {
+                    wait: Some(utc("2026-12-25 00:00")),
+                    ..sub(15, "waiting sub", 5)
+                },
+                on(6, "p none", "2026-12-22"),
+                // Two open subtasks, one of them on the agenda too.
+                due(7, "p two", "2026-12-22"),
+                sub(17, "sub a", 7),
+                TaskRecord {
+                    when: Some(When::AllDay(d("2026-12-23"))),
+                    ..sub(18, "sub b", 7)
+                },
+            ],
+            vec![list(10, "Work", "a")],
+            Tz::UTC,
+        );
+        let v = agenda(&idx, d(TODAY), now());
+        let got: HashMap<String, (bool, u32)> = rows(&v)
+            .iter()
+            .map(|r| (r.task.title.clone(), (r.has_subtasks, r.open_subtasks)))
+            .collect();
+        assert_eq!(got["p open"], (true, 1));
+        assert_eq!(got["p completed"], (true, 0));
+        assert_eq!(got["p deleted"], (false, 0));
+        assert_eq!(got["p other list"], (true, 1));
+        assert_eq!(got["p waiting"], (true, 1));
+        assert_eq!(got["p none"], (false, 0));
+        assert_eq!(got["p two"], (true, 2));
+        assert_eq!(got["sub b"], (false, 0));
     }
 
     #[test]

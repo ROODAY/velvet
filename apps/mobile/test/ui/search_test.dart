@@ -25,10 +25,12 @@ SearchResultDto _found() => SearchResultDto(
       list: _mine,
       count: 2,
       open: [
-        const SearchHitDto(task: _milk),
+        const SearchHitDto(task: _milk, hasSubtasks: false, openSubtasks: 0),
         SearchHitDto(
           task: item('Oat milk', id: 'oat'),
           parentTitle: 'Groceries',
+          hasSubtasks: false,
+          openSubtasks: 0,
         ),
       ],
       completed: const [],
@@ -45,6 +47,8 @@ SearchResultDto _found() => SearchResultDto(
             list: _errands.key,
             completed: true,
           ),
+          hasSubtasks: false,
+          openSubtasks: 0,
         ),
       ],
     ),

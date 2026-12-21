@@ -187,6 +187,22 @@ pub(crate) fn superseded(index: &Index, t: &TaskRecord) -> bool {
         && later_instances(index, t.id).any(|l| l.status != TaskStatus::Deleted)
 }
 
+/// The tasks with subtasks, and how many of each one's are open. Counted as
+/// the store does: a task with any subtask not deleted (open or completed, in
+/// any list) can't repeat, and completing it completes every open one
+/// (waiting ones and those in other lists too).
+pub(crate) fn subtask_counts(index: &Index) -> HashMap<TaskId, u32> {
+    let mut counts: HashMap<TaskId, u32> = HashMap::new();
+    for t in index.tasks.values() {
+        if let Some(p) = t.parent
+            && t.status != TaskStatus::Deleted
+        {
+            *counts.entry(p).or_default() += u32::from(t.status == TaskStatus::Open);
+        }
+    }
+    counts
+}
+
 pub(crate) fn summarize(e: &Entry, open_count: usize) -> ListSummary {
     ListSummary {
         key: e.key.clone(),

@@ -2278,6 +2278,8 @@ impl SseDecode for crate::api::types::AgendaRowDto {
         let mut var_list = <crate::api::types::ListKeyDto>::sse_decode(deserializer);
         let mut var_listName = <String>::sse_decode(deserializer);
         let mut var_parentTitle = <Option<String>>::sse_decode(deserializer);
+        let mut var_hasSubtasks = <bool>::sse_decode(deserializer);
+        let mut var_openSubtasks = <u32>::sse_decode(deserializer);
         return crate::api::types::AgendaRowDto {
             kind: var_kind,
             day: var_day,
@@ -2285,6 +2287,8 @@ impl SseDecode for crate::api::types::AgendaRowDto {
             list: var_list,
             list_name: var_listName,
             parent_title: var_parentTitle,
+            has_subtasks: var_hasSubtasks,
+            open_subtasks: var_openSubtasks,
         };
     }
 }
@@ -3354,9 +3358,13 @@ impl SseDecode for crate::api::types::SearchHitDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_task = <crate::api::types::TaskItemDto>::sse_decode(deserializer);
         let mut var_parentTitle = <Option<String>>::sse_decode(deserializer);
+        let mut var_hasSubtasks = <bool>::sse_decode(deserializer);
+        let mut var_openSubtasks = <u32>::sse_decode(deserializer);
         return crate::api::types::SearchHitDto {
             task: var_task,
             parent_title: var_parentTitle,
+            has_subtasks: var_hasSubtasks,
+            open_subtasks: var_openSubtasks,
         };
     }
 }
@@ -3902,6 +3910,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::AgendaRowDto {
             self.list.into_into_dart().into_dart(),
             self.list_name.into_into_dart().into_dart(),
             self.parent_title.into_into_dart().into_dart(),
+            self.has_subtasks.into_into_dart().into_dart(),
+            self.open_subtasks.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4757,6 +4767,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SearchHitDto {
         [
             self.task.into_into_dart().into_dart(),
             self.parent_title.into_into_dart().into_dart(),
+            self.has_subtasks.into_into_dart().into_dart(),
+            self.open_subtasks.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5347,6 +5359,8 @@ impl SseEncode for crate::api::types::AgendaRowDto {
         <crate::api::types::ListKeyDto>::sse_encode(self.list, serializer);
         <String>::sse_encode(self.list_name, serializer);
         <Option<String>>::sse_encode(self.parent_title, serializer);
+        <bool>::sse_encode(self.has_subtasks, serializer);
+        <u32>::sse_encode(self.open_subtasks, serializer);
     }
 }
 
@@ -6235,6 +6249,8 @@ impl SseEncode for crate::api::types::SearchHitDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::types::TaskItemDto>::sse_encode(self.task, serializer);
         <Option<String>>::sse_encode(self.parent_title, serializer);
+        <bool>::sse_encode(self.has_subtasks, serializer);
+        <u32>::sse_encode(self.open_subtasks, serializer);
     }
 }
 

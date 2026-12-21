@@ -2227,8 +2227,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AgendaRowDto dco_decode_agenda_row_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return AgendaRowDto(
       kind: dco_decode_agenda_kind_dto(arr[0]),
       day: dco_decode_String(arr[1]),
@@ -2236,6 +2236,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       list: dco_decode_list_key_dto(arr[3]),
       listName: dco_decode_String(arr[4]),
       parentTitle: dco_decode_opt_String(arr[5]),
+      hasSubtasks: dco_decode_bool(arr[6]),
+      openSubtasks: dco_decode_u_32(arr[7]),
     );
   }
 
@@ -3100,11 +3102,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SearchHitDto dco_decode_search_hit_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return SearchHitDto(
       task: dco_decode_task_item_dto(arr[0]),
       parentTitle: dco_decode_opt_String(arr[1]),
+      hasSubtasks: dco_decode_bool(arr[2]),
+      openSubtasks: dco_decode_u_32(arr[3]),
     );
   }
 
@@ -3463,6 +3467,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_list = sse_decode_list_key_dto(deserializer);
     var var_listName = sse_decode_String(deserializer);
     var var_parentTitle = sse_decode_opt_String(deserializer);
+    var var_hasSubtasks = sse_decode_bool(deserializer);
+    var var_openSubtasks = sse_decode_u_32(deserializer);
     return AgendaRowDto(
       kind: var_kind,
       day: var_day,
@@ -3470,6 +3476,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       list: var_list,
       listName: var_listName,
       parentTitle: var_parentTitle,
+      hasSubtasks: var_hasSubtasks,
+      openSubtasks: var_openSubtasks,
     );
   }
 
@@ -4558,7 +4566,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_task = sse_decode_task_item_dto(deserializer);
     var var_parentTitle = sse_decode_opt_String(deserializer);
-    return SearchHitDto(task: var_task, parentTitle: var_parentTitle);
+    var var_hasSubtasks = sse_decode_bool(deserializer);
+    var var_openSubtasks = sse_decode_u_32(deserializer);
+    return SearchHitDto(
+      task: var_task,
+      parentTitle: var_parentTitle,
+      hasSubtasks: var_hasSubtasks,
+      openSubtasks: var_openSubtasks,
+    );
   }
 
   @protected
@@ -4960,6 +4975,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_key_dto(self.list, serializer);
     sse_encode_String(self.listName, serializer);
     sse_encode_opt_String(self.parentTitle, serializer);
+    sse_encode_bool(self.hasSubtasks, serializer);
+    sse_encode_u_32(self.openSubtasks, serializer);
   }
 
   @protected
@@ -5961,6 +5978,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_task_item_dto(self.task, serializer);
     sse_encode_opt_String(self.parentTitle, serializer);
+    sse_encode_bool(self.hasSubtasks, serializer);
+    sse_encode_u_32(self.openSubtasks, serializer);
   }
 
   @protected

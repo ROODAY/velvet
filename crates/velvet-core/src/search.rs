@@ -49,6 +49,12 @@ pub struct SearchHit {
     pub task: TaskItem,
     /// The parent's title, on a subtask.
     pub parent_title: Option<String>,
+    /// The task has subtasks (open or completed, in any list), so it can't
+    /// repeat.
+    pub has_subtasks: bool,
+    /// Its open subtasks (waiting ones and those in other lists too):
+    /// completing an open task completes these with it.
+    pub open_subtasks: u32,
 }
 
 /// The matches in one list.
@@ -195,9 +201,12 @@ pub fn search(
             .filter(|p| p.status != TaskStatus::Deleted)
             .map(|p| p.title.clone())
     };
+    let subtasks = views::subtask_counts(index);
     let hit = |t: &TaskRecord| SearchHit {
         task: views::item(index, t, today, now),
         parent_title: parent_title(t),
+        has_subtasks: subtasks.contains_key(&t.id),
+        open_subtasks: subtasks.get(&t.id).copied().unwrap_or(0),
     };
     let groups = views::entries(index)
         .iter()
@@ -761,6 +770,58 @@ mod tests {
         // Nothing anywhere.
         let r = run(&idx, &q("cheese"));
         assert!(!r.more_in_completed && !r.more_in_details);
+    }
+
+    #[test]
+    fn hits_say_whether_a_task_has_subtasks_and_how_many_are_open() {
+        let mut deleted = sub(13, "deleted sub", ListKey::MyTasks, 3);
+        deleted.status = TaskStatus::Deleted;
+        let mut waiting = sub(15, "waiting sub", ListKey::MyTasks, 5);
+        waiting.wait = Some(nn() + chrono::Duration::days(1));
+        let mut done_sub = sub(12, "done sub", ListKey::MyTasks, 2);
+        done_sub.status = TaskStatus::Completed;
+        done_sub.completed_at = Some(ts(1));
+        let idx = build(
+            vec![
+                task(1, "p open", ListKey::MyTasks),
+                sub(11, "open sub", ListKey::MyTasks, 1),
+                task(2, "p completed", ListKey::MyTasks),
+                done_sub,
+                task(3, "p deleted", ListKey::MyTasks),
+                deleted,
+                task(4, "p other list", ListKey::MyTasks),
+                sub(14, "elsewhere sub", named("Work"), 4),
+                task(5, "p waiting", ListKey::MyTasks),
+                waiting,
+                task(6, "p none", ListKey::MyTasks),
+                // A completed parent still says how many of its subtasks are open.
+                done(7, "p done", ListKey::MyTasks, 5),
+                sub(17, "late sub", ListKey::MyTasks, 7),
+            ],
+            vec![],
+            None,
+        );
+        let r = run(
+            &idx,
+            &SearchQuery {
+                status: SearchStatus::Both,
+                ..q("p")
+            },
+        );
+        let got: HashMap<String, (bool, u32)> = r
+            .groups
+            .iter()
+            .flat_map(|g| g.open.iter().chain(&g.completed))
+            .map(|h| (h.task.title.clone(), (h.has_subtasks, h.open_subtasks)))
+            .collect();
+        assert_eq!(got["p open"], (true, 1));
+        assert_eq!(got["p completed"], (true, 0));
+        assert_eq!(got["p deleted"], (false, 0));
+        assert_eq!(got["p other list"], (true, 1));
+        assert_eq!(got["p waiting"], (true, 1));
+        assert_eq!(got["p none"], (false, 0));
+        assert_eq!(got["p done"], (true, 1));
+        assert_eq!(got["open sub"], (false, 0));
     }
 
     #[test]

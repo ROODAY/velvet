@@ -20,7 +20,7 @@ const task = (id: string, extra: Partial<TaskItem> = {}): TaskItem => ({
   next: null,
   ...extra,
 });
-const row = (kind: AgendaRow["kind"], day: string, t: TaskItem, parent: string | null = null): AgendaRow => ({ kind, day, task: t, list: "MyTasks", list_name: "Inbox", parent_title: parent });
+const row = (kind: AgendaRow["kind"], day: string, t: TaskItem, parent: string | null = null): AgendaRow => ({ kind, day, task: t, list: "MyTasks", list_name: "Inbox", parent_title: parent, has_subtasks: false, open_subtasks: 0 });
 
 describe("agendaEntries", () => {
   it("heads each day, says when Today is empty, and keeps both rows of a task", () => {

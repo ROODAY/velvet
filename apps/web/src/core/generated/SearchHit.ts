@@ -8,4 +8,14 @@ export type SearchHit = { task: TaskItem,
 /**
  * The parent's title, on a subtask.
  */
-parent_title: string | null, };
+parent_title: string | null, 
+/**
+ * The task has subtasks (open or completed, in any list), so it can't
+ * repeat.
+ */
+has_subtasks: boolean, 
+/**
+ * Its open subtasks (waiting ones and those in other lists too):
+ * completing an open task completes these with it.
+ */
+open_subtasks: number, };
