@@ -88,18 +88,24 @@ function ListPage({ name, lists }: { name: string; lists: ListSummary[] }) {
   const snack = useSnack();
   const found = findList(lists, name);
   const keys = useStable<ListKey[]>(found ? [found.key] : []);
-  // The list this page has shown, to follow it through a rename.
-  const shown = useRef<ListKey | null>(null);
+  // The list this page has shown, and its name then, to follow it through a rename.
+  const shown = useRef<{ key: ListKey; name: string } | null>(null);
   useEffect(() => {
     if (found) {
-      shown.current = found.key;
+      shown.current = { key: found.key, name: found.name };
       if (found.name !== name) navigate({ page: "list", name: found.name }, { replace: true });
       return;
     }
     const was = shown.current;
-    // Renamed here: the address has the new name, the lists don't yet.
-    if (was !== null && lists.some((l) => listId(l.key) === listId(was))) return;
-    // A list's key is its name, so one renamed on another device looks deleted here too.
+    const still = was === null ? undefined : lists.find((l) => listId(l.key) === listId(was.key));
+    if (still) {
+      // Renamed here: the address has the new name, the lists don't yet.
+      if (still.name === was?.name) return;
+      // My Tasks renamed elsewhere (its key isn't its name): the address takes the new name.
+      navigate({ page: "list", name: still.name }, { replace: true });
+      return;
+    }
+    // A named list's key is its name, so one renamed on another device looks deleted here too.
     if (was === null) snack("List not found");
     navigate({ page: "board" }, { replace: true });
   }, [found, name, lists, snack]);

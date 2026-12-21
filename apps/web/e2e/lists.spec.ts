@@ -96,6 +96,18 @@ test("renaming a list on its page replaces the address; deleting it goes to the 
   await expect(page.getByText("List not found")).toHaveCount(0);
 });
 
+test("My Tasks renamed elsewhere while its page shows: the page follows the new name", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Inbox task");
+  await page.goto("/list/My%20Tasks?test=1");
+  await expect(titles(page)).toHaveText(["My Tasks"]);
+  // Not through the page's own menu (another device, or Taskwarrior): only the lists know the new name.
+  await exec(page, { RenameList: { list: "MyTasks", name: "Inbox" } });
+  await expect(page).toHaveURL(/\/list\/Inbox\?test=1$/);
+  await expect(titles(page)).toHaveText(["Inbox"]);
+  await expect(rowTitles(cards(page))).toHaveText(["Inbox task"]);
+});
+
 test("an address that names no list shows the board with \"List not found\"", async ({ freshPage: page }) => {
   await openApp(page);
   await page.goto("/list/Nowhere?test=1");
