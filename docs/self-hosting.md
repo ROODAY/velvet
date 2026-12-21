@@ -481,6 +481,28 @@ out there.
 **After a password change**, every other device and token is signed out
 unless you keep it, Taskwarrior included. Set it up again.
 
+**Lists and stars.** A Velvet list is the tasks' project. A star is the tag
+`starred`: `task <id> modify +starred` and `-starred` star and unstar in Velvet
+too.
+
+**Renaming a list** is best done in Velvet. Velvet keeps each list's place and
+sort in a record of its own, so a rename in Taskwarrior has to change that
+record as well. Renaming only the tasks' project shows an empty list with the
+old name in Velvet, and a new list at the end with the default sort. To rename
+`Home` to `House` in Taskwarrior:
+
+```sh
+task project.is:Home modify project:House
+task rc.uda.velvet_name.type=string velvet_kind:list velvet_name.is:Home modify velvet_name:House "description:Velvet list: House"
+```
+
+Use `project.is:` and `velvet_name.is:`: plain `project:Home` also matches
+`Home.Kitchen`. The `rc.uda` part is needed: without it Taskwarrior reads
+`velvet_name:House` as text and changes the record's description. After the
+second command the list's record shows in `task list` and `task next` until
+Velvet changes that list again: change its sort in Velvet (you can change it
+back afterwards), and it is hidden again.
+
 **After a key replacement**, Taskwarrior is signed out, and its own task
 database no longer matches the account (its next sync fails with `410 Gone`).
 To set it up again:
