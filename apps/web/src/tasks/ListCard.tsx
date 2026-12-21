@@ -343,7 +343,9 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     ...newEditors(null),
     ...rows.flatMap((node, i) => [
       ...(node.heading !== null ? [{ key: `heading:${JSON.stringify(node.heading)}`, estimate: HEADING_HEIGHT, kind: "heading" as const, heading: node.heading }] : []),
-      taskEntry(node.task, 0, node.subtasks.length, i === 0),
+      // Every open subtask completing it completes, not only those shown under it (Starred shows none; waiting ones and
+      // ones in other lists are left out).
+      taskEntry(node.task, 0, node.open_subtasks, i === 0),
       ...newEditors(node.task.id),
       ...shown(node).map((s, j) => taskEntry(s, 1, 0, j === 0)),
     ]),

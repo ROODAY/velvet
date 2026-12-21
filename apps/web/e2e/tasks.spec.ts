@@ -460,6 +460,20 @@ test("uncheck subtask under completed parent promotes it", async ({ freshPage: p
   await expect(rows(c).filter({ hasText: "Parent" })).toHaveCount(1);
 });
 
+test("completing a starred parent in Starred counts the open subtasks it doesn't show", async ({ freshPage: page }) => {
+  await openApp(page);
+  const parent = await addTask(page, "Errands", { starred: true });
+  await addTask(page, "Post office", { parent });
+  await addTask(page, "Bank", { parent });
+  const done = await addTask(page, "Library", { parent });
+  await exec(page, { Complete: { id: done } });
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
+  const s = card(page, "Starred");
+  await expect(rowTitles(s)).toHaveText(["Errands"]);
+  await row(s, "Errands").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snack(page, "3 tasks completed")).toBeVisible();
+});
+
 test("star toggles and Starred card shows it", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Pin me");
