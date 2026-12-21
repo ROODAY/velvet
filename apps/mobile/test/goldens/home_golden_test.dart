@@ -70,6 +70,16 @@ void main() {
   );
 
   goldenTest(
+    'starred_sort_sheet',
+    richEngine,
+    drive: (t) async {
+      await t.tap(find.byIcon(Icons.star).first);
+      await t.pumpAndSettle();
+      await tapTip(t, 'Change sort order');
+    },
+  );
+
+  goldenTest(
     'agenda',
     richEngine,
     drive: (t) async {

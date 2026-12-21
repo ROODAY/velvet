@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../state/settings.dart';
+import '../../util/date_labels.dart';
 import '../scope.dart';
 import '../theme.dart';
+import 'date_heading.dart';
 import 'empty_state.dart';
 import 'flip.dart';
 import 'held.dart';
@@ -74,7 +76,8 @@ class ListPage extends StatelessWidget {
   }
 }
 
-/// The Starred tab: starred tasks across lists, flat, in the engine's order.
+/// The Starred tab: starred tasks across lists, flat, in Starred's sort (the
+/// engine's, with date headings for Date and Deadline).
 class StarredPage extends StatelessWidget {
   const StarredPage({super.key});
 
@@ -85,7 +88,8 @@ class StarredPage extends StatelessWidget {
       listenable: Listenable.merge([scope.views, scope.sync]),
       builder: (context, _) {
         final page = _StarredRows(
-          tasks: [for (final n in scope.views.starred.open) n.task],
+          nodes: scope.views.starred.open,
+          today: scope.views.today,
         );
         // Pull down to sync, on a synced device only.
         if (scope.settings.mode != DeviceMode.synced) return page;
@@ -100,9 +104,12 @@ class StarredPage extends StatelessWidget {
 
 /// The Starred tab's rows, with the held copies (see [HeldRows]).
 class _StarredRows extends StatefulWidget {
-  const _StarredRows({required this.tasks});
+  const _StarredRows({required this.nodes, required this.today});
 
-  final List<TaskItemDto> tasks;
+  final List<TaskNodeDto> nodes;
+
+  /// Today as YYYY-MM-DD, for the headings' labels.
+  final String today;
 
   @override
   State<_StarredRows> createState() => _StarredRowsState();
@@ -130,7 +137,9 @@ class _StarredRowsState extends State<_StarredRows> {
   @override
   void didUpdateWidget(_StarredRows old) {
     super.didUpdateWidget(old);
-    if (!identical(old.tasks, widget.tasks)) _merge();
+    if (!identical(old.nodes, widget.nodes) || old.today != widget.today) {
+      _merge();
+    }
   }
 
   @override
@@ -145,10 +154,13 @@ class _StarredRowsState extends State<_StarredRows> {
   }
 
   void _merge() {
-    _rows = _held!.update([
-      for (final t in widget.tasks) TaskNodeDto(task: t, subtasks: const []),
-    ]);
-    _ids = [for (final n in _rows) n.task.id];
+    _rows = _held!.update(widget.nodes);
+    _ids = [
+      for (final n in _rows) ...[
+        if (n.heading case final h?) 'heading:${headingLabel(h, widget.today)}',
+        n.task.id,
+      ],
+    ];
   }
 
   @override
@@ -160,8 +172,9 @@ class _StarredRowsState extends State<_StarredRows> {
       child: _PageScroll(
         card: _ListCard(
           title: 'Starred',
-          // The engine has one fixed order for starred tasks and no command
-          // to change it, so there is no sort button here.
+          // Starred has a sort but no menu: it can't be renamed or deleted.
+          onSort: () =>
+              VelvetScope.of(context).actions.starredSortOrder(context),
           children: _rows.isEmpty
               ? [
                   Material(
@@ -175,7 +188,18 @@ class _StarredRowsState extends State<_StarredRows> {
                   ),
                 ]
               : [
-                  for (final n in _rows)
+                  for (final n in _rows) ...[
+                    if (n.heading case final h?)
+                      FlipBox(
+                        key: ValueKey(
+                          'heading:${headingLabel(h, widget.today)}',
+                        ),
+                        flipKey: 'heading:${headingLabel(h, widget.today)}',
+                        child: DateHeading(
+                          headingLabel(h, widget.today),
+                          color: card,
+                        ),
+                      ),
                     FlipBox(
                       key: ValueKey(n.task.id),
                       flipKey: n.task.id,
@@ -187,6 +211,7 @@ class _StarredRowsState extends State<_StarredRows> {
                         ),
                       ),
                     ),
+                  ],
                 ],
         ),
       ),
@@ -213,10 +238,11 @@ class _PageScroll extends StatelessWidget {
 /// card's colour, so a row's slide moves its piece of the card), and its end,
 /// which slides with the rows (see [FlipScope]).
 class _ListCard extends StatelessWidget {
-  const _ListCard({required this.title, required this.children});
+  const _ListCard({required this.title, required this.children, this.onSort});
 
   final String title;
   final List<Widget> children;
+  final VoidCallback? onSort;
 
   @override
   Widget build(BuildContext context) {
@@ -228,7 +254,7 @@ class _ListCard extends StatelessWidget {
         Material(
           color: card,
           borderRadius: const BorderRadius.vertical(top: radius),
-          child: _CardHeader(title: title),
+          child: _CardHeader(title: title, onSort: onSort),
         ),
         ...children,
         FlipBox(

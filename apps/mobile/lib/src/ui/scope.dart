@@ -101,6 +101,10 @@ class TaskActions {
   Future<void> sortOrder(BuildContext context, ListKeyDto list) =>
       showSortSheet(context, list);
 
+  /// Starred's "Change sort order" button.
+  Future<void> starredSortOrder(BuildContext context) =>
+      showStarredSortSheet(context);
+
   /// The "More options" button. Returns the list's key afterwards.
   Future<ListKeyDto?> listMenu(BuildContext context, ListKeyDto list) =>
       showListMenu(context, list);

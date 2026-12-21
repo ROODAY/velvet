@@ -18,8 +18,8 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
   Tasks has none. No adding there (a new task needs a list) and no dragging. Velvet's own (0.11.0).
 - Empty states (list, Starred): Google shows an illustration. Prio shows a stock icon in a tinted circle with the same
   title and body text. No artwork. Deliberate (branding/artwork).
-- Starred tab: Google has a sort button. Prio has none, because the engine's `SetListSort` is per list and Starred is a
-  cross-list view. Deliberate.
+- Starred tab: a sort button as in Google (Starred recently, Date, Deadline, Title; no My order, as there is no order
+  across lists), synced through the core's `SetStarredSort`. No list menu: Starred can't be renamed or deleted.
 - Drag and drop works inside one list only. Google also lets a row be dragged to another list's tab. Prio moves tasks
   between lists with the detail screen's "Move task to" sheet. Cost.
 - The reorderable list is lazy; rows that are not built yet have no estimated height, so a drag across a very long list

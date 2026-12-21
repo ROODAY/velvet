@@ -35,3 +35,30 @@ Future<void> showSortSheet(BuildContext context, ListKeyDto list) async {
     failed: (_) => showNote(messenger, 'Couldn\'t change the sort order'),
   );
 }
+
+/// "Sort by" for Starred: as a list's, without My order (there is no order
+/// across lists). The engine keeps the choice (`SetStarredSort`), synced.
+Future<void> showStarredSortSheet(BuildContext context) async {
+  final scope = VelvetScope.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  final current = scope.views.starred.sort;
+  final chosen = await showMenuSheet<SortModeDto>(
+    context,
+    header: 'Sort by',
+    // Its default first, then a list's order.
+    options: [
+      for (final (mode, label) in _sortLabels)
+        if (mode == SortModeDto.starredRecently) (mode, label),
+      for (final (mode, label) in _sortLabels)
+        if (mode != SortModeDto.myOrder && mode != SortModeDto.starredRecently)
+          (mode, label),
+    ],
+    selected: current,
+  );
+  if (chosen == null || chosen == current) return;
+  await runCommand(
+    scope,
+    CommandDto.setStarredSort(sort: chosen),
+    failed: (_) => showNote(messenger, 'Couldn\'t change the sort order'),
+  );
+}
