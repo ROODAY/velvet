@@ -138,6 +138,14 @@ pub(crate) fn named_entries(index: &Index) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// Every list as `(normalised name, key, display name)`, in list order.
+pub(crate) fn list_entries(index: &Index) -> Vec<(Norm, ListKey, String)> {
+    entries(index)
+        .into_iter()
+        .map(|e| (e.norm, e.key, e.name))
+        .collect()
+}
+
 /// The local calendar day of a task's date, in `tz`.
 pub(crate) fn when_date(when: &When, tz: Tz) -> NaiveDate {
     match when {
@@ -344,7 +352,7 @@ pub fn all_tasks(
 }
 
 /// The date group a day falls in; `none` is the group of tasks without one.
-fn group_heading(day: Option<NaiveDate>, today: NaiveDate, none: Heading) -> Heading {
+pub(crate) fn group_heading(day: Option<NaiveDate>, today: NaiveDate, none: Heading) -> Heading {
     match day {
         None => none,
         Some(d) if d < today => Heading::Past,

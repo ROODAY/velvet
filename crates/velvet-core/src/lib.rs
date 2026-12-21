@@ -1,6 +1,7 @@
 //! Velvet core: domain rules and engine over TaskChampion.
 
 pub mod account;
+pub mod agenda;
 mod current;
 pub mod engine;
 pub mod error;
