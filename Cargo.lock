@@ -2792,6 +2792,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "ts-rs",
+ "unicode-normalization",
  "uuid",
  "velvet-core",
  "wasm-bindgen",

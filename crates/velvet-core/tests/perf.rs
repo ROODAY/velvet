@@ -11,6 +11,7 @@ use uuid::Uuid;
 use velvet_core::engine::{Command, Engine, EngineConfig};
 use velvet_core::order::key_between;
 use velvet_core::record::{write_list_fields, write_task_fields};
+use velvet_core::search::{SearchIn, SearchQuery, SearchStatus, search};
 use velvet_core::store::Store;
 use velvet_core::views::list_view;
 use velvet_core::{
@@ -249,6 +250,32 @@ async fn perf_5000_tasks() {
     let view = time_view(now);
     // Not a budget: how the cost grows for repeats nobody has touched for long.
     let view_2100 = time_view(velvet_core::test_support::now());
+    // Search over every list: a two-word query with the default filters, the
+    // same over completed tasks and details too, and one that matches every task.
+    let time_search = |text: &str, status, fields| {
+        let query = SearchQuery {
+            text: text.into(),
+            status,
+            fields,
+            lists: None,
+        };
+        let mut took = Vec::new();
+        let mut found = 0;
+        for _ in 0..6 {
+            let t = Instant::now();
+            let r = search(index, &query, now.date_naive(), now);
+            took.push(t.elapsed());
+            found = r.groups.iter().map(|g| g.count).sum();
+        }
+        (median(took.split_off(1)), found)
+    };
+    let (search_open, found_open) = time_search("number 12", SearchStatus::Open, SearchIn::Title);
+    let (search_both, found_both) =
+        time_search("number 12", SearchStatus::Both, SearchIn::TitleAndDetails);
+    let (search_all, found_all) =
+        time_search("task title", SearchStatus::Both, SearchIn::TitleAndDetails);
+    assert!(found_open > 0 && found_both > found_open);
+    assert_eq!(found_all, TASKS);
     drop(store);
 
     // Edit: one AddTask round-trip through the engine.
@@ -285,6 +312,18 @@ async fn perf_5000_tasks() {
         ms(view)
     );
     println!("the same in the year 2100: {:.2} ms", ms(view_2100));
+    println!(
+        "search, open titles ({found_open} found): {:.2} ms (budget 20)",
+        ms(search_open)
+    );
+    println!(
+        "search, all titles and details ({found_both} found): {:.2} ms (budget 20)",
+        ms(search_both)
+    );
+    println!(
+        "search matching every task ({found_all} found): {:.2} ms (budget 20)",
+        ms(search_all)
+    );
     println!("exec(AddTask) round-trip: {:.1} ms (budget 150)", ms(edit));
 
     #[cfg(debug_assertions)]
@@ -293,6 +332,9 @@ async fn perf_5000_tasks() {
     {
         assert!(ms(reopen) < 1500.0, "reopen over budget");
         assert!(ms(view) < 20.0, "list view over budget");
+        assert!(ms(search_open) < 20.0, "search over budget");
+        assert!(ms(search_both) < 20.0, "search over budget");
+        assert!(ms(search_all) < 20.0, "search over budget");
         assert!(ms(edit) < 150.0, "edit over budget");
     }
 }

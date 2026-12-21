@@ -20,6 +20,7 @@ pub mod rejoin;
 pub mod reminders;
 pub mod repeat;
 pub mod rotation;
+pub mod search;
 pub mod store;
 pub mod strength;
 pub mod successor;

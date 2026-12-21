@@ -10,6 +10,7 @@ use std::rc::Rc;
 use velvet_core::engine::{Command, Engine, EngineConfig};
 use velvet_core::join::JoinMode;
 use velvet_core::reminders;
+use velvet_core::search::SearchQuery;
 use velvet_core::sync::ServerUrl;
 use velvet_core::views;
 use velvet_core::{ListKey, TaskId, VelvetError};
@@ -163,6 +164,17 @@ impl VelvetWasm {
     pub fn starred_sorted(&self, today_str: String, now_ms: f64) -> Res<String> {
         to_json(&views::starred(
             &self.engine.snapshot(),
+            today(&today_str)?,
+            instant(now_ms)?,
+        ))
+    }
+
+    /// A `SearchResult` for a `SearchQuery`.
+    pub fn search(&self, query_json: String, today_str: String, now_ms: f64) -> Res<String> {
+        let query: SearchQuery = parse("search", &query_json)?;
+        to_json(&velvet_core::search::search(
+            &self.engine.snapshot(),
+            &query,
             today(&today_str)?,
             instant(now_ms)?,
         ))

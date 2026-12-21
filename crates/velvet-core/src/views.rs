@@ -36,15 +36,16 @@ fn norm_name(n: &str) -> Norm {
     (!t.is_empty()).then(|| t.to_lowercase())
 }
 
-struct Entry {
-    norm: Norm,
+pub(crate) struct Entry {
+    pub(crate) norm: Norm,
     key: ListKey,
     name: String,
     order: Option<String>,
-    sort: SortMode,
+    pub(crate) sort: SortMode,
 }
 
-fn entries(index: &Index) -> Vec<Entry> {
+/// Every list, in the lists' order.
+pub(crate) fn entries(index: &Index) -> Vec<Entry> {
     let mt = my_tasks_norm(index);
     let mut by_norm: HashMap<Norm, Entry> = HashMap::new();
     by_norm.insert(
@@ -147,7 +148,7 @@ pub(crate) fn when_date(when: &When, tz: Tz) -> NaiveDate {
 
 /// An open task kept out of the lists: one still waiting (`wait` after `now`;
 /// equal counts as passed), or one its series has moved past.
-fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
+pub(crate) fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
     let waiting = |t: &TaskRecord| {
         t.status == TaskStatus::Open
             && t.wait.is_some()
@@ -178,7 +179,7 @@ pub(crate) fn superseded(index: &Index, t: &TaskRecord) -> bool {
         && later_instances(index, t.id).any(|l| l.status != TaskStatus::Deleted)
 }
 
-fn summarize(e: &Entry, open_count: usize) -> ListSummary {
+pub(crate) fn summarize(e: &Entry, open_count: usize) -> ListSummary {
     ListSummary {
         key: e.key.clone(),
         name: e.name.clone(),
@@ -248,7 +249,12 @@ pub fn next_change(index: &Index, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
 }
 
 /// `t` is the task as it shows today (`current::shown`).
-fn item(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> TaskItem {
+pub(crate) fn item(
+    index: &Index,
+    t: &TaskRecord,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> TaskItem {
     TaskItem {
         id: t.id,
         title: t.title.clone(),
@@ -375,6 +381,43 @@ pub fn heading_label(h: &Heading, today: NaiveDate) -> String {
     }
 }
 
+/// The order of a list's top-level tasks in the list's sort `sort`.
+pub(crate) fn list_order(sort: SortMode, tz: Tz, a: &TaskRecord, b: &TaskRecord) -> Ordering {
+    match sort {
+        SortMode::MyOrder => my_order(a, b),
+        SortMode::Date => {
+            let da = a.when.as_ref().map(|d| when_instant(d, tz));
+            let db = b.when.as_ref().map(|d| when_instant(d, tz));
+            match (da, db) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+            .then_with(|| my_order(a, b))
+        }
+        SortMode::Deadline => match (a.deadline, b.deadline) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+        .then_with(|| my_order(a, b)),
+        SortMode::Title => a
+            .title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| my_order(a, b)),
+        SortMode::StarredRecently => match (a.starred_at, b.starred_at) {
+            (Some(x), Some(y)) => y.cmp(&x),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+        .then_with(|| my_order(a, b)),
+    }
+}
+
 fn entry_view(
     index: &Index,
     entry: &Entry,
@@ -421,44 +464,7 @@ fn entry_view(
     }
 
     let tz = index.tz;
-    match entry.sort {
-        SortMode::MyOrder => top.sort_by(|a, b| my_order(a, b)),
-        SortMode::Date => top.sort_by(|a, b| {
-            let da = a.when.as_ref().map(|d| when_instant(d, tz));
-            let db = b.when.as_ref().map(|d| when_instant(d, tz));
-            match (da, db) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-            .then_with(|| my_order(a, b))
-        }),
-        SortMode::Deadline => top.sort_by(|a, b| {
-            match (a.deadline, b.deadline) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-            .then_with(|| my_order(a, b))
-        }),
-        SortMode::Title => top.sort_by(|a, b| {
-            a.title
-                .to_lowercase()
-                .cmp(&b.title.to_lowercase())
-                .then_with(|| my_order(a, b))
-        }),
-        SortMode::StarredRecently => top.sort_by(|a, b| {
-            match (a.starred_at, b.starred_at) {
-                (Some(x), Some(y)) => y.cmp(&x),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-            .then_with(|| my_order(a, b))
-        }),
-    }
+    top.sort_by(|a, b| list_order(entry.sort, tz, a, b));
 
     let mut prev: Option<Heading> = None;
     let open = top
