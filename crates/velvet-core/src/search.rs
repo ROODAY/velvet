@@ -5,10 +5,11 @@ use crate::index::Index;
 use crate::model::*;
 use crate::views;
 use chrono::{DateTime, NaiveDate, Utc};
+use icu_casemap::CaseMapperBorrowed;
+use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use unicode_normalization::UnicodeNormalization;
 
 /// Which tasks a search looks at, by status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -85,31 +86,31 @@ fn is_accent(c: char) -> bool {
         | '\u{FE20}'..='\u{FE2F}')
 }
 
-/// Lowercase and without accents: NFD, the accents dropped, then NFC again
-/// (so "か" doesn't match inside "が"). "ß" is "ss" and a final sigma a
-/// sigma, so the usual spellings match.
+/// Lowercase and without accents. Full case folding first ("ß" is "ss", a
+/// final sigma a sigma, "ﬁ" is "fi"), then NFD, the accents dropped, and NFC
+/// again (so "か" doesn't match inside "が"). Folding first means accents it
+/// adds ("İ" folds to "i" plus a dot) are dropped too, and the result is NFC.
 fn fold(s: &str) -> Cow<'_, str> {
     if s.is_ascii() {
+        // Full case folding of ASCII is ASCII lowercase; NFD and NFC change nothing.
         if s.bytes().any(|b| b.is_ascii_uppercase()) {
             Cow::Owned(s.to_ascii_lowercase())
         } else {
             Cow::Borrowed(s)
         }
     } else {
-        let mut out = String::with_capacity(s.len());
-        for c in s
-            .nfd()
-            .filter(|c| !is_accent(*c))
-            .nfc()
-            .flat_map(char::to_lowercase)
-        {
-            match c {
-                'ß' => out.push_str("ss"),
-                'ς' => out.push('σ'),
-                c => out.push(c),
-            }
-        }
-        Cow::Owned(out)
+        const CASE: CaseMapperBorrowed<'static> = CaseMapperBorrowed::new();
+        const NFD: DecomposingNormalizerBorrowed<'static> =
+            DecomposingNormalizerBorrowed::new_nfd();
+        const NFC: ComposingNormalizerBorrowed<'static> = ComposingNormalizerBorrowed::new_nfc();
+        let folded = CASE.fold_string(s);
+        Cow::Owned(
+            NFC.normalize_iter(
+                NFD.normalize_iter(folded.chars())
+                    .filter(|c| !is_accent(*c)),
+            )
+            .collect(),
+        )
     }
 }
 
@@ -405,6 +406,42 @@ mod tests {
         );
         assert_eq!(titles(&idx, "strasse"), ["Straße"]);
         assert_eq!(titles(&idx, "οδος"), ["ΟΔΟΣ"]);
+    }
+
+    #[test]
+    fn ligatures_fold_to_their_letters() {
+        let idx = build(
+            vec![
+                task(1, "Oﬃce ﬁling", ListKey::MyTasks),
+                task(2, "office filing", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        let mut both = titles(&idx, "office fil");
+        both.sort();
+        assert_eq!(both, ["Oﬃce ﬁling", "office filing"]);
+        let mut both = titles(&idx, "ﬁl");
+        both.sort();
+        assert_eq!(both, ["Oﬃce ﬁling", "office filing"]);
+    }
+
+    #[test]
+    fn dotted_capital_i_folds_to_i_and_dotless_i_stays() {
+        // Full (not Turkish) folding: "İ" is "i" plus a dot, and the dot is
+        // dropped like an accent; "ı" has no folding, so it stays its own letter.
+        let idx = build(
+            vec![
+                task(1, "İstanbul", ListKey::MyTasks),
+                task(2, "Kılıç", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        assert_eq!(titles(&idx, "istanbul"), ["İstanbul"]);
+        assert_eq!(titles(&idx, "ISTANBUL"), ["İstanbul"]);
+        assert_eq!(titles(&idx, "kılıc"), ["Kılıç"]);
+        assert!(titles(&idx, "kilic").is_empty());
     }
 
     #[test]
