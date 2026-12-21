@@ -67,6 +67,28 @@ test("a second Ctrl+F in the search field is left to the browser", async ({ fres
   expect(await page.evaluate(() => (window as unknown as { __ctrlF: boolean[] }).__ctrlF)).toEqual([true, false]);
 });
 
+test("Ctrl+F in a task's editor saves what was typed, then opens search", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Buy milk");
+  const card = page.getByTestId("list-card").first();
+  await row(card, "Buy milk").getByTestId("task-title").click();
+  await expect(card.getByPlaceholder("Title")).toBeFocused();
+  await card.getByPlaceholder("Title").fill("Buy oat milk");
+  await page.keyboard.press("Control+f");
+  await expect(field(page)).toBeFocused();
+  await field(page).fill("milk");
+  await expect(titles(results(page))).toHaveText(["Buy oat milk"]);
+
+  // A new task's editor too.
+  await page.getByRole("button", { name: "Close search" }).click();
+  await page.getByTestId("list-card").first().getByRole("button", { name: "Add a task" }).click();
+  await page.keyboard.type("Fresh bread");
+  await page.keyboard.press("Control+f");
+  await expect(field(page)).toBeFocused();
+  await field(page).fill("bread");
+  await expect(titles(results(page))).toHaveText(["Fresh bread"]);
+});
+
 test("results follow typing, grouped by list, with a subtask's parent; the address keeps them through a reload", async ({ freshPage: page }) => {
   await openApp(page);
   const home = await addList(page, "Home");

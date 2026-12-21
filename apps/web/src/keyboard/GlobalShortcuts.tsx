@@ -25,8 +25,11 @@ export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
       const mod = e.ctrlKey || e.metaKey;
       // Ctrl+F opens search from anywhere, a field too; pressed again in search's own field, it is the browser's find.
       if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
-        if ((e.target as Element | null)?.id === SEARCH_FIELD_ID) return;
+        const target = e.target as Element | null;
+        if (target?.id === SEARCH_FIELD_ID) return;
         e.preventDefault();
+        // In a task's editor: leave it as Esc does, which saves (search may replace the page, and the editor with it).
+        if (target?.closest?.("[data-testid=task-editor]")) target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         openSearch();
         return;
       }
