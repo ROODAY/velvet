@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Badge, Box, IconButton, Menu, MenuItem, Typography, useTheme } from "@mui/material";
 import type { ListSummary } from "../core/generated/ListSummary";
 import { SearchBar } from "../search/SearchBar";
+import { searchKeys } from "../keyboard/platform";
 import { openSearch } from "../search/search";
 import { Icon } from "./Icon";
 import type { Route } from "./routes";
@@ -44,7 +45,7 @@ export function TopBar({ route, lists, onMenu, onShortcuts, onSettings, versions
       ) : (
         <>
           <Box sx={{ flex: 1 }} />
-          <IconButton aria-label="Search" title="Search (Ctrl+F)" onClick={openSearch}>
+          <IconButton aria-label="Search" title={`Search (${searchKeys()})`} onClick={openSearch}>
             <Icon name="search" />
           </IconButton>
         </>

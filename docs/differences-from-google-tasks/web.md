@@ -41,7 +41,7 @@ The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `app
 
 Google Tasks has no search, no agenda and no page for one list; its Starred has no sort. These follow Google's other apps.
 
-- **Search**: a search button in the top bar (and Ctrl+F) opens a field there, as in Google's other apps; the results replace the board, grouped by list. Filters (status, title or details, lists) are three small menus next to the field. The address is `/search?q=…`, so Back closes it. A second Ctrl+F in the field is the browser's find.
+- **Search**: a search button in the top bar (and Ctrl+F; Cmd+F on a Mac, where Ctrl+F in a text field moves the cursor) opens a field there, as in Google's other apps; the results replace the board, grouped by list. Filters (status, title or details, lists) are three small menus next to the field. The address is `/search?q=…`, so Back closes it. A second Ctrl+F (Cmd+F) in the field is the browser's find.
 - **Agenda**: every dated task by day, after Google Calendar's Schedule view, at `/agenda`. A task with a date and a deadline on different days shows on both.
 - **One list's page**: the Starred page's title is a menu of Starred and every list; each has its address (`/list/<name>`; a list named "." or ".." is `/list?name=..`, as browsers resolve those path segments). A card's title on the board opens its list's page.
 - **Starred's menu** has its sort (Starred recently, date, deadline, title), synced; nothing else.

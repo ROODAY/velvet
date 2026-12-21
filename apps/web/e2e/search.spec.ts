@@ -67,6 +67,33 @@ test("a second Ctrl+F in the search field is left to the browser", async ({ fres
   expect(await page.evaluate(() => (window as unknown as { __ctrlF: boolean[] }).__ctrlF)).toEqual([true, false]);
 });
 
+test("on a Mac only Cmd+F opens search: Ctrl+F is left to the text field; elsewhere only Ctrl+F", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Buy milk");
+  const card = page.getByTestId("list-card").first();
+  // Not a Mac: Cmd (Meta) does nothing.
+  await page.locator("body").press("Meta+f");
+  await expect(field(page)).toHaveCount(0);
+
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" });
+    Object.defineProperty(Navigator.prototype, "userAgentData", { get: () => ({ platform: "macOS" }) });
+  });
+  await page.reload();
+  await row(card, "Buy milk").getByTestId("task-title").click();
+  const title = card.getByPlaceholder("Title");
+  await expect(title).toBeFocused();
+  await page.keyboard.press("Control+f");
+  await expect(title).toBeFocused();
+  await expect(field(page)).toHaveCount(0);
+  await page.keyboard.press("Meta+f");
+  await expect(field(page)).toBeFocused();
+  await page.getByRole("button", { name: "Close search" }).click();
+  await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveAttribute("title", "Search (Cmd+F)");
+  await page.keyboard.press("Control+/");
+  await expect(page.getByRole("dialog").getByText("Cmd+F")).toBeVisible();
+});
+
 test("Ctrl+F in a task's editor saves what was typed, then opens search", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Buy milk");

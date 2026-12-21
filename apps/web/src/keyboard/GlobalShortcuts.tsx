@@ -4,6 +4,7 @@ import { undoLast } from "../state/undo";
 import { useHideUndo, useSnack } from "../tasks/Snackbar";
 import { SEARCH_FIELD_ID, closeSearch, leaveEditor, openSearch } from "../search/search";
 import { focusMainPanel, isTextEntry } from "./focus";
+import { isSearchKey } from "./platform";
 
 type Props = { onCreate(): void; onNewList(): void; onShortcuts(): void };
 
@@ -23,8 +24,9 @@ export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
       // A dialog or menu is open: its own keys win.
       if (document.querySelector(".MuiModal-root")) return;
       const mod = e.ctrlKey || e.metaKey;
-      // Ctrl+F opens search from anywhere, a field too; pressed again in search's own field, it is the browser's find.
-      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+      // Ctrl+F (Cmd+F on a Mac) opens search from anywhere, a field too; pressed again in search's own field, it is the
+      // browser's find.
+      if (isSearchKey(e)) {
         const target = e.target as Element | null;
         if (target?.id === SEARCH_FIELD_ID) return;
         e.preventDefault();
