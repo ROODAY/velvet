@@ -94,6 +94,7 @@ test("renaming a list on its page replaces the address; deleting it goes to the 
   await expect(page).toHaveURL(/\/\?test=1$/);
   await expect(titles(page)).toHaveText(["My Tasks"]);
   await expect(page.getByText("List not found")).toHaveCount(0);
+  await expect(page.getByText(/on another device/)).toHaveCount(0);
 });
 
 test("My Tasks renamed elsewhere while its page shows: the page follows the new name", async ({ freshPage: page }) => {
@@ -106,6 +107,26 @@ test("My Tasks renamed elsewhere while its page shows: the page follows the new 
   await expect(page).toHaveURL(/\/list\/Inbox\?test=1$/);
   await expect(titles(page)).toHaveText(["Inbox"]);
   await expect(rowTitles(cards(page))).toHaveText(["Inbox task"]);
+});
+
+test("a list renamed or deleted elsewhere while its page shows: the board, saying so", async ({ freshPage: page }) => {
+  await openApp(page);
+  const home = await addList(page, "Home");
+  const work = await addList(page, "Work");
+  const message = page.getByTestId("snackbar").filter({ hasText: "This list was renamed or deleted on another device" });
+  // Not through the page's own menu (another device, or Taskwarrior): only the lists know.
+  await page.goto("/list/Home?test=1");
+  await expect(titles(page)).toHaveText(["Home"]);
+  await exec(page, { RenameList: { list: home, name: "House" } });
+  await expect(page).toHaveURL(/\/\?test=1$/);
+  await expect(message).toBeVisible();
+  await expect(titles(page)).toHaveText(["My Tasks", "House", "Work"]);
+
+  await page.goto("/list/Work?test=1");
+  await expect(titles(page)).toHaveText(["Work"]);
+  await exec(page, { DeleteList: { list: work } });
+  await expect(page).toHaveURL(/\/\?test=1$/);
+  await expect(message).toBeVisible();
 });
 
 test("an address that names no list shows the board with \"List not found\"", async ({ freshPage: page }) => {

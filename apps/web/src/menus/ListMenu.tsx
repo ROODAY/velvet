@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { Box, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Typography } from "@mui/material";
+import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { SortMode } from "../core/generated/SortMode";
 import { Icon } from "../app/Icon";
+import { listId } from "../lib/listKey";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { useEngine } from "../state/EngineProvider";
@@ -16,6 +18,14 @@ const SORTS: [SortMode, string][] = [
   ["StarredRecently", "Starred recently"],
   ["Title", "Title"],
 ];
+
+/** Lists deleted from this tab's menus (by `listId`), so that a list's page tells them from lists gone on another device. */
+const deletedHere = new Set<string>();
+
+/** Whether the list was deleted from a menu here (then forgotten: a list of that name made later is another). */
+export function takeDeletedHere(key: ListKey): boolean {
+  return deletedHere.delete(listId(key));
+}
 
 /** Starred's ⋮ menu: only its sort. Not My order, as there is no order across lists; Starred can't be renamed or deleted. */
 export function StarredMenu({ sort }: { sort: SortMode }) {
@@ -167,6 +177,7 @@ export function ListMenu({ list, index, completedCount, onPrint, onRenamed }: Pr
           onClose={() => setDeleting(false)}
           onConfirm={() => {
             setDeleting(false);
+            deletedHere.add(listId(list.key));
             void run({ DeleteList: { list: list.key } });
           }}
         />

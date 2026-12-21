@@ -17,6 +17,7 @@ import { localTz, todayYmd } from "../lib/dateLabels";
 import { type ListName, listId } from "../lib/listKey";
 import { AgendaPage } from "../agenda/AgendaPage";
 import { SearchPage } from "../search/SearchPage";
+import { takeDeletedHere } from "../menus/ListMenu";
 import { useSnack } from "../tasks/Snackbar";
 import { findList } from "./route";
 import { navigate, type Route } from "./routes";
@@ -82,7 +83,8 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
 /**
  * A list's own page (`/list/<name>`): its full card, one wide card. The name matches ignoring case. A list renamed on its
  * page keeps it under the new name (`followRename` replaces the address, before the lists have the new name); one deleted
- * goes to the board; a name that matches no list on arrival shows the board with "List not found".
+ * there goes to the board; one renamed or deleted on another device goes to the board saying so; a name that matches no
+ * list on arrival shows the board with "List not found".
  */
 function ListPage({ name, lists }: { name: string; lists: ListSummary[] }) {
   const snack = useSnack();
@@ -107,6 +109,7 @@ function ListPage({ name, lists }: { name: string; lists: ListSummary[] }) {
     }
     // A named list's key is its name, so one renamed on another device looks deleted here too.
     if (was === null) snack("List not found");
+    else if (!takeDeletedHere(was.key)) snack("This list was renamed or deleted on another device");
     navigate({ page: "board" }, { replace: true });
   }, [found, name, lists, snack]);
   if (!found)
