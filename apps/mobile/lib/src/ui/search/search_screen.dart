@@ -6,6 +6,7 @@ import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../state/views.dart';
 import '../common/menu_sheet.dart';
+import '../home/held.dart';
 import '../home/task_row.dart';
 import '../scope.dart';
 import '../theme.dart';
@@ -26,6 +27,72 @@ const _fieldLabels = <(SearchInDto, String)>[
 
 String _labelOf<T>(List<(T, String)> labels, T value) =>
     labels.firstWhere((l) => l.$1 == value).$2;
+
+/// [next] with the open matches of [prev] whose task is [held] and missing
+/// from [next]'s open matches put back where they were (their group too if
+/// it went, and not also among the completed); the successors of held tasks
+/// hidden.
+SearchResultDto? _withHeld(
+  SearchResultDto? prev,
+  SearchResultDto? next,
+  Map<String, Held> held,
+) {
+  if (prev == null || next == null || held.isEmpty) return next;
+  final open = {
+    for (final g in next.groups)
+      for (final h in g.open) h.task.id,
+  };
+  bool kept(SearchHitDto h) =>
+      held.containsKey(h.task.id) && !open.contains(h.task.id);
+  final successors = successorsOf(held);
+  if (!prev.groups.any((g) => g.open.any(kept)) &&
+      !successors.any(open.contains)) {
+    return next;
+  }
+  final copies = {
+    for (final g in prev.groups)
+      for (final h in g.open)
+        if (kept(h)) h.task.id,
+  };
+  final before = {for (final g in prev.groups) g.list.key: g};
+  final now = {for (final g in next.groups) g.list.key: g};
+  final groups = <SearchGroupDto>[];
+  for (final g in keepInPlace(
+    prev.groups,
+    next.groups,
+    (g) => g.list.key,
+    (g) => g.open.any(kept),
+  )) {
+    final n = now[g.list.key];
+    final hits = [
+      for (final h in keepInPlace(
+        before[g.list.key]?.open ?? const <SearchHitDto>[],
+        n?.open ?? const <SearchHitDto>[],
+        (h) => h.task.id,
+        kept,
+      ))
+        if (!successors.contains(h.task.id)) h,
+    ];
+    final completed = [
+      for (final h in n?.completed ?? const <SearchHitDto>[])
+        if (!copies.contains(h.task.id)) h,
+    ];
+    if (hits.isEmpty && completed.isEmpty) continue;
+    groups.add(
+      SearchGroupDto(
+        list: (n ?? g).list,
+        count: (n ?? g).count,
+        open: hits,
+        completed: completed,
+      ),
+    );
+  }
+  return SearchResultDto(
+    groups: groups,
+    moreInCompleted: next.moreInCompleted,
+    moreInDetails: next.moreInDetails,
+  );
+}
 
 /// Full-screen search: the field at the top, the filters as chips under it,
 /// the matches grouped by list. The core searches; this screen only asks.
@@ -49,18 +116,31 @@ class _SearchScreenState extends State<SearchScreen> {
 
   /// The lists searched; null is every list.
   Set<ListKeyDto>? _lists;
+
+  /// The core's answer, and what is drawn: it with the held rows.
+  SearchResultDto? _found;
   SearchResultDto? _result;
+
+  /// The ids of the held tasks drawn.
+  Set<String> _copies = const {};
   ViewsController? _views;
+  HeldController? _held;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Results follow every change (a completed task, a sync).
     // Covered (the editor, a sheet), the field can't take focus, so coming
     // back doesn't focus it again and open the keyboard. Only opening search
     // does (autofocus).
     _focus.canRequestFocus = ModalRoute.of(context)?.isCurrent ?? true;
-    final views = VelvetScope.of(context).views;
+    final scope = VelvetScope.of(context);
+    // Rows completed here stay a moment, as in a list.
+    if (!identical(scope.held, _held)) {
+      _held?.removeListener(_heldChanged);
+      _held = scope.held..addListener(_heldChanged);
+    }
+    // Results follow every change (a completed task, a sync).
+    final views = scope.views;
     if (identical(views, _views)) return;
     _views?.removeListener(_run);
     _views = views..addListener(_run);
@@ -70,6 +150,7 @@ class _SearchScreenState extends State<SearchScreen> {
   void dispose() {
     _debounce?.cancel();
     _views?.removeListener(_run);
+    _held?.removeListener(_heldChanged);
     _field.dispose();
     _focus.dispose();
     super.dispose();
@@ -123,7 +204,30 @@ class _SearchScreenState extends State<SearchScreen> {
         result = null;
       }
     }
-    setState(() => _result = result);
+    _found = result;
+    setState(_merge);
+  }
+
+  void _heldChanged() {
+    if (mounted) setState(_merge);
+  }
+
+  void _merge() {
+    final found = _found;
+    _result = _withHeld(_result, found, _held!.held);
+    if (identical(_result, found) || found == null) {
+      _copies = const {};
+      return;
+    }
+    final open = {
+      for (final g in found.groups)
+        for (final h in g.open) h.task.id,
+    };
+    _copies = {
+      for (final g in _result!.groups)
+        for (final h in g.open)
+          if (!open.contains(h.task.id)) h.task.id,
+    };
   }
 
   void _filter(VoidCallback change) {
@@ -250,7 +354,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
                 children: [
                   for (final g in r.groups) ...[
-                    _GroupCard(group: g, color: cardColor(s)),
+                    _GroupCard(group: g, color: cardColor(s), held: _copies),
                     const SizedBox(height: 12),
                   ],
                 ],
@@ -425,9 +529,16 @@ class _NoMatch extends StatelessWidget {
 /// One list's matches as a card: its name and count, the open matches in
 /// the list's order, then the completed ones.
 class _GroupCard extends StatelessWidget {
-  const _GroupCard({required this.group, required this.color});
+  const _GroupCard({
+    required this.group,
+    required this.color,
+    required this.held,
+  });
 
   final SearchGroupDto group;
+
+  /// The tasks just completed here, kept a moment (see [TaskRow.held]).
+  final Set<String> held;
   final Color color;
 
   @override
@@ -479,6 +590,7 @@ class _GroupCard extends StatelessWidget {
                 key: ValueKey(h.task.id),
                 parentTitle: h.parentTitle,
                 openSubtasks: h.openSubtasks,
+                held: held.contains(h.task.id),
               ),
           ],
         ),

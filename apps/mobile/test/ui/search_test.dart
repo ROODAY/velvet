@@ -442,4 +442,35 @@ void main() {
       expect(engine.queries.last.lists, isNull);
     });
   });
+
+  testWidgets('a completed row stays a moment, then goes', (tester) async {
+    final engine = _engine()
+      ..searchResult = _found()
+      ..tasks['milk'] = _milk;
+    await _open(tester, engine);
+    await _type(tester, 'milk');
+    // The core no longer finds it once completed.
+    engine.searchResult = SearchResultDto(
+      groups: [
+        SearchGroupDto(
+          list: _mine,
+          count: 1,
+          open: [_found().groups.first.open[1]],
+          completed: const [],
+        ),
+        _found().groups[1],
+      ],
+      moreInCompleted: false,
+      moreInDetails: false,
+    );
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Milk run'), findsOneWidget);
+    expect(find.text('Task completed'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('Milk run'), findsNothing);
+    expect(find.text('Oat milk'), findsOneWidget);
+  });
 }

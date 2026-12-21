@@ -7,6 +7,7 @@ import '../scope.dart';
 import '../theme.dart';
 import 'chips.dart';
 import 'date_heading.dart';
+import 'held.dart';
 import 'task_row.dart';
 
 /// The Agenda tab: every open task with a date or a deadline, from every
@@ -55,34 +56,144 @@ class _NothingToday extends _Piece {
 }
 
 class _Row extends _Piece {
-  const _Row(this.row, {required this.past});
+  const _Row(this.row, {required this.past, required this.held});
   final AgendaRowDto row;
   final bool past;
+  final bool held;
 }
 
 class _End extends _Piece {
   const _End();
 }
 
-class _AgendaCard extends StatelessWidget {
+/// [next]'s days with the rows of [prev] whose task is [held] and missing
+/// from [next] put back where they were (a task's date and deadline rows
+/// both), their day too if it went; the successors of held tasks hidden.
+List<AgendaDayDto> _withHeld(
+  List<AgendaDayDto> prev,
+  List<AgendaDayDto> next,
+  Map<String, Held> held,
+) {
+  if (held.isEmpty) return next;
+  final inNext = {
+    for (final d in next)
+      for (final r in d.rows) r.task.id,
+  };
+  bool kept(AgendaRowDto r) =>
+      held.containsKey(r.task.id) && !inNext.contains(r.task.id);
+  final successors = successorsOf(held);
+  if (!prev.any((d) => d.rows.any(kept)) && !successors.any(inNext.contains)) {
+    return next;
+  }
+  final before = {for (final d in prev) d.heading: d.rows};
+  final now = {for (final d in next) d.heading: d.rows};
+  final days = keepInPlace(
+    prev,
+    next,
+    (d) => d.heading,
+    (d) => d.rows.any(kept),
+  );
+  final out = <AgendaDayDto>[];
+  for (final d in days) {
+    final rows = [
+      for (final r in keepInPlace(
+        before[d.heading] ?? const <AgendaRowDto>[],
+        now[d.heading] ?? const <AgendaRowDto>[],
+        (r) => '${r.kind.name}:${r.task.id}',
+        kept,
+      ))
+        if (!successors.contains(r.task.id)) r,
+    ];
+    // A day left with only a hidden successor goes; Today stays.
+    if (rows.isNotEmpty || d.heading is HeadingDto_Today) {
+      out.add(AgendaDayDto(heading: d.heading, rows: rows));
+    }
+  }
+  return out;
+}
+
+/// The agenda's card, with the rows just completed here held a moment (see
+/// [HeldController]).
+class _AgendaCard extends StatefulWidget {
   const _AgendaCard({required this.view, required this.today});
 
   final AgendaViewDto view;
   final String today;
 
+  @override
+  State<_AgendaCard> createState() => _AgendaCardState();
+}
+
+class _AgendaCardState extends State<_AgendaCard> {
+  HeldController? _held;
+
+  /// The days drawn: the agenda's, with the held rows.
+  List<AgendaDayDto> _days = const [];
+
+  /// The ids of the held tasks drawn.
+  Set<String> _copies = const {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final c = VelvetScope.of(context).held;
+    if (identical(_held, c)) return;
+    _held?.removeListener(_heldChanged);
+    _held = c..addListener(_heldChanged);
+    _merge();
+  }
+
+  @override
+  void didUpdateWidget(_AgendaCard old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.view, widget.view)) _merge();
+  }
+
+  @override
+  void dispose() {
+    _held?.removeListener(_heldChanged);
+    super.dispose();
+  }
+
+  void _heldChanged() => setState(_merge);
+
+  void _merge() {
+    final next = widget.view.days;
+    _days = _withHeld(_days, next, _held!.held);
+    if (identical(_days, next)) {
+      _copies = const {};
+      return;
+    }
+    final inNext = {
+      for (final d in next)
+        for (final r in d.rows) r.task.id,
+    };
+    _copies = {
+      for (final d in _days)
+        for (final r in d.rows)
+          if (!inNext.contains(r.task.id)) r.task.id,
+    };
+  }
+
   List<_Piece> _pieces() => [
     const _Top(),
-    for (final d in view.days) ...[
-      _Heading(headingLabel(d.heading, today)),
+    for (final d in _days) ...[
+      _Heading(headingLabel(d.heading, widget.today)),
       if (d.rows.isEmpty && d.heading is HeadingDto_Today)
         const _NothingToday(),
-      for (final r in d.rows) _Row(r, past: d.heading is HeadingDto_Past),
+      for (final r in d.rows)
+        _Row(
+          r,
+          past: d.heading is HeadingDto_Past,
+          held: _copies.contains(r.task.id),
+        ),
     ],
     const _End(),
   ];
 
   @override
   Widget build(BuildContext context) {
+    final today = widget.today;
     final s = Theme.of(context).colorScheme;
     final card = cardColor(s);
     const radius = Radius.circular(28);
@@ -116,11 +227,11 @@ class _AgendaCard extends StatelessWidget {
             ),
           ),
         ),
-        _Row(:final row, :final past) => Material(
+        _Row(:final row, :final past, :final held) => Material(
           // A task with a date and a deadline on other days is here twice.
           key: ValueKey('${row.kind.name}:${row.task.id}'),
           color: card,
-          child: AgendaRow(row, past: past, today: today),
+          child: AgendaRow(row, past: past, today: today, held: held),
         ),
         _End() => Material(
           color: card,
@@ -142,11 +253,15 @@ class AgendaRow extends StatelessWidget {
     super.key,
     required this.past,
     required this.today,
+    this.held = false,
   });
 
   final AgendaRowDto row;
   final bool past;
   final String today;
+
+  /// Just completed here, kept a moment (see [TaskRow.held]).
+  final bool held;
 
   @override
   Widget build(BuildContext context) {
@@ -180,6 +295,7 @@ class AgendaRow extends StatelessWidget {
       t,
       parentTitle: row.parentTitle,
       openSubtasks: row.openSubtasks,
+      held: held,
       prefix: deadlineRow ? 'Deadline' : null,
       prefixColor: !deadlineRow
           ? null

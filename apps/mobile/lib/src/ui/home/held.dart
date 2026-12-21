@@ -175,6 +175,43 @@ TaskNodeDto _withSubtasks(
   return TaskNodeDto(task: n.task, subtasks: subtasks, heading: n.heading);
 }
 
+/// [next] with the items of [prev] that are missing from it and [keep] put
+/// back where they were: each after the nearest earlier item of [prev] that
+/// is in [next] (first when none is). Items are matched by [key]. Returns
+/// [next] itself when nothing is put back. For the views whose rows aren't
+/// [TaskNodeDto]s (search, the agenda), a level at a time.
+List<T> keepInPlace<T>(
+  List<T> prev,
+  List<T> next,
+  Object Function(T) key,
+  bool Function(T) keep,
+) {
+  final inNext = {for (final n in next) key(n)};
+  final follow = <Object?, List<T>>{};
+  Object? anchor;
+  var any = false;
+  for (final p in prev) {
+    final k = key(p);
+    if (inNext.contains(k)) {
+      anchor = k;
+    } else if (keep(p)) {
+      (follow[anchor] ??= []).add(p);
+      any = true;
+    }
+  }
+  if (!any) return next;
+  return [
+    ...?follow[null],
+    for (final n in next) ...[n, ...?follow[key(n)]],
+  ];
+}
+
+/// The successors of [held]'s tasks: hidden while their task is held.
+Set<String> successorsOf(Map<String, Held> held) => {
+  for (final h in held.values)
+    if (h.successor != null) h.successor!,
+};
+
 const Map<String, Held> _none = {};
 
 /// The app's holds: tasks completed with their row's circle stay on screen

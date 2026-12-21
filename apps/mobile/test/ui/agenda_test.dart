@@ -391,6 +391,91 @@ void main() {
     expect(find.text('Task completed. Next: Tomorrow'), findsOneWidget);
   });
 
+  testWidgets('a completed task stays a moment, both its rows, then goes', (
+    tester,
+  ) async {
+    final engine = _engine();
+    await _openAgenda(tester, engine);
+    // Completed, the core leaves Trip out (both its rows).
+    final days = _agenda().days;
+    engine.agendaResult = AgendaViewDto(days: [days[0], days[1]]);
+    Finder trip = find.descendant(
+      of: find.byType(AgendaRow),
+      matching: find.textContaining('Trip'),
+    );
+    expect(trip, findsNWidgets(2));
+    final circle = find.descendant(
+      of: find.ancestor(of: trip.first, matching: find.byType(AgendaRow)),
+      matching: find.byIcon(Icons.radio_button_unchecked),
+    );
+    await tester.tap(circle);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(trip, findsNWidgets(2));
+    expect(find.text('Tomorrow'), findsOneWidget);
+    expect(find.text('Task completed'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(trip, findsNothing);
+    expect(find.text('Tomorrow'), findsNothing);
+    expect(find.textContaining('Call mum'), findsOneWidget);
+  });
+
+  testWidgets('a completed repeat stays a moment before its next one shows', (
+    tester,
+  ) async {
+    final water = item(
+      'Water plants',
+      id: 'water',
+      when: const WhenDto.allDay('2026-12-04'),
+      repeat: const RepeatRuleDto(
+        freq: FreqDto.daily,
+        interval: 1,
+        weekdays: [],
+        end: RepeatEndDto.never(),
+      ),
+    );
+    final next = item(
+      'Water plants',
+      id: 'water2',
+      when: const WhenDto.allDay('2026-12-05'),
+    );
+    final engine =
+        _engine(
+            agenda: AgendaViewDto(
+              days: [
+                AgendaDayDto(
+                  heading: const HeadingDto.today(),
+                  rows: [_row(water, day: '2026-12-04')],
+                ),
+              ],
+            ),
+          )
+          ..execResult = const CommandOutputDto.successor('water2')
+          ..tasks['water2'] = next;
+    await _openAgenda(tester, engine);
+    engine.agendaResult = AgendaViewDto(
+      days: [
+        const AgendaDayDto(heading: HeadingDto.today(), rows: []),
+        AgendaDayDto(
+          heading: const HeadingDto.tomorrow(),
+          rows: [_row(next, day: '2026-12-05')],
+        ),
+      ],
+    );
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('Water plants'), findsOneWidget);
+    expect(find.text('Tomorrow'), findsNothing);
+    expect(find.text('Nothing today'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Water plants'), findsOneWidget);
+    expect(find.text('Tomorrow'), findsOneWidget);
+    expect(find.text('Nothing today'), findsOneWidget);
+  });
+
   testWidgets('redraws on refresh (midnight, an engine change)', (
     tester,
   ) async {
