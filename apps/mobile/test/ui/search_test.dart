@@ -386,4 +386,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(field().hasFocus, isTrue);
   });
+
+  group('a chosen list renamed or deleted meanwhile', () {
+    final chores = summary('Chores', open: 1);
+
+    Finder chip(String label) => find.descendant(
+      of: find.byType(FilterChip),
+      matching: find.text(label),
+    );
+
+    Future<TestApp> pick(WidgetTester tester, FakeEngineApi engine) async {
+      _phone(tester);
+      final app = await pumpVelvet(tester, engine);
+      await tester.tap(find.byTooltip('Search'));
+      await tester.pumpAndSettle();
+      await _type(tester, 'milk');
+      await tester.tap(find.byTooltip('Lists'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Errands'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CheckboxListTile, 'Chores'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(chip('2 lists'), findsOneWidget);
+      return app;
+    }
+
+    FakeEngineApi three() => _engine()
+      ..listsResult = [_mine, _errands, chores]
+      ..views[chores.key] = view(chores);
+
+    testWidgets('one left: the chip names it', (tester) async {
+      final engine = three();
+      final app = await pick(tester, engine);
+      // Errands renamed: its key is gone.
+      final jobs = summary('Jobs', open: 1);
+      engine
+        ..listsResult = [_mine, jobs, chores]
+        ..views[jobs.key] = view(jobs);
+      app.views.refresh();
+      await tester.pumpAndSettle();
+      expect(chip('Chores'), findsOneWidget);
+      expect(chip('2 lists'), findsNothing);
+      expect(engine.queries.last.lists, [chores.key]);
+    });
+
+    testWidgets('none left: all lists', (tester) async {
+      final engine = three();
+      final app = await pick(tester, engine);
+      engine.listsResult = [_mine];
+      app.views.refresh();
+      await tester.pumpAndSettle();
+      expect(chip('All lists'), findsOneWidget);
+      expect(engine.queries.last.lists, isNull);
+    });
+  });
 }

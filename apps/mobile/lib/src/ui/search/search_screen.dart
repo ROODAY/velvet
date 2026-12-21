@@ -94,10 +94,21 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _run() {
     if (!mounted) return;
+    final scope = VelvetScope.of(context);
+    // A chosen list renamed or deleted meanwhile is no longer chosen; none
+    // left, or every list, is all lists (as in the sheet).
+    if (_lists case final chosen?) {
+      final keys = {for (final l in scope.views.lists) l.key};
+      final kept = chosen.where(keys.contains).toSet();
+      if (kept.isEmpty || kept.length == keys.length) {
+        _lists = null;
+      } else if (kept.length != chosen.length) {
+        _lists = kept;
+      }
+    }
     final text = _text.trim();
     SearchResultDto? result;
     if (text.isNotEmpty) {
-      final scope = VelvetScope.of(context);
       try {
         result = scope.engine.search(
           SearchQueryDto(
