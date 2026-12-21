@@ -360,4 +360,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Task completed. Next: Tomorrow'), findsOneWidget);
   });
+
+  testWidgets('back from the editor leaves the keyboard closed', (
+    tester,
+  ) async {
+    final engine = _engine()
+      ..searchResult = _found()
+      ..tasks['milk'] = _milk;
+    await _open(tester, engine);
+    FocusNode field() =>
+        tester.widget<EditableText>(find.byType(EditableText).first).focusNode;
+    // Opening search focuses the field.
+    expect(field().hasFocus, isTrue);
+    await _type(tester, 'milk');
+    await tester.tap(find.text('Milk run'));
+    await tester.pumpAndSettle();
+    expect(find.text('Search tasks'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Milk run'), findsOneWidget);
+    expect(field().hasFocus, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+    // A tap on the field still focuses it.
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(field().hasFocus, isTrue);
+  });
 }

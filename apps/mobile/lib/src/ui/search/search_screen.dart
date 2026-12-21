@@ -39,6 +39,7 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   final _field = TextEditingController();
+  final _focus = FocusNode();
   Timer? _debounce;
 
   /// The text searched for: the field's, once typing pauses.
@@ -55,6 +56,10 @@ class _SearchScreenState extends State<SearchScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Results follow every change (a completed task, a sync).
+    // Covered (the editor, a sheet), the field can't take focus, so coming
+    // back doesn't focus it again and open the keyboard. Only opening search
+    // does (autofocus).
+    _focus.canRequestFocus = ModalRoute.of(context)?.isCurrent ?? true;
     final views = VelvetScope.of(context).views;
     if (identical(views, _views)) return;
     _views?.removeListener(_run);
@@ -66,6 +71,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _debounce?.cancel();
     _views?.removeListener(_run);
     _field.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -168,6 +174,7 @@ class _SearchScreenState extends State<SearchScreen> {
         titleSpacing: 0,
         title: TextField(
           controller: _field,
+          focusNode: _focus,
           autofocus: true,
           textInputAction: TextInputAction.search,
           onChanged: _typed,
