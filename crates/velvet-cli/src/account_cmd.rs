@@ -1702,8 +1702,8 @@ pub async fn taskwarrior(dir: &Path, json: bool, print: bool, yes: bool) -> Resu
         .await
         .map_err(|e| s.err(dir, e))?;
     let settings = taskwarrior::settings(&s.server, &t.token, &client_id.to_string(), &key);
-    let existing_filter = task_all_filter();
-    let taskrc_text = settings.taskrc_with(existing_filter.as_deref());
+    let taskrc_text =
+        settings.taskrc_with(|report| version.as_ref().and_then(|_| task_report_filter(report)));
     let path = dir.join(files::TASKWARRIOR_RC_FILE);
     // With `--print`, a `taskwarrior.rc` already here gets the new token
     // too (one token per CLI), so the local Taskwarrior keeps working.
@@ -1790,11 +1790,12 @@ fn task_version() -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// The user's own `report.all.filter`, from `task _get rc.report.all.filter`
-/// (which reads the same `$TASKRC`). `None` when it can't be read.
-fn task_all_filter() -> Option<String> {
+/// The filter in place for `report`, from `task _get rc.report.<report>.filter`
+/// (which reads the same `$TASKRC`): the user's own or Taskwarrior's
+/// default. `None` when it can't be read.
+fn task_report_filter(report: &str) -> Option<String> {
     let out = std::process::Command::new("task")
-        .args(["_get", "rc.report.all.filter"])
+        .args(["_get", &format!("rc.report.{report}.filter")])
         .stdin(std::process::Stdio::null())
         .output()
         .ok()

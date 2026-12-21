@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../account/account_service.dart';
 import '../account/signin.dart';
@@ -12,6 +13,7 @@ import '../state/secret_store.dart';
 import '../state/settings.dart';
 import '../state/sync_controller.dart';
 import '../state/views.dart';
+import '../util/date_labels.dart';
 import 'common/run_command.dart';
 import 'common/undo_snackbar.dart';
 import 'device_io.dart';
@@ -26,18 +28,24 @@ import 'task/add_task_sheet.dart';
 class TaskActions {
   const TaskActions();
 
-  /// Complete, then "Task completed" with Undo. With [hold] (the row's
-  /// circle) the row stays a moment first (see [HeldController]); not with
-  /// reduced motion.
+  /// Complete, then "Task completed" with Undo ("3 tasks completed" for a
+  /// parent with two open subtasks, "Task completed. Next: Tomorrow" for a
+  /// repeat). With [hold] (the row's circle) the row stays a moment first
+  /// (see [HeldController]); not with reduced motion.
+  /// [openSubtasks] is what completing the task completes besides it, when
+  /// the caller knows (search, the agenda); else it is read from the list.
   Future<void> complete(
     BuildContext context,
     TaskItemDto task, {
     bool hold = false,
+    int? openSubtasks,
   }) async {
     final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final held = hold && !reduceMotion(context) ? scope.held : null;
     held?.hold(task, null);
+    // Read before the views refresh without it.
+    final subtasks = openSubtasks ?? _openSubtasks(scope, task);
     final out = await runCommand(
       scope,
       CommandDto.complete(id: task.id),
@@ -48,10 +56,40 @@ class TaskActions {
       return;
     }
     // A repeating task's next occurrence waits for the row to go.
+    var next = '';
     if (out case CommandOutputDto_Successor(:final field0?)) {
       held?.hold(task, field0);
+      // Only for the message: without it, the task is completed all the same.
+      try {
+        final when = scope.engine.task(field0)?.when;
+        if (when != null) next = nextLabel(when, scope.clock.now(), tz.local);
+      } on VelvetException {
+        // "Task completed" then.
+      }
     }
-    showUndoSnackbar(messenger, 'Task completed', () => undo(scope, messenger));
+    showUndoSnackbar(
+      messenger,
+      next.isNotEmpty
+          ? 'Task completed. $next'
+          : subtasks > 0
+          ? '${1 + subtasks} tasks completed'
+          : 'Task completed',
+      () => undo(scope, messenger),
+    );
+  }
+
+  /// [task]'s open subtasks, as its list's view counts them: waiting ones and
+  /// ones in other lists too (0 for a subtask, or when the list can't be
+  /// read).
+  static int _openSubtasks(VelvetScope scope, TaskItemDto task) {
+    try {
+      for (final n in scope.views.viewOf(task.list).open) {
+        if (n.task.id == task.id) return n.openSubtasks;
+      }
+    } on VelvetException {
+      // The list is gone: the message just says "Task completed".
+    }
+    return 0;
   }
 
   /// A completed task's filled tick.
@@ -100,6 +138,10 @@ class TaskActions {
   /// The "Change sort order" button.
   Future<void> sortOrder(BuildContext context, ListKeyDto list) =>
       showSortSheet(context, list);
+
+  /// Starred's "Change sort order" button.
+  Future<void> starredSortOrder(BuildContext context) =>
+      showStarredSortSheet(context);
 
   /// The "More options" button. Returns the list's key afterwards.
   Future<ListKeyDto?> listMenu(BuildContext context, ListKeyDto list) =>

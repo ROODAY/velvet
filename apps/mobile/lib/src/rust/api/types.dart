@@ -9,7 +9,95 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `instant`, `invalid`, `opt`, `parse_date`, `parse_task_id`, `parse_tz`, `parse_uuid`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+
+class AgendaDayDto {
+  final HeadingDto heading;
+  final List<AgendaRowDto> rows;
+
+  const AgendaDayDto({required this.heading, required this.rows});
+
+  @override
+  int get hashCode => heading.hashCode ^ rows.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AgendaDayDto &&
+          runtimeType == other.runtimeType &&
+          heading == other.heading &&
+          rows == other.rows;
+}
+
+/// What puts a row on its day: the task's date, or its deadline (on a day
+/// other than its date's).
+enum AgendaKindDto { date, deadline }
+
+/// One task on one day. `day` is `YYYY-MM-DD` (rows under Past keep theirs).
+/// `has_subtasks` and `open_subtasks` as on [`SearchHitDto`].
+class AgendaRowDto {
+  final AgendaKindDto kind;
+  final String day;
+  final TaskItemDto task;
+  final ListKeyDto list;
+  final String listName;
+  final String? parentTitle;
+  final bool hasSubtasks;
+  final int openSubtasks;
+
+  const AgendaRowDto({
+    required this.kind,
+    required this.day,
+    required this.task,
+    required this.list,
+    required this.listName,
+    this.parentTitle,
+    required this.hasSubtasks,
+    required this.openSubtasks,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      day.hashCode ^
+      task.hashCode ^
+      list.hashCode ^
+      listName.hashCode ^
+      parentTitle.hashCode ^
+      hasSubtasks.hashCode ^
+      openSubtasks.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AgendaRowDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          day == other.day &&
+          task == other.task &&
+          list == other.list &&
+          listName == other.listName &&
+          parentTitle == other.parentTitle &&
+          hasSubtasks == other.hasSubtasks &&
+          openSubtasks == other.openSubtasks;
+}
+
+/// Past (if anything has passed), Today (always) and each later day with rows.
+class AgendaViewDto {
+  final List<AgendaDayDto> days;
+
+  const AgendaViewDto({required this.days});
+
+  @override
+  int get hashCode => days.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AgendaViewDto &&
+          runtimeType == other.runtimeType &&
+          days == other.days;
+}
 
 /// The error every fallible bridge function returns. `kind` is
 /// `VelvetError::kind()`. `code` tells refusals apart (as the web's error
@@ -56,6 +144,10 @@ sealed class CommandDto with _$CommandDto {
     required ListKeyDto list,
     required SortModeDto sort,
   }) = CommandDto_SetListSort;
+
+  /// Not `MyOrder`: there is no order across lists.
+  const factory CommandDto.setStarredSort({required SortModeDto sort}) =
+      CommandDto_SetStarredSort;
   const factory CommandDto.addTask(NewTaskDto field0) = CommandDto_AddTask;
   const factory CommandDto.updateTask({
     required String id,
@@ -673,6 +765,129 @@ class RepeatRuleDto {
           end == other.end;
 }
 
+/// The matches in one list: `count` is open and completed together.
+class SearchGroupDto {
+  final ListSummaryDto list;
+  final int count;
+  final List<SearchHitDto> open;
+  final List<SearchHitDto> completed;
+
+  const SearchGroupDto({
+    required this.list,
+    required this.count,
+    required this.open,
+    required this.completed,
+  });
+
+  @override
+  int get hashCode =>
+      list.hashCode ^ count.hashCode ^ open.hashCode ^ completed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchGroupDto &&
+          runtimeType == other.runtimeType &&
+          list == other.list &&
+          count == other.count &&
+          open == other.open &&
+          completed == other.completed;
+}
+
+/// A matching task; `parent_title` on a subtask. `has_subtasks`: it has
+/// subtasks (open or completed, in any list), so it can't repeat;
+/// `open_subtasks`: the open ones, which completing it completes too.
+class SearchHitDto {
+  final TaskItemDto task;
+  final String? parentTitle;
+  final bool hasSubtasks;
+  final int openSubtasks;
+
+  const SearchHitDto({
+    required this.task,
+    this.parentTitle,
+    required this.hasSubtasks,
+    required this.openSubtasks,
+  });
+
+  @override
+  int get hashCode =>
+      task.hashCode ^
+      parentTitle.hashCode ^
+      hasSubtasks.hashCode ^
+      openSubtasks.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchHitDto &&
+          runtimeType == other.runtimeType &&
+          task == other.task &&
+          parentTitle == other.parentTitle &&
+          hasSubtasks == other.hasSubtasks &&
+          openSubtasks == other.openSubtasks;
+}
+
+enum SearchInDto { title, titleAndDetails }
+
+/// What to search for. `lists` null is every list.
+class SearchQueryDto {
+  final String text;
+  final SearchStatusDto status;
+  final SearchInDto fields;
+  final List<ListKeyDto>? lists;
+
+  const SearchQueryDto({
+    required this.text,
+    required this.status,
+    required this.fields,
+    this.lists,
+  });
+
+  @override
+  int get hashCode =>
+      text.hashCode ^ status.hashCode ^ fields.hashCode ^ lists.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchQueryDto &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          status == other.status &&
+          fields == other.fields &&
+          lists == other.lists;
+}
+
+/// The groups in the lists' order, and whether widening the status or the
+/// fields would find more.
+class SearchResultDto {
+  final List<SearchGroupDto> groups;
+  final bool moreInCompleted;
+  final bool moreInDetails;
+
+  const SearchResultDto({
+    required this.groups,
+    required this.moreInCompleted,
+    required this.moreInDetails,
+  });
+
+  @override
+  int get hashCode =>
+      groups.hashCode ^ moreInCompleted.hashCode ^ moreInDetails.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchResultDto &&
+          runtimeType == other.runtimeType &&
+          groups == other.groups &&
+          moreInCompleted == other.moreInCompleted &&
+          moreInDetails == other.moreInDetails;
+}
+
+enum SearchStatusDto { open, completed, both }
+
 /// `GET info`. `signup` is `closed`, `invite` or `open`.
 class ServerInfoDto {
   final String signup;
@@ -837,6 +1052,27 @@ class SignedInDto {
 
 enum SortModeDto { myOrder, date, deadline, starredRecently, title }
 
+/// Starred in its sort (never My order); Date and Deadline set headings.
+class StarredViewDto {
+  final SortModeDto sort;
+
+  /// Flat: `subtasks` is always empty.
+  final List<TaskNodeDto> open;
+
+  const StarredViewDto({required this.sort, required this.open});
+
+  @override
+  int get hashCode => sort.hashCode ^ open.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StarredViewDto &&
+          runtimeType == other.runtimeType &&
+          sort == other.sort &&
+          open == other.open;
+}
+
 /// How guessable a password is: `score` 0 to 4.
 class StrengthDto {
   final int score;
@@ -958,13 +1194,32 @@ class TaskNodeDto {
   final TaskItemDto task;
   final List<TaskItemDto> subtasks;
 
+  /// The open subtasks completing it completes too: those in `subtasks`,
+  /// and also waiting ones and ones in other lists.
+  final int openSubtasks;
+
+  /// It has a subtask that isn't deleted (open or completed, in any list),
+  /// so it can't repeat.
+  final bool hasSubtasks;
+
   /// Set on the first node of each date group (Date and Deadline sorts).
   final HeadingDto? heading;
 
-  const TaskNodeDto({required this.task, required this.subtasks, this.heading});
+  const TaskNodeDto({
+    required this.task,
+    required this.subtasks,
+    required this.openSubtasks,
+    required this.hasSubtasks,
+    this.heading,
+  });
 
   @override
-  int get hashCode => task.hashCode ^ subtasks.hashCode ^ heading.hashCode;
+  int get hashCode =>
+      task.hashCode ^
+      subtasks.hashCode ^
+      openSubtasks.hashCode ^
+      hasSubtasks.hashCode ^
+      heading.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -973,6 +1228,8 @@ class TaskNodeDto {
           runtimeType == other.runtimeType &&
           task == other.task &&
           subtasks == other.subtasks &&
+          openSubtasks == other.openSubtasks &&
+          hasSubtasks == other.hasSubtasks &&
           heading == other.heading;
 }
 

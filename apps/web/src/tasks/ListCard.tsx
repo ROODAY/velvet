@@ -2,11 +2,11 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
-import type { Command } from "../core/generated/Command";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { Heading } from "../core/generated/Heading";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
+import type { SortMode } from "../core/generated/SortMode";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { TaskNode } from "../core/generated/TaskNode";
 import { Icon } from "../app/Icon";
@@ -15,7 +15,7 @@ import { SortableRow } from "../dnd/SortableRow";
 import { focusSidebar, requestFocus, useRestoreFocus } from "../keyboard/focus";
 import { type ListName, listId } from "../lib/listKey";
 import { keyMove } from "../lib/moves";
-import { ListMenu } from "../menus/ListMenu";
+import { ListMenu, StarredMenu } from "../menus/ListMenu";
 import { type Held, idsOf, withHeld } from "../motion/held";
 import { useHeldStore } from "../motion/HeldProvider";
 import { useFlip } from "../motion/useFlip";
@@ -24,8 +24,10 @@ import "../print.css";
 import { viewsLoaded } from "../state/EngineProvider";
 import type { RunMove } from "../state/useMoves";
 import { useRun } from "../state/useRun";
+import { CardSwitcher, CardTitleLink, followRename } from "./CardTitle";
 import { CompletedSection } from "./CompletedSection";
 import { DateHeading } from "./DateHeading";
+import { editPatch } from "./editPatch";
 import { EmptyState } from "./EmptyState";
 import { TaskEditor, type EditorValues, type SaveHow } from "./TaskEditor";
 import { type RowActions, TaskRow } from "./TaskRow";
@@ -37,7 +39,7 @@ type NewEditor = { kind: "new"; key: number; parent: string | null; /** The list
 type Editing = NewEditor | { kind: "edit"; id: string } | null;
 
 type CardEntry = Entry &
-  ({ kind: "heading"; heading: Heading } | { kind: "new"; editor: NewEditor } | { kind: "task"; item: TaskItem; depth: 0 | 1; subtasks: number; /** Of its siblings. */ first: boolean });
+  ({ kind: "heading"; heading: Heading } | { kind: "new"; editor: NewEditor } | { kind: "task"; item: TaskItem; depth: 0 | 1; subtasks: number; hasSubtasks: boolean; /** Of its siblings. */ first: boolean });
 const HEADING_HEIGHT = 34;
 const EDITOR_HEIGHT = 160;
 
@@ -57,6 +59,10 @@ type Props = {
   tz: string;
   /** This card's list, for its menu; absent on the Starred card, which has no list menu. */
   summary?: ListSummary;
+  /** The single-list page (`/starred`, `/list/<name>`): the title switches between the pages, and the card doesn't move. */
+  page?: boolean;
+  /** Starred's sort, for its menu (the Starred card only). */
+  starredSort?: SortMode;
   /** Keyboard list moves, decided by the board (it knows which cards are shown). */
   onMoveList?(key: ListKey, action: ListMove): void;
   /** Makes a move and shows it at once; none on the Starred card, whose tasks don't move. */
@@ -70,13 +76,13 @@ export type ListMove = "up" | "down" | "top" | "bottom";
  * the memoised content. Memoised itself, so every prop must keep its identity between draws.
  */
 export const ListCard = memo(function ListCard(props: Props) {
-  const { title, list, starred = false, summary } = props;
+  const { title, list, starred = false, summary, page = false } = props;
   const drag = useDragState();
   const cid = starred ? "starred" : listId(list);
   const card = useRef<HTMLElement | null>(null);
   useRestoreFocus(`card:${cid}`, () => card.current?.querySelector<HTMLElement>("[data-card-header]") ?? null);
 
-  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, isDragging, isOver: sortOver } = useSortable({ id: `card:${cid}`, disabled: !summary, data: { type: "card", card: cid, key: list, name: title } });
+  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, isDragging, isOver: sortOver } = useSortable({ id: `card:${cid}`, disabled: !summary || page, data: { type: "card", card: cid, key: list, name: title } });
   const { setNodeRef: setDropRef, isOver: dropOver } = useDroppable({ id: `drop:${cid}`, disabled: !summary, data: { type: "cardDrop", card: cid } });
   const setCardRef = (el: HTMLElement | null) => {
     card.current = el;
@@ -96,7 +102,7 @@ export const ListCard = memo(function ListCard(props: Props) {
       // where it is, faded, while a chip with its name follows the pointer (`ListDragFeedback`).
       onPointerDown={(e) => {
         const at = e.target as Element;
-        if (summary && at.closest("[data-card-header]") && !at.closest("button")) listeners?.onPointerDown?.(e);
+        if (summary && !page && at.closest("[data-card-header]") && !at.closest("button")) listeners?.onPointerDown?.(e);
       }}
       sx={(t) => ({
         position: "relative",
@@ -116,7 +122,7 @@ export const ListCard = memo(function ListCard(props: Props) {
         "&:hover .card-handle": { opacity: 1 },
       })}
     >
-      {summary && (
+      {summary && !page && (
         <Box
           ref={setActivatorNodeRef}
           {...listeners}
@@ -136,7 +142,7 @@ export const ListCard = memo(function ListCard(props: Props) {
 type ContentProps = Props & { cid: string; card: RefObject<HTMLElement | null> };
 
 /** The card's header, tasks and editors. */
-const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, onMoveList, move, cid, card }: ContentProps) {
+const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, page = false, starredSort, onMoveList, move, cid, card }: ContentProps) {
   const run = useRun();
   const [editing, setEditing] = useState<Editing>(null);
   // Editors left with Enter whose save isn't done, newest first. One whose save failed stays, with its text.
@@ -249,13 +255,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   };
 
   const saveEdit = async (item: TaskItem, v: EditorValues, base: EditorValues, how: SaveHow): Promise<boolean> => {
-    // Only what the user changed since the editor opened; fields that changed elsewhere (sync) stay as they are.
-    const patch: Extract<Command, { UpdateTask: unknown }>["UpdateTask"]["patch"] = {};
-    if (v.title !== base.title) patch.title = v.title;
-    if (v.details !== base.details) patch.details = v.details;
-    if (JSON.stringify(v.when) !== JSON.stringify(base.when)) patch.when = v.when;
-    if (v.deadline !== base.deadline) patch.deadline = v.deadline;
-    if (JSON.stringify(v.repeat) !== JSON.stringify(base.repeat)) patch.repeat = v.repeat;
+    const patch = editPatch(v, base);
     if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } })) === undefined) return false;
     await viewsLoaded(); // closed sooner, the row would show the old values for a moment
     const justSaved = (e: NonNullable<Editing>) => e.kind === "edit" && e.id === item.id;
@@ -336,16 +336,18 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
 
   const newEditors = (parent: string | null): CardEntry[] =>
     [...(editing?.kind === "new" ? [editing] : []), ...left].filter((e) => e.parent === parent).map((editor) => ({ key: `new-${editor.key}`, estimate: EDITOR_HEIGHT, kind: "new", editor }));
-  const taskEntry = (item: TaskItem, depth: 0 | 1, subtasks: number, first: boolean): CardEntry => ({ key: item.id, estimate: rowHeight(item), kind: "task", item, depth, subtasks, first });
+  const taskEntry = (item: TaskItem, depth: 0 | 1, subtasks: number, hasSubtasks: boolean, first: boolean): CardEntry => ({ key: item.id, estimate: rowHeight(item), kind: "task", item, depth, subtasks, hasSubtasks, first });
   // One flat list, so that a row keeps its state and focus when it changes depth, and an editor its text when it moves
   // from `editing` to `left`.
   const entries: CardEntry[] = [
     ...newEditors(null),
     ...rows.flatMap((node, i) => [
       ...(node.heading !== null ? [{ key: `heading:${JSON.stringify(node.heading)}`, estimate: HEADING_HEIGHT, kind: "heading" as const, heading: node.heading }] : []),
-      taskEntry(node.task, 0, node.subtasks.length, i === 0),
+      // The core's counts, not the subtasks shown under it (Starred shows none; waiting ones and ones in other lists are
+      // left out): every open subtask completing it completes, and any not deleted (completed too) blocks Repeat.
+      taskEntry(node.task, 0, node.open_subtasks, node.has_subtasks, i === 0),
       ...newEditors(node.task.id),
-      ...shown(node).map((s, j) => taskEntry(s, 1, 0, j === 0)),
+      ...shown(node).map((s, j) => taskEntry(s, 1, 0, false, j === 0)),
     ]),
   ];
   // Drawn even when scrolled away: what is edited or dragged, the tab stop with its neighbours (the arrow keys go there),
@@ -371,9 +373,9 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         />
       );
     }
-    const { item, depth, subtasks, first } = e;
+    const { item, depth, subtasks, hasSubtasks, first } = e;
     if (editingId === item.id)
-      return <TaskEditor initial={item} isSubtask={depth === 1} hasSubtasks={subtasks > 0 || completed.some((c) => c.parent === item.id)} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => closeIf((x) => x.kind === "edit" && x.id === item.id, item.id)} />;
+      return <TaskEditor initial={item} isSubtask={depth === 1} hasSubtasks={hasSubtasks} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => closeIf((x) => x.kind === "edit" && x.id === item.id, item.id)} />;
     return (
       <Row
         item={item}
@@ -402,11 +404,13 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         onKeyDown={onHeaderKey}
         sx={{ display: "flex", alignItems: "center", pl: 2, pr: 0.5, height: 52, outline: "none", "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}
       >
-        <Typography component="h2" data-testid="card-title" sx={{ flex: 1, fontSize: 16, minWidth: 0, overflowWrap: "anywhere" }}>
-          {title}
+        <Typography component="h2" data-testid={page ? undefined : "card-title"} sx={{ flex: 1, fontSize: 16, minWidth: 0, overflowWrap: "anywhere" }}>
+          {page ? <CardSwitcher title={title} lists={lists} current={starred ? null : list} /> : summary ? <CardTitleLink name={title} /> : title}
         </Typography>
         {summary ? (
-          <ListMenu list={summary} index={lists.findIndex((l) => listId(l.key) === listId(summary.key))} completedCount={completed.length} onPrint={print} />
+          <ListMenu list={summary} index={lists.findIndex((l) => listId(l.key) === listId(summary.key))} completedCount={completed.length} onPrint={print} onRenamed={page ? followRename : undefined} />
+        ) : starredSort ? (
+          <StarredMenu sort={starredSort} />
         ) : (
           <IconButton aria-label="List options" disabled>
             <Icon name="more_vert" />

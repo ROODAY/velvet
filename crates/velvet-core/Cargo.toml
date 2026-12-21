@@ -33,6 +33,11 @@ serde_json = "1"
 base64 = "0.22"
 # The 24-word key form (BIP-39 English list, built in).
 bip39 = { version = "2.2.2", default-features = false, features = ["std"] }
+# Search folds case and accents ("cafe" finds "Café", "strasse" finds "Straße"): full
+# case folding, then NFD, the accents dropped, NFC. The ICU4X version url/idna pull in.
+icu_casemap = "2.4.0"
+# Without the default UTF-8/UTF-16 slice APIs (utf8_iter, utf16_iter): only `char` iterators are used.
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 getrandom = "0.4"
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 iana-time-zone = "0.1"

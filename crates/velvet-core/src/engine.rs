@@ -41,6 +41,10 @@ pub enum Command {
         list: ListKey,
         sort: SortMode,
     },
+    /// Not `MyOrder`: there is no order across lists.
+    SetStarredSort {
+        sort: SortMode,
+    },
     AddTask(NewTask),
     UpdateTask {
         id: TaskId,
@@ -1702,6 +1706,10 @@ async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<C
         }
         Command::SetListSort { list, sort } => {
             store.set_list_sort(&list, sort).await?;
+            O::Done
+        }
+        Command::SetStarredSort { sort } => {
+            store.set_starred_sort(sort).await?;
             O::Done
         }
         Command::AddTask(t) => O::Task(store.add_task(t).await?),

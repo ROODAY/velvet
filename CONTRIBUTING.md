@@ -65,7 +65,7 @@ Tests, from `apps/web`:
 Prerequisites: Flutter (the version in `apps/mobile/.fvmrc`, which CI uses and fvm reads), the Android SDK with an emulator image, and Rust.
 
 1. Start a sync server on the host: `cargo build -p velvet-server`, then `LISTEN=127.0.0.1:8080 DATA_DIR=<tmp> WEB_URL=http://web.test SIGNUP=open RATE_SIGNUP_PER_HOUR=100000 RATE_LOGIN_PER_MIN=100000 RATE_LOGIN_IP_PER_MIN=100000 RATE_PAIR_PER_MIN=100000 target/debug/velvet-server` (anyone may sign up; the raised limits are for `tool/e2e.sh`, which makes many accounts). The emulator reaches the host at `10.0.2.2:8080`, so sign up on the emulator with the server `http://10.0.2.2:8080`.
-2. Start an emulator (or plug in a device), then from `apps/mobile`: `flutter run`.
+2. Start an emulator (or plug in a device), then from `apps/mobile`: `flutter run`. Debug builds are `app.velvettasks.debug`, labelled "Velvet debug", and profile builds `app.velvettasks.profile` ("Velvet profile"). They install beside the released app (`app.velvettasks`) and keep their own data, so testing on your own phone leaves your real tasks alone.
 3. Sync, truthfully, because a setup code carries its server URL and the debug build allows cleartext HTTP only to `10.0.2.2`:
    - **Single device on the emulator:** choose "Create account" in the app and enter the server `http://10.0.2.2:8080`. This syncs the emulator with the local server only.
    - **Cross-device checks against a local server:** run `bash tool/e2e.sh <scenario>` (for example `smoke`). It is a test harness, not a pairing method: it signs up its own throwaway accounts, signs the CLI in, and hands the phone a setup code with its server moved to `10.0.2.2`.

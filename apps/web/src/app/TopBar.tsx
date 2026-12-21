@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { Badge, Box, IconButton, Menu, MenuItem, Typography, useTheme } from "@mui/material";
+import type { ListSummary } from "../core/generated/ListSummary";
+import { SearchBar } from "../search/SearchBar";
+import { searchKeys } from "../keyboard/platform";
+import { openSearch } from "../search/search";
 import { Icon } from "./Icon";
+import type { Route } from "./routes";
 import { SyncStatus } from "./SyncStatus";
 
 function Logo() {
@@ -20,9 +25,9 @@ function Logo() {
   );
 }
 
-type Props = { onMenu: () => void; onShortcuts: () => void; onSettings: () => void; /** The app and its server are on different versions: a dot on Settings, which says more. */ versionsDiffer: boolean };
+type Props = { route: Route; lists: ListSummary[]; onMenu: () => void; onShortcuts: () => void; onSettings: () => void; /** The app and its server are on different versions: a dot on Settings, which says more. */ versionsDiffer: boolean };
 
-export function TopBar({ onMenu, onShortcuts, onSettings, versionsDiffer }: Props) {
+export function TopBar({ route, lists, onMenu, onShortcuts, onSettings, versionsDiffer }: Props) {
   const [help, setHelp] = useState<HTMLElement | null>(null);
   return (
     <Box component="header" sx={{ height: 64, display: "flex", alignItems: "center", px: 1, gap: 0.5, flexShrink: 0 }}>
@@ -35,7 +40,16 @@ export function TopBar({ onMenu, onShortcuts, onSettings, versionsDiffer }: Prop
           Velvet
         </Typography>
       </Box>
-      <Box sx={{ flex: 1 }} />
+      {route.page === "search" ? (
+        <SearchBar text={route.text} filters={route.filters} lists={lists} />
+      ) : (
+        <>
+          <Box sx={{ flex: 1 }} />
+          <IconButton aria-label="Search" title={`Search (${searchKeys()})`} onClick={openSearch}>
+            <Icon name="search" />
+          </IconButton>
+        </>
+      )}
       <IconButton aria-label="Support" aria-haspopup="menu" onClick={(e) => setHelp(e.currentTarget)}>
         <Icon name="help" />
       </IconButton>

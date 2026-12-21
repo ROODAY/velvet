@@ -15,8 +15,15 @@ class ViewsController extends ChangeNotifier {
   final Clock _clock;
   late String today;
   List<ListSummaryDto> lists = const [];
-  List<TaskItemDto> starred = const [];
+  StarredViewDto starred = const StarredViewDto(
+    sort: SortModeDto.starredRecently,
+    open: [],
+  );
   final Map<ListKeyDto, ListViewDto> _cache = {};
+  AgendaViewDto? _agenda;
+
+  /// The agenda, fetched when first read after each refresh.
+  AgendaViewDto get agenda => _agenda ??= _engine.agenda(today);
   StreamSubscription<int>? _sub;
   StreamSubscription<void>? _zoneSub;
   Timer? _redraw;
@@ -34,6 +41,7 @@ class ViewsController extends ChangeNotifier {
     lists = _engine.lists(today);
     starred = _engine.starred(today);
     _cache.clear();
+    _agenda = null;
   }
 
   /// The list's view, cached until the next refresh.

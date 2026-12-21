@@ -20,7 +20,8 @@ type Props = {
   lists: ListName[];
   now: Date;
   tz: string;
-  onAddSubtask(): void;
+  /** Absent where subtasks can't be added here (search, the agenda). */
+  onAddSubtask?(): void;
   onDelete(): void;
 };
 
@@ -77,7 +78,7 @@ export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSub
             Add deadline
           </MenuItem>
         )}
-        {!isSubtask && !repeating && (
+        {!isSubtask && !repeating && onAddSubtask && (
           <MenuItem
             onClick={() => {
               close();

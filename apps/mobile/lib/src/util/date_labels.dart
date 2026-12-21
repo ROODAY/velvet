@@ -155,6 +155,12 @@ String whenLabel(WhenDto w, DateTime now, tz.Location loc) {
   }
 }
 
+/// The time of the instant [ms] in [loc]: "2:18 PM".
+String timeLabel(int ms, tz.Location loc) {
+  final t = zonedParts(ms, loc);
+  return _clock(t.h, t.min);
+}
+
 String deadlineLabel(String d, DateTime now, tz.Location loc) {
   final c = _parseYmd(d);
   if (c == null) return '';

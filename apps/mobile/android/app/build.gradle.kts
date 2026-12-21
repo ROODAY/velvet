@@ -47,6 +47,8 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // The launcher label (AndroidManifest.xml's android:label).
+        manifestPlaceholders["appLabel"] = "Velvet"
     }
 
     signingConfigs {
@@ -72,6 +74,18 @@ android {
     }
 
     buildTypes {
+        // Debug and profile builds get their own application id, so they
+        // install beside the released app (app.velvettasks) with their own
+        // data instead of replacing it. `namespace` stays: the Kotlin package
+        // and the method channels don't change.
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Velvet debug"
+        }
+        getByName("profile") {
+            applicationIdSuffix = ".profile"
+            manifestPlaceholders["appLabel"] = "Velvet profile"
+        }
         release {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }

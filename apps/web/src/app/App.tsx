@@ -138,12 +138,12 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   return (
     <Box sx={{ height: "100vh", display: "flex", flexDirection: "column" }}>
       <GlobalShortcuts onCreate={openCreate} onNewList={() => setCreatingList(true)} onShortcuts={() => setShortcuts(true)} />
-      <TopBar onMenu={onMenu} onShortcuts={() => setShortcuts(true)} onSettings={() => setSettings(true)} versionsDiffer={serverVersion !== null && serverVersion !== __VELVET_VERSION__} />
+      <TopBar route={route} lists={lists ?? []} onMenu={onMenu} onShortcuts={() => setShortcuts(true)} onSettings={() => setSettings(true)} versionsDiffer={serverVersion !== null && serverVersion !== __VELVET_VERSION__} />
       {failure && <Alert severity="error">{failure.message}</Alert>}
       <Reminders />
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
         {sidebarOpen && <Sidebar lists={lists} onCreate={openCreate} onNewList={() => setCreatingList(true)} />}
-        <Board view={route === "/starred" ? "starred" : "all"} lists={lists} />
+        <Board route={route} lists={lists} />
       </Box>
       <CreateDialog open={createOpenedAt !== null} lists={lists ?? []} now={createOpenedAt ?? new Date()} tz={localTz()} onClose={() => setCreateOpenedAt(null)} />
       <ListNameDialog open={creatingList} title="Create new list" onSubmit={createList} onClose={() => setCreatingList(false)} />

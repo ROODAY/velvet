@@ -501,7 +501,12 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return JSON.parse(velvet.allTasks(JSON.stringify(req.keys), today(), now()));
       case "starred":
         startup?.viewed();
-        return JSON.parse(velvet.starred(today(), now()));
+        return JSON.parse(velvet.starredView(today(), now()));
+      case "search":
+        return JSON.parse(velvet.search(JSON.stringify(req.query), today(), now()));
+      case "agenda":
+        startup?.viewed();
+        return JSON.parse(velvet.agenda(today(), now()));
       case "task":
         return JSON.parse(velvet.task(req.taskId, today(), now()));
       case "reminders":

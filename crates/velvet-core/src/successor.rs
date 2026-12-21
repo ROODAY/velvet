@@ -246,6 +246,31 @@ mod test {
     }
 
     #[test]
+    fn successor_keeps_the_star_as_taskwarrior_left_it() {
+        let starred = |pairs: &[(&str, &str)]| {
+            let mut all = vec![
+                ("status", "iterative"),
+                ("description", "x"),
+                ("due", "1000000"),
+                ("iter", "daily"),
+                ("iter_type", "fixed"),
+            ];
+            all.extend_from_slice(pairs);
+            let r = complete_iterative(&m(&all), Uuid::new_v4(), at(0), UTC).unwrap();
+            let (id, s) = r.successor.unwrap();
+            match crate::record::parse_record(id, &s, UTC) {
+                crate::record::Record::Task(t) => t.starred_at,
+                other => panic!("expected task, got {other:?}"),
+            }
+        };
+        // Starred in Velvet: the next one is starred at the same time.
+        let both = [("tag_starred", ""), ("velvet_starred_at", "500")];
+        assert_eq!(starred(&both), Some(at(500)));
+        // Unstarred in Taskwarrior, which leaves the time: the next one isn't.
+        assert_eq!(starred(&[("velvet_starred_at", "500")]), None);
+    }
+
+    #[test]
     fn successor_shifts_all_dates_by_anchor_delta() {
         let t = 1_000 * DAY;
         let map = m(&[

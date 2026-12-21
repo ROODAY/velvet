@@ -5,12 +5,14 @@ import '../../rust/api/types.dart';
 import '../../state/tab_id.dart';
 import '../lists/reorder_lists_sheet.dart';
 import '../scope.dart';
+import 'agenda_page.dart';
 import 'list_page.dart';
 import 'settings_button.dart';
 import 'sync_indicator.dart';
 
-/// Tab 0 is Starred, then one tab per list in the engine's order, then
-/// "New list", which is a button that looks like a tab, not a page.
+/// Tab 0 is the Agenda, tab 1 Starred, then one tab per list in the engine's
+/// order, then "New list", which is a button that looks like a tab, not a
+/// page. Settings keep tabs by id (`tabIdOf`), never by position.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -18,12 +20,17 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-// Selection sentinels: the Starred tab, and "nothing chosen yet".
+// Selection sentinels: the Agenda and Starred tabs, and "nothing chosen yet".
+final Object _agendaTab = Object();
 final Object _starredTab = Object();
 final Object _firstList = Object();
 
+/// The pages before the lists': the Agenda and Starred.
+const _fixed = 2;
+
 class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
-  /// The pages: Starred, then one per list. "New list" is not a page.
+  /// The pages: the Agenda, Starred, then one per list. "New list" is not a
+  /// page.
   TabController? _pager;
 
   /// The tab bar: the pages' tabs plus the "New list" button-tab at the end.
@@ -46,11 +53,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _startTab = settings.startList ?? settings.lastList;
   }
 
-  /// Selects a tab ([_starredTab] or a list's key) and remembers it.
+  /// Selects a tab ([_agendaTab], [_starredTab] or a list's key) and
+  /// remembers it.
   void _select(Object tab) {
-    VelvetScope.of(context).settings.lastList = tabIdOf(
-      tab is ListKeyDto ? tab : null,
-    );
+    VelvetScope.of(context).settings.lastList = identical(tab, _agendaTab)
+        ? agendaTabId
+        : tabIdOf(tab is ListKeyDto ? tab : null);
     setState(() {
       _startTab = null;
       _selected = tab;
@@ -73,21 +81,31 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   int _indexOf(List<ListSummaryDto> lists) {
     if (_startTab case final start?) {
-      if (start == starredTabId) return 0;
+      if (start == agendaTabId) return 0;
+      if (start == starredTabId) return 1;
       final i = lists.indexWhere((l) => tabIdOf(l.key) == start);
-      if (i >= 0) return i + 1;
+      if (i >= 0) return i + _fixed;
     }
-    if (identical(_selected, _starredTab)) return 0;
+    if (identical(_selected, _agendaTab)) return 0;
+    if (identical(_selected, _starredTab)) return 1;
     if (_selected is ListKeyDto) {
       final i = lists.indexWhere((l) => l.key == _selected);
-      if (i >= 0) return i + 1;
+      if (i >= 0) return i + _fixed;
     }
-    return lists.isEmpty ? 0 : 1;
+    // The first list, or Starred when there is none.
+    return lists.isEmpty ? 1 : _fixed;
   }
+
+  /// The tab at page [i]: [_agendaTab], [_starredTab] or a list's key.
+  Object _tabAt(int i) => i == 0
+      ? _agendaTab
+      : i == 1 || i - _fixed >= _lists.length
+      ? _starredTab
+      : _lists[i - _fixed].key;
 
   /// Keeps both controllers matching the lists and the selection.
   void _ensureControllers(List<ListSummaryDto> lists) {
-    final n = lists.length + 1;
+    final n = lists.length + _fixed;
     final index = _indexOf(lists);
     final pager = _pager;
     if (pager != null && pager.length == n) {
@@ -120,7 +138,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   void _onPage() {
     final i = _pager!.index;
     if (_bar!.index != i) _bar!.animateTo(i);
-    final next = i == 0 || i > _lists.length ? _starredTab : _lists[i - 1].key;
+    final next = _tabAt(i);
     if (next != _selected) _select(next);
   }
 
@@ -193,11 +211,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                           child: SyncIcon(),
                         ),
                       ),
-                      const Align(
+                      Align(
                         alignment: AlignmentDirectional.centerEnd,
                         child: Padding(
-                          padding: EdgeInsets.only(right: 16),
-                          child: SettingsButton(),
+                          padding: const EdgeInsets.only(right: 16),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Search',
+                                onPressed: () => context.push('/search'),
+                                icon: const Icon(Icons.search),
+                              ),
+                              const SizedBox(width: 4),
+                              const SettingsButton(),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -210,12 +239,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   tabs: [
                     const Tab(
                       height: 48,
+                      child: Icon(Icons.event, semanticLabel: 'Agenda'),
+                    ),
+                    const Tab(
+                      height: 48,
                       child: Icon(Icons.star, semanticLabel: 'Starred'),
                     ),
                     for (var i = 0; i < lists.length; i++)
                       _ListTab(
                         lists[i],
-                        selected: bar.index == i + 1,
+                        selected: bar.index == i + _fixed,
                         onLongPress: _reorderLists,
                       ),
                     const Tab(
@@ -235,6 +268,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   child: TabBarView(
                     controller: pager,
                     children: [
+                      const AgendaPage(),
                       const StarredPage(),
                       for (final l in lists)
                         ListPage(
@@ -248,19 +282,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ],
             ),
           ),
-          floatingActionButton: FloatingActionButton(
-            tooltip: 'Create new task',
-            backgroundColor: s.primaryContainer,
-            foregroundColor: s.onPrimaryContainer,
-            onPressed: () {
-              final i = pager.index;
-              scope.actions.newTask(
-                context,
-                i == 0 || i > lists.length ? null : lists[i - 1].key,
-              );
-            },
-            child: const Icon(Icons.add),
-          ),
+          // No adding on the Agenda: a new task needs a list.
+          floatingActionButton: identical(_tabAt(pager.index), _agendaTab)
+              ? null
+              : FloatingActionButton(
+                  tooltip: 'Create new task',
+                  backgroundColor: s.primaryContainer,
+                  foregroundColor: s.onPrimaryContainer,
+                  onPressed: () {
+                    final tab = _tabAt(pager.index);
+                    scope.actions.newTask(
+                      context,
+                      tab is ListKeyDto ? tab : null,
+                    );
+                  },
+                  child: const Icon(Icons.add),
+                ),
         );
       },
     );

@@ -41,7 +41,13 @@ abstract class EngineApi {
   Future<CommandOutputDto> exec(CommandDto cmd);
   List<ListSummaryDto> lists(String today);
   ListViewDto listView(ListKeyDto key, String today);
-  List<TaskItemDto> starred(String today);
+  StarredViewDto starred(String today);
+
+  /// The tasks matching [query], grouped by list. Blank text finds nothing.
+  SearchResultDto search(SearchQueryDto query, String today);
+
+  /// Every open task with a date or a deadline, grouped by day.
+  AgendaViewDto agenda(String today);
   TaskItemDto? task(String id);
 
   /// When the views next change within the day (epoch ms): a task's time
@@ -295,8 +301,15 @@ class RustEngineApi implements EngineApi {
       _guard(() => rust.listView(key: key, today: today));
 
   @override
-  List<TaskItemDto> starred(String today) =>
+  StarredViewDto starred(String today) =>
       _guard(() => rust.starred(today: today));
+
+  @override
+  SearchResultDto search(SearchQueryDto query, String today) =>
+      _guard(() => rust.search(query: query, today: today));
+
+  @override
+  AgendaViewDto agenda(String today) => _guard(() => rust.agenda(today: today));
 
   @override
   TaskItemDto? task(String id) => _guard(() => rust.task(id: id));

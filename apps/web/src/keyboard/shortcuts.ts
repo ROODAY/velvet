@@ -1,3 +1,5 @@
+import { searchKeys } from "./platform";
+
 /** The shortcuts the dialog lists: exactly the ones implemented (see TaskRow, ListCard and GlobalShortcuts). */
 export type ShortcutSection = { title: string; items: { label: string; keys: string }[] };
 
@@ -52,6 +54,7 @@ export const SHORTCUTS: ShortcutSection[] = [
   {
     title: "Application",
     items: [
+      { label: "Search", keys: searchKeys() },
       { label: "Undo", keys: "Ctrl+Z" },
       { label: "Open shortcuts dialog", keys: "Ctrl+/" },
       { label: "Jump to main panel", keys: "Ctrl+Alt+," },

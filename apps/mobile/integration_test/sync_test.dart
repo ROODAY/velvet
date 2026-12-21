@@ -250,7 +250,7 @@ void main() {
   });
 
   // ---- persists_across_force_stop: the app's data outlives a kill of the
-  // process (`adb shell am force-stop app.velvettasks`).
+  // process (`adb shell am force-stop app.velvettasks.debug`).
   _syncTest('persists_across_force_stop: add', (tester) async {
     final r = await bootRig();
     r.settings.mode = DeviceMode.local;

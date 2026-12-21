@@ -36,15 +36,16 @@ fn norm_name(n: &str) -> Norm {
     (!t.is_empty()).then(|| t.to_lowercase())
 }
 
-struct Entry {
-    norm: Norm,
+pub(crate) struct Entry {
+    pub(crate) norm: Norm,
     key: ListKey,
     name: String,
     order: Option<String>,
-    sort: SortMode,
+    pub(crate) sort: SortMode,
 }
 
-fn entries(index: &Index) -> Vec<Entry> {
+/// Every list, in the lists' order.
+pub(crate) fn entries(index: &Index) -> Vec<Entry> {
     let mt = my_tasks_norm(index);
     let mut by_norm: HashMap<Norm, Entry> = HashMap::new();
     by_norm.insert(
@@ -137,6 +138,14 @@ pub(crate) fn named_entries(index: &Index) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// Every list as `(normalised name, key, display name)`, in list order.
+pub(crate) fn list_entries(index: &Index) -> Vec<(Norm, ListKey, String)> {
+    entries(index)
+        .into_iter()
+        .map(|e| (e.norm, e.key, e.name))
+        .collect()
+}
+
 /// The local calendar day of a task's date, in `tz`.
 pub(crate) fn when_date(when: &When, tz: Tz) -> NaiveDate {
     match when {
@@ -147,7 +156,7 @@ pub(crate) fn when_date(when: &When, tz: Tz) -> NaiveDate {
 
 /// An open task kept out of the lists: one still waiting (`wait` after `now`;
 /// equal counts as passed), or one its series has moved past.
-fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
+pub(crate) fn hidden(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> bool {
     let waiting = |t: &TaskRecord| {
         t.status == TaskStatus::Open
             && t.wait.is_some()
@@ -178,7 +187,23 @@ pub(crate) fn superseded(index: &Index, t: &TaskRecord) -> bool {
         && later_instances(index, t.id).any(|l| l.status != TaskStatus::Deleted)
 }
 
-fn summarize(e: &Entry, open_count: usize) -> ListSummary {
+/// The tasks with subtasks, and how many of each one's are open. Counted as
+/// the store does: a task with any subtask not deleted (open or completed, in
+/// any list) can't repeat, and completing it completes every open one
+/// (waiting ones and those in other lists too).
+pub(crate) fn subtask_counts(index: &Index) -> HashMap<TaskId, u32> {
+    let mut counts: HashMap<TaskId, u32> = HashMap::new();
+    for t in index.tasks.values() {
+        if let Some(p) = t.parent
+            && t.status != TaskStatus::Deleted
+        {
+            *counts.entry(p).or_default() += u32::from(t.status == TaskStatus::Open);
+        }
+    }
+    counts
+}
+
+pub(crate) fn summarize(e: &Entry, open_count: usize) -> ListSummary {
     ListSummary {
         key: e.key.clone(),
         name: e.name.clone(),
@@ -248,7 +273,12 @@ pub fn next_change(index: &Index, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
 }
 
 /// `t` is the task as it shows today (`current::shown`).
-fn item(index: &Index, t: &TaskRecord, today: NaiveDate, now: DateTime<Utc>) -> TaskItem {
+pub(crate) fn item(
+    index: &Index,
+    t: &TaskRecord,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> TaskItem {
     TaskItem {
         id: t.id,
         title: t.title.clone(),
@@ -318,7 +348,8 @@ pub fn list_view(
                 ListKey::Named(n) => n.clone(),
             })
         })?;
-    Ok(entry_view(index, &entry, &mt, today, now))
+    let subtasks = subtask_counts(index);
+    Ok(entry_view(index, &entry, &mt, &subtasks, today, now))
 }
 
 /// One view per given list, in synced list order; unknown keys are skipped.
@@ -330,21 +361,35 @@ pub fn all_tasks(
 ) -> Vec<ListView> {
     let mt = my_tasks_norm(index);
     let wanted: Vec<Norm> = lists.iter().map(|k| norm_with(&mt, k)).collect();
+    let subtasks = subtask_counts(index);
     entries(index)
         .iter()
         .filter(|e| wanted.contains(&e.norm))
-        .map(|e| entry_view(index, e, &mt, today, now))
+        .map(|e| entry_view(index, e, &mt, &subtasks, today, now))
         .collect()
 }
 
 /// The date group a day falls in; `none` is the group of tasks without one.
-fn group_heading(day: Option<NaiveDate>, today: NaiveDate, none: Heading) -> Heading {
+pub(crate) fn group_heading(day: Option<NaiveDate>, today: NaiveDate, none: Heading) -> Heading {
     match day {
         None => none,
         Some(d) if d < today => Heading::Past,
         Some(d) if d == today => Heading::Today,
         Some(d) if Some(d) == today.succ_opt() => Heading::Tomorrow,
         Some(d) => Heading::On(d),
+    }
+}
+
+/// The date group of `t` when sorted by date or deadline; `None` in other sorts.
+fn sort_group(sort: SortMode, t: &TaskRecord, today: NaiveDate, tz: Tz) -> Option<Heading> {
+    match sort {
+        SortMode::Date => Some(group_heading(
+            t.when.as_ref().map(|w| when_date(w, tz)),
+            today,
+            Heading::NoDate,
+        )),
+        SortMode::Deadline => Some(group_heading(t.deadline, today, Heading::NoDeadline)),
+        _ => None,
     }
 }
 
@@ -362,10 +407,48 @@ pub fn heading_label(h: &Heading, today: NaiveDate) -> String {
     }
 }
 
+/// The order of a list's top-level tasks in the list's sort `sort`.
+pub(crate) fn list_order(sort: SortMode, tz: Tz, a: &TaskRecord, b: &TaskRecord) -> Ordering {
+    match sort {
+        SortMode::MyOrder => my_order(a, b),
+        SortMode::Date => {
+            let da = a.when.as_ref().map(|d| when_instant(d, tz));
+            let db = b.when.as_ref().map(|d| when_instant(d, tz));
+            match (da, db) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+            .then_with(|| my_order(a, b))
+        }
+        SortMode::Deadline => match (a.deadline, b.deadline) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+        .then_with(|| my_order(a, b)),
+        SortMode::Title => a
+            .title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| my_order(a, b)),
+        SortMode::StarredRecently => match (a.starred_at, b.starred_at) {
+            (Some(x), Some(y)) => y.cmp(&x),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+        .then_with(|| my_order(a, b)),
+    }
+}
+
 fn entry_view(
     index: &Index,
     entry: &Entry,
     mt: &str,
+    subtasks: &HashMap<TaskId, u32>,
     today: NaiveDate,
     now: DateTime<Utc>,
 ) -> ListView {
@@ -408,44 +491,7 @@ fn entry_view(
     }
 
     let tz = index.tz;
-    match entry.sort {
-        SortMode::MyOrder => top.sort_by(|a, b| my_order(a, b)),
-        SortMode::Date => top.sort_by(|a, b| {
-            let da = a.when.as_ref().map(|d| when_instant(d, tz));
-            let db = b.when.as_ref().map(|d| when_instant(d, tz));
-            match (da, db) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-            .then_with(|| my_order(a, b))
-        }),
-        SortMode::Deadline => top.sort_by(|a, b| {
-            match (a.deadline, b.deadline) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-            .then_with(|| my_order(a, b))
-        }),
-        SortMode::Title => top.sort_by(|a, b| {
-            a.title
-                .to_lowercase()
-                .cmp(&b.title.to_lowercase())
-                .then_with(|| my_order(a, b))
-        }),
-        SortMode::StarredRecently => top.sort_by(|a, b| {
-            match (a.starred_at, b.starred_at) {
-                (Some(x), Some(y)) => y.cmp(&x),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-            .then_with(|| my_order(a, b))
-        }),
-    }
+    top.sort_by(|a, b| list_order(entry.sort, tz, a, b));
 
     let mut prev: Option<Heading> = None;
     let open = top
@@ -453,15 +499,7 @@ fn entry_view(
         .map(|t| {
             let mut subs = children.remove(&t.id).unwrap_or_default();
             subs.sort_by(|a, b| my_order(a, b));
-            let group = match entry.sort {
-                SortMode::Date => Some(group_heading(
-                    t.when.as_ref().map(|w| when_date(w, tz)),
-                    today,
-                    Heading::NoDate,
-                )),
-                SortMode::Deadline => Some(group_heading(t.deadline, today, Heading::NoDeadline)),
-                _ => None,
-            };
+            let group = sort_group(entry.sort, t, today, tz);
             let heading = if group != prev { group.clone() } else { None };
             prev = group;
             TaskNode {
@@ -470,6 +508,8 @@ fn entry_view(
                     .into_iter()
                     .map(|s| item(index, s, today, now))
                     .collect(),
+                open_subtasks: subtasks.get(&t.id).copied().unwrap_or(0),
+                has_subtasks: subtasks.contains_key(&t.id),
                 heading,
             }
         })
@@ -495,22 +535,76 @@ fn entry_view(
     }
 }
 
+/// The tasks of [`starred`], without its headings.
 pub fn starred_view(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<TaskItem> {
-    let mut v: Vec<&TaskRecord> = index
+    starred(index, today, now)
+        .open
+        .into_iter()
+        .map(|n| n.task)
+        .collect()
+}
+
+/// Starred, in its sort: Starred recently (the newest star first), or by
+/// date, deadline or title with ties starred recently first. Date and
+/// deadline have the headings a list has.
+pub fn starred(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> StarredView {
+    let tz = index.tz;
+    let subtasks = subtask_counts(index);
+    let sort = match index.meta.starred_sort {
+        SortMode::MyOrder => SortMode::StarredRecently,
+        s => s,
+    };
+    let mut v: Vec<Cow<TaskRecord>> = index
         .tasks
         .values()
         .filter(|t| {
             t.status == TaskStatus::Open && t.starred_at.is_some() && !hidden(index, t, today, now)
         })
+        .map(|t| current::shown(t, today, tz))
         .collect();
-    v.sort_by(|a, b| {
+    let recently = |a: &TaskRecord, b: &TaskRecord| {
         b.starred_at
             .cmp(&a.starred_at)
             .then_with(|| a.id.0.cmp(&b.id.0))
+    };
+    // Tasks without the key go last.
+    fn some_first<T: Ord>(a: Option<T>, b: Option<T>) -> Ordering {
+        match (a, b) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+    }
+    v.sort_by(|a, b| {
+        match sort {
+            SortMode::Date => some_first(
+                a.when.as_ref().map(|d| when_instant(d, tz)),
+                b.when.as_ref().map(|d| when_instant(d, tz)),
+            ),
+            SortMode::Deadline => some_first(a.deadline, b.deadline),
+            SortMode::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+            SortMode::StarredRecently | SortMode::MyOrder => Ordering::Equal,
+        }
+        .then_with(|| recently(a, b))
     });
-    v.into_iter()
-        .map(|t| item(index, &current::shown(t, today, index.tz), today, now))
-        .collect()
+    let mut prev: Option<Heading> = None;
+    let open = v
+        .into_iter()
+        .map(|t| {
+            let group = sort_group(sort, &t, today, tz);
+            let heading = if group != prev { group.clone() } else { None };
+            prev = group;
+            TaskNode {
+                task: item(index, &t, today, now),
+                subtasks: Vec::new(),
+                open_subtasks: subtasks.get(&t.id).copied().unwrap_or(0),
+                has_subtasks: subtasks.contains_key(&t.id),
+                heading,
+            }
+        })
+        .collect();
+    StarredView { sort, open }
 }
 
 /// `None` for unknown and Deleted tasks.
@@ -637,6 +731,7 @@ mod tests {
             my_tasks_name: None,
             my_tasks_order: None,
             my_tasks_sort: SortMode::MyOrder,
+            starred_sort: SortMode::StarredRecently,
         }
     }
     fn build(tasks: Vec<TaskRecord>, lists: Vec<ListRecord>, meta: Option<MetaRecord>) -> Index {
@@ -927,6 +1022,92 @@ mod tests {
         assert_eq!(task_lookup(&idx, 1).unwrap().title, "a");
         assert!(task_lookup(&idx, 77).is_none());
     }
+    /// A node counts every open subtask completing it completes: waiting ones
+    /// and ones in other lists too, not completed or deleted ones. Starred's
+    /// flat nodes as well.
+    #[test]
+    fn nodes_count_open_subtasks_the_view_does_not_show() {
+        let sub = |n: u128, title: &str, list: ListKey, parent: u128| TaskRecord {
+            parent: Some(TaskId(u(parent))),
+            ..task(n, title, list)
+        };
+        let mut p = task(1, "p", ListKey::MyTasks);
+        p.starred_at = Some(ts(1));
+        let mut done = sub(13, "done", ListKey::MyTasks, 1);
+        done.status = TaskStatus::Completed;
+        let mut gone = sub(14, "gone", ListKey::MyTasks, 1);
+        gone.status = TaskStatus::Deleted;
+        let mut waiting = sub(12, "waiting", ListKey::MyTasks, 1);
+        waiting.wait = Some(nn() + Duration::days(3));
+        let idx = build(
+            vec![
+                p,
+                sub(11, "shown", ListKey::MyTasks, 1),
+                waiting,
+                done,
+                gone,
+                sub(15, "elsewhere", named("Work"), 1),
+                task(2, "alone", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        let v = list_view(&idx, &ListKey::MyTasks, td(), nn()).unwrap();
+        let got: HashMap<&str, (usize, u32)> = v
+            .open
+            .iter()
+            .map(|n| (n.task.title.as_str(), (n.subtasks.len(), n.open_subtasks)))
+            .collect();
+        assert_eq!(got["p"], (1, 3));
+        assert_eq!(got["alone"], (0, 0));
+        let v = all_tasks(&idx, &[ListKey::MyTasks], td(), nn());
+        assert_eq!(v[0].open[0].open_subtasks, 3);
+        let s = starred(&idx, td(), nn());
+        assert_eq!(s.open[0].task.title, "p");
+        assert_eq!(s.open[0].open_subtasks, 3);
+    }
+
+    /// A node has subtasks while any isn't deleted, completed ones and ones in
+    /// other lists too: the store's rule for "can't repeat".
+    #[test]
+    fn nodes_have_subtasks_while_any_is_not_deleted() {
+        let sub = |n: u128, list: ListKey, parent: u128, status: TaskStatus| TaskRecord {
+            parent: Some(TaskId(u(parent))),
+            status,
+            ..task(n, "s", list)
+        };
+        let mut done_here = task(1, "done here", ListKey::MyTasks);
+        done_here.starred_at = Some(ts(1));
+        let idx = build(
+            vec![
+                done_here,
+                sub(11, ListKey::MyTasks, 1, TaskStatus::Completed),
+                task(2, "done elsewhere", ListKey::MyTasks),
+                sub(12, named("Work"), 2, TaskStatus::Completed),
+                task(3, "deleted only", ListKey::MyTasks),
+                sub(13, ListKey::MyTasks, 3, TaskStatus::Deleted),
+                task(4, "open", ListKey::MyTasks),
+                sub(14, ListKey::MyTasks, 4, TaskStatus::Open),
+                task(5, "none", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        let v = list_view(&idx, &ListKey::MyTasks, td(), nn()).unwrap();
+        let got: HashMap<&str, (bool, u32)> = v
+            .open
+            .iter()
+            .map(|n| (n.task.title.as_str(), (n.has_subtasks, n.open_subtasks)))
+            .collect();
+        assert_eq!(got["done here"], (true, 0));
+        assert_eq!(got["done elsewhere"], (true, 0));
+        assert_eq!(got["deleted only"], (false, 0));
+        assert_eq!(got["open"], (true, 1));
+        assert_eq!(got["none"], (false, 0));
+        let s = starred(&idx, td(), nn());
+        assert!(s.open[0].has_subtasks);
+    }
+
     fn task_lookup(idx: &Index, n: u128) -> Option<TaskItem> {
         super::task(idx, TaskId(u(n)), td(), nn())
     }
@@ -1290,6 +1471,111 @@ mod tests {
             let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
             assert_eq!(heads(&v), vec![None, None], "{mode:?}");
         }
+    }
+
+    /// Starred tasks in several lists, starred at 1 to 4, with dates,
+    /// deadlines and titles in other orders.
+    fn starred_index(sort: SortMode) -> Index {
+        let mk = |n: u128, title: &str, list: ListKey, when: Option<i64>, deadline: Option<i64>| {
+            let mut t = task(n, title, list);
+            t.starred_at = Some(ts(n as i64));
+            t.when = when.map(|d| When::AllDay(day(d)));
+            t.deadline = deadline.map(day);
+            t
+        };
+        let mut done = mk(9, "done", ListKey::MyTasks, Some(0), Some(0));
+        done.status = TaskStatus::Completed;
+        build(
+            vec![
+                mk(1, "banana", named("X"), Some(1), None),
+                mk(2, "Apple", ListKey::MyTasks, None, Some(-3)),
+                mk(3, "cherry", named("Y"), Some(-2), Some(0)),
+                mk(4, "date", ListKey::MyTasks, Some(1), Some(5)),
+                task(5, "unstarred", ListKey::MyTasks),
+                done,
+            ],
+            vec![],
+            Some(MetaRecord {
+                starred_sort: sort,
+                ..meta()
+            }),
+        )
+    }
+
+    fn starred_titles(v: &StarredView) -> Vec<&str> {
+        v.open.iter().map(|n| n.task.title.as_str()).collect()
+    }
+
+    fn starred_heads(v: &StarredView) -> Vec<Option<Heading>> {
+        v.open.iter().map(|n| n.heading.clone()).collect()
+    }
+
+    #[test]
+    fn starred_sorted_recently_by_default() {
+        let v = starred(&starred_index(SortMode::StarredRecently), td(), nn());
+        assert_eq!(v.sort, SortMode::StarredRecently);
+        assert_eq!(starred_titles(&v), ["date", "cherry", "Apple", "banana"]);
+        assert_eq!(starred_heads(&v), [None, None, None, None]);
+        assert!(v.open.iter().all(|n| n.subtasks.is_empty()));
+        // With no settings record at all, too.
+        let mut idx = starred_index(SortMode::StarredRecently);
+        idx.meta = MetaRecord::default();
+        assert_eq!(starred(&idx, td(), nn()).sort, SortMode::StarredRecently);
+    }
+
+    #[test]
+    fn starred_sorted_by_date_with_headings() {
+        let v = starred(&starred_index(SortMode::Date), td(), nn());
+        assert_eq!(v.sort, SortMode::Date);
+        // Ties (banana and date, both tomorrow) go starred recently first.
+        assert_eq!(starred_titles(&v), ["cherry", "date", "banana", "Apple"]);
+        assert_eq!(
+            starred_heads(&v),
+            [
+                Some(Heading::Past),
+                Some(Heading::Tomorrow),
+                None,
+                Some(Heading::NoDate)
+            ]
+        );
+    }
+
+    #[test]
+    fn starred_sorted_by_deadline_with_headings() {
+        let v = starred(&starred_index(SortMode::Deadline), td(), nn());
+        assert_eq!(starred_titles(&v), ["Apple", "cherry", "date", "banana"]);
+        assert_eq!(
+            starred_heads(&v),
+            [
+                Some(Heading::Past),
+                Some(Heading::Today),
+                Some(Heading::On(day(5))),
+                Some(Heading::NoDeadline)
+            ]
+        );
+    }
+
+    #[test]
+    fn starred_sorted_by_title_ignoring_case() {
+        let v = starred(&starred_index(SortMode::Title), td(), nn());
+        assert_eq!(starred_titles(&v), ["Apple", "banana", "cherry", "date"]);
+        assert_eq!(starred_heads(&v), [None, None, None, None]);
+    }
+
+    /// The flat view the apps show today follows the sort too.
+    #[test]
+    fn starred_view_follows_the_sort() {
+        let v = starred_view(&starred_index(SortMode::Title), td(), nn());
+        let t: Vec<_> = v.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(t, ["Apple", "banana", "cherry", "date"]);
+    }
+
+    /// Starred has no order across lists: a stored `my_order` reads as the default.
+    #[test]
+    fn starred_my_order_reads_as_recently() {
+        let v = starred(&starred_index(SortMode::MyOrder), td(), nn());
+        assert_eq!(v.sort, SortMode::StarredRecently);
+        assert_eq!(starred_titles(&v), ["date", "cherry", "Apple", "banana"]);
     }
 
     #[test]

@@ -263,6 +263,8 @@ void main() {
     expect(app.settings.startList, 'list:Errands');
     await choose('Starred');
     expect(app.settings.startList, 'starred');
+    await choose('Agenda');
+    expect(app.settings.startList, 'agenda');
     await choose('My Tasks');
     expect(app.settings.startList, 'my');
     await choose('Last opened list');
