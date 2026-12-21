@@ -53,6 +53,9 @@ PHONE_URL="${PHONE_URL:-http://10.0.2.2:8080}"
 # Debug builds (flutter test, and instant_sync's APK) are app.velvettasks.debug,
 # profile builds (perf) app.velvettasks.profile: see android/app/build.gradle.kts.
 APP_ID=app.velvettasks.debug
+# The activity keeps the namespace (app.velvettasks), not the debug application id, so a
+# relative ".MainActivity" would name app.velvettasks.debug.MainActivity, which does not exist.
+ACTIVITY=app.velvettasks.MainActivity
 ADB="${ADB:-adb}"
 # Git Bash would rewrite /sdcard-style arguments for adb.
 export MSYS_NO_PATHCONV=1
@@ -545,7 +548,7 @@ phone_signin_file() {
   phone_code
   printf '%s' "$PHONE_CODE" |
     adb_ shell run-as "$APP_ID" sh -c "'mkdir -p files && cat > files/e2e-setup-code'"
-  adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+  adb_ shell am start -n "$APP_ID/$ACTIVITY" > /dev/null
   for _ in $(seq 30); do
     in_ui 'content-desc="Create new task"' && return 0
     sleep 2
@@ -634,7 +637,7 @@ case "$SCENARIO" in
     adb_ shell pm clear "$APP_ID" > /dev/null
     adb_ shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS
     adb_ shell appops set "$APP_ID" SCHEDULE_EXACT_ALARM allow
-    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+    adb_ shell am start -n "$APP_ID/$ACTIVITY" > /dev/null
     sleep 20
     # The first scheduled timed reminder asks about battery optimisation.
     for _ in $(seq 10); do tap_node content-desc "Not now" && break; sleep 2; done
@@ -674,7 +677,7 @@ case "$SCENARIO" in
     sleep 6
     if in_shade "Soon done"; then fail "'Soon done' is still in the shade"; fi
     adb_ shell cmd statusbar collapse
-    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+    adb_ shell am start -n "$APP_ID/$ACTIVITY" > /dev/null
     sleep 8
     in_ui 'content-desc="Completed (2)"' || fail "'Soon done' was not completed"
     echo "reminders: mark_completed ok"
@@ -1005,7 +1008,7 @@ case "$SCENARIO" in
     # process stays, with a plugin instance that no Dart listens to (the same
     # as after a WorkManager run). The push must still reach a background
     # engine.
-    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+    adb_ shell am start -n "$APP_ID/$ACTIVITY" > /dev/null
     for _ in $(seq 30); do in_ui 'content-desc="Create new task"' && break; sleep 2; done
     sleep 5
     adb_ shell input keyevent BACK
@@ -1027,7 +1030,7 @@ case "$SCENARIO" in
     # 1c. Once more: the cycle must not pile up background engines (the old
     # one is destroyed when a new one starts; the service logs how many are
     # alive, and one engine is the right answer).
-    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+    adb_ shell am start -n "$APP_ID/$ACTIVITY" > /dev/null
     for _ in $(seq 30); do in_ui 'content-desc="Create new task"' && break; sleep 2; done
     sleep 5
     adb_ shell input keyevent BACK
@@ -1047,7 +1050,7 @@ case "$SCENARIO" in
 
     # 2. The app is opened (the process may still be the one the push
     # started) and a push arrives with it on screen: the list refreshes.
-    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+    adb_ shell am start -n "$APP_ID/$ACTIVITY" > /dev/null
     for _ in $(seq 30); do in_ui 'content-desc="Create new task"' && break; sleep 2; done
     in_ui 'Pushed while dead' || fail "'Pushed while dead' is not on screen after the app opened"
     sleep 8
@@ -1096,7 +1099,7 @@ case "$SCENARIO" in
     wait_log 'push: background sync signedOut|background sync: signedOut' $((T0 + 10)) ||
       { tail -25 "$S2_DIR/server.log" | cut -c1-200 >&2; fail "the backgrounded app did not read signed out within 10 s of the revoke"; }
     echo "instant_sync: revoked ok ($(($(date +%s) - T0)) s)"
-    adb_ shell am start -n "$APP_ID/.MainActivity" > /dev/null
+    adb_ shell am start -n "$APP_ID/$ACTIVITY" > /dev/null
     wait_ui 'Signed out' $(($(date +%s) + 20)) || fail "the app does not show signed out"
     no_endpoint_logged
     echo "instant_sync: ok"
