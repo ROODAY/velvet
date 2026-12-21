@@ -50,7 +50,9 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 DEVICE="${DEVICE:-emulator-5554}"
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:8080}"
 PHONE_URL="${PHONE_URL:-http://10.0.2.2:8080}"
-APP_ID=app.velvettasks
+# Debug builds (flutter test, and instant_sync's APK) are app.velvettasks.debug,
+# profile builds (perf) app.velvettasks.profile: see android/app/build.gradle.kts.
+APP_ID=app.velvettasks.debug
 ADB="${ADB:-adb}"
 # Git Bash would rewrite /sdcard-style arguments for adb.
 export MSYS_NO_PATHCONV=1
@@ -323,10 +325,10 @@ wait_marker() { # <log> <marker, E2E-NAME>
     run_test "$@"
     kill "$g" 2> /dev/null || true
   }
-  # Titles of the notifications app.velvettasks has in the shade right now.
+  # Titles of the notifications APP_ID has in the shade right now.
   shade() {
     adb_ shell dumpsys notification --noredact |
-      awk '/NotificationRecord/ { p = ($0 ~ /pkg=app\.velvettasks/) } p && /android\.title=/ { print }'
+      awk -v pkg="pkg=$APP_ID " '/NotificationRecord/ { p = index($0, pkg) > 0 } p && /android\.title=/ { print }'
   }
   # Matching on captured output: `grep -q` closing a pipe early would fail
   # the pipeline under pipefail.
