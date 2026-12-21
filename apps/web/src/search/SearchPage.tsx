@@ -29,7 +29,7 @@ export function SearchPage({ text, filters, lists }: { text: string; filters: Se
         const key = JSON.stringify(g.list.key);
         return [
           { key: `group:${key}`, estimate: 40, kind: "group" as const, name: g.list.name, count: g.count },
-          ...[...g.open, ...g.completed].map((h) => flatRow(`${key}:${h.task.id}`, h.task, h.parent_title)),
+          ...[...g.open, ...g.completed].map((h) => flatRow(`${key}:${h.task.id}`, h, h.parent_title)),
         ];
       }),
     [data],

@@ -102,10 +102,10 @@ export function FlatCard({ title, entries, lists, today, tz, footer }: Props) {
       case "row": {
         const { item } = e;
         if (editing === e.key)
-          return <TaskEditor initial={item} isSubtask={item.parent !== null} now={now} tz={tz} onSave={(v, _how, base) => save(e.key, item, v, base)} onCancel={() => close(e.key)} />;
+          return <TaskEditor initial={item} isSubtask={item.parent !== null} hasSubtasks={e.hasSubtasks} now={now} tz={tz} onSave={(v, _how, base) => save(e.key, item, v, base)} onCancel={() => close(e.key)} />;
         return (
           <Box data-row-key={e.key} onPointerDownCapture={() => (clicked.current = e.key)}>
-            <TaskRow item={item} depth={0} today={today} tz={tz} lists={lists} tabStop={e.key === tabStopKey} actions={actions} context={e.context} deadlineRow={e.deadlineRow} />
+            <TaskRow item={item} depth={0} today={today} tz={tz} subtaskCount={e.openSubtasks} lists={lists} tabStop={e.key === tabStopKey} actions={actions} context={e.context} deadlineRow={e.deadlineRow} />
           </Box>
         );
       }

@@ -12,7 +12,7 @@ export function agendaEntries(view: AgendaView): FlatEntry[] {
       { key: `day:${heading}`, estimate: 34, kind: "day" as const, heading: d.heading },
       ...(d.rows.length === 0 ? [{ key: `none:${heading}`, estimate: 36, kind: "note" as const, text: "Nothing today" }] : []),
       // A task can show twice, on its date and on its deadline's day: each row has a key of its own.
-      ...d.rows.map((r) => flatRow(`${r.kind}:${r.task.id}:${r.day}`, r.task, r.parent_title === null ? r.list_name : `${r.list_name} · ${r.parent_title}`, r.kind === "Deadline")),
+      ...d.rows.map((r) => flatRow(`${r.kind}:${r.task.id}:${r.day}`, r, r.parent_title === null ? r.list_name : `${r.list_name} · ${r.parent_title}`, r.kind === "Deadline")),
     ];
   });
 }

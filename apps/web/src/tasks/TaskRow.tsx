@@ -22,7 +22,7 @@ type Props = {
   /** Today's date (YYYY-MM-DD) in `tz`. Only here so that the row is drawn again, with new date labels, when the day changes. */
   today: string;
   tz: string;
-  /** Open subtasks shown under this row (for the "N tasks completed" message). */
+  /** Open subtasks that completing this task completes too (for the "N tasks completed" message). */
   subtaskCount?: number;
   /** Open rows only: the lists the task can move to. */
   lists?: ListName[];

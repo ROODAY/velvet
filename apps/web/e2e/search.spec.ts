@@ -192,6 +192,30 @@ test("a result is completed, undone, starred and edited as in a list", async ({ 
   await expect(field(page)).toBeVisible();
 });
 
+test("a parent in the results can't repeat, and completing it counts its open subtasks", async ({ freshPage: page }) => {
+  await openApp(page);
+  const parent = await addTask(page, "Errands");
+  await addTask(page, "Post office", { parent });
+  await addTask(page, "Bank", { parent });
+  const done = await addTask(page, "Library", { parent });
+  await exec(page, { Complete: { id: done } });
+  await addTask(page, "Lone errand");
+
+  await page.keyboard.press("Control+f");
+  await field(page).fill("errand");
+  await expect(titles(results(page))).toHaveText(["Lone errand", "Errands"]);
+  // As in a list: Repeat is offered on a task without subtasks only.
+  await row(results(page), "Lone errand").getByTestId("task-title").click();
+  await expect(results(page).getByRole("button", { name: "Repeat" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await row(results(page), "Errands").getByTestId("task-title").click();
+  await expect(results(page).getByRole("button", { name: "Repeat" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await row(results(page), "Errands").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snack(page, "3 tasks completed")).toBeVisible();
+});
+
 test("the shortcuts dialog lists Ctrl+F", async ({ freshPage: page }) => {
   await openApp(page);
   await page.keyboard.press("Control+/");

@@ -44,4 +44,10 @@ describe("agendaEntries", () => {
     ]);
     expect(out[3]).toMatchObject({ kind: "note", text: "Nothing today" });
   });
+
+  it("keeps the core's subtask facts on each row (Repeat and the completed count go by them)", () => {
+    const parent = task("p", { when: { AllDay: "2026-12-21" } });
+    const out = agendaEntries({ days: [{ heading: "Today", rows: [{ ...row("Date", "2026-12-21", parent), has_subtasks: true, open_subtasks: 2 }] }] });
+    expect(out[1]).toMatchObject({ kind: "row", hasSubtasks: true, openSubtasks: 2 });
+  });
 });

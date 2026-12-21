@@ -87,6 +87,21 @@ test("the agenda shows each dated task on its day, a date-and-deadline task on b
   await page.context().close();
 });
 
+test("a parent on the agenda can't repeat, and completing it counts its open subtasks", async ({ browser }) => {
+  const page = await utcPage(browser);
+  const parent = await addTask(page, "Errands", { when: { AllDay: "2026-12-21" } });
+  await addTask(page, "Post office", { parent });
+  await addTask(page, "Bank", { parent });
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Agenda" }).click();
+  const a = agenda(page);
+  await row(a, "Errands").getByTestId("task-title").click();
+  await expect(a.getByRole("button", { name: "Repeat" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await row(a, "Errands").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snack(page, "3 tasks completed")).toBeVisible();
+  await page.context().close();
+});
+
 test("the agenda moves on at midnight", async ({ browser }) => {
   const page = await utcPage(browser);
   await addTask(page, "Tomorrow's", { when: { AllDay: "2026-12-22" } });
