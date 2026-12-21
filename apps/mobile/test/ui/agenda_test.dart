@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/home/agenda_page.dart';
 
 import '../support/fake_engine.dart';
 import '../support/pump_app.dart';
@@ -191,6 +192,74 @@ void main() {
       tester.getTopLeft(find.text('Due Tuesday')).dy,
       lessThan(tester.getTopLeft(find.text('Tue, Dec 8')).dy),
     );
+  });
+
+  testWidgets('a repeating row shows the repeat icon, all-day too', (
+    tester,
+  ) async {
+    const daily = RepeatRuleDto(
+      freq: FreqDto.daily,
+      interval: 1,
+      weekdays: [],
+      end: RepeatEndDto.never(),
+    );
+    final today = item(
+      'Water plants',
+      id: 'water',
+      when: const WhenDto.allDay('2026-12-04'),
+      repeat: daily,
+    );
+    final later = item(
+      'Bins out',
+      id: 'bins',
+      when: const WhenDto.allDay('2026-12-08'),
+      deadline: '2026-12-09',
+      repeat: daily,
+    );
+    final timed = item(
+      'Stretch',
+      id: 'stretch',
+      when: WhenDto.at(DateTime.utc(2026, 12, 5, 9).millisecondsSinceEpoch),
+      repeat: daily,
+    );
+    await _openAgenda(
+      tester,
+      _engine(
+        agenda: AgendaViewDto(
+          days: [
+            AgendaDayDto(
+              heading: const HeadingDto.today(),
+              rows: [_row(today, day: '2026-12-04')],
+            ),
+            AgendaDayDto(
+              heading: const HeadingDto.tomorrow(),
+              rows: [_row(timed, day: '2026-12-05')],
+            ),
+            AgendaDayDto(
+              heading: const HeadingDto.on_('2026-12-08'),
+              rows: [_row(later, day: '2026-12-08')],
+            ),
+            AgendaDayDto(
+              heading: const HeadingDto.on_('2026-12-09'),
+              rows: [
+                _row(later, kind: AgendaKindDto.deadline, day: '2026-12-09'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    Finder repeatIn(String title) => find.descendant(
+      of: find.ancestor(
+        of: find.textContaining(title),
+        matching: find.byType(AgendaRow),
+      ),
+      matching: find.byIcon(Icons.repeat),
+    );
+    expect(repeatIn('Water plants'), findsOneWidget);
+    expect(repeatIn('Stretch'), findsOneWidget);
+    // The date row repeats; the deadline row is the deadline, not the repeat.
+    expect(repeatIn('Bins out'), findsOneWidget);
   });
 
   testWidgets('a passed deadline is red, a coming one is not', (tester) async {

@@ -145,6 +145,20 @@ class TimeChip extends StatelessWidget {
   );
 }
 
+/// The repeat icon alone, for an all-day repeat whose day is the heading above
+/// (the agenda), where a list row's date chip would carry it. Coloured as
+/// [TimeChip].
+class RepeatChip extends StatelessWidget {
+  const RepeatChip({super.key});
+
+  @override
+  Widget build(BuildContext context) => Icon(
+    Icons.repeat,
+    size: 18,
+    color: Theme.of(context).colorScheme.onSurfaceVariant,
+  );
+}
+
 /// The list a row comes from, where rows of many lists meet (the agenda).
 class ListChip extends StatelessWidget {
   const ListChip({super.key, required this.name});
