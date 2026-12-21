@@ -224,7 +224,12 @@ class FakeEngineApi implements EngineApi {
           sort: starredSort,
           open: [
             for (final t in starredResult)
-              TaskNodeDto(task: t, subtasks: const [], openSubtasks: 0),
+              TaskNodeDto(
+                task: t,
+                subtasks: const [],
+                openSubtasks: 0,
+                hasSubtasks: false,
+              ),
           ],
         );
   }

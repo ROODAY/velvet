@@ -1043,6 +1043,29 @@ void main() {
     await check('Pay rent', 'Remove the deadline to repeat this task.');
   });
 
+  testWidgets('date_dialog_blocks_repeat_for_a_parent_of_completed_subtasks', (
+    tester,
+  ) async {
+    final mine = summary('My Tasks', open: 1);
+    final trip = item('Plan trip', id: 'p');
+    // Its only subtask is completed, in another list: the view shows none,
+    // but the core still refuses a repeat.
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [node(trip, const [], null, 0, true)],
+      );
+    engine.tasks['p'] = trip;
+    await pumpVelvet(tester, engine);
+    await _openDetail(tester, 'Plan trip');
+    await tester.tap(find.text('Add date/time'));
+    await tester.pumpAndSettle();
+    final tile = find.widgetWithText(ListTile, 'Repeat');
+    expect(tester.widget<ListTile>(tile).enabled, isFalse);
+    expect(find.text('Tasks with subtasks can\'t repeat.'), findsOneWidget);
+  });
+
   testWidgets('date_dialog_blocks_repeat_for_a_taskwarrior_repeat', (
     tester,
   ) async {

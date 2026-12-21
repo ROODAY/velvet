@@ -448,7 +448,7 @@ fn entry_view(
     index: &Index,
     entry: &Entry,
     mt: &str,
-    open_subtasks: &HashMap<TaskId, u32>,
+    subtasks: &HashMap<TaskId, u32>,
     today: NaiveDate,
     now: DateTime<Utc>,
 ) -> ListView {
@@ -508,7 +508,8 @@ fn entry_view(
                     .into_iter()
                     .map(|s| item(index, s, today, now))
                     .collect(),
-                open_subtasks: open_subtasks.get(&t.id).copied().unwrap_or(0),
+                open_subtasks: subtasks.get(&t.id).copied().unwrap_or(0),
+                has_subtasks: subtasks.contains_key(&t.id),
                 heading,
             }
         })
@@ -598,6 +599,7 @@ pub fn starred(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> StarredVi
                 task: item(index, &t, today, now),
                 subtasks: Vec::new(),
                 open_subtasks: subtasks.get(&t.id).copied().unwrap_or(0),
+                has_subtasks: subtasks.contains_key(&t.id),
                 heading,
             }
         })
@@ -1063,6 +1065,47 @@ mod tests {
         let s = starred(&idx, td(), nn());
         assert_eq!(s.open[0].task.title, "p");
         assert_eq!(s.open[0].open_subtasks, 3);
+    }
+
+    /// A node has subtasks while any isn't deleted, completed ones and ones in
+    /// other lists too: the store's rule for "can't repeat".
+    #[test]
+    fn nodes_have_subtasks_while_any_is_not_deleted() {
+        let sub = |n: u128, list: ListKey, parent: u128, status: TaskStatus| TaskRecord {
+            parent: Some(TaskId(u(parent))),
+            status,
+            ..task(n, "s", list)
+        };
+        let mut done_here = task(1, "done here", ListKey::MyTasks);
+        done_here.starred_at = Some(ts(1));
+        let idx = build(
+            vec![
+                done_here,
+                sub(11, ListKey::MyTasks, 1, TaskStatus::Completed),
+                task(2, "done elsewhere", ListKey::MyTasks),
+                sub(12, named("Work"), 2, TaskStatus::Completed),
+                task(3, "deleted only", ListKey::MyTasks),
+                sub(13, ListKey::MyTasks, 3, TaskStatus::Deleted),
+                task(4, "open", ListKey::MyTasks),
+                sub(14, ListKey::MyTasks, 4, TaskStatus::Open),
+                task(5, "none", ListKey::MyTasks),
+            ],
+            vec![],
+            None,
+        );
+        let v = list_view(&idx, &ListKey::MyTasks, td(), nn()).unwrap();
+        let got: HashMap<&str, (bool, u32)> = v
+            .open
+            .iter()
+            .map(|n| (n.task.title.as_str(), (n.has_subtasks, n.open_subtasks)))
+            .collect();
+        assert_eq!(got["done here"], (true, 0));
+        assert_eq!(got["done elsewhere"], (true, 0));
+        assert_eq!(got["deleted only"], (false, 0));
+        assert_eq!(got["open"], (true, 1));
+        assert_eq!(got["none"], (false, 0));
+        let s = starred(&idx, td(), nn());
+        assert!(s.open[0].has_subtasks);
     }
 
     fn task_lookup(idx: &Index, n: u128) -> Option<TaskItem> {

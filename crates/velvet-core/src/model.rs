@@ -195,6 +195,9 @@ pub struct TaskNode {
     /// The task's open subtasks, which completing it completes too: those in
     /// `subtasks`, and also waiting ones and ones in other lists.
     pub open_subtasks: u32,
+    /// The task has a subtask that isn't deleted (open or completed, in any
+    /// list), so it can't repeat.
+    pub has_subtasks: bool,
     /// Set on the first node of each date group, when the list is sorted by
     /// date or deadline; `None` otherwise.
     pub heading: Option<Heading>,

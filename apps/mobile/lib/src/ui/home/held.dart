@@ -80,6 +80,7 @@ List<TaskNodeDto> withHeld(
                       if (!successors.contains(s.id)) s,
                   ],
                   openSubtasks: n.openSubtasks,
+                  hasSubtasks: n.hasSubtasks,
                   heading: n.heading,
                 )
               : n,
@@ -117,6 +118,7 @@ List<TaskNodeDto> withHeld(
             task: _done(p.task),
             subtasks: [for (final s in subtasks) _done(s)],
             openSubtasks: p.openSubtasks,
+            hasSubtasks: p.hasSubtasks,
             heading: p.heading,
           );
     group[copy] = heading;
@@ -144,6 +146,7 @@ List<TaskNodeDto> withHeld(
               task: n.task,
               subtasks: n.subtasks,
               openSubtasks: n.openSubtasks,
+              hasSubtasks: n.hasSubtasks,
               heading: want,
             ),
     );
@@ -183,6 +186,7 @@ TaskNodeDto _withSubtasks(
     task: n.task,
     subtasks: subtasks,
     openSubtasks: n.openSubtasks,
+    hasSubtasks: n.hasSubtasks,
     heading: n.heading,
   );
 }

@@ -20,7 +20,7 @@ const item = (id: string, parent: string | null = null): TaskItem => ({
   repeat_text: null,
   next: null,
 });
-const node = (id: string, subtasks: string[] = [], heading: Heading | null = null): TaskNode => ({ task: item(id), subtasks: subtasks.map((s) => item(s, id)), open_subtasks: subtasks.length, heading });
+const node = (id: string, subtasks: string[] = [], heading: Heading | null = null): TaskNode => ({ task: item(id), subtasks: subtasks.map((s) => item(s, id)), open_subtasks: subtasks.length, has_subtasks: subtasks.length > 0, heading });
 const nodes = (...ids: string[]) => ids.map((id) => node(id));
 const held = (...entries: [string, string | null][]) => new Map<string, Held>(entries.map(([id, successor]) => [id, { item: item(id), until: 0, successor }]));
 /** Each row as "id" (open) or "id✓" (a held copy), subtasks in brackets. */

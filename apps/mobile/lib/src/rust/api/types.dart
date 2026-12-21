@@ -1198,6 +1198,10 @@ class TaskNodeDto {
   /// and also waiting ones and ones in other lists.
   final int openSubtasks;
 
+  /// It has a subtask that isn't deleted (open or completed, in any list),
+  /// so it can't repeat.
+  final bool hasSubtasks;
+
   /// Set on the first node of each date group (Date and Deadline sorts).
   final HeadingDto? heading;
 
@@ -1205,6 +1209,7 @@ class TaskNodeDto {
     required this.task,
     required this.subtasks,
     required this.openSubtasks,
+    required this.hasSubtasks,
     this.heading,
   });
 
@@ -1213,6 +1218,7 @@ class TaskNodeDto {
       task.hashCode ^
       subtasks.hashCode ^
       openSubtasks.hashCode ^
+      hasSubtasks.hashCode ^
       heading.hashCode;
 
   @override
@@ -1223,6 +1229,7 @@ class TaskNodeDto {
           task == other.task &&
           subtasks == other.subtasks &&
           openSubtasks == other.openSubtasks &&
+          hasSubtasks == other.hasSubtasks &&
           heading == other.heading;
 }
 

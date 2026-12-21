@@ -39,7 +39,7 @@ type NewEditor = { kind: "new"; key: number; parent: string | null; /** The list
 type Editing = NewEditor | { kind: "edit"; id: string } | null;
 
 type CardEntry = Entry &
-  ({ kind: "heading"; heading: Heading } | { kind: "new"; editor: NewEditor } | { kind: "task"; item: TaskItem; depth: 0 | 1; subtasks: number; /** Of its siblings. */ first: boolean });
+  ({ kind: "heading"; heading: Heading } | { kind: "new"; editor: NewEditor } | { kind: "task"; item: TaskItem; depth: 0 | 1; subtasks: number; hasSubtasks: boolean; /** Of its siblings. */ first: boolean });
 const HEADING_HEIGHT = 34;
 const EDITOR_HEIGHT = 160;
 
@@ -336,18 +336,18 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
 
   const newEditors = (parent: string | null): CardEntry[] =>
     [...(editing?.kind === "new" ? [editing] : []), ...left].filter((e) => e.parent === parent).map((editor) => ({ key: `new-${editor.key}`, estimate: EDITOR_HEIGHT, kind: "new", editor }));
-  const taskEntry = (item: TaskItem, depth: 0 | 1, subtasks: number, first: boolean): CardEntry => ({ key: item.id, estimate: rowHeight(item), kind: "task", item, depth, subtasks, first });
+  const taskEntry = (item: TaskItem, depth: 0 | 1, subtasks: number, hasSubtasks: boolean, first: boolean): CardEntry => ({ key: item.id, estimate: rowHeight(item), kind: "task", item, depth, subtasks, hasSubtasks, first });
   // One flat list, so that a row keeps its state and focus when it changes depth, and an editor its text when it moves
   // from `editing` to `left`.
   const entries: CardEntry[] = [
     ...newEditors(null),
     ...rows.flatMap((node, i) => [
       ...(node.heading !== null ? [{ key: `heading:${JSON.stringify(node.heading)}`, estimate: HEADING_HEIGHT, kind: "heading" as const, heading: node.heading }] : []),
-      // Every open subtask completing it completes, not only those shown under it (Starred shows none; waiting ones and
-      // ones in other lists are left out).
-      taskEntry(node.task, 0, node.open_subtasks, i === 0),
+      // The core's counts, not the subtasks shown under it (Starred shows none; waiting ones and ones in other lists are
+      // left out): every open subtask completing it completes, and any not deleted (completed too) blocks Repeat.
+      taskEntry(node.task, 0, node.open_subtasks, node.has_subtasks, i === 0),
       ...newEditors(node.task.id),
-      ...shown(node).map((s, j) => taskEntry(s, 1, 0, j === 0)),
+      ...shown(node).map((s, j) => taskEntry(s, 1, 0, false, j === 0)),
     ]),
   ];
   // Drawn even when scrolled away: what is edited or dragged, the tab stop with its neighbours (the arrow keys go there),
@@ -373,9 +373,9 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         />
       );
     }
-    const { item, depth, subtasks, first } = e;
+    const { item, depth, subtasks, hasSubtasks, first } = e;
     if (editingId === item.id)
-      return <TaskEditor initial={item} isSubtask={depth === 1} hasSubtasks={subtasks > 0 || completed.some((c) => c.parent === item.id)} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => closeIf((x) => x.kind === "edit" && x.id === item.id, item.id)} />;
+      return <TaskEditor initial={item} isSubtask={depth === 1} hasSubtasks={hasSubtasks} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => closeIf((x) => x.kind === "edit" && x.id === item.id, item.id)} />;
     return (
       <Row
         item={item}

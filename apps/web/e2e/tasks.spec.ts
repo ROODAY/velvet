@@ -474,6 +474,26 @@ test("completing a starred parent in Starred counts the open subtasks it doesn't
   await expect(snack(page, "3 tasks completed")).toBeVisible();
 });
 
+test("a parent whose subtasks are all completed can't repeat, in its list or in Starred", async ({ freshPage: page }) => {
+  await openApp(page);
+  const parent = await addTask(page, "Errands", { starred: true });
+  const done = await addTask(page, "Post office", { parent });
+  await exec(page, { Complete: { id: done } });
+  await addTask(page, "Lone errand", { starred: true });
+  const c = card(page);
+  await row(c, "Errands").getByTestId("task-title").click();
+  await expect(c.getByRole("button", { name: "Repeat" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
+  const s = card(page, "Starred");
+  await row(s, "Lone errand").getByTestId("task-title").click();
+  await expect(s.getByRole("button", { name: "Repeat" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await row(s, "Errands").getByTestId("task-title").click();
+  await expect(s.getByRole("button", { name: "Repeat" })).toBeDisabled();
+});
+
 test("star toggles and Starred card shows it", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Pin me");

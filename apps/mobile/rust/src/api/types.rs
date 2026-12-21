@@ -421,6 +421,9 @@ pub struct TaskNodeDto {
     /// The open subtasks completing it completes too: those in `subtasks`,
     /// and also waiting ones and ones in other lists.
     pub open_subtasks: u32,
+    /// It has a subtask that isn't deleted (open or completed, in any list),
+    /// so it can't repeat.
+    pub has_subtasks: bool,
     /// Set on the first node of each date group (Date and Deadline sorts).
     pub heading: Option<HeadingDto>,
 }
@@ -456,6 +459,7 @@ impl From<core::TaskNode> for TaskNodeDto {
             task: n.task.into(),
             subtasks: n.subtasks.into_iter().map(Into::into).collect(),
             open_subtasks: n.open_subtasks,
+            has_subtasks: n.has_subtasks,
             heading: n.heading.map(Into::into),
         }
     }
