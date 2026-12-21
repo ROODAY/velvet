@@ -35,6 +35,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AgendaDayDto dco_decode_agenda_day_dto(dynamic raw);
+
+  @protected
+  AgendaKindDto dco_decode_agenda_kind_dto(dynamic raw);
+
+  @protected
+  AgendaRowDto dco_decode_agenda_row_dto(dynamic raw);
+
+  @protected
+  AgendaViewDto dco_decode_agenda_view_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -78,6 +90,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepeatRuleDto dco_decode_box_autoadd_repeat_rule_dto(dynamic raw);
+
+  @protected
+  SearchQueryDto dco_decode_box_autoadd_search_query_dto(dynamic raw);
 
   @protected
   SessionConfigDto dco_decode_box_autoadd_session_config_dto(dynamic raw);
@@ -149,10 +164,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AgendaDayDto> dco_decode_list_agenda_day_dto(dynamic raw);
+
+  @protected
+  List<AgendaRowDto> dco_decode_list_agenda_row_dto(dynamic raw);
+
+  @protected
   List<FireNowDto> dco_decode_list_fire_now_dto(dynamic raw);
 
   @protected
   ListKeyDto dco_decode_list_key_dto(dynamic raw);
+
+  @protected
+  List<ListKeyDto> dco_decode_list_list_key_dto(dynamic raw);
 
   @protected
   List<ListSummaryDto> dco_decode_list_list_summary_dto(dynamic raw);
@@ -168,6 +192,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReminderDto> dco_decode_list_reminder_dto(dynamic raw);
+
+  @protected
+  List<SearchGroupDto> dco_decode_list_search_group_dto(dynamic raw);
+
+  @protected
+  List<SearchHitDto> dco_decode_list_search_hit_dto(dynamic raw);
 
   @protected
   List<SessionInfoDto> dco_decode_list_session_info_dto(dynamic raw);
@@ -236,6 +266,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WhenDto? dco_decode_opt_box_autoadd_when_dto(dynamic raw);
 
   @protected
+  List<ListKeyDto>? dco_decode_opt_list_list_key_dto(dynamic raw);
+
+  @protected
   PairCodeDto dco_decode_pair_code_dto(dynamic raw);
 
   @protected
@@ -272,6 +305,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatRuleDto dco_decode_repeat_rule_dto(dynamic raw);
 
   @protected
+  SearchGroupDto dco_decode_search_group_dto(dynamic raw);
+
+  @protected
+  SearchHitDto dco_decode_search_hit_dto(dynamic raw);
+
+  @protected
+  SearchInDto dco_decode_search_in_dto(dynamic raw);
+
+  @protected
+  SearchQueryDto dco_decode_search_query_dto(dynamic raw);
+
+  @protected
+  SearchResultDto dco_decode_search_result_dto(dynamic raw);
+
+  @protected
+  SearchStatusDto dco_decode_search_status_dto(dynamic raw);
+
+  @protected
   ServerInfoDto dco_decode_server_info_dto(dynamic raw);
 
   @protected
@@ -288,6 +339,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SortModeDto dco_decode_sort_mode_dto(dynamic raw);
+
+  @protected
+  StarredViewDto dco_decode_starred_view_dto(dynamic raw);
 
   @protected
   StrengthDto dco_decode_strength_dto(dynamic raw);
@@ -351,6 +405,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AgendaDayDto sse_decode_agenda_day_dto(SseDeserializer deserializer);
+
+  @protected
+  AgendaKindDto sse_decode_agenda_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  AgendaRowDto sse_decode_agenda_row_dto(SseDeserializer deserializer);
+
+  @protected
+  AgendaViewDto sse_decode_agenda_view_dto(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -402,6 +468,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepeatRuleDto sse_decode_box_autoadd_repeat_rule_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SearchQueryDto sse_decode_box_autoadd_search_query_dto(
     SseDeserializer deserializer,
   );
 
@@ -485,10 +556,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AgendaDayDto> sse_decode_list_agenda_day_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AgendaRowDto> sse_decode_list_agenda_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<FireNowDto> sse_decode_list_fire_now_dto(SseDeserializer deserializer);
 
   @protected
   ListKeyDto sse_decode_list_key_dto(SseDeserializer deserializer);
+
+  @protected
+  List<ListKeyDto> sse_decode_list_list_key_dto(SseDeserializer deserializer);
 
   @protected
   List<ListSummaryDto> sse_decode_list_list_summary_dto(
@@ -508,6 +592,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReminderDto> sse_decode_list_reminder_dto(SseDeserializer deserializer);
+
+  @protected
+  List<SearchGroupDto> sse_decode_list_search_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SearchHitDto> sse_decode_list_search_hit_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<SessionInfoDto> sse_decode_list_session_info_dto(
@@ -588,6 +682,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WhenDto? sse_decode_opt_box_autoadd_when_dto(SseDeserializer deserializer);
 
   @protected
+  List<ListKeyDto>? sse_decode_opt_list_list_key_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PairCodeDto sse_decode_pair_code_dto(SseDeserializer deserializer);
 
   @protected
@@ -626,6 +725,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatRuleDto sse_decode_repeat_rule_dto(SseDeserializer deserializer);
 
   @protected
+  SearchGroupDto sse_decode_search_group_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchHitDto sse_decode_search_hit_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchInDto sse_decode_search_in_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchQueryDto sse_decode_search_query_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchResultDto sse_decode_search_result_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchStatusDto sse_decode_search_status_dto(SseDeserializer deserializer);
+
+  @protected
   ServerInfoDto sse_decode_server_info_dto(SseDeserializer deserializer);
 
   @protected
@@ -642,6 +759,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SortModeDto sse_decode_sort_mode_dto(SseDeserializer deserializer);
+
+  @protected
+  StarredViewDto sse_decode_starred_view_dto(SseDeserializer deserializer);
 
   @protected
   StrengthDto sse_decode_strength_dto(SseDeserializer deserializer);
@@ -712,6 +832,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_agenda_day_dto(AgendaDayDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_agenda_kind_dto(AgendaKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_agenda_row_dto(AgendaRowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_agenda_view_dto(AgendaViewDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -794,6 +926,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_repeat_rule_dto(
     RepeatRuleDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_search_query_dto(
+    SearchQueryDto self,
     SseSerializer serializer,
   );
 
@@ -888,6 +1026,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_agenda_day_dto(
+    List<AgendaDayDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_agenda_row_dto(
+    List<AgendaRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_fire_now_dto(
     List<FireNowDto> self,
     SseSerializer serializer,
@@ -895,6 +1045,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_key_dto(ListKeyDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_list_key_dto(
+    List<ListKeyDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_list_summary_dto(
@@ -923,6 +1079,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_reminder_dto(
     List<ReminderDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_search_group_dto(
+    List<SearchGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_search_hit_dto(
+    List<SearchHitDto> self,
     SseSerializer serializer,
   );
 
@@ -1029,6 +1197,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_list_key_dto(
+    List<ListKeyDto>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_pair_code_dto(PairCodeDto self, SseSerializer serializer);
 
   @protected
@@ -1071,6 +1245,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_repeat_rule_dto(RepeatRuleDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_search_group_dto(
+    SearchGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_search_hit_dto(SearchHitDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_in_dto(SearchInDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_query_dto(
+    SearchQueryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_search_result_dto(
+    SearchResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_search_status_dto(
+    SearchStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_server_info_dto(ServerInfoDto self, SseSerializer serializer);
 
   @protected
@@ -1096,6 +1300,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sort_mode_dto(SortModeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_starred_view_dto(
+    StarredViewDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_strength_dto(StrengthDto self, SseSerializer serializer);

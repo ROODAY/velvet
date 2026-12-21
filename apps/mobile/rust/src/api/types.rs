@@ -474,6 +474,204 @@ impl From<core::ListView> for ListViewDto {
     }
 }
 
+/// Starred in its sort (never My order); Date and Deadline set headings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StarredViewDto {
+    pub sort: SortModeDto,
+    /// Flat: `subtasks` is always empty.
+    pub open: Vec<TaskNodeDto>,
+}
+
+impl From<core::StarredView> for StarredViewDto {
+    fn from(v: core::StarredView) -> Self {
+        StarredViewDto {
+            sort: v.sort.into(),
+            open: v.open.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+// ---- search ----
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SearchStatusDto {
+    Open,
+    Completed,
+    Both,
+}
+
+impl From<SearchStatusDto> for core::search::SearchStatus {
+    fn from(s: SearchStatusDto) -> Self {
+        match s {
+            SearchStatusDto::Open => core::search::SearchStatus::Open,
+            SearchStatusDto::Completed => core::search::SearchStatus::Completed,
+            SearchStatusDto::Both => core::search::SearchStatus::Both,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SearchInDto {
+    Title,
+    TitleAndDetails,
+}
+
+impl From<SearchInDto> for core::search::SearchIn {
+    fn from(s: SearchInDto) -> Self {
+        match s {
+            SearchInDto::Title => core::search::SearchIn::Title,
+            SearchInDto::TitleAndDetails => core::search::SearchIn::TitleAndDetails,
+        }
+    }
+}
+
+/// What to search for. `lists` null is every list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchQueryDto {
+    pub text: String,
+    pub status: SearchStatusDto,
+    pub fields: SearchInDto,
+    pub lists: Option<Vec<ListKeyDto>>,
+}
+
+impl From<SearchQueryDto> for core::search::SearchQuery {
+    fn from(q: SearchQueryDto) -> Self {
+        core::search::SearchQuery {
+            text: q.text,
+            status: q.status.into(),
+            fields: q.fields.into(),
+            lists: q.lists.map(|ls| ls.into_iter().map(Into::into).collect()),
+        }
+    }
+}
+
+/// A matching task; `parent_title` on a subtask.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHitDto {
+    pub task: TaskItemDto,
+    pub parent_title: Option<String>,
+}
+
+impl From<core::search::SearchHit> for SearchHitDto {
+    fn from(h: core::search::SearchHit) -> Self {
+        SearchHitDto {
+            task: h.task.into(),
+            parent_title: h.parent_title,
+        }
+    }
+}
+
+/// The matches in one list: `count` is open and completed together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchGroupDto {
+    pub list: ListSummaryDto,
+    pub count: u32,
+    pub open: Vec<SearchHitDto>,
+    pub completed: Vec<SearchHitDto>,
+}
+
+impl From<core::search::SearchGroup> for SearchGroupDto {
+    fn from(g: core::search::SearchGroup) -> Self {
+        SearchGroupDto {
+            list: g.list.into(),
+            count: u32::try_from(g.count).unwrap_or(u32::MAX),
+            open: g.open.into_iter().map(Into::into).collect(),
+            completed: g.completed.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// The groups in the lists' order, and whether widening the status or the
+/// fields would find more.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchResultDto {
+    pub groups: Vec<SearchGroupDto>,
+    pub more_in_completed: bool,
+    pub more_in_details: bool,
+}
+
+impl From<core::search::SearchResult> for SearchResultDto {
+    fn from(r: core::search::SearchResult) -> Self {
+        SearchResultDto {
+            groups: r.groups.into_iter().map(Into::into).collect(),
+            more_in_completed: r.more_in_completed,
+            more_in_details: r.more_in_details,
+        }
+    }
+}
+
+// ---- agenda ----
+
+/// What puts a row on its day: the task's date, or its deadline (on a day
+/// other than its date's).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AgendaKindDto {
+    Date,
+    Deadline,
+}
+
+impl From<core::agenda::AgendaKind> for AgendaKindDto {
+    fn from(k: core::agenda::AgendaKind) -> Self {
+        match k {
+            core::agenda::AgendaKind::Date => AgendaKindDto::Date,
+            core::agenda::AgendaKind::Deadline => AgendaKindDto::Deadline,
+        }
+    }
+}
+
+/// One task on one day. `day` is `YYYY-MM-DD` (rows under Past keep theirs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgendaRowDto {
+    pub kind: AgendaKindDto,
+    pub day: String,
+    pub task: TaskItemDto,
+    pub list: ListKeyDto,
+    pub list_name: String,
+    pub parent_title: Option<String>,
+}
+
+impl From<core::agenda::AgendaRow> for AgendaRowDto {
+    fn from(r: core::agenda::AgendaRow) -> Self {
+        AgendaRowDto {
+            kind: r.kind.into(),
+            day: r.day.to_string(),
+            task: r.task.into(),
+            list: r.list.into(),
+            list_name: r.list_name,
+            parent_title: r.parent_title,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgendaDayDto {
+    pub heading: HeadingDto,
+    pub rows: Vec<AgendaRowDto>,
+}
+
+impl From<core::agenda::AgendaDay> for AgendaDayDto {
+    fn from(d: core::agenda::AgendaDay) -> Self {
+        AgendaDayDto {
+            heading: d.heading.into(),
+            rows: d.rows.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Past (if anything has passed), Today (always) and each later day with rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgendaViewDto {
+    pub days: Vec<AgendaDayDto>,
+}
+
+impl From<core::agenda::AgendaView> for AgendaViewDto {
+    fn from(v: core::agenda::AgendaView) -> Self {
+        AgendaViewDto {
+            days: v.days.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReminderDto {
     pub task: String,
@@ -689,6 +887,10 @@ pub enum CommandDto {
         list: ListKeyDto,
         sort: SortModeDto,
     },
+    /// Not `MyOrder`: there is no order across lists.
+    SetStarredSort {
+        sort: SortModeDto,
+    },
     AddTask(NewTaskDto),
     UpdateTask {
         id: String,
@@ -748,6 +950,7 @@ impl TryFrom<CommandDto> for Command {
                 list: list.into(),
                 sort: sort.into(),
             },
+            CommandDto::SetStarredSort { sort } => Command::SetStarredSort { sort: sort.into() },
             CommandDto::AddTask(n) => Command::AddTask(n.try_into()?),
             CommandDto::UpdateTask { id, patch } => Command::UpdateTask {
                 id: parse_task_id(&id)?,
@@ -801,6 +1004,7 @@ impl From<Command> for CommandDto {
                 list: list.into(),
                 sort: sort.into(),
             },
+            Command::SetStarredSort { sort } => CommandDto::SetStarredSort { sort: sort.into() },
             Command::AddTask(n) => CommandDto::AddTask(n.into()),
             Command::UpdateTask { id, patch } => CommandDto::UpdateTask {
                 id: id.to_string(),
@@ -826,7 +1030,6 @@ impl From<Command> for CommandDto {
                 CommandDto::PreviewTaskwarriorImport { json }
             }
             Command::ImportTaskwarrior { json } => CommandDto::ImportTaskwarrior { json },
-            Command::SetStarredSort { .. } => unreachable!("the app doesn't sort Starred yet"),
         }
     }
 }
@@ -1507,6 +1710,9 @@ mod tests {
                 list: ListKeyDto::MyTasks,
                 sort: SortModeDto::Title,
             },
+            CommandDto::SetStarredSort {
+                sort: SortModeDto::Deadline,
+            },
             CommandDto::AddTask(new),
             CommandDto::UpdateTask {
                 id: id.clone(),
@@ -1595,6 +1801,86 @@ mod tests {
         };
         let c = core::Reminder::try_from(rem.clone()).unwrap();
         assert_eq!(ReminderDto::from(c), rem);
+    }
+
+    #[test]
+    fn search_query_maps() {
+        use core::search::{SearchIn, SearchQuery, SearchStatus};
+        let q = SearchQuery::from(SearchQueryDto {
+            text: "rep dent".into(),
+            status: SearchStatusDto::Both,
+            fields: SearchInDto::TitleAndDetails,
+            lists: Some(vec![ListKeyDto::MyTasks, ListKeyDto::Named("Work".into())]),
+        });
+        assert_eq!(
+            q,
+            SearchQuery {
+                text: "rep dent".into(),
+                status: SearchStatus::Both,
+                fields: SearchIn::TitleAndDetails,
+                lists: Some(vec![
+                    core::ListKey::MyTasks,
+                    core::ListKey::Named("Work".into())
+                ]),
+            }
+        );
+        for (d, c) in [
+            (SearchStatusDto::Open, SearchStatus::Open),
+            (SearchStatusDto::Completed, SearchStatus::Completed),
+        ] {
+            assert_eq!(SearchStatus::from(d), c);
+        }
+        assert_eq!(SearchIn::from(SearchInDto::Title), SearchIn::Title);
+        let all = SearchQuery::from(SearchQueryDto {
+            text: String::new(),
+            status: SearchStatusDto::Open,
+            fields: SearchInDto::Title,
+            lists: None,
+        });
+        assert_eq!(all.lists, None);
+    }
+
+    #[test]
+    fn agenda_row_maps_day_and_kind() {
+        let task = core::TaskItem::try_from(TaskItemDto {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: "t".into(),
+            details: String::new(),
+            list: ListKeyDto::MyTasks,
+            parent: None,
+            when: None,
+            overdue: false,
+            deadline: Some("2026-12-24".into()),
+            starred: false,
+            completed: false,
+            completed_at: None,
+            repeat: None,
+            repeat_text: None,
+            next: None,
+        })
+        .unwrap();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let v = AgendaViewDto::from(core::agenda::AgendaView {
+            days: vec![core::agenda::AgendaDay {
+                heading: core::Heading::On(day),
+                rows: vec![core::agenda::AgendaRow {
+                    kind: core::agenda::AgendaKind::Deadline,
+                    day,
+                    task,
+                    list: core::ListKey::Named("Work".into()),
+                    list_name: "Work".into(),
+                    parent_title: Some("Parent".into()),
+                }],
+            }],
+        });
+        let d = &v.days[0];
+        assert_eq!(d.heading, HeadingDto::On("2026-12-24".into()));
+        let r = &d.rows[0];
+        assert_eq!(r.kind, AgendaKindDto::Deadline);
+        assert_eq!(r.day, "2026-12-24");
+        assert_eq!(r.list, ListKeyDto::Named("Work".into()));
+        assert_eq!(r.list_name, "Work");
+        assert_eq!(r.parent_title.as_deref(), Some("Parent"));
     }
 
     #[test]

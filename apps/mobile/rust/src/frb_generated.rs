@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1733768578;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 965664733;
 
 // Section: executor
 
@@ -80,6 +80,36 @@ fn wire__crate__api__account__account_info_impl(
                     .await,
                 )
             }
+        },
+    )
+}
+fn wire__crate__api__engine__agenda_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "agenda",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_today = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::types::BridgeError>((move || {
+                let output_ok = crate::api::engine::agenda(api_today)?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -1720,6 +1750,37 @@ fn wire__crate__api__engine__rotate_prepare_impl(
         },
     )
 }
+fn wire__crate__api__engine__search_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "search",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_query = <crate::api::types::SearchQueryDto>::sse_decode(&mut deserializer);
+            let api_today = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::types::BridgeError>((move || {
+                let output_ok = crate::api::engine::search(api_query, api_today)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__account__sessions_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2184,6 +2245,58 @@ impl SseDecode for String {
     }
 }
 
+impl SseDecode for crate::api::types::AgendaDayDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_heading = <crate::api::types::HeadingDto>::sse_decode(deserializer);
+        let mut var_rows = <Vec<crate::api::types::AgendaRowDto>>::sse_decode(deserializer);
+        return crate::api::types::AgendaDayDto {
+            heading: var_heading,
+            rows: var_rows,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::AgendaKindDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::types::AgendaKindDto::Date,
+            1 => crate::api::types::AgendaKindDto::Deadline,
+            _ => unreachable!("Invalid variant for AgendaKindDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::AgendaRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <crate::api::types::AgendaKindDto>::sse_decode(deserializer);
+        let mut var_day = <String>::sse_decode(deserializer);
+        let mut var_task = <crate::api::types::TaskItemDto>::sse_decode(deserializer);
+        let mut var_list = <crate::api::types::ListKeyDto>::sse_decode(deserializer);
+        let mut var_listName = <String>::sse_decode(deserializer);
+        let mut var_parentTitle = <Option<String>>::sse_decode(deserializer);
+        return crate::api::types::AgendaRowDto {
+            kind: var_kind,
+            day: var_day,
+            task: var_task,
+            list: var_list,
+            list_name: var_listName,
+            parent_title: var_parentTitle,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::AgendaViewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_days = <Vec<crate::api::types::AgendaDayDto>>::sse_decode(deserializer);
+        return crate::api::types::AgendaViewDto { days: var_days };
+    }
+}
+
 impl SseDecode for bool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2243,10 +2356,14 @@ impl SseDecode for crate::api::types::CommandDto {
                 };
             }
             5 => {
+                let mut var_sort = <crate::api::types::SortModeDto>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::SetStarredSort { sort: var_sort };
+            }
+            6 => {
                 let mut var_field0 = <crate::api::types::NewTaskDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::AddTask(var_field0);
             }
-            6 => {
+            7 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_patch = <crate::api::types::TaskPatchDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::UpdateTask {
@@ -2254,7 +2371,7 @@ impl SseDecode for crate::api::types::CommandDto {
                     patch: var_patch,
                 };
             }
-            7 => {
+            8 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_to = <crate::api::types::MoveToDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::MoveTask {
@@ -2262,11 +2379,11 @@ impl SseDecode for crate::api::types::CommandDto {
                     to: var_to,
                 };
             }
-            8 => {
+            9 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::Complete { id: var_id };
             }
-            9 => {
+            10 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_fireAt = <i64>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::CompleteReminded {
@@ -2274,36 +2391,36 @@ impl SseDecode for crate::api::types::CommandDto {
                     fire_at: var_fireAt,
                 };
             }
-            10 => {
+            11 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::Uncomplete { id: var_id };
             }
-            11 => {
+            12 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::DeleteTask { id: var_id };
             }
-            12 => {
+            13 => {
                 let mut var_list = <crate::api::types::ListKeyDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::DeleteCompleted { list: var_list };
             }
-            13 => {
+            14 => {
                 return crate::api::types::CommandDto::Undo;
             }
-            14 => {
+            15 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::ImportGoogle { json: var_json };
             }
-            15 => {
+            16 => {
                 return crate::api::types::CommandDto::ExportJson;
             }
-            16 => {
+            17 => {
                 return crate::api::types::CommandDto::ExportTaskwarrior;
             }
-            17 => {
+            18 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::PreviewTaskwarriorImport { json: var_json };
             }
-            18 => {
+            19 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::ImportTaskwarrior { json: var_json };
             }
@@ -2552,6 +2669,30 @@ impl SseDecode for Vec<String> {
     }
 }
 
+impl SseDecode for Vec<crate::api::types::AgendaDayDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::AgendaDayDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::types::AgendaRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::AgendaRowDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::types::FireNowDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2580,6 +2721,18 @@ impl SseDecode for crate::api::types::ListKeyDto {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseDecode for Vec<crate::api::types::ListKeyDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::ListKeyDto>::sse_decode(deserializer));
+        }
+        return ans_;
     }
 }
 
@@ -2640,6 +2793,32 @@ impl SseDecode for Vec<crate::api::types::ReminderDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::types::ReminderDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::types::SearchGroupDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::SearchGroupDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::types::SearchHitDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::SearchHitDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2939,6 +3118,19 @@ impl SseDecode for Option<crate::api::types::WhenDto> {
     }
 }
 
+impl SseDecode for Option<Vec<crate::api::types::ListKeyDto>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<crate::api::types::ListKeyDto>>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::types::PairCodeDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3141,6 +3333,89 @@ impl SseDecode for crate::api::types::RepeatRuleDto {
     }
 }
 
+impl SseDecode for crate::api::types::SearchGroupDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_list = <crate::api::types::ListSummaryDto>::sse_decode(deserializer);
+        let mut var_count = <u32>::sse_decode(deserializer);
+        let mut var_open = <Vec<crate::api::types::SearchHitDto>>::sse_decode(deserializer);
+        let mut var_completed = <Vec<crate::api::types::SearchHitDto>>::sse_decode(deserializer);
+        return crate::api::types::SearchGroupDto {
+            list: var_list,
+            count: var_count,
+            open: var_open,
+            completed: var_completed,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::SearchHitDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_task = <crate::api::types::TaskItemDto>::sse_decode(deserializer);
+        let mut var_parentTitle = <Option<String>>::sse_decode(deserializer);
+        return crate::api::types::SearchHitDto {
+            task: var_task,
+            parent_title: var_parentTitle,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::SearchInDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::types::SearchInDto::Title,
+            1 => crate::api::types::SearchInDto::TitleAndDetails,
+            _ => unreachable!("Invalid variant for SearchInDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::SearchQueryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_status = <crate::api::types::SearchStatusDto>::sse_decode(deserializer);
+        let mut var_fields = <crate::api::types::SearchInDto>::sse_decode(deserializer);
+        let mut var_lists = <Option<Vec<crate::api::types::ListKeyDto>>>::sse_decode(deserializer);
+        return crate::api::types::SearchQueryDto {
+            text: var_text,
+            status: var_status,
+            fields: var_fields,
+            lists: var_lists,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::SearchResultDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_groups = <Vec<crate::api::types::SearchGroupDto>>::sse_decode(deserializer);
+        let mut var_moreInCompleted = <bool>::sse_decode(deserializer);
+        let mut var_moreInDetails = <bool>::sse_decode(deserializer);
+        return crate::api::types::SearchResultDto {
+            groups: var_groups,
+            more_in_completed: var_moreInCompleted,
+            more_in_details: var_moreInDetails,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::SearchStatusDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::types::SearchStatusDto::Open,
+            1 => crate::api::types::SearchStatusDto::Completed,
+            2 => crate::api::types::SearchStatusDto::Both,
+            _ => unreachable!("Invalid variant for SearchStatusDto: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::ServerInfoDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3245,6 +3520,18 @@ impl SseDecode for crate::api::types::SortModeDto {
             3 => crate::api::types::SortModeDto::StarredRecently,
             4 => crate::api::types::SortModeDto::Title,
             _ => unreachable!("Invalid variant for SortModeDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::StarredViewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sort = <crate::api::types::SortModeDto>::sse_decode(deserializer);
+        let mut var_open = <Vec<crate::api::types::TaskNodeDto>>::sse_decode(deserializer);
+        return crate::api::types::StarredViewDto {
+            sort: var_sort,
+            open: var_open,
         };
     }
 }
@@ -3483,45 +3770,45 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__account__account_info_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__account__change_password_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__engine__check_join_session_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__keys__check_moved_session_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__account__check_password_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__account__check_session_key_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__engine__clear_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__account__create_token_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__account__delete_account_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__engine__exec_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__engine__join_session_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__account__login_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__account__logout_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__account__me_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__engine__open_engine_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__account__pair_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__types__patch_date_default_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__types__patch_repeat_default_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__types__patch_when_default_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__engine__pending_upload_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__account__probe_session_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__account__push_register_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__account__push_unregister_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__account__redeem_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__engine__rejoin_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__account__reset_request_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__account__revoke_session_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__account__rotate_abort_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__account__rotate_commit_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__engine__rotate_prepare_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__account__sessions_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__engine__set_tz_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__account__signup_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__engine__sync_session_impl(port, ptr, rust_vec_len, data_len),
-        55 => {
+        3 => wire__crate__api__account__change_password_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__engine__check_join_session_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__keys__check_moved_session_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__account__check_password_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__account__check_session_key_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__engine__clear_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__account__create_token_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__account__delete_account_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__engine__exec_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__engine__join_session_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__account__login_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__account__logout_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__account__me_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__engine__open_engine_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__account__pair_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__types__patch_date_default_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__types__patch_repeat_default_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__types__patch_when_default_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__engine__pending_upload_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__account__probe_session_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__account__push_register_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__account__push_unregister_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__account__redeem_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__engine__rejoin_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__account__reset_request_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__account__revoke_session_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__account__rotate_abort_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__account__rotate_commit_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__engine__rotate_prepare_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__account__sessions_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__engine__set_tz_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__account__signup_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__engine__sync_session_impl(port, ptr, rust_vec_len, data_len),
+        57 => {
             wire__crate__api__types__task_patch_dto_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        57 => wire__crate__api__engine__upload_session_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__engine__upload_session_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3534,33 +3821,119 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        6 => wire__crate__api__policy__check_repeat_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__engine__debug_open_count_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__engine__has_local_data_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__account__key_words_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__engine__list_view_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__engine__lists_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__account__new_key_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__engine__next_change_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__keys__normalize_server_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__account__pair_link_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__account__parse_key_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__account__parse_pair_code_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__policy__plan_reminders_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__policy__prune_shown_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__policy__reminder_key_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__engine__reminders_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__engine__revision_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__engine__starred_impl(ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__account__strength_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__engine__task_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__account__taskwarrior_settings_impl(ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__engine__agenda_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__policy__check_repeat_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__engine__debug_open_count_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__engine__has_local_data_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__account__key_words_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__engine__list_view_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__engine__lists_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__account__new_key_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__engine__next_change_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__keys__normalize_server_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__account__pair_link_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__account__parse_key_impl(ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__account__parse_pair_code_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__policy__plan_reminders_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__policy__prune_shown_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__policy__reminder_key_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__engine__reminders_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__engine__revision_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__engine__search_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__engine__starred_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__account__strength_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__engine__task_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__account__taskwarrior_settings_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
 
 // Section: rust2dart
 
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::AgendaDayDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.heading.into_into_dart().into_dart(),
+            self.rows.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::AgendaDayDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::AgendaDayDto>
+    for crate::api::types::AgendaDayDto
+{
+    fn into_into_dart(self) -> crate::api::types::AgendaDayDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::AgendaKindDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Date => 0.into_dart(),
+            Self::Deadline => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::AgendaKindDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::AgendaKindDto>
+    for crate::api::types::AgendaKindDto
+{
+    fn into_into_dart(self) -> crate::api::types::AgendaKindDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::AgendaRowDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.day.into_into_dart().into_dart(),
+            self.task.into_into_dart().into_dart(),
+            self.list.into_into_dart().into_dart(),
+            self.list_name.into_into_dart().into_dart(),
+            self.parent_title.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::AgendaRowDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::AgendaRowDto>
+    for crate::api::types::AgendaRowDto
+{
+    fn into_into_dart(self) -> crate::api::types::AgendaRowDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::AgendaViewDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.days.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::AgendaViewDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::AgendaViewDto>
+    for crate::api::types::AgendaViewDto
+{
+    fn into_into_dart(self) -> crate::api::types::AgendaViewDto {
+        self
+    }
+}
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::BridgeError {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -3611,50 +3984,53 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::CommandDto {
                 sort.into_into_dart().into_dart(),
             ]
             .into_dart(),
+            crate::api::types::CommandDto::SetStarredSort { sort } => {
+                [5.into_dart(), sort.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::types::CommandDto::AddTask(field0) => {
-                [5.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+                [6.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::UpdateTask { id, patch } => [
-                6.into_dart(),
+                7.into_dart(),
                 id.into_into_dart().into_dart(),
                 patch.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::CommandDto::MoveTask { id, to } => [
-                7.into_dart(),
+                8.into_dart(),
                 id.into_into_dart().into_dart(),
                 to.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::CommandDto::Complete { id } => {
-                [8.into_dart(), id.into_into_dart().into_dart()].into_dart()
+                [9.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::CompleteReminded { id, fire_at } => [
-                9.into_dart(),
+                10.into_dart(),
                 id.into_into_dart().into_dart(),
                 fire_at.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::CommandDto::Uncomplete { id } => {
-                [10.into_dart(), id.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::types::CommandDto::DeleteTask { id } => {
                 [11.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::types::CommandDto::DeleteTask { id } => {
+                [12.into_dart(), id.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::types::CommandDto::DeleteCompleted { list } => {
-                [12.into_dart(), list.into_into_dart().into_dart()].into_dart()
+                [13.into_dart(), list.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::CommandDto::Undo => [13.into_dart()].into_dart(),
+            crate::api::types::CommandDto::Undo => [14.into_dart()].into_dart(),
             crate::api::types::CommandDto::ImportGoogle { json } => {
-                [14.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [15.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::CommandDto::ExportJson => [15.into_dart()].into_dart(),
-            crate::api::types::CommandDto::ExportTaskwarrior => [16.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportJson => [16.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportTaskwarrior => [17.into_dart()].into_dart(),
             crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
-                [17.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [18.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::ImportTaskwarrior { json } => {
-                [18.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [19.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -4353,6 +4729,138 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::RepeatRuleDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SearchGroupDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.list.into_into_dart().into_dart(),
+            self.count.into_into_dart().into_dart(),
+            self.open.into_into_dart().into_dart(),
+            self.completed.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SearchGroupDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SearchGroupDto>
+    for crate::api::types::SearchGroupDto
+{
+    fn into_into_dart(self) -> crate::api::types::SearchGroupDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SearchHitDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.task.into_into_dart().into_dart(),
+            self.parent_title.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SearchHitDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SearchHitDto>
+    for crate::api::types::SearchHitDto
+{
+    fn into_into_dart(self) -> crate::api::types::SearchHitDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SearchInDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Title => 0.into_dart(),
+            Self::TitleAndDetails => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SearchInDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SearchInDto>
+    for crate::api::types::SearchInDto
+{
+    fn into_into_dart(self) -> crate::api::types::SearchInDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SearchQueryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.text.into_into_dart().into_dart(),
+            self.status.into_into_dart().into_dart(),
+            self.fields.into_into_dart().into_dart(),
+            self.lists.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SearchQueryDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SearchQueryDto>
+    for crate::api::types::SearchQueryDto
+{
+    fn into_into_dart(self) -> crate::api::types::SearchQueryDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SearchResultDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.groups.into_into_dart().into_dart(),
+            self.more_in_completed.into_into_dart().into_dart(),
+            self.more_in_details.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SearchResultDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SearchResultDto>
+    for crate::api::types::SearchResultDto
+{
+    fn into_into_dart(self) -> crate::api::types::SearchResultDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SearchStatusDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Open => 0.into_dart(),
+            Self::Completed => 1.into_dart(),
+            Self::Both => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SearchStatusDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SearchStatusDto>
+    for crate::api::types::SearchStatusDto
+{
+    fn into_into_dart(self) -> crate::api::types::SearchStatusDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::ServerInfoDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4496,6 +5004,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SortModeDto>
     for crate::api::types::SortModeDto
 {
     fn into_into_dart(self) -> crate::api::types::SortModeDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::StarredViewDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.sort.into_into_dart().into_dart(),
+            self.open.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::StarredViewDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::StarredViewDto>
+    for crate::api::types::StarredViewDto
+{
+    fn into_into_dart(self) -> crate::api::types::StarredViewDto {
         self
     }
 }
@@ -4785,6 +5314,49 @@ impl SseEncode for String {
     }
 }
 
+impl SseEncode for crate::api::types::AgendaDayDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::types::HeadingDto>::sse_encode(self.heading, serializer);
+        <Vec<crate::api::types::AgendaRowDto>>::sse_encode(self.rows, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::AgendaKindDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::types::AgendaKindDto::Date => 0,
+                crate::api::types::AgendaKindDto::Deadline => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::types::AgendaRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::types::AgendaKindDto>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.day, serializer);
+        <crate::api::types::TaskItemDto>::sse_encode(self.task, serializer);
+        <crate::api::types::ListKeyDto>::sse_encode(self.list, serializer);
+        <String>::sse_encode(self.list_name, serializer);
+        <Option<String>>::sse_encode(self.parent_title, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::AgendaViewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::types::AgendaDayDto>>::sse_encode(self.days, serializer);
+    }
+}
+
 impl SseEncode for bool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4828,60 +5400,64 @@ impl SseEncode for crate::api::types::CommandDto {
                 <crate::api::types::ListKeyDto>::sse_encode(list, serializer);
                 <crate::api::types::SortModeDto>::sse_encode(sort, serializer);
             }
-            crate::api::types::CommandDto::AddTask(field0) => {
+            crate::api::types::CommandDto::SetStarredSort { sort } => {
                 <i32>::sse_encode(5, serializer);
+                <crate::api::types::SortModeDto>::sse_encode(sort, serializer);
+            }
+            crate::api::types::CommandDto::AddTask(field0) => {
+                <i32>::sse_encode(6, serializer);
                 <crate::api::types::NewTaskDto>::sse_encode(field0, serializer);
             }
             crate::api::types::CommandDto::UpdateTask { id, patch } => {
-                <i32>::sse_encode(6, serializer);
+                <i32>::sse_encode(7, serializer);
                 <String>::sse_encode(id, serializer);
                 <crate::api::types::TaskPatchDto>::sse_encode(patch, serializer);
             }
             crate::api::types::CommandDto::MoveTask { id, to } => {
-                <i32>::sse_encode(7, serializer);
+                <i32>::sse_encode(8, serializer);
                 <String>::sse_encode(id, serializer);
                 <crate::api::types::MoveToDto>::sse_encode(to, serializer);
             }
             crate::api::types::CommandDto::Complete { id } => {
-                <i32>::sse_encode(8, serializer);
+                <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(id, serializer);
             }
             crate::api::types::CommandDto::CompleteReminded { id, fire_at } => {
-                <i32>::sse_encode(9, serializer);
+                <i32>::sse_encode(10, serializer);
                 <String>::sse_encode(id, serializer);
                 <i64>::sse_encode(fire_at, serializer);
             }
             crate::api::types::CommandDto::Uncomplete { id } => {
-                <i32>::sse_encode(10, serializer);
-                <String>::sse_encode(id, serializer);
-            }
-            crate::api::types::CommandDto::DeleteTask { id } => {
                 <i32>::sse_encode(11, serializer);
                 <String>::sse_encode(id, serializer);
             }
-            crate::api::types::CommandDto::DeleteCompleted { list } => {
+            crate::api::types::CommandDto::DeleteTask { id } => {
                 <i32>::sse_encode(12, serializer);
+                <String>::sse_encode(id, serializer);
+            }
+            crate::api::types::CommandDto::DeleteCompleted { list } => {
+                <i32>::sse_encode(13, serializer);
                 <crate::api::types::ListKeyDto>::sse_encode(list, serializer);
             }
             crate::api::types::CommandDto::Undo => {
-                <i32>::sse_encode(13, serializer);
+                <i32>::sse_encode(14, serializer);
             }
             crate::api::types::CommandDto::ImportGoogle { json } => {
-                <i32>::sse_encode(14, serializer);
+                <i32>::sse_encode(15, serializer);
                 <String>::sse_encode(json, serializer);
             }
             crate::api::types::CommandDto::ExportJson => {
-                <i32>::sse_encode(15, serializer);
-            }
-            crate::api::types::CommandDto::ExportTaskwarrior => {
                 <i32>::sse_encode(16, serializer);
             }
-            crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
+            crate::api::types::CommandDto::ExportTaskwarrior => {
                 <i32>::sse_encode(17, serializer);
+            }
+            crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
+                <i32>::sse_encode(18, serializer);
                 <String>::sse_encode(json, serializer);
             }
             crate::api::types::CommandDto::ImportTaskwarrior { json } => {
-                <i32>::sse_encode(18, serializer);
+                <i32>::sse_encode(19, serializer);
                 <String>::sse_encode(json, serializer);
             }
             _ => {
@@ -5111,6 +5687,26 @@ impl SseEncode for Vec<String> {
     }
 }
 
+impl SseEncode for Vec<crate::api::types::AgendaDayDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::AgendaDayDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::types::AgendaRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::AgendaRowDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::types::FireNowDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5135,6 +5731,16 @@ impl SseEncode for crate::api::types::ListKeyDto {
             _ => {
                 unimplemented!("");
             }
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::types::ListKeyDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::ListKeyDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -5185,6 +5791,26 @@ impl SseEncode for Vec<crate::api::types::ReminderDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::types::ReminderDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::types::SearchGroupDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::SearchGroupDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::types::SearchHitDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::SearchHitDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -5420,6 +6046,16 @@ impl SseEncode for Option<crate::api::types::WhenDto> {
     }
 }
 
+impl SseEncode for Option<Vec<crate::api::types::ListKeyDto>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::api::types::ListKeyDto>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::types::PairCodeDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5584,6 +6220,76 @@ impl SseEncode for crate::api::types::RepeatRuleDto {
     }
 }
 
+impl SseEncode for crate::api::types::SearchGroupDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::types::ListSummaryDto>::sse_encode(self.list, serializer);
+        <u32>::sse_encode(self.count, serializer);
+        <Vec<crate::api::types::SearchHitDto>>::sse_encode(self.open, serializer);
+        <Vec<crate::api::types::SearchHitDto>>::sse_encode(self.completed, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SearchHitDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::types::TaskItemDto>::sse_encode(self.task, serializer);
+        <Option<String>>::sse_encode(self.parent_title, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SearchInDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::types::SearchInDto::Title => 0,
+                crate::api::types::SearchInDto::TitleAndDetails => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::types::SearchQueryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.text, serializer);
+        <crate::api::types::SearchStatusDto>::sse_encode(self.status, serializer);
+        <crate::api::types::SearchInDto>::sse_encode(self.fields, serializer);
+        <Option<Vec<crate::api::types::ListKeyDto>>>::sse_encode(self.lists, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SearchResultDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::types::SearchGroupDto>>::sse_encode(self.groups, serializer);
+        <bool>::sse_encode(self.more_in_completed, serializer);
+        <bool>::sse_encode(self.more_in_details, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SearchStatusDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::types::SearchStatusDto::Open => 0,
+                crate::api::types::SearchStatusDto::Completed => 1,
+                crate::api::types::SearchStatusDto::Both => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::types::ServerInfoDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5666,6 +6372,14 @@ impl SseEncode for crate::api::types::SortModeDto {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::types::StarredViewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::types::SortModeDto>::sse_encode(self.sort, serializer);
+        <Vec<crate::api::types::TaskNodeDto>>::sse_encode(self.open, serializer);
     }
 }
 

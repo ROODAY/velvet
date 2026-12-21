@@ -20,11 +20,16 @@ class TaskRow extends StatelessWidget {
     super.key,
     this.isSubtask = false,
     this.held = false,
+    this.parentTitle,
   });
 
   final TaskItemDto task;
   final bool isSubtask;
   final bool held;
+
+  /// A subtask's parent, in small text above the title, where the row stands
+  /// away from its parent (search, the agenda).
+  final String? parentTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -92,6 +97,17 @@ class TaskRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (parentTitle case final parent?)
+                      Text(
+                        parent,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        semanticsLabel: 'Subtask of $parent',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: s.onSurfaceVariant,
+                        ),
+                      ),
                     Text(
                       task.title,
                       style: TextStyle(

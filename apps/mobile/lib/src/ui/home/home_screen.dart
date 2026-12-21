@@ -193,11 +193,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                           child: SyncIcon(),
                         ),
                       ),
-                      const Align(
+                      Align(
                         alignment: AlignmentDirectional.centerEnd,
                         child: Padding(
-                          padding: EdgeInsets.only(right: 16),
-                          child: SettingsButton(),
+                          padding: const EdgeInsets.only(right: 16),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Search',
+                                onPressed: () => context.push('/search'),
+                                icon: const Icon(Icons.search),
+                              ),
+                              const SizedBox(width: 4),
+                              const SettingsButton(),
+                            ],
+                          ),
                         ),
                       ),
                     ],

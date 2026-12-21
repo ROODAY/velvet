@@ -41,7 +41,11 @@ class FakeEngineApi implements EngineApi {
 
   List<ListSummaryDto> listsResult = const [];
   final Map<ListKeyDto, ListViewDto> views = {};
+  /// Starred's tasks, as nodes in [starredSort] without headings; or the
+  /// whole view, [starredView], when set.
   List<TaskItemDto> starredResult = const [];
+  SortModeDto starredSort = SortModeDto.starredRecently;
+  StarredViewDto? starredView;
   final Map<String, TaskItemDto> tasks = {};
   List<ReminderDto> remindersResult = const [];
 
@@ -212,9 +216,42 @@ class FakeEngineApi implements EngineApi {
   }
 
   @override
-  List<TaskItemDto> starred(String today) {
+  StarredViewDto starred(String today) {
     calls.add('starred:$today');
-    return starredResult;
+    return starredView ??
+        StarredViewDto(
+          sort: starredSort,
+          open: [
+            for (final t in starredResult)
+              TaskNodeDto(task: t, subtasks: const []),
+          ],
+        );
+  }
+
+  /// [search]'s answer for a query, or [searchResult]'s.
+  SearchResultDto Function(SearchQueryDto query)? searchAnswer;
+  SearchResultDto searchResult = const SearchResultDto(
+    groups: [],
+    moreInCompleted: false,
+    moreInDetails: false,
+  );
+
+  /// Every query passed to [search].
+  final List<SearchQueryDto> queries = [];
+
+  @override
+  SearchResultDto search(SearchQueryDto query, String today) {
+    calls.add('search:${query.text}');
+    queries.add(query);
+    return searchAnswer?.call(query) ?? searchResult;
+  }
+
+  AgendaViewDto agendaResult = const AgendaViewDto(days: []);
+
+  @override
+  AgendaViewDto agenda(String today) {
+    calls.add('agenda:$today');
+    return agendaResult;
   }
 
   @override

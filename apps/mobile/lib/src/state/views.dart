@@ -15,7 +15,10 @@ class ViewsController extends ChangeNotifier {
   final Clock _clock;
   late String today;
   List<ListSummaryDto> lists = const [];
-  List<TaskItemDto> starred = const [];
+  StarredViewDto starred = const StarredViewDto(
+    sort: SortModeDto.starredRecently,
+    open: [],
+  );
   final Map<ListKeyDto, ListViewDto> _cache = {};
   StreamSubscription<int>? _sub;
   StreamSubscription<void>? _zoneSub;

@@ -84,7 +84,9 @@ class StarredPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([scope.views, scope.sync]),
       builder: (context, _) {
-        final page = _StarredRows(tasks: scope.views.starred);
+        final page = _StarredRows(
+          tasks: [for (final n in scope.views.starred.open) n.task],
+        );
         // Pull down to sync, on a synced device only.
         if (scope.settings.mode != DeviceMode.synced) return page;
         return RefreshIndicator(

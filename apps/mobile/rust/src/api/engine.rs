@@ -80,16 +80,28 @@ pub fn list_view(key: ListKeyDto, today: String) -> BridgeResult<ListViewDto> {
     Ok(views::list_view(&e.snapshot(), &key.into(), today, chrono::Utc::now())?.into())
 }
 
+/// Starred in its sort, with headings for Date and Deadline.
 #[flutter_rust_bridge::frb(sync)]
-pub fn starred(today: String) -> BridgeResult<Vec<TaskItemDto>> {
+pub fn starred(today: String) -> BridgeResult<StarredViewDto> {
     let today = parse_date(&today)?;
     let e = engine()?;
-    Ok(
-        views::starred_view(&e.snapshot(), today, chrono::Utc::now())
-            .into_iter()
-            .map(Into::into)
-            .collect(),
-    )
+    Ok(views::starred(&e.snapshot(), today, chrono::Utc::now()).into())
+}
+
+/// The tasks matching `query`, grouped by list. Blank text finds nothing.
+#[flutter_rust_bridge::frb(sync)]
+pub fn search(query: SearchQueryDto, today: String) -> BridgeResult<SearchResultDto> {
+    let today = parse_date(&today)?;
+    let e = engine()?;
+    Ok(velvet_core::search::search(&e.snapshot(), &query.into(), today, chrono::Utc::now()).into())
+}
+
+/// Every open task with a date or a deadline, grouped by day.
+#[flutter_rust_bridge::frb(sync)]
+pub fn agenda(today: String) -> BridgeResult<AgendaViewDto> {
+    let today = parse_date(&today)?;
+    let e = engine()?;
+    Ok(velvet_core::agenda::agenda(&e.snapshot(), today, chrono::Utc::now()).into())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -376,6 +388,70 @@ mod tests {
             reminders(i64::MAX, 0, None).unwrap_err().kind,
             "invalid_input"
         );
+    }
+
+    #[tokio::test]
+    async fn search_agenda_and_starred_sort_through_the_bridge() {
+        open_for_test().await;
+        let today = chrono::Utc::now().date_naive();
+        let ymd = today.to_string();
+        let t = |title: &str, deadline: Option<String>, starred: bool| {
+            let CommandDto::AddTask(mut n) = new_task(title) else {
+                unreachable!()
+            };
+            n.deadline = deadline.clone();
+            n.starred = starred;
+            CommandDto::AddTask(n)
+        };
+        let soon = (today + chrono::Days::new(3)).to_string();
+        exec(t("Zebra bridgecheck", Some(soon.clone()), true))
+            .await
+            .unwrap();
+        exec(t("Apple bridgecheck", None, true)).await.unwrap();
+
+        let found = search(
+            SearchQueryDto {
+                text: "BRIDGECHECK".into(),
+                status: SearchStatusDto::Open,
+                fields: SearchInDto::Title,
+                lists: None,
+            },
+            ymd.clone(),
+        )
+        .unwrap();
+        let titles: Vec<_> = found
+            .groups
+            .iter()
+            .flat_map(|g| g.open.iter().map(|h| h.task.title.as_str()))
+            .collect();
+        assert!(titles.contains(&"Zebra bridgecheck"));
+        assert!(titles.contains(&"Apple bridgecheck"));
+
+        let ag = agenda(ymd.clone()).unwrap();
+        let row = ag
+            .days
+            .iter()
+            .flat_map(|d| &d.rows)
+            .find(|r| r.task.title == "Zebra bridgecheck")
+            .expect("deadline row");
+        assert_eq!(row.kind, AgendaKindDto::Deadline);
+        assert_eq!(row.day, soon);
+        assert!(ag.days.iter().any(|d| d.heading == HeadingDto::Today));
+
+        exec(CommandDto::SetStarredSort {
+            sort: SortModeDto::Title,
+        })
+        .await
+        .unwrap();
+        let s = starred(ymd).unwrap();
+        assert_eq!(s.sort, SortModeDto::Title);
+        let order: Vec<_> = s
+            .open
+            .iter()
+            .map(|n| n.task.title.as_str())
+            .filter(|t| t.ends_with("bridgecheck"))
+            .collect();
+        assert_eq!(order, ["Apple bridgecheck", "Zebra bridgecheck"]);
     }
 
     #[tokio::test]
