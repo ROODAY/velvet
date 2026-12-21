@@ -438,17 +438,23 @@ to add an `include` line for that file to your taskrc (`$TASKRC`, else
 Then run `task sync`.
 
 The settings file also hides Velvet's own records (one per list, and one for
-settings) from `task all`, `task export all` and `task tags`: it defines the
-attribute `velvet_kind` and sets `report.all.filter=velvet_kind.none:`. If your
-taskrc already sets `report.all.filter`, it is kept:
-`report.all.filter=(<yours>) velvet_kind.none:`. Keep the `include` line
-*below* any `report.all.filter` line of your own, or yours replaces the one
+settings) from Taskwarrior's reports (`task next`, `task list`, `task all` and
+the others), `task export all` and `task tags`, even after Taskwarrior changes
+one: it defines Velvet's attributes `velvet_kind` and `velvet_name`, and adds
+`velvet_kind.none:` to the filter of each built-in report that has one
+(`report.all.filter=velvet_kind.none:`,
+`report.next.filter=(+PENDING -WAITING limit:page) velvet_kind.none:`, and so
+on). A filter your taskrc already sets is kept:
+`report.next.filter=(<yours>) velvet_kind.none:`. Keep the `include` line
+*below* any `report.<name>.filter` line of your own, or yours replaces the one
 Velvet adds. To change your own filter later, remove the `include` line, change
-the filter, and run `velvet taskwarrior` again. A bare `task export`,
+the filter, and run `velvet taskwarrior` again. Reports of your own don't get
+the filter: add `velvet_kind.none:` to them yourself. A bare `task export`,
 `task count`, `task stats` and `task summary` still count those records.
 
-`velvet taskwarrior --print` prints the six lines of `taskwarrior.rc` (the
-three sync settings and the three that hide Velvet's records) instead, for a
+`velvet taskwarrior --print` prints the 24 lines of `taskwarrior.rc` (the
+three sync settings, Velvet's two attributes and the report filters that hide
+Velvet's records) instead, for a
 Taskwarrior on another machine. Use it in WSL too: a Windows `velvet` writes a
 Windows path in the `include` line, which a Taskwarrior in WSL can't read. A
 `taskwarrior.rc` already in the CLI's data folder is updated too, so the local
@@ -457,7 +463,7 @@ removes the previous run's, which signs out the Taskwarrior that used it.
 
 **In the app**, open **Settings → Account and devices → Taskwarrior** and choose
 **Set up Taskwarrior**. After your password, it shows the three sync settings with
-Copy buttons (not the three lines that hide Velvet's records; get those from
+Copy buttons (not the lines that hide Velvet's records; get those from
 `velvet taskwarrior --print` if you want them). Add them to your taskrc, then
 run `task sync`.
 
@@ -480,6 +486,30 @@ out there.
 
 **After a password change**, every other device and token is signed out
 unless you keep it, Taskwarrior included. Set it up again.
+
+**Lists and stars.** A Velvet list is the tasks' project. A star is the tag
+`starred`: `task <id> modify +starred` and `-starred` star and unstar in Velvet
+too.
+
+**Renaming a list** is best done in Velvet. Velvet keeps each list's place and
+sort in a record of its own, so a rename in Taskwarrior has to change that
+record as well. Renaming only the tasks' project shows an empty list with the
+old name in Velvet, and a new list at the end with the default sort. To rename
+`Home` to `House` in Taskwarrior:
+
+```sh
+task project.is:Home modify project:House
+task rc.uda.velvet_name.type=string velvet_kind:list velvet_name.is:Home modify velvet_name:House "description:Velvet list: House"
+```
+
+Use `project.is:` and `velvet_name.is:`: plain `project:Home` also matches
+`Home.Kitchen`. With settings from 0.11.0 or later, you can drop the
+`rc.uda.velvet_name.type=string` part. With older settings it is needed:
+without it Taskwarrior reads `velvet_name:House` as text and changes the
+record's description, and after the second command the list's record shows in
+`task list` and `task next` until Velvet changes that list again (change its
+sort in Velvet, then back). Running `velvet taskwarrior` again gets you the new
+settings.
 
 **After a key replacement**, Taskwarrior is signed out, and its own task
 database no longer matches the account (its next sync fails with `410 Gone`).

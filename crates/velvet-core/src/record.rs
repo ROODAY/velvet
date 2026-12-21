@@ -58,6 +58,10 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
             my_tasks_name: nonempty(data, MY_TASKS_NAME).map(str::to_string),
             my_tasks_order: order,
             my_tasks_sort: sort,
+            starred_sort: nonempty(data, STARRED_SORT)
+                .map(SortMode::parse)
+                .filter(|s| *s != SortMode::MyOrder)
+                .unwrap_or(SortMode::StarredRecently),
         });
     }
     let iterative = status == STATUS_ITERATIVE;
@@ -75,11 +79,17 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
     let iter = nonempty(data, ITER)
         .or(iterative.then_some(""))
         .map(str::to_string);
-    // Starred iff `velvet_starred_at` decodes. A bare `tag_starred` (set by
-    // another Taskwarrior client) counts as starred at `entry`, or the Unix epoch.
-    let starred_at = ts(STARRED_AT).or_else(|| {
-        data.contains_key(TAG_STARRED)
-            .then(|| entry.unwrap_or(DateTime::UNIX_EPOCH))
+    // Starred iff `tag_starred` is there, so `task modify -starred` unstars.
+    // Its time is `velvet_starred_at` when Velvet set the tag (empty value);
+    // a tag Taskwarrior set ("x") may sit next to a time left from a star it
+    // removed, so that one, like a time that doesn't decode, counts as
+    // starred at `entry`, or the Unix epoch.
+    let starred_at = data.get(TAG_STARRED).map(|tag| {
+        tag.is_empty()
+            .then(|| ts(STARRED_AT))
+            .flatten()
+            .or(entry)
+            .unwrap_or(DateTime::UNIX_EPOCH)
     });
     Record::Task(TaskRecord {
         id: TaskId(uuid),
@@ -271,6 +281,12 @@ fn meta_fields(r: &MetaRecord) -> Fields {
         ),
         (ORDER, r.my_tasks_order.clone().filter(|s| !s.is_empty())),
         (SORT, Some(r.my_tasks_sort.as_str().to_string())),
+        (
+            STARRED_SORT,
+            Some(r.starred_sort)
+                .filter(|s| !matches!(s, SortMode::StarredRecently | SortMode::MyOrder))
+                .map(|s| s.as_str().to_string()),
+        ),
     ]
 }
 
@@ -535,6 +551,39 @@ mod tests {
         assert_eq!(t.starred_at, Some(ts(1_700_000_000)));
     }
 
+    fn starred_at(pairs: &[(&str, &str)]) -> Option<DateTime<Utc>> {
+        let mut all = vec![("status", "pending"), ("entry", "1700000000")];
+        all.extend_from_slice(pairs);
+        let Record::Task(t) = parse_record(u(1), &map(&all), LA) else {
+            panic!("expected task")
+        };
+        t.starred_at
+    }
+
+    #[test]
+    fn the_starred_tag_decides_whether_a_task_is_starred() {
+        // Velvet's star: the empty tag and its time.
+        let both = [("tag_starred", ""), ("velvet_starred_at", "1700000100")];
+        assert_eq!(starred_at(&both), Some(ts(1_700_000_100)));
+        // `task modify -starred` removes only the tag: not starred.
+        assert_eq!(starred_at(&[("velvet_starred_at", "1700000100")]), None);
+        // `task modify +starred` writes "x": starred at the task's creation.
+        assert_eq!(starred_at(&[("tag_starred", "x")]), Some(ts(1_700_000_000)));
+        // Unstarred, then starred again, in Taskwarrior: Velvet's old time is
+        // stale, so the task counts as starred at its creation.
+        let again = [("tag_starred", "x"), ("velvet_starred_at", "1700000100")];
+        assert_eq!(starred_at(&again), Some(ts(1_700_000_000)));
+        // A tag whose time doesn't decode: at the task's creation.
+        let bad = [("tag_starred", ""), ("velvet_starred_at", "soon")];
+        assert_eq!(starred_at(&bad), Some(ts(1_700_000_000)));
+        // Without `entry` either: the Unix epoch.
+        let m = map(&[("status", "pending"), ("tag_starred", "x")]);
+        let Record::Task(t) = parse_record(u(1), &m, LA) else {
+            panic!("expected task")
+        };
+        assert_eq!(t.starred_at, Some(DateTime::UNIX_EPOCH));
+    }
+
     #[test]
     fn write_then_parse_roundtrip() {
         let mut ops = Operations::new();
@@ -678,11 +727,13 @@ mod tests {
             my_tasks_name: Some("Inbox".into()),
             my_tasks_order: Some("c".into()),
             my_tasks_sort: SortMode::Date,
+            starred_sort: SortMode::Deadline,
         };
         let mut ops = Operations::new();
         let mut d = TaskData::create(META_UUID, &mut ops);
         write_meta_fields(&mut d, &rec, None, &mut ops);
         assert_eq!(d.get("status"), Some("prio-meta"));
+        assert_eq!(d.get("velvet_starred_sort"), Some("deadline"));
         assert_eq!(d.get("velvet_kind"), Some("settings"));
         assert_eq!(
             parse_record(META_UUID, &to_map(&d), LA),
@@ -695,6 +746,44 @@ mod tests {
         write_meta_fields(&mut d, &next, Some(&rec), &mut ops);
         assert_eq!(d.get("velvet_my_tasks_name"), None);
         assert_eq!(parse_record(META_UUID, &to_map(&d), LA), Record::Meta(next));
+    }
+
+    /// Starred's sort: a settings record from before it (or with a value this
+    /// version can't use) reads as Starred recently, which isn't written.
+    #[test]
+    fn meta_starred_sort_defaults_to_recently() {
+        let old = map(&[
+            ("velvet_kind", "settings"),
+            ("status", "prio-meta"),
+            ("velvet_schema", "3"),
+            ("velvet_sort", "date"),
+        ]);
+        let Record::Meta(m) = parse_record(META_UUID, &old, LA) else {
+            panic!("expected the settings record");
+        };
+        assert_eq!(m.starred_sort, SortMode::StarredRecently);
+        assert_eq!(m.my_tasks_sort, SortMode::Date);
+        for bad in ["my_order", "sideways", ""] {
+            let mut m2 = old.clone();
+            m2.insert("velvet_starred_sort".into(), bad.into());
+            let Record::Meta(m) = parse_record(META_UUID, &m2, LA) else {
+                panic!("expected the settings record");
+            };
+            assert_eq!(m.starred_sort, SortMode::StarredRecently, "{bad:?}");
+        }
+        let mut ops = Operations::new();
+        let mut d = TaskData::create(META_UUID, &mut ops);
+        write_meta_fields(&mut d, &MetaRecord::default(), None, &mut ops);
+        assert_eq!(d.get("velvet_starred_sort"), None);
+        let titled = MetaRecord {
+            starred_sort: SortMode::Title,
+            ..MetaRecord::default()
+        };
+        write_meta_fields(&mut d, &titled, Some(&MetaRecord::default()), &mut ops);
+        assert_eq!(d.get("velvet_starred_sort"), Some("title"));
+        // Back to the default removes the key.
+        write_meta_fields(&mut d, &MetaRecord::default(), Some(&titled), &mut ops);
+        assert_eq!(d.get("velvet_starred_sort"), None);
     }
 
     #[test]

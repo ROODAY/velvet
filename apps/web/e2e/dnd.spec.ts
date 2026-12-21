@@ -313,6 +313,8 @@ test("a card dropped next to where it was stays, and the header's menu button st
   await carry(page, await centre(card(page, "My Tasks").getByTestId("card-title")), { x: errands.x + 20, y: errands.y + 30 });
   await page.mouse.up();
   await expect(titles).toHaveText(["My Tasks", "Errands"]);
+  // Not within 50 ms of the drop: dnd-kit drops every click until then.
+  await page.waitForTimeout(100);
   await card(page, "Errands").getByRole("button", { name: "List options" }).click();
   await expect(page.getByRole("menu")).toBeVisible();
 });

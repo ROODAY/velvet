@@ -12,12 +12,15 @@ use chrono_tz::Tz;
 use clap::{CommandFactory, Parser, Subcommand};
 use files::create_data_dir;
 use std::path::{Path, PathBuf};
+use velvet_core::agenda::{self, AgendaKind, AgendaRow};
 use velvet_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use velvet_core::index::Index;
 use velvet_core::join::JoinMode;
+use velvet_core::search::{SearchIn, SearchQuery, SearchStatus, search};
 use velvet_core::views;
 use velvet_core::{
-    ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch, TaskStatus, When,
+    Heading, ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch,
+    TaskStatus, When,
 };
 
 const MIN_ID_PREFIX: usize = 6;
@@ -45,6 +48,29 @@ enum Cmd {
     },
     /// Show starred tasks.
     Starred,
+    /// Find tasks whose title has every word (open ones, in every list).
+    Search {
+        #[arg(required = true)]
+        text: Vec<String>,
+        /// Search completed tasks instead of open ones.
+        #[arg(long, conflicts_with = "all")]
+        completed: bool,
+        /// Search open and completed tasks.
+        #[arg(long)]
+        all: bool,
+        /// Search details too.
+        #[arg(long)]
+        details: bool,
+        /// Search only this list (repeatable).
+        #[arg(long = "list")]
+        lists: Vec<String>,
+    },
+    /// Show tasks with a date or deadline by day: Past, Today and the next days.
+    Agenda {
+        /// How many days after today to show (with --json too).
+        #[arg(long, default_value_t = 14)]
+        days: u32,
+    },
     /// Add a task.
     Add {
         title: String,
@@ -115,10 +141,15 @@ enum Cmd {
         list: Option<String>,
     },
     Undo,
-    /// Set a list's sort: my_order, date, deadline, starred_recently or title.
+    /// Set a list's sort (my_order, date, deadline, starred_recently or title), or Starred's.
     Sort {
-        list: String,
-        mode: String,
+        #[arg(required_unless_present = "starred")]
+        list: Option<String>,
+        #[arg(required_unless_present = "starred")]
+        mode: Option<String>,
+        /// Set Starred's sort instead: starred_recently, date, deadline or title.
+        #[arg(long, value_name = "MODE", conflicts_with_all = ["list", "mode"])]
+        starred: Option<String>,
     },
     ListCreate {
         name: String,
@@ -562,12 +593,88 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             }
         }
         Cmd::Starred => {
-            let tasks = views::starred_view(&idx, today, now);
+            let view = views::starred(&idx, today, now);
             if json {
-                return print_json(&tasks);
+                return print_json(&view);
             }
-            for t in &tasks {
-                println!("{}", format_task(t, tz));
+            for node in &view.open {
+                if let Some(h) = &node.heading {
+                    println!("{}", views::heading_label(h, today));
+                }
+                println!("{}", format_task(&node.task, tz));
+            }
+        }
+        Cmd::Search {
+            text,
+            completed,
+            all,
+            details,
+            lists,
+        } => {
+            let query = SearchQuery {
+                text: text.join(" "),
+                status: match (completed, all) {
+                    (true, _) => SearchStatus::Completed,
+                    (_, true) => SearchStatus::Both,
+                    _ => SearchStatus::Open,
+                },
+                fields: if details {
+                    SearchIn::TitleAndDetails
+                } else {
+                    SearchIn::Title
+                },
+                lists: (!lists.is_empty())
+                    .then(|| lists.iter().map(|l| resolve_list(&idx, l)).collect())
+                    .transpose()?,
+            };
+            let result = search(&idx, &query, today, now);
+            if json {
+                return print_json(&result);
+            }
+            if result.groups.is_empty() {
+                println!("No tasks match");
+                if result.more_in_completed {
+                    println!("Completed tasks match: add --all");
+                }
+                if result.more_in_details {
+                    println!("Details match: add --details");
+                }
+            }
+            for (i, group) in result.groups.iter().enumerate() {
+                if i > 0 {
+                    println!();
+                }
+                println!("{} ({})", group.list.name, group.count);
+                for hit in group.open.iter().chain(&group.completed) {
+                    match &hit.parent_title {
+                        Some(p) => println!("{} (in {p})", format_task(&hit.task, tz)),
+                        None => println!("{}", format_task(&hit.task, tz)),
+                    }
+                }
+            }
+        }
+        Cmd::Agenda { days } => {
+            let mut view = agenda::agenda(&idx, today, now);
+            // Past and Today always; later days up to `days` after today.
+            let last = today
+                .checked_add_days(chrono::Days::new(days.into()))
+                .unwrap_or(NaiveDate::MAX);
+            for g in &mut view.days {
+                g.rows.retain(|r| r.day <= last);
+            }
+            view.days
+                .retain(|g| g.heading == Heading::Today || !g.rows.is_empty());
+            if json {
+                return print_json(&view);
+            }
+            for g in &view.days {
+                println!("{}", views::heading_label(&g.heading, today));
+                if g.heading == Heading::Today && g.rows.is_empty() {
+                    println!("Nothing today");
+                }
+                for r in &g.rows {
+                    println!("{}", format_agenda_row(r, g.heading == Heading::Past, tz));
+                }
             }
         }
         Cmd::Add {
@@ -699,17 +806,34 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 "completed tasks cleared",
             )?;
         }
-        Cmd::Sort { list, mode } => {
-            let list = resolve_list(&idx, &list)?;
-            let sort = match mode.trim() {
-                "my_order" => SortMode::MyOrder,
-                "date" => SortMode::Date,
-                "deadline" => SortMode::Deadline,
-                "starred_recently" => SortMode::StarredRecently,
-                "title" => SortMode::Title,
-                _ => bail!("unknown sort; use my_order, date, deadline, starred_recently or title"),
+        Cmd::Sort {
+            list,
+            mode,
+            starred,
+        } => {
+            let parse = |mode: &str| -> Result<SortMode> {
+                Ok(match mode.trim() {
+                    "my_order" => SortMode::MyOrder,
+                    "date" => SortMode::Date,
+                    "deadline" => SortMode::Deadline,
+                    "starred_recently" => SortMode::StarredRecently,
+                    "title" => SortMode::Title,
+                    _ => bail!(
+                        "unknown sort; use my_order, date, deadline, starred_recently or title"
+                    ),
+                })
             };
-            report(exec(Command::SetListSort { list, sort }).await?, "sort set")?;
+            let cmd = match (starred, list, mode) {
+                (Some(mode), _, _) => Command::SetStarredSort {
+                    sort: parse(&mode)?,
+                },
+                (None, Some(list), Some(mode)) => Command::SetListSort {
+                    list: resolve_list(&idx, &list)?,
+                    sort: parse(&mode)?,
+                },
+                _ => bail!("give a list and a sort, or --starred and a sort"),
+            };
+            report(exec(cmd).await?, "sort set")?;
         }
         Cmd::Undo => {
             report(exec(Command::Undo).await?, "undone")?;
@@ -988,6 +1112,35 @@ fn format_task(t: &TaskItem, tz: Tz) -> String {
     }
     if t.starred {
         s.push_str(" \u{2605}");
+    }
+    s
+}
+
+/// `id [ ] [day] [time] [Deadline: ]title [due date] [star] (list[ / parent])`;
+/// the day only under Past, where rows of many days meet.
+fn format_agenda_row(r: &AgendaRow, past: bool, tz: Tz) -> String {
+    let t = &r.task;
+    let mut s = format!("{} [ ] ", short_id(t.id));
+    if past {
+        s.push_str(&format!("{} ", r.day.format("%Y-%m-%d")));
+    }
+    match (r.kind, &t.when) {
+        (AgendaKind::Date, Some(When::At(at))) => {
+            s.push_str(&format!("{} ", at.with_timezone(&tz).format("%H:%M")));
+        }
+        (AgendaKind::Deadline, _) => s.push_str("Deadline: "),
+        _ => {}
+    }
+    s.push_str(&t.title);
+    if let (AgendaKind::Date, Some(d)) = (r.kind, t.deadline) {
+        s.push_str(&format!(" [due {}]", d.format("%Y-%m-%d")));
+    }
+    if t.starred {
+        s.push_str(" \u{2605}");
+    }
+    match &r.parent_title {
+        Some(p) => s.push_str(&format!(" ({} / {p})", r.list_name)),
+        None => s.push_str(&format!(" ({})", r.list_name)),
     }
     s
 }

@@ -12,6 +12,7 @@ import type { Me } from "../core/generated/Me";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { SessionInfo } from "../core/generated/SessionInfo";
 import type { Strength } from "../core/generated/Strength";
+import type { SearchQuery } from "../core/generated/SearchQuery";
 
 /** `welcome`: nothing chosen yet. `local`: this device only, no sync. `synced`: has an account. */
 export type DeviceMode = "welcome" | "local" | "synced";
@@ -127,7 +128,11 @@ export type Request = { id: number } & (
   | { op: "lists" }
   | { op: "listView"; key: ListKey }
   | { op: "allTasks"; keys: ListKey[] }
+  /** Resolves to a `StarredView`: Starred's sort, and its tasks with their headings. */
   | { op: "starred" }
+  /** Resolves to a `SearchResult`. */
+  | { op: "search"; query: SearchQuery }
+  | { op: "agenda" }
   | { op: "task"; taskId: string }
   | { op: "reminders"; fromMs: number; toMs: number; allDayMinutes: number | null }
   /** The core's reminder policy: what to show now and what to arm timers for. `shown` maps key to fire time (ms). */

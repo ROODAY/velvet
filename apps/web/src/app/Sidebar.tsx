@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { DndContext, PointerSensor, useDraggable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { Box, ButtonBase, Checkbox, IconButton, Typography } from "@mui/material";
+import { Box, ButtonBase, Checkbox, IconButton, Typography, type Theme } from "@mui/material";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
 import { ListDragFeedback, pointerGap } from "../dnd/ListDragFeedback";
@@ -10,6 +10,7 @@ import { moveKey } from "../lib/moves";
 import { usePrefs } from "../state/prefs";
 import { useRun } from "../state/useRun";
 import { Icon } from "./Icon";
+import { findList } from "./route";
 import { RouteLink, useRoute, type Route } from "./routes";
 
 export { listId };
@@ -30,8 +31,11 @@ const rowSx = {
   "&:hover": { bgcolor: "action.hover" },
 } as const;
 
+/** A row's look when it is the page shown. */
+const selectedSx = (t: Theme) => ({ bgcolor: t.custom.navSelected, color: t.custom.navSelectedText, "&:hover": { bgcolor: t.custom.navSelected } });
+
 function NavItem({ to, icon, label, current }: { to: Route; icon: string; label: string; current: Route }) {
-  const selected = current === to;
+  const selected = current.page === to.page;
   return (
     <Box
       component={RouteLink}
@@ -39,7 +43,7 @@ function NavItem({ to, icon, label, current }: { to: Route; icon: string; label:
       aria-current={selected ? "page" : undefined}
       sx={(t) => ({
         ...rowSx,
-        ...(selected ? { bgcolor: t.custom.navSelected, color: t.custom.navSelectedText, "&:hover": { bgcolor: t.custom.navSelected } } : {}),
+        ...(selected ? selectedSx(t) : {}),
       })}
     >
       <Icon name={icon} size={20} />
@@ -54,7 +58,7 @@ const sideName = (d: Record<string, unknown> | undefined) => (d?.type === "sideL
  * The lists, each with its checkbox (shown on the board or not). A list is dragged to another place as the board's cards
  * are (`ListDragFeedback`); the new order shows at once, before the core has it.
  */
-function SidebarLists({ lists, hidden, toggle }: { lists: ListSummary[]; hidden: string[]; toggle(key: ListKey): void }) {
+function SidebarLists({ lists, hidden, current, toggle }: { lists: ListSummary[]; hidden: string[]; /** The `listId` of the list whose page shows. */ current: string | null; toggle(key: ListKey): void }) {
   const run = useRun();
   const box = useRef<HTMLElement | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -81,7 +85,7 @@ function SidebarLists({ lists, hidden, toggle }: { lists: ListSummary[]; hidden:
     <DndContext sensors={sensors} onDragEnd={onDragEnd}>
       <Box ref={box} role="list" aria-label="Lists">
         {shown.map((l) => (
-          <SidebarList key={listId(l.key)} list={l} shown={!hidden.includes(listId(l.key))} toggle={toggle} />
+          <SidebarList key={listId(l.key)} list={l} shown={!hidden.includes(listId(l.key))} current={listId(l.key) === current} toggle={toggle} />
         ))}
       </Box>
       <ListDragFeedback nameOf={sideName} boxes={rows} bounds={() => box.current?.getBoundingClientRect() ?? null} axis="y" />
@@ -89,7 +93,8 @@ function SidebarLists({ lists, hidden, toggle }: { lists: ListSummary[]; hidden:
   );
 }
 
-function SidebarList({ list: l, shown, toggle }: { list: ListSummary; shown: boolean; toggle(key: ListKey): void }) {
+/** `current`: the list's own page is shown, so the row looks as the current page's link does. A click still ticks it. */
+function SidebarList({ list: l, shown, current, toggle }: { list: ListSummary; shown: boolean; current: boolean; toggle(key: ListKey): void }) {
   // Not dnd-kit's `attributes`: the row keeps its role and tab order.
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: `side:${listId(l.key)}`, data: { type: "sideList", key: l.key, name: l.name } });
   return (
@@ -98,7 +103,8 @@ function SidebarList({ list: l, shown, toggle }: { list: ListSummary; shown: boo
       {...listeners}
       role="listitem"
       onClick={() => toggle(l.key)}
-      sx={{ ...rowSx, pl: 0.5, cursor: "pointer", gap: 0.5, opacity: isDragging ? 0.25 : 1 }}
+      aria-current={current ? "page" : undefined}
+      sx={(t) => ({ ...rowSx, pl: 0.5, cursor: "pointer", gap: 0.5, opacity: isDragging ? 0.25 : 1, ...(current ? selectedSx(t) : {}) })}
     >
       <Checkbox
         size="small"
@@ -127,6 +133,9 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
     const hidden = prefs.hiddenLists.includes(id) ? prefs.hiddenLists.filter((h) => h !== id) : [...prefs.hiddenLists, id];
     setPrefs({ hiddenLists: hidden });
   };
+  // The list a list's page shows, matched as the page matches it.
+  const found = route.page === "list" && lists ? findList(lists, route.name) : undefined;
+  const currentList = found ? listId(found.key) : null;
 
   return (
     <Box component="nav" aria-label="Sidebar" sx={{ width: 256, flexShrink: 0, pl: 1, pr: 1, pt: 0.5, overflowY: "auto" }}>
@@ -149,8 +158,9 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
         <Icon name="add" />
         Create
       </ButtonBase>
-      <NavItem to="/" icon="task_alt" label="All tasks" current={route} />
-      <NavItem to="/starred" icon="star" label="Starred" current={route} />
+      <NavItem to={{ page: "board" }} icon="task_alt" label="All tasks" current={route} />
+      <NavItem to={{ page: "starred" }} icon="star" label="Starred" current={route} />
+      <NavItem to={{ page: "agenda" }} icon="calendar_today" label="Agenda" current={route} />
 
       <Box sx={{ display: "flex", alignItems: "center", pl: 1.5, mt: 2, height: 32 }}>
         <Typography component="h2" sx={{ flex: 1, fontSize: 12, color: "text.secondary" }}>
@@ -166,7 +176,7 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
         </IconButton>
       </Box>
 
-      {prefs.listsOpen && lists && <SidebarLists lists={lists} hidden={prefs.hiddenLists} toggle={toggle} />}
+      {prefs.listsOpen && lists && <SidebarLists lists={lists} hidden={prefs.hiddenLists} current={currentList} toggle={toggle} />}
 
       <ButtonBase onClick={onNewList} sx={{ ...rowSx, mt: 0.5, color: "text.primary" }}>
         <Icon name="add" size={20} />

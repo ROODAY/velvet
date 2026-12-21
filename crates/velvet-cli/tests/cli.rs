@@ -107,6 +107,191 @@ fn show_prints_date_headings_only_for_date_and_deadline_sorts() {
 }
 
 #[test]
+fn starred_follows_its_sort() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    // A list called Starred is still a list.
+    velvet(a, &["list-create", "Starred"]);
+    velvet(a, &["add", "zebra", "--star", "--date", "2020-01-01"]);
+    velvet(a, &["add", "apple", "--star", "--list", "Starred"]);
+
+    // Starred recently, without headings. (Both were starred in the same
+    // second, so their order isn't checked here.)
+    let recent = velvet(a, &["starred"]);
+    assert_eq!(recent.lines().count(), 2, "{recent}");
+    assert_eq!(json(a, &["starred"])["sort"], "StarredRecently");
+
+    velvet(a, &["sort", "--starred", "title"]);
+    let shown = velvet(a, &["starred"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].contains("apple") && lines[1].contains("zebra"),
+        "{shown}"
+    );
+    let view = json(a, &["starred"]);
+    assert_eq!(view["sort"], "Title");
+
+    velvet(a, &["sort", "--starred", "date"]);
+    let shown = velvet(a, &["starred"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[0], "Past", "{shown}");
+    assert!(lines[1].contains("zebra"), "{shown}");
+    assert_eq!(lines[2], "No date", "{shown}");
+    assert!(lines[3].contains("apple"), "{shown}");
+    let view = json(a, &["starred"]);
+    assert_eq!(view["open"][0]["heading"], "Past");
+
+    // The list named Starred keeps its own sort.
+    velvet(a, &["sort", "Starred", "title"]);
+    let lists = json(a, &["lists"]);
+    assert_eq!(lists[1]["name"], "Starred");
+    assert_eq!(lists[1]["sort"], "Title");
+    assert_eq!(json(a, &["starred"])["sort"], "Date");
+
+    for args in [
+        &["sort", "--starred", "my_order"][..],
+        &["sort", "--starred", "sideways"],
+        &["sort", "Starred", "date", "--starred", "title"],
+        &["sort", "Starred"],
+    ] {
+        let out = run(a, args, "");
+        assert_ne!(out.code, 0, "{args:?}: {}", out.all());
+    }
+    assert_eq!(json(a, &["starred"])["sort"], "Date");
+}
+
+#[test]
+fn search_groups_by_list_with_filters() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    velvet(a, &["list-create", "Work"]);
+    velvet(a, &["list-create", "Home"]);
+    let parent = json(a, &["add", "Groceries", "--list", "Home"])["Task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    velvet(a, &["add", "Oat milk", "--parent", &parent]);
+    velvet(a, &["add", "Café milk", "--list", "Work"]);
+    velvet(
+        a,
+        &["add", "Call", "--list", "Work", "--details", "about milk"],
+    );
+    let old = json(a, &["add", "Milk run", "--list", "Work"])["Task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    velvet(a, &["done", &old]);
+
+    // Grouped in the lists' order (Work, then Home), each with its count.
+    let shown = velvet(a, &["search", "MILK", "cafe"]);
+    assert_eq!(shown.lines().count(), 2, "{shown}");
+    let shown = velvet(a, &["search", "milk"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[0], "Work (1)", "{shown}");
+    assert!(lines[1].contains("Café milk"), "{shown}");
+    assert_eq!(lines[2], "", "{shown}");
+    assert_eq!(lines[3], "Home (1)", "{shown}");
+    assert!(
+        lines[4].contains("Oat milk") && lines[4].contains("Groceries"),
+        "{shown}"
+    );
+    assert_eq!(lines.len(), 5, "{shown}");
+
+    let r = json(
+        a,
+        &["search", "milk", "--all", "--details", "--list", "work"],
+    );
+    let groups = r["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{r}");
+    assert_eq!(groups[0]["list"]["name"], "Work");
+    assert_eq!(groups[0]["count"], 3);
+    assert_eq!(groups[0]["completed"][0]["task"]["title"], "Milk run");
+    let r = json(a, &["search", "milk"]);
+    assert_eq!(r["groups"][1]["open"][0]["parent_title"], "Groceries");
+
+    let completed = velvet(a, &["search", "milk", "--completed"]);
+    assert!(
+        completed.contains("Milk run") && !completed.contains("Café"),
+        "{completed}"
+    );
+
+    // Nothing open in Work by that name: the hints say what would find it.
+    let none = velvet(a, &["search", "run", "--list", "Work"]);
+    assert!(none.starts_with("No tasks match"), "{none}");
+    assert!(none.contains("--all"), "{none}");
+    let none = velvet(a, &["search", "about"]);
+    assert!(
+        none.contains("--details") && !none.contains("--all"),
+        "{none}"
+    );
+
+    for args in [
+        &["search", "milk", "--list", "Nowhere"][..],
+        &["search", "milk", "--completed", "--all"],
+        &["search"],
+    ] {
+        let out = run(a, args, "");
+        assert_ne!(out.code, 0, "{args:?}: {}", out.all());
+    }
+}
+
+#[test]
+fn agenda_shows_past_today_and_the_next_days() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    velvet(a, &["list-create", "Work"]);
+    velvet(a, &["add", "old", "--list", "Work", "--date", "2020-01-01"]);
+    velvet(a, &["add", "late", "--deadline", "2020-01-02"]);
+    velvet(a, &["add", "far", "--date", "2099-06-01"]);
+    let parent = velvet(a, &["add", "parent", "--list", "Work"]);
+    velvet(
+        a,
+        &[
+            "add",
+            "sub",
+            "--parent",
+            parent.trim(),
+            "--date",
+            "2020-01-03",
+        ],
+    );
+    velvet(a, &["add", "undated"]);
+
+    let shown = velvet(a, &["agenda"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 6, "{shown}");
+    assert_eq!(lines[0], "Past", "{shown}");
+    assert!(
+        lines[1].contains("2020-01-01 old") && lines[1].ends_with("(Work)"),
+        "{shown}"
+    );
+    assert!(
+        lines[2].contains("2020-01-02 Deadline: late") && lines[2].ends_with("(My Tasks)"),
+        "{shown}"
+    );
+    assert!(
+        lines[3].contains("2020-01-03 sub") && lines[3].ends_with("(Work / parent)"),
+        "{shown}"
+    );
+    assert_eq!(lines[4], "Today", "{shown}");
+    assert_eq!(lines[5], "Nothing today", "{shown}");
+
+    // `--days` reaches further; `--json` has the same days.
+    let shown = velvet(a, &["agenda", "--days", "100000"]);
+    assert!(shown.contains("far"), "{shown}");
+    let view = json(a, &["agenda"]);
+    let days = view["days"].as_array().unwrap();
+    assert_eq!(days.len(), 2, "{view}");
+    assert_eq!(days[0]["heading"], "Past");
+    assert_eq!(days[0]["rows"][1]["kind"], "Deadline");
+    assert_eq!(days[0]["rows"][2]["parent_title"], "parent");
+    assert_eq!(days[1]["heading"], "Today");
+    let view = json(a, &["agenda", "--days", "100000"]);
+    assert_eq!(view["days"].as_array().unwrap().len(), 3, "{view}");
+    assert_eq!(view["days"][2]["heading"]["On"], "2099-06-01");
+}
+
+#[test]
 fn cli_roundtrip() {
     let a = tempfile::tempdir().unwrap();
     let a = a.path();

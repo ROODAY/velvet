@@ -460,6 +460,40 @@ test("uncheck subtask under completed parent promotes it", async ({ freshPage: p
   await expect(rows(c).filter({ hasText: "Parent" })).toHaveCount(1);
 });
 
+test("completing a starred parent in Starred counts the open subtasks it doesn't show", async ({ freshPage: page }) => {
+  await openApp(page);
+  const parent = await addTask(page, "Errands", { starred: true });
+  await addTask(page, "Post office", { parent });
+  await addTask(page, "Bank", { parent });
+  const done = await addTask(page, "Library", { parent });
+  await exec(page, { Complete: { id: done } });
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
+  const s = card(page, "Starred");
+  await expect(rowTitles(s)).toHaveText(["Errands"]);
+  await row(s, "Errands").getByRole("button", { name: "Mark complete" }).click();
+  await expect(snack(page, "3 tasks completed")).toBeVisible();
+});
+
+test("a parent whose subtasks are all completed can't repeat, in its list or in Starred", async ({ freshPage: page }) => {
+  await openApp(page);
+  const parent = await addTask(page, "Errands", { starred: true });
+  const done = await addTask(page, "Post office", { parent });
+  await exec(page, { Complete: { id: done } });
+  await addTask(page, "Lone errand", { starred: true });
+  const c = card(page);
+  await row(c, "Errands").getByTestId("task-title").click();
+  await expect(c.getByRole("button", { name: "Repeat" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
+  const s = card(page, "Starred");
+  await row(s, "Lone errand").getByTestId("task-title").click();
+  await expect(s.getByRole("button", { name: "Repeat" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await row(s, "Errands").getByTestId("task-title").click();
+  await expect(s.getByRole("button", { name: "Repeat" })).toBeDisabled();
+});
+
 test("star toggles and Starred card shows it", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Pin me");
@@ -476,7 +510,8 @@ test("star toggles and Starred card shows it", async ({ freshPage: page }) => {
   await s.getByRole("button", { name: "Add a starred task" }).click();
   await page.getByPlaceholder("Title").fill("Born starred");
   await page.keyboard.press("Enter");
-  await s.getByTestId("card-title").click();
+  // Esc leaves the next (empty) editor. Not a click on the title, which is the page's dropdown here.
+  await page.keyboard.press("Escape");
   // (Order among tasks starred within the same second is not defined.)
   await expect(rowTitles(s)).toHaveCount(2);
   await expect(row(s, "Born starred")).toBeVisible();

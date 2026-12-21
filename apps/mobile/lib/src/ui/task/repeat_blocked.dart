@@ -19,8 +19,9 @@ String? repeatBlocked({
   return null;
 }
 
-/// Whether [taskId] has a subtask in [view] that isn't deleted, completed ones
-/// too: that is what the core refuses a repeat for.
+/// Whether [taskId] has a subtask that isn't deleted, completed ones and ones
+/// in other lists too: that is what the core refuses a repeat for. An open
+/// task's node says; for a completed one, [view]'s completed subtasks.
 bool taskHasSubtasks(ListViewDto view, String taskId) =>
-    view.open.any((n) => n.task.id == taskId && n.subtasks.isNotEmpty) ||
+    view.open.any((n) => n.task.id == taskId && n.hasSubtasks) ||
     view.completed.any((t) => t.parent == taskId);

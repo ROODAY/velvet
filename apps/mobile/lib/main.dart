@@ -45,6 +45,7 @@ import 'src/ui/account/key_panel.dart' show keyAdoptedText;
 import 'src/ui/account/sign_in_flow.dart' show SignInStart;
 import 'src/ui/account/token_screen.dart';
 import 'src/ui/onboarding/welcome_screen.dart';
+import 'src/ui/search/search_screen.dart';
 import 'src/ui/settings/permissions_screen.dart';
 import 'src/ui/settings/settings_screen.dart';
 import 'src/ui/common/undo_snackbar.dart';
@@ -439,6 +440,7 @@ class _VelvetAppState extends State<VelvetApp> {
     routes: [
       GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
       GoRoute(path: '/lists/new', builder: (_, _) => const NewListScreen()),
+      GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
       GoRoute(
         path: '/task/:id',
         builder: (_, s) => TaskDetailScreen(s.pathParameters['id']!),

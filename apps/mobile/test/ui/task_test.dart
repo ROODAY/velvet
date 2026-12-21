@@ -530,7 +530,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(engine.commands.single, const CommandDto.complete(id: 'a'));
-    expect(find.text('Task completed'), findsOneWidget);
+    // Buy milk and its open subtask.
+    expect(find.text('2 tasks completed'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('Undo'));
     await tester.pump();
@@ -539,19 +540,46 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('completing_counts_open_subtasks_the_list_does_not_show', (
+    tester,
+  ) async {
+    final mine = summary('My Tasks', open: 1);
+    final milk = item('Buy milk', id: 'a');
+    final oat = item('Oat', id: 'a1').withParent('a');
+    // Oat is shown; a waiting subtask and one in another list are not, but
+    // completing Buy milk completes them too.
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [
+          node(milk, [oat], null, 3),
+        ],
+      );
+    engine.tasks['a'] = milk;
+    engine.tasks['a1'] = oat;
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pump();
+    await tester.pump();
+    expect(engine.commands.single, const CommandDto.complete(id: 'a'));
+    expect(find.text('4 tasks completed'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 6));
+  });
+
   testWidgets('snackbar_goes_after_five_seconds', (tester) async {
     await pumpVelvet(tester, _setup());
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
-    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.text('2 tasks completed'), findsOneWidget);
     // Let it slide in first: the five seconds count from there.
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 4200));
-    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.text('2 tasks completed'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.text('Task completed'), findsNothing);
+    expect(find.text('2 tasks completed'), findsNothing);
   });
 
   testWidgets('completed_tick_sends_uncomplete', (tester) async {
@@ -1015,6 +1043,29 @@ void main() {
     await check('Pay rent', 'Remove the deadline to repeat this task.');
   });
 
+  testWidgets('date_dialog_blocks_repeat_for_a_parent_of_completed_subtasks', (
+    tester,
+  ) async {
+    final mine = summary('My Tasks', open: 1);
+    final trip = item('Plan trip', id: 'p');
+    // Its only subtask is completed, in another list: the view shows none,
+    // but the core still refuses a repeat.
+    final engine = FakeEngineApi()
+      ..listsResult = [mine]
+      ..views[mine.key] = view(
+        mine,
+        open: [node(trip, const [], null, 0, true)],
+      );
+    engine.tasks['p'] = trip;
+    await pumpVelvet(tester, engine);
+    await _openDetail(tester, 'Plan trip');
+    await tester.tap(find.text('Add date/time'));
+    await tester.pumpAndSettle();
+    final tile = find.widgetWithText(ListTile, 'Repeat');
+    expect(tester.widget<ListTile>(tile).enabled, isFalse);
+    expect(find.text('Tasks with subtasks can\'t repeat.'), findsOneWidget);
+  });
+
   testWidgets('date_dialog_blocks_repeat_for_a_taskwarrior_repeat', (
     tester,
   ) async {
@@ -1167,10 +1218,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
     await tester.pump();
     await tester.pump();
-    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.text('2 tasks completed'), findsOneWidget);
     // Past the 2 s edit debounce, snackbar still up: the sync has run.
     await tester.pump(const Duration(seconds: 3));
-    expect(find.text('Task completed'), findsOneWidget);
+    expect(find.text('2 tasks completed'), findsOneWidget);
     expect(engine.callsTo('syncSession'), hasLength(1));
     await tester.tap(find.text('Undo'));
     await tester.pump();

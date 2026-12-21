@@ -142,7 +142,7 @@ impl<S: Storage> Store<S> {
         Ok(found)
     }
 
-    /// Edits the meta record (My Tasks' name, order and sort).
+    /// Edits the meta record (My Tasks' name, order and sort, and Starred's sort).
     pub(crate) async fn update_meta(
         &mut self,
         ops: &mut Operations,
@@ -339,6 +339,19 @@ impl<S: Storage> Store<S> {
                     .await?
             }
         }
+        self.commit(ops).await
+    }
+
+    /// Sets Starred's sort. Not `MyOrder`: there is no order across lists.
+    pub async fn set_starred_sort(&mut self, sort: SortMode) -> Result<()> {
+        if sort == SortMode::MyOrder {
+            return Err(VelvetError::InvalidInput(
+                "Starred can't be sorted in my order".into(),
+            ));
+        }
+        let mut ops = self.begin();
+        self.update_meta(&mut ops, |m| m.starred_sort = sort)
+            .await?;
         self.commit(ops).await
     }
 }
@@ -819,5 +832,34 @@ mod tests {
             .sort,
             SortMode::Date
         );
+    }
+
+    #[tokio::test]
+    async fn set_starred_sort_writes_the_settings_record() {
+        let mut s = mem_store(TZ).await;
+        s.set_list_sort(&ListKey::MyTasks, SortMode::Title)
+            .await
+            .unwrap();
+        for sort in [
+            SortMode::Date,
+            SortMode::Deadline,
+            SortMode::Title,
+            SortMode::StarredRecently,
+        ] {
+            s.set_starred_sort(sort).await.unwrap();
+            assert_eq!(s.index().meta.starred_sort, sort);
+            let v = views::starred(
+                s.index(),
+                crate::test_support::today(),
+                crate::test_support::now(),
+            );
+            assert_eq!(v.sort, sort);
+        }
+        // My Tasks' sort is its own.
+        assert_eq!(s.index().meta.my_tasks_sort, SortMode::Title);
+        // Starred has no order across lists.
+        let err = s.set_starred_sort(SortMode::MyOrder).await.unwrap_err();
+        assert!(matches!(err, VelvetError::InvalidInput(_)), "{err:?}");
+        assert_eq!(s.index().meta.starred_sort, SortMode::StarredRecently);
     }
 }

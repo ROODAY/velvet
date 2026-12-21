@@ -1000,6 +1000,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn taskwarrior_unstar_and_star_again() {
+        let mut s = mem_store(TZ).await;
+        let a = s.add_task(new("a")).await.unwrap();
+        let entry = s.index().task(a).unwrap().entry;
+        // Starred in Velvet a day later, so the star's time isn't `entry`.
+        s.set_clock_offset(chrono::Duration::days(1));
+        let star = TaskPatch {
+            starred: Some(true),
+            ..Default::default()
+        };
+        s.update_task(a, star).await.unwrap();
+        // `task <id> modify -starred` removes the tag and leaves the time.
+        set_raw(&mut s, a, "tag_starred", None).await;
+        assert!(
+            s.load_data(a.0)
+                .await
+                .unwrap()
+                .unwrap()
+                .has("velvet_starred_at")
+        );
+        assert!(s.index().task(a).unwrap().starred_at.is_none());
+        let in_starred = |s: &Store<InMemoryStorage>| {
+            views::starred_view(
+                s.index(),
+                crate::test_support::today(),
+                crate::test_support::now(),
+            )
+            .len()
+        };
+        assert_eq!(in_starred(&s), 0);
+        // A later edit in Velvet keeps it unstarred.
+        let rename = TaskPatch {
+            title: Some("b".into()),
+            ..Default::default()
+        };
+        s.update_task(a, rename).await.unwrap();
+        assert!(s.index().task(a).unwrap().starred_at.is_none());
+        assert!(!s.load_data(a.0).await.unwrap().unwrap().has("tag_starred"));
+        // `task <id> modify +starred`: starred at its creation, not at the
+        // star Taskwarrior removed.
+        set_raw(&mut s, a, "tag_starred", Some("x")).await;
+        assert_eq!(s.index().task(a).unwrap().starred_at, entry);
+        assert_eq!(in_starred(&s), 1);
+    }
+
+    #[tokio::test]
     async fn update_patches_and_rules() {
         let mut s = mem_store(TZ).await;
         let a = s.add_task(new("a")).await.unwrap();

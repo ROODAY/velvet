@@ -4,6 +4,16 @@ import type { TaskItem } from "./TaskItem";
 
 export type TaskNode = { task: TaskItem, subtasks: Array<TaskItem>, 
 /**
+ * The task's open subtasks, which completing it completes too: those in
+ * `subtasks`, and also waiting ones and ones in other lists.
+ */
+open_subtasks: number, 
+/**
+ * The task has a subtask that isn't deleted (open or completed, in any
+ * list), so it can't repeat.
+ */
+has_subtasks: boolean, 
+/**
  * Set on the first node of each date group, when the list is sorted by
  * date or deadline; `None` otherwise.
  */

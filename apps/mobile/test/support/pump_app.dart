@@ -94,11 +94,23 @@ TaskItemDto item(
   repeatText: repeatText,
 );
 
+/// [openSubtasks] defaults to the open ones of [subs]; the core also counts
+/// waiting ones and ones in other lists, which the node doesn't show.
+/// [hasSubtasks] defaults to whether [subs] has any, or [openSubtasks] counts
+/// any; the core also counts completed ones.
 TaskNodeDto node(
   TaskItemDto t, [
   List<TaskItemDto> subs = const [],
   HeadingDto? heading,
-]) => TaskNodeDto(task: t, subtasks: subs, heading: heading);
+  int? openSubtasks,
+  bool? hasSubtasks,
+]) => TaskNodeDto(
+  task: t,
+  subtasks: subs,
+  openSubtasks: openSubtasks ?? subs.where((s) => !s.completed).length,
+  hasSubtasks: hasSubtasks ?? (subs.isNotEmpty || (openSubtasks ?? 0) > 0),
+  heading: heading,
+);
 
 ListViewDto view(
   ListSummaryDto list, {

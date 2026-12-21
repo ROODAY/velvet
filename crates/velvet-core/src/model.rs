@@ -135,6 +135,8 @@ pub struct MetaRecord {
     pub my_tasks_name: Option<String>,
     pub my_tasks_order: Option<String>,
     pub my_tasks_sort: SortMode,
+    /// Starred's sort; never `MyOrder`, as there is no order across lists.
+    pub starred_sort: SortMode,
 }
 
 impl Default for MetaRecord {
@@ -144,6 +146,7 @@ impl Default for MetaRecord {
             my_tasks_name: None,
             my_tasks_order: None,
             my_tasks_sort: SortMode::MyOrder,
+            starred_sort: SortMode::StarredRecently,
         }
     }
 }
@@ -189,6 +192,12 @@ pub struct TaskItem {
 pub struct TaskNode {
     pub task: TaskItem,
     pub subtasks: Vec<TaskItem>,
+    /// The task's open subtasks, which completing it completes too: those in
+    /// `subtasks`, and also waiting ones and ones in other lists.
+    pub open_subtasks: u32,
+    /// The task has a subtask that isn't deleted (open or completed, in any
+    /// list), so it can't repeat.
+    pub has_subtasks: bool,
     /// Set on the first node of each date group, when the list is sorted by
     /// date or deadline; `None` otherwise.
     pub heading: Option<Heading>,
@@ -212,6 +221,15 @@ pub struct ListView {
     pub list: ListSummary,
     pub open: Vec<TaskNode>,
     pub completed: Vec<TaskItem>,
+}
+
+/// The open starred tasks of every list, in Starred's sort. Flat: a starred
+/// subtask is a node of its own, so `subtasks` is always empty.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct StarredView {
+    pub sort: SortMode,
+    pub open: Vec<TaskNode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

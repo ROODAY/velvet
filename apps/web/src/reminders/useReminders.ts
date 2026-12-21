@@ -178,7 +178,7 @@ export function useReminders(): void {
       const lid = listId(task.list);
       const hidden = currentPrefs().hiddenLists;
       if (hidden.includes(lid)) setPrefs({ hiddenLists: hidden.filter((h) => h !== lid) });
-      navigate("/");
+      navigate({ page: "board" });
       requestOpenTask(task.id, task.list, () => snack("Couldn't find that task"));
     },
     [engine, snack, setPrefs],

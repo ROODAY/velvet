@@ -372,6 +372,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final lists = scope.views.lists;
     String name() {
       if (start == null) return last;
+      if (start == agendaTabId) return 'Agenda';
       if (start == starredTabId) return 'Starred';
       for (final l in lists) {
         if (tabIdOf(l.key) == start) return l.name;
@@ -390,6 +391,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               for (final (tab, label) in [
                 (null, last),
+                (agendaTabId, 'Agenda'),
                 (starredTabId, 'Starred'),
                 for (final l in lists) (tabIdOf(l.key), l.name),
               ])

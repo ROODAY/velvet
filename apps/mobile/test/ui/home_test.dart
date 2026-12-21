@@ -74,8 +74,90 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Star A'), findsOneWidget);
     expect(find.text('Star B'), findsOneWidget);
-    // The engine offers no sort for starred tasks, so no sort button.
-    expect(find.byTooltip('Change sort order'), findsNothing);
+    // A sort, but no menu: Starred can't be renamed or deleted.
+    expect(find.byTooltip('Change sort order'), findsOneWidget);
+    expect(find.byTooltip('More options'), findsNothing);
+  });
+
+  testWidgets('starred_sort_menu_sets_the_starred_sort', (tester) async {
+    final engine = _twoLists()
+      ..starredResult = [item('Star A', starred: true)]
+      ..starredSort = SortModeDto.starredRecently;
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byIcon(Icons.star).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Change sort order'));
+    await tester.pumpAndSettle();
+    // A list's choices without My order; the current one checked.
+    for (final label in ['Starred recently', 'Date', 'Deadline', 'Title']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    expect(find.text('My order'), findsNothing);
+    final checked = find.ancestor(
+      of: find.byIcon(Icons.check),
+      matching: find.byType(Row),
+    );
+    expect(
+      find.descendant(
+        of: checked.first,
+        matching: find.text('Starred recently'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Title'));
+    await tester.pumpAndSettle();
+    expect(
+      engine.commands.last,
+      const CommandDto.setStarredSort(sort: SortModeDto.title),
+    );
+    // The current choice sends nothing.
+    final sent = engine.commands.length;
+    await tester.tap(find.byTooltip('Change sort order'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Starred recently'));
+    await tester.pumpAndSettle();
+    expect(engine.commands, hasLength(sent));
+  });
+
+  testWidgets('starred_by_date_shows_the_headings', (tester) async {
+    final engine = _twoLists()
+      ..starredView = StarredViewDto(
+        sort: SortModeDto.date,
+        open: [
+          node(
+            item(
+              'Late',
+              starred: true,
+              when: const WhenDto.allDay('2026-12-01'),
+              overdue: true,
+            ),
+            const [],
+            const HeadingDto.past(),
+          ),
+          node(
+            item(
+              'Now',
+              starred: true,
+              when: const WhenDto.allDay('2026-12-04'),
+            ),
+            const [],
+            const HeadingDto.today(),
+          ),
+          node(
+            item('Someday', starred: true),
+            const [],
+            const HeadingDto.noDate(),
+          ),
+        ],
+      );
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byIcon(Icons.star).first);
+    await tester.pumpAndSettle();
+    final order = [
+      for (final t in ['Past', 'Late', 'Today', 'Now', 'No date', 'Someday'])
+        tester.getTopLeft(find.text(t).first).dy,
+    ];
+    expect(order, orderedEquals([...order]..sort()));
   });
 
   testWidgets('starred_tab_empty_state', (tester) async {

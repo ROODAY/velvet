@@ -14,6 +14,8 @@
 #     sync: one successor each time;
 #   - `task all`, `task export all` and `task tags` hide Velvet's records;
 #   - a list record that Taskwarrior completed is repaired by Velvet;
+#   - a list renamed with the guide's commands: the modified (pending) list
+#     record stays out of `task next`, `task list` and the other reports;
 #   - a date changed with `task modify` shows in `velvet show`;
 #   - a subtask is a `depends` entry, in the same keys Taskwarrior 3.6 writes;
 #   - `velvet taskwarrior` merges the user's own report.all.filter, and
@@ -213,6 +215,7 @@ out=$(PATH=$shim:$PATH velvet taskwarrior --yes 2>&1) || die "velvet taskwarrior
 grep -qx 'Taskwarrior is set up. Run `task sync`.' <<< "$out" || die "velvet taskwarrior said: $out"
 lacks "velvet taskwarrior accepts 3.6" "$out" "needs Taskwarrior"
 expect "the include hides Velvet's records" "velvet_kind.none:" "$(tw 'task _get rc.report.all.filter')"
+expect "the include hides them from task next" "(+PENDING -WAITING limit:page) velvet_kind.none:" "$(tw 'task _get rc.report.next.filter')"
 
 step "Velvet writes, Taskwarrior reads"
 velvet list-create Work > /dev/null
@@ -320,11 +323,25 @@ L=$(velvet export | jq -r '.records[] | select(.data.velvet_kind == "list" and .
 [ -n "$L" ] || bad "list record" "no list record named Work"
 t "uuid:$L" done > /dev/null; t2v
 expect "task done on a list record is seen by velvet" "completed" "$(vraw "$L" | jq -r .status)"
+lacks "task completed hides the completed list record" "$(t completed 2>&1)" "Velvet list"
 expect "the list still shows in velvet" "1" "$(velvet lists | grep -c '^Work\b' | tr -d ' ')"
 velvet list-rename Work Work2 > /dev/null; v2t
 expect "velvet repairs the list record on its next write" "prio-list" "$(vraw "$L" | jq -r .status)"
 expect "the renamed list keeps its name" "Work2" "$(vraw "$L" | jq -r .velvet_name)"
 lacks "the list record is hidden again" "$(t export all 2>&1)" "velvet_kind"
+
+step "A list renamed in Taskwarrior (the guide's commands)"
+t project.is:Work2 modify project:Work3 > /dev/null
+t velvet_kind:list velvet_name.is:Work2 modify velvet_name:Work3 "description:Velvet list: Work3" > /dev/null
+expect "task modify makes the list record pending" "pending" "$(t "uuid:$L" export | jq -r '.[0].status')"
+for r in next list ls long minimal newest oldest ready unblocked all; do
+  lacks "task $r hides the modified list record" "$(t "$r" 2>&1)" "Velvet list"
+done
+has "task next still shows tasks" "$(t next 2>&1)" "Made in tw"
+has "task list still shows tasks" "$(t list 2>&1)" "Made in tw"
+t2v
+expect "the rename reaches the list record" "Work3|Velvet list: Work3" "$(vraw "$L" | jq -r '"\(.velvet_name)|\(.description)"')"
+expect "velvet shows the renamed list once" "1" "$(velvet lists | grep -c '^Work3\b' | tr -d ' ')"
 
 step "velvet taskwarrior with a taskrc filter, and with Taskwarrior 3.5"
 before=$(cat "$data/taskwarrior.rc" "$TASKRC" | cksum)
@@ -335,12 +352,14 @@ has "3.5: it says what is needed" "$out" "Velvet needs Taskwarrior 3.6 or later 
 expect "3.5: nothing was written" "$before" "$(cat "$data/taskwarrior.rc" "$TASKRC" | cksum)"
 expect "3.5: no token was made" "$devices" "$(velvet devices)"
 # The user's own filter, above the include (which is the last line).
-{ grep -v '^include \|^# Velvet sync' "$TASKRC"; echo 'report.all.filter=status:pending'; } > "$work/rc.new"
+{ grep -v '^include \|^# Velvet sync' "$TASKRC"; echo 'report.all.filter=status:pending'; echo 'report.next.filter=+PENDING limit:5'; } > "$work/rc.new"
 mv "$work/rc.new" "$TASKRC"
 out=$(PATH=$shim:$PATH velvet taskwarrior --yes 2>&1) || bad "velvet taskwarrior with a filter" "$out"
 expect "a taskrc filter is kept: (theirs) velvet_kind.none:" "(status:pending) velvet_kind.none:" "$(tw 'task _get rc.report.all.filter')"
+expect "a taskrc next filter is kept" "(+PENDING limit:5) velvet_kind.none:" "$(tw 'task _get rc.report.next.filter')"
 PATH=$shim:$PATH velvet taskwarrior --yes > /dev/null 2>&1
 expect "running it again keeps the same filter" "(status:pending) velvet_kind.none:" "$(tw 'task _get rc.report.all.filter')"
+expect "running it again keeps the same next filter" "(+PENDING limit:5) velvet_kind.none:" "$(tw 'task _get rc.report.next.filter')"
 expect "running it again keeps one include line" "1" "$(grep -c '^include ' "$TASKRC")"
 tsync
 

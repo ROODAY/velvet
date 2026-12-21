@@ -13,8 +13,30 @@ use velvet_core::test_support::{Account, VelvetServer, spawn_velvet_server};
 
 const DONE: &str = "Taskwarrior is set up. Run `task sync`.";
 const FIRST_LINE: &str = "# Written by velvet taskwarrior. Run it again to replace this file.";
-/// The lines that hide Velvet's records, after the three sync settings.
-const HIDING: &str = "uda.velvet_kind.type=string\nuda.velvet_kind.label=Velvet\nreport.all.filter=velvet_kind.none:\n";
+/// The lines that hide Velvet's records, after the three sync settings,
+/// without a `task` to ask for the user's own report filters.
+const HIDING: &str = "uda.velvet_kind.type=string
+uda.velvet_kind.label=Velvet
+uda.velvet_name.type=string
+uda.velvet_name.label=Velvet list
+report.active.filter=(+PENDING -WAITING +ACTIVE) velvet_kind.none:
+report.all.filter=velvet_kind.none:
+report.blocked.filter=(+PENDING -WAITING +BLOCKED) velvet_kind.none:
+report.blocking.filter=(+PENDING -WAITING +BLOCKING) velvet_kind.none:
+report.completed.filter=(status:completed -WAITING) velvet_kind.none:
+report.list.filter=(+PENDING -WAITING) velvet_kind.none:
+report.long.filter=(+PENDING -WAITING) velvet_kind.none:
+report.ls.filter=(+PENDING -WAITING) velvet_kind.none:
+report.minimal.filter=(+PENDING -WAITING) velvet_kind.none:
+report.newest.filter=(+PENDING -WAITING) velvet_kind.none:
+report.next.filter=(+PENDING -WAITING limit:page) velvet_kind.none:
+report.oldest.filter=(+PENDING -WAITING) velvet_kind.none:
+report.overdue.filter=(+PENDING -WAITING +OVERDUE) velvet_kind.none:
+report.ready.filter=(+READY) velvet_kind.none:
+report.recurring.filter=((+PENDING -WAITING +CHILD) or (status:recurring -WAITING +PARENT)) velvet_kind.none:
+report.unblocked.filter=(+PENDING -WAITING -BLOCKED) velvet_kind.none:
+report.waiting.filter=(+WAITING) velvet_kind.none:
+";
 const REQUIREMENT: &str = "Velvet needs Taskwarrior 3.6 or later";
 const STRONG: &str = "vX9#qL2!mZ7$wR4@tK8%";
 const STRONG_TOO: &str = "pQ7&nW3^kD9*hJ5!yB2(";
@@ -342,7 +364,7 @@ fn print_writes_no_file() {
     let out = run_allowing(d, &["taskwarrior", "--print"], "", &env, &[&raw]);
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
-    assert_eq!(lines.len(), 6, "{}", out.all());
+    assert_eq!(lines.len(), 24, "{}", out.all());
     let url = lines[0].strip_prefix("sync.server.url=").unwrap();
     assert!(url.starts_with(&format!("{}/s/", srv.url)) && url.ends_with('/'));
     assert_eq!(
@@ -562,19 +584,20 @@ fn signed_out(a: &Account) -> bool {
 }
 
 /// Puts a fake `task` on `home`'s PATH: `--version` prints `version`, and
-/// `_get rc.report.all.filter` prints `filter` (exit 1 when `None`). Unix
-/// only: on Windows `Command::new("task")` only finds `task.exe`.
+/// `_get rc.report.<name>.filter` prints the filter `filters` gives for
+/// `<name>` (exit 1 for any other). Unix only: on Windows
+/// `Command::new("task")` only finds `task.exe`.
 #[cfg(unix)]
-fn fake_task(home: &Home, version: &str, filter: Option<&str>) {
+fn fake_task(home: &Home, version: &str, filters: &[(&str, &str)]) {
     use std::os::unix::fs::PermissionsExt;
     let bin = home.home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let get = match filter {
-        Some(f) => format!("echo '{f}'"),
-        None => "exit 1".to_string(),
-    };
+    let get: String = filters
+        .iter()
+        .map(|(report, f)| format!("rc.report.{report}.filter) echo '{f}' ;; "))
+        .collect();
     let script = format!(
-        "#!/bin/sh\ncase \"$1\" in\n  --version) echo '{version}' ;;\n  _get) {get} ;;\n  *) exit 1 ;;\nesac\n"
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo '{version}' ;;\n  _get) case \"$2\" in {get}*) exit 1 ;; esac ;;\n  *) exit 1 ;;\nesac\n"
     );
     let p = bin.join("task");
     std::fs::write(&p, script).unwrap();
@@ -587,7 +610,7 @@ fn refuses_taskwarrior_below_3_6() {
     // The check comes before anything else, so no server or account.
     let d = tempfile::tempdir().unwrap();
     let home = Home::with_taskrc("x=1\n");
-    fake_task(&home, "3.5.0", None);
+    fake_task(&home, "3.5.0", &[]);
     let out = tw(d.path(), &home, &["--yes"], "");
     assert_ne!(out.code, 0, "{}", out.all());
     assert!(
@@ -602,22 +625,30 @@ fn refuses_taskwarrior_below_3_6() {
 
 #[cfg(unix)]
 #[test]
-fn taskwarrior_3_6_goes_ahead_and_merges_the_filter() {
+fn taskwarrior_3_6_goes_ahead_and_merges_the_filters() {
     let Some(srv) = spawn_velvet_server() else {
         return;
     };
     let (d, _acct, _) = cli_device(&srv);
     let d = d.path();
     let home = Home::with_taskrc("x=1\n");
-    fake_task(&home, "3.6.0", Some("project:Home"));
+    fake_task(
+        &home,
+        "3.6.0",
+        &[("all", "project:Home"), ("next", "+PENDING limit:3")],
+    );
     let out = tw_ok(d, &home, &["--yes"]);
     assert!(out.stdout.contains(DONE), "{}", out.all());
     assert!(!out.all().contains(REQUIREMENT), "{}", out.all());
     let rc = std::fs::read_to_string(rc_file(d)).unwrap();
-    assert!(
-        rc.ends_with("report.all.filter=(project:Home) velvet_kind.none:\n"),
-        "{rc}"
-    );
+    for line in [
+        "report.all.filter=(project:Home) velvet_kind.none:",
+        "report.next.filter=(+PENDING limit:3) velvet_kind.none:",
+        // Not answered: Taskwarrior's default.
+        "report.list.filter=(+PENDING -WAITING) velvet_kind.none:",
+    ] {
+        assert!(rc.contains(&format!("\n{line}\n")), "{rc}");
+    }
 }
 
 #[test]
