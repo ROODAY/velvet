@@ -37,6 +37,15 @@ The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `app
 - **Local-only use.** Google Tasks is always signed in to an account. Prio can run on one device with no sync at all ("Use on this device only" in Welcome, or "Turn off sync on this device" in Settings), and sync can be turned on later with a three-way choice (merge, keep this device's tasks, keep the server's) when both sides already have tasks. Reason: a person who only uses one device should not need a key or a server.
 - Sort changes and the keyboard move shortcuts apply only in "My order", the same as dragging. In Google, how the keyboard moves behave under the other sorts was not observed.
 
+## Velvet's own pages
+
+Google Tasks has no search, no agenda and no page for one list; its Starred has no sort. These follow Google's other apps.
+
+- **Search**: a search button in the top bar (and Ctrl+F) opens a field there, as in Google's other apps; the results replace the board, grouped by list. Filters (status, title or details, lists) are three small menus next to the field. The address is `/search?q=…`, so Back closes it. A second Ctrl+F in the field is the browser's find.
+- **Agenda**: every dated task by day, after Google Calendar's Schedule view, at `/agenda`. A task with a date and a deadline on different days shows on both.
+- **One list's page**: the Starred page's title is a menu of Starred and every list; each has its address (`/list/<name>`). A card's title on the board opens its list's page.
+- **Starred's menu** has its sort (Starred recently, date, deadline, title), synced; nothing else.
+
 ## Motion and date headings
 
 - Rows slide when a task is added, completed, moved or changed by a sync, with timings measured from Google Tasks (300 ms to add, a 500 ms stay then a 150 ms close for a completed task, 150 ms for moves). The numbers come from observing Google; its exact easing curves aren't public, so Prio uses CSS `ease` for row slides. Deliberate.

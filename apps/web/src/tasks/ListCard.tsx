@@ -6,6 +6,7 @@ import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { Heading } from "../core/generated/Heading";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
+import type { SortMode } from "../core/generated/SortMode";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { TaskNode } from "../core/generated/TaskNode";
 import { Icon } from "../app/Icon";
@@ -14,7 +15,7 @@ import { SortableRow } from "../dnd/SortableRow";
 import { focusSidebar, requestFocus, useRestoreFocus } from "../keyboard/focus";
 import { type ListName, listId } from "../lib/listKey";
 import { keyMove } from "../lib/moves";
-import { ListMenu } from "../menus/ListMenu";
+import { ListMenu, StarredMenu } from "../menus/ListMenu";
 import { type Held, idsOf, withHeld } from "../motion/held";
 import { useHeldStore } from "../motion/HeldProvider";
 import { useFlip } from "../motion/useFlip";
@@ -23,6 +24,7 @@ import "../print.css";
 import { viewsLoaded } from "../state/EngineProvider";
 import type { RunMove } from "../state/useMoves";
 import { useRun } from "../state/useRun";
+import { CardSwitcher, CardTitleLink, followRename } from "./CardTitle";
 import { CompletedSection } from "./CompletedSection";
 import { DateHeading } from "./DateHeading";
 import { editPatch } from "./editPatch";
@@ -57,6 +59,10 @@ type Props = {
   tz: string;
   /** This card's list, for its menu; absent on the Starred card, which has no list menu. */
   summary?: ListSummary;
+  /** The single-list page (`/starred`, `/list/<name>`): the title switches between the pages, and the card doesn't move. */
+  page?: boolean;
+  /** Starred's sort, for its menu (the Starred card only). */
+  starredSort?: SortMode;
   /** Keyboard list moves, decided by the board (it knows which cards are shown). */
   onMoveList?(key: ListKey, action: ListMove): void;
   /** Makes a move and shows it at once; none on the Starred card, whose tasks don't move. */
@@ -70,13 +76,13 @@ export type ListMove = "up" | "down" | "top" | "bottom";
  * the memoised content. Memoised itself, so every prop must keep its identity between draws.
  */
 export const ListCard = memo(function ListCard(props: Props) {
-  const { title, list, starred = false, summary } = props;
+  const { title, list, starred = false, summary, page = false } = props;
   const drag = useDragState();
   const cid = starred ? "starred" : listId(list);
   const card = useRef<HTMLElement | null>(null);
   useRestoreFocus(`card:${cid}`, () => card.current?.querySelector<HTMLElement>("[data-card-header]") ?? null);
 
-  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, isDragging, isOver: sortOver } = useSortable({ id: `card:${cid}`, disabled: !summary, data: { type: "card", card: cid, key: list, name: title } });
+  const { setNodeRef: setSortRef, setActivatorNodeRef, listeners, isDragging, isOver: sortOver } = useSortable({ id: `card:${cid}`, disabled: !summary || page, data: { type: "card", card: cid, key: list, name: title } });
   const { setNodeRef: setDropRef, isOver: dropOver } = useDroppable({ id: `drop:${cid}`, disabled: !summary, data: { type: "cardDrop", card: cid } });
   const setCardRef = (el: HTMLElement | null) => {
     card.current = el;
@@ -96,7 +102,7 @@ export const ListCard = memo(function ListCard(props: Props) {
       // where it is, faded, while a chip with its name follows the pointer (`ListDragFeedback`).
       onPointerDown={(e) => {
         const at = e.target as Element;
-        if (summary && at.closest("[data-card-header]") && !at.closest("button")) listeners?.onPointerDown?.(e);
+        if (summary && !page && at.closest("[data-card-header]") && !at.closest("button")) listeners?.onPointerDown?.(e);
       }}
       sx={(t) => ({
         position: "relative",
@@ -116,7 +122,7 @@ export const ListCard = memo(function ListCard(props: Props) {
         "&:hover .card-handle": { opacity: 1 },
       })}
     >
-      {summary && (
+      {summary && !page && (
         <Box
           ref={setActivatorNodeRef}
           {...listeners}
@@ -136,7 +142,7 @@ export const ListCard = memo(function ListCard(props: Props) {
 type ContentProps = Props & { cid: string; card: RefObject<HTMLElement | null> };
 
 /** The card's header, tasks and editors. */
-const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, onMoveList, move, cid, card }: ContentProps) {
+const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, page = false, starredSort, onMoveList, move, cid, card }: ContentProps) {
   const run = useRun();
   const [editing, setEditing] = useState<Editing>(null);
   // Editors left with Enter whose save isn't done, newest first. One whose save failed stays, with its text.
@@ -396,11 +402,13 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         onKeyDown={onHeaderKey}
         sx={{ display: "flex", alignItems: "center", pl: 2, pr: 0.5, height: 52, outline: "none", "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}
       >
-        <Typography component="h2" data-testid="card-title" sx={{ flex: 1, fontSize: 16, minWidth: 0, overflowWrap: "anywhere" }}>
-          {title}
+        <Typography component="h2" data-testid={page ? undefined : "card-title"} sx={{ flex: 1, fontSize: 16, minWidth: 0, overflowWrap: "anywhere" }}>
+          {page ? <CardSwitcher title={title} lists={lists} current={starred ? null : list} /> : summary ? <CardTitleLink name={title} /> : title}
         </Typography>
         {summary ? (
-          <ListMenu list={summary} index={lists.findIndex((l) => listId(l.key) === listId(summary.key))} completedCount={completed.length} onPrint={print} />
+          <ListMenu list={summary} index={lists.findIndex((l) => listId(l.key) === listId(summary.key))} completedCount={completed.length} onPrint={print} onRenamed={page ? followRename : undefined} />
+        ) : starredSort ? (
+          <StarredMenu sort={starredSort} />
         ) : (
           <IconButton aria-label="List options" disabled>
             <Icon name="more_vert" />

@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Box, Typography } from "@mui/material";
 import type { EngineClient } from "../engine/client";
 import type { ListKey } from "../core/generated/ListKey";
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { ListView } from "../core/generated/ListView";
+import type { StarredView } from "../core/generated/StarredView";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { BoardDnd } from "../dnd/BoardDnd";
 import { HeldProvider } from "../motion/HeldProvider";
@@ -16,7 +17,9 @@ import { localTz, todayYmd } from "../lib/dateLabels";
 import { type ListName, listId } from "../lib/listKey";
 import { AgendaPage } from "../agenda/AgendaPage";
 import { SearchPage } from "../search/SearchPage";
-import type { Route } from "./routes";
+import { useSnack } from "../tasks/Snackbar";
+import { findList } from "./route";
+import { navigate, type Route } from "./routes";
 
 /** The page's one h1, for assistive tech only (Google's board has no visible heading). */
 const hiddenSx = {
@@ -68,12 +71,50 @@ const useListNames = (lists: ListSummary[]): ListName[] => useStable(lists.map((
 /** One card per visible list, all from a single `allTasks` call. */
 function AllBoard({ lists }: { lists: ListSummary[] }) {
   const [prefs] = usePrefs();
-  const names = useListNames(lists);
   const keys = useStable<ListKey[]>(
     lists
       .filter((l) => !prefs.hiddenLists.includes(listId(l.key)))
       .map((l) => l.key)
   );
+  return <Cards lists={lists} keys={keys} />;
+}
+
+/**
+ * A list's own page (`/list/<name>`): its full card, one wide card. The name matches ignoring case. A list renamed on its
+ * page keeps it under the new name (`followRename` replaces the address, before the lists have the new name); one deleted
+ * goes to the board; a name that matches no list on arrival shows the board with "List not found".
+ */
+function ListPage({ name, lists }: { name: string; lists: ListSummary[] }) {
+  const snack = useSnack();
+  const found = findList(lists, name);
+  const keys = useStable<ListKey[]>(found ? [found.key] : []);
+  // The list this page has shown, to follow it through a rename.
+  const shown = useRef<ListKey | null>(null);
+  useEffect(() => {
+    if (found) {
+      shown.current = found.key;
+      if (found.name !== name) navigate({ page: "list", name: found.name }, { replace: true });
+      return;
+    }
+    const was = shown.current;
+    // Renamed here: the address has the new name, the lists don't yet.
+    if (was !== null && lists.some((l) => listId(l.key) === listId(was))) return;
+    // A list's key is its name, so one renamed on another device looks deleted here too.
+    if (was === null) snack("List not found");
+    navigate({ page: "board" }, { replace: true });
+  }, [found, name, lists, snack]);
+  if (!found)
+    return (
+      <Box component="main" sx={boardSx}>
+        <PageTitle />
+      </Box>
+    );
+  return <Cards lists={lists} keys={keys} page />;
+}
+
+/** The cards of `keys`, with dragging; `page`: the single-list page's one card. */
+function Cards({ lists, keys, page = false }: { lists: ListSummary[]; keys: ListKey[]; page?: boolean }) {
+  const names = useListNames(lists);
   const tz = localTz();
   const today = todayYmd(new Date(), tz);
   const fetchViews = useCallback(
@@ -125,7 +166,8 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
                 today={today}
                 tz={tz}
                 summary={v.list}
-                onMoveList={moveList}
+                page={page}
+                onMoveList={page ? undefined : moveList}
                 move={move}
               />
             ))}
@@ -138,31 +180,30 @@ function AllBoard({ lists }: { lists: ListSummary[] }) {
 
 const NONE: TaskItem[] = [];
 
-const fetchStarred = (c: EngineClient) => c.call<TaskItem[]>({ op: "starred" });
+const fetchStarred = (c: EngineClient) => c.call<StarredView>({ op: "starred" });
 
 /**
- * The single Starred card. The core's starred view is flat by design (`views::starred_view` returns `TaskItem[]`; the
- * phase-2 design says "a single card of starred tasks across lists"), so there are no subtasks to pass and the card's
- * count is the number of starred tasks it shows. No completed section.
+ * The single Starred card, in Starred's sort (with its date or deadline headings). The core's starred view is flat by
+ * design (a starred subtask is a node of its own), so the card's count is the number of starred tasks it shows. No
+ * completed section.
  */
 function StarredBoard({ lists }: { lists: ListSummary[] }) {
   const { data } = useView(fetchStarred);
   const names = useListNames(lists);
   const tz = localTz();
-  const open = useMemo(
-    () => data?.map((task) => ({ task, subtasks: [], heading: null })),
-    [data]
-  );
+  const open = data?.open;
   return (
     <Box component="main" sx={boardSx}>
       <PageTitle />
       <Box sx={rowSx}>
-        {open && (
+        {data && open && (
           <ListCard
             title="Starred"
             addLabel="Add a starred task"
             list="MyTasks"
             starred
+            page
+            starredSort={data.sort}
             open={open}
             completed={NONE}
             lists={names}
@@ -185,6 +226,8 @@ export function Board({ route, lists }: { route: Route; lists: ListSummary[] | u
         <Box component="main" sx={boardSx}>
           <PageTitle />
         </Box>
+      ) : route.page === "list" ? (
+        <ListPage name={route.name} lists={lists} />
       ) : route.page === "search" || route.page === "agenda" ? (
         <Box component="main" sx={boardSx}>
           <PageTitle />

@@ -128,6 +128,7 @@ export type Request = { id: number } & (
   | { op: "lists" }
   | { op: "listView"; key: ListKey }
   | { op: "allTasks"; keys: ListKey[] }
+  /** Resolves to a `StarredView`: Starred's sort, and its tasks with their headings. */
   | { op: "starred" }
   /** Resolves to a `SearchResult`. */
   | { op: "search"; query: SearchQuery }

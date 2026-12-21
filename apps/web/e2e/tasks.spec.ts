@@ -476,7 +476,8 @@ test("star toggles and Starred card shows it", async ({ freshPage: page }) => {
   await s.getByRole("button", { name: "Add a starred task" }).click();
   await page.getByPlaceholder("Title").fill("Born starred");
   await page.keyboard.press("Enter");
-  await s.getByTestId("card-title").click();
+  // Esc leaves the next (empty) editor. Not a click on the title, which is the page's dropdown here.
+  await page.keyboard.press("Escape");
   // (Order among tasks starred within the same second is not defined.)
   await expect(rowTitles(s)).toHaveCount(2);
   await expect(row(s, "Born starred")).toBeVisible();
