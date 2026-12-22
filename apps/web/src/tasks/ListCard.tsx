@@ -241,7 +241,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         [...titles].find((el) => el !== document.activeElement)?.focus();
       } else setEditing({ kind: "new", key: keySeq.current++, parent, list: v.list ?? undefined });
     }
-    const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat } });
+    const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat, nag: v.nag ?? undefined } });
     if (out === undefined) return false;
     await viewsLoaded(); // what was typed stays in view until the task's own row is there
     const created = typeof out === "object" && "Task" in out ? out.Task : null;

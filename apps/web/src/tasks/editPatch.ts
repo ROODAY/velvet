@@ -9,5 +9,6 @@ export function editPatch(v: EditorValues, base: EditorValues): TaskPatch {
   if (JSON.stringify(v.when) !== JSON.stringify(base.when)) patch.when = v.when;
   if (v.deadline !== base.deadline) patch.deadline = v.deadline;
   if (JSON.stringify(v.repeat) !== JSON.stringify(base.repeat)) patch.repeat = v.repeat;
+  if (v.nag !== base.nag) patch.nag = v.nag;
   return patch;
 }
