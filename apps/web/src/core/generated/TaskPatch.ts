@@ -10,4 +10,13 @@ nag?: number | null,
 /**
  * `H`, `M` or `L`.
  */
-priority?: string | null, };
+priority?: string | null, 
+/**
+ * Tags to add; one the task has already is left alone. Only the tags named
+ * here and in `remove_tags` change, so another device's changes stay.
+ */
+add_tags?: Array<string>, 
+/**
+ * Tags to remove, as the task has them; others are left alone.
+ */
+remove_tags?: Array<string>, };

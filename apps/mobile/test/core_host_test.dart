@@ -27,6 +27,7 @@ CommandDto _add(String title) => CommandDto.addTask(
     title: title,
     details: '',
     starred: false,
+    tags: const [],
   ),
 );
 
@@ -79,6 +80,50 @@ void main() {
     );
   });
 
+  test('tags_and_priority_through_the_real_core', skip: skip, () async {
+    final out = await api.exec(
+      const CommandDto.addTask(
+        NewTaskDto(
+          list: ListKeyDto.myTasks(),
+          title: 'Tagged',
+          details: '',
+          starred: false,
+          priority: 'H',
+          tags: ['shop', 'errand'],
+        ),
+      ),
+    );
+    final id = (out as CommandOutputDto_Task).field0;
+    expect(api.task(id)?.tags, ['errand', 'shop']);
+
+    await api.exec(
+      CommandDto.updateTask(
+        id: id,
+        patch: const TaskPatchDto(
+          when: PatchWhen.keep(),
+          deadline: PatchDate.keep(),
+          repeat: PatchRepeat.keep(),
+          nag: PatchNag.keep(),
+          priority: PatchPriority.clear(),
+          addTags: ['home'],
+          removeTags: ['shop'],
+        ),
+      ),
+    );
+    expect(api.task(id)?.priority, isNull);
+    expect(api.tags(), const [
+      TagSummaryDto(name: 'errand', openCount: 1, totalCount: 1),
+      TagSummaryDto(name: 'home', openCount: 1, totalCount: 1),
+    ]);
+    expect(api.checkTag('#work'), 'work');
+    expect(
+      () => api.checkTag('two words'),
+      throwsA(
+        isA<VelvetException>().having((e) => e.kind, 'kind', 'invalid_input'),
+      ),
+    );
+  });
+
   test('changes_is_one_broadcast_stream', skip: skip, () async {
     final a = api.changes();
     final b = api.changes();
@@ -113,6 +158,9 @@ void main() {
             deadline: const PatchDate.keep(),
             repeat: const PatchRepeat.keep(),
             nag: const PatchNag.keep(),
+            priority: const PatchPriority.keep(),
+            addTags: const [],
+            removeTags: const [],
           ),
         ),
       );

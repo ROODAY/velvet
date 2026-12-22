@@ -20,6 +20,11 @@ void checkRepeat({
   deadline: deadline,
 );
 
+/// Checks the name of a new tag, and returns the name to store: without the
+/// spaces around it and a `#` in front. Fails with the reason.
+String checkTag({required String name}) =>
+    RustLib.instance.api.crateApiPolicyCheckTag(name: name);
+
 /// The reminders to show now and to arm timers for, skipping `shown` keys.
 ReminderPlanDto planReminders({
   required List<ReminderDto> list,

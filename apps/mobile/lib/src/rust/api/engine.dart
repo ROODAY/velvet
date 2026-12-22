@@ -31,15 +31,19 @@ List<ListSummaryDto> lists({required String today}) =>
 ListViewDto listView({required ListKeyDto key, required String today}) =>
     RustLib.instance.api.crateApiEngineListView(key: key, today: today);
 
-/// Starred in its sort, with headings for Date and Deadline.
+/// Starred in its sort, with headings for Date, Deadline and Priority.
 StarredViewDto starred({required String today}) =>
     RustLib.instance.api.crateApiEngineStarred(today: today);
 
-/// The tasks matching `query`, grouped by list. Blank text finds nothing.
+/// The tasks matching `query`, grouped by list. Blank text finds nothing,
+/// unless it has priorities or tags.
 SearchResultDto search({
   required SearchQueryDto query,
   required String today,
 }) => RustLib.instance.api.crateApiEngineSearch(query: query, today: today);
+
+/// Every tag on an open or completed task, in alphabetical order.
+List<TagSummaryDto> tags() => RustLib.instance.api.crateApiEngineTags();
 
 /// Every open task with a date or a deadline, grouped by day.
 AgendaViewDto agenda({required String today}) =>

@@ -35,6 +35,7 @@ TaskItemDto _done(TaskItemDto t) => t.completed
         next: t.next,
         nag: t.nag,
         priority: t.priority,
+        tags: t.tags,
         created: t.created,
       );
 

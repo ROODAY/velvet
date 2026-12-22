@@ -253,6 +253,14 @@ class FakeEngineApi implements EngineApi {
     return searchAnswer?.call(query) ?? searchResult;
   }
 
+  List<TagSummaryDto> tagsResult = const [];
+
+  @override
+  List<TagSummaryDto> tags() {
+    calls.add('tags');
+    return tagsResult;
+  }
+
   AgendaViewDto agendaResult = const AgendaViewDto(days: []);
 
   @override
@@ -309,6 +317,10 @@ class FakeEngineApi implements EngineApi {
     }
     return u;
   }
+
+  /// Accepts every name; the core's rules are tested there.
+  @override
+  String checkTag(String name) => name;
 
   @override
   void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline) {

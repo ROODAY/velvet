@@ -176,6 +176,7 @@ class _AddSheetState extends State<_AddSheet> {
           starred: _starred,
           repeat: _repeat,
           nag: _nag,
+          tags: const [],
         ),
       ),
       failed: (f) {

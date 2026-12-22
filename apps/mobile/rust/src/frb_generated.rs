@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1245503767;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1211613864;
 
 // Section: executor
 
@@ -343,6 +343,36 @@ fn wire__crate__api__account__check_session_key_impl(
                     .await,
                 )
             }
+        },
+    )
+}
+fn wire__crate__api__policy__check_tag_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "check_tag",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::types::BridgeError>((move || {
+                let output_ok = crate::api::policy::check_tag(api_name)?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -1123,6 +1153,38 @@ fn wire__crate__api__types__patch_nag_default_impl(
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>(crate::api::types::PatchNag::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__types__patch_priority_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "patch_priority_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::types::PatchPriority::default())?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2070,6 +2132,35 @@ fn wire__crate__api__engine__sync_session_impl(
         },
     )
 }
+fn wire__crate__api__engine__tags_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "tags",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::types::BridgeError>((move || {
+                let output_ok = crate::api::engine::tags()?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__engine__task_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2430,14 +2521,28 @@ impl SseDecode for crate::api::types::CommandDto {
                 };
             }
             5 => {
+                let mut var_tag = <String>::sse_decode(deserializer);
+                let mut var_name = <String>::sse_decode(deserializer);
+                let mut var_merge = <bool>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::RenameTag {
+                    tag: var_tag,
+                    name: var_name,
+                    merge: var_merge,
+                };
+            }
+            6 => {
+                let mut var_tag = <String>::sse_decode(deserializer);
+                return crate::api::types::CommandDto::DeleteTag { tag: var_tag };
+            }
+            7 => {
                 let mut var_sort = <crate::api::types::SortModeDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::SetStarredSort { sort: var_sort };
             }
-            6 => {
+            8 => {
                 let mut var_field0 = <crate::api::types::NewTaskDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::AddTask(var_field0);
             }
-            7 => {
+            9 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_patch = <crate::api::types::TaskPatchDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::UpdateTask {
@@ -2445,7 +2550,7 @@ impl SseDecode for crate::api::types::CommandDto {
                     patch: var_patch,
                 };
             }
-            8 => {
+            10 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_to = <crate::api::types::MoveToDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::MoveTask {
@@ -2453,11 +2558,11 @@ impl SseDecode for crate::api::types::CommandDto {
                     to: var_to,
                 };
             }
-            9 => {
+            11 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::Complete { id: var_id };
             }
-            10 => {
+            12 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_fireAt = <i64>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::CompleteReminded {
@@ -2465,36 +2570,36 @@ impl SseDecode for crate::api::types::CommandDto {
                     fire_at: var_fireAt,
                 };
             }
-            11 => {
+            13 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::Uncomplete { id: var_id };
             }
-            12 => {
+            14 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::DeleteTask { id: var_id };
             }
-            13 => {
+            15 => {
                 let mut var_list = <crate::api::types::ListKeyDto>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::DeleteCompleted { list: var_list };
             }
-            14 => {
+            16 => {
                 return crate::api::types::CommandDto::Undo;
             }
-            15 => {
+            17 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::ImportGoogle { json: var_json };
             }
-            16 => {
+            18 => {
                 return crate::api::types::CommandDto::ExportJson;
             }
-            17 => {
+            19 => {
                 return crate::api::types::CommandDto::ExportTaskwarrior;
             }
-            18 => {
+            20 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::PreviewTaskwarriorImport { json: var_json };
             }
-            19 => {
+            21 => {
                 let mut var_json = <String>::sse_decode(deserializer);
                 return crate::api::types::CommandDto::ImportTaskwarrior { json: var_json };
             }
@@ -2642,6 +2747,10 @@ impl SseDecode for crate::api::types::HeadingDto {
             }
             5 => {
                 return crate::api::types::HeadingDto::NoDeadline;
+            }
+            6 => {
+                let mut var_field0 = <Option<String>>::sse_decode(deserializer);
+                return crate::api::types::HeadingDto::Priority(var_field0);
             }
             _ => {
                 unimplemented!("");
@@ -2836,6 +2945,18 @@ impl SseDecode for Vec<crate::api::types::NagDto> {
     }
 }
 
+impl SseDecode for Vec<Option<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<Option<String>>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2937,6 +3058,18 @@ impl SseDecode for crate::api::types::ListSummaryDto {
             sort: var_sort,
             open_count: var_openCount,
         };
+    }
+}
+
+impl SseDecode for Vec<crate::api::types::TagSummaryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::TagSummaryDto>::sse_decode(deserializer));
+        }
+        return ans_;
     }
 }
 
@@ -3092,6 +3225,8 @@ impl SseDecode for crate::api::types::NewTaskDto {
         let mut var_starred = <bool>::sse_decode(deserializer);
         let mut var_repeat = <Option<crate::api::types::RepeatRuleDto>>::sse_decode(deserializer);
         let mut var_nag = <Option<u32>>::sse_decode(deserializer);
+        let mut var_priority = <Option<String>>::sse_decode(deserializer);
+        let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         return crate::api::types::NewTaskDto {
             list: var_list,
             parent: var_parent,
@@ -3102,6 +3237,8 @@ impl SseDecode for crate::api::types::NewTaskDto {
             starred: var_starred,
             repeat: var_repeat,
             nag: var_nag,
+            priority: var_priority,
+            tags: var_tags,
         };
     }
 }
@@ -3228,6 +3365,17 @@ impl SseDecode for Option<crate::api::types::WhenDto> {
     }
 }
 
+impl SseDecode for Option<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<String>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<crate::api::types::ListKeyDto>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3235,6 +3383,17 @@ impl SseDecode for Option<Vec<crate::api::types::ListKeyDto>> {
             return Some(<Vec<crate::api::types::ListKeyDto>>::sse_decode(
                 deserializer,
             ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<Vec<Option<String>>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<Option<String>>>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -3307,6 +3466,28 @@ impl SseDecode for crate::api::types::PatchNag {
             2 => {
                 let mut var_field0 = <u32>::sse_decode(deserializer);
                 return crate::api::types::PatchNag::Set(var_field0);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for crate::api::types::PatchPriority {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                return crate::api::types::PatchPriority::Keep;
+            }
+            1 => {
+                return crate::api::types::PatchPriority::Clear;
+            }
+            2 => {
+                let mut var_field0 = <String>::sse_decode(deserializer);
+                return crate::api::types::PatchPriority::Set(var_field0);
             }
             _ => {
                 unimplemented!("");
@@ -3530,11 +3711,15 @@ impl SseDecode for crate::api::types::SearchQueryDto {
         let mut var_status = <crate::api::types::SearchStatusDto>::sse_decode(deserializer);
         let mut var_fields = <crate::api::types::SearchInDto>::sse_decode(deserializer);
         let mut var_lists = <Option<Vec<crate::api::types::ListKeyDto>>>::sse_decode(deserializer);
+        let mut var_priorities = <Option<Vec<Option<String>>>>::sse_decode(deserializer);
+        let mut var_tags = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::types::SearchQueryDto {
             text: var_text,
             status: var_status,
             fields: var_fields,
             lists: var_lists,
+            priorities: var_priorities,
+            tags: var_tags,
         };
     }
 }
@@ -3669,6 +3854,7 @@ impl SseDecode for crate::api::types::SortModeDto {
             2 => crate::api::types::SortModeDto::Deadline,
             3 => crate::api::types::SortModeDto::StarredRecently,
             4 => crate::api::types::SortModeDto::Title,
+            5 => crate::api::types::SortModeDto::Priority,
             _ => unreachable!("Invalid variant for SortModeDto: {}", inner),
         };
     }
@@ -3710,6 +3896,20 @@ impl SseDecode for crate::api::types::SyncResultDto {
     }
 }
 
+impl SseDecode for crate::api::types::TagSummaryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_openCount = <u32>::sse_decode(deserializer);
+        let mut var_totalCount = <u32>::sse_decode(deserializer);
+        return crate::api::types::TagSummaryDto {
+            name: var_name,
+            open_count: var_openCount,
+            total_count: var_totalCount,
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::TaskItemDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3729,6 +3929,7 @@ impl SseDecode for crate::api::types::TaskItemDto {
         let mut var_next = <Option<crate::api::types::WhenDto>>::sse_decode(deserializer);
         let mut var_nag = <Option<u32>>::sse_decode(deserializer);
         let mut var_priority = <Option<String>>::sse_decode(deserializer);
+        let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_created = <Option<i64>>::sse_decode(deserializer);
         return crate::api::types::TaskItemDto {
             id: var_id,
@@ -3747,6 +3948,7 @@ impl SseDecode for crate::api::types::TaskItemDto {
             next: var_next,
             nag: var_nag,
             priority: var_priority,
+            tags: var_tags,
             created: var_created,
         };
     }
@@ -3780,6 +3982,9 @@ impl SseDecode for crate::api::types::TaskPatchDto {
         let mut var_starred = <Option<bool>>::sse_decode(deserializer);
         let mut var_repeat = <crate::api::types::PatchRepeat>::sse_decode(deserializer);
         let mut var_nag = <crate::api::types::PatchNag>::sse_decode(deserializer);
+        let mut var_priority = <crate::api::types::PatchPriority>::sse_decode(deserializer);
+        let mut var_addTags = <Vec<String>>::sse_decode(deserializer);
+        let mut var_removeTags = <Vec<String>>::sse_decode(deserializer);
         return crate::api::types::TaskPatchDto {
             title: var_title,
             details: var_details,
@@ -3788,6 +3993,9 @@ impl SseDecode for crate::api::types::TaskPatchDto {
             starred: var_starred,
             repeat: var_repeat,
             nag: var_nag,
+            priority: var_priority,
+            add_tags: var_addTags,
+            remove_tags: var_removeTags,
         };
     }
 }
@@ -3937,41 +4145,44 @@ fn pde_ffi_dispatcher_primary_impl(
         5 => wire__crate__api__keys__check_moved_session_impl(port, ptr, rust_vec_len, data_len),
         6 => wire__crate__api__account__check_password_impl(port, ptr, rust_vec_len, data_len),
         8 => wire__crate__api__account__check_session_key_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__engine__clear_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__account__create_token_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__account__delete_account_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__engine__exec_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__engine__join_session_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__account__login_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__account__logout_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__account__me_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__engine__open_engine_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__account__pair_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__types__patch_date_default_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__types__patch_nag_default_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__types__patch_repeat_default_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__types__patch_when_default_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__engine__pending_upload_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__account__probe_session_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__account__push_register_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__account__push_unregister_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__account__redeem_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__engine__rejoin_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__account__reset_request_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__account__revoke_session_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__account__rotate_abort_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__account__rotate_commit_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__engine__rotate_prepare_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__account__sessions_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__engine__set_tz_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__account__signup_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__engine__sync_session_impl(port, ptr, rust_vec_len, data_len),
-        59 => {
+        10 => wire__crate__api__engine__clear_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__account__create_token_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__account__delete_account_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__engine__exec_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__engine__join_session_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__account__login_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__account__logout_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__account__me_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__engine__open_engine_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__account__pair_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__types__patch_date_default_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__types__patch_nag_default_impl(port, ptr, rust_vec_len, data_len),
+        33 => {
+            wire__crate__api__types__patch_priority_default_impl(port, ptr, rust_vec_len, data_len)
+        }
+        34 => wire__crate__api__types__patch_repeat_default_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__types__patch_when_default_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__engine__pending_upload_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__account__probe_session_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__account__push_register_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__account__push_unregister_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__account__redeem_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__engine__rejoin_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__account__reset_request_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__account__revoke_session_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__account__rotate_abort_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__account__rotate_commit_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__engine__rotate_prepare_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__account__sessions_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__engine__set_tz_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__account__signup_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__engine__sync_session_impl(port, ptr, rust_vec_len, data_len),
+        62 => {
             wire__crate__api__types__task_patch_dto_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        61 => wire__crate__api__engine__upload_session_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__engine__upload_session_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3986,28 +4197,30 @@ fn pde_ffi_dispatcher_sync_impl(
     match func_id {
         2 => wire__crate__api__engine__agenda_impl(ptr, rust_vec_len, data_len),
         7 => wire__crate__api__policy__check_repeat_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__engine__debug_open_count_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__engine__has_local_data_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__account__key_words_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__engine__list_view_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__engine__lists_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__account__new_key_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__engine__next_change_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__keys__normalize_server_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__account__pair_link_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__account__parse_key_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__account__parse_pair_code_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__policy__plan_reminders_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__policy__prune_shown_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__policy__reminder_key_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__engine__reminder_set_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__engine__reminders_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__engine__revision_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__engine__search_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__engine__starred_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__account__strength_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__engine__task_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__account__taskwarrior_settings_impl(ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__policy__check_tag_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__engine__debug_open_count_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__engine__has_local_data_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__account__key_words_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__engine__list_view_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__engine__lists_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__account__new_key_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__engine__next_change_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__keys__normalize_server_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__account__pair_link_impl(ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__account__parse_key_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__account__parse_pair_code_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__policy__plan_reminders_impl(ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__policy__prune_shown_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__policy__reminder_key_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__engine__reminder_set_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__engine__reminders_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__engine__revision_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__engine__search_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__engine__starred_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__account__strength_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__engine__tags_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__engine__task_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__account__taskwarrior_settings_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4150,53 +4363,63 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::CommandDto {
                 sort.into_into_dart().into_dart(),
             ]
             .into_dart(),
+            crate::api::types::CommandDto::RenameTag { tag, name, merge } => [
+                5.into_dart(),
+                tag.into_into_dart().into_dart(),
+                name.into_into_dart().into_dart(),
+                merge.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::types::CommandDto::DeleteTag { tag } => {
+                [6.into_dart(), tag.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::types::CommandDto::SetStarredSort { sort } => {
-                [5.into_dart(), sort.into_into_dart().into_dart()].into_dart()
+                [7.into_dart(), sort.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::AddTask(field0) => {
-                [6.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+                [8.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::UpdateTask { id, patch } => [
-                7.into_dart(),
+                9.into_dart(),
                 id.into_into_dart().into_dart(),
                 patch.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::CommandDto::MoveTask { id, to } => [
-                8.into_dart(),
+                10.into_dart(),
                 id.into_into_dart().into_dart(),
                 to.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::CommandDto::Complete { id } => {
-                [9.into_dart(), id.into_into_dart().into_dart()].into_dart()
+                [11.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::CompleteReminded { id, fire_at } => [
-                10.into_dart(),
+                12.into_dart(),
                 id.into_into_dart().into_dart(),
                 fire_at.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::CommandDto::Uncomplete { id } => {
-                [11.into_dart(), id.into_into_dart().into_dart()].into_dart()
+                [13.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::DeleteTask { id } => {
-                [12.into_dart(), id.into_into_dart().into_dart()].into_dart()
+                [14.into_dart(), id.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::DeleteCompleted { list } => {
-                [13.into_dart(), list.into_into_dart().into_dart()].into_dart()
+                [15.into_dart(), list.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::CommandDto::Undo => [14.into_dart()].into_dart(),
+            crate::api::types::CommandDto::Undo => [16.into_dart()].into_dart(),
             crate::api::types::CommandDto::ImportGoogle { json } => {
-                [15.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [17.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::CommandDto::ExportJson => [16.into_dart()].into_dart(),
-            crate::api::types::CommandDto::ExportTaskwarrior => [17.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportJson => [18.into_dart()].into_dart(),
+            crate::api::types::CommandDto::ExportTaskwarrior => [19.into_dart()].into_dart(),
             crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
-                [18.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [20.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::CommandDto::ImportTaskwarrior { json } => {
-                [19.into_dart(), json.into_into_dart().into_dart()].into_dart()
+                [21.into_dart(), json.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -4355,6 +4578,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::HeadingDto {
             }
             crate::api::types::HeadingDto::NoDate => [4.into_dart()].into_dart(),
             crate::api::types::HeadingDto::NoDeadline => [5.into_dart()].into_dart(),
+            crate::api::types::HeadingDto::Priority(field0) => {
+                [6.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
             _ => {
                 unimplemented!("");
             }
@@ -4629,6 +4855,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::NewTaskDto {
             self.starred.into_into_dart().into_dart(),
             self.repeat.into_into_dart().into_dart(),
             self.nag.into_into_dart().into_dart(),
+            self.priority.into_into_dart().into_dart(),
+            self.tags.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4750,6 +4978,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::PatchNag>
     for crate::api::types::PatchNag
 {
     fn into_into_dart(self) -> crate::api::types::PatchNag {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::PatchPriority {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::types::PatchPriority::Keep => [0.into_dart()].into_dart(),
+            crate::api::types::PatchPriority::Clear => [1.into_dart()].into_dart(),
+            crate::api::types::PatchPriority::Set(field0) => {
+                [2.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::PatchPriority
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::PatchPriority>
+    for crate::api::types::PatchPriority
+{
+    fn into_into_dart(self) -> crate::api::types::PatchPriority {
         self
     }
 }
@@ -5036,6 +5290,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SearchQueryDto {
             self.status.into_into_dart().into_dart(),
             self.fields.into_into_dart().into_dart(),
             self.lists.into_into_dart().into_dart(),
+            self.priorities.into_into_dart().into_dart(),
+            self.tags.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5227,6 +5483,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SortModeDto {
             Self::Deadline => 2.into_dart(),
             Self::StarredRecently => 3.into_dart(),
             Self::Title => 4.into_dart(),
+            Self::Priority => 5.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5303,6 +5560,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SyncResultDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::TagSummaryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.open_count.into_into_dart().into_dart(),
+            self.total_count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::TagSummaryDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::TagSummaryDto>
+    for crate::api::types::TagSummaryDto
+{
+    fn into_into_dart(self) -> crate::api::types::TagSummaryDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::TaskItemDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5322,6 +5601,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskItemDto {
             self.next.into_into_dart().into_dart(),
             self.nag.into_into_dart().into_dart(),
             self.priority.into_into_dart().into_dart(),
+            self.tags.into_into_dart().into_dart(),
             self.created.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -5373,6 +5653,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskPatchDto {
             self.starred.into_into_dart().into_dart(),
             self.repeat.into_into_dart().into_dart(),
             self.nag.into_into_dart().into_dart(),
+            self.priority.into_into_dart().into_dart(),
+            self.add_tags.into_into_dart().into_dart(),
+            self.remove_tags.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5643,64 +5926,74 @@ impl SseEncode for crate::api::types::CommandDto {
                 <crate::api::types::ListKeyDto>::sse_encode(list, serializer);
                 <crate::api::types::SortModeDto>::sse_encode(sort, serializer);
             }
-            crate::api::types::CommandDto::SetStarredSort { sort } => {
+            crate::api::types::CommandDto::RenameTag { tag, name, merge } => {
                 <i32>::sse_encode(5, serializer);
+                <String>::sse_encode(tag, serializer);
+                <String>::sse_encode(name, serializer);
+                <bool>::sse_encode(merge, serializer);
+            }
+            crate::api::types::CommandDto::DeleteTag { tag } => {
+                <i32>::sse_encode(6, serializer);
+                <String>::sse_encode(tag, serializer);
+            }
+            crate::api::types::CommandDto::SetStarredSort { sort } => {
+                <i32>::sse_encode(7, serializer);
                 <crate::api::types::SortModeDto>::sse_encode(sort, serializer);
             }
             crate::api::types::CommandDto::AddTask(field0) => {
-                <i32>::sse_encode(6, serializer);
+                <i32>::sse_encode(8, serializer);
                 <crate::api::types::NewTaskDto>::sse_encode(field0, serializer);
             }
             crate::api::types::CommandDto::UpdateTask { id, patch } => {
-                <i32>::sse_encode(7, serializer);
+                <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(id, serializer);
                 <crate::api::types::TaskPatchDto>::sse_encode(patch, serializer);
             }
             crate::api::types::CommandDto::MoveTask { id, to } => {
-                <i32>::sse_encode(8, serializer);
+                <i32>::sse_encode(10, serializer);
                 <String>::sse_encode(id, serializer);
                 <crate::api::types::MoveToDto>::sse_encode(to, serializer);
             }
             crate::api::types::CommandDto::Complete { id } => {
-                <i32>::sse_encode(9, serializer);
+                <i32>::sse_encode(11, serializer);
                 <String>::sse_encode(id, serializer);
             }
             crate::api::types::CommandDto::CompleteReminded { id, fire_at } => {
-                <i32>::sse_encode(10, serializer);
+                <i32>::sse_encode(12, serializer);
                 <String>::sse_encode(id, serializer);
                 <i64>::sse_encode(fire_at, serializer);
             }
             crate::api::types::CommandDto::Uncomplete { id } => {
-                <i32>::sse_encode(11, serializer);
+                <i32>::sse_encode(13, serializer);
                 <String>::sse_encode(id, serializer);
             }
             crate::api::types::CommandDto::DeleteTask { id } => {
-                <i32>::sse_encode(12, serializer);
+                <i32>::sse_encode(14, serializer);
                 <String>::sse_encode(id, serializer);
             }
             crate::api::types::CommandDto::DeleteCompleted { list } => {
-                <i32>::sse_encode(13, serializer);
+                <i32>::sse_encode(15, serializer);
                 <crate::api::types::ListKeyDto>::sse_encode(list, serializer);
             }
             crate::api::types::CommandDto::Undo => {
-                <i32>::sse_encode(14, serializer);
+                <i32>::sse_encode(16, serializer);
             }
             crate::api::types::CommandDto::ImportGoogle { json } => {
-                <i32>::sse_encode(15, serializer);
+                <i32>::sse_encode(17, serializer);
                 <String>::sse_encode(json, serializer);
             }
             crate::api::types::CommandDto::ExportJson => {
-                <i32>::sse_encode(16, serializer);
+                <i32>::sse_encode(18, serializer);
             }
             crate::api::types::CommandDto::ExportTaskwarrior => {
-                <i32>::sse_encode(17, serializer);
+                <i32>::sse_encode(19, serializer);
             }
             crate::api::types::CommandDto::PreviewTaskwarriorImport { json } => {
-                <i32>::sse_encode(18, serializer);
+                <i32>::sse_encode(20, serializer);
                 <String>::sse_encode(json, serializer);
             }
             crate::api::types::CommandDto::ImportTaskwarrior { json } => {
-                <i32>::sse_encode(19, serializer);
+                <i32>::sse_encode(21, serializer);
                 <String>::sse_encode(json, serializer);
             }
             _ => {
@@ -5836,6 +6129,10 @@ impl SseEncode for crate::api::types::HeadingDto {
             }
             crate::api::types::HeadingDto::NoDeadline => {
                 <i32>::sse_encode(5, serializer);
+            }
+            crate::api::types::HeadingDto::Priority(field0) => {
+                <i32>::sse_encode(6, serializer);
+                <Option<String>>::sse_encode(field0, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -6008,6 +6305,16 @@ impl SseEncode for Vec<crate::api::types::NagDto> {
     }
 }
 
+impl SseEncode for Vec<Option<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <Option<String>>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6085,6 +6392,16 @@ impl SseEncode for crate::api::types::ListSummaryDto {
         <String>::sse_encode(self.name, serializer);
         <crate::api::types::SortModeDto>::sse_encode(self.sort, serializer);
         <u32>::sse_encode(self.open_count, serializer);
+    }
+}
+
+impl SseEncode for Vec<crate::api::types::TagSummaryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::TagSummaryDto>::sse_encode(item, serializer);
+        }
     }
 }
 
@@ -6202,6 +6519,8 @@ impl SseEncode for crate::api::types::NewTaskDto {
         <bool>::sse_encode(self.starred, serializer);
         <Option<crate::api::types::RepeatRuleDto>>::sse_encode(self.repeat, serializer);
         <Option<u32>>::sse_encode(self.nag, serializer);
+        <Option<String>>::sse_encode(self.priority, serializer);
+        <Vec<String>>::sse_encode(self.tags, serializer);
     }
 }
 
@@ -6313,12 +6632,32 @@ impl SseEncode for Option<crate::api::types::WhenDto> {
     }
 }
 
+impl SseEncode for Option<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<String>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<Vec<crate::api::types::ListKeyDto>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <Vec<crate::api::types::ListKeyDto>>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<Vec<Option<String>>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<Option<String>>>::sse_encode(value, serializer);
         }
     }
 }
@@ -6381,6 +6720,27 @@ impl SseEncode for crate::api::types::PatchNag {
             crate::api::types::PatchNag::Set(field0) => {
                 <i32>::sse_encode(2, serializer);
                 <u32>::sse_encode(field0, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for crate::api::types::PatchPriority {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::types::PatchPriority::Keep => {
+                <i32>::sse_encode(0, serializer);
+            }
+            crate::api::types::PatchPriority::Clear => {
+                <i32>::sse_encode(1, serializer);
+            }
+            crate::api::types::PatchPriority::Set(field0) => {
+                <i32>::sse_encode(2, serializer);
+                <String>::sse_encode(field0, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -6560,6 +6920,8 @@ impl SseEncode for crate::api::types::SearchQueryDto {
         <crate::api::types::SearchStatusDto>::sse_encode(self.status, serializer);
         <crate::api::types::SearchInDto>::sse_encode(self.fields, serializer);
         <Option<Vec<crate::api::types::ListKeyDto>>>::sse_encode(self.lists, serializer);
+        <Option<Vec<Option<String>>>>::sse_encode(self.priorities, serializer);
+        <Option<Vec<String>>>::sse_encode(self.tags, serializer);
     }
 }
 
@@ -6665,6 +7027,7 @@ impl SseEncode for crate::api::types::SortModeDto {
                 crate::api::types::SortModeDto::Deadline => 2,
                 crate::api::types::SortModeDto::StarredRecently => 3,
                 crate::api::types::SortModeDto::Title => 4,
+                crate::api::types::SortModeDto::Priority => 5,
                 _ => {
                     unimplemented!("");
                 }
@@ -6698,6 +7061,15 @@ impl SseEncode for crate::api::types::SyncResultDto {
     }
 }
 
+impl SseEncode for crate::api::types::TagSummaryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <u32>::sse_encode(self.open_count, serializer);
+        <u32>::sse_encode(self.total_count, serializer);
+    }
+}
+
 impl SseEncode for crate::api::types::TaskItemDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6717,6 +7089,7 @@ impl SseEncode for crate::api::types::TaskItemDto {
         <Option<crate::api::types::WhenDto>>::sse_encode(self.next, serializer);
         <Option<u32>>::sse_encode(self.nag, serializer);
         <Option<String>>::sse_encode(self.priority, serializer);
+        <Vec<String>>::sse_encode(self.tags, serializer);
         <Option<i64>>::sse_encode(self.created, serializer);
     }
 }
@@ -6742,6 +7115,9 @@ impl SseEncode for crate::api::types::TaskPatchDto {
         <Option<bool>>::sse_encode(self.starred, serializer);
         <crate::api::types::PatchRepeat>::sse_encode(self.repeat, serializer);
         <crate::api::types::PatchNag>::sse_encode(self.nag, serializer);
+        <crate::api::types::PatchPriority>::sse_encode(self.priority, serializer);
+        <Vec<String>>::sse_encode(self.add_tags, serializer);
+        <Vec<String>>::sse_encode(self.remove_tags, serializer);
     }
 }
 

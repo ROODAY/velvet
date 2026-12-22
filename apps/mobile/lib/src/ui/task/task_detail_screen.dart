@@ -152,6 +152,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     next: b.next,
     nag: _nag,
     priority: b.priority,
+    tags: b.tags,
     created: b.created,
   );
 
@@ -205,6 +206,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           ? const PatchRepeat.clear()
           : PatchRepeat.set_(_repeat!),
       nag: patchNag(b.nag, _nag),
+      priority: const PatchPriority.keep(),
+      addTags: const [],
+      removeTags: const [],
     );
     final unchanged =
         patch.title == null &&
@@ -271,6 +275,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         starred: patch.starred,
         repeat: const PatchRepeat.keep(),
         nag: patch.nag,
+        priority: patch.priority,
+        addTags: patch.addTags,
+        removeTags: patch.removeTags,
       );
       final others =
           rest.title != null ||

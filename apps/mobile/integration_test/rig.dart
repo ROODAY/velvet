@@ -63,6 +63,7 @@ class Rig {
           title: title,
           details: '',
           starred: false,
+          tags: const [],
           when: when,
         ),
       ),

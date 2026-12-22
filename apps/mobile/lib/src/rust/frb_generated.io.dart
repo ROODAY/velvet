@@ -185,6 +185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<NagDto> dco_decode_list_nag_dto(dynamic raw);
 
   @protected
+  List<String?> dco_decode_list_opt_String(dynamic raw);
+
+  @protected
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
 
   @protected
@@ -207,6 +210,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ListSummaryDto dco_decode_list_summary_dto(dynamic raw);
+
+  @protected
+  List<TagSummaryDto> dco_decode_list_tag_summary_dto(dynamic raw);
 
   @protected
   List<TaskItemDto> dco_decode_list_task_item_dto(dynamic raw);
@@ -272,7 +278,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WhenDto? dco_decode_opt_box_autoadd_when_dto(dynamic raw);
 
   @protected
+  List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
   List<ListKeyDto>? dco_decode_opt_list_list_key_dto(dynamic raw);
+
+  @protected
+  List<String?>? dco_decode_opt_list_opt_String(dynamic raw);
 
   @protected
   PairCodeDto dco_decode_pair_code_dto(dynamic raw);
@@ -285,6 +297,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PatchNag dco_decode_patch_nag(dynamic raw);
+
+  @protected
+  PatchPriority dco_decode_patch_priority(dynamic raw);
 
   @protected
   PatchRepeat dco_decode_patch_repeat(dynamic raw);
@@ -360,6 +375,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SyncResultDto dco_decode_sync_result_dto(dynamic raw);
+
+  @protected
+  TagSummaryDto dco_decode_tag_summary_dto(dynamic raw);
 
   @protected
   TaskItemDto dco_decode_task_item_dto(dynamic raw);
@@ -595,6 +613,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<NagDto> sse_decode_list_nag_dto(SseDeserializer deserializer);
 
   @protected
+  List<String?> sse_decode_list_opt_String(SseDeserializer deserializer);
+
+  @protected
   Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -625,6 +646,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ListSummaryDto sse_decode_list_summary_dto(SseDeserializer deserializer);
+
+  @protected
+  List<TagSummaryDto> sse_decode_list_tag_summary_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<TaskItemDto> sse_decode_list_task_item_dto(SseDeserializer deserializer);
@@ -700,9 +726,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WhenDto? sse_decode_opt_box_autoadd_when_dto(SseDeserializer deserializer);
 
   @protected
+  List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
   List<ListKeyDto>? sse_decode_opt_list_list_key_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<String?>? sse_decode_opt_list_opt_String(SseDeserializer deserializer);
 
   @protected
   PairCodeDto sse_decode_pair_code_dto(SseDeserializer deserializer);
@@ -715,6 +747,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PatchNag sse_decode_patch_nag(SseDeserializer deserializer);
+
+  @protected
+  PatchPriority sse_decode_patch_priority(SseDeserializer deserializer);
 
   @protected
   PatchRepeat sse_decode_patch_repeat(SseDeserializer deserializer);
@@ -792,6 +827,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SyncResultDto sse_decode_sync_result_dto(SseDeserializer deserializer);
+
+  @protected
+  TagSummaryDto sse_decode_tag_summary_dto(SseDeserializer deserializer);
 
   @protected
   TaskItemDto sse_decode_task_item_dto(SseDeserializer deserializer);
@@ -1086,6 +1124,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_nag_dto(List<NagDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_opt_String(List<String?> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_i_64_strict(
     Int64List self,
     SseSerializer serializer,
@@ -1130,6 +1171,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_summary_dto(
     ListSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_tag_summary_dto(
+    List<TagSummaryDto> self,
     SseSerializer serializer,
   );
 
@@ -1227,8 +1274,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_list_key_dto(
     List<ListKeyDto>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_opt_String(
+    List<String?>? self,
     SseSerializer serializer,
   );
 
@@ -1243,6 +1299,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_patch_nag(PatchNag self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_patch_priority(PatchPriority self, SseSerializer serializer);
 
   @protected
   void sse_encode_patch_repeat(PatchRepeat self, SseSerializer serializer);
@@ -1351,6 +1410,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sync_result_dto(SyncResultDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tag_summary_dto(TagSummaryDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_task_item_dto(TaskItemDto self, SseSerializer serializer);

@@ -20,6 +20,7 @@ const item = (id: string, extra: Partial<TaskItem> = {}): TaskItem => ({
   next: null,
   nag: null,
   priority: null,
+  tags: [],
   created: null,
   ...extra,
 });

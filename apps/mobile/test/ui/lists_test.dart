@@ -17,6 +17,7 @@ TaskItemDto _sub(String title, String id, String parent) => TaskItemDto(
   parent: parent,
   overdue: false,
   starred: false,
+  tags: const [],
   completed: false,
 );
 

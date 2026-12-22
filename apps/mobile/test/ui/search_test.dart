@@ -64,6 +64,7 @@ const _milk = TaskItemDto(
   list: ListKeyDto.myTasks(),
   overdue: false,
   starred: false,
+  tags: [],
   completed: false,
 );
 

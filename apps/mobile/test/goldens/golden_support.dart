@@ -112,6 +112,7 @@ TaskItemDto withParent(TaskItemDto t, String parent) => TaskItemDto(
   overdue: t.overdue,
   deadline: t.deadline,
   starred: t.starred,
+  tags: const [],
   completed: t.completed,
   completedAt: t.completedAt,
   repeat: t.repeat,
@@ -272,6 +273,7 @@ FakeEngineApi detailEngine() {
     overdue: false,
     deadline: '2026-12-08',
     starred: true,
+    tags: const [],
     completed: false,
   );
   final sub = withParent(item('Book hotel', id: 'x1'), 'x');

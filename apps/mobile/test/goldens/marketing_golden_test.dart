@@ -29,6 +29,7 @@ TaskItemDto _withDetails(TaskItemDto t, String details) => TaskItemDto(
   overdue: t.overdue,
   deadline: t.deadline,
   starred: t.starred,
+  tags: const [],
   completed: t.completed,
   completedAt: t.completedAt,
   repeat: t.repeat,

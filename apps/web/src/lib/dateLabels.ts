@@ -155,11 +155,14 @@ export function relativeTime(ms: number, nowMs: number, tz: string): string {
   return c.y === zonedParts(nowMs, tz).y ? label : `${label}, ${c.y}`;
 }
 
-/** The text of a date or deadline group heading; the same wording as the core's `heading_label`. */
+const PRIORITIES = new Map([["H", "High"], ["M", "Medium"], ["L", "Low"]]);
+
+/** The text of a date, deadline or priority group heading; the same wording as the core's `heading_label`. */
 export function headingLabel(h: Heading, now: Date, tz: string): string {
   if (h === "Past" || h === "Today" || h === "Tomorrow") return h;
   if (h === "NoDate") return "No date";
   if (h === "NoDeadline") return "No deadline";
+  if ("Priority" in h) return h.Priority === null ? "No priority" : (PRIORITIES.get(h.Priority) ?? h.Priority);
   const c = parseYmd(h.On);
   if (!c) return "";
   const label = shortDate(c);

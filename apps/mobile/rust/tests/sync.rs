@@ -66,6 +66,8 @@ async fn session_sync_with_a_second_engine() {
         starred: false,
         repeat: None,
         nag: None,
+        priority: None,
+        tags: vec![],
     }))
     .await
     .unwrap();
