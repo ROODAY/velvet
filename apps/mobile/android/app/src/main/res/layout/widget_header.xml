@@ -19,20 +19,14 @@
             android:layout_height="wrap_content"
             android:textSize="18sp"
             android:textColor="@color/widget_text"
-            android:layout_weight="0"
+            android:drawableEnd="@drawable/widget_arrow"
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1" />
-        <ImageView
-            android:id="@+id/arrow"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:src="@drawable/widget_arrow"
-            android:contentDescription="@null" />
     </LinearLayout>
     <ImageView
         android:id="@+id/add"
-        android:layout_width="56dp"
+        android:layout_width="48dp"
         android:layout_height="40dp"
         android:src="@drawable/widget_add"
         android:background="@drawable/widget_pill"

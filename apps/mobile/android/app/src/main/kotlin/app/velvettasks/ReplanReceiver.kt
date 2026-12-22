@@ -12,8 +12,9 @@ import java.time.ZoneId
 
 /**
  * Plans the reminders again with no app open, when an occurrence of a task that
- * keeps reminding has ended (velvet_android's `replanAt`), and on a new day
- * while a widget is placed: its labels change, and a missed repeat moves on.
+ * keeps reminding has ended (velvet_android's `replanAt`), after a restart
+ * (Android forgets that alarm), and on a new day while a widget is placed: its
+ * labels change, and a missed repeat moves on.
  */
 class ReplanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

@@ -66,6 +66,7 @@
         <receiver android:exported="false" android:name=".ReplanReceiver">
             <intent-filter>
                 <action android:name="app.velvettasks.REPLAN"/>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
             </intent-filter>
         </receiver>
         <!-- The home screen widgets. -->

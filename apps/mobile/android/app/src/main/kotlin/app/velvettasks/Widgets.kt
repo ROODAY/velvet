@@ -243,7 +243,7 @@ class AgendaRows(context: Context) : Rows(context) {
 
     private fun month(d: LocalDate, add: Boolean) = views(R.layout.widget_header).apply {
         setTextViewText(R.id.name, WidgetLabels.month(d, today))
-        show(R.id.arrow, false)
+        setTextViewCompoundDrawablesRelative(R.id.name, 0, 0, 0, 0)
         tap(R.id.choose, WidgetLinks.app())
         show(R.id.add, add)
         tap(R.id.add, WidgetLinks.add(day = today))
