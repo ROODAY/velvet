@@ -264,15 +264,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
   Future<void> openFromWidget() async {
     final open = WidgetOpen.parse(await VelvetAndroid.takeOpened());
     if (open == null || settings.mode == DeviceMode.welcome) return;
-    whenReady((c) {
-      final router = GoRouter.of(c)..go('/');
-      switch (open) {
-        case OpenTask(:final id):
-          router.push('/task/$id');
-        case OpenAdd():
-          unawaited(const TaskActions().newTaskFromWidget(c, open));
-      }
-    });
+    whenReady((c) => unawaited(const TaskActions().openFromWidget(c, open)));
   }
 
   void widgetTapped() => unawaited(
