@@ -20,7 +20,7 @@ use velvet_core::search::{SearchIn, SearchQuery, SearchStatus, search};
 use velvet_core::views;
 use velvet_core::{
     Heading, ListKey, MoveTo, NewTask, RepeatRule, SortMode, TaskId, TaskItem, TaskPatch,
-    TaskStatus, When,
+    TaskStatus, VelvetError, When,
 };
 
 const MIN_ID_PREFIX: usize = 6;
@@ -50,7 +50,8 @@ enum Cmd {
     Starred,
     /// Find tasks whose title has every word (open ones, in every list).
     Search {
-        #[arg(required = true)]
+        /// Can be left out with --priority or --tag.
+        #[arg(required_unless_present_any = ["priorities", "tags"])]
         text: Vec<String>,
         /// Search completed tasks instead of open ones.
         #[arg(long, conflicts_with = "all")]
@@ -64,6 +65,13 @@ enum Cmd {
         /// Search only this list (repeatable).
         #[arg(long = "list")]
         lists: Vec<String>,
+        /// Only tasks with this priority: H, M, L, none, or a value of your
+        /// own from Taskwarrior (repeatable: any of them).
+        #[arg(long = "priority", value_name = "PRIORITY")]
+        priorities: Vec<String>,
+        /// Only tasks with this tag (repeatable: any of them).
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
     },
     /// Show tasks with a date or deadline by day: Past, Today and the next days.
     Agenda {
@@ -97,6 +105,9 @@ enum Cmd {
         /// H, M or L (Taskwarrior's priority).
         #[arg(long)]
         priority: Option<String>,
+        /// Add this tag (repeatable).
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
     },
     /// Edit a task.
     Edit {
@@ -133,6 +144,12 @@ enum Cmd {
         priority: Option<String>,
         #[arg(long)]
         no_priority: bool,
+        /// Add this tag (repeatable).
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// Remove this tag (repeatable).
+        #[arg(long = "no-tag", value_name = "TAG")]
+        no_tags: Vec<String>,
     },
     Done {
         id: String,
@@ -159,13 +176,18 @@ enum Cmd {
         list: Option<String>,
     },
     Undo,
-    /// Set a list's sort (my_order, date, deadline, starred_recently or title), or Starred's.
+    /// List all tags with their open and total tasks, or rename or delete one.
+    Tags {
+        #[command(subcommand)]
+        cmd: Option<TagsCmd>,
+    },
+    /// Set a list's sort (my_order, date, deadline, priority, starred_recently or title), or Starred's.
     Sort {
         #[arg(required_unless_present = "starred")]
         list: Option<String>,
         #[arg(required_unless_present = "starred")]
         mode: Option<String>,
-        /// Set Starred's sort instead: starred_recently, date, deadline or title.
+        /// Set Starred's sort instead: starred_recently, date, deadline, priority or title.
         #[arg(long, value_name = "MODE", conflicts_with_all = ["list", "mode"])]
         starred: Option<String>,
     },
@@ -350,6 +372,20 @@ enum Cmd {
         #[arg(long, default_value_t = 24)]
         hours: i64,
     },
+}
+
+#[derive(Subcommand)]
+enum TagsCmd {
+    /// Rename a tag on every open and completed task.
+    Rename {
+        tag: String,
+        name: String,
+        /// If the new name is a tag already, make the two one.
+        #[arg(long)]
+        merge: bool,
+    },
+    /// Remove a tag from every open and completed task. The tasks stay.
+    Delete { tag: String },
 }
 
 #[derive(Subcommand)]
@@ -628,6 +664,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             all,
             details,
             lists,
+            priorities,
+            tags,
         } => {
             let query = SearchQuery {
                 text: text.join(" "),
@@ -644,7 +682,12 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 lists: (!lists.is_empty())
                     .then(|| lists.iter().map(|l| resolve_list(&idx, l)).collect())
                     .transpose()?,
-                ..SearchQuery::default()
+                priorities: (!priorities.is_empty()).then(|| {
+                    let stored = |p: String| (p != "none").then_some(p);
+                    priorities.into_iter().map(stored).collect()
+                }),
+                tags: (!tags.is_empty())
+                    .then(|| tags.iter().map(|t| existing_tag(&idx, t)).collect()),
             };
             let result = search(&idx, &query, today, now);
             if json {
@@ -707,6 +750,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             repeat,
             nag,
             priority,
+            tags,
         } => {
             let parent = parent.map(|p| resolve_id(&idx, &p)).transpose()?;
             let list = match (list, parent) {
@@ -728,7 +772,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 repeat: repeat.map(|r| RepeatRule::from_rrule(&r, tz)).transpose()?,
                 nag,
                 priority,
-                tags: vec![],
+                tags,
             }))
             .await?;
             report(out, "added")?;
@@ -749,8 +793,16 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             no_nag,
             priority,
             no_priority,
+            tags,
+            no_tags,
         } => {
             let id = resolve_id(&idx, &id)?;
+            if let Some(t) = tags.iter().map(|t| bare_tag(t)).find(|t| {
+                let mut removed = no_tags.iter().map(|r| bare_tag(r));
+                removed.any(|r| r == *t)
+            }) {
+                bail!("the tag \"{t}\" is in both --tag and --no-tag");
+            }
             let patch = TaskPatch {
                 title,
                 details,
@@ -784,7 +836,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 } else {
                     priority.map(Some)
                 },
-                ..TaskPatch::default()
+                add_tags: tags,
+                remove_tags: no_tags.iter().map(|t| existing_tag(&idx, t)).collect(),
             };
             report(exec(Command::UpdateTask { id, patch }).await?, "updated")?;
         }
@@ -841,6 +894,37 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 "completed tasks cleared",
             )?;
         }
+        Cmd::Tags { cmd: None } => {
+            let tags = views::tags(&idx);
+            if json {
+                return print_json(&tags);
+            }
+            if tags.is_empty() {
+                println!("No tags");
+            }
+            for t in tags {
+                println!(
+                    "#{} ({} open, {} total)",
+                    t.name, t.open_count, t.total_count
+                );
+            }
+        }
+        Cmd::Tags {
+            cmd: Some(TagsCmd::Rename { tag, name, merge }),
+        } => {
+            let tag = existing_tag(&idx, &tag);
+            let out = exec(Command::RenameTag { tag, name, merge }).await;
+            if let Err(e @ VelvetError::DuplicateTagName(_)) = &out {
+                bail!("{e}; add --merge to make them one");
+            }
+            report(out?, "tag renamed")?;
+        }
+        Cmd::Tags {
+            cmd: Some(TagsCmd::Delete { tag }),
+        } => {
+            let tag = existing_tag(&idx, &tag);
+            report(exec(Command::DeleteTag { tag }).await?, "tag deleted")?;
+        }
         Cmd::Sort {
             list,
             mode,
@@ -851,10 +935,11 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     "my_order" => SortMode::MyOrder,
                     "date" => SortMode::Date,
                     "deadline" => SortMode::Deadline,
+                    "priority" => SortMode::Priority,
                     "starred_recently" => SortMode::StarredRecently,
                     "title" => SortMode::Title,
                     _ => bail!(
-                        "unknown sort; use my_order, date, deadline, starred_recently or title"
+                        "unknown sort; use my_order, date, deadline, priority, starred_recently or title"
                     ),
                 })
             };
@@ -1138,6 +1223,19 @@ fn format_when(d: &When, tz: Tz) -> String {
     }
 }
 
+fn push_priority(s: &mut String, t: &TaskItem) {
+    if let Some(p) = &t.priority {
+        s.push_str(&format!(" [{}]", views::priority_label(p)));
+    }
+}
+
+fn push_tags(s: &mut String, t: &TaskItem) {
+    for tag in &t.tags {
+        s.push_str(&format!(" #{tag}"));
+    }
+}
+
+/// `id [ ] title [priority] (date) [due date] #tags [star]`.
 fn format_task(t: &TaskItem, tz: Tz) -> String {
     let mut s = format!(
         "{} [{}] {}",
@@ -1145,19 +1243,21 @@ fn format_task(t: &TaskItem, tz: Tz) -> String {
         if t.completed { "x" } else { " " },
         t.title
     );
+    push_priority(&mut s, t);
     if let Some(d) = &t.when {
         s.push_str(&format!(" ({})", format_when(d, tz)));
     }
     if let Some(d) = t.deadline {
         s.push_str(&format!(" [due {}]", d.format("%Y-%m-%d")));
     }
+    push_tags(&mut s, t);
     if t.starred {
         s.push_str(" \u{2605}");
     }
     s
 }
 
-/// `id [ ] [day] [time] [Deadline: ]title [due date] [star] (list[ / parent])`;
+/// `id [ ] [day] [time] [Deadline: ]title [priority] [due date] #tags [star] (list[ / parent])`;
 /// the day only under Past, where rows of many days meet.
 fn format_agenda_row(r: &AgendaRow, past: bool, tz: Tz) -> String {
     let t = &r.task;
@@ -1173,9 +1273,11 @@ fn format_agenda_row(r: &AgendaRow, past: bool, tz: Tz) -> String {
         _ => {}
     }
     s.push_str(&t.title);
+    push_priority(&mut s, t);
     if let (AgendaKind::Date, Some(d)) = (r.kind, t.deadline) {
         s.push_str(&format!(" [due {}]", d.format("%Y-%m-%d")));
     }
+    push_tags(&mut s, t);
     if t.starred {
         s.push_str(" \u{2605}");
     }
@@ -1243,6 +1345,18 @@ fn resolve_list(idx: &Index, arg: &str) -> Result<ListKey> {
             arg.trim()
         )),
     }
+}
+
+/// A tag as typed, without the `#` in front.
+fn bare_tag(arg: &str) -> &str {
+    arg.trim().trim_start_matches('#')
+}
+
+/// The name of a tag that is on tasks already. One from Taskwarrior can start
+/// with a `#`, so a tag that is exactly `arg` comes first.
+fn existing_tag(idx: &Index, arg: &str) -> String {
+    let exact = views::tags(idx).iter().any(|t| t.name == arg);
+    if exact { arg } else { bare_tag(arg) }.to_string()
 }
 
 fn resolve_id(idx: &Index, arg: &str) -> Result<TaskId> {

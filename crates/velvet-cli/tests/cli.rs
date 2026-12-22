@@ -883,3 +883,209 @@ fn sync_after_a_failed_upload_is_refused() {
     );
     assert!(velvet(b.path(), &["show"]).contains("from a"));
 }
+
+/// The plain line of the task called `title` in `shown`, without its id.
+fn line_of(shown: &str, title: &str) -> String {
+    let line = shown.lines().find(|l| l.contains(title));
+    let line = line.unwrap_or_else(|| panic!("no {title} in {shown}"));
+    line.trim_start()[9..].to_string()
+}
+
+/// Imports open tasks (title, priority, tag) as Taskwarrior exports them: a
+/// priority and tags that Velvet itself doesn't set.
+fn import_from_taskwarrior(data: &Path, tasks: &[(&str, &str, &str)]) {
+    let tasks: Vec<_> = tasks
+        .iter()
+        .map(|(title, priority, tag)| {
+            serde_json::json!({
+                "description": title,
+                "status": "pending",
+                "entry": "20231114T221320Z",
+                "uuid": uuid::Uuid::new_v4(),
+                "priority": priority,
+                "tags": [tag],
+            })
+        })
+        .collect();
+    let f = data.join("tw.json");
+    std::fs::write(&f, serde_json::to_string(&tasks).unwrap()).unwrap();
+    velvet(data, &["import-taskwarrior", f.to_str().unwrap(), "--yes"]);
+}
+
+#[test]
+fn tags_are_added_removed_and_shown() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let args = ["add", "Call", "--tag", "phone", "--tag", "#errand"];
+    let id = velvet(a, &args);
+    let id = id.trim();
+    let tags = || json(a, &["show"])["open"][0]["task"]["tags"].clone();
+    assert_eq!(tags(), serde_json::json!(["errand", "phone"]));
+
+    let edit = ["edit", id, "--tag", "home", "--tag", "#work"];
+    velvet(
+        a,
+        &[&edit[..], &["--no-tag", "#phone", "--no-tag", "errand"]].concat(),
+    );
+    assert_eq!(tags(), serde_json::json!(["home", "work"]));
+    // A tag that isn't on the task is left alone; so are the others.
+    velvet(
+        a,
+        &["edit", id, "--no-tag", "garden", "--title", "Call Ann"],
+    );
+    assert_eq!(tags(), serde_json::json!(["home", "work"]));
+
+    let both = fail(a, &["edit", id, "--tag", "home", "--no-tag", "#home"]);
+    assert!(both.contains("both --tag and --no-tag"), "{both}");
+    let spaces = fail(a, &["add", "x", "--tag", "two words"]);
+    assert!(spaces.contains("a tag can't have spaces"), "{spaces}");
+    assert!(fail(a, &["edit", id, "--tag", "starred"]).contains("the star"));
+    assert_eq!(tags(), serde_json::json!(["home", "work"]));
+
+    // Tags from Taskwarrior can break Velvet's rules, and can be removed.
+    import_from_taskwarrior(a, &[("Odd", "H", "#odd")]);
+    let odd = json(a, &["search", "odd"])["groups"][0]["open"][0]["task"].clone();
+    assert_eq!(odd["tags"], serde_json::json!(["#odd"]));
+    velvet(
+        a,
+        &["edit", odd["id"].as_str().unwrap(), "--no-tag", "#odd"],
+    );
+    let odd = json(a, &["search", "odd"])["groups"][0]["open"][0]["task"].clone();
+    assert_eq!(odd["tags"], serde_json::json!([]));
+}
+
+#[test]
+fn plain_output_shows_priority_and_tags() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    let all = ["--date", "2020-01-01", "--deadline", "2020-01-02", "--star"];
+    let tags = ["--priority", "H", "--tag", "phone", "--tag", "errand"];
+    velvet(a, &[&["add", "Full"], &all[..], &tags].concat());
+    velvet(a, &["add", "Medium one", "--priority", "M"]);
+    velvet(a, &["add", "Low one", "--priority", "L"]);
+    velvet(a, &["add", "Plain"]);
+    import_from_taskwarrior(a, &[("Own", "later", "next")]);
+
+    let shown = velvet(a, &["show"]);
+    let full = "[ ] Full [High] (2020-01-01) [due 2020-01-02] #errand #phone \u{2605}";
+    assert_eq!(line_of(&shown, "Full"), full);
+    assert_eq!(line_of(&shown, "Medium one"), "[ ] Medium one [Medium]");
+    assert_eq!(line_of(&shown, "Low one"), "[ ] Low one [Low]");
+    assert_eq!(line_of(&shown, "Plain"), "[ ] Plain");
+    assert_eq!(line_of(&shown, "Own"), "[ ] Own [later] #next");
+    assert_eq!(line_of(&velvet(a, &["starred"]), "Full"), full);
+    assert_eq!(line_of(&velvet(a, &["search", "full"]), "Full"), full);
+    assert_eq!(
+        line_of(&velvet(a, &["agenda"]), "Full"),
+        "[ ] 2020-01-01 Full [High] [due 2020-01-02] #errand #phone \u{2605} (My Tasks)"
+    );
+}
+
+#[test]
+fn search_filters_by_priority_and_tag() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    velvet(a, &["add", "Call Ann", "--priority", "H", "--tag", "phone"]);
+    velvet(a, &["add", "Call Bob", "--priority", "L", "--tag", "Phone"]);
+    velvet(a, &["add", "Shop", "--priority", "H", "--tag", "errand"]);
+    velvet(a, &["add", "Rest"]);
+    import_from_taskwarrior(a, &[("Own", "later", "next")]);
+    let found = |args: &[&str]| -> Vec<String> {
+        let r = json(a, &[&["search"], args].concat());
+        let mut titles: Vec<String> = r["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["open"].as_array().unwrap())
+            .map(|h| h["task"]["title"].as_str().unwrap().to_string())
+            .collect();
+        titles.sort();
+        titles
+    };
+
+    // Any of the values of one filter; both filters, and the text, together.
+    assert_eq!(found(&["--priority", "H"]), ["Call Ann", "Shop"]);
+    assert_eq!(
+        found(&["--priority", "L", "--priority", "none"]),
+        ["Call Bob", "Rest"]
+    );
+    assert_eq!(found(&["--priority", "later"]), ["Own"]);
+    assert_eq!(
+        found(&["--tag", "#phone", "--tag", "errand"]),
+        ["Call Ann", "Shop"]
+    );
+    assert_eq!(found(&["--priority", "H", "--tag", "phone"]), ["Call Ann"]);
+    assert_eq!(found(&["call", "--priority", "H"]), ["Call Ann"]);
+    assert_eq!(found(&["--tag", "Phone", "call"]), ["Call Bob"]);
+    assert!(found(&["--tag", "garden"]).is_empty());
+
+    let out = run(a, &["search", "--all"], "");
+    assert_ne!(out.code, 0, "{}", out.all());
+}
+
+#[test]
+fn tags_are_listed_renamed_merged_and_deleted() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    assert_eq!(velvet(a, &["tags"]), "No tags\n");
+    assert_eq!(json(a, &["tags"]), serde_json::json!([]));
+    velvet(a, &["add", "Shop", "--tag", "errand", "--tag", "town"]);
+    let old = velvet(a, &["add", "Post", "--tag", "errand"]);
+    velvet(a, &["done", old.trim()]);
+    let listed = "#errand (1 open, 2 total)\n#town (1 open, 1 total)\n";
+    assert_eq!(velvet(a, &["tags"]), listed);
+    assert_eq!(
+        json(a, &["tags"])[0],
+        serde_json::json!({"name": "errand", "open_count": 1, "total_count": 2})
+    );
+
+    let renamed = json(a, &["tags", "rename", "#errand", "#shopping"]);
+    assert_eq!(renamed["Count"], 2);
+    let listed = "#shopping (1 open, 2 total)\n#town (1 open, 1 total)\n";
+    assert_eq!(velvet(a, &["tags"]), listed);
+
+    let exists = fail(a, &["tags", "rename", "town", "shopping"]);
+    assert!(
+        exists.contains("already exists") && exists.contains("--merge"),
+        "{exists}"
+    );
+    assert_eq!(velvet(a, &["tags"]), listed);
+    velvet(a, &["tags", "rename", "town", "shopping", "--merge"]);
+    assert_eq!(velvet(a, &["tags"]), "#shopping (1 open, 2 total)\n");
+
+    assert!(fail(a, &["tags", "rename", "shopping", "a b"]).contains("spaces"));
+    assert!(fail(a, &["tags", "rename", "town", "x"]).contains("not found"));
+    assert!(fail(a, &["tags", "delete", "town"]).contains("not found"));
+    velvet(a, &["tags", "delete", "#shopping"]);
+    assert_eq!(velvet(a, &["tags"]), "No tags\n");
+    assert_eq!(json(a, &["show"])["open"][0]["task"]["title"], "Shop");
+    velvet(a, &["undo"]);
+    assert_eq!(velvet(a, &["tags"]), "#shopping (1 open, 2 total)\n");
+}
+
+#[test]
+fn lists_and_starred_sort_by_priority() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    velvet(a, &["list-create", "Work"]);
+    velvet(a, &["add", "none", "--list", "Work", "--star"]);
+    let high = ["add", "urgent", "--list", "Work", "--star"];
+    velvet(a, &[&high[..], &["--priority", "H"]].concat());
+    velvet(a, &["add", "small", "--list", "Work", "--priority", "L"]);
+
+    velvet(a, &["sort", "Work", "priority"]);
+    let shown = velvet(a, &["show", "Work"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(
+        [lines[0], lines[2], lines[4]],
+        ["High", "Low", "No priority"],
+        "{shown}"
+    );
+    assert_eq!(json(a, &["show", "Work"])["list"]["sort"], "Priority");
+
+    velvet(a, &["sort", "--starred", "priority"]);
+    let shown = velvet(a, &["starred"]);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!([lines[0], lines[2]], ["High", "No priority"], "{shown}");
+    assert!(fail(a, &["sort", "Work", "sideways"]).contains("priority"));
+}

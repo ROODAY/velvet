@@ -434,14 +434,19 @@ pub fn heading_label(h: &Heading, today: NaiveDate) -> String {
         Heading::NoDate => "No date".into(),
         Heading::NoDeadline => "No deadline".into(),
         Heading::Priority(None) => "No priority".into(),
-        Heading::Priority(Some(p)) => match p.as_str() {
-            "H" => "High".into(),
-            "M" => "Medium".into(),
-            "L" => "Low".into(),
-            own => own.into(),
-        },
+        Heading::Priority(Some(p)) => priority_label(p).into(),
         Heading::On(d) if d.year() == today.year() => d.format("%a, %b %-d").to_string(),
         Heading::On(d) => d.format("%a, %b %-d, %Y").to_string(),
+    }
+}
+
+/// High, Medium or Low; a priority of the user's own is its own text.
+pub fn priority_label(p: &str) -> &str {
+    match p {
+        "H" => "High",
+        "M" => "Medium",
+        "L" => "Low",
+        own => own,
     }
 }
 
