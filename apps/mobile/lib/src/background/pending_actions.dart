@@ -13,18 +13,24 @@ import '../widgets/home_widgets.dart';
 String completeAction(String payload) => 'complete:$payload';
 
 /// Runs the actions a background run could not (the engine did not open in
-/// time), each at most once: the list is de-duplicated, an action is removed
+/// time), and the completions tapped in a widget whose own run never came or was
+/// killed; each at most once: the list is de-duplicated, an action is removed
 /// once it ran or its task no longer exists, and kept for the next time on any
 /// other failure. Never throws. Returns how many ran.
 Future<int> replayPendingActions(
   EngineApi engine,
   AppSettings settings, {
+  Future<List<String>> Function() taps = widgetTaps,
   Future<void> Function(String key) tapDone = widgetTapDone,
 }) async {
   var ran = 0;
   try {
     await settings.reload();
-    for (final action in settings.pendingActions.toSet()) {
+    final actions = {
+      ...settings.pendingActions,
+      ...(await taps()).map(completeAction),
+    };
+    for (final action in actions) {
       if (!action.startsWith('complete:')) {
         await settings.removePendingAction(action);
         continue;

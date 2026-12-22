@@ -535,8 +535,9 @@ impl<S: Storage> Store<S> {
         let t = self.live_task(id)?;
         let gone = if t.iter.is_some() {
             let shown = current::shown(&t, self.today(), self.tz);
-            let day = shown.when.as_ref().map(|w| when_date(w, self.tz));
-            day != Some(fire_at.with_timezone(&self.tz).date_naive())
+            let when = shown.when.as_ref().map(|w| when_date(w, self.tz));
+            // A widget completes a task that only has a deadline, too.
+            when.or(shown.deadline) != Some(fire_at.with_timezone(&self.tz).date_naive())
         } else {
             t.status == TaskStatus::Completed
         };
@@ -2205,6 +2206,28 @@ mod tests {
         let m = map_of(&mut s, next).await;
         assert_eq!(m["iter_type"], "fixed+");
         assert_eq!(m["scheduled"], secs(2099, 1, 6, 12));
+    }
+
+    /// Taskwarrior can make one. A widget completes it for its deadline's day.
+    #[tokio::test]
+    async fn repeat_with_only_a_deadline_completes_for_its_day() {
+        let mut s = mem_store(TZ).await;
+        let due = secs(2099, 1, 5, 17);
+        let raw = [
+            ("description", "r"),
+            ("status", "iterative"),
+            ("iter", "FREQ=DAILY;INTERVAL=1"),
+            ("iter_type", "fixed+"),
+            ("due", due.as_str()),
+        ];
+        let id = put_raw(&mut s, &raw).await;
+        let on = |d| chrono::Utc.with_ymd_and_hms(2099, 1, d, 17, 0, 0).unwrap();
+        assert_eq!(s.complete_reminded(id, on(6)).await.unwrap(), None);
+        assert_eq!(status(&s, id), TaskStatus::Open);
+        assert!(s.complete_reminded(id, on(5)).await.unwrap().is_some());
+        // A second tap.
+        assert_eq!(s.complete_reminded(id, on(5)).await.unwrap(), None);
+        assert_eq!(open_instances(&s).len(), 1);
     }
 
     #[tokio::test]

@@ -157,10 +157,27 @@ void main() {
       nag('once', nowMs - minute),
     ];
     await s.replan();
-    expect(notifier.replanAtUtc, at(nowMs + 300 * minute));
+    // A second after its last reminder: see the next test.
+    expect(notifier.replanAtUtc, at(nowMs + 299 * minute + 1000));
     engine.nagsResult = [nag('once', nowMs - minute)];
     await s.replan();
     expect(notifier.replanAtUtc, isNull);
+  });
+
+  test('none_at_the_moment_an_occurrence_ends', () async {
+    // 9 PM, every 15 minutes, until midnight.
+    final start = nowMs + minute, until = start + 180 * minute;
+    engine.nagsResult = [nag('a', start, until: until)];
+    final s = make();
+    await s.replan();
+    expect(notifier.repeating, hasLength(1));
+    expect(notifier.replanAtUtc, at(until - 15 * minute + 1000));
+    notifier.posted.add(nagId('a'));
+    clock.set(at(until - 15 * minute + 1000));
+    await s.replan();
+    expect(notifier.repeating, isEmpty);
+    expect(notifier.posted, {nagId('a')});
+    expect(notifier.replanAtUtc, at(until));
   });
 
   test('inexact_without_the_permission', () async {

@@ -12,6 +12,10 @@ import 'date_fields.dart' show OutlinedInputChip;
 import 'date_time_picker.dart';
 import 'repeat_blocked.dart';
 
+/// Whether the sheet for a new task (not a subtask) is showing.
+bool get addTaskSheetOpen => _open > 0;
+int _open = 0;
+
 /// The add-task bottom sheet: a title, an optional details field, a row of
 /// icons (details, date/time, star) and Save. There is no deadline here. Pops
 /// with true once the task is added. A draft asks before it is discarded.
@@ -25,20 +29,26 @@ Future<bool> showAddTaskSheet(
   bool pickList = false,
   WhenDto? when,
 }) async {
-  final added = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    enableDrag: false,
-    useSafeArea: true,
-    builder: (_) => _AddSheet(
-      list: list,
-      parent: parent,
-      starred: starred,
-      pickList: pickList,
-      when: when,
-    ),
-  );
-  return added ?? false;
+  final top = parent == null ? 1 : 0;
+  _open += top;
+  try {
+    final added = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      enableDrag: false,
+      useSafeArea: true,
+      builder: (_) => _AddSheet(
+        list: list,
+        parent: parent,
+        starred: starred,
+        pickList: pickList,
+        when: when,
+      ),
+    );
+    return added ?? false;
+  } finally {
+    _open -= top;
+  }
 }
 
 /// A title is one line of text, however it is shown: pasted line breaks become

@@ -7,13 +7,17 @@ abstract final class VelvetAndroid {
 
   /// Broadcasts `app.velvettasks.REPLAN` to the app at [atUtc], also in Doze
   /// and with the app closed. Replaces the one set before; null cancels it.
-  /// Lost at a restart, when the periodic run takes over.
+  /// Lost at a restart, after which the app replans.
   static Future<void> replanAt(DateTime? atUtc) =>
       _channel.invokeMethod('replanAt', {'at': atUtc?.millisecondsSinceEpoch});
 
   /// Draws the app's home screen widgets again.
   static Future<void> refreshWidgets() =>
       _channel.invokeMethod('refreshWidgets');
+
+  /// The completions tapped in widgets that no [widgetTapDone] was called for.
+  static Future<List<String>> widgetTaps() async =>
+      await _channel.invokeListMethod<String>('widgetTaps') ?? const [];
 
   /// The completion tapped in a widget as [key] has been dealt with: its row is
   /// drawn as the widget's data has it again.

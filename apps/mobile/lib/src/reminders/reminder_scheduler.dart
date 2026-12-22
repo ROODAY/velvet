@@ -242,6 +242,7 @@ class ReminderScheduler {
     final exact = await _notifier.canExact();
     final nags = set.nags.take(maxScheduled).toList();
     for (final n in nags) {
+      if (!_ringsAgain(n, nowMs)) continue;
       await _notifier.repeat(
         nagId(n.task),
         n.title,
@@ -253,7 +254,7 @@ class ReminderScheduler {
     }
     await _settings.saveArmedNags({for (final n in nags) n.task: n.start});
     // The OS can't move a repeating one on to the next occurrence by itself.
-    final ends = [for (final n in nags) ?n.until];
+    final ends = [for (final n in nags) ?_replanFor(n, nowMs)];
     try {
       await _notifier.replanAt(
         ends.isEmpty
@@ -293,6 +294,27 @@ class ReminderScheduler {
           plan.timers.any((t) => !t.reminder.allDay);
       unawaited(_ask(timed));
     }
+  }
+
+  /// The repeating notification has no end of its own, and one due just when the
+  /// occurrence ends (9 PM and every 15 minutes: midnight) would come before a
+  /// replan could stop it. So it is stopped after the last one before that.
+  static bool _ringsAgain(NagDto n, int nowMs) {
+    final until = n.until;
+    if (until == null) return true;
+    final step = n.every * Duration.millisecondsPerMinute;
+    final next = n.start > nowMs
+        ? n.start
+        : n.start + ((nowMs - n.start) ~/ step + 1) * step;
+    return next < until;
+  }
+
+  /// When [n] needs the next run: after its last reminder, then at its end.
+  static int? _replanFor(NagDto n, int nowMs) {
+    final until = n.until;
+    if (until == null || !_ringsAgain(n, nowMs)) return until;
+    final step = n.every * Duration.millisecondsPerMinute;
+    return n.start + ((until - 1 - n.start) ~/ step) * step + 1000;
   }
 
   /// The single reminder that [n] stands for.

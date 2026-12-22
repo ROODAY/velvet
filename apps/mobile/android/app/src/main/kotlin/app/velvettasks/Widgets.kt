@@ -263,7 +263,10 @@ class AgendaRows(context: Context) : Rows(context) {
     private fun card(r: WidgetData.Row, d: LocalDate, first: Boolean, past: Boolean = false) =
         views(R.layout.widget_card).apply {
             day(d, first, past)
+            // The view may have been "Nothing today" before.
             show(R.id.gap, false)
+            show(R.id.circle, true)
+            show(R.id.under, true)
             task(r)
             val time = when {
                 r.deadline -> if (past) WidgetLabels.due(r.on!!, today) else "Deadline"

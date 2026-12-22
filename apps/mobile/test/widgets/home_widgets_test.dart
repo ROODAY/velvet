@@ -86,6 +86,13 @@ void main() {
     final noon = DateTime.utc(2026, 12, 4, 17).millisecondsSinceEpoch;
     expect(firstRow()['key'], 'r|$noon');
     expect(firstRow().containsKey('at'), isFalse);
+
+    // Only a deadline: its day is the occurrence.
+    engine.views[list.key] = view(
+      list,
+      open: [node(item('Tax', id: 'x', deadline: '2026-12-04'))],
+    );
+    expect(firstRow()['key'], 'x|$noon');
   });
 
   test('subtasks follow their parent, completed ones left out', () {
@@ -131,6 +138,26 @@ void main() {
     expect(refreshes, 2);
     await widgets.update();
     expect(refreshes, 2);
+  });
+
+  test('drawn again in another zone', () async {
+    await widgets.update();
+    tz.setLocalLocation(tz.getLocation('Europe/London'));
+    await widgets.update();
+    expect(refreshes, 2);
+  });
+
+  test('nothing is left behind or written back after the data went', () async {
+    await File('${file().path}.1.part').writeAsString('Milk');
+    settings.mode = DeviceMode.welcome;
+    await widgets.update();
+    expect(dir.listSync(), isEmpty);
+
+    // A background run whose settings are from before that.
+    settings.mode = DeviceMode.local;
+    SharedPreferences.setMockInitialValues({});
+    await widgets.update();
+    expect(dir.listSync(), isEmpty);
   });
 
   test('what a tap opens', () {

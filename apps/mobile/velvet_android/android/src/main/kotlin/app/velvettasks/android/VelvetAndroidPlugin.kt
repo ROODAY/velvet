@@ -37,6 +37,7 @@ class VelvetAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 refreshWidgets(context)
                 result.success(null)
             }
+            "widgetTaps" -> result.success(WidgetTaps.pending(context).toList())
             "widgetTapDone" -> {
                 call.argument<String>("key")?.let { WidgetTaps.done(context, it) }
                 refreshWidgets(context)

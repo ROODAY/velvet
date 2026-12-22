@@ -46,6 +46,23 @@ void main() {
     expect(s.pendingActions, [completeAction('t1')]);
   });
 
+  test('a_widget_tap_whose_own_run_never_came_is_done_later', () async {
+    final s = await _settings();
+    final done = <String>[];
+    final engine = FakeEngineApi();
+    final ran = await replayPendingActions(
+      engine,
+      s,
+      taps: () async => ['b|5'],
+      tapDone: (k) async => done.add(k),
+    );
+    expect(ran, 1);
+    expect(engine.commands, [
+      const CommandDto.completeReminded(id: 'b', fireAt: 5),
+    ]);
+    expect(done, ['b|5']);
+  });
+
   test('a_widget_tap_completes_its_occurrence_and_clears_its_mark', () async {
     final s = await _settings();
     final done = <String>[];
@@ -118,7 +135,7 @@ void main() {
     await show();
     final engine = FakeEngineApi();
     final gate = engine.execGate = Completer<void>();
-    final replay = replayPendingActions(engine, s);
+    final replay = replayPendingActions(engine, s, taps: () async => []);
     await tester.pumpAndSettle();
     expect(engine.commands, [const CommandDto.complete(id: 'a')]);
     expect(find.text('Undo'), findsNothing);
