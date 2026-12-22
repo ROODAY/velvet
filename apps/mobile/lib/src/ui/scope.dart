@@ -1,11 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../account/account_service.dart';
 import '../account/signin.dart';
 import '../core/engine.dart';
 import '../rust/api/types.dart';
-import '../widgets/widget_open.dart' show OpenAdd;
+import '../widgets/widget_open.dart';
 import '../platform/platform_info.dart';
 import '../push/push_service.dart';
 import '../reminders/permissions.dart';
@@ -137,10 +140,16 @@ class TaskActions {
         pickList: list == null,
       );
 
-  /// A "+" on a home screen widget. A sheet that is already open stays, with
-  /// what was typed in it.
-  Future<void> newTaskFromWidget(BuildContext context, OpenAdd open) async {
-    if (addTaskSheetOpen) return;
+  /// A tap on a home screen widget: a task, or a "+". A sheet that is already
+  /// open stays, with what was typed in it.
+  Future<void> openFromWidget(BuildContext context, WidgetOpen open) async {
+    final router = GoRouter.of(context)..go('/');
+    if (open is OpenTask) unawaited(router.push('/task/${open.id}'));
+    if (open is! OpenAdd) return;
+    // The pages `go` closes take a sheet shown over them along, so they have to
+    // be gone first.
+    await WidgetsBinding.instance.endOfFrame;
+    if (addTaskSheetOpen || !context.mounted) return;
     await showAddTaskSheet(
       context,
       open.list ?? const ListKeyDto.myTasks(),
