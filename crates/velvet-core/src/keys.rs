@@ -30,6 +30,8 @@ pub const STARRED_SORT: &str = "velvet_starred_sort";
 pub const SCHEMA: &str = "velvet_schema";
 pub const MY_TASKS_NAME: &str = "velvet_my_tasks_name";
 pub const GOOGLE_ID: &str = "velvet_google_id";
+/// "Keep reminding": the minutes between reminders ([`decode_nag`]).
+pub const NAG: &str = "velvet_nag";
 /// `list` or `settings`; written on list and settings records alongside the
 /// status, so a list that Taskwarrior completed or deleted is still recognised.
 pub const KIND: &str = "velvet_kind";
@@ -41,6 +43,7 @@ pub const LIST_NAME: &str = "velvet_name";
 /// Taskwarrior's own keys that Velvet reads or writes for waiting and repeats.
 pub const WAIT: &str = "wait";
 pub const START: &str = "start";
+pub const PRIORITY: &str = "priority";
 /// Taskwarrior's dependency keys: `depends` lists the uuids, `dep_<uuid>` marks each.
 pub const DEPENDS: &str = "depends";
 pub const DEP_PREFIX: &str = "dep_";
@@ -109,6 +112,24 @@ pub const STATUS_META: &str = "prio-meta";
 pub const VELVET_NAMESPACE: Uuid = Uuid::from_u128(0x850280c8cbda5db3a354716f3e0ee7d5);
 /// `Uuid::new_v5(&VELVET_NAMESPACE, b"meta")`
 pub const META_UUID: Uuid = Uuid::from_u128(0x541ba0fa68a3541e86510ff9a98bcca1);
+
+/// The shortest and longest times between reminders, in minutes.
+pub const NAG_MIN: u32 = 5;
+pub const NAG_MAX: u32 = 24 * 60;
+
+pub fn valid_nag(minutes: u32) -> bool {
+    (NAG_MIN..=NAG_MAX).contains(&minutes)
+}
+
+/// Whole minutes in range; anything else counts as off.
+/// Read as a decimal, as Taskwarrior may write a number with a fraction.
+pub fn decode_nag(s: &str) -> Option<u32> {
+    let n = s.trim().parse::<f64>().ok()?;
+    // Out of range (or NaN) becomes a number that isn't valid either.
+    (n.fract() == 0.0)
+        .then_some(n as u32)
+        .filter(|m| valid_nag(*m))
+}
 
 /// Unix seconds as a decimal string (TaskChampion's timestamp format).
 pub fn encode_ts(t: DateTime<Utc>) -> String {
@@ -263,6 +284,31 @@ mod tests {
 
     fn mar8() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 3, 8).unwrap()
+    }
+
+    #[test]
+    fn nag_reads_whole_minutes_in_range() {
+        // Taskwarrior may write a number with decimals.
+        for (s, want) in [
+            ("15", Some(15)),
+            (" 60 ", Some(60)),
+            ("15.0", Some(15)),
+            ("15.000000", Some(15)),
+            ("5", Some(5)),
+            ("1440", Some(1440)),
+            ("4", None),
+            ("1441", None),
+            ("0", None),
+            ("-15", None),
+            ("15.5", None),
+            ("NaN", None),
+            ("inf", None),
+            ("1e99", None),
+            ("", None),
+            ("often", None),
+        ] {
+            assert_eq!(decode_nag(s), want, "{s:?}");
+        }
     }
 
     #[test]

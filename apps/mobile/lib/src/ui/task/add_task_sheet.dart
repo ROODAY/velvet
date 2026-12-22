@@ -12,30 +12,43 @@ import 'date_fields.dart' show OutlinedInputChip;
 import 'date_time_picker.dart';
 import 'repeat_blocked.dart';
 
+/// Whether the sheet for a new task (not a subtask) is showing.
+bool get addTaskSheetOpen => _open > 0;
+int _open = 0;
+
 /// The add-task bottom sheet: a title, an optional details field, a row of
 /// icons (details, date/time, star) and Save. There is no deadline here. Pops
 /// with true once the task is added. A draft asks before it is discarded.
 /// With [pickList] the sheet also offers the lists; [list] is the first choice.
+/// [when] is the date it starts with.
 Future<bool> showAddTaskSheet(
   BuildContext context,
   ListKeyDto list, {
   String? parent,
   bool starred = false,
   bool pickList = false,
+  WhenDto? when,
 }) async {
-  final added = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    enableDrag: false,
-    useSafeArea: true,
-    builder: (_) => _AddSheet(
-      list: list,
-      parent: parent,
-      starred: starred,
-      pickList: pickList,
-    ),
-  );
-  return added ?? false;
+  final top = parent == null ? 1 : 0;
+  _open += top;
+  try {
+    final added = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      enableDrag: false,
+      useSafeArea: true,
+      builder: (_) => _AddSheet(
+        list: list,
+        parent: parent,
+        starred: starred,
+        pickList: pickList,
+        when: when,
+      ),
+    );
+    return added ?? false;
+  } finally {
+    _open -= top;
+  }
 }
 
 /// A title is one line of text, however it is shown: pasted line breaks become
@@ -59,12 +72,14 @@ class _AddSheet extends StatefulWidget {
     this.parent,
     required this.starred,
     required this.pickList,
+    this.when,
   });
 
   final ListKeyDto list;
   final String? parent;
   final bool starred;
   final bool pickList;
+  final WhenDto? when;
 
   @override
   State<_AddSheet> createState() => _AddSheetState();
@@ -75,8 +90,9 @@ class _AddSheetState extends State<_AddSheet> {
   final _details = TextEditingController();
   final _detailsFocus = FocusNode();
   bool _showDetails = false;
-  WhenDto? _when;
+  late WhenDto? _when = widget.when;
   RepeatRuleDto? _repeat;
+  int? _nag;
   late bool _starred = widget.starred;
   late ListKeyDto _list = widget.list;
   bool _busy = false;
@@ -95,7 +111,7 @@ class _AddSheetState extends State<_AddSheet> {
   bool get _hasDraft =>
       _title.text.trim().isNotEmpty ||
       _details.text.trim().isNotEmpty ||
-      _when != null ||
+      _when != widget.when ||
       _starred != widget.starred;
 
   void _openDetails() {
@@ -124,6 +140,7 @@ class _AddSheetState extends State<_AddSheet> {
       context,
       when: _when,
       repeat: _repeat,
+      nag: _nag,
       repeatBlocked: repeatBlocked(
         isSubtask: widget.parent != null,
         hasSubtasks: false,
@@ -135,6 +152,7 @@ class _AddSheetState extends State<_AddSheet> {
     setState(() {
       _when = pick.when;
       _repeat = pick.repeat;
+      _nag = pick.nag;
     });
   }
 
@@ -157,6 +175,7 @@ class _AddSheetState extends State<_AddSheet> {
           when: _when,
           starred: _starred,
           repeat: _repeat,
+          nag: _nag,
         ),
       ),
       failed: (f) {
@@ -278,6 +297,7 @@ class _AddSheetState extends State<_AddSheet> {
                     onDeleted: () => setState(() {
                       _when = null;
                       _repeat = null;
+                      _nag = null;
                     }),
                     deleteButtonTooltipMessage: 'Clear date',
                   ),

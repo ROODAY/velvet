@@ -9,7 +9,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.os.PersistableBundle
+import app.velvettasks.android.VelvetAndroidPlugin
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -23,6 +25,24 @@ class MainActivity : FlutterActivity() {
         }
     }
     private var tzRegistered = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Not when Android recreates it: the tap was dealt with then.
+        if (savedInstanceState == null) openFromWidget(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFromWidget(intent)
+    }
+
+    private fun openFromWidget(intent: Intent) {
+        // Opened from the recent apps, Android repeats the old intent.
+        val old = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (intent.action != ACTION_WIDGET || old) return
+        intent.dataString?.let { VelvetAndroidPlugin.open(it) }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -141,5 +161,10 @@ class MainActivity : FlutterActivity() {
             tzRegistered = false
         }
         super.onStop()
+    }
+
+    companion object {
+        /** A tap on a widget; the data is its link. */
+        const val ACTION_WIDGET = "app.velvettasks.WIDGET"
     }
 }

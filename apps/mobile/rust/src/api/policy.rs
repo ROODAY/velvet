@@ -58,6 +58,7 @@ mod tests {
             title: title.into(),
             fire_at: ms,
             all_day: false,
+            nag: None,
         }
     }
 

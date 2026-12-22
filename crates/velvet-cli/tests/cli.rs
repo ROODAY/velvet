@@ -462,6 +462,49 @@ fn huge_or_negative_reminder_hours_error_without_panic() {
     }
 }
 
+#[test]
+fn nag_and_priority_are_set_shown_and_cleared() {
+    let a = tempfile::tempdir().unwrap();
+    let a = a.path();
+    // Always within the next day, whatever the time zone.
+    let date = (chrono::Local::now() + chrono::Duration::hours(2))
+        .format("%Y-%m-%dT%H:%M")
+        .to_string();
+    let args = ["add", "Pills", "--date", &date, "--nag", "15"];
+    let id = velvet(a, &[&args[..], &["--priority", "H"]].concat());
+    let id = id.trim();
+    velvet(a, &["add", "Once", "--date", &date]);
+
+    let task = |id: &str| -> serde_json::Value {
+        let v: serde_json::Value = serde_json::from_str(&velvet(a, &["--json", "show"])).unwrap();
+        v["open"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["task"].clone())
+            .find(|t| t["id"] == id)
+            .unwrap()
+    };
+    let t = task(id);
+    assert_eq!((&t["nag"], &t["priority"]), (&15.into(), &"H".into()));
+    assert!(t["created"].is_string(), "{t}");
+    let r = velvet(a, &["reminders"]);
+    assert!(r.contains("Pills (every 15 min)\n"), "{r}");
+    assert!(r.contains("Once\n"), "{r}");
+
+    velvet(a, &["edit", id, "--no-nag", "--priority", "L"]);
+    let t = task(id);
+    assert_eq!((&t["nag"], &t["priority"]), (&().into(), &"L".into()));
+    velvet(a, &["edit", id, "--no-priority", "--nag", "60"]);
+    let t = task(id);
+    assert_eq!((&t["nag"], &t["priority"]), (&60.into(), &().into()));
+
+    assert!(fail(a, &["add", "x", "--nag", "15"]).contains("needs a date"));
+    assert!(fail(a, &["edit", id, "--nag", "4"]).contains("5 to 1440"));
+    assert!(fail(a, &["edit", id, "--no-date", "--nag", "15"]).contains("needs a date"));
+    assert!(fail(a, &["edit", id, "--priority", "high"]).contains("H, M or L"));
+}
+
 /// `velvet join` takes pairing codes, not keys: a bare key changes nothing.
 #[test]
 fn join_with_a_bare_key_stores_nothing() {

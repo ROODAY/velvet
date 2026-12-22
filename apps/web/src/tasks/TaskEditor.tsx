@@ -21,7 +21,7 @@ import { DateChip, DeadlineChip } from "./DateChip";
 export type SaveHow = "close" | "chain" | "subtask";
 
 /** `list` is the one chosen from `lists`, or null when the editor offers none. */
-export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; list: ListKey | null };
+export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null };
 
 type Props = {
   /** The task being edited; absent when adding. */
@@ -68,6 +68,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     when: initial?.when ?? null,
     deadline: initial?.deadline ?? null,
     repeat: initial?.repeat ?? null,
+    nag: initial?.nag ?? null,
     list: pick?.first ?? null,
   }));
   const [values, setValues] = useState<EditorValues>(base);
@@ -156,7 +157,8 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only; `finish` reads refs
   }, []);
 
-  const set = (patch: Partial<EditorValues>) => setValues((v) => ({ ...v, ...patch }));
+  // Without a date there is nothing to keep reminding of.
+  const set = (patch: Partial<EditorValues>) => setValues((v) => ({ ...v, ...patch, ...(patch.when === null ? { nag: null } : {}) }));
   const today = todayYmd(now, tz);
   const tomorrow = addDays(today, 1);
   const todayWhen: When = { AllDay: today };
@@ -247,8 +249,8 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
             <IconButton size="small" aria-label="Set date and time" onClick={(e) => setPickerAt(e.currentTarget)} sx={{ p: 0.5, border: "1px solid", borderColor: "divider" }}>
               <Icon name="schedule" size={16} />
             </IconButton>
-            {(customWhen || values.repeat !== null) && values.when && (
-              <DateChip when={values.when} overdue={initial?.overdue && sameWhen(values.when, base.when)} repeating={values.repeat !== null} now={now} tz={tz} onClear={() => set({ when: null, repeat: null })} />
+            {(customWhen || values.repeat !== null || values.nag !== null) && values.when && (
+              <DateChip when={values.when} overdue={initial?.overdue && sameWhen(values.when, base.when)} repeating={values.repeat !== null} nagging={values.nag !== null} now={now} tz={tz} onClear={() => set({ when: null, repeat: null })} />
             )}
             {values.deadline && <DeadlineChip deadline={values.deadline} now={now} tz={tz} onClear={() => set({ deadline: null })} />}
             {pick && values.list !== null && (
@@ -293,14 +295,15 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
           anchorEl={pickerAt}
           when={values.when}
           rule={values.repeat}
+          nag={values.nag}
           repeatBlocked={blocked}
           checkRepeat={(rule, when) => checkRepeat(engine, rule, when, values.deadline)}
           now={now}
           tz={tz}
           onClose={() => setPickerAt(null)}
           onClosed={() => titleInput.current?.focus()} // so Enter still saves
-          onDone={(when, repeat) => {
-            set({ when, repeat });
+          onDone={(when, repeat, nag) => {
+            set({ when, repeat, nag });
             setPickerAt(null);
           }}
         />

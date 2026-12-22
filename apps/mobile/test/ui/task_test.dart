@@ -347,6 +347,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('January 2027'), findsOneWidget);
     await tester.tap(find.text('15'));
+    await tester.ensureVisible(find.text('Done'));
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Save'));
@@ -1041,6 +1042,84 @@ void main() {
     await check('Buy milk', 'Tasks with subtasks can\'t repeat.');
     // A task with a deadline.
     await check('Pay rent', 'Remove the deadline to repeat this task.');
+  });
+
+  testWidgets('keep_reminding_starts_at_the_last_interval', (tester) async {
+    final engine = _setup();
+    final rig = await pumpVelvet(tester, engine);
+    Future<void> add(String title) async {
+      await tester.tap(find.byTooltip('Create new task'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'New task'), title);
+      await tester.tap(find.byTooltip('Set date/time'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Keep reminding'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<int?> save() async {
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Save'));
+      await tester.pumpAndSettle();
+      return (engine.commands.last as CommandDto_AddTask).field0.nag;
+    }
+
+    await add('Pills');
+    expect(find.text('Every 15 min'), findsOneWidget);
+    await tester.tap(find.text('Every 15 min'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Every hour'));
+    await tester.pumpAndSettle();
+    expect(await save(), 60);
+    expect(rig.settings.lastNag, 60);
+
+    // The next one starts there; × turns it off again.
+    await add('Water');
+    expect(find.text('Every hour'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop reminding'));
+    await tester.pumpAndSettle();
+    expect(await save(), isNull);
+  });
+
+  testWidgets('keep_reminding_says_when_date_only_reminders_are_off', (
+    tester,
+  ) async {
+    final rig = await pumpVelvet(tester, _setup());
+    rig.settings.reminderMinutes = null;
+    await tester.tap(find.byTooltip('Create new task'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Set date/time'));
+    await tester.pumpAndSettle();
+    final note = find.textContaining('off in Settings');
+    expect(note, findsNothing);
+    await tester.tap(find.text('Keep reminding'));
+    await tester.pumpAndSettle();
+    expect(note, findsOneWidget);
+  });
+
+  testWidgets('detail_shows_and_turns_off_keep_reminding', (tester) async {
+    final engine = _setup(
+      extra: [
+        // Set with the CLI: not one of the app's four.
+        item(
+          'Pills',
+          id: 'n',
+          when: const WhenDto.allDay('2026-12-05'),
+          nag: 20,
+        ),
+      ],
+    );
+    await pumpVelvet(tester, engine);
+    expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
+    await _openDetail(tester, 'Pills');
+    expect(find.text('Every 20 min'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop reminding'));
+    await tester.pumpAndSettle();
+    await _back(tester);
+    final patch = (engine.commands.single as CommandDto_UpdateTask).patch;
+    expect(patch.nag, const PatchNag.clear());
+    expect(patch.when, const PatchWhen.keep());
   });
 
   testWidgets('date_dialog_blocks_repeat_for_a_parent_of_completed_subtasks', (

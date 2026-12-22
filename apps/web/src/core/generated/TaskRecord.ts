@@ -30,4 +30,12 @@ iter_count: number,
 /**
  * Taskwarrior's `wait`: the task is hidden until then.
  */
-wait: string | null, entry: string | null, completed_at: string | null, completed_with: TaskId | null, google_id: string | null, };
+wait: string | null, entry: string | null, completed_at: string | null, completed_with: TaskId | null, google_id: string | null, 
+/**
+ * "Keep reminding": every this many minutes until done, from the date on.
+ */
+nag: number | null, 
+/**
+ * Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
+ */
+priority: string | null, };

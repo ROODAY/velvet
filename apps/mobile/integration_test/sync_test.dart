@@ -263,6 +263,7 @@ void main() {
           when: PatchWhen.keep(),
           deadline: PatchDate.keep(),
           repeat: PatchRepeat.keep(),
+          nag: PatchNag.keep(),
           starred: true,
         ),
       ),

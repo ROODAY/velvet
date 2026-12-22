@@ -36,8 +36,12 @@ dependencies:
   cupertino_icons: ^1.0.8
   rust_lib_velvet:
     path: rust_builder
+  # The app's own Android code that background runs need too.
+  velvet_android:
+    path: velvet_android
   flutter_rust_bridge: 2.13.0
   path_provider: ^2.1.6
+  clock: ^1.1.2
   flutter_timezone: ^5.0.0
   freezed_annotation: ^3.1.0
   shared_preferences: 2.5.5

@@ -440,7 +440,8 @@ Then run `task sync`.
 The settings file also hides Velvet's own records (one per list, and one for
 settings) from Taskwarrior's reports (`task next`, `task list`, `task all` and
 the others), `task export all` and `task tags`, even after Taskwarrior changes
-one: it defines Velvet's attributes `velvet_kind` and `velvet_name`, and adds
+one: it defines Velvet's attributes `velvet_kind`, `velvet_name` and
+`velvet_nag` (see "Reminders" below), and adds
 `velvet_kind.none:` to the filter of each built-in report that has one
 (`report.all.filter=velvet_kind.none:`,
 `report.next.filter=(+PENDING -WAITING limit:page) velvet_kind.none:`, and so
@@ -452,8 +453,8 @@ the filter, and run `velvet taskwarrior` again. Reports of your own don't get
 the filter: add `velvet_kind.none:` to them yourself. A bare `task export`,
 `task count`, `task stats` and `task summary` still count those records.
 
-`velvet taskwarrior --print` prints the 24 lines of `taskwarrior.rc` (the
-three sync settings, Velvet's two attributes and the report filters that hide
+`velvet taskwarrior --print` prints the 26 lines of `taskwarrior.rc` (the
+three sync settings, Velvet's three attributes and the report filters that hide
 Velvet's records) instead, for a
 Taskwarrior on another machine. Use it in WSL too: a Windows `velvet` writes a
 Windows path in the `include` line, which a Taskwarrior in WSL can't read. A
@@ -490,6 +491,13 @@ unless you keep it, Taskwarrior included. Set it up again.
 **Lists and stars.** A Velvet list is the tasks' project. A star is the tag
 `starred`: `task <id> modify +starred` and `-starred` star and unstar in Velvet
 too.
+
+**Reminders.** Taskwarrior doesn't notify, but the Android app reminds you of a
+task whose `scheduled` date was set in Taskwarrior, once both have synced. `due`
+is Velvet's deadline, and deadlines don't remind. To keep reminding every 15
+minutes until the task is done: `task <id> modify velvet_nag:15` (5 to 1440;
+`velvet_nag:` turns it off). Settings from before 0.12.0 don't define
+`velvet_nag`: run `velvet taskwarrior` again to get it.
 
 **Renaming a list** is best done in Velvet. Velvet keeps each list's place and
 sort in a record of its own, so a rename in Taskwarrior has to change that

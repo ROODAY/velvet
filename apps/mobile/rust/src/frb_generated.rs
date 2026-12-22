@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 965664733;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1245503767;
 
 // Section: executor
 
@@ -1097,6 +1097,38 @@ fn wire__crate__api__types__patch_date_default_impl(
         },
     )
 }
+fn wire__crate__api__types__patch_nag_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "patch_nag_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::types::PatchNag::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__types__patch_repeat_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1482,6 +1514,44 @@ fn wire__crate__api__policy__reminder_key_impl(
             deserializer.end();
             transform_result_sse::<_, crate::api::types::BridgeError>((move || {
                 let output_ok = crate::api::policy::reminder_key(api_r)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__engine__reminder_set_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "reminder_set",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_now_ms = <i64>::sse_decode(&mut deserializer);
+            let api_from_ms = <i64>::sse_decode(&mut deserializer);
+            let api_to_ms = <i64>::sse_decode(&mut deserializer);
+            let api_all_day_minutes = <Option<u32>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::types::BridgeError>((move || {
+                let output_ok = crate::api::engine::reminder_set(
+                    api_now_ms,
+                    api_from_ms,
+                    api_to_ms,
+                    api_all_day_minutes,
+                )?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -2754,6 +2824,18 @@ impl SseDecode for Vec<crate::api::types::ListSummaryDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::types::NagDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::NagDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2976,6 +3058,28 @@ impl SseDecode for crate::api::types::MoveToDto {
     }
 }
 
+impl SseDecode for crate::api::types::NagDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_task = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_fireAt = <i64>::sse_decode(deserializer);
+        let mut var_start = <i64>::sse_decode(deserializer);
+        let mut var_every = <u32>::sse_decode(deserializer);
+        let mut var_until = <Option<i64>>::sse_decode(deserializer);
+        let mut var_allDay = <bool>::sse_decode(deserializer);
+        return crate::api::types::NagDto {
+            task: var_task,
+            title: var_title,
+            fire_at: var_fireAt,
+            start: var_start,
+            every: var_every,
+            until: var_until,
+            all_day: var_allDay,
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::NewTaskDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2987,6 +3091,7 @@ impl SseDecode for crate::api::types::NewTaskDto {
         let mut var_deadline = <Option<String>>::sse_decode(deserializer);
         let mut var_starred = <bool>::sse_decode(deserializer);
         let mut var_repeat = <Option<crate::api::types::RepeatRuleDto>>::sse_decode(deserializer);
+        let mut var_nag = <Option<u32>>::sse_decode(deserializer);
         return crate::api::types::NewTaskDto {
             list: var_list,
             parent: var_parent,
@@ -2996,6 +3101,7 @@ impl SseDecode for crate::api::types::NewTaskDto {
             deadline: var_deadline,
             starred: var_starred,
             repeat: var_repeat,
+            nag: var_nag,
         };
     }
 }
@@ -3187,6 +3293,28 @@ impl SseDecode for crate::api::types::PatchDate {
     }
 }
 
+impl SseDecode for crate::api::types::PatchNag {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                return crate::api::types::PatchNag::Keep;
+            }
+            1 => {
+                return crate::api::types::PatchNag::Clear;
+            }
+            2 => {
+                let mut var_field0 = <u32>::sse_decode(deserializer);
+                return crate::api::types::PatchNag::Set(var_field0);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseDecode for crate::api::types::PatchRepeat {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3275,11 +3403,13 @@ impl SseDecode for crate::api::types::ReminderDto {
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_fireAt = <i64>::sse_decode(deserializer);
         let mut var_allDay = <bool>::sse_decode(deserializer);
+        let mut var_nag = <Option<u32>>::sse_decode(deserializer);
         return crate::api::types::ReminderDto {
             task: var_task,
             title: var_title,
             fire_at: var_fireAt,
             all_day: var_allDay,
+            nag: var_nag,
         };
     }
 }
@@ -3292,6 +3422,18 @@ impl SseDecode for crate::api::types::ReminderPlanDto {
         return crate::api::types::ReminderPlanDto {
             fire_now: var_fireNow,
             timers: var_timers,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::ReminderSetDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_once = <Vec<crate::api::types::ReminderDto>>::sse_decode(deserializer);
+        let mut var_nags = <Vec<crate::api::types::NagDto>>::sse_decode(deserializer);
+        return crate::api::types::ReminderSetDto {
+            once: var_once,
+            nags: var_nags,
         };
     }
 }
@@ -3585,6 +3727,9 @@ impl SseDecode for crate::api::types::TaskItemDto {
         let mut var_repeat = <Option<crate::api::types::RepeatRuleDto>>::sse_decode(deserializer);
         let mut var_repeatText = <Option<String>>::sse_decode(deserializer);
         let mut var_next = <Option<crate::api::types::WhenDto>>::sse_decode(deserializer);
+        let mut var_nag = <Option<u32>>::sse_decode(deserializer);
+        let mut var_priority = <Option<String>>::sse_decode(deserializer);
+        let mut var_created = <Option<i64>>::sse_decode(deserializer);
         return crate::api::types::TaskItemDto {
             id: var_id,
             title: var_title,
@@ -3600,6 +3745,9 @@ impl SseDecode for crate::api::types::TaskItemDto {
             repeat: var_repeat,
             repeat_text: var_repeatText,
             next: var_next,
+            nag: var_nag,
+            priority: var_priority,
+            created: var_created,
         };
     }
 }
@@ -3631,6 +3779,7 @@ impl SseDecode for crate::api::types::TaskPatchDto {
         let mut var_deadline = <crate::api::types::PatchDate>::sse_decode(deserializer);
         let mut var_starred = <Option<bool>>::sse_decode(deserializer);
         let mut var_repeat = <crate::api::types::PatchRepeat>::sse_decode(deserializer);
+        let mut var_nag = <crate::api::types::PatchNag>::sse_decode(deserializer);
         return crate::api::types::TaskPatchDto {
             title: var_title,
             details: var_details,
@@ -3638,6 +3787,7 @@ impl SseDecode for crate::api::types::TaskPatchDto {
             deadline: var_deadline,
             starred: var_starred,
             repeat: var_repeat,
+            nag: var_nag,
         };
     }
 }
@@ -3798,29 +3948,30 @@ fn pde_ffi_dispatcher_primary_impl(
         25 => wire__crate__api__engine__open_engine_impl(port, ptr, rust_vec_len, data_len),
         26 => wire__crate__api__account__pair_impl(port, ptr, rust_vec_len, data_len),
         30 => wire__crate__api__types__patch_date_default_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__types__patch_repeat_default_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__types__patch_when_default_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__engine__pending_upload_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__account__probe_session_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__account__push_register_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__account__push_unregister_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__account__redeem_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__engine__rejoin_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__account__reset_request_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__account__revoke_session_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__account__rotate_abort_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__account__rotate_commit_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__engine__rotate_prepare_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__account__sessions_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__engine__set_tz_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__account__signup_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__engine__sync_session_impl(port, ptr, rust_vec_len, data_len),
-        57 => {
+        31 => wire__crate__api__types__patch_nag_default_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__types__patch_repeat_default_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__types__patch_when_default_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__engine__pending_upload_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__account__probe_session_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__account__push_register_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__account__push_unregister_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__account__redeem_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__engine__rejoin_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__account__reset_request_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__account__revoke_session_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__account__rotate_abort_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__account__rotate_commit_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__engine__rotate_prepare_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__account__sessions_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__engine__set_tz_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__account__signup_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__engine__sync_session_impl(port, ptr, rust_vec_len, data_len),
+        59 => {
             wire__crate__api__types__task_patch_dto_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        59 => wire__crate__api__engine__upload_session_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__engine__upload_session_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__account__verify_resend_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__engine__watch_changes_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3846,16 +3997,17 @@ fn pde_ffi_dispatcher_sync_impl(
         27 => wire__crate__api__account__pair_link_impl(ptr, rust_vec_len, data_len),
         28 => wire__crate__api__account__parse_key_impl(ptr, rust_vec_len, data_len),
         29 => wire__crate__api__account__parse_pair_code_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__policy__plan_reminders_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__policy__prune_shown_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__policy__reminder_key_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__engine__reminders_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__engine__revision_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__engine__search_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__engine__starred_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__account__strength_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__engine__task_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__account__taskwarrior_settings_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__policy__plan_reminders_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__policy__prune_shown_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__policy__reminder_key_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__engine__reminder_set_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__engine__reminders_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__engine__revision_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__engine__search_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__engine__starred_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__account__strength_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__engine__task_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__account__taskwarrior_settings_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4444,6 +4596,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::MoveToDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::NagDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.task.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.fire_at.into_into_dart().into_dart(),
+            self.start.into_into_dart().into_dart(),
+            self.every.into_into_dart().into_dart(),
+            self.until.into_into_dart().into_dart(),
+            self.all_day.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::types::NagDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::NagDto> for crate::api::types::NagDto {
+    fn into_into_dart(self) -> crate::api::types::NagDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::NewTaskDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4455,6 +4628,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::NewTaskDto {
             self.deadline.into_into_dart().into_dart(),
             self.starred.into_into_dart().into_dart(),
             self.repeat.into_into_dart().into_dart(),
+            self.nag.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4557,6 +4731,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::PatchDate>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::PatchNag {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::types::PatchNag::Keep => [0.into_dart()].into_dart(),
+            crate::api::types::PatchNag::Clear => [1.into_dart()].into_dart(),
+            crate::api::types::PatchNag::Set(field0) => {
+                [2.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::types::PatchNag {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::PatchNag>
+    for crate::api::types::PatchNag
+{
+    fn into_into_dart(self) -> crate::api::types::PatchNag {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::PatchRepeat {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -4654,6 +4851,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ReminderDto {
             self.title.into_into_dart().into_dart(),
             self.fire_at.into_into_dart().into_dart(),
             self.all_day.into_into_dart().into_dart(),
+            self.nag.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4687,6 +4885,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::ReminderPlanDto>
     for crate::api::types::ReminderPlanDto
 {
     fn into_into_dart(self) -> crate::api::types::ReminderPlanDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::ReminderSetDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.once.into_into_dart().into_dart(),
+            self.nags.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::ReminderSetDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::ReminderSetDto>
+    for crate::api::types::ReminderSetDto
+{
+    fn into_into_dart(self) -> crate::api::types::ReminderSetDto {
         self
     }
 }
@@ -5101,6 +5320,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskItemDto {
             self.repeat.into_into_dart().into_dart(),
             self.repeat_text.into_into_dart().into_dart(),
             self.next.into_into_dart().into_dart(),
+            self.nag.into_into_dart().into_dart(),
+            self.priority.into_into_dart().into_dart(),
+            self.created.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5150,6 +5372,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TaskPatchDto {
             self.deadline.into_into_dart().into_dart(),
             self.starred.into_into_dart().into_dart(),
             self.repeat.into_into_dart().into_dart(),
+            self.nag.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5775,6 +5998,16 @@ impl SseEncode for Vec<crate::api::types::ListSummaryDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::types::NagDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::NagDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5944,6 +6177,19 @@ impl SseEncode for crate::api::types::MoveToDto {
     }
 }
 
+impl SseEncode for crate::api::types::NagDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.task, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <i64>::sse_encode(self.fire_at, serializer);
+        <i64>::sse_encode(self.start, serializer);
+        <u32>::sse_encode(self.every, serializer);
+        <Option<i64>>::sse_encode(self.until, serializer);
+        <bool>::sse_encode(self.all_day, serializer);
+    }
+}
+
 impl SseEncode for crate::api::types::NewTaskDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5955,6 +6201,7 @@ impl SseEncode for crate::api::types::NewTaskDto {
         <Option<String>>::sse_encode(self.deadline, serializer);
         <bool>::sse_encode(self.starred, serializer);
         <Option<crate::api::types::RepeatRuleDto>>::sse_encode(self.repeat, serializer);
+        <Option<u32>>::sse_encode(self.nag, serializer);
     }
 }
 
@@ -6121,6 +6368,27 @@ impl SseEncode for crate::api::types::PatchDate {
     }
 }
 
+impl SseEncode for crate::api::types::PatchNag {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::types::PatchNag::Keep => {
+                <i32>::sse_encode(0, serializer);
+            }
+            crate::api::types::PatchNag::Clear => {
+                <i32>::sse_encode(1, serializer);
+            }
+            crate::api::types::PatchNag::Set(field0) => {
+                <i32>::sse_encode(2, serializer);
+                <u32>::sse_encode(field0, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseEncode for crate::api::types::PatchRepeat {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6196,6 +6464,7 @@ impl SseEncode for crate::api::types::ReminderDto {
         <String>::sse_encode(self.title, serializer);
         <i64>::sse_encode(self.fire_at, serializer);
         <bool>::sse_encode(self.all_day, serializer);
+        <Option<u32>>::sse_encode(self.nag, serializer);
     }
 }
 
@@ -6204,6 +6473,14 @@ impl SseEncode for crate::api::types::ReminderPlanDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::types::FireNowDto>>::sse_encode(self.fire_now, serializer);
         <Vec<crate::api::types::TimerDto>>::sse_encode(self.timers, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::ReminderSetDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::types::ReminderDto>>::sse_encode(self.once, serializer);
+        <Vec<crate::api::types::NagDto>>::sse_encode(self.nags, serializer);
     }
 }
 
@@ -6438,6 +6715,9 @@ impl SseEncode for crate::api::types::TaskItemDto {
         <Option<crate::api::types::RepeatRuleDto>>::sse_encode(self.repeat, serializer);
         <Option<String>>::sse_encode(self.repeat_text, serializer);
         <Option<crate::api::types::WhenDto>>::sse_encode(self.next, serializer);
+        <Option<u32>>::sse_encode(self.nag, serializer);
+        <Option<String>>::sse_encode(self.priority, serializer);
+        <Option<i64>>::sse_encode(self.created, serializer);
     }
 }
 
@@ -6461,6 +6741,7 @@ impl SseEncode for crate::api::types::TaskPatchDto {
         <crate::api::types::PatchDate>::sse_encode(self.deadline, serializer);
         <Option<bool>>::sse_encode(self.starred, serializer);
         <crate::api::types::PatchRepeat>::sse_encode(self.repeat, serializer);
+        <crate::api::types::PatchNag>::sse_encode(self.nag, serializer);
     }
 }
 

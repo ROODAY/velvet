@@ -111,6 +111,7 @@ mod tests {
             title: format!("t{task}"),
             fire_at: now() + Duration::milliseconds(offset_ms),
             all_day: false,
+            nag: None,
         }
     }
     fn none() -> HashMap<String, i64> {
@@ -222,6 +223,7 @@ mod tests {
             title: "x".into(),
             fire_at: Utc.with_ymd_and_hms(2026, 12, 3, 12, 0, 0).unwrap(),
             all_day: false,
+            nag: None,
         };
         assert_eq!(
             reminder_key(&r),

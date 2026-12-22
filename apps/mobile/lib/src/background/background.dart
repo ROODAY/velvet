@@ -20,11 +20,19 @@ import '../state/clock.dart';
 import '../state/secret_store.dart';
 import '../state/settings.dart';
 import '../util/bounded.dart';
+import '../widgets/home_widgets.dart';
 import '../state/device_tz.dart';
 import 'pending_actions.dart';
 
 /// The Workmanager task name and the unique name of the periodic request.
 const syncTaskName = 'velvet.sync';
+
+/// The one-off task of `ReplanReceiver.kt`.
+const replanTaskName = 'velvet.replan';
+
+/// The one-off task of a completion tapped in a home screen widget
+/// (`WidgetTaps.kt`).
+const widgetTapTaskName = 'velvet.tap';
 
 /// Everything a background isolate needs, built without any Flutter UI state:
 /// the settings from SharedPreferences, the secret store, the process-wide
@@ -52,7 +60,8 @@ class BackgroundContext {
       getApplicationSupportDirectory(),
       step,
     );
-    final dir = Directory('${support.path}/velvet')..createSync(recursive: true);
+    final dir = Directory('${support.path}/velvet')
+      ..createSync(recursive: true);
     final zone = usableZone(
       (await bounded(
         'device time zone',
@@ -79,6 +88,7 @@ class BackgroundContext {
       settings,
       notifier,
       const Clock(),
+      widgets: HomeWidgets(engine, settings, const Clock(), support),
     );
     return BackgroundContext(engine, settings, secrets, scheduler);
   }
@@ -181,6 +191,21 @@ Future<bool> runSyncTask({
   return true;
 }
 
+/// One run of the `velvet.replan` task: an occurrence of a task that keeps
+/// reminding has ended. It makes no request, so nothing holds it up.
+Future<bool> runReplanTask({
+  Future<BackgroundContext> Function() open = BackgroundContext.open,
+}) async {
+  try {
+    final c = await open();
+    await replayPendingActions(c.engine, c.settings);
+    await c.replan();
+  } on Object catch (e) {
+    debugPrint('replan task failed: ${e.runtimeType}');
+  }
+  return true;
+}
+
 /// How long a push sync may run before its caller stops waiting.
 const pushSyncLimit = Duration(minutes: 2);
 
@@ -259,6 +284,32 @@ Future<void> runNotificationAction(
   if (response.actionId != actionComplete) return;
   final payload = response.payload;
   if (payload == null || payload.isEmpty) return;
+  await _complete(payload, open, loadSettings);
+}
+
+/// One run of the `velvet.tap` task: as "Mark completed", for the occurrence
+/// in [payload]. It may run twice for one tap; the second does nothing. The row
+/// stays marked while the completion is kept for later.
+Future<bool> runWidgetTap(
+  String? payload, {
+  Future<BackgroundContext> Function() open = BackgroundContext.open,
+  Future<AppSettings> Function() loadSettings = AppSettings.load,
+  Future<void> Function(String key) done = widgetTapDone,
+}) async {
+  if (payload == null || payload.isEmpty) return true;
+  if (await _complete(payload, open, loadSettings)) {
+    await done(payload);
+  }
+  return true;
+}
+
+/// Completes, syncs and replans. False when the engine didn't open: the
+/// completion is then kept for the next run.
+Future<bool> _complete(
+  String payload,
+  Future<BackgroundContext> Function() open,
+  Future<AppSettings> Function() loadSettings,
+) async {
   final BackgroundContext c;
   try {
     c = await open();
@@ -276,7 +327,7 @@ Future<void> runNotificationAction(
     } on Object catch (e2) {
       debugPrint('Mark completed could not be kept: ${e2.runtimeType}');
     }
-    return;
+    return false;
   }
   try {
     // The completion itself always runs; only its sync waits for a push or
@@ -290,6 +341,7 @@ Future<void> runNotificationAction(
   } on Object catch (e) {
     debugPrint('Mark completed failed: ${e.runtimeType}');
   }
+  return true;
 }
 
 /// Initialises Workmanager and keeps the periodic run registered. It runs in
@@ -335,8 +387,12 @@ Future<void> reminderBackgroundHandler(NotificationResponse response) =>
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((task, input) async {
-    if (task != syncTaskName) return true;
-    return runSyncTask();
+    return switch (task) {
+      syncTaskName => runSyncTask(),
+      replanTaskName => runReplanTask(),
+      widgetTapTaskName => runWidgetTap(input?['payload'] as String?),
+      _ => true,
+    };
   });
 }
 

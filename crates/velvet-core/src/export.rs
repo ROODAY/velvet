@@ -50,6 +50,8 @@ mod tests {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         };
         let a = s.add_task(mk("keep")).await.unwrap();
         let b = s.add_task(mk("gone")).await.unwrap();

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_list">List</string>
+    <string name="widget_list_about">One of your lists, or your starred tasks</string>
+    <string name="widget_agenda">Agenda</string>
+    <string name="widget_agenda_about">What has a date, day by day</string>
+    <string name="widget_new_task">New task</string>
+    <string name="widget_new_task_about">Add a task to Velvet</string>
+</resources>

@@ -161,6 +161,11 @@ class AppSettings extends ChangeNotifier {
 
   set reminderMinutes(int? v) => _put('reminderMinutes', v ?? -1);
 
+  /// The interval last chosen for "Keep reminding", which the next task that
+  /// turns it on starts from.
+  int get lastNag => _prefs.getInt('lastNag') ?? 15;
+  set lastNag(int v) => _put('lastNag', v);
+
   ThemeChoice get theme =>
       _enum(ThemeChoice.values, 'theme', ThemeChoice.system);
   set theme(ThemeChoice v) => _put('theme', v.name);
@@ -231,6 +236,24 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> saveArmed(Map<String, int> armed) async {
     await _prefs.setString('armedReminders', jsonEncode(armed));
+  }
+
+  /// The tasks armed to keep reminding: task id to the start (ms) they count
+  /// from. The OS repeats them without Dart.
+  Map<String, int> get armedNags {
+    final raw = _prefs.getString('armedNags');
+    if (raw == null) return {};
+    try {
+      return (jsonDecode(raw) as Map<String, dynamic>).map(
+        (k, v) => MapEntry(k, (v as num).toInt()),
+      );
+    } on Object {
+      return {};
+    }
+  }
+
+  Future<void> saveArmedNags(Map<String, int> armed) async {
+    await _prefs.setString('armedNags', jsonEncode(armed));
   }
 
   /// When the background sync task last ran (ms since epoch), if ever.

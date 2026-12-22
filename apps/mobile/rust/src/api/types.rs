@@ -368,6 +368,11 @@ pub struct TaskItemDto {
     /// (Taskwarrior shorthand such as `every monday`); `repeat` is `None` then.
     pub repeat_text: Option<String>,
     pub next: Option<WhenDto>,
+    /// Keeps reminding every this many minutes until done.
+    pub nag: Option<u32>,
+    /// Taskwarrior's priority, as stored.
+    pub priority: Option<String>,
+    pub created: Option<i64>,
 }
 
 impl From<core::TaskItem> for TaskItemDto {
@@ -387,6 +392,9 @@ impl From<core::TaskItem> for TaskItemDto {
             repeat: t.repeat.map(Into::into),
             repeat_text: t.repeat_text,
             next: t.next.map(Into::into),
+            nag: t.nag,
+            priority: t.priority,
+            created: t.created.map(|c| c.timestamp_millis()),
         }
     }
 }
@@ -410,6 +418,9 @@ impl TryFrom<TaskItemDto> for core::TaskItem {
             repeat: opt(t.repeat, core::RepeatRule::try_from)?,
             repeat_text: t.repeat_text,
             next: opt(t.next, core::When::try_from)?,
+            nag: t.nag,
+            priority: t.priority,
+            created: opt(t.created, instant)?,
         })
     }
 }
@@ -698,6 +709,54 @@ pub struct ReminderDto {
     /// Milliseconds since the epoch, UTC.
     pub fire_at: i64,
     pub all_day: bool,
+    /// The task keeps reminding every this many minutes.
+    pub nag: Option<u32>,
+}
+
+/// A task that keeps reminding until it is done. Times in milliseconds, UTC.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NagDto {
+    pub task: String,
+    pub title: String,
+    /// The time of the occurrence it is for.
+    pub fire_at: i64,
+    /// The first reminder; the others count from it.
+    pub start: i64,
+    /// Minutes between reminders.
+    pub every: u32,
+    /// When the repeat moves on to its next occurrence.
+    pub until: Option<i64>,
+    pub all_day: bool,
+}
+
+impl From<core::Nag> for NagDto {
+    fn from(n: core::Nag) -> Self {
+        NagDto {
+            task: n.task.to_string(),
+            title: n.title,
+            fire_at: n.fire_at.timestamp_millis(),
+            start: n.start.timestamp_millis(),
+            every: n.every,
+            until: n.until.map(|u| u.timestamp_millis()),
+            all_day: n.all_day,
+        }
+    }
+}
+
+/// What to arm: `once` leaves out the reminders that a nag stands for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReminderSetDto {
+    pub once: Vec<ReminderDto>,
+    pub nags: Vec<NagDto>,
+}
+
+impl From<core::ReminderSet> for ReminderSetDto {
+    fn from(s: core::ReminderSet) -> Self {
+        ReminderSetDto {
+            once: s.once.into_iter().map(Into::into).collect(),
+            nags: s.nags.into_iter().map(Into::into).collect(),
+        }
+    }
 }
 
 impl From<core::Reminder> for ReminderDto {
@@ -707,6 +766,7 @@ impl From<core::Reminder> for ReminderDto {
             title: r.title,
             fire_at: r.fire_at.timestamp_millis(),
             all_day: r.all_day,
+            nag: r.nag,
         }
     }
 }
@@ -719,6 +779,7 @@ impl TryFrom<ReminderDto> for core::Reminder {
             title: r.title,
             fire_at: instant(r.fire_at)?,
             all_day: r.all_day,
+            nag: r.nag,
         })
     }
 }
@@ -735,6 +796,7 @@ pub struct NewTaskDto {
     pub deadline: Option<String>,
     pub starred: bool,
     pub repeat: Option<RepeatRuleDto>,
+    pub nag: Option<u32>,
 }
 
 impl TryFrom<NewTaskDto> for core::model::NewTask {
@@ -749,6 +811,9 @@ impl TryFrom<NewTaskDto> for core::model::NewTask {
             deadline: opt(n.deadline, |d| parse_date(&d))?,
             starred: n.starred,
             repeat: opt(n.repeat, core::RepeatRule::try_from)?,
+            nag: n.nag,
+            // Not in the app yet.
+            priority: None,
         })
     }
 }
@@ -765,6 +830,7 @@ impl From<core::model::NewTask> for NewTaskDto {
             deadline: n.deadline.map(|d| d.to_string()),
             starred: n.starred,
             repeat: n.repeat.map(Into::into),
+            nag: n.nag,
         }
     }
 }
@@ -795,6 +861,15 @@ pub enum PatchRepeat {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub enum PatchNag {
+    #[default]
+    Keep,
+    Clear,
+    /// Minutes between reminders.
+    Set(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct TaskPatchDto {
     pub title: Option<String>,
     pub details: Option<String>,
@@ -802,6 +877,7 @@ pub struct TaskPatchDto {
     pub deadline: PatchDate,
     pub starred: Option<bool>,
     pub repeat: PatchRepeat,
+    pub nag: PatchNag,
 }
 
 impl TryFrom<TaskPatchDto> for core::TaskPatch {
@@ -826,6 +902,13 @@ impl TryFrom<TaskPatchDto> for core::TaskPatch {
                 PatchRepeat::Clear => Some(None),
                 PatchRepeat::Set(r) => Some(Some(r.try_into()?)),
             },
+            nag: match p.nag {
+                PatchNag::Keep => None,
+                PatchNag::Clear => Some(None),
+                PatchNag::Set(m) => Some(Some(m)),
+            },
+            // Not in the app yet.
+            priority: None,
         })
     }
 }
@@ -851,6 +934,11 @@ impl From<core::TaskPatch> for TaskPatchDto {
                 None => PatchRepeat::Keep,
                 Some(None) => PatchRepeat::Clear,
                 Some(Some(r)) => PatchRepeat::Set(r.into()),
+            },
+            nag: match p.nag {
+                None => PatchNag::Keep,
+                Some(None) => PatchNag::Clear,
+                Some(Some(m)) => PatchNag::Set(m),
             },
         }
     }
@@ -1701,6 +1789,7 @@ mod tests {
             deadline: Some("2027-01-02".into()),
             starred: true,
             repeat: Some(rule_nth()),
+            nag: Some(15),
         };
         let c = core::model::NewTask::try_from(new.clone()).unwrap();
         assert_eq!(NewTaskDto::from(c), new);
@@ -1738,6 +1827,7 @@ mod tests {
                 patch: TaskPatchDto {
                     title: Some("n".into()),
                     when: PatchWhen::Clear,
+                    nag: PatchNag::Set(30),
                     ..TaskPatchDto::default()
                 },
             },
@@ -1809,6 +1899,9 @@ mod tests {
             repeat: Some(rule_nth()),
             repeat_text: Some("every monday".into()),
             next: Some(WhenDto::At(5)),
+            nag: Some(15),
+            priority: Some("H".into()),
+            created: Some(1_700_000_000_000),
         };
         let c = core::TaskItem::try_from(item.clone()).unwrap();
         assert_eq!(TaskItemDto::from(c), item);
@@ -1817,6 +1910,7 @@ mod tests {
             title: "r".into(),
             fire_at: 1_800_000_000_000,
             all_day: false,
+            nag: Some(15),
         };
         let c = core::Reminder::try_from(rem.clone()).unwrap();
         assert_eq!(ReminderDto::from(c), rem);
@@ -1876,6 +1970,9 @@ mod tests {
             repeat: None,
             repeat_text: None,
             next: None,
+            nag: None,
+            priority: None,
+            created: None,
         })
         .unwrap();
         let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
@@ -1923,6 +2020,9 @@ mod tests {
             repeat: None,
             repeat_text: None,
             next: None,
+            nag: None,
+            priority: None,
+            created: None,
         })
         .unwrap();
         let h = SearchHitDto::from(core::search::SearchHit {

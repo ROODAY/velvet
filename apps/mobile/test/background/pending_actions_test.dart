@@ -7,12 +7,17 @@ import 'package:velvet/src/background/background.dart';
 import 'package:velvet/src/background/pending_actions.dart';
 import 'package:velvet/src/core/engine.dart';
 import 'package:velvet/src/reminders/notifier.dart';
+import 'package:velvet/src/reminders/reminder_scheduler.dart';
 import 'package:velvet/src/rust/api/types.dart';
+import 'package:velvet/src/state/secret_store.dart';
 import 'package:velvet/src/state/settings.dart';
 import 'package:velvet/src/ui/common/undo_snackbar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
+import '../support/fake_reminders.dart';
+import '../support/fakes.dart';
+import '../support/pump_app.dart' show testNow;
 
 NotificationResponse _complete(String id) => NotificationResponse(
   notificationResponseType: NotificationResponseType.selectedNotificationAction,
@@ -39,6 +44,62 @@ void main() {
       loadSettings: () async => s,
     );
     expect(s.pendingActions, [completeAction('t1')]);
+  });
+
+  test('a_widget_tap_whose_own_run_never_came_is_done_later', () async {
+    final s = await _settings();
+    final done = <String>[];
+    final engine = FakeEngineApi();
+    final ran = await replayPendingActions(
+      engine,
+      s,
+      taps: () async => ['b|5'],
+      tapDone: (k) async => done.add(k),
+    );
+    expect(ran, 1);
+    expect(engine.commands, [
+      const CommandDto.completeReminded(id: 'b', fireAt: 5),
+    ]);
+    expect(done, ['b|5']);
+  });
+
+  test('a_widget_tap_completes_its_occurrence_and_clears_its_mark', () async {
+    final s = await _settings();
+    final done = <String>[];
+    final engine = FakeEngineApi();
+    Future<bool> tap(Future<BackgroundContext> Function() open) => runWidgetTap(
+      'b|5',
+      open: open,
+      loadSettings: () async => s,
+      done: (k) async => done.add(k),
+    );
+
+    // No engine: the row stays marked, and the completion is kept.
+    await tap(() async => throw Exception('open timed out'));
+    expect(done, isEmpty);
+    expect(s.pendingActions, ['complete:b|5']);
+    await replayPendingActions(engine, s, tapDone: (k) async => done.add(k));
+    expect(done, ['b|5']);
+
+    await tap(
+      () async => BackgroundContext(
+        engine,
+        s,
+        SecretStore(),
+        ReminderScheduler(
+          engine,
+          s,
+          FakeNotifier(),
+          FakeClock(testNow),
+          policy: FakePolicy.byTime(),
+        ),
+      ),
+    );
+    expect(done, ['b|5', 'b|5']);
+    expect(engine.commands, [
+      const CommandDto.completeReminded(id: 'b', fireAt: 5),
+      const CommandDto.completeReminded(id: 'b', fireAt: 5),
+    ]);
   });
 
   test('pending_actions_replay_once_and_clear', () async {
@@ -74,7 +135,7 @@ void main() {
     await show();
     final engine = FakeEngineApi();
     final gate = engine.execGate = Completer<void>();
-    final replay = replayPendingActions(engine, s);
+    final replay = replayPendingActions(engine, s, taps: () async => []);
     await tester.pumpAndSettle();
     expect(engine.commands, [const CommandDto.complete(id: 'a')]);
     expect(find.text('Undo'), findsNothing);

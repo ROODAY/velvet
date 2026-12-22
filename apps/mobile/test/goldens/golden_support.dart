@@ -151,7 +151,9 @@ FakeEngineApi richEngine() {
     node(
       item('Dentist', id: 'dentist', when: const WhenDto.allDay('2026-12-09')),
     ),
-    node(item('Call mum', id: 'mum', when: WhenDto.at(utcMs(4, 14, 18)))),
+    node(
+      item('Call mum', id: 'mum', when: WhenDto.at(utcMs(4, 14, 18)), nag: 15),
+    ),
     node(
       item(
         'Water plants',

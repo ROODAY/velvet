@@ -135,7 +135,7 @@ impl TaskwarriorSettings {
     /// [`merged_filter`]).
     pub fn taskrc_with(&self, existing: impl Fn(&str) -> Option<String>) -> String {
         let mut rc = format!(
-            "sync.server.url={}\nsync.server.client_id={}\nsync.encryption_secret={}\nuda.velvet_kind.type=string\nuda.velvet_kind.label=Velvet\nuda.velvet_name.type=string\nuda.velvet_name.label=Velvet list\n",
+            "sync.server.url={}\nsync.server.client_id={}\nsync.encryption_secret={}\nuda.velvet_kind.type=string\nuda.velvet_kind.label=Velvet\nuda.velvet_name.type=string\nuda.velvet_name.label=Velvet list\nuda.velvet_nag.type=numeric\nuda.velvet_nag.label=Keep reminding\n",
             self.server_url, self.client_id, self.encryption_secret,
         );
         for (report, default) in REPORT_FILTERS {
@@ -175,6 +175,8 @@ mod tests {
 uda.velvet_kind.label=Velvet
 uda.velvet_name.type=string
 uda.velvet_name.label=Velvet list
+uda.velvet_nag.type=numeric
+uda.velvet_nag.label=Keep reminding
 report.active.filter=(+PENDING -WAITING +ACTIVE) velvet_kind.none:
 report.all.filter=velvet_kind.none:
 report.blocked.filter=(+PENDING -WAITING +BLOCKED) velvet_kind.none:

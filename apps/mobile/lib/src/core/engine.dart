@@ -53,7 +53,15 @@ abstract class EngineApi {
   /// When the views next change within the day (epoch ms): a task's time
   /// passes, or a waiting one shows. Null when nothing is left.
   int? nextChange();
-  List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes);
+
+  /// What to arm at [nowMs]: the tasks that keep reminding, and the single
+  /// reminders from [fromMs] to [toMs] that those do not stand for.
+  ReminderSetDto reminderSet(
+    int nowMs,
+    int fromMs,
+    int toMs,
+    int? allDayMinutes,
+  );
 
   /// A broadcast stream of engine revisions, one per change.
   Stream<int> changes();
@@ -233,7 +241,9 @@ Future<void> _loadRust(ExternalLibrary? l) => RustLib.instance.initialized
         externalLibrary:
             l ??
             (Platform.isIOS
-                ? ExternalLibrary.open('rust_lib_velvet.framework/rust_lib_velvet')
+                ? ExternalLibrary.open(
+                    'rust_lib_velvet.framework/rust_lib_velvet',
+                  )
                 : null),
       );
 
@@ -318,14 +328,19 @@ class RustEngineApi implements EngineApi {
   int? nextChange() => _guard(() => rust.nextChange());
 
   @override
-  List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes) =>
-      _guard(
-        () => rust.reminders(
-          fromMs: fromMs,
-          toMs: toMs,
-          allDayMinutes: allDayMinutes,
-        ),
-      );
+  ReminderSetDto reminderSet(
+    int nowMs,
+    int fromMs,
+    int toMs,
+    int? allDayMinutes,
+  ) => _guard(
+    () => rust.reminderSet(
+      nowMs: nowMs,
+      fromMs: fromMs,
+      toMs: toMs,
+      allDayMinutes: allDayMinutes,
+    ),
+  );
 
   /// One native subscription per [RustEngineApi], shared by all listeners.
   /// Needs the engine open; if it was not, the error reaches the listeners

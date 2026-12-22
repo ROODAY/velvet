@@ -30,7 +30,7 @@ function Clear({ onClear, label }: { onClear: () => void; label: string }) {
 }
 
 /** The date (and time) chip; an overdue one is red, today's accent-coloured, others neutral. */
-export function DateChip({ when, overdue, repeating, now, tz, onClear }: Common & { when: When; overdue?: boolean; repeating?: boolean }) {
+export function DateChip({ when, overdue, repeating, nagging, now, tz, onClear }: Common & { when: When; overdue?: boolean; repeating?: boolean; nagging?: boolean }) {
   const label = whenLabel(when, now, tz);
   if (label === "") return null; // malformed value: the task still renders, without a chip
   const today = "AllDay" in when ? when.AllDay === todayYmd(now, tz) : todayYmd(new Date(Date.parse(when.At)), tz) === todayYmd(now, tz);
@@ -47,6 +47,7 @@ export function DateChip({ when, overdue, repeating, now, tz, onClear }: Common 
       {overdue && <span style={visuallyHidden}>Overdue:</span>}
       <span data-testid="chip-label">{label}</span>
       {repeating && <Icon name="repeat" size={14} />}
+      {nagging && <Icon name="notifications" size={14} />}
       {onClear && <Clear onClear={onClear} label="Clear date" />}
     </Box>
   );

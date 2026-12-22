@@ -51,6 +51,8 @@ fn new_task(list: ListKey, title: &str) -> NewTask {
         deadline: None,
         starred: false,
         repeat: None,
+        nag: None,
+        priority: None,
     }
 }
 

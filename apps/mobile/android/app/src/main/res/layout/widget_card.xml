@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingStart="8dp"
+    android:paddingTop="3dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="3dp">
+    <LinearLayout
+        android:layout_width="44dp"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+        <TextView
+            android:id="@+id/past"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="@color/widget_error"
+            android:fontFamily="sans-serif-medium"
+            android:paddingTop="14dp"
+            android:text="Past" />
+        <TextView
+            android:id="@+id/weekday"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="12sp"
+            android:textColor="@color/widget_text_soft"
+            android:paddingTop="2dp" />
+        <TextView
+            android:id="@+id/number"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:textSize="18sp"
+            android:textColor="@color/widget_text"
+            android:gravity="center" />
+        <TextView
+            android:id="@+id/number_today"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:textSize="16sp"
+            android:textColor="@color/widget_on_accent"
+            android:background="@drawable/widget_today"
+            android:gravity="center" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/row"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:background="@drawable/widget_card_background"
+        android:gravity="center_vertical"
+        android:minHeight="52dp"
+        android:paddingEnd="12dp">
+        <ImageView
+            android:id="@+id/gap"
+            android:layout_width="16dp"
+            android:layout_height="1dp"
+            android:visibility="gone"
+            android:contentDescription="@null" />
+        <ImageView
+            android:id="@+id/circle"
+            android:layout_width="48dp"
+            android:layout_height="52dp"
+            android:src="@drawable/widget_circle"
+            android:scaleType="center" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textSize="15sp"
+                android:textColor="@color/widget_text"
+                android:ellipsize="end"
+                android:maxLines="2" />
+            <LinearLayout
+                android:id="@+id/under"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical">
+                <TextView
+                    android:id="@+id/under_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="13sp"
+                    android:textColor="@color/widget_text_soft"
+                    android:layout_marginEnd="6dp"
+                    android:ellipsize="end"
+                    android:maxLines="1" />
+                <ImageView
+                    android:id="@+id/repeat"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:src="@drawable/widget_repeat"
+                    android:layout_marginEnd="4dp"
+                    android:contentDescription="@null" />
+                <ImageView
+                    android:id="@+id/nag"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:src="@drawable/widget_bell"
+                    android:contentDescription="@null" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

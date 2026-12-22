@@ -84,6 +84,7 @@ async fn account_session_sync_and_rotation() {
         deadline: None,
         starred: false,
         repeat: None,
+        nag: None,
     }))
     .await
     .unwrap();

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `engine`, `forward_changes`, `on_own_thread`, `spawn_watch`
+// These functions are ignored because they are not marked as `pub`: `all_day_time`, `engine`, `forward_changes`, `on_own_thread`, `spawn_watch`
 
 /// How many times the store was really opened in this process. Counted in
 /// debug builds and tests only; a release build always reports 0.
@@ -50,6 +50,20 @@ TaskItemDto? task({required String id}) =>
 
 /// When the views next change within the day (epoch ms), if they do.
 PlatformInt64? nextChange() => RustLib.instance.api.crateApiEngineNextChange();
+
+/// What this device arms at `now_ms`: the tasks that keep reminding, and the
+/// single reminders in `[from_ms, to_ms]` that those don't stand for.
+ReminderSetDto reminderSet({
+  required PlatformInt64 nowMs,
+  required PlatformInt64 fromMs,
+  required PlatformInt64 toMs,
+  int? allDayMinutes,
+}) => RustLib.instance.api.crateApiEngineReminderSet(
+  nowMs: nowMs,
+  fromMs: fromMs,
+  toMs: toMs,
+  allDayMinutes: allDayMinutes,
+);
 
 /// Reminders firing in `[from_ms, to_ms]`; all-day tasks fire at
 /// `all_day_minutes` past local midnight when given.

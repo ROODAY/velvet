@@ -6,7 +6,8 @@ use super::undo::Step;
 use crate::current;
 use crate::error::{Result, VelvetError};
 use crate::keys::{
-    DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, SCHEDULED, START, STATUS, STATUS_ITERATIVE, encode_when,
+    DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, NAG_MAX, NAG_MIN, SCHEDULED, START, STATUS,
+    STATUS_ITERATIVE, encode_when, valid_nag,
 };
 use crate::model::*;
 use crate::order::key_between;
@@ -26,6 +27,26 @@ const FIXED_PLUS: &str = crate::keys::ITER_TYPE_FIXED_PLUS;
 
 fn invalid<T>(msg: &str) -> Result<T> {
     Err(VelvetError::InvalidInput(msg.to_string()))
+}
+
+fn check_nag(minutes: Option<u32>, when: &Option<When>) -> Result<()> {
+    let Some(m) = minutes else { return Ok(()) };
+    if !valid_nag(m) {
+        return Err(VelvetError::InvalidInput(format!(
+            "keep reminding takes {NAG_MIN} to {NAG_MAX} minutes"
+        )));
+    }
+    if when.is_none() {
+        return invalid("keep reminding needs a date");
+    }
+    Ok(())
+}
+
+fn check_priority(p: Option<&str>) -> Result<()> {
+    match p {
+        None | Some("H" | "M" | "L") => Ok(()),
+        Some(_) => invalid("the priority is H, M or L"),
+    }
 }
 
 impl<S: Storage> Store<S> {
@@ -183,6 +204,8 @@ impl<S: Storage> Store<S> {
                 return invalid("a subtask can't repeat");
             }
         }
+        check_nag(t.nag, &t.when)?;
+        check_priority(t.priority.as_deref())?;
         let (list, parent) = match t.parent {
             Some(p) => (self.check_parent(p)?.list, Some(p)),
             None => (self.resolve_list(&t.list)?.key, None),
@@ -220,6 +243,8 @@ impl<S: Storage> Store<S> {
             completed_at: None,
             completed_with: None,
             google_id: None,
+            nag: t.nag,
+            priority: t.priority,
         };
         let mut ops = self.begin();
         let mut data = TaskData::create(id.0, &mut ops);
@@ -239,6 +264,7 @@ impl<S: Storage> Store<S> {
             prev = self.save_shown(&mut ops, prev).await?;
         }
         let mut rec = prev.clone();
+        let when_patched = p.when.is_some();
         let touches_schedule = p.repeat.is_some() || p.when.is_some() || p.deadline.is_some();
         if let Some(title) = p.title {
             let title = title.trim();
@@ -255,6 +281,16 @@ impl<S: Storage> Store<S> {
         }
         if let Some(deadline) = p.deadline {
             rec.deadline = deadline;
+        }
+        if let Some(nag) = p.nag {
+            check_nag(nag, &rec.when)?;
+            rec.nag = nag;
+        } else if when_patched && rec.when.is_none() {
+            rec.nag = None;
+        }
+        if let Some(priority) = p.priority {
+            check_priority(priority.as_deref())?;
+            rec.priority = priority;
         }
         let repeat_patched = matches!(p.repeat, Some(Some(_)));
         if let Some(repeat) = p.repeat {
@@ -499,8 +535,9 @@ impl<S: Storage> Store<S> {
         let t = self.live_task(id)?;
         let gone = if t.iter.is_some() {
             let shown = current::shown(&t, self.today(), self.tz);
-            let day = shown.when.as_ref().map(|w| when_date(w, self.tz));
-            day != Some(fire_at.with_timezone(&self.tz).date_naive())
+            let when = shown.when.as_ref().map(|w| when_date(w, self.tz));
+            // A widget completes a task that only has a deadline, too.
+            when.or(shown.deadline) != Some(fire_at.with_timezone(&self.tz).date_naive())
         } else {
             t.status == TaskStatus::Completed
         };
@@ -680,7 +717,122 @@ mod tests {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         }
+    }
+
+    async fn raw(s: &mut Store<InMemoryStorage>, id: TaskId, key: &str) -> Option<String> {
+        let d = s.load_data(id.0).await.unwrap().unwrap();
+        d.get(key).map(str::to_string)
+    }
+
+    fn invalid(r: crate::error::Result<impl Sized>) -> bool {
+        matches!(r, Err(VelvetError::InvalidInput(_)))
+    }
+
+    #[tokio::test]
+    async fn nag_is_stored_needs_a_date_and_goes_with_it_in_one_undo() {
+        let mut s = mem_store(TZ).await;
+        let nag = |n| TaskPatch {
+            nag: Some(n),
+            ..TaskPatch::default()
+        };
+        let when = |w| TaskPatch {
+            when: Some(w),
+            ..TaskPatch::default()
+        };
+        let every = |m| NewTask {
+            when: Some(day(5)),
+            nag: Some(m),
+            ..new("t")
+        };
+        for bad in [0, 4, 1441] {
+            assert!(invalid(s.add_task(every(bad)).await), "{bad}");
+        }
+        let dateless = NewTask {
+            when: None,
+            ..every(15)
+        };
+        assert!(invalid(s.add_task(dateless).await));
+        let id = s.add_task(every(15)).await.unwrap();
+        assert_eq!(raw(&mut s, id, "velvet_nag").await.as_deref(), Some("15"));
+        assert!(invalid(s.update_task(id, nag(Some(3))).await));
+
+        // Another date keeps it; removing the date removes it, and Undo
+        // brings both back.
+        s.update_task(id, when(Some(day(6)))).await.unwrap();
+        assert_eq!(s.index().task(id).unwrap().nag, Some(15));
+        s.update_task(id, when(None)).await.unwrap();
+        assert_eq!(raw(&mut s, id, "velvet_nag").await, None);
+        s.undo().await.unwrap();
+        let t = s.index().task(id).unwrap();
+        assert_eq!((t.when.clone(), t.nag), (Some(day(6)), Some(15)));
+
+        s.update_task(id, nag(None)).await.unwrap();
+        assert_eq!(raw(&mut s, id, "velvet_nag").await, None);
+        let none = s.add_task(new("no date")).await.unwrap();
+        assert!(invalid(s.update_task(none, nag(Some(15))).await));
+        // The date and the reminding in one edit.
+        let both = TaskPatch {
+            when: Some(Some(day(5))),
+            ..nag(Some(20))
+        };
+        s.update_task(none, both).await.unwrap();
+        assert_eq!(s.index().task(none).unwrap().nag, Some(20));
+    }
+
+    #[tokio::test]
+    async fn the_next_occurrence_keeps_reminding() {
+        let mut s = mem_store(TZ).await;
+        let id = s
+            .add_task(NewTask {
+                when: Some(day(5)),
+                repeat: Some(daily(RepeatEnd::Never)),
+                nag: Some(30),
+                ..new("t")
+            })
+            .await
+            .unwrap();
+        let next = s.complete(id).await.unwrap().unwrap();
+        assert_eq!(s.index().task(next).unwrap().nag, Some(30));
+    }
+
+    #[tokio::test]
+    async fn priority_is_h_m_or_l_and_anothers_value_is_kept() {
+        let mut s = mem_store(TZ).await;
+        let set = |p: Option<&str>| TaskPatch {
+            priority: Some(p.map(str::to_string)),
+            ..TaskPatch::default()
+        };
+        let with = |p: &str| NewTask {
+            priority: Some(p.into()),
+            ..new("t")
+        };
+        assert!(invalid(s.add_task(with("urgent")).await));
+        let id = s.add_task(with("H")).await.unwrap();
+        assert_eq!(raw(&mut s, id, "priority").await.as_deref(), Some("H"));
+        assert!(invalid(s.update_task(id, set(Some("h"))).await));
+        s.update_task(id, set(Some("L"))).await.unwrap();
+        assert_eq!(raw(&mut s, id, "priority").await.as_deref(), Some("L"));
+        s.update_task(id, set(None)).await.unwrap();
+        assert_eq!(raw(&mut s, id, "priority").await, None);
+
+        // A value of the user's own, set in Taskwarrior.
+        let mut ops = s.begin();
+        let mut d = s.load_data(id.0).await.unwrap().unwrap();
+        d.update("priority", Some("now".into()), &mut ops);
+        s.commit(ops).await.unwrap();
+        let title = TaskPatch {
+            title: Some("other".into()),
+            ..TaskPatch::default()
+        };
+        s.update_task(id, title).await.unwrap();
+        assert_eq!(raw(&mut s, id, "priority").await.as_deref(), Some("now"));
+        let (today, now) = (crate::test_support::today(), crate::test_support::now());
+        let item = views::task(s.index(), id, today, now).unwrap();
+        assert_eq!(item.priority.as_deref(), Some("now"));
+        assert!(item.created.is_some());
     }
 
     fn sub(parent: TaskId, title: &str) -> NewTask {
@@ -2054,6 +2206,28 @@ mod tests {
         let m = map_of(&mut s, next).await;
         assert_eq!(m["iter_type"], "fixed+");
         assert_eq!(m["scheduled"], secs(2099, 1, 6, 12));
+    }
+
+    /// Taskwarrior can make one. A widget completes it for its deadline's day.
+    #[tokio::test]
+    async fn repeat_with_only_a_deadline_completes_for_its_day() {
+        let mut s = mem_store(TZ).await;
+        let due = secs(2099, 1, 5, 17);
+        let raw = [
+            ("description", "r"),
+            ("status", "iterative"),
+            ("iter", "FREQ=DAILY;INTERVAL=1"),
+            ("iter_type", "fixed+"),
+            ("due", due.as_str()),
+        ];
+        let id = put_raw(&mut s, &raw).await;
+        let on = |d| chrono::Utc.with_ymd_and_hms(2099, 1, d, 17, 0, 0).unwrap();
+        assert_eq!(s.complete_reminded(id, on(6)).await.unwrap(), None);
+        assert_eq!(status(&s, id), TaskStatus::Open);
+        assert!(s.complete_reminded(id, on(5)).await.unwrap().is_some());
+        // A second tap.
+        assert_eq!(s.complete_reminded(id, on(5)).await.unwrap(), None);
+        assert_eq!(open_instances(&s).len(), 1);
     }
 
     #[tokio::test]
