@@ -4,7 +4,7 @@ import { Button, Dialog, DialogActions, DialogContent, DialogContentText, Dialog
 type Props = {
   open: boolean;
   title: string;
-  message: string;
+  message?: string;
   confirmLabel: string;
   /** Styles the confirm button as destructive (error colour). */
   destructive?: boolean;
@@ -21,7 +21,7 @@ export function ConfirmDialog({ open, title, message, confirmLabel, destructive,
     <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="xs">
       <DialogTitle sx={{ overflowWrap: "anywhere" }}>{title}</DialogTitle>
       <DialogContent>
-        <DialogContentText sx={{ overflowWrap: "anywhere" }}>{message}</DialogContentText>
+        {message !== undefined && <DialogContentText sx={{ overflowWrap: "anywhere" }}>{message}</DialogContentText>}
         {children}
       </DialogContent>
       <DialogActions>

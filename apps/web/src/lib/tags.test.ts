@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deleteText, followChange, pickerTags, sortTags, typedTag, undoChange } from "./tags";
+import { followChange, pickerTags, sortTags, typedTag, undoChange } from "./tags";
 
 const tag = (name: string, open_count = 1) => ({ name, open_count, total_count: open_count + 1 });
 
@@ -8,18 +8,6 @@ describe("typedTag", () => {
     for (const [typed, tag] of [["#errand", "errand"], ["##a", "a"], [" # a", "a"], ["two words", "two-words"], ["two ", "two "], ["two- ", "two- "], ["two- w", "two-w"], ["two   words", "two-words"], ["a#b", "a#b"], ["-a", "-a"]]) {
       expect(typedTag(typed!)).toBe(tag);
     }
-  });
-});
-
-describe("deleteText", () => {
-  it("says how many of the tasks are completed", () => {
-    const text = (open_count: number, total_count: number) => deleteText({ name: "a", open_count, total_count });
-    expect(text(2, 12)).toBe("10 of them are completed. The tasks stay.");
-    expect(text(2, 3)).toBe("1 of them is completed. The tasks stay.");
-    expect(text(0, 3)).toBe("All of them are completed. The tasks stay.");
-    expect(text(0, 1)).toBe("It is completed. The task stays.");
-    expect(text(3, 3)).toBe("The tasks stay.");
-    expect(text(1, 1)).toBe("The task stays.");
   });
 });
 

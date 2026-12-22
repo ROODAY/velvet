@@ -361,7 +361,6 @@ test("Edit tags renames, merges and deletes a tag everywhere, each with one Undo
   // Delete counts open and completed tasks.
   await dialog.getByRole("button", { name: "Delete home" }).click();
   const remove = page.getByRole("dialog", { name: "Remove #home from 3 tasks?" });
-  await expect(remove).toContainText(/completed\. The tasks stay\./);
   await remove.getByRole("button", { name: "Remove" }).click();
   await expect(listed).toHaveText([/#old/, /#phone/]);
   await expect(one).toHaveText(["#phone"]);

@@ -106,7 +106,6 @@ class EditTagsScreen extends StatelessWidget {
     final ok = await _confirm(
       context,
       title: 'Remove #${t.name} from ${_tasks(t.totalCount)}?',
-      text: deleteText(t),
       action: 'Remove',
     );
     if (!ok) return;
@@ -138,14 +137,14 @@ class EditTagsScreen extends StatelessWidget {
 Future<bool> _confirm(
   BuildContext context, {
   required String title,
-  required String text,
+  String? text,
   required String action,
 }) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
-        content: Text(text),
+        content: text == null ? null : Text(text),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
