@@ -41,7 +41,7 @@ type Editing = NewEditor | { kind: "edit"; id: string } | null;
 type CardEntry = Entry &
   ({ kind: "heading"; heading: Heading } | { kind: "new"; editor: NewEditor } | { kind: "task"; item: TaskItem; depth: 0 | 1; subtasks: number; hasSubtasks: boolean; /** Of its siblings. */ first: boolean });
 const HEADING_HEIGHT = 34;
-const EDITOR_HEIGHT = 160;
+const EDITOR_HEIGHT = 190;
 
 type Props = {
   title: string;
@@ -241,7 +241,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         [...titles].find((el) => el !== document.activeElement)?.focus();
       } else setEditing({ kind: "new", key: keySeq.current++, parent, list: v.list ?? undefined });
     }
-    const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat, nag: v.nag ?? undefined } });
+    const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat, nag: v.nag ?? undefined, priority: v.priority ?? undefined } });
     if (out === undefined) return false;
     await viewsLoaded(); // what was typed stays in view until the task's own row is there
     const created = typeof out === "object" && "Task" in out ? out.Task : null;

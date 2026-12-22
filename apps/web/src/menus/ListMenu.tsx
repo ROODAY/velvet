@@ -15,6 +15,7 @@ const SORTS: [SortMode, string][] = [
   ["MyOrder", "My order"],
   ["Date", "Date"],
   ["Deadline", "Deadline"],
+  ["Priority", "Priority"],
   ["StarredRecently", "Starred recently"],
   ["Title", "Title"],
 ];
@@ -62,6 +63,7 @@ const STARRED_SORTS: [SortMode, string][] = [
   ["StarredRecently", "Starred recently"],
   ["Date", "Date"],
   ["Deadline", "Deadline"],
+  ["Priority", "Priority"],
   ["Title", "Title"],
 ];
 

@@ -3,7 +3,7 @@ import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
-import { neighbourRow, successorRow } from "../keyboard/focus";
+import { neighbourRow, requestFocus, successorRow, useRestoreFocus } from "../keyboard/focus";
 import { completedLabel, nextLabel, todayYmd } from "../lib/dateLabels";
 import type { ListName } from "../lib/listKey";
 import type { MoveAction } from "../lib/moves";
@@ -57,6 +57,8 @@ export type RowActions = {
   move?(id: string, action: MoveAction): void;
 };
 
+const PRIORITY_KEYS: Record<string, string | null> = { 1: "H", 2: "M", 3: "L", 0: null };
+
 const stop = (e: MouseEvent) => e.stopPropagation();
 
 /** The held copy's check growing into its circle (keyframes in TaskRow.css). */
@@ -68,6 +70,9 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
   const run = useRun();
   const snack = useSnack();
   const { hold, release } = useHold();
+  const box = useRef<HTMLElement | null>(null);
+  // On a list's card `SortableRow` does this too, for rows that move without being drawn again.
+  useRestoreFocus(item.id, () => box.current);
   const now = new Date();
   // A held copy keeps the open row's look (and height), only its circle is checked.
   const done = item.completed && !held;
@@ -106,6 +111,10 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
 
   const setStar = (starred: boolean) => void run({ UpdateTask: { id: item.id, patch: { starred } } });
   const toggleStar = () => setStar(!item.starred);
+
+  const setPriority = (priority: string | null) => {
+    if (priority !== item.priority) void run({ UpdateTask: { id: item.id, patch: { priority } } });
+  };
 
   const remove = async () => {
     if ((await run({ DeleteTask: { id: item.id } })) !== undefined) snack("Task deleted", { undo: true });
@@ -160,6 +169,14 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
         return act(() => setStar(true));
       case "-":
         return act(() => setStar(false));
+      case "1":
+      case "2":
+      case "3":
+      case "0":
+        return act(() => {
+          requestFocus(item.id); // sorted by priority, the row moves
+          setPriority(PRIORITY_KEYS[e.key] ?? null);
+        });
       case ".":
       case "v":
       case "V":
@@ -171,6 +188,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
 
   return (
     <Box
+      ref={box}
       role="listitem"
       data-testid="task-row"
       data-depth={depth}
@@ -279,7 +297,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
       ) : (
         <>
           {actions && lists && (
-            <TaskMenu item={item} isSubtask={depth === 1 || item.parent !== null} canMoveTop={canMoveTop} lists={lists} now={now} tz={tz} onAddSubtask={actions.addSubtask && (() => actions.addSubtask?.(item.id))} onDelete={() => void remove()} />
+            <TaskMenu item={item} isSubtask={depth === 1 || item.parent !== null} canMoveTop={canMoveTop} lists={lists} now={now} tz={tz} onAddSubtask={actions.addSubtask && (() => actions.addSubtask?.(item.id))} onPriority={setPriority} onDelete={() => void remove()} />
           )}
         <IconButton
           size="small"

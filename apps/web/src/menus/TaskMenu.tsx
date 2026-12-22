@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Box, Divider, IconButton, ListItemIcon, Menu, MenuItem } from "@mui/material";
+import { Box, Divider, IconButton, ListItemIcon, Menu, MenuItem, Typography } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { ListKey } from "../core/generated/ListKey";
 import type { TaskItem } from "../core/generated/TaskItem";
@@ -8,6 +8,7 @@ import { DeadlinePicker } from "../dialogs/DeadlinePicker";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { type ListName, listId } from "../lib/listKey";
 import { topOf, unindentOf } from "../lib/moves";
+import { PRIORITIES, isOwnPriority, priorityLabel } from "../lib/priority";
 import { useEngine } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { useHideUndo, useSnack } from "../tasks/Snackbar";
@@ -22,13 +23,14 @@ type Props = {
   tz: string;
   /** Absent where subtasks can't be added here (search, the agenda). */
   onAddSubtask?(): void;
+  onPriority(priority: string | null): void;
   onDelete(): void;
 };
 
 const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
 
 /** The ⋮ menu of a task row. Items follow the task: no deadline or subtask for a repeating task, etc. */
-export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSubtask, onDelete }: Props) {
+export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSubtask, onPriority, onDelete }: Props) {
   const engine = useEngine();
   const run = useRun();
   const snack = useSnack();
@@ -37,6 +39,7 @@ export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSub
   const [deadlineAt, setDeadlineAt] = useState<HTMLElement | null>(null);
   const [newList, setNewList] = useState(false);
   const repeating = item.repeat !== null;
+  const priorities: (string | null)[] = [...PRIORITIES.map(([p]) => p), ...(item.priority !== null && isOwnPriority(item.priority) ? [item.priority] : []), null];
   const close = () => setAnchor(null);
 
   const moveTo = async (key: ListKey, name: string) => {
@@ -120,6 +123,26 @@ export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSub
           <ListItemIcon sx={{ minWidth: 32 }}><Icon name="delete" size={20} /></ListItemIcon>
           Delete
         </MenuItem>
+        <Divider />
+        <Typography sx={{ px: 2, py: 0.5, fontSize: 12, color: "text.secondary" }}>Priority</Typography>
+        {priorities.map((p) => {
+          const current = p === item.priority;
+          return (
+            <MenuItem
+              key={p}
+              role="menuitemradio"
+              aria-checked={current}
+              onClick={() => {
+                close();
+                if (!current) onPriority(p);
+              }}
+            >
+              <ListItemIcon sx={(t) => ({ minWidth: 32, color: p === null ? undefined : t.custom.priority[p] })}>{p !== null && <Icon name="flag" fill={!isOwnPriority(p)} size={20} />}</ListItemIcon>
+              <Box component="span" sx={{ flex: 1, mr: 2, maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis" }}>{priorityLabel(p)}</Box>
+              {current && <Icon name="check" size={20} />}
+            </MenuItem>
+          );
+        })}
         <Divider />
         {lists.map((l) => {
           const current = listId(l.key) === listId(item.list);

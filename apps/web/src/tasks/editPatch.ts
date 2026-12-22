@@ -10,5 +10,6 @@ export function editPatch(v: EditorValues, base: EditorValues): TaskPatch {
   if (v.deadline !== base.deadline) patch.deadline = v.deadline;
   if (JSON.stringify(v.repeat) !== JSON.stringify(base.repeat)) patch.repeat = v.repeat;
   if (v.nag !== base.nag) patch.nag = v.nag;
+  if (v.priority !== base.priority) patch.priority = v.priority;
   return patch;
 }

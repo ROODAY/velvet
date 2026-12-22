@@ -8,6 +8,7 @@ import { Icon } from "../app/Icon";
 import { addDays, todayYmd } from "../lib/dateLabels";
 import { MOTION, reducedMotion } from "../lib/motion";
 import { type ListName, listId } from "../lib/listKey";
+import { PRIORITIES, isOwnPriority } from "../lib/priority";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
 import { checkRepeat } from "../dialogs/checkRepeat";
@@ -21,7 +22,7 @@ import { DateChip, DeadlineChip } from "./DateChip";
 export type SaveHow = "close" | "chain" | "subtask";
 
 /** `list` is the one chosen from `lists`, or null when the editor offers none. */
-export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null };
+export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null; priority: string | null };
 
 type Props = {
   /** The task being edited; absent when adding. */
@@ -45,17 +46,20 @@ type Props = {
 
 const sameWhen = (a: When | null, b: When | null) => JSON.stringify(a) === JSON.stringify(b);
 
-const quickChipSx = (selected: boolean) =>
+const quickChipSx = (selected: boolean, colour = "primary.main") =>
   ({
     height: 24,
     px: 1.25,
     borderRadius: 3,
     border: "1px solid",
-    borderColor: selected ? "primary.main" : "divider",
-    color: selected ? "primary.main" : "text.primary",
+    borderColor: selected ? colour : "divider",
+    color: selected ? colour : "text.primary",
     fontSize: 12,
     fontWeight: 500,
   }) as const;
+
+/** The Priority row's choices, by their stored values. One of the user's own is added while the task has it. */
+const PRIORITY_CHOICES: [string | null, string][] = [[null, "None"], ...[...PRIORITIES].reverse()];
 
 const circleSx = { width: 20, height: 20, mt: 0.25, borderRadius: "50%", border: "2px solid", borderColor: "text.secondary", flexShrink: 0, boxSizing: "border-box" } as const;
 
@@ -70,6 +74,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     repeat: initial?.repeat ?? null,
     nag: initial?.nag ?? null,
     list: pick?.first ?? null,
+    priority: initial?.priority ?? null,
   }));
   const [values, setValues] = useState<EditorValues>(base);
   const engine = useEngine();
@@ -173,6 +178,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   // Links work in an opened task, not in one being added.
   const titleLinks = linkProps(values.title, initial !== undefined);
   const detailsLinks = linkProps(values.details, initial !== undefined);
+  const priorities = values.priority !== null && isOwnPriority(values.priority) ? [...PRIORITY_CHOICES, [values.priority, values.priority] as const] : PRIORITY_CHOICES;
   const customWhen = values.when !== null && !sameWhen(values.when, todayWhen) && !sameWhen(values.when, tomorrowWhen);
 
   // The outer box is the one that slides open.
@@ -289,6 +295,27 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
                 </span>
               )
             )}
+          </Box>
+          <Box role="group" aria-label="Priority" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.75, mt: 1, color: "text.secondary" }}>
+            <Icon name="flag" size={16} />
+            {priorities.map(([value, label]) => {
+              const selected = values.priority === value;
+              return (
+                <ButtonBase
+                  key={label}
+                  aria-pressed={selected}
+                  onClick={() => {
+                    set({ priority: value });
+                    titleInput.current?.focus(); // so Enter still saves
+                  }}
+                  sx={(t) => ({ ...quickChipSx(selected, value === null ? undefined : (t.custom.priority[value] ?? "text.secondary")), px: 1, maxWidth: "100%" })}
+                >
+                  <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {label}
+                  </Box>
+                </ButtonBase>
+              );
+            })}
           </Box>
         </Box>
         <DateTimePicker
