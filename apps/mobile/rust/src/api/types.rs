@@ -131,6 +131,8 @@ impl From<core::SortMode> for SortModeDto {
             core::SortMode::Deadline => SortModeDto::Deadline,
             core::SortMode::StarredRecently => SortModeDto::StarredRecently,
             core::SortMode::Title => SortModeDto::Title,
+            // Not in the app yet.
+            core::SortMode::Priority => SortModeDto::MyOrder,
         }
     }
 }
@@ -462,6 +464,8 @@ impl From<core::Heading> for HeadingDto {
             core::Heading::On(d) => HeadingDto::On(d.to_string()),
             core::Heading::NoDate => HeadingDto::NoDate,
             core::Heading::NoDeadline => HeadingDto::NoDeadline,
+            // Not in the app yet.
+            core::Heading::Priority(_) => HeadingDto::NoDate,
         }
     }
 }

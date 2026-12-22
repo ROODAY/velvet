@@ -261,6 +261,7 @@ impl SortMode {
             SortMode::Deadline => "deadline",
             SortMode::StarredRecently => "starred_recently",
             SortMode::Title => "title",
+            SortMode::Priority => "priority",
         }
     }
 
@@ -270,6 +271,7 @@ impl SortMode {
             "date" => SortMode::Date,
             "deadline" => SortMode::Deadline,
             "title" => SortMode::Title,
+            "priority" => SortMode::Priority,
             "starred_recently" => SortMode::StarredRecently,
             _ => SortMode::MyOrder,
         }
@@ -427,6 +429,7 @@ mod tests {
             SortMode::Deadline,
             SortMode::StarredRecently,
             SortMode::Title,
+            SortMode::Priority,
         ] {
             assert_eq!(SortMode::parse(m.as_str()), m);
         }

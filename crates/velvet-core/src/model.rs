@@ -30,6 +30,7 @@ pub enum SortMode {
     Deadline,
     StarredRecently,
     Title,
+    Priority,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -212,12 +213,12 @@ pub struct TaskNode {
     /// The task has a subtask that isn't deleted (open or completed, in any
     /// list), so it can't repeat.
     pub has_subtasks: bool,
-    /// Set on the first node of each date group, when the list is sorted by
-    /// date or deadline; `None` otherwise.
+    /// Set on the first node of each group, when the list is sorted by date,
+    /// deadline or priority; `None` otherwise.
     pub heading: Option<Heading>,
 }
 
-/// A date group of a list sorted by date or deadline.
+/// A group of a list sorted by date, deadline or priority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum Heading {
@@ -227,6 +228,9 @@ pub enum Heading {
     On(NaiveDate),
     NoDate,
     NoDeadline,
+    /// The priority as stored (`H`, `M`, `L` or a value of the user's own);
+    /// `None` is No priority.
+    Priority(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

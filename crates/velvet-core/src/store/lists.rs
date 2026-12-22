@@ -359,7 +359,7 @@ impl<S: Storage> Store<S> {
 #[cfg(test)]
 mod tests {
     use crate::error::VelvetError;
-    use crate::keys::PROJECT;
+    use crate::keys::{LIST_NAME, META_UUID, MY_TASKS_NAME, PROJECT, SORT, STARRED_SORT};
     use crate::model::*;
     use crate::record::write_task_fields;
     use crate::store::Store;
@@ -503,6 +503,54 @@ mod tests {
         // The stored project key is the new name.
         let d = s.load_data(a.0).await.unwrap().unwrap();
         assert_eq!(d.get(PROJECT), Some("House"));
+    }
+
+    /// What this version does with a sort from a later one, as 0.12.0 does with
+    /// `priority`: it shows My order, and only a sort chosen here replaces it.
+    #[tokio::test]
+    async fn an_unknown_sort_survives_a_rename_and_a_move() {
+        let mut s = mem_store(TZ).await;
+        let work = s.create_list("Work").await.unwrap();
+        s.create_list("Home").await.unwrap();
+        let uuid = s
+            .index()
+            .lists
+            .values()
+            .find(|l| l.name == "Work")
+            .unwrap()
+            .uuid;
+        for id in [uuid, META_UUID] {
+            let mut ops = s.begin();
+            let mut data = s.load_data(id).await.unwrap().unwrap();
+            data.update(SORT, Some("by_mood".into()), &mut ops);
+            if id == META_UUID {
+                data.update(STARRED_SORT, Some("by_mood".into()), &mut ops);
+            }
+            s.commit(ops).await.unwrap();
+        }
+        assert_eq!(s.resolve_list(&work).unwrap().sort, SortMode::MyOrder);
+
+        let job = s.rename_list(&work, "Job").await.unwrap();
+        s.move_list(&job, 2).await.unwrap();
+        s.rename_list(&ListKey::MyTasks, "Inbox").await.unwrap();
+        s.move_list(&ListKey::MyTasks, 1).await.unwrap();
+        let list = s.load_data(uuid).await.unwrap().unwrap();
+        assert_eq!(list.get(LIST_NAME), Some("Job"));
+        assert_eq!(list.get(SORT), Some("by_mood"));
+        let meta = s.load_data(META_UUID).await.unwrap().unwrap();
+        assert_eq!(meta.get(MY_TASKS_NAME), Some("Inbox"));
+        assert_eq!(meta.get(SORT), Some("by_mood"));
+        assert_eq!(meta.get(STARRED_SORT), Some("by_mood"));
+
+        // Signing in rewrites the settings from what this version understood,
+        // so there the sorts go back to the default. Lists keep theirs.
+        let understood = s.index().meta.clone();
+        s.write_meta(&understood).await.unwrap();
+        let meta = s.load_data(META_UUID).await.unwrap().unwrap();
+        assert_eq!(meta.get(SORT), Some("my_order"));
+        assert_eq!(meta.get(STARRED_SORT), None);
+        let list = s.load_data(uuid).await.unwrap().unwrap();
+        assert_eq!(list.get(SORT), Some("by_mood"));
     }
 
     #[tokio::test]
