@@ -93,6 +93,7 @@ mod engine {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
 

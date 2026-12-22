@@ -26,6 +26,7 @@ pub mod store;
 pub mod strength;
 pub mod successor;
 pub mod sync;
+pub mod tags;
 pub mod taskwarrior;
 #[cfg(feature = "ts")]
 pub mod ts;

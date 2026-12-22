@@ -301,6 +301,7 @@ pub(crate) fn item(
         next: next_of(index, t, today),
         nag: t.when.as_ref().and(t.nag),
         priority: t.priority.clone(),
+        tags: t.tags.clone(),
         created: t.entry,
     }
 }
@@ -781,6 +782,7 @@ mod tests {
             google_id: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
     fn list_rec(n: u128, name: &str, order: Option<&str>) -> ListRecord {
@@ -2065,6 +2067,7 @@ mod tests {
             repeat,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         s.add_task(new("below", None)).await.unwrap();
         let id = s.add_task(new("water", Some(daily()))).await.unwrap();
@@ -2097,6 +2100,7 @@ mod tests {
                 repeat: Some(daily()),
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
             .await
             .unwrap();
@@ -2124,6 +2128,7 @@ mod tests {
                 repeat: Some(daily()),
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
             .await
             .unwrap();

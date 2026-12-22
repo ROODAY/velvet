@@ -2305,6 +2305,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
 
@@ -3924,6 +3925,7 @@ mod wasm_tests {
                 repeat: None,
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
         };
         let e = Engine::open_indexeddb(&name, cfg()).await.unwrap();
@@ -3961,6 +3963,7 @@ mod wasm_tests {
                 repeat: None,
                 nag: None,
                 priority: None,
+                tags: vec![],
             }))
             .await
             .unwrap();

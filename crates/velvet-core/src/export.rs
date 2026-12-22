@@ -52,6 +52,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         let a = s.add_task(mk("keep")).await.unwrap();
         let b = s.add_task(mk("gone")).await.unwrap();

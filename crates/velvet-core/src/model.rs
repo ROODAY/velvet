@@ -120,6 +120,9 @@ pub struct TaskRecord {
     pub nag: Option<u32>,
     /// Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
     pub priority: Option<String>,
+    /// Its tags (Taskwarrior's `tag_<name>` keys) in alphabetical order,
+    /// without `starred`, which is the star.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,6 +196,8 @@ pub struct TaskItem {
     pub nag: Option<u32>,
     /// Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
     pub priority: Option<String>,
+    /// In alphabetical order, without `starred`, which is the star.
+    pub tags: Vec<String>,
     pub created: Option<DateTime<Utc>>,
 }
 
@@ -311,6 +316,10 @@ pub struct NewTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub priority: Option<String>,
+    /// See [`crate::tags::check_tag`] for the names it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub tags: Vec<String>,
 }
 
 /// Tri-state over JSON: absent = unchanged (`None`), `null` = clear
@@ -372,6 +381,15 @@ pub struct TaskPatch {
     )]
     #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<String>"))]
     pub priority: Option<Option<String>>,
+    /// Tags to add; one the task has already is left alone. Only the tags named
+    /// here and in `remove_tags` change, so another device's changes stay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub add_tags: Vec<String>,
+    /// Tags to remove, as the task has them; others are left alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub remove_tags: Vec<String>,
 }
 
 /// `after == None` means first position.

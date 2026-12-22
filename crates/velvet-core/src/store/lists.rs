@@ -419,6 +419,7 @@ mod tests {
             google_id: None,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         write_task_fields(&mut data, &rec, None, TZ, &mut ops);
         store.commit(ops).await.unwrap();

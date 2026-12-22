@@ -115,6 +115,7 @@ fn new_task(list: ListKey, title: &str) -> NewTask {
         repeat: None,
         nag: None,
         priority: None,
+        tags: vec![],
     }
 }
 

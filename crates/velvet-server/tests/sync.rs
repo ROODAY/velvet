@@ -454,6 +454,7 @@ fn new_task(title: &str) -> NewTask {
         repeat: None,
         nag: None,
         priority: None,
+        tags: vec![],
     }
 }
 

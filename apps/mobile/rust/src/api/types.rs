@@ -420,6 +420,8 @@ impl TryFrom<TaskItemDto> for core::TaskItem {
             next: opt(t.next, core::When::try_from)?,
             nag: t.nag,
             priority: t.priority,
+            // Not in the app yet.
+            tags: vec![],
             created: opt(t.created, instant)?,
         })
     }
@@ -814,6 +816,7 @@ impl TryFrom<NewTaskDto> for core::model::NewTask {
             nag: n.nag,
             // Not in the app yet.
             priority: None,
+            tags: vec![],
         })
     }
 }
@@ -909,6 +912,7 @@ impl TryFrom<TaskPatchDto> for core::TaskPatch {
             },
             // Not in the app yet.
             priority: None,
+            ..core::TaskPatch::default()
         })
     }
 }

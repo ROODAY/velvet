@@ -727,6 +727,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 repeat: repeat.map(|r| RepeatRule::from_rrule(&r, tz)).transpose()?,
                 nag,
                 priority,
+                tags: vec![],
             }))
             .await?;
             report(out, "added")?;
@@ -782,6 +783,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 } else {
                     priority.map(Some)
                 },
+                ..TaskPatch::default()
             };
             report(exec(Command::UpdateTask { id, patch }).await?, "updated")?;
         }

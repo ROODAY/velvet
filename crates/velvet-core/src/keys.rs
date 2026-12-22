@@ -15,6 +15,8 @@ pub const END: &str = "end";
 pub const ENTRY: &str = "entry";
 /// When the record last changed (unix seconds); written with every command.
 pub const MODIFIED: &str = "modified";
+/// A tag of a task is the key `tag_<name>` ([`crate::tags`]).
+pub const TAG_PREFIX: &str = "tag_";
 pub const TAG_STARRED: &str = "tag_starred";
 
 pub const DETAILS: &str = "velvet_details";

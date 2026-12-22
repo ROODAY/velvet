@@ -882,6 +882,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         let (old, recent) = (
             s.add_task(new("old")).await.unwrap(),
@@ -1079,6 +1080,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
 
@@ -1417,6 +1419,7 @@ mod tests {
                 repeat: None,
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
             .await
             .unwrap();
@@ -2291,6 +2294,7 @@ mod tests {
                 repeat: None,
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
             .await
             .unwrap();
