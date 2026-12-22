@@ -159,15 +159,18 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   // with the rows drawn last time. `open` itself stays what the keyboard, the tab stop and the count go by.
   // Only the holds that touch this card's rows draw it again (`HeldStore.select`).
   const store = useHeldStore();
-  const [merged, setMerged] = useState(() => ({ open, held: store.get(), rows: withHeld(store.lastRows.get(cid) ?? [], open, store.get()) }));
+  // Starred also keeps the task being edited when it isn't starred any more: what was typed in it isn't lost.
+  const [merged, setMerged] = useState(() => ({ open, held: store.get(), edited: null as string | null, rows: withHeld(store.lastRows.get(cid) ?? [], open, store.get()) }));
   const prevIds = useMemo(() => idsOf(merged.rows), [merged.rows]);
   const openIds = useMemo(() => idsOf(open), [open]);
   const selected = useRef<ReadonlyMap<string, Held>>(merged.held);
   const held = useSyncExternalStore(store.subscribe, () => (selected.current = store.select(prevIds, openIds, selected.current)));
   let rows = merged.rows;
-  if (merged.open !== open || merged.held !== held) {
-    rows = withHeld(merged.rows, open, held);
-    setMerged({ open, held, rows });
+  const edited = starred && editing?.kind === "edit" ? editing.id : null;
+  if (merged.open !== open || merged.held !== held || merged.edited !== edited) {
+    const item = merged.rows.find((n) => n.task.id === edited)?.task;
+    rows = withHeld(merged.rows, open, item ? new Map(held).set(item.id, { item, until: 0, successor: null }) : held);
+    setMerged({ open, held, edited, rows });
   }
   useLayoutEffect(() => {
     store.lastRows.set(cid, rows);

@@ -8,8 +8,8 @@ import { Icon } from "../app/Icon";
 import { addDays, todayYmd } from "../lib/dateLabels";
 import { MOTION, reducedMotion } from "../lib/motion";
 import { type ListName, listId } from "../lib/listKey";
-import { PRIORITIES, isOwnPriority } from "../lib/priority";
-import { sortTags } from "../lib/tags";
+import { PRIORITIES, isOwnPriority, priorityColour } from "../lib/priority";
+import { followChange, sortTags, undoChange, type TagChange } from "../lib/tags";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { EditTagsDialog } from "../dialogs/EditTagsDialog";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
@@ -17,6 +17,7 @@ import { TagPicker } from "../dialogs/TagPicker";
 import { checkRepeat } from "../dialogs/checkRepeat";
 import { useEngine } from "../state/EngineProvider";
 import { linkProps } from "./LinkLayer";
+import { editorOpened } from "./openEditors";
 import { repeatBlocked } from "./repeatBlocked";
 import { repeatLine } from "./repeatText";
 import { DateChip, DeadlineChip } from "./DateChip";
@@ -94,6 +95,8 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   const slide = useRef<Animation | null>(null);
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
+  /** The last save (false: it failed), or that there was nothing to save. */
+  const saved = useRef(Promise.resolve(true));
 
   // The document listener is installed once, so it reads the latest state and callbacks via a ref.
   const latest = useRef({ values, base, onSave, onCancel });
@@ -109,14 +112,16 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     if (title === "") {
       if (how !== "close") return; // Enter on an empty title does nothing
       finished.current = true;
+      saved.current = Promise.resolve(true);
       cancel();
       return;
     }
     finished.current = true;
     setSaving(how);
-    void save({ ...v, title }, how, base).then((ok) => {
+    saved.current = save({ ...v, title }, how, base).then((ok) => {
       if (!ok) finished.current = false; // keep the editor and the typed text
       setSaving(null);
+      return ok;
     });
   };
 
@@ -162,7 +167,12 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("click", onClick, true);
+    const closed = editorOpened(() => {
+      finish("close"); // does nothing while it saves
+      return saved.current;
+    });
     return () => {
+      closed();
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("click", onClick, true);
     };
@@ -171,11 +181,17 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
 
   // Without a date there is nothing to keep reminding of.
   const set = (patch: Partial<EditorValues>) => setValues((v) => ({ ...v, ...patch, ...(patch.when === null ? { nag: null } : {}) }));
-  /** A tag renamed everywhere, or deleted (null), while the editor is open: in what it opened with too, as the task has that. */
-  const tagChanged = (tag: string, to: string | null) => {
-    const follow = (v: EditorValues): EditorValues => (v.tags.includes(tag) ? { ...v, tags: sortTags([...new Set(v.tags.flatMap((t) => (t !== tag ? [t] : to === null ? [] : [to])))]) } : v);
+  /** A tag renamed or deleted everywhere while the editor is open: in what it opened with too, as the task has that. Returns what an Undo of it does. */
+  const tagChanged = (change: TagChange) => {
+    const { base, values } = latest.current;
+    const follow = (v: EditorValues): EditorValues => ({ ...v, tags: sortTags(followChange(v.tags, change)) });
     setBase(follow);
     setValues(follow);
+    const undo = (before: EditorValues) => (v: EditorValues): EditorValues => ({ ...v, tags: sortTags(undoChange(v.tags, before.tags, change)) });
+    return () => {
+      setBase(undo(base));
+      setValues(undo(values));
+    };
   };
   const today = todayYmd(now, tz);
   const tomorrow = addDays(today, 1);
@@ -315,13 +331,13 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
               const selected = values.priority === value;
               return (
                 <ButtonBase
-                  key={label}
+                  key={JSON.stringify(value)}
                   aria-pressed={selected}
                   onClick={() => {
                     set({ priority: value });
                     titleInput.current?.focus(); // so Enter still saves
                   }}
-                  sx={(t) => ({ ...quickChipSx(selected, value === null ? undefined : (t.custom.priority[value] ?? "text.secondary")), px: 1, maxWidth: "100%" })}
+                  sx={(t) => ({ ...quickChipSx(selected, value === null ? undefined : (priorityColour(t.custom.priority, value) ?? "text.secondary")), px: 1, maxWidth: "100%" })}
                 >
                   <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {label}
@@ -350,6 +366,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
         <TagPicker
           anchorEl={tagsAt}
           tags={values.tags}
+          own={base.tags}
           onToggle={(tag, on) => setValues((v) => ({ ...v, tags: on ? sortTags([...new Set([...v.tags, tag])]) : v.tags.filter((t) => t !== tag) }))}
           onEditTags={() => {
             setTagsAt(null);

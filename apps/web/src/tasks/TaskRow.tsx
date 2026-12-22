@@ -174,7 +174,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
       case "3":
       case "0":
         return act(() => {
-          requestFocus(item.id); // sorted by priority, the row moves
+          requestFocus(item.id, successorRow(row)); // sorted by priority the row moves, filtered by it (search) it can go
           setPriority(PRIORITY_KEYS[e.key] ?? null);
         });
       case ".":

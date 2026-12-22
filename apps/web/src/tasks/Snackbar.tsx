@@ -1,13 +1,15 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { Button, Snackbar as MuiSnackbar, SnackbarContent } from "@mui/material";
 import { useEngine } from "../state/EngineProvider";
 import { undoLast } from "../state/undo";
 
 type Toast = { id: number; message: string; undo: boolean; open: boolean };
-type ShowSnack = (message: string, opts?: { undo?: boolean }) => void;
+/** `onUndone`: called when the change the Undo button is for was undone, with the button or Ctrl+Z. */
+type ShowSnack = (message: string, opts?: { undo?: boolean; onUndone?(): void }) => void;
 
 const SnackContext = createContext<ShowSnack | null>(null);
 const HideUndoContext = createContext<(() => void) | null>(null);
+const UndoContext = createContext<((done?: string) => void) | null>(null);
 
 const AUTO_HIDE_MS = 5000;
 /** For a long message (what a key change left out): time to read it. */
@@ -30,26 +32,44 @@ export function useHideUndo(): () => void {
   return hide;
 }
 
+/** Undoes the last change, and says `done` if given (`undoLast`). */
+export function useUndo(): (done?: string) => void {
+  const undo = useContext(UndoContext);
+  if (!undo) throw new Error("useUndo must be used inside SnackProvider");
+  return undo;
+}
+
 export function SnackProvider({ children }: { children: ReactNode }) {
   const engine = useEngine();
   const [toast, setToast] = useState<Toast | null>(null);
 
+  /** The newest command's, until the next one (`hideUndo`): Ctrl+Z works after the snackbar has gone. */
+  const onUndone = useRef<(() => void) | undefined>(undefined);
+
   const show = useCallback<ShowSnack>((message, opts) => {
+    if (opts?.undo) onUndone.current = opts.onUndone;
     setToast((t) => ({ id: (t?.id ?? 0) + 1, message, undo: opts?.undo ?? false, open: true }));
   }, []);
   const close = () => setToast((t) => t && { ...t, open: false });
-  const hideUndo = useCallback(() => setToast((t) => (t?.undo && t.open ? { ...t, open: false } : t)), []);
-
-  const undo = () => {
-    // While it fades out, a second click would undo an older command.
-    if (!toast?.open) return;
-    close();
-    if (engine) void undoLast(engine, show);
-  };
+  const hideUndo = useCallback(() => {
+    onUndone.current = undefined;
+    setToast((t) => (t?.undo && t.open ? { ...t, open: false } : t));
+  }, []);
+  const undo = useCallback(
+    (done?: string) => {
+      if (!engine) return;
+      const then = onUndone.current;
+      hideUndo();
+      void undoLast(engine, show, done).then((undone) => undone && then?.());
+    },
+    [engine, show, hideUndo],
+  );
 
   return (
     <SnackContext value={show}>
-      <HideUndoContext value={hideUndo}>{children}</HideUndoContext>
+      <HideUndoContext value={hideUndo}>
+        <UndoContext value={undo}>{children}</UndoContext>
+      </HideUndoContext>
       <MuiSnackbar
         // A new id remounts the snackbar so its timer restarts for the replacement message.
         key={toast?.id}
@@ -67,7 +87,8 @@ export function SnackProvider({ children }: { children: ReactNode }) {
           message={toast?.message}
           action={
             toast?.undo ? (
-              <Button size="small" onClick={undo} sx={(t) => ({ color: t.palette.mode === "dark" ? "#6d28d9" : "#a78bfa", textTransform: "none", fontWeight: 500 })}>
+              // While it fades out, a second click would undo an older command.
+              <Button size="small" onClick={() => toast.open && undo()} sx={(t) => ({ color: t.palette.mode === "dark" ? "#6d28d9" : "#a78bfa", textTransform: "none", fontWeight: 500 })}>
                 Undo
               </Button>
             ) : undefined

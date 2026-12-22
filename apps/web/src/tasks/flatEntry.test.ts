@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { Held } from "../motion/held";
-import { type FlatEntry, flatRow, withHeldRows } from "./flatEntry";
+import { type FlatEntry, flatRow, withEditedRow, withHeldRows } from "./flatEntry";
 
 const item = (id: string, extra: Partial<TaskItem> = {}): TaskItem => ({
   id,
@@ -76,5 +76,26 @@ describe("withHeldRows", () => {
     const once = withHeldRows([row("a"), row("b")], [row("a")], h);
     const twice = withHeldRows(once, [row("a")], h);
     expect(twice[1]).toBe(once[1]);
+  });
+});
+
+describe("withEditedRow", () => {
+  const prev = [group("A"), row("a"), row("b"), group("B"), row("c")];
+  it("returns next itself while the row is there, and when none is edited", () => {
+    const next = [group("A"), row("b")];
+    expect(withEditedRow(prev, next, "b")).toBe(next);
+    expect(withEditedRow(prev, next, null)).toBe(next);
+  });
+  it("puts the row back where it was, not as a checked copy", () => {
+    expect(shape(withEditedRow(prev, [group("A"), row("a"), group("B"), row("c")], "b"))).toEqual(["group:A", "a", "b", "group:B", "c"]);
+  });
+  it("brings back the heading it was under", () => {
+    expect(shape(withEditedRow(prev, [group("A"), row("a")], "c"))).toEqual(["group:A", "a", "group:B", "c"]);
+    expect(shape(withEditedRow(prev, [group("B"), row("c")], "b"))).toEqual(["group:A", "b", "group:B", "c"]);
+    expect(shape(withEditedRow(prev, [], "b"))).toEqual(["group:A", "b"]);
+  });
+  it("goes by the row, not its task, and stands in for a note", () => {
+    expect(shape(withEditedRow([row("x", "date:x"), row("x", "deadline:x")], [row("x", "deadline:x")], "date:x"))).toEqual(["date:x", "deadline:x"]);
+    expect(shape(withEditedRow([group("Today"), row("a")], [group("Today"), note("none")], "a"))).toEqual(["group:Today", "a"]);
   });
 });

@@ -1,7 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { useEngine } from "../state/EngineProvider";
-import { undoLast } from "../state/undo";
-import { useHideUndo, useSnack } from "../tasks/Snackbar";
+import { useUndo } from "../tasks/Snackbar";
 import { SEARCH_FIELD_ID, closeSearch, leaveEditor, openSearch } from "../search/search";
 import { focusMainPanel, isTextEntry } from "./focus";
 import { isSearchKey } from "./platform";
@@ -10,12 +8,10 @@ type Props = { onCreate(): void; onNewList(): void; onShortcuts(): void };
 
 /** Application-wide shortcuts. Rows and list headers handle their own keys (TaskRow, ListCard). */
 export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
-  const engine = useEngine();
-  const snack = useSnack();
-  const hideUndo = useHideUndo();
-  const latest = useRef({ onCreate, onNewList, onShortcuts, engine, snack, hideUndo });
+  const undo = useUndo();
+  const latest = useRef({ onCreate, onNewList, onShortcuts, undo });
   useLayoutEffect(() => {
-    latest.current = { onCreate, onNewList, onShortcuts, engine, snack, hideUndo };
+    latest.current = { onCreate, onNewList, onShortcuts, undo };
   });
 
   useEffect(() => {
@@ -36,7 +32,7 @@ export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
         return;
       }
       if (isTextEntry(e.target)) return;
-      const { onCreate, onNewList, onShortcuts, engine, snack, hideUndo } = latest.current;
+      const { onCreate, onNewList, onShortcuts, undo } = latest.current;
       if (!mod && !e.altKey && !e.shiftKey && e.key === "Escape" && location.pathname === "/search") {
         // An editor open there, the focus tabbed out of it: Esc leaves the editor first (saving), as in it.
         if (!leaveEditor()) closeSearch();
@@ -45,10 +41,8 @@ export function GlobalShortcuts({ onCreate, onNewList, onShortcuts }: Props) {
         onShortcuts();
       } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        if (!engine) return;
-        hideUndo();
         // The change may be in a list out of sight, so success is said too.
-        void undoLast(engine, snack, "Undone");
+        undo("Undone");
       } else if (mod && e.altKey && e.code === "Comma") {
         e.preventDefault();
         focusMainPanel();

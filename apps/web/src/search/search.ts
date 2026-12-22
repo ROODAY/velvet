@@ -1,5 +1,7 @@
 import { NO_FILTERS, parseRoute, type Route } from "../app/route";
 import { navigate } from "../app/routes";
+import { followChange, undoChange, type TagChange } from "../lib/tags";
+import { saveEditors } from "../tasks/openEditors";
 
 /** The search field's id: Ctrl+F focuses it, and leaves the key to the browser while it has focus. */
 export const SEARCH_FIELD_ID = "velvet-search";
@@ -20,21 +22,26 @@ export function openSearch(): void {
 
 /**
  * Opens search with `tag` as its filter. In search already, it takes the place of the tags filtered by; the text and the
- * other filters stay. An open editor saves first, as Esc in it does.
+ * other filters stay. An open editor saves first, as Esc in it does; when it can't, nothing else happens.
  */
-export function searchTag(tag: string): void {
-  leaveEditor();
+export async function searchTag(tag: string): Promise<void> {
+  if (!(await saveEditors())) return;
   const now = currentSearch();
   if (now) navigate({ ...now, filters: { ...now.filters, tags: [tag] } }, { replace: true });
   else navigate({ page: "search", text: "", filters: { ...NO_FILTERS, tags: [tag] } }, { state: OPENED_HERE });
 }
 
-/** A tag was renamed to `to` here, or deleted (null): search's filter follows it, or drops it. */
-export function followTag(tag: string, to: string | null): void {
-  const now = currentSearch();
-  if (!now?.filters.tags?.includes(tag)) return;
-  const tags = [...new Set(now.filters.tags.flatMap((t) => (t !== tag ? [t] : to === null ? [] : [to])))];
-  navigate({ ...now, filters: { ...now.filters, tags: tags.length > 0 ? tags : null } }, { replace: true });
+/** A tag was renamed or deleted here: search's filter follows it, or drops it. Returns what an Undo of the change does to the filter. */
+export function followTag(change: TagChange): () => void {
+  const update = (next: (tags: string[]) => string[]) => {
+    const now = currentSearch();
+    if (!now) return;
+    const tags = next(now.filters.tags ?? []);
+    navigate({ ...now, filters: { ...now.filters, tags: tags.length > 0 ? tags : null } }, { replace: true });
+  };
+  const before = currentSearch()?.filters.tags ?? [];
+  update((tags) => followChange(tags, change));
+  return () => update((tags) => undoChange(tags, before, change));
 }
 
 /**

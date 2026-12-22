@@ -36,17 +36,16 @@ export function SearchPage({ text, filters, lists }: { text: string; filters: Se
     [data],
   );
 
-  if (blank || !data) return null;
-  const none = data.groups.length === 0;
   return (
     <FlatCard
       title="Search results"
+      blank={blank || !data}
       entries={entries}
       lists={names}
       today={todayYmd(new Date(), tz)}
       tz={tz}
       footer={
-        none && (
+        data?.groups.length === 0 && (
           <Box data-testid="no-results" sx={{ px: 2, pt: 1, pb: 2, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 1 }}>
             <Typography sx={{ fontSize: 14 }}>No tasks match</Typography>
             {data.more_in_completed && (

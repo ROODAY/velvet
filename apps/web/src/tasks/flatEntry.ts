@@ -34,6 +34,22 @@ export const flatRow = (key: string, hit: { task: TaskItem; has_subtasks: boolea
 });
 
 /**
+ * `next` with the row `key`, being edited, put back where it was in `prev` when it is missing (its task changed, and
+ * isn't found any more): what was typed in it isn't lost. After the nearest earlier entry of `prev` that is still there,
+ * with the heading it was under if that is gone too; a note ("Nothing today") waits.
+ */
+export function withEditedRow(prev: readonly FlatEntry[], next: FlatEntry[], key: string | null): FlatEntry[] {
+  if (key === null || next.some((e) => e.key === key)) return next;
+  const at = prev.findIndex((e) => e.key === key);
+  if (at < 0) return next;
+  const inNext = new Map(next.map((e, i) => [e.key, i]));
+  const anchor = prev.slice(0, at).findLastIndex((e) => inNext.has(e.key));
+  const heading = prev.slice(anchor + 1, at).findLast((e) => e.kind === "group" || e.kind === "day");
+  const i = anchor < 0 ? 0 : inNext.get(prev[anchor]!.key)! + 1;
+  return [...next.slice(0, i), ...(heading ? [heading] : []), prev[at]!, ...next.slice(next[i]?.kind === "note" ? i + 1 : i)];
+}
+
+/**
  * `next` with the rows of held tasks that are missing from it put back where they were in `prev` (after the nearest
  * earlier entry of `prev` that is still there), as checked copies: every row of the task (the agenda's two), and rows of
  * subtasks it completed with it. A heading a copy was under comes back with it, and a note shown in the copies' place

@@ -1,10 +1,11 @@
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 
 /** A keyboard move that re-parents or re-orders an element loses its focus; this gives it back once it re-renders. */
-let pending: { key: string; until: number } | null = null;
+let pending: { key: string; until: number; next: HTMLElement | null } | null = null;
 
-export function requestFocus(key: string): void {
-  pending = { key, until: Date.now() + 3000 };
+/** `next` takes the focus instead when the element goes away. */
+export function requestFocus(key: string, next: HTMLElement | null = null): void {
+  pending = { key, until: Date.now() + 3000, next };
 }
 
 /**
@@ -23,6 +24,15 @@ export function useRestoreFocus(key: string, find: () => HTMLElement | null): vo
       pending = null;
     }
   });
+  // Gone, and not drawn anew elsewhere (which has taken the focus by now).
+  useEffect(
+    () => () => {
+      if (!pending || pending.key !== key || !pending.next) return;
+      if (Date.now() <= pending.until && document.activeElement === document.body) pending.next.focus();
+      pending = null;
+    },
+    [key],
+  );
 }
 
 const rowsOf = (from: Element): HTMLElement[] => {

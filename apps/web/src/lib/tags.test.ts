@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { pickerTags, sortTags, typedTag } from "./tags";
+import { followChange, pickerTags, sortTags, typedTag, undoChange } from "./tags";
 
 const tag = (name: string, open_count = 1) => ({ name, open_count, total_count: open_count + 1 });
 
 describe("typedTag", () => {
-  it("drops a # typed first, and turns spaces into - while typing", () => {
-    for (const [typed, tag] of [["#errand", "errand"], ["##a", "a"], [" # a", "a"], ["two words", "two-words"], ["two ", "two-"], ["two- ", "two-"], ["two   words", "two-words"], ["a#b", "a#b"], ["-a", "-a"]]) {
+  it("drops a # typed first, and turns spaces into - once something follows", () => {
+    for (const [typed, tag] of [["#errand", "errand"], ["##a", "a"], [" # a", "a"], ["two words", "two-words"], ["two ", "two "], ["two- ", "two- "], ["two- w", "two-w"], ["two   words", "two-words"], ["a#b", "a#b"], ["-a", "-a"]]) {
       expect(typedTag(typed!)).toBe(tag);
     }
   });
@@ -21,19 +21,44 @@ describe("pickerTags", () => {
   const all = [tag("errand"), tag("Home"), tag("old", 0), tag("phone"), tag("telephone")];
 
   it("lists the tags on open tasks and the task's own, with nothing typed", () => {
-    expect(pickerTags(all, ["fresh"], "")).toEqual({ tags: ["errand", "fresh", "Home", "phone", "telephone"], create: false, first: null });
+    expect(pickerTags(all, ["fresh"], "")).toEqual({ tags: ["errand", "fresh", "Home", "phone", "telephone"], create: false });
     expect(pickerTags(all, ["old"], "").tags).toContain("old");
   });
   it("finds those on completed tasks only when typing", () => {
-    expect(pickerTags(all, [], "ol")).toEqual({ tags: ["old"], create: true, first: "old" });
+    expect(pickerTags(all, [], "ol")).toEqual({ tags: ["old"], create: true });
   });
   it("offers the tag that differs only in case first, then those that start with the text", () => {
-    expect(pickerTags([...all, tag("ahome"), tag("homework")], [], "home")).toEqual({ tags: ["Home", "homework", "ahome"], create: true, first: "Home" });
-    expect(pickerTags([...all, tag("home")], [], "home")).toEqual({ tags: ["home", "Home"], create: false, first: "home" });
+    expect(pickerTags([...all, tag("ahome"), tag("homework")], [], "home")).toEqual({ tags: ["Home", "homework", "ahome"], create: true });
+    expect(pickerTags([...all, tag("home")], [], "home")).toEqual({ tags: ["home", "Home"], create: false });
     expect(pickerTags(all, [], "phone").tags).toEqual(["phone", "telephone"]);
   });
-  it("means a new tag by Enter when the text is only inside another's name", () => {
-    expect(pickerTags(all, [], "one")).toEqual({ tags: ["phone", "telephone"], create: true, first: null });
-    expect(pickerTags(all, [], "garden")).toEqual({ tags: [], create: true, first: null });
+  it("offers a new tag when none has exactly the name", () => {
+    expect(pickerTags(all, [], "one")).toEqual({ tags: ["phone", "telephone"], create: true });
+    expect(pickerTags(all, [], "garden")).toEqual({ tags: [], create: true });
+  });
+});
+
+describe("a tag changed on every task, and its Undo", () => {
+  const rename = { tag: "home", to: "house", merged: false };
+  const merge = { tag: "home", to: "phone", merged: true };
+  const remove = { tag: "home", to: null, merged: false };
+
+  it("follows a rename, a merge and a delete", () => {
+    expect(followChange(["a", "home"], rename)).toEqual(["a", "house"]);
+    expect(followChange(["home", "phone"], merge)).toEqual(["phone"]);
+    expect(followChange(["a", "home"], remove)).toEqual(["a"]);
+    expect(followChange(["a"], rename)).toEqual(["a"]);
+  });
+  it("goes back to what was there before", () => {
+    for (const change of [rename, merge, remove])
+      for (const before of [["a", "home"], ["home", "phone"], ["phone"], []]) expect(undoChange(followChange(before, change), before, change)).toEqual(before);
+  });
+  it("keeps what was added and taken out since, by the names there are again", () => {
+    expect(undoChange(["b", "house"], ["a", "home"], rename)).toEqual(["home", "b"]);
+    expect(undoChange([], ["home"], rename)).toEqual([]);
+    expect(undoChange(["house"], [], rename)).toEqual(["home"]);
+    expect(undoChange([], ["home", "phone"], merge)).toEqual([]);
+    expect(undoChange(["phone"], [], merge)).toEqual(["phone"]);
+    expect(undoChange(["b"], ["home"], remove)).toEqual(["home", "b"]);
   });
 });

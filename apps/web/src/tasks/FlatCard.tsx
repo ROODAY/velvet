@@ -11,7 +11,7 @@ import { DateHeading } from "./DateHeading";
 import { editPatch } from "./editPatch";
 import { TaskEditor, type EditorValues } from "./TaskEditor";
 import { type RowActions, TaskRow } from "./TaskRow";
-import { type FlatEntry, withHeldRows } from "./flatEntry";
+import { type FlatEntry, withEditedRow, withHeldRows } from "./flatEntry";
 import { VirtualRows } from "./VirtualRows";
 
 type Props = {
@@ -24,13 +24,15 @@ type Props = {
   tz: string;
   /** Under the rows (search's "No tasks match"). */
   footer?: ReactNode;
+  /** There is nothing to show, not even that there is nothing: no card, unless an editor is open in it. */
+  blank?: boolean;
 };
 
 /**
  * One wide card of rows from several lists, in an order the card doesn't own (search's results, the agenda): rows
  * complete, star and open their editor as in a list, but nothing is added or dragged here.
  */
-export function FlatCard({ title, entries, lists, today, tz, footer }: Props) {
+export function FlatCard({ title, entries, lists, today, tz, footer, blank = false }: Props) {
   const run = useRun();
   const card = useRef<HTMLElement | null>(null);
   // The row being edited, by its key.
@@ -41,17 +43,18 @@ export function FlatCard({ title, entries, lists, today, tz, footer }: Props) {
   const rows = useMemo(() => entries.flatMap((e) => (e.kind === "row" ? [e] : [])), [entries]);
 
   // The rows drawn: `entries` with the tasks just completed here kept in their places for a moment (`withHeldRows`), as a
-  // list's card keeps them (`ListCard`). `entries` itself stays what the keyboard and the tab stop go by.
+  // list's card keeps them (`ListCard`), and the row being edited as long as it is (`withEditedRow`).
+  // `entries` itself stays what the keyboard and the tab stop go by.
   const store = useHeldStore();
-  const [merged, setMerged] = useState(() => ({ entries, held: store.get(), shown: withHeldRows([], entries, store.get()) }));
+  const [merged, setMerged] = useState(() => ({ entries, held: store.get(), editing, shown: withHeldRows([], entries, store.get()) }));
   const prevIds = useMemo(() => new Set(merged.shown.flatMap((e) => (e.kind === "row" ? [e.item.id] : []))), [merged.shown]);
   const openIds = useMemo(() => new Set(rows.flatMap((r) => (r.item.completed ? [] : [r.item.id]))), [rows]);
   const selected = useRef<ReadonlyMap<string, Held>>(merged.held);
   const held = useSyncExternalStore(store.subscribe, () => (selected.current = store.select(prevIds, openIds, selected.current)));
   let shown = merged.shown;
-  if (merged.entries !== entries || merged.held !== held) {
-    shown = withHeldRows(merged.shown, entries, held);
-    setMerged({ entries, held, shown });
+  if (merged.entries !== entries || merged.held !== held || merged.editing !== editing) {
+    shown = withEditedRow(merged.shown, withHeldRows(merged.shown, entries, held), editing);
+    setMerged({ entries, held, editing, shown });
   }
   useLayoutEffect(() => store.seen(held, openIds), [store, held, openIds]);
   // The row last pressed on: a click doesn't always focus the row before `edit` (a click on its text does).
@@ -140,6 +143,7 @@ export function FlatCard({ title, entries, lists, today, tz, footer }: Props) {
     }
   };
 
+  if (blank && editing === null) return null;
   return (
     <Box
       component="section"

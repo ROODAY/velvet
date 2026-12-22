@@ -234,7 +234,7 @@ export function SearchBar({ text: initial, filters, lists }: { text: string; fil
             <Divider key="divider" />,
             ...priorities.map((p) => (
               <Tick
-                key={`p:${p}`}
+                key={JSON.stringify(p)}
                 checked={filters.priorities?.includes(p) ?? false}
                 label={priorityLabel(p)}
                 onClick={() => {

@@ -11,6 +11,8 @@ type Props = {
   anchorEl: HTMLElement | null;
   /** The tags ticked. */
   tags: string[];
+  /** The task's as saved: listed without a tick too. */
+  own: string[];
   onToggle(tag: string, on: boolean): void;
   onEditTags(): void;
   onClose(): void;
@@ -33,61 +35,65 @@ export function TagPicker({ anchorEl, onClosed, ...rest }: Props) {
   );
 }
 
-const fetchTags = (c: EngineClient) => c.call<TagSummary[]>({ op: "tags" });
+/** The tags to offer. One that breaks the rules (from Taskwarrior) can stay on its tasks, but the core doesn't add it to another. */
+async function fetchTags(c: EngineClient): Promise<TagSummary[]> {
+  const all = await c.call<TagSummary[]>({ op: "tags" });
+  const fine = await Promise.all(all.map(({ name }) => c.call<string>({ op: "checkTag", name }).then((to) => to === name, () => false)));
+  return all.filter((_, i) => fine[i]);
+}
 
 const optionSx = { display: "flex", alignItems: "center", gap: 1.5, minHeight: 36, px: 2, fontSize: 14, cursor: "pointer", "&:hover, &[data-active]": { bgcolor: "action.hover" } } as const;
 const nameSx = { minWidth: 0, overflowWrap: "anywhere" } as const;
 
-function Body({ tags, onToggle, onEditTags, onClose }: Omit<Props, "anchorEl" | "onClosed">) {
+function Body({ tags, own, onToggle, onEditTags, onClose }: Omit<Props, "anchorEl" | "onClosed">) {
   const engine = useEngine();
   const { data: all } = useView(fetchTags);
   const [text, setText] = useState("");
+  const name = text.trimEnd(); // a space typed last isn't part of it
   /** Why the text can't be a tag, in the core's words; the last answer, until the next one. */
   const [refused, setRefused] = useState<string | null>(null);
-  /** The option the arrow keys are on; null: the one Enter means by itself. */
+  /** The option the arrow keys are on; null: Enter means the name typed. */
   const [at, setAt] = useState<number | null>(null);
   const [ownAtOpen] = useState(tags);
   const listId = useId();
   const list = useRef<HTMLElement | null>(null);
 
   // Unticked ones stay listed until the picker closes, even if no other task has them.
-  const shown = pickerTags(all ?? [], [...ownAtOpen, ...tags], text);
+  const shown = pickerTags(all ?? [], [...own, ...ownAtOpen, ...tags], name);
   const canCreate = shown.create && refused === null;
   const count = shown.tags.length + (canCreate ? 1 : 0);
-  const byItself = text === "" ? -1 : shown.first !== null ? 0 : canCreate ? shown.tags.length : -1;
+  const byItself = name === "" ? -1 : !shown.create ? 0 : canCreate ? shown.tags.length : -1;
   const active = at !== null && at < count ? at : byItself;
 
   const check = useCallback(async (name: string) => (engine ? engine.call<string>({ op: "checkTag", name }) : null), [engine]);
   useEffect(() => {
     if (!shown.create) return;
     let stale = false;
-    check(text).then(
+    check(name).then(
       () => !stale && setRefused(null),
       (e: unknown) => !stale && setRefused(errorText(e)),
     );
     return () => void (stale = true);
-  }, [check, text, shown.create]);
+  }, [check, name, shown.create]);
 
   const type = (value: string) => {
     setText(typedTag(value));
     setAt(null);
   };
-  const toggle = (tag: string) => {
-    onToggle(tag, !tags.includes(tag));
+  const set = (tag: string, on: boolean) => {
+    onToggle(tag, on);
     // The next one is typed from the start; without text, the arrow keys go on from here.
     if (text !== "") type("");
   };
   const create = async () => {
     try {
-      const name = await check(text);
-      if (name === null) return;
-      onToggle(name, true);
-      type("");
+      const tag = await check(name);
+      if (tag !== null) set(tag, true);
     } catch (e) {
       setRefused(errorText(e));
     }
   };
-  const choose = (i: number) => (i < shown.tags.length ? toggle(shown.tags[i]!) : void create());
+  const toggle = (tag: string) => set(tag, !tags.includes(tag));
 
   useEffect(() => {
     if (active >= 0) list.current?.querySelector("[data-active]")?.scrollIntoView({ block: "nearest" });
@@ -100,8 +106,13 @@ function Body({ tags, onToggle, onEditTags, onClose }: Omit<Props, "anchorEl" | 
       if (count > 0) setAt(e.key === "ArrowDown" ? (active + 1) % count : (Math.max(active, 0) - 1 + count) % count);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (active >= 0) choose(active);
-      else if (text === "") onClose();
+      // It never unticks, nor takes a tag that only resembles the name typed.
+      if (active >= 0 && active < shown.tags.length) set(shown.tags[active]!, true);
+      else if (name === "") onClose();
+      else void create();
+    } else if (e.key === " " && text === "" && active >= 0) {
+      e.preventDefault(); // a name doesn't start with a space
+      toggle(shown.tags[active]!);
     }
   };
 
@@ -110,7 +121,7 @@ function Body({ tags, onToggle, onEditTags, onClose }: Omit<Props, "anchorEl" | 
     role: "option",
     "data-active": i === active ? "" : undefined,
     onMouseDown: (e: { preventDefault(): void }) => e.preventDefault(), // the box keeps the focus
-    onClick: () => choose(i),
+    onClick: () => (i < shown.tags.length ? toggle(shown.tags[i]!) : void create()),
   });
 
   return (
@@ -151,7 +162,7 @@ function Body({ tags, onToggle, onEditTags, onClose }: Omit<Props, "anchorEl" | 
           <Box {...optionProps(shown.tags.length)} aria-selected={false} sx={optionSx}>
             <Icon name="add" size={20} />
             <Box component="span" sx={nameSx}>
-              Create #{text}
+              Create #{name}
             </Box>
           </Box>
         )}

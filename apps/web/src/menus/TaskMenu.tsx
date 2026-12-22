@@ -8,7 +8,7 @@ import { DeadlinePicker } from "../dialogs/DeadlinePicker";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { type ListName, listId } from "../lib/listKey";
 import { topOf, unindentOf } from "../lib/moves";
-import { PRIORITIES, isOwnPriority, priorityLabel } from "../lib/priority";
+import { PRIORITIES, isOwnPriority, priorityColour, priorityLabel } from "../lib/priority";
 import { useEngine } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { useHideUndo, useSnack } from "../tasks/Snackbar";
@@ -129,7 +129,7 @@ export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSub
           const current = p === item.priority;
           return (
             <MenuItem
-              key={p}
+              key={JSON.stringify(p)}
               role="menuitemradio"
               aria-checked={current}
               onClick={() => {
@@ -137,7 +137,7 @@ export function TaskMenu({ item, isSubtask, canMoveTop, lists, now, tz, onAddSub
                 if (!current) onPriority(p);
               }}
             >
-              <ListItemIcon sx={(t) => ({ minWidth: 32, color: p === null ? undefined : t.custom.priority[p] })}>{p !== null && <Icon name="flag" fill={!isOwnPriority(p)} size={20} />}</ListItemIcon>
+              <ListItemIcon sx={(t) => ({ minWidth: 32, color: priorityColour(t.custom.priority, p) })}>{p !== null && <Icon name="flag" fill={!isOwnPriority(p)} size={20} />}</ListItemIcon>
               <Box component="span" sx={{ flex: 1, mr: 2, maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis" }}>{priorityLabel(p)}</Box>
               {current && <Icon name="check" size={20} />}
             </MenuItem>

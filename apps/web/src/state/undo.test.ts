@@ -21,4 +21,8 @@ describe("undoLast", () => {
     expect(await said(() => Promise.resolve({ Undone: false }), "Undone")).toEqual(["Couldn't undo"]);
     expect(await said(() => Promise.reject(new Error("no")), "Undone")).toEqual(["Couldn't undo"]);
   });
+  it("answers whether it was undone", async () => {
+    expect(await undoLast({ call: (() => Promise.resolve({ Undone: true })) as never }, vi.fn())).toBe(true);
+    expect(await undoLast({ call: (() => Promise.resolve({ Undone: false })) as never }, vi.fn())).toBe(false);
+  });
 });
