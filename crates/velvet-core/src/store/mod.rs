@@ -2,6 +2,7 @@
 //! index is refreshed after every commit.
 
 mod lists;
+mod tags;
 pub(crate) mod tap;
 mod tasks;
 mod undo;

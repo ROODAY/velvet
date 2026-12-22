@@ -1147,6 +1147,9 @@ impl From<Command> for CommandDto {
                 CommandDto::PreviewTaskwarriorImport { json }
             }
             Command::ImportTaskwarrior { json } => CommandDto::ImportTaskwarrior { json },
+            Command::RenameTag { .. } | Command::DeleteTag { .. } => {
+                unreachable!("not in the app yet")
+            }
         }
     }
 }

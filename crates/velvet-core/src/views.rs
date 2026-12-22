@@ -229,6 +229,31 @@ pub fn lists(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<ListSum
         .collect()
 }
 
+/// Every tag on an open or completed task, in alphabetical order.
+pub fn tags(index: &Index) -> Vec<TagSummary> {
+    let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+    for t in index.tasks.values() {
+        if t.status == TaskStatus::Deleted {
+            continue;
+        }
+        for tag in &t.tags {
+            let (open, total) = counts.entry(tag).or_default();
+            *open += usize::from(t.status == TaskStatus::Open);
+            *total += 1;
+        }
+    }
+    let mut v: Vec<TagSummary> = counts
+        .into_iter()
+        .map(|(name, (open_count, total_count))| TagSummary {
+            name: name.to_string(),
+            open_count,
+            total_count,
+        })
+        .collect();
+    v.sort_by(|a, b| alphabetical(&a.name, &b.name));
+    v
+}
+
 /// The date of a completed repeating task's successor while that is open and
 /// still repeating. A completed task has no `iter` any more, so the successor's
 /// id (derived from the task's) is looked up for every completed task.

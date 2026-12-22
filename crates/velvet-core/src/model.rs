@@ -172,6 +172,16 @@ pub struct ListSummary {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TagSummary {
+    pub name: String,
+    /// The open tasks with it, hidden (waiting) ones too.
+    pub open_count: usize,
+    /// The open and completed tasks with it.
+    pub total_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskItem {
     pub id: TaskId,
     pub title: String,

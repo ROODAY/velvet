@@ -623,6 +623,18 @@ mod tests {
         s.add_task(sub(done_parent, "d1")).await.unwrap();
         s.complete(done_parent).await.unwrap();
         let daily = s.add_task(daily("daily")).await.unwrap();
+        // One tag on an open, a completed and a repeating task, and on a template.
+        let home = [("tag_home", Some("x"))];
+        for id in [a, done, daily] {
+            set(&mut s, id.0, &home).await;
+        }
+        set(&mut s, a.0, &[("tag_errand", Some(""))]).await;
+        set(
+            &mut s,
+            Uuid::new_v4(),
+            &[(STATUS, Some("recurring")), home[0]],
+        )
+        .await;
         remote.sync(&mut s).await;
         Fixture {
             s,
@@ -636,7 +648,7 @@ mod tests {
         }
     }
 
-    const COMMANDS: [&str; 28] = [
+    const COMMANDS: [&str; 31] = [
         "title",
         "details",
         "when",
@@ -665,6 +677,9 @@ mod tests {
         "sort Starred",
         "add a subtask",
         "create a list",
+        "rename a tag",
+        "merge a tag",
+        "delete a tag",
     ];
 
     async fn run(f: &mut Fixture, command: &str) {
@@ -747,6 +762,9 @@ mod tests {
             "sort Starred" => s.set_starred_sort(SortMode::Deadline).await.unwrap(),
             "add a subtask" => drop(s.add_task(sub(f.parent, "p3")).await.unwrap()),
             "create a list" => drop(s.create_list("Shop").await.unwrap()),
+            "rename a tag" => assert_eq!(s.rename_tag("home", "house", false).await, Ok(3)),
+            "merge a tag" => assert_eq!(s.rename_tag("home", "errand", true).await, Ok(3)),
+            "delete a tag" => assert_eq!(s.delete_tag("home").await, Ok(3)),
             _ => panic!("no command {command}"),
         }
     }
