@@ -134,6 +134,8 @@ export type Request = { id: number } & (
   | { op: "search"; query: SearchQuery }
   /** Resolves to a `TagSummary[]`: every tag on an open or completed task, in alphabetical order. */
   | { op: "tags" }
+  /** Resolves to a `string[]`: the priorities other than High, Medium and Low on open and completed tasks, in alphabetical order. */
+  | { op: "ownPriorities" }
   | { op: "agenda" }
   | { op: "task"; taskId: string }
   | { op: "reminders"; fromMs: number; toMs: number; allDayMinutes: number | null }

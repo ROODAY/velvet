@@ -185,6 +185,12 @@ impl VelvetWasm {
         to_json(&views::tags(&self.engine.snapshot()))
     }
 
+    /// The priorities of the user's own on open and completed tasks: a list of strings.
+    #[wasm_bindgen(js_name = ownPriorities)]
+    pub fn own_priorities(&self) -> Res<String> {
+        to_json(&views::own_priorities(&self.engine.snapshot()))
+    }
+
     /// An `AgendaView`: every open task with a date or deadline, by day.
     pub fn agenda(&self, today_str: String, now_ms: f64) -> Res<String> {
         to_json(&velvet_core::agenda::agenda(

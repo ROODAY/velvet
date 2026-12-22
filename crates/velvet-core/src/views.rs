@@ -254,6 +254,21 @@ pub fn tags(index: &Index) -> Vec<TagSummary> {
     v
 }
 
+/// The priorities of the user's own (any but High, Medium and Low) on open and
+/// completed tasks, in alphabetical order.
+pub fn own_priorities(index: &Index) -> Vec<String> {
+    let mut v: Vec<String> = index
+        .tasks
+        .values()
+        .filter(|t| t.status != TaskStatus::Deleted)
+        .filter_map(|t| t.priority.clone())
+        .filter(|p| !matches!(p.as_str(), "H" | "M" | "L"))
+        .collect();
+    v.sort_by(|a, b| alphabetical(a, b));
+    v.dedup();
+    v
+}
+
 /// The date of a completed repeating task's successor while that is open and
 /// still repeating. A completed task has no `iter` any more, so the successor's
 /// id (derived from the task's) is looked up for every completed task.
@@ -1783,6 +1798,26 @@ mod tests {
                 Some(Heading::Priority(None))
             ]
         );
+    }
+
+    #[test]
+    fn own_priorities_are_listed_once_without_velvets_three() {
+        let mut idx = starred_index(SortMode::Date);
+        assert_eq!(own_priorities(&idx), Vec::<String>::new());
+        // 9 is completed; 5 is deleted here.
+        for (n, p) in [
+            (1, "someday"),
+            (2, "H"),
+            (3, "later"),
+            (4, "later"),
+            (5, "gone"),
+            (9, "Now"),
+        ] {
+            let t = idx.tasks.get_mut(&TaskId(u(n))).unwrap();
+            t.priority = Some(p.into());
+        }
+        idx.tasks.get_mut(&TaskId(u(5))).unwrap().status = TaskStatus::Deleted;
+        assert_eq!(own_priorities(&idx), ["later", "Now", "someday"]);
     }
 
     #[test]

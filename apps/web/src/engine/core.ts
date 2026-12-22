@@ -506,6 +506,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return JSON.parse(velvet.search(JSON.stringify(req.query), today(), now()));
       case "tags":
         return JSON.parse(velvet.tags());
+      case "ownPriorities":
+        return JSON.parse(velvet.ownPriorities());
       case "agenda":
         startup?.viewed();
         return JSON.parse(velvet.agenda(today(), now()));
