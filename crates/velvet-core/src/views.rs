@@ -299,6 +299,9 @@ pub(crate) fn item(
             _ => None,
         },
         next: next_of(index, t, today),
+        nag: t.when.as_ref().and(t.nag),
+        priority: t.priority.clone(),
+        created: t.entry,
     }
 }
 
@@ -615,6 +618,20 @@ pub fn task(index: &Index, id: TaskId, today: NaiveDate, now: DateTime<Utc>) -> 
         .map(|t| item(index, &current::shown(t, today, index.tz), today, now))
 }
 
+/// When the task reminds, and whether it is date-only (then at `all_day_at`).
+fn fires(t: &TaskRecord, all_day_at: Option<NaiveTime>, tz: Tz) -> Option<(DateTime<Utc>, bool)> {
+    match t.when.as_ref()? {
+        When::At(at) => Some((*at, false)),
+        When::AllDay(d) => Some((local_instant(*d, all_day_at?, tz)?, true)),
+    }
+}
+
+/// The end of the task's wait, or its parent's if that is later.
+fn wait_end(index: &Index, t: &TaskRecord) -> Option<DateTime<Utc>> {
+    let parent = t.parent.and_then(|p| index.tasks.get(&p));
+    t.wait.max(parent.and_then(|p| p.wait))
+}
+
 /// The reminders due from `from` until `to`. A repeat has one for each of its
 /// occurrences: the stored one, and those it moves on to if that is missed.
 pub fn reminders(
@@ -641,19 +658,11 @@ pub fn reminders(
             all
         })
         .filter_map(|t| {
-            let (fire_at, all_day) = match t.when.as_ref()? {
-                When::At(at) => (*at, false),
-                When::AllDay(d) => (local_instant(*d, all_day_at?, index.tz)?, true),
-            };
+            let (fire_at, all_day) = fires(&t, all_day_at, index.tz)?;
             // A task still waiting at its fire time is not reminded; judged at
             // the fire time (not the clock), so a reminder planned ahead for
             // after the wait is kept.
-            let waits = |t: &TaskRecord| t.wait.is_some_and(|w| w > fire_at);
-            if waits(&t)
-                || t.parent
-                    .and_then(|p| index.tasks.get(&p))
-                    .is_some_and(waits)
-            {
+            if wait_end(index, &t).is_some_and(|w| w > fire_at) {
                 return None;
             }
             (from <= fire_at && fire_at < to).then(|| Reminder {
@@ -661,6 +670,7 @@ pub fn reminders(
                 title: t.title.clone(),
                 fire_at,
                 all_day,
+                nag: t.nag,
             })
         })
         .collect();
@@ -670,6 +680,61 @@ pub fn reminders(
             .then_with(|| a.task.0.cmp(&b.task.0))
     });
     out
+}
+
+/// The tasks that keep reminding, one entry each: the occurrence that shows on
+/// `now`'s day, however long overdue, if it starts before `to`. A task that
+/// was waiting at its time starts when the wait ends.
+pub fn nagging(
+    index: &Index,
+    now: DateTime<Utc>,
+    to: DateTime<Utc>,
+    all_day_at: Option<NaiveTime>,
+) -> Vec<Nag> {
+    let today = now.with_timezone(&index.tz).date_naive();
+    let mut out: Vec<Nag> = index
+        .tasks
+        .values()
+        .filter(|t| t.status == TaskStatus::Open && !superseded(index, t))
+        .filter_map(|stored| {
+            let every = stored.nag?;
+            let t = current::shown(stored, today, index.tz);
+            let (fire_at, all_day) = fires(&t, all_day_at, index.tz)?;
+            let start = wait_end(index, &t).map_or(fire_at, |w| w.max(fire_at));
+            let until = current::moves_on(stored, today, index.tz)
+                .and_then(|d| local_instant(d, NaiveTime::MIN, index.tz));
+            (start < to && until.is_none_or(|u| start < u)).then(|| Nag {
+                task: t.id,
+                title: t.title.clone(),
+                fire_at,
+                start,
+                every,
+                until,
+                all_day,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.task.0.cmp(&b.task.0)));
+    out
+}
+
+/// [`reminders`] and [`nagging`] for a device that does both, without the
+/// single reminders that a repeating one stands for.
+pub fn reminder_set(
+    index: &Index,
+    now: DateTime<Utc>,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    all_day_at: Option<NaiveTime>,
+) -> ReminderSet {
+    let nags = nagging(index, now, to, all_day_at);
+    let fire_at: HashMap<TaskId, DateTime<Utc>> =
+        nags.iter().map(|n| (n.task, n.fire_at)).collect();
+    let mut once = reminders(index, from, to, all_day_at);
+    // Later occurrences stay: they are armed as the fallback for a device that
+    // runs nothing until then.
+    once.retain(|r| fire_at.get(&r.task).is_none_or(|at| r.fire_at > *at));
+    ReminderSet { once, nags }
 }
 
 #[cfg(test)]
@@ -714,6 +779,8 @@ mod tests {
             completed_at: None,
             completed_with: None,
             google_id: None,
+            nag: None,
+            priority: None,
         }
     }
     fn list_rec(n: u128, name: &str, order: Option<&str>) -> ListRecord {
@@ -1787,6 +1854,167 @@ mod tests {
         assert!(late.overdue);
     }
 
+    fn nagged(n: u128, when: When) -> TaskRecord {
+        let mut t = task(n, "t", ListKey::MyTasks);
+        t.when = Some(when);
+        t.nag = Some(15);
+        t
+    }
+
+    fn nags_of(t: TaskRecord, now: DateTime<Utc>) -> Vec<Nag> {
+        let idx = build(vec![t], vec![], None);
+        let nine = NaiveTime::from_hms_opt(9, 0, 0);
+        nagging(&idx, now, now + Duration::days(7), nine)
+    }
+
+    #[test]
+    fn a_nagging_task_reminds_until_done_however_overdue() {
+        let at = |d, h| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let t = nagged(1, When::At(at(1, 20)));
+        let want = Nag {
+            task: t.id,
+            title: "t".into(),
+            fire_at: at(1, 20),
+            start: at(1, 20),
+            every: 15,
+            until: None,
+            all_day: false,
+        };
+        // Weeks late, and up to a week ahead.
+        assert_eq!(nags_of(t.clone(), at(29, 12)), vec![want.clone()]);
+        assert_eq!(nags_of(t.clone(), at(1, 12)), vec![want]);
+        let early = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        assert_eq!(nags_of(t.clone(), early), vec![]);
+
+        for status in [TaskStatus::Completed, TaskStatus::Deleted] {
+            let gone = TaskRecord {
+                status,
+                ..t.clone()
+            };
+            assert_eq!(nags_of(gone, at(2, 12)), vec![]);
+        }
+        let off = TaskRecord {
+            nag: None,
+            ..t.clone()
+        };
+        assert_eq!(nags_of(off, at(2, 12)), vec![]);
+        let dateless = TaskRecord { when: None, ..t };
+        assert_eq!(nags_of(dateless, at(2, 12)), vec![]);
+    }
+
+    #[test]
+    fn a_date_only_task_nags_from_the_reminder_time_and_not_with_it_off() {
+        let at = |d, h| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let t = nagged(1, When::AllDay(date(16)));
+        let n = nags_of(t.clone(), at(18, 12));
+        assert_eq!((n[0].start, n[0].all_day), (at(16, 9), true));
+        let idx = build(vec![t], vec![], None);
+        assert_eq!(nagging(&idx, at(18, 12), at(25, 12), None), vec![]);
+    }
+
+    #[test]
+    fn a_waiting_task_nags_from_the_end_of_its_wait() {
+        let at = |d, h| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let mut t = nagged(1, When::At(at(16, 9)));
+        t.wait = Some(at(17, 8));
+        let n = nags_of(t.clone(), at(16, 12));
+        assert_eq!((n[0].fire_at, n[0].start), (at(16, 9), at(17, 8)));
+        // A subtask waits with its parent.
+        let mut parent = task(2, "p", ListKey::MyTasks);
+        parent.wait = Some(at(18, 8));
+        t.parent = Some(parent.id);
+        let idx = build(vec![t, parent], vec![], None);
+        assert_eq!(
+            nagging(&idx, at(16, 12), at(23, 12), None)[0].start,
+            at(18, 8)
+        );
+    }
+
+    #[test]
+    fn a_missed_repeat_nags_until_midnight_then_from_its_time() {
+        let at = |d, h| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let mut t = nagged(1, When::At(at(16, 21)));
+        t.iter = Some("FREQ=DAILY".into());
+        let times = |t: &TaskRecord, now| {
+            let n = nags_of(t.clone(), now);
+            assert_eq!(n.len(), 1);
+            (n[0].start, n[0].until)
+        };
+        assert_eq!(times(&t, at(16, 22)), (at(16, 21), Some(at(17, 0))));
+        assert_eq!(times(&t, at(17, 0)), (at(17, 21), Some(at(18, 0))));
+        // Not started yet: the end is its own occurrence's.
+        assert_eq!(times(&t, at(14, 12)), (at(16, 21), Some(at(17, 0))));
+        // Weekly: until the next one's day. Yearly on 29 February: years ahead.
+        t.iter = Some("FREQ=WEEKLY".into());
+        assert_eq!(times(&t, at(17, 9)), (at(16, 21), Some(at(23, 0))));
+        t.iter = Some("FREQ=YEARLY".into());
+        let leap = |y| Utc.with_ymd_and_hms(y, 2, 29, 0, 0, 0).unwrap();
+        t.when = Some(When::At(leap(2024) + Duration::hours(21)));
+        assert_eq!(times(&t, at(17, 9)).1, Some(leap(2028)));
+        // The last occurrence, and one that waits to be done: until done.
+        t.when = Some(When::At(at(16, 21)));
+        t.iter = Some("FREQ=DAILY;COUNT=1".into());
+        assert_eq!(times(&t, at(20, 9)), (at(16, 21), None));
+        t.iter = Some("FREQ=DAILY".into());
+        t.iter_type = Some("chained".into());
+        assert_eq!(times(&t, at(20, 9)), (at(16, 21), None));
+    }
+
+    #[test]
+    fn a_nagging_repeat_keeps_its_wall_time_over_clock_changes() {
+        // Los Angeles: an hour less on 8 March 2026, one more on 1 November.
+        let la = |m, d, h, mi| {
+            Los_Angeles
+                .with_ymd_and_hms(2026, m, d, h, mi, 0)
+                .unwrap()
+                .to_utc()
+        };
+        for (m, d) in [(3, 7), (10, 31)] {
+            let mut t = nagged(1, When::At(la(m, d, 21, 0)));
+            t.iter = Some("FREQ=DAILY".into());
+            let idx = Index::from_records([(t.id.0, Record::Task(t))], Los_Angeles);
+            let next = if m == 3 { (3, 8) } else { (11, 1) };
+            let after = if m == 3 { (3, 9) } else { (11, 2) };
+            let at = |now| {
+                let n = nagging(&idx, now, now + Duration::days(7), None);
+                (n[0].start, n[0].until.unwrap())
+            };
+            assert_eq!(
+                at(la(m, d, 22, 0)),
+                (la(m, d, 21, 0), la(next.0, next.1, 0, 0))
+            );
+            assert_eq!(
+                at(la(next.0, next.1, 12, 0)),
+                (la(next.0, next.1, 21, 0), la(after.0, after.1, 0, 0))
+            );
+        }
+    }
+
+    #[test]
+    fn single_reminders_leave_out_what_a_nag_stands_for() {
+        let at = |d, h| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
+        let mut repeat = nagged(1, When::At(at(16, 21)));
+        repeat.iter = Some("FREQ=DAILY".into());
+        let one = nagged(2, When::At(at(17, 13)));
+        let mut plain = task(3, "plain", ListKey::MyTasks);
+        plain.when = Some(When::At(at(17, 13)));
+        let idx = build(vec![repeat, one, plain], vec![], None);
+        let now = at(17, 12);
+        let set = reminder_set(&idx, now, at(15, 12), at(20, 0), None);
+        let nags: Vec<_> = set.nags.iter().map(|n| (n.task.0, n.start)).collect();
+        assert_eq!(nags, [(u(2), at(17, 13)), (u(1), at(17, 21))]);
+        // The later occurrences stay, in case nothing runs until then.
+        let once: Vec<_> = set.once.iter().map(|r| (r.task.0, r.fire_at)).collect();
+        assert_eq!(
+            once,
+            [(u(3), at(17, 13)), (u(1), at(18, 21)), (u(1), at(19, 21))]
+        );
+        // The plain list (the web's, the CLI's) has them all, and says so.
+        let all = reminders(&idx, at(17, 0), at(18, 0), None);
+        let all: Vec<_> = all.iter().map(|r| (r.task.0, r.nag)).collect();
+        assert_eq!(all, [(u(2), Some(15)), (u(3), None), (u(1), Some(15))]);
+    }
+
     #[test]
     fn every_occurrence_of_a_repeat_reminds() {
         let at = |d, h| Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap();
@@ -1835,6 +2063,8 @@ mod tests {
             deadline: None,
             starred: true,
             repeat,
+            nag: None,
+            priority: None,
         };
         s.add_task(new("below", None)).await.unwrap();
         let id = s.add_task(new("water", Some(daily()))).await.unwrap();
@@ -1865,6 +2095,8 @@ mod tests {
                 deadline: None,
                 starred: false,
                 repeat: Some(daily()),
+                nag: None,
+                priority: None,
             })
             .await
             .unwrap();
@@ -1890,6 +2122,8 @@ mod tests {
                 deadline: None,
                 starred: false,
                 repeat: Some(daily()),
+                nag: None,
+                priority: None,
             })
             .await
             .unwrap();

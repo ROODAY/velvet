@@ -24,6 +24,8 @@ fn new_task(title: &str) -> NewTask {
         deadline: None,
         starred: false,
         repeat: None,
+        nag: None,
+        priority: None,
     }
 }
 

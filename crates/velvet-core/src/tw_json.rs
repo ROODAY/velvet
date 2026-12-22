@@ -418,6 +418,8 @@ mod tests {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         };
         let keep = s.add_task(mk("keep")).await.unwrap();
         let gone = s.add_task(mk("gone")).await.unwrap();

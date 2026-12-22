@@ -42,6 +42,8 @@ fn add(e: &Engine, title: &str) {
         deadline: None,
         starred: false,
         repeat: None,
+        nag: None,
+        priority: None,
     })))
     .unwrap();
 }

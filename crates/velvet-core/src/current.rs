@@ -42,6 +42,33 @@ pub(crate) fn each_later(t: &TaskRecord, last: NaiveDate, tz: Tz, mut f: impl Fn
     });
 }
 
+/// The day the anchor of the rule is on: what the days of [`each_later`] count from.
+fn anchor_day(t: &TaskRecord, tz: Tz) -> Option<NaiveDate> {
+    match (&t.deadline, &t.when) {
+        (Some(d), _) | (None, Some(When::AllDay(d))) => Some(*d),
+        (None, Some(When::At(at))) => Some(at.with_timezone(&tz).date_naive()),
+        (None, None) => None,
+    }
+}
+
+/// The day on which the occurrence shown on `today` gives way to the next one.
+/// `None` when it stays until done.
+pub(crate) fn moves_on(t: &TaskRecord, today: NaiveDate, tz: Tz) -> Option<NaiveDate> {
+    let day = anchor_day(t, tz)?;
+    let shown = days_moved(t, today, tz);
+    // A daily rule has one within days, 29 February within eight years: look
+    // further only when nothing is near.
+    [2, 40, 400, 3000].into_iter().find_map(|ahead| {
+        let mut next = None;
+        each_later(t, day.max(today) + Duration::days(ahead), tz, |n| {
+            if n > shown && next.is_none() {
+                next = Some(day + Duration::days(n));
+            }
+        });
+        next
+    })
+}
+
 /// How many days after its stored date the task shows; 0 when that is today,
 /// still ahead, or the last one.
 pub(crate) fn days_moved(t: &TaskRecord, today: NaiveDate, tz: Tz) -> i64 {
@@ -109,6 +136,8 @@ mod tests {
             completed_at: None,
             completed_with: None,
             google_id: None,
+            nag: None,
+            priority: None,
         }
     }
 

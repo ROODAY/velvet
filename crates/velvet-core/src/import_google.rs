@@ -385,6 +385,8 @@ impl<S: Storage> Store<S> {
                     completed_at: None,
                     completed_with: None,
                     google_id: None,
+                    nag: None,
+                    priority: None,
                 },
             };
             rec.title = p.g.title.clone().unwrap_or_default();
@@ -393,6 +395,10 @@ impl<S: Storage> Store<S> {
             rec.parent = parent;
             rec.order = Some(p.order.clone());
             rec.when = p.when.clone();
+            // Keep reminding needs a date.
+            if rec.when.is_none() {
+                rec.nag = None;
+            }
             // Google's deadline overwrites ours only when it has one (a deadline set in
             // Velvet survives a re-import), and never on a repeating task: the core
             // rejects that combination.

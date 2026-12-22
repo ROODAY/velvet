@@ -705,6 +705,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 deadline: deadline.map(|d| parse_deadline(&d)).transpose()?,
                 starred: star,
                 repeat: repeat.map(|r| RepeatRule::from_rrule(&r, tz)).transpose()?,
+                nag: None,
+                priority: None,
             }))
             .await?;
             report(out, "added")?;

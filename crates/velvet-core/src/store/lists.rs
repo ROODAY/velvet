@@ -417,6 +417,8 @@ mod tests {
             completed_at: None,
             completed_with: None,
             google_id: None,
+            nag: None,
+            priority: None,
         };
         write_task_fields(&mut data, &rec, None, TZ, &mut ops);
         store.commit(ops).await.unwrap();
