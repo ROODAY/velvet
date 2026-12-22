@@ -5,6 +5,7 @@ import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import type { EngineClient } from "../engine/client";
 import type { ListSummary } from "../core/generated/ListSummary";
 import { CreateDialog } from "../dialogs/CreateDialog";
+import { EditTagsDialog } from "../dialogs/EditTagsDialog";
 import { ListNameDialog } from "../dialogs/ListNameDialog";
 import { Reminders } from "../reminders/Reminders";
 import { Welcome } from "../onboarding/Welcome";
@@ -121,6 +122,7 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
   // The moment the create-task dialog was opened (its date and time defaults come from it); null when closed.
   const [createOpenedAt, setCreateOpenedAt] = useState<Date | null>(null);
   const [creatingList, setCreatingList] = useState(false);
+  const [editingTags, setEditingTags] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [settings, setSettings] = useState(false);
   const { mode } = useDeviceMode();
@@ -142,11 +144,12 @@ function Shell({ sidebarOpen, onMenu }: { sidebarOpen: boolean; onMenu: () => vo
       {failure && <Alert severity="error">{failure.message}</Alert>}
       <Reminders />
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
-        {sidebarOpen && <Sidebar lists={lists} onCreate={openCreate} onNewList={() => setCreatingList(true)} />}
+        {sidebarOpen && <Sidebar lists={lists} onCreate={openCreate} onNewList={() => setCreatingList(true)} onEditTags={() => setEditingTags(true)} />}
         <Board route={route} lists={lists} />
       </Box>
       <CreateDialog open={createOpenedAt !== null} lists={lists ?? []} now={createOpenedAt ?? new Date()} tz={localTz()} onClose={() => setCreateOpenedAt(null)} />
       <ListNameDialog open={creatingList} title="Create new list" onSubmit={createList} onClose={() => setCreatingList(false)} />
+      <EditTagsDialog open={editingTags} onClose={() => setEditingTags(false)} />
       <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
       <SettingsDialog open={settings} onClose={() => setSettings(false)} serverVersion={serverVersion} />
     </Box>

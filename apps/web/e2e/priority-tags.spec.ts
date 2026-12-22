@@ -214,3 +214,183 @@ test("lists and Starred sort by priority, with headings and no dragging", async 
   await expect(card(page, "Starred").getByTestId("date-heading")).toHaveText(headings);
   await expect(card(page, "Starred").getByTestId("task-title")).toHaveText(titles);
 });
+
+const picker = (page: Page) => page.getByTestId("tag-picker");
+const options = (page: Page) => picker(page).getByRole("option");
+const editorTags = (page: Page) => page.getByTestId("task-editor").getByTestId("tag-chip").locator(".velvet-chip-text");
+
+test("the picker lists tags on open tasks, ticks several, finds old ones and creates new ones", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Other", { tags: ["phone", "Home"] });
+  await exec(page, { Complete: { id: await addTask(page, "Done", { tags: ["old-errand"] }) } });
+  await card(page).getByRole("button", { name: "Add a task" }).click();
+  await page.keyboard.type("Fresh");
+  await page.getByRole("button", { name: "Add tags" }).click();
+  const box = picker(page).getByRole("combobox", { name: "Search tags" });
+  await expect(box).toBeFocused();
+  await expect(options(page)).toHaveText(["#Home", "#phone"]);
+  await options(page).filter({ hasText: "#phone" }).click();
+  await expect(options(page).filter({ hasText: "#phone" })).toHaveAttribute("aria-selected", "true");
+  // Typing finds a tag that is only on a completed task.
+  await box.pressSequentially("old");
+  await expect(options(page)).toHaveText(["#old-errand", /Create #old$/]);
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("");
+  // One that differs only in case is offered first, and Enter takes it.
+  await box.pressSequentially("home");
+  await expect(options(page)).toHaveText(["#Home", /Create #home$/]);
+  await page.keyboard.press("Enter");
+  // A new one: # dropped, spaces as -.
+  await box.pressSequentially("#car wash");
+  await expect(box).toHaveValue("car-wash");
+  await expect(options(page)).toHaveText([/Create #car-wash$/]);
+  await options(page).click();
+  await expect(options(page)).toHaveText(["#car-wash", "#Home", "#old-errand", "#phone"]);
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toHaveCount(0);
+  await expect(editorTags(page)).toHaveText(["#car-wash", "#Home", "#old-errand", "#phone"]);
+  await page.getByRole("button", { name: "Remove tag old-errand" }).click();
+  // Nothing is written before the editor saves.
+  expect(await page.evaluate(() => window.__velvet!.call<{ name: string }[]>({ op: "tags" }).then((t) => t.map((x) => x.name)))).toEqual(["Home", "old-errand", "phone"]);
+  await expect(page.getByPlaceholder("Title")).toBeFocused();
+  await page.keyboard.press("Shift+Enter");
+  await expect(row(card(page), "Fresh").getByTestId("tag-chip")).toHaveText(["#car-wash", "#Home", "#phone"]);
+  expect((await stored(page, "Fresh"))!.tags).toEqual(["car-wash", "Home", "phone"]);
+});
+
+test("the picker says why a name is refused, in the core's words", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Task");
+  await row(card(page), "Task").click();
+  await page.getByRole("button", { name: "Add tags" }).click();
+  const box = picker(page).getByRole("combobox", { name: "Search tags" });
+  for (const [name, why] of [
+    ["1st", "A tag can't start with 1."],
+    ["TODO", "A tag can't be all capitals: Taskwarrior reserves those."],
+    ["a,b", "A tag can't have commas."],
+    ["starred", "Starred is the star, not a tag."],
+  ] as const) {
+    await box.fill(name);
+    await expect(picker(page).getByRole("status")).toHaveText(why);
+    await expect(options(page)).toHaveCount(0);
+    await page.keyboard.press("Enter");
+  }
+  await expect(box).toHaveValue("starred");
+  await page.keyboard.press("Escape");
+  await expect(editorTags(page)).toHaveCount(0);
+});
+
+test("the picker works with the keyboard alone, and only changed tags are written", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Other", { tags: ["c"] });
+  await addTask(page, "Task", { tags: ["a", "b"] });
+  await row(card(page), "Task").focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Add tags" }).press("Enter");
+  await expect(options(page)).toHaveText(["#a", "#b", "#c"]);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter"); // a off
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter"); // c on
+  await expect(options(page).filter({ hasText: "#a" })).toHaveAttribute("aria-selected", "false");
+  await expect(options(page).filter({ hasText: "#c" })).toHaveAttribute("aria-selected", "true");
+  // Another device's change meanwhile stays.
+  const id = (await stored(page, "Task"))!.id;
+  await exec(page, { UpdateTask: { id, patch: { add_tags: ["elsewhere"], remove_tags: ["b"] } } });
+  await page.keyboard.press("Escape");
+  await expect(page.getByPlaceholder("Title")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row(card(page), "Task").getByTestId("tag-chip")).toHaveText(["#c", "#elsewhere"]);
+});
+
+const editTags = (page: Page) => page.getByRole("dialog", { name: "Edit tags" });
+const undo = (page: Page) => page.getByTestId("snackbar").getByText("Undo").click();
+
+test("Edit tags renames, merges and deletes a tag everywhere, each with one Undo", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "One", { tags: ["home", "phone"] });
+  await addTask(page, "Two", { tags: ["home"] });
+  await exec(page, { Complete: { id: await addTask(page, "Three", { tags: ["home", "old"] }) } });
+  // Not `card`: a dialog hides the page behind it from roles.
+  const one = row(page.getByTestId("list-card").first(), "One").getByTestId("tag-chip");
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: "Edit tags" }).click();
+  const dialog = editTags(page);
+  const listed = dialog.getByTestId("tag-row");
+  await expect(listed).toHaveText([/#home\s*2/, /#old\s*0/, /#phone\s*1/]);
+
+  // Rename, with the same rules as a new tag.
+  await dialog.getByRole("button", { name: "Rename home" }).click();
+  const name = dialog.getByRole("textbox", { name: "New name for home" });
+  await expect(name).toBeFocused();
+  await name.fill("1st");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByText("A tag can't start with 1.")).toBeVisible();
+  await name.fill("#the house");
+  await expect(name).toHaveValue("the-house");
+  await page.keyboard.press("Enter");
+  await expect(listed).toHaveText([/#old/, /#phone/, /#the-house\s*2/]);
+  await expect(one).toHaveText(["#phone", "#the-house"]);
+  await undo(page);
+  await expect(one).toHaveText(["#home", "#phone"]);
+
+  // Esc leaves the name, not the dialog.
+  await dialog.getByRole("button", { name: "Rename home" }).click();
+  await page.keyboard.press("Escape");
+  await expect(name).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+
+  // A name there is already asks first.
+  await dialog.getByRole("button", { name: "Rename home" }).click();
+  await name.fill("phone");
+  await page.keyboard.press("Enter");
+  const merge = page.getByRole("dialog", { name: "Merge into #phone?" });
+  await merge.getByRole("button", { name: "Cancel" }).click();
+  await expect(one).toHaveText(["#home", "#phone"]);
+  await expect(name).toHaveValue("phone");
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Enter");
+  await merge.getByRole("button", { name: "Merge" }).click();
+  await expect(listed).toHaveText([/#old/, /#phone\s*2/]);
+  await undo(page);
+  await expect(listed).toHaveText([/#home/, /#old/, /#phone/]);
+
+  // Delete counts open and completed tasks.
+  await dialog.getByRole("button", { name: "Delete home" }).click();
+  const remove = page.getByRole("dialog", { name: "Remove #home from 3 tasks?" });
+  await expect(remove).toContainText("The tasks stay.");
+  await remove.getByRole("button", { name: "Remove" }).click();
+  await expect(listed).toHaveText([/#old/, /#phone/]);
+  await expect(one).toHaveText(["#phone"]);
+  await undo(page);
+  await expect(one).toHaveText(["#home", "#phone"]);
+  await dialog.getByRole("button", { name: "Delete old" }).click();
+  await expect(page.getByRole("dialog", { name: "Remove #old from 1 task?" })).toBeVisible();
+});
+
+test("a tag renamed from the picker is renamed in the open editor too", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Other", { tags: ["phone", "gone"] });
+  await addTask(page, "Task", { tags: ["home"] });
+  await row(card(page), "Task").click();
+  await page.getByRole("button", { name: "Add tags" }).click();
+  await options(page).filter({ hasText: "#phone" }).click();
+  await options(page).filter({ hasText: "#gone" }).click();
+  await picker(page).getByRole("button", { name: "Edit tags" }).click();
+  const dialog = editTags(page);
+  for (const [from, to] of [["home", "house"], ["phone", "calls"]] as const) {
+    await dialog.getByRole("button", { name: `Rename ${from}` }).click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type(to);
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("button", { name: `Rename ${to}` })).toBeVisible();
+  }
+  await dialog.getByRole("button", { name: "Delete gone" }).click();
+  await page.getByRole("dialog", { name: /Remove #gone/ }).getByRole("button", { name: "Remove" }).click();
+  await expect(dialog.getByTestId("tag-row")).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(editorTags(page)).toHaveText(["#calls", "#house"]);
+  await expect(page.getByPlaceholder("Title")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row(card(page), "Task").getByTestId("tag-chip")).toHaveText(["#calls", "#house"]);
+  expect((await stored(page, "Other"))!.tags).toEqual(["calls"]);
+});

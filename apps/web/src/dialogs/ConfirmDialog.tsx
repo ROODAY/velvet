@@ -19,9 +19,9 @@ type Props = {
 export function ConfirmDialog({ open, title, message, confirmLabel, destructive, busy = false, children, onConfirm, onClose }: Props) {
   return (
     <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="xs">
-      <DialogTitle>{title}</DialogTitle>
+      <DialogTitle sx={{ overflowWrap: "anywhere" }}>{title}</DialogTitle>
       <DialogContent>
-        <DialogContentText>{message}</DialogContentText>
+        <DialogContentText sx={{ overflowWrap: "anywhere" }}>{message}</DialogContentText>
         {children}
       </DialogContent>
       <DialogActions>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EngineError } from "../engine/rpc";
-import { LIST_GONE, TASK_GONE, errorText } from "./errorText";
+import { LIST_GONE, TAG_GONE, TASK_GONE, errorText } from "./errorText";
 
 describe("errorText", () => {
   it("capitalises invalid input and adds a full stop", () => {
@@ -15,6 +15,7 @@ describe("errorText", () => {
     expect(errorText(new EngineError({ kind: "not_found", message: `not found: task ${id}` }))).toBe(TASK_GONE);
     expect(errorText(new EngineError({ kind: "not_found", message: 'not found: list Named("Errands")' }))).toBe(LIST_GONE);
     expect(errorText(new EngineError({ kind: "not_found", message: "not found: Errands" }))).toBe(LIST_GONE);
+    expect(errorText(new EngineError({ kind: "not_found", message: 'not found: tag "errand"' }))).toBe(TAG_GONE);
   });
   it("keeps other errors as they are", () => {
     expect(errorText(new EngineError({ kind: "storage", message: "disk full" }))).toBe("disk full");

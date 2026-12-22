@@ -9,20 +9,24 @@ import { addDays, todayYmd } from "../lib/dateLabels";
 import { MOTION, reducedMotion } from "../lib/motion";
 import { type ListName, listId } from "../lib/listKey";
 import { PRIORITIES, isOwnPriority } from "../lib/priority";
+import { sortTags } from "../lib/tags";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
+import { EditTagsDialog } from "../dialogs/EditTagsDialog";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
+import { TagPicker } from "../dialogs/TagPicker";
 import { checkRepeat } from "../dialogs/checkRepeat";
 import { useEngine } from "../state/EngineProvider";
 import { linkProps } from "./LinkLayer";
 import { repeatBlocked } from "./repeatBlocked";
 import { repeatLine } from "./repeatText";
 import { DateChip, DeadlineChip } from "./DateChip";
+import { TagChip } from "./TagChip";
 
 /** How a save ends: close the editor, open a new one below (Enter while adding), or open a subtask editor (Ctrl+Alt+Enter). */
 export type SaveHow = "close" | "chain" | "subtask";
 
 /** `list` is the one chosen from `lists`, or null when the editor offers none. */
-export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null; priority: string | null };
+export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null; priority: string | null; tags: string[] };
 
 type Props = {
   /** The task being edited; absent when adding. */
@@ -66,7 +70,7 @@ const circleSx = { width: 20, height: 20, mt: 0.25, borderRadius: "50%", border:
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
 export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
-  const [base] = useState<EditorValues>(() => ({
+  const [base, setBase] = useState<EditorValues>(() => ({
     title: initial?.title ?? "",
     details: initial?.details ?? "",
     when: initial?.when ?? null,
@@ -75,6 +79,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     nag: initial?.nag ?? null,
     list: pick?.first ?? null,
     priority: initial?.priority ?? null,
+    tags: initial?.tags ?? [],
   }));
   const [values, setValues] = useState<EditorValues>(base);
   const engine = useEngine();
@@ -82,6 +87,8 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   const busy = saving !== null;
   const [pickerAt, setPickerAt] = useState<HTMLElement | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
+  const [tagsAt, setTagsAt] = useState<HTMLElement | null>(null);
+  const [editTags, setEditTags] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const outer = useRef<HTMLDivElement>(null);
   const slide = useRef<Animation | null>(null);
@@ -89,15 +96,15 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   const finished = useRef(false);
 
   // The document listener is installed once, so it reads the latest state and callbacks via a ref.
-  const latest = useRef({ values, onSave, onCancel });
+  const latest = useRef({ values, base, onSave, onCancel });
   // A layout effect: a passive one can lag a frame behind, and a fast Enter after typing would save the old text.
   useLayoutEffect(() => {
-    latest.current = { values, onSave, onCancel };
+    latest.current = { values, base, onSave, onCancel };
   });
 
   const finish = (how: SaveHow) => {
     if (finished.current) return;
-    const { values: v, onSave: save, onCancel: cancel } = latest.current;
+    const { values: v, base, onSave: save, onCancel: cancel } = latest.current;
     const title = v.title.trim();
     if (title === "") {
       if (how !== "close") return; // Enter on an empty title does nothing
@@ -164,6 +171,12 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
 
   // Without a date there is nothing to keep reminding of.
   const set = (patch: Partial<EditorValues>) => setValues((v) => ({ ...v, ...patch, ...(patch.when === null ? { nag: null } : {}) }));
+  /** A tag renamed everywhere, or deleted (null), while the editor is open: in what it opened with too, as the task has that. */
+  const tagChanged = (tag: string, to: string | null) => {
+    const follow = (v: EditorValues): EditorValues => (v.tags.includes(tag) ? { ...v, tags: sortTags([...new Set(v.tags.flatMap((t) => (t !== tag ? [t] : to === null ? [] : [to])))]) } : v);
+    setBase(follow);
+    setValues(follow);
+  };
   const today = todayYmd(now, tz);
   const tomorrow = addDays(today, 1);
   const todayWhen: When = { AllDay: today };
@@ -317,7 +330,37 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
               );
             })}
           </Box>
+          <Box role="group" aria-label="Tags" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.75, mt: 1, color: "text.secondary", borderColor: "divider" }}>
+            <Icon name="tag" size={16} />
+            {values.tags.map((t) => (
+              <TagChip
+                key={t}
+                tag={t}
+                onRemove={() => {
+                  set({ tags: values.tags.filter((x) => x !== t) });
+                  titleInput.current?.focus(); // so Enter still saves
+                }}
+              />
+            ))}
+            <ButtonBase onClick={(e) => setTagsAt(e.currentTarget)} aria-haspopup="dialog" sx={{ ...quickChipSx(false), px: 1 }}>
+              Add tags
+            </ButtonBase>
+          </Box>
         </Box>
+        <TagPicker
+          anchorEl={tagsAt}
+          tags={values.tags}
+          onToggle={(tag, on) => setValues((v) => ({ ...v, tags: on ? sortTags([...new Set([...v.tags, tag])]) : v.tags.filter((t) => t !== tag) }))}
+          onEditTags={() => {
+            setTagsAt(null);
+            setEditTags(true);
+          }}
+          onClose={() => setTagsAt(null)}
+          onClosed={() => {
+            if (!editTags) titleInput.current?.focus(); // so Enter still saves
+          }}
+        />
+        <EditTagsDialog open={editTags} onClose={() => setEditTags(false)} onClosed={() => titleInput.current?.focus()} onChanged={tagChanged} />
         <DateTimePicker
           anchorEl={pickerAt}
           when={values.when}
