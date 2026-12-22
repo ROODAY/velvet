@@ -19,6 +19,8 @@ const HIDING: &str = "uda.velvet_kind.type=string
 uda.velvet_kind.label=Velvet
 uda.velvet_name.type=string
 uda.velvet_name.label=Velvet list
+uda.velvet_nag.type=numeric
+uda.velvet_nag.label=Keep reminding
 report.active.filter=(+PENDING -WAITING +ACTIVE) velvet_kind.none:
 report.all.filter=velvet_kind.none:
 report.blocked.filter=(+PENDING -WAITING +BLOCKED) velvet_kind.none:
@@ -364,7 +366,7 @@ fn print_writes_no_file() {
     let out = run_allowing(d, &["taskwarrior", "--print"], "", &env, &[&raw]);
     assert_eq!(out.code, 0, "{}", out.all());
     let lines: Vec<&str> = out.stdout.lines().collect();
-    assert_eq!(lines.len(), 24, "{}", out.all());
+    assert_eq!(lines.len(), 26, "{}", out.all());
     let url = lines[0].strip_prefix("sync.server.url=").unwrap();
     assert!(url.starts_with(&format!("{}/s/", srv.url)) && url.ends_with('/'));
     assert_eq!(

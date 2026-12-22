@@ -6,9 +6,9 @@
 #
 # The checks:
 #   - every field of the data model, plus priority, tags, an annotation,
-#     depends, wait, until, start and a UDA: written in Velvet, `task export`
-#     shows the whole map; written with `task`, Velvet's raw backup
-#     (`velvet export`) shows it and nothing else changed;
+#     keep reminding, depends, wait, until, start and a UDA: written in
+#     Velvet, `task export` shows the whole map; written with `task`,
+#     Velvet's raw backup (`velvet export`) shows it and nothing else changed;
 #   - repeats: made in Velvet and completed in Taskwarrior, made in
 #     Taskwarrior and completed in Velvet, completed on both sides before a
 #     sync: one successor each time;
@@ -120,7 +120,7 @@ for k, v in raw.items():
         notes.append({"entry": fmt(k[11:]), "description": v})
     elif k == "depends":
         want["depends"] = sorted(v.split(","))
-    elif k == "iter_count":
+    elif k in ("iter_count", "velvet_nag"):
         want[k] = int(v)
     else:
         want[k] = v
@@ -224,6 +224,7 @@ S=$(velvet add "Sub task" --list Work --parent "$T")
 D=$(velvet add "All day" --date 2026-12-21)
 W=$(velvet add "Waiter")
 R=$(velvet add "Rep v" --date 2026-12-22 --repeat FREQ=DAILY)
+N=$(velvet add "Pills" --date 2026-12-22T21:00 --repeat FREQ=DAILY --nag 15 --priority H)
 C=$(velvet add "Done in velvet"); velvet done "$C" > /dev/null
 X=$(velvet add "Deleted in velvet"); velvet rm "$X" > /dev/null
 v2t
@@ -232,6 +233,7 @@ check_export "velvet->task: subtask (parent, order and the mirror)" "$S"
 check_export "velvet->task: date-only" "$D"
 check_export "velvet->task: plain task" "$W"
 check_export "velvet->task: repeat (iterative)" "$R"
+check_export "velvet->task: keep reminding and priority" "$N"
 check_export "velvet->task: completed" "$C"
 check_export "velvet->task: deleted" "$X"
 expect "velvet->task: the parent depends on its subtask" "$S" "$(t "uuid:$T" export | jq -r '.[0].depends | join(",")')"
@@ -251,6 +253,8 @@ after_change "task->velvet: UDA" "zzz" "$T" 't "uuid:$T" modify zzz:hello; t2v'
 after_change "task->velvet: deadline" "due" "$T" 't "uuid:$T" modify due:2026-12-26T23:59:59; t2v'
 after_change "task->velvet: date" "scheduled" "$T" 't "uuid:$T" modify scheduled:2026-12-23T08:00; t2v'
 after_change "task->velvet: project" "project" "$T" 't "uuid:$T" modify project:Elsewhere; t2v'
+after_change "task->velvet: keep reminding" "velvet_nag" "$N" 't "uuid:$N" modify velvet_nag:20; t2v'
+expect "task writes keep reminding as whole minutes" "20" "$(vraw "$N" | jq -r .velvet_nag)"
 after_change "task->velvet: wait" "wait" "$W" 't "uuid:$W" modify wait:2027-06-01; t2v'
 P=$(velvet add "Finish in tw"); Q=$(velvet add "Delete in tw"); v2t
 after_change "task->velvet: complete" "end status" "$P" 't "uuid:$P" done; t2v'
@@ -290,6 +294,9 @@ t "uuid:$R" done > /dev/null; t2v
 expect "repeat made in velvet, completed in task: one successor in velvet" "completed,iterative" "$(v_statuses "Rep v")"
 expect "repeat made in velvet, completed in task: one successor in task" "completed,iterative" "$(t_statuses "Rep v")"
 expect "repeat made in velvet, completed in task: the same records" "$(v_uuids "Rep v")" "$(t_uuids "Rep v")"
+t "uuid:$N" done > /dev/null; t2v
+expect "completed in task: the next occurrence keeps reminding" "20" \
+  "$(velvet export | jq -r '.records[].data | select(.description == "Pills" and .status == "iterative") | .velvet_nag')"
 # Task made it ("every monday", which Velvet can't show as its own rule), Velvet completes it.
 t add "Rep tw" scheduled:2026-12-21 "iter:every monday" iter_type:fixed+ > /dev/null; t2v
 U=$(t export | jq -r '.[] | select(.description == "Rep tw") | .uuid')

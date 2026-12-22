@@ -829,7 +829,7 @@ mod tests {
         s.update_task(id, title).await.unwrap();
         assert_eq!(raw(&mut s, id, "priority").await.as_deref(), Some("now"));
         let (today, now) = (crate::test_support::today(), crate::test_support::now());
-        let item = views::task(&s.index(), id, today, now).unwrap();
+        let item = views::task(s.index(), id, today, now).unwrap();
         assert_eq!(item.priority.as_deref(), Some("now"));
         assert!(item.created.is_some());
     }
