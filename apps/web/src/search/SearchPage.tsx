@@ -3,7 +3,7 @@ import { Box, Button, Typography } from "@mui/material";
 import type { EngineClient } from "../engine/client";
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { SearchResult } from "../core/generated/SearchResult";
-import { searchQuery, type SearchFilters } from "../app/route";
+import { searchQuery, searches, type SearchFilters } from "../app/route";
 import { localTz, todayYmd } from "../lib/dateLabels";
 import { useView } from "../state/EngineProvider";
 import { useStable } from "../state/useStable";
@@ -13,11 +13,12 @@ import { setFilters } from "./SearchBar";
 
 /**
  * Search's results, in place of the board: one card, a group per list with a match (its name and count), open matches in
- * the list's sort, then completed ones. A blank search shows nothing.
+ * the list's sort, then completed ones. A blank search shows nothing, unless
+ * it filters by priority or tag.
  */
 export function SearchPage({ text, filters, lists }: { text: string; filters: SearchFilters; lists: ListSummary[] }) {
   const names = useStable(lists.map(({ key, name }) => ({ key, name })));
-  const blank = text.trim() === "";
+  const blank = !searches(text, filters);
   const query = JSON.stringify(searchQuery(text, filters, names));
   const fetch = useCallback((c: EngineClient) => (blank ? Promise.resolve(null) : c.call<SearchResult>({ op: "search", query: JSON.parse(query) })), [blank, query]);
   const { data } = useView(fetch);

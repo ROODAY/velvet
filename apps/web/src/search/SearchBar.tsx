@@ -3,10 +3,15 @@ import { Box, Button, Checkbox, Divider, IconButton, InputBase, ListItemIcon, Me
 import type { ListSummary } from "../core/generated/ListSummary";
 import type { SearchIn } from "../core/generated/SearchIn";
 import type { SearchStatus } from "../core/generated/SearchStatus";
+import type { TagSummary } from "../core/generated/TagSummary";
+import type { EngineClient } from "../engine/client";
 import { Icon } from "../app/Icon";
 import { liveListFilter, type SearchFilters } from "../app/route";
 import { navigate } from "../app/routes";
 import { debounce } from "../lib/debounce";
+import { PRIORITIES, isOwnPriority, priorityLabel } from "../lib/priority";
+import { sortTags } from "../lib/tags";
+import { useView } from "../state/EngineProvider";
 import { SEARCH_FIELD_ID, closeSearch, currentSearch, leaveEditor } from "./search";
 
 /** How long typing pauses before the results follow. */
@@ -21,6 +26,15 @@ const FIELDS: [SearchIn, string][] = [
   ["Title", "Title"],
   ["TitleAndDetails", "Title and details"],
 ];
+
+const fetchTags = (c: EngineClient) => c.call<TagSummary[]>({ op: "tags" });
+const fetchOwnPriorities = (c: EngineClient) => c.call<string[]>({ op: "ownPriorities" });
+
+/** `chosen` with `value` added or, if it is there, taken out; null when none is left. */
+function toggled<T>(chosen: T[] | null, value: T): T[] | null {
+  const next = chosen?.includes(value) ? chosen.filter((v) => v !== value) : [...(chosen ?? []), value];
+  return next.length > 0 ? next : null;
+}
 
 /** Changes the search's filters in place: the address keeps them, with no new history entry. */
 export function setFilters(change: Partial<SearchFilters>): void {
@@ -40,9 +54,11 @@ function FilterMenu({ label, name, children }: { label: string; name: string; ch
         aria-haspopup="menu"
         onClick={(e) => setAnchor(e.currentTarget)}
         endIcon={<Icon name="arrow_drop_down" size={18} />}
-        sx={{ flexShrink: 0, height: 32, px: 1.5, borderRadius: 2, border: "1px solid", borderColor: "divider", color: "text.primary", fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", "& .MuiButton-endIcon": { ml: 0.25 } }}
+        sx={{ flexShrink: 0, maxWidth: 200, height: 32, px: 1.5, borderRadius: 2, border: "1px solid", borderColor: "divider", color: "text.primary", fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", "& .MuiButton-endIcon": { ml: 0.25 } }}
       >
-        {label}
+        <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+          {label}
+        </Box>
       </Button>
       <Menu anchorEl={anchor} open={anchor !== null} onClose={close} slotProps={{ list: { dense: true, "aria-label": name }, paper: { sx: { minWidth: 200 } } }}>
         {children(close)}
@@ -60,8 +76,21 @@ function Choice({ checked, label, onClick }: { checked: boolean; label: string; 
   );
 }
 
+/** A choice of which several can be ticked: the menu stays open. */
+function Tick({ checked, label, onClick }: { checked: boolean; label: string; onClick(): void }) {
+  return (
+    <MenuItem role="menuitemcheckbox" aria-checked={checked} onClick={onClick}>
+      <Checkbox size="small" checked={checked} tabIndex={-1} disableRipple sx={{ p: 0, mr: 1.5 }} slotProps={{ input: { "aria-hidden": true } }} />
+      <Box component="span" sx={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis" }}>
+        {label}
+      </Box>
+    </MenuItem>
+  );
+}
+
 /**
- * Search in the top bar: the field, and the filters as three small menus next to it. Typing updates the address (and so
+ * Search in the top bar: the field, and the filters as small menus next to it, or on lines of their own where there is
+ * no room. Typing updates the address (and so
  * the results) after a short pause; Esc and the X close search.
  */
 export function SearchBar({ text: initial, filters, lists }: { text: string; filters: SearchFilters; lists: ListSummary[] }) {
@@ -95,11 +124,21 @@ export function SearchBar({ text: initial, filters, lists }: { text: string; fil
   };
   const isChosen = (name: string) => chosen?.some((n) => n.toLowerCase() === name.toLowerCase()) ?? false;
 
+  // Tags only on completed tasks are offered when those are searched. What is chosen is always there, to untick.
+  const { data: allTags } = useView(fetchTags);
+  const tags = sortTags([...new Set([...(allTags ?? []).filter((t) => filters.status !== "Open" || t.open_count > 0).map((t) => t.name), ...(filters.tags ?? [])])]);
+  const { data: ownPriorities } = useView(fetchOwnPriorities);
+  const chosenOwn = (filters.priorities ?? []).filter((p) => p !== null && isOwnPriority(p));
+  const priorities = [...PRIORITIES.map(([p]) => p), ...new Set([...(ownPriorities ?? []), ...chosenOwn]), null];
+  const labelOf = <T,>(chosen: T[] | null, any: string, one: (v: T) => string, many: string) => (chosen === null ? any : chosen.length === 1 ? one(chosen[0]!) : `${chosen.length} ${many}`);
+
   return (
-    <Box sx={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 1, ml: { xs: 1, md: 9 } }}>
+    // Narrower than this, the field and the filters are items of the top bar itself, which wraps.
+    <Box sx={{ flex: 1, minWidth: 0, display: { xs: "contents", lg: "flex" }, alignItems: "center", gap: 1, ml: 9 }}>
+      <Box sx={{ flex: 1, display: { sm: "none" } }} />
       <Box
         role="search"
-        sx={(t) => ({ flex: "0 1 560px", minWidth: 160, height: 48, display: "flex", alignItems: "center", gap: 0.5, pl: 1.5, pr: 0.5, borderRadius: 6, bgcolor: t.custom.field, "&:focus-within": { bgcolor: t.custom.card, boxShadow: 2 } })}
+        sx={(t) => ({ flex: { xs: "1 0 100%", sm: "1 1 160px" }, order: { xs: 1, sm: 0 }, maxWidth: { sm: 560 }, minWidth: 160, mr: { sm: "auto", lg: 0 }, ml: { sm: 1, lg: 0 }, height: 48, display: "flex", alignItems: "center", gap: 0.5, pl: 1.5, pr: 0.5, borderRadius: 6, bgcolor: t.custom.field, "&:focus-within": { bgcolor: t.custom.card, boxShadow: 2 } })}
       >
         <Icon name="search" size={22} />
         <InputBase
@@ -132,59 +171,108 @@ export function SearchBar({ text: initial, filters, lists }: { text: string; fil
           <Icon name="close" />
         </IconButton>
       </Box>
-      <FilterMenu name="Status" label={STATUSES.find(([s]) => s === filters.status)![1]}>
-        {(close) =>
-          STATUSES.map(([s, label]) => (
+      <Box sx={{ flex: { xs: "1 0 100%", lg: "0 1 auto" }, order: { xs: 2, lg: 0 }, minWidth: 0, display: "flex", flexWrap: "wrap", gap: 1, py: 0.5 }}>
+        <FilterMenu name="Status" label={STATUSES.find(([s]) => s === filters.status)![1]}>
+          {(close) =>
+            STATUSES.map(([s, label]) => (
+              <Choice
+                key={s}
+                checked={filters.status === s}
+                label={label}
+                onClick={() => {
+                  close();
+                  write.flush();
+                  setFilters({ status: s });
+                }}
+              />
+            ))
+          }
+        </FilterMenu>
+        <FilterMenu name="Search in" label={FIELDS.find(([f]) => f === filters.fields)![1]}>
+          {(close) =>
+            FIELDS.map(([f, label]) => (
+              <Choice
+                key={f}
+                checked={filters.fields === f}
+                label={label}
+                onClick={() => {
+                  close();
+                  write.flush();
+                  setFilters({ fields: f });
+                }}
+              />
+            ))
+          }
+        </FilterMenu>
+        <FilterMenu name="Lists" label={listLabel}>
+          {(close) => [
             <Choice
-              key={s}
-              checked={filters.status === s}
-              label={label}
+              key="all"
+              checked={chosen === null}
+              label="All lists"
               onClick={() => {
                 close();
                 write.flush();
-                setFilters({ status: s });
+                setFilters({ lists: null });
               }}
-            />
-          ))
-        }
-      </FilterMenu>
-      <FilterMenu name="Search in" label={FIELDS.find(([f]) => f === filters.fields)![1]}>
-        {(close) =>
-          FIELDS.map(([f, label]) => (
+            />,
+            <Divider key="divider" />,
+            ...lists.map((l) => <Tick key={l.name} checked={isChosen(l.name)} label={l.name} onClick={() => toggleList(l.name)} />),
+          ]}
+        </FilterMenu>
+        <FilterMenu name="Priority" label={labelOf(filters.priorities, "Any priority", priorityLabel, "priorities")}>
+          {(close) => [
             <Choice
-              key={f}
-              checked={filters.fields === f}
-              label={label}
+              key="any"
+              checked={filters.priorities === null}
+              label="Any priority"
               onClick={() => {
                 close();
                 write.flush();
-                setFilters({ fields: f });
+                setFilters({ priorities: null });
               }}
-            />
-          ))
-        }
-      </FilterMenu>
-      <FilterMenu name="Lists" label={listLabel}>
-        {(close) => [
-          <Choice
-            key="all"
-            checked={chosen === null}
-            label="All lists"
-            onClick={() => {
-              close();
-              write.flush();
-              setFilters({ lists: null });
-            }}
-          />,
-          <Divider key="divider" />,
-          ...lists.map((l) => (
-            <MenuItem key={l.name} role="menuitemcheckbox" aria-checked={isChosen(l.name)} onClick={() => toggleList(l.name)}>
-              <Checkbox size="small" checked={isChosen(l.name)} tabIndex={-1} disableRipple sx={{ p: 0, mr: 1.5 }} slotProps={{ input: { "aria-hidden": true } }} />
-              {l.name}
-            </MenuItem>
-          )),
-        ]}
-      </FilterMenu>
+            />,
+            <Divider key="divider" />,
+            ...priorities.map((p) => (
+              <Tick
+                key={`p:${p}`}
+                checked={filters.priorities?.includes(p) ?? false}
+                label={priorityLabel(p)}
+                onClick={() => {
+                  write.flush();
+                  setFilters({ priorities: toggled(filters.priorities, p) });
+                }}
+              />
+            )),
+          ]}
+        </FilterMenu>
+        <FilterMenu name="Tags" label={labelOf(filters.tags, "Any tag", (t) => `#${t}`, "tags")}>
+          {(close) => [
+            <Choice
+              key="any"
+              checked={filters.tags === null}
+              label="Any tag"
+              onClick={() => {
+                close();
+                write.flush();
+                setFilters({ tags: null });
+              }}
+            />,
+            <Divider key="divider" />,
+            ...tags.map((t) => (
+              <Tick
+                key={`t:${t}`}
+                checked={filters.tags?.includes(t) ?? false}
+                label={`#${t}`}
+                onClick={() => {
+                  write.flush();
+                  setFilters({ tags: toggled(filters.tags, t) });
+                }}
+              />
+            )),
+          ]}
+        </FilterMenu>
+      </Box>
     </Box>
   );
 }

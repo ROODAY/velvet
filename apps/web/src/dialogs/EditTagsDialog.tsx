@@ -6,6 +6,7 @@ import { EngineError } from "../engine/rpc";
 import { Icon } from "../app/Icon";
 import { errorText } from "../lib/errorText";
 import { typedTag } from "../lib/tags";
+import { followTag } from "../search/search";
 import { useEngine, useView } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { useHideUndo, useSnack } from "../tasks/Snackbar";
@@ -46,6 +47,7 @@ function Body({ onClose, onChanged }: Omit<Props, "open" | "onClosed">) {
   const [deleting, setDeleting] = useState<TagSummary | null>(null);
 
   const renamed = (tag: string, name: string, message: string) => {
+    followTag(tag, name);
     onChanged?.(tag, name);
     setRenaming((r) => (r === tag ? null : r));
     snack(message, { undo: true });
@@ -113,6 +115,7 @@ function Body({ onClose, onChanged }: Omit<Props, "open" | "onClosed">) {
           setDeleting(null);
           void run({ DeleteTag: { tag: name } }).then((out) => {
             if (out === undefined) return;
+            followTag(name, null);
             onChanged?.(name, null);
             snack(`#${name} removed`, { undo: true });
           });

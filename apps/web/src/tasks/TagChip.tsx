@@ -1,12 +1,22 @@
+import { searchTag } from "../search/search";
 import { Clear } from "./DateChip";
 import "./chips.css";
 
-/** One of a task's tags: grey, as the line it is on. The editor's can be removed. */
+/** One of a task's tags: grey, as the line it is on. A click opens search with it. The editor's can be removed. */
 export function TagChip({ tag, onRemove }: { tag: string; onRemove?(): void }) {
   const text = (
-    <span className={onRemove ? "velvet-chip-text" : "velvet-chip velvet-chip-text"} data-testid={onRemove ? undefined : "tag-chip"} role="img" aria-label={`Tag ${tag}`} title={tag.length > 30 ? tag : undefined}>
+    <button
+      type="button"
+      className={onRemove ? "velvet-chip-text" : "velvet-chip velvet-chip-text"} data-testid={onRemove ? undefined : "tag-chip"}
+      aria-label={`Tag ${tag}`}
+      title={tag.length > 30 ? tag : undefined}
+      onClick={(e) => {
+        e.stopPropagation(); // not the row's, which opens the editor
+        searchTag(tag);
+      }}
+    >
       #{tag}
-    </span>
+    </button>
   );
   if (!onRemove) return text;
   return (

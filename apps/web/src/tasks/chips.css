@@ -24,3 +24,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A tag's name is a button. */
+button.velvet-chip-text {
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.velvet-chip-text:not(.velvet-chip) {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+button.velvet-chip-text:hover {
+  text-decoration: underline;
+}
+button.velvet-chip-text:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}

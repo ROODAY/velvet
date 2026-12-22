@@ -394,3 +394,124 @@ test("a tag renamed from the picker is renamed in the open editor too", async ({
   await expect(row(card(page), "Task").getByTestId("tag-chip")).toHaveText(["#calls", "#house"]);
   expect((await stored(page, "Other"))!.tags).toEqual(["calls"]);
 });
+
+const field = (page: Page) => page.getByRole("textbox", { name: "Search tasks" });
+const results = (page: Page) => page.getByRole("region", { name: "Search results" });
+const found = (page: Page) => results(page).getByTestId("task-title");
+/** Ticks choices of one of search's filters. */
+async function tick(page: Page, filter: string, ...choices: string[]) {
+  await page.getByRole("button", { name: new RegExp(`^${filter}: `) }).click();
+  for (const name of choices) await page.getByRole("menu", { name: filter }).getByRole("menuitemcheckbox", { name, exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+
+test("search filters by priority and tag, with an empty box too, and the address keeps them", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Plain");
+  await addTask(page, "Low town", { priority: "L", tags: ["town"] });
+  await addTask(page, "High phone", { priority: "H", tags: ["phone"] });
+  await addTask(page, "High town", { priority: "H", tags: ["town"] });
+  await importTask(page, "Own", { priority: "later" });
+  await exec(page, { Complete: { id: await addTask(page, "Done", { priority: "H", tags: ["old"] }) } });
+
+  await page.keyboard.press("Control+f");
+  await expect(results(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Priority: Any priority" }).click();
+  await expect(page.getByRole("menu", { name: "Priority" }).getByRole("menuitemcheckbox")).toHaveText(["High", "Medium", "Low", "later", "No priority"]);
+  await page.keyboard.press("Escape");
+  await tick(page, "Priority", "High");
+  await expect(found(page)).toHaveText(["High town", "High phone"]);
+  await expect(page).toHaveURL(/priority=H/);
+  // Any of several in one filter; both filters narrow.
+  await tick(page, "Priority", "later", "No priority");
+  await expect(found(page)).toHaveText(["High town", "High phone", "Plain", "Own"]);
+  await expect(page.getByRole("button", { name: "Priority: 3 priorities" })).toBeVisible();
+  await tick(page, "Tags", "#phone", "#town");
+  await expect(found(page)).toHaveText(["High town", "High phone"]);
+  await expect(page.getByRole("button", { name: "Tags: 2 tags" })).toBeVisible();
+  await expect(page).toHaveURL(/priority=H&priority=later&priority=&tag=phone&tag=town/);
+  await field(page).fill("phone");
+  await expect(found(page)).toHaveText(["High phone"]);
+  await page.reload();
+  await expect(found(page)).toHaveText(["High phone"]);
+  await expect(page.getByRole("button", { name: "Tags: 2 tags" })).toBeVisible();
+  await page.getByRole("button", { name: /^Tags: / }).click();
+  // Only on a completed task: not offered while completed tasks aren't searched.
+  await expect(page.getByRole("menu", { name: "Tags" }).getByRole("menuitemcheckbox")).toHaveText(["#phone", "#town"]);
+  await page.getByRole("menuitemradio", { name: "Any tag" }).click();
+  await expect(page).not.toHaveURL(/tag=/);
+  await tick(page, "Priority", "High", "later", "No priority");
+  await expect(page.getByRole("button", { name: "Priority: Any priority" })).toBeVisible();
+
+  // The completed one is a click away.
+  await page.goto("/search?test=1&tag=old");
+  await page.getByRole("button", { name: "Search completed tasks too" }).click();
+  await expect(found(page)).toHaveText(["Done"]);
+  // Names nothing has.
+  await page.goto("/search?test=1&tag=nope&priority=nope");
+  await expect(page.getByTestId("no-results")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tags: #nope" })).toBeVisible();
+});
+
+test("a click on a tag opens search with it, not the task, and works from the keyboard and the editor", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Other", { tags: ["phone"] });
+  await addTask(page, "Task", { tags: ["phone", "town"] });
+  await row(card(page), "Task").getByRole("button", { name: "Tag phone" }).click();
+  await expect(page).toHaveURL(/\/search\?test=1&q=&tag=phone$/);
+  await expect(found(page)).toHaveText(["Task", "Other"]);
+  await expect(page.getByTestId("task-editor")).toHaveCount(0);
+  await expect(field(page)).toBeFocused();
+  // In search it takes the place of the tag filtered by; what was typed stays.
+  await field(page).fill("ta");
+  await expect(found(page)).toHaveText(["Task"]);
+  await row(results(page), "Task").getByRole("button", { name: "Tag town" }).click();
+  await expect(page).toHaveURL(/q=ta&tag=town$/);
+  await expect(page.getByTestId("task-editor")).toHaveCount(0);
+  await page.getByRole("button", { name: "Close search" }).click();
+  await expect(page).toHaveURL(/\/\?test=1$/);
+
+  await row(card(page), "Other").getByRole("button", { name: "Tag phone" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(found(page)).toHaveText(["Task", "Other"]);
+  await page.keyboard.press("Escape");
+
+  // From the editor, which saves first.
+  await row(card(page), "Other").getByTestId("task-title").click();
+  await page.getByPlaceholder("Title").fill("Another");
+  await page.getByTestId("task-editor").getByRole("button", { name: "Tag phone", exact: true }).click();
+  await expect(found(page)).toHaveText(["Task", "Another"]);
+});
+
+test("a tag renamed or deleted in Edit tags is followed or dropped by search's filter", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Task", { tags: ["home", "town"] });
+  await page.goto("/search?test=1&tag=home&tag=town");
+  await expect(found(page)).toHaveText(["Task"]);
+  await page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: "Edit tags" }).click();
+  await editTags(page).getByRole("button", { name: "Rename home" }).click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("house");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/tag=house&tag=town$/);
+  await editTags(page).getByRole("button", { name: "Delete house" }).click();
+  await page.getByRole("dialog", { name: /Remove #house/ }).getByRole("button", { name: "Remove" }).click();
+  await expect(page).toHaveURL(/q=&tag=town$/);
+  await editTags(page).getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("button", { name: "Tags: #town" })).toBeVisible();
+  await expect(found(page)).toHaveText(["Task"]);
+});
+
+test("search's field and filters fit a phone's width", async ({ freshPage: page }) => {
+  await page.setViewportSize({ width: 400, height: 800 });
+  await openApp(page);
+  await addTask(page, "Task", { tags: ["phone"] });
+  await page.goto("/search?test=1&tag=phone");
+  await expect(found(page)).toHaveText(["Task"]);
+  for (const target of [field(page), page.getByRole("button", { name: /^Tags: / }), page.getByRole("button", { name: /^Status: / }), page.getByRole("button", { name: "Settings" })]) {
+    await target.scrollIntoViewIfNeeded();
+    await expect(target).toBeInViewport({ ratio: 1 });
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(400);
+});

@@ -19,6 +19,25 @@ export function openSearch(): void {
 }
 
 /**
+ * Opens search with `tag` as its filter. In search already, it takes the place of the tags filtered by; the text and the
+ * other filters stay. An open editor saves first, as Esc in it does.
+ */
+export function searchTag(tag: string): void {
+  leaveEditor();
+  const now = currentSearch();
+  if (now) navigate({ ...now, filters: { ...now.filters, tags: [tag] } }, { replace: true });
+  else navigate({ page: "search", text: "", filters: { ...NO_FILTERS, tags: [tag] } }, { state: OPENED_HERE });
+}
+
+/** A tag was renamed to `to` here, or deleted (null): search's filter follows it, or drops it. */
+export function followTag(tag: string, to: string | null): void {
+  const now = currentSearch();
+  if (!now?.filters.tags?.includes(tag)) return;
+  const tags = [...new Set(now.filters.tags.flatMap((t) => (t !== tag ? [t] : to === null ? [] : [to])))];
+  navigate({ ...now, filters: { ...now.filters, tags: tags.length > 0 ? tags : null } }, { replace: true });
+}
+
+/**
  * Leaves a result's open editor as Esc in it does, saving, wherever the focus is (tabbed out of it, in the search field).
  * False when no editor is open. Esc on the search page does this before it closes search, so an edit isn't lost.
  */
