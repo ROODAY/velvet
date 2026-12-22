@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home screen widgets. -->
+<resources>
+    <color name="widget_background">#FF1C1B1F</color>
+    <color name="widget_card">#FF2B2930</color>
+    <color name="widget_text">#FFE6E1E5</color>
+    <color name="widget_text_soft">#FFCAC4D0</color>
+    <color name="widget_accent">#FFA78BFA</color>
+    <color name="widget_on_accent">#FF1E1533</color>
+    <color name="widget_pill">#FF4B3A73</color>
+    <color name="widget_on_pill">#FFEADDFF</color>
+    <color name="widget_error">#FFF2B8B5</color>
+</resources>

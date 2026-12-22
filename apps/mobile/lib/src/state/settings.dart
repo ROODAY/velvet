@@ -161,6 +161,11 @@ class AppSettings extends ChangeNotifier {
 
   set reminderMinutes(int? v) => _put('reminderMinutes', v ?? -1);
 
+  /// The interval last chosen for "Keep reminding", which the next task that
+  /// turns it on starts from.
+  int get lastNag => _prefs.getInt('lastNag') ?? 15;
+  set lastNag(int v) => _put('lastNag', v);
+
   ThemeChoice get theme =>
       _enum(ThemeChoice.values, 'theme', ThemeChoice.system);
   set theme(ThemeChoice v) => _put('theme', v.name);

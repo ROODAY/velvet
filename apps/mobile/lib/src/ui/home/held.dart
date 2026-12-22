@@ -33,6 +33,9 @@ TaskItemDto _done(TaskItemDto t) => t.completed
         repeat: t.repeat,
         repeatText: t.repeatText,
         next: t.next,
+        nag: t.nag,
+        priority: t.priority,
+        created: t.created,
       );
 
 /// Every task id among [nodes], subtasks included.

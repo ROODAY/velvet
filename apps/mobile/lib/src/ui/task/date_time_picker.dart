@@ -5,30 +5,35 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
+import '../../util/nag_label.dart';
 import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
+import '../common/menu_sheet.dart';
+import '../home/chips.dart' show nagIcon;
 import '../scope.dart';
 import 'date_fields.dart';
 import 'repeat_dialog.dart';
 
-/// What the date dialog returns: the date (with a time when one was set) and
-/// the repeat, if any.
+/// What the date dialog returns: the date (with a time when one was set), the
+/// repeat, if any, and the minutes between reminders, if it keeps reminding.
 class DateTimePick {
-  const DateTimePick(this.when, this.repeat);
+  const DateTimePick(this.when, this.repeat, this.nag);
   final WhenDto when;
   final RepeatRuleDto? repeat;
+  final int? nag;
 }
 
 /// The "Date and time" dialog: a month calendar (today, or [when]), a "Set
 /// time" row (the next whole hour to start from), a "Repeat" row (the Repeats
-/// page; a non-null [repeatBlocked] disables it and shows that reason) and
-/// Cancel / Done.
+/// page; a non-null [repeatBlocked] disables it and shows that reason), a
+/// "Keep reminding" row (on at the interval last chosen) and Cancel / Done.
 /// Returns null on Cancel. Callable from anywhere (the detail screen, the add
 /// sheet, a notification's Reschedule).
 Future<DateTimePick?> showDateTimePicker(
   BuildContext context, {
   WhenDto? when,
   RepeatRuleDto? repeat,
+  int? nag,
   String? repeatBlocked,
   String? deadline,
 }) {
@@ -37,6 +42,7 @@ Future<DateTimePick?> showDateTimePicker(
     builder: (_) => _DateTimeDialog(
       when: when,
       repeat: repeat,
+      nag: nag,
       repeatBlocked: repeatBlocked,
       deadline: deadline,
     ),
@@ -47,12 +53,14 @@ class _DateTimeDialog extends StatefulWidget {
   const _DateTimeDialog({
     this.when,
     this.repeat,
+    this.nag,
     this.repeatBlocked,
     this.deadline,
   });
 
   final WhenDto? when;
   final RepeatRuleDto? repeat;
+  final int? nag;
   final String? repeatBlocked;
   final String? deadline;
 
@@ -63,6 +71,7 @@ class _DateTimeDialog extends StatefulWidget {
 class _DateTimeDialogState extends State<_DateTimeDialog> {
   late WhenParts _parts;
   RepeatRuleDto? _repeat;
+  int? _nag;
   // Bumped when the Repeats page moves the start date, so the calendar
   // follows.
   int _calendarGen = 0;
@@ -82,6 +91,7 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
       tz.local,
     );
     _repeat = widget.repeat;
+    _nag = widget.nag;
   }
 
   Future<void> _setTime() async {
@@ -116,9 +126,42 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
     });
   }
 
+  /// Off, a tap turns it on; on, it offers the intervals.
+  Future<void> _setNag() async {
+    if (_nag == null) {
+      setState(() => _nag = VelvetScope.of(context).settings.lastNag);
+      return;
+    }
+    final pick = await showMenuSheet<int>(
+      context,
+      header: 'Keep reminding',
+      options: [
+        for (final m in {...nagChoices, _nag!}.toList()..sort())
+          (m, nagLabel(m)),
+      ],
+      selected: _nag,
+    );
+    if (pick != null && mounted) setState(() => _nag = pick);
+  }
+
+  void _done() {
+    final nag = _nag;
+    if (nag != null && nag != widget.nag) {
+      VelvetScope.of(context).settings.lastNag = nag;
+    }
+    Navigator.of(
+      context,
+    ).pop(DateTimePick(partsToWhen(_parts, tz.local), _repeat, nag));
+  }
+
   @override
   Widget build(BuildContext context) {
     final loc = MaterialLocalizations.of(context);
+    final nag = _nag;
+    final neverReminds =
+        nag != null &&
+        !_parts.hasTime &&
+        VelvetScope.of(context).settings.reminderMinutes == null;
     final blocked = widget.repeatBlocked;
     final canRepeat = blocked == null;
     final divider = Divider(
@@ -183,6 +226,29 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                 onTap: canRepeat ? _openRepeat : null,
               ),
               divider,
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: const Icon(nagIcon),
+                title: nag != null
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedInputChip(
+                          label: nagLabel(nag),
+                          onPressed: _setNag,
+                          onDeleted: () => setState(() => _nag = null),
+                          deleteButtonTooltipMessage: 'Stop reminding',
+                        ),
+                      )
+                    : const Text('Keep reminding'),
+                subtitle: neverReminds
+                    ? const Text(
+                        'Reminders for dates without a time are off in '
+                        'Settings.',
+                      )
+                    : null,
+                onTap: _setNag,
+              ),
+              divider,
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 12, 24, 16),
                 // A Wrap: at large text the buttons go on two lines instead of
@@ -198,12 +264,7 @@ class _DateTimeDialogState extends State<_DateTimeDialog> {
                         onPressed: () => Navigator.of(context).pop(),
                         child: const Text('Cancel'),
                       ),
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(
-                          DateTimePick(partsToWhen(_parts, tz.local), _repeat),
-                        ),
-                        child: const Text('Done'),
-                      ),
+                      TextButton(onPressed: _done, child: const Text('Done')),
                     ],
                   ),
                 ),
@@ -254,7 +315,10 @@ class _MonthCalendarState extends State<_MonthCalendar> {
     final lead = (_month.weekday % 7 - first + 7) % 7;
     final days = DateTime(_month.year, _month.month + 1, 0).day;
     final rows = ((lead + days) / 7).ceil();
-    final now = tz.TZDateTime.from(VelvetScope.of(context).clock.now(), tz.local);
+    final now = tz.TZDateTime.from(
+      VelvetScope.of(context).clock.now(),
+      tz.local,
+    );
     final today = DateTime(now.year, now.month, now.day);
     bool pickable(DateTime d) =>
         !d.isBefore(firstPickable) && !d.isAfter(lastPickable);

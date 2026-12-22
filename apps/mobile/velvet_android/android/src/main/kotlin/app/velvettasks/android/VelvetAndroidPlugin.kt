@@ -2,6 +2,7 @@ package app.velvettasks.android
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -18,10 +19,12 @@ class VelvetAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         context = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, "app.velvettasks/android")
         channel.setMethodCallHandler(this)
+        channels += channel
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
+        channels -= channel
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -29,6 +32,19 @@ class VelvetAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             "replanAt" -> {
                 replanAt(call.argument<Number>("at")?.toLong())
                 result.success(null)
+            }
+            "refreshWidgets" -> {
+                refreshWidgets(context)
+                result.success(null)
+            }
+            "widgetTapDone" -> {
+                call.argument<String>("key")?.let { WidgetTaps.done(context, it) }
+                refreshWidgets(context)
+                result.success(null)
+            }
+            "takeOpened" -> {
+                result.success(opened)
+                opened = null
             }
             else -> result.notImplemented()
         }
@@ -50,5 +66,29 @@ class VelvetAndroidPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     companion object {
         const val ACTION_REPLAN = "app.velvettasks.REPLAN"
+
+        /** Every engine's channel: the app's is the one that listens for "opened". Main thread. */
+        private val channels = mutableSetOf<MethodChannel>()
+        private var opened: String? = null
+
+        /** A widget tap that opens the app: kept until Dart takes it. Main thread. */
+        fun open(link: String) {
+            opened = link
+            channels.forEach { it.invokeMethod("opened", null) }
+        }
+
+        /** Has every placed widget of the app draw itself again. */
+        fun refreshWidgets(context: Context) {
+            val manager = AppWidgetManager.getInstance(context) ?: return
+            for (info in manager.getInstalledProvidersForPackage(context.packageName, null)) {
+                val ids = manager.getAppWidgetIds(info.provider)
+                if (ids.isEmpty()) continue
+                context.sendBroadcast(
+                    Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                        .setComponent(info.provider)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
+                )
+            }
+        }
     }
 }

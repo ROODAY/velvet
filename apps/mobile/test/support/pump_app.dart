@@ -78,6 +78,7 @@ TaskItemDto item(
   WhenDto? next,
   String? repeatText,
   String details = '',
+  int? nag,
 }) => TaskItemDto(
   id: id ?? title,
   title: title,
@@ -92,6 +93,7 @@ TaskItemDto item(
   repeat: repeat,
   next: next,
   repeatText: repeatText,
+  nag: nag,
 );
 
 /// [openSubtasks] defaults to the open ones of [subs]; the core also counts

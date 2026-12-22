@@ -86,6 +86,7 @@ class TaskRow extends StatelessWidget {
             when: when,
             overdue: task.overdue,
             repeating: task.repeat != null,
+            nagging: task.nag != null,
             now: now,
             today: today,
           ),

@@ -8,6 +8,7 @@ import '../core/engine.dart';
 import '../rust/api/types.dart';
 import '../state/clock.dart';
 import '../state/settings.dart';
+import '../widgets/home_widgets.dart';
 import 'notifier.dart';
 import 'permissions.dart';
 import 'reminder_policy.dart';
@@ -37,8 +38,10 @@ class ReminderScheduler {
     this._clock, {
     ReminderPolicy policy = const CoreReminderPolicy(),
     Permissions? permissions,
+    HomeWidgets? widgets,
   }) : _policy = policy,
-       _permissions = permissions;
+       _permissions = permissions,
+       _widgets = widgets;
 
   final EngineApi _engine;
   final AppSettings _settings;
@@ -47,11 +50,16 @@ class ReminderScheduler {
   final ReminderPolicy _policy;
   final Permissions? _permissions;
 
+  /// Updated with every plan: the same changes, and the same day's end, decide
+  /// both.
+  final HomeWidgets? _widgets;
+
   Future<void> _tail = Future.value();
   final List<StreamSubscription<Object?>> _subs = [];
   Timer? _debounce;
   Timer? _midnight;
   int? _lastMinutes;
+  DeviceMode? _lastMode;
   bool _started = false;
   bool _disposed = false;
   bool _asking = false;
@@ -64,12 +72,13 @@ class ReminderScheduler {
   }
 
   /// Starts replanning on its own triggers: engine changes (debounced
-  /// 500 ms), [synced], [zoneChanged], the reminder-time setting and local
-  /// midnight. Callers also [replan] on start and resume.
+  /// 500 ms), [synced], [zoneChanged], the reminder-time setting, the device
+  /// mode and local midnight. Callers also [replan] on start and resume.
   void start({Stream<void>? synced, Stream<void>? zoneChanged}) {
     if (_started) return;
     _started = true;
     _lastMinutes = _settings.reminderMinutes;
+    _lastMode = _settings.mode;
     _subs.add(_engine.changes().listen((_) => _later()));
     if (synced != null) _subs.add(synced.listen((_) => _later()));
     if (zoneChanged != null) _subs.add(zoneChanged.listen((_) => _later()));
@@ -92,8 +101,10 @@ class ReminderScheduler {
 
   void _settingsChanged() {
     final m = _settings.reminderMinutes;
-    if (m == _lastMinutes) return;
+    final mode = _settings.mode;
+    if (m == _lastMinutes && mode == _lastMode) return;
     _lastMinutes = m;
+    _lastMode = mode;
     _fire();
   }
 
@@ -126,6 +137,11 @@ class ReminderScheduler {
       await _settings.reload();
     } on Object catch (e) {
       debugPrint('settings reload failed: ${e.runtimeType}');
+    }
+    try {
+      await _widgets?.update();
+    } on Object catch (e) {
+      debugPrint('updating the widgets failed: ${e.runtimeType}');
     }
     final nowMs = _clock.now().millisecondsSinceEpoch;
     // Timers the OS fired without Dart are shown by now. One whose time has

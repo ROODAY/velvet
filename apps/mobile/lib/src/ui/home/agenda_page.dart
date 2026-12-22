@@ -276,14 +276,20 @@ class AgendaRow extends StatelessWidget {
             when: w,
             overdue: t.overdue,
             repeating: t.repeat != null,
+            nagging: t.nag != null,
             now: now,
             today: today,
           )
         else if (t.when case WhenDto_At(:final field0))
-          TimeChip(at: field0, overdue: t.overdue, repeating: t.repeat != null)
-        else if (t.repeat != null)
-          // All-day: the heading is the date, so only the repeat is left.
-          const RepeatChip(),
+          TimeChip(
+            at: field0,
+            overdue: t.overdue,
+            repeating: t.repeat != null,
+            nagging: t.nag != null,
+          )
+        else if (t.repeat != null || t.nag != null)
+          // All-day: the heading is the date, so only these are left.
+          MarksChip(repeating: t.repeat != null, nagging: t.nag != null),
         if (t.deadline case final d?)
           DeadlineChip(deadline: d, now: now, today: today),
       ] else if (past)

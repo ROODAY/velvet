@@ -1,0 +1,284 @@
+package app.velvettasks
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.view.View
+import android.widget.RemoteViews
+import android.widget.RemoteViewsService
+import app.velvettasks.android.WidgetTaps
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+
+/** The list each placed List widget shows. */
+object WidgetPrefs {
+    const val DEFAULT = "my"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences("widgets", Context.MODE_PRIVATE)
+
+    fun list(context: Context, widget: Int): String =
+        prefs(context).getString("list_$widget", DEFAULT) ?: DEFAULT
+
+    fun setList(context: Context, widget: Int, list: String) =
+        prefs(context).edit().putString("list_$widget", list).apply()
+
+    fun forget(context: Context, widgets: IntArray) {
+        val e = prefs(context).edit()
+        widgets.forEach { e.remove("list_$it") }
+        e.apply()
+    }
+}
+
+/** The links a widget's tap targets carry to [WidgetTapActivity]. */
+object WidgetLinks {
+    private fun link(host: String, vararg query: Pair<String, String?>): Uri {
+        val b = Uri.Builder().scheme("velvet").authority(host)
+        for ((k, v) in query) if (v != null) b.appendQueryParameter(k, v)
+        return b.build()
+    }
+
+    fun complete(key: String) = link("complete", "key" to key)
+    fun task(id: String) = link("task", "id" to id)
+    fun add(list: String? = null, day: LocalDate? = null) =
+        link("add", "list" to list, "day" to day?.toString())
+    fun choose(widget: Int) = link("choose", "widget" to widget.toString())
+    fun app() = link("app")
+
+    fun intent(context: Context): Intent = Intent(context, WidgetTapActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
+
+/** A widget that is one scrolling list, its header included. */
+abstract class RowsWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        for (id in ids) {
+            val v = RemoteViews(context.packageName, R.layout.widget_rows)
+            v.setRemoteAdapter(
+                R.id.rows,
+                Intent(context, WidgetRowsService::class.java)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    // Extras don't tell two adapters apart; the link does.
+                    .setData(Uri.parse("velvet://rows/${javaClass.simpleName}/$id")),
+            )
+            v.setEmptyView(R.id.rows, R.id.empty)
+            // A row fills in its link, so this one has to be mutable.
+            v.setPendingIntentTemplate(
+                R.id.rows,
+                PendingIntent.getActivity(
+                    context, id, WidgetLinks.intent(context),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                ),
+            )
+            v.setOnClickPendingIntent(
+                R.id.empty,
+                PendingIntent.getActivity(
+                    context, 0, WidgetLinks.intent(context).setData(WidgetLinks.app()),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+            manager.updateAppWidget(id, v)
+        }
+        manager.notifyAppWidgetViewDataChanged(ids, R.id.rows)
+        ReplanReceiver.atNewDay(context)
+    }
+}
+
+class ListWidget : RowsWidget() {
+    override fun onDeleted(context: Context, ids: IntArray) = WidgetPrefs.forget(context, ids)
+}
+
+class AgendaWidget : RowsWidget()
+
+/** One button that opens the add sheet. */
+class NewTaskWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val v = RemoteViews(context.packageName, R.layout.widget_new_task)
+        v.setOnClickPendingIntent(
+            R.id.add,
+            PendingIntent.getActivity(
+                context, 0, WidgetLinks.intent(context).setData(WidgetLinks.add()),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+        manager.updateAppWidget(ids, v)
+    }
+}
+
+class WidgetRowsService : RemoteViewsService() {
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
+        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
+        return if (intent.data?.pathSegments?.firstOrNull() == AgendaWidget::class.java.simpleName) {
+            AgendaRows(applicationContext)
+        } else {
+            ListRows(applicationContext, id)
+        }
+    }
+}
+
+/** The rows as closures over the data read last, so no index can go stale. */
+abstract class Rows(protected val context: Context) : RemoteViewsService.RemoteViewsFactory {
+    private var items: List<() -> RemoteViews> = emptyList()
+    protected var taps: Set<String> = emptySet()
+    protected var today: LocalDate = LocalDate.now()
+
+    protected abstract fun build(data: WidgetData): List<() -> RemoteViews>
+
+    override fun onDataSetChanged() {
+        taps = WidgetTaps.pending(context)
+        today = LocalDate.now()
+        items = WidgetData.read(context)?.let { build(it) } ?: emptyList()
+    }
+
+    protected fun views(layout: Int) = RemoteViews(context.packageName, layout)
+
+    protected fun RemoteViews.tap(view: Int, link: Uri) =
+        setOnClickFillInIntent(view, Intent().setData(link))
+
+    protected fun RemoteViews.show(view: Int, shown: Boolean) =
+        setViewVisibility(view, if (shown) View.VISIBLE else View.GONE)
+
+    protected fun note(text: String, link: Uri? = null) = {
+        views(R.layout.widget_note).apply {
+            setTextViewText(R.id.note, text)
+            tap(R.id.note, link ?: WidgetLinks.app())
+        }
+    }
+
+    /** The circle, title and repeat icon and bell, which both kinds of row have. */
+    protected fun RemoteViews.task(r: WidgetData.Row) {
+        val done = r.key in taps
+        setImageViewResource(R.id.circle, if (done) R.drawable.widget_done else R.drawable.widget_circle)
+        setContentDescription(R.id.circle, if (done) "Completed" else "Mark ${r.title} as completed")
+        setTextViewText(R.id.title, r.title)
+        show(R.id.repeat, r.repeat)
+        show(R.id.nag, r.nag)
+        tap(R.id.circle, WidgetLinks.complete(r.key))
+        tap(R.id.row, WidgetLinks.task(r.id))
+    }
+
+    protected fun color(id: Int) = context.getColor(id)
+
+    override fun getCount() = items.size
+    override fun getViewAt(i: Int): RemoteViews =
+        items.getOrNull(i)?.invoke() ?: views(R.layout.widget_note)
+    override fun getLoadingView(): RemoteViews = views(R.layout.widget_note)
+    override fun getViewTypeCount() = 4
+    override fun getItemId(i: Int) = i.toLong()
+    override fun hasStableIds() = false
+    override fun onCreate() {}
+    override fun onDestroy() {}
+}
+
+class ListRows(context: Context, private val widget: Int) : Rows(context) {
+    override fun build(data: WidgetData): List<() -> RemoteViews> {
+        val id = WidgetPrefs.list(context, widget)
+        val list = data.lists.find { it.id == id }
+        // Renamed or deleted since it was chosen.
+            ?: return listOf(header("Choose a list", null), note("This list is gone", WidgetLinks.choose(widget)))
+        return buildList {
+            add(header(list.name, id))
+            if (list.rows.isEmpty()) add(note("No tasks"))
+            list.rows.forEach { r -> add { row(r) } }
+            if (list.more) add(note("Open Velvet to see the rest"))
+        }
+    }
+
+    private fun header(name: String, list: String?) = {
+        views(R.layout.widget_header).apply {
+            setTextViewText(R.id.name, name)
+            tap(R.id.choose, WidgetLinks.choose(widget))
+            show(R.id.add, list != null)
+            tap(R.id.add, WidgetLinks.add(list))
+        }
+    }
+
+    private fun row(r: WidgetData.Row) = views(R.layout.widget_row).apply {
+        task(r)
+        show(R.id.indent, r.sub)
+        show(R.id.star, r.star)
+        val label = WidgetLabels.whenLabel(r, today)
+        val due = r.due?.let { WidgetLabels.due(it, today) }
+        val late = if (r.at != null) r.at < Instant.now() else r.day != null && r.day < today
+        show(R.id.under, label != null || due != null || r.repeat)
+        // A colour resource follows the theme by itself; a colour value would not.
+        show(R.id.when_label, label != null && !late)
+        show(R.id.when_late, label != null && late)
+        setTextViewText(R.id.when_label, label)
+        setTextViewText(R.id.when_late, label)
+        val dueLate = r.due != null && r.due < today
+        show(R.id.due_label, due != null && !dueLate)
+        show(R.id.due_late, due != null && dueLate)
+        setTextViewText(R.id.due_label, due)
+        setTextViewText(R.id.due_late, due)
+    }
+}
+
+class AgendaRows(context: Context) : Rows(context) {
+    override fun build(data: WidgetData): List<() -> RemoteViews> {
+        val rows = data.agenda.rows.filter { it.on != null }
+        val past = rows.filter { it.on!! < today }
+        val now = rows.filter { it.on == today }
+        val later = rows.filter { it.on!! > today }
+        return buildList {
+            add { month(today, add = true) }
+            past.forEachIndexed { i, r -> add { card(r, today, i == 0, past = true) } }
+            if (now.isEmpty()) add { nothing() }
+            now.forEachIndexed { i, r -> add { card(r, today, i == 0) } }
+            var day = today
+            for (r in later) {
+                val on = r.on!!
+                val first = on != day
+                if (YearMonth.from(on) != YearMonth.from(day)) add { month(on, add = false) }
+                day = on
+                add { card(r, on, first) }
+            }
+            if (data.agenda.more) add(note("Open Velvet to see the rest"))
+        }
+    }
+
+    private fun month(d: LocalDate, add: Boolean) = views(R.layout.widget_header).apply {
+        setTextViewText(R.id.name, WidgetLabels.month(d, today))
+        show(R.id.arrow, false)
+        tap(R.id.choose, WidgetLinks.app())
+        show(R.id.add, add)
+        tap(R.id.add, WidgetLinks.add(day = today))
+    }
+
+    private fun RemoteViews.day(d: LocalDate, shown: Boolean, past: Boolean) {
+        val isToday = d == today
+        show(R.id.past, shown && past)
+        show(R.id.weekday, shown && !past)
+        show(R.id.number_today, shown && !past && isToday)
+        show(R.id.number, shown && !past && !isToday)
+        setTextViewText(R.id.weekday, WidgetLabels.weekday(d))
+        setTextViewText(R.id.number, d.dayOfMonth.toString())
+        setTextViewText(R.id.number_today, d.dayOfMonth.toString())
+    }
+
+    private fun card(r: WidgetData.Row, d: LocalDate, first: Boolean, past: Boolean = false) =
+        views(R.layout.widget_card).apply {
+            day(d, first, past)
+            show(R.id.gap, false)
+            task(r)
+            val time = when {
+                r.deadline -> if (past) WidgetLabels.due(r.on!!, today) else "Deadline"
+                past -> WidgetLabels.whenLabel(r, today)
+                else -> r.at?.let { WidgetLabels.time(it) }
+            }
+            setTextViewText(R.id.under_text, listOfNotNull(time, r.list).joinToString(" \u00b7 "))
+        }
+
+    private fun nothing() = views(R.layout.widget_card).apply {
+        day(today, shown = true, past = false)
+        show(R.id.circle, false)
+        show(R.id.gap, true)
+        setTextViewText(R.id.title, "Nothing today")
+        show(R.id.under, false)
+        tap(R.id.row, WidgetLinks.app())
+    }
+}
