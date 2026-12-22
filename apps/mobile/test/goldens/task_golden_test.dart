@@ -47,6 +47,16 @@ void main() {
     },
   );
 
+  goldenTest(
+    'add_sheet_priority',
+    richEngine,
+    drive: (t) async {
+      await _startDraft(t, 'Pay the electricity bill');
+      await tapTip(t, 'Set priority');
+      await tapText(t, 'High');
+    },
+  );
+
   goldenTest('detail_links', () {
     final engine = richEngine();
     engine.tasks['milk'] = item(

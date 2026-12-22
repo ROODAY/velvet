@@ -136,7 +136,7 @@ List<TaskNodeDto> withHeld(
   };
 
   // One heading per date group, above its first row (so no two rows share a
-  // `heading:<label>` key): a copy carries its group's heading, and a heading
+  // heading key): a copy carries its group's heading, and a heading
   // already shown above (a copy took it over, or a row of next that the
   // copies now come before) is dropped.
   final result = <TaskNodeDto>[];

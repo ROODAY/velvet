@@ -4,6 +4,7 @@
 import 'package:timezone/timezone.dart' as tz;
 
 import '../rust/api/types.dart';
+import 'priorities.dart';
 
 const _weekdays = [
   'Sunday',
@@ -131,13 +132,7 @@ String headingLabel(HeadingDto h, String todayYmdStr) {
     case HeadingDto_NoDeadline():
       return 'No deadline';
     case HeadingDto_Priority(:final field0):
-      return switch (field0) {
-        null => 'No priority',
-        'H' => 'High',
-        'M' => 'Medium',
-        'L' => 'Low',
-        final own => own,
-      };
+      return priorityLabel(field0);
     case HeadingDto_On(:final field0):
       final c = _parseYmd(field0);
       if (c == null) return '';

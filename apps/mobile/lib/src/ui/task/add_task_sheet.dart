@@ -4,10 +4,13 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
+import '../../util/priorities.dart';
 import '../common/menu_sheet.dart';
 import '../common/run_command.dart';
 import '../error_text.dart';
+import '../home/chips.dart' show priorityIcon;
 import '../scope.dart';
+import '../theme.dart';
 import 'date_fields.dart' show OutlinedInputChip;
 import 'date_time_picker.dart';
 import 'repeat_blocked.dart';
@@ -17,7 +20,7 @@ bool get addTaskSheetOpen => _open > 0;
 int _open = 0;
 
 /// The add-task bottom sheet: a title, an optional details field, a row of
-/// icons (details, date/time, star) and Save. There is no deadline here. Pops
+/// icons (details, date/time, priority, star) and Save. There is no deadline here. Pops
 /// with true once the task is added. A draft asks before it is discarded.
 /// With [pickList] the sheet also offers the lists; [list] is the first choice.
 /// [when] is the date it starts with.
@@ -93,6 +96,7 @@ class _AddSheetState extends State<_AddSheet> {
   late WhenDto? _when = widget.when;
   RepeatRuleDto? _repeat;
   int? _nag;
+  String? _priority;
   late bool _starred = widget.starred;
   late ListKeyDto _list = widget.list;
   bool _busy = false;
@@ -112,6 +116,7 @@ class _AddSheetState extends State<_AddSheet> {
       _title.text.trim().isNotEmpty ||
       _details.text.trim().isNotEmpty ||
       _when != widget.when ||
+      _priority != null ||
       _starred != widget.starred;
 
   void _openDetails() {
@@ -156,6 +161,18 @@ class _AddSheetState extends State<_AddSheet> {
     });
   }
 
+  Future<void> _pickPriority() async {
+    // Null is a sheet closed without a choice, so none is ''.
+    final pick = await showMenuSheet<String>(
+      context,
+      header: 'Priority',
+      options: [('', 'None'), ...priorities],
+      selected: _priority ?? '',
+    );
+    if (pick == null || !mounted) return;
+    setState(() => _priority = pick.isEmpty ? null : pick);
+  }
+
   Future<void> _save() async {
     if (!_canSave) return;
     final scope = VelvetScope.of(context);
@@ -174,6 +191,7 @@ class _AddSheetState extends State<_AddSheet> {
           details: _details.text.trim(),
           when: _when,
           starred: _starred,
+          priority: _priority,
           repeat: _repeat,
           nag: _nag,
           tags: const [],
@@ -222,6 +240,7 @@ class _AddSheetState extends State<_AddSheet> {
     final s = Theme.of(context).colorScheme;
     final now = scope.clock.now();
     final when = _when;
+    final priority = _priority;
     return PopScope(
       canPop: !_hasDraft,
       onPopInvokedWithResult: (didPop, _) {
@@ -316,6 +335,18 @@ class _AddSheetState extends State<_AddSheet> {
                     tooltip: 'Set date/time',
                     onPressed: _pickDate,
                     icon: const Icon(Icons.schedule),
+                  ),
+                  IconButton(
+                    tooltip: priority == null
+                        ? 'Set priority'
+                        : 'Priority: ${priorityLabel(priority)}',
+                    onPressed: _pickPriority,
+                    icon: priority == null
+                        ? const Icon(Icons.outlined_flag)
+                        : Icon(
+                            priorityIcon(priority),
+                            color: priorityColor(s, priority),
+                          ),
                   ),
                   IconButton(
                     tooltip: _starred ? 'Starred' : 'Not starred',

@@ -15,6 +15,14 @@ void main() {
 
   goldenTest('home_all_chips', richEngine);
 
+  goldenTest('home_priorities_and_tags', priorityEngine);
+
+  goldenTest(
+    'home_priorities_and_tags_large_text',
+    priorityEngine,
+    textScale: 2,
+  );
+
   goldenTest(
     'home_completed_expanded',
     richEngine,

@@ -7,6 +7,7 @@ import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../../util/nag_label.dart';
+import '../../util/priorities.dart';
 import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
 import '../common/link_text_controller.dart';
@@ -24,7 +25,7 @@ import 'repeat_blocked.dart';
 import '../theme.dart';
 
 /// One task, edited as a draft: title, details, deadline, date/time, repeat,
-/// star. Leaving (back button, gesture, app bar) saves one `UpdateTask` with
+/// priority, star. Leaving (back button, gesture, app bar) saves one `UpdateTask` with
 /// only what changed; a cleared title is not sent, so the old one stays.
 class TaskDetailScreen extends StatefulWidget {
   const TaskDetailScreen(this.id, {super.key});
@@ -46,6 +47,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   String? _deadline;
   RepeatRuleDto? _repeat;
   int? _nag;
+  String? _priority;
   bool _starred = false;
   bool _init = false;
   bool _leaving = false;
@@ -87,6 +89,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _deadline = t?.deadline;
     _repeat = t?.repeat;
     _nag = t?.nag;
+    _priority = t?.priority;
     _starred = t?.starred ?? false;
   }
 
@@ -151,7 +154,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     repeat: _repeat,
     next: b.next,
     nag: _nag,
-    priority: b.priority,
+    priority: _priority,
     tags: b.tags,
     created: b.created,
   );
@@ -206,7 +209,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           ? const PatchRepeat.clear()
           : PatchRepeat.set_(_repeat!),
       nag: patchNag(b.nag, _nag),
-      priority: const PatchPriority.keep(),
+      priority: _priority == b.priority
+          ? const PatchPriority.keep()
+          : _priority == null
+          ? const PatchPriority.clear()
+          : PatchPriority.set_(_priority!),
       addTags: const [],
       removeTags: const [],
     );
@@ -217,7 +224,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         patch.when is PatchWhen_Keep &&
         patch.deadline is PatchDate_Keep &&
         patch.repeat is PatchRepeat_Keep &&
-        patch.nag is PatchNag_Keep;
+        patch.nag is PatchNag_Keep &&
+        patch.priority is PatchPriority_Keep;
     return unchanged ? null : patch;
   }
 
@@ -228,6 +236,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _deadline,
     _repeat == null ? null : repeatSummary(_repeat!),
     _nag,
+    _priority,
     _starred,
   );
 
@@ -285,6 +294,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           rest.starred != null ||
           rest.when is! PatchWhen_Keep ||
           rest.nag is! PatchNag_Keep ||
+          rest.priority is! PatchPriority_Keep ||
           rest.deadline is! PatchDate_Keep;
       if (others) {
         saved =
@@ -633,6 +643,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
               clearTooltip: 'Stop reminding',
             ),
           ),
+        _Row(
+          icon: Icons.outlined_flag,
+          label: 'Priority',
+          child: _PriorityChoices(
+            value: _priority,
+            onChanged: (p) => setState(() => _priority = p),
+          ),
+        ),
         if (_repeat == null && !_isSubtask) ..._subtasks(scope, task, today),
       ],
     );
@@ -673,9 +691,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.icon, required this.child});
+  const _Row({required this.icon, this.label, required this.child});
 
   final IconData icon;
+
+  /// What a screen reader says for the icon, where the child doesn't say it.
+  final String? label;
   final Widget child;
 
   @override
@@ -689,12 +710,60 @@ class _Row extends StatelessWidget {
             width: 40,
             child: Icon(
               icon,
+              semanticLabel: label,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
           Expanded(child: child),
         ],
       ),
+    );
+  }
+}
+
+/// None, Low, Medium and High, with one of the user's own (Taskwarrior) while
+/// the task has it: Velvet doesn't set those.
+class _PriorityChoices extends StatelessWidget {
+  const _PriorityChoices({required this.value, required this.onChanged});
+
+  final String? value;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
+    final own = value;
+    return Wrap(
+      spacing: 6,
+      children: [
+        for (final (p, label) in [
+          (null, 'None'),
+          ...priorities,
+          if (own != null && isOwnPriority(own)) (own, own),
+        ])
+          _choice(s, p, label),
+      ],
+    );
+  }
+
+  Widget _choice(ColorScheme s, String? p, String label) {
+    final selected = p == value;
+    final color = p == null ? s.primary : priorityColor(s, p);
+    return ChoiceChip(
+      label: Text(label, overflow: TextOverflow.ellipsis),
+      labelStyle: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        color: selected ? color : s.onSurface,
+      ),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      selected: selected,
+      showCheckmark: false,
+      backgroundColor: Colors.transparent,
+      selectedColor: color.withValues(alpha: 0.12),
+      side: BorderSide(color: selected ? color : s.outlineVariant),
+      visualDensity: VisualDensity.compact,
+      onSelected: (_) => onChanged(p),
     );
   }
 }

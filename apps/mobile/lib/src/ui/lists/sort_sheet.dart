@@ -12,6 +12,7 @@ const _sortLabels = <(SortModeDto, String)>[
   (SortModeDto.deadline, 'Deadline'),
   (SortModeDto.starredRecently, 'Starred recently'),
   (SortModeDto.title, 'Title'),
+  (SortModeDto.priority, 'Priority'),
 ];
 
 /// "Sort by" for a list. The engine keeps the choice (`SetListSort`).

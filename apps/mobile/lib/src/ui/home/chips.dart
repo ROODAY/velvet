@@ -3,12 +3,24 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
+import '../../util/priorities.dart';
+import '../theme.dart';
 
 /// The deadline icon, shared by the row chips and the detail screen.
 const deadlineIcon = Icons.ads_click;
 
 /// "Keep reminding", in the chips, the date dialog and the detail screen.
 const nagIcon = Icons.notifications_outlined;
+
+/// The flag of [priority]: filled, or outlined for one of the user's own.
+IconData priorityIcon(String priority) =>
+    isOwnPriority(priority) ? Icons.outlined_flag : Icons.flag;
+
+/// "Priority high", for screen readers; one of the user's own as it is spelled.
+String prioritySemantics(String priority) {
+  final label = priorityLabel(priority);
+  return 'Priority ${isOwnPriority(priority) ? label : label.toLowerCase()}';
+}
 
 List<IconData> _marks(bool repeating, bool nagging) => [
   if (repeating) Icons.repeat,
@@ -61,6 +73,59 @@ class _Chip extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The task's priority: a flag and its name. One line, however long the name
+/// of one of the user's own.
+class PriorityChip extends StatelessWidget {
+  const PriorityChip({super.key, required this.priority});
+
+  final String priority;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = priorityColor(Theme.of(context).colorScheme, priority);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(priorityIcon(priority), size: 18, color: color),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            priorityLabel(priority),
+            semanticsLabel: prioritySemantics(priority),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
+              color: color,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One of the task's tags, plain text; a very long one is cut.
+class TagChip extends StatelessWidget {
+  const TagChip({super.key, required this.tag});
+
+  final String tag;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    '#$tag',
+    semanticsLabel: 'Tag $tag',
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w400,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    ),
+  );
 }
 
 /// The task's date (and time) with a repeat icon when it repeats and a bell

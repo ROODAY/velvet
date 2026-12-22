@@ -3,7 +3,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../rust/api/types.dart';
-import '../../util/date_labels.dart';
 import '../../util/moves.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
@@ -66,23 +65,23 @@ class ReorderableTasks extends StatefulWidget {
   State<ReorderableTasks> createState() => _ReorderableTasksState();
 }
 
-/// One row of the flat list: a date heading, or a task (or subtask), which
+/// One row of the flat list: a group's heading, or a task (or subtask), which
 /// may be a held copy (see [HeldRows]).
 class _Row {
-  const _Row.heading(String this.heading)
+  const _Row.heading(HeadingDto this.heading)
     : task = null,
       isSub = false,
       held = false;
   const _Row.task(TaskItemDto this.task, this.isSub, this.held)
     : heading = null;
 
-  final String? heading;
+  final HeadingDto? heading;
   final TaskItemDto? task;
   final bool isSub;
   final bool held;
 
-  /// The row's key in the list: its task id, or `heading:<label>`.
-  String get key => heading != null ? 'heading:$heading' : task!.id;
+  /// The row's key in the list: its task id, or its [headingKey].
+  String get key => heading != null ? headingKey(heading!) : task!.id;
 }
 
 /// Distance from the top/bottom edge where dragging starts to scroll, and the
@@ -160,15 +159,14 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     final copies = _held!.copies;
     _flat = [
       for (final n in _rows) ...[
-        if (n.heading != null)
-          _Row.heading(headingLabel(n.heading!, widget.today)),
+        if (n.heading != null) _Row.heading(n.heading!),
         _Row.task(n.task, false, copies.contains(n.task.id)),
         for (final sub in n.subtasks)
           _Row.task(sub, true, copies.contains(sub.id)),
       ],
     ];
-    // Headings only come with the Date and Deadline sorts, which cannot be
-    // dragged, so the drag code never sees them.
+    // Headings only come with the Date, Deadline and Priority sorts, which
+    // cannot be dragged, so the drag code never sees them.
     assert(
       !widget.enabled || widget.open.every((n) => n.heading == null),
       'headings in a reorderable list',
@@ -424,8 +422,8 @@ class _ReorderableTasksState extends State<ReorderableTasks>
     );
   }
 
-  Widget _headingRow(String label, Color card) =>
-      DateHeading(label, color: card);
+  Widget _headingRow(HeadingDto heading, Color card) =>
+      DateHeading(heading, today: widget.today, color: card);
 
   Widget _slot(TaskItemDto t, bool isSub, bool held, Color card) {
     final lifted = _active == t.id;
