@@ -20,6 +20,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { CommandOutput } from "../src/core/generated/CommandOutput";
+import type { NewTask } from "../src/core/generated/NewTask";
 import type { RepeatRule } from "../src/core/generated/RepeatRule";
 import type { When } from "../src/core/generated/When";
 import { expect, openApp, signUp, test } from "./fixtures";
@@ -351,6 +352,47 @@ visual("deadline picker", {}, async ({ page, shot }) => {
   await page.getByRole("menuitem", { name: "Add deadline" }).click();
   await page.getByTestId("deadline-picker").waitFor();
   await shot("picker-deadline");
+});
+
+// Priorities and tags
+
+/** Every priority, one of the user's own too, and tags that don't fit on one line. */
+async function seedTags(page: Page) {
+  const add = (title: string, extra: Partial<NewTask>) => exec(page, { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null, ...extra } });
+  await exec(page, { ImportTaskwarrior: { json: JSON.stringify([{ uuid: "0b9f2c4e-6a1d-4f3e-9c2b-7d8e5f6a1b2c", status: "pending", entry: "20260101T000000Z", description: "Clean out the garage", priority: "later" }]) } });
+  await add("Buy stamps", { tags: ["errand", "town"] });
+  await add("Sort photos", { priority: "L" });
+  await add("Book the dentist", { priority: "M", tags: ["phone"] });
+  await add("Renew passport", { priority: "H", when: { AllDay: "2026-12-01" }, deadline: "2026-12-10", details: "Old one and two photos", tags: ["paperwork", "town", "abroad", "a-long-name-that-takes-most-of-a-line-by-itself", "photos"] });
+  await expect(page.getByTestId("task-row")).toHaveCount(5);
+}
+
+visual("priorities and tags", { seed: false }, async ({ page, shotOf }) => {
+  await seedTags(page);
+  await shotOf("card-priority-tags", card(page));
+});
+
+visual("tag picker", { seed: false }, async ({ page, shot }) => {
+  await seedTags(page);
+  await row(card(page), "Book the dentist").getByTestId("task-title").click();
+  await page.getByRole("button", { name: "Add tags" }).click();
+  await page.getByTestId("tag-picker").waitFor();
+  await shot("picker-tags");
+});
+
+visual("edit tags dialog", { seed: false }, async ({ page, shot }) => {
+  await seedTags(page);
+  await page.getByRole("button", { name: "Edit tags" }).click();
+  await page.getByRole("dialog", { name: "Edit tags" }).getByRole("button", { name: "Rename phone" }).click();
+  await shot("dialog-edit-tags");
+});
+
+visual("search by priority and tag", { seed: false }, async ({ page, shot }) => {
+  await seedTags(page);
+  await row(card(page), "Renew passport").getByRole("button", { name: "Tag town" }).click();
+  await page.getByRole("button", { name: "Priority: Any priority" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "High" }).click();
+  await shot("search-priority");
 });
 
 // Welcome, settings with a key, empty states

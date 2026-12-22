@@ -90,8 +90,7 @@ function Tick({ checked, label, onClick }: { checked: boolean; label: string; on
 
 /**
  * Search in the top bar: the field, and the filters as small menus next to it, or on lines of their own where there is
- * no room. Typing updates the address (and so
- * the results) after a short pause; Esc and the X close search.
+ * no room. Typing updates the address (and so the results) after a short pause; Esc and the X close search.
  */
 export function SearchBar({ text: initial, filters, lists }: { text: string; filters: SearchFilters; lists: ListSummary[] }) {
   const [text, setText] = useState(initial);
