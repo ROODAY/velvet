@@ -99,6 +99,77 @@ void main() {
   );
 
   goldenTest(
+    'detail_priority_and_tags',
+    priorityEngine,
+    drive: (t) => tapText(t, 'Renew passport'),
+  );
+
+  goldenTest(
+    'detail_priority_and_tags_large_text',
+    priorityEngine,
+    textScale: 2,
+    drive: (t) => tapText(t, 'Renew passport'),
+  );
+
+  goldenTest(
+    'detail_own_priority_and_long_tag',
+    priorityEngine,
+    drive: (t) => tapText(t, 'Clean out the garage'),
+  );
+
+  goldenTest(
+    'tag_picker',
+    priorityEngine,
+    drive: (t) async {
+      await tapText(t, 'Renew passport');
+      await tapText(t, 'Add tags');
+    },
+  );
+
+  goldenTest(
+    'tag_picker_create',
+    priorityEngine,
+    drive: (t) async {
+      await tapText(t, 'Renew passport');
+      await tapText(t, 'Add tags');
+      await t.enterText(
+        find.widgetWithText(TextField, 'Search or create tags'),
+        'gard',
+      );
+      await t.pump();
+    },
+  );
+
+  goldenTest(
+    'edit_tags',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'More options');
+      await tapText(t, 'Edit tags');
+    },
+  );
+
+  goldenTest(
+    'edit_tags_delete_confirm',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'More options');
+      await tapText(t, 'Edit tags');
+      await tapTip(t, 'Delete errand');
+    },
+  );
+
+  goldenTest(
+    'edit_tags_rename',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'More options');
+      await tapText(t, 'Edit tags');
+      await tapTip(t, 'Rename errand');
+    },
+  );
+
+  goldenTest(
     'detail_repeating',
     richEngine,
     drive: (t) => tapText(t, 'Water plants'),

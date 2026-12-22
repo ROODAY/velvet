@@ -116,6 +116,7 @@ void main() {
       TagSummaryDto(name: 'home', openCount: 1, totalCount: 1),
     ]);
     expect(api.checkTag('#work'), 'work');
+    expect(api.ownPriorities(), isEmpty);
     expect(
       () => api.checkTag('two words'),
       throwsA(

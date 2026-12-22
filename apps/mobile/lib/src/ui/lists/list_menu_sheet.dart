@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../rust/api/types.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
 import '../scope.dart';
 
-enum _Choice { rename, delete, clearCompleted }
+enum _Choice { rename, delete, clearCompleted, editTags }
 
-/// The list's ⋮ menu: Rename list, Delete list, Delete all completed tasks.
-/// Returns the list's key afterwards (it changes on rename) or null if the
+/// The list's ⋮ menu: Rename list, Delete list, Delete all completed tasks,
+/// and Edit tags, which are every list's. Returns the list's key afterwards (it changes on rename) or null if the
 /// list is gone or nothing changed.
 Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
   final scope = VelvetScope.of(context);
@@ -38,6 +39,10 @@ Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
           ListTile(
             title: const Text('Delete all completed tasks'),
             onTap: () => Navigator.of(context).pop(_Choice.clearCompleted),
+          ),
+          ListTile(
+            title: const Text('Edit tags'),
+            onTap: () => Navigator.of(context).pop(_Choice.editTags),
           ),
         ],
       ),
@@ -77,6 +82,9 @@ Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
         CommandDto.deleteList(list: list),
         failed: (_) => showNote(messenger, 'Couldn\'t delete the list'),
       );
+      return null;
+    case _Choice.editTags:
+      await context.push('/tags');
       return null;
     case _Choice.clearCompleted:
       final out = await runCommand(

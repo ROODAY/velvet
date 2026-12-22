@@ -107,6 +107,14 @@ pub fn tags() -> BridgeResult<Vec<TagSummaryDto>> {
         .collect())
 }
 
+/// The priorities of the user's own (any but High, Medium and Low) on open and
+/// completed tasks, in alphabetical order.
+#[flutter_rust_bridge::frb(sync)]
+pub fn own_priorities() -> BridgeResult<Vec<String>> {
+    let e = engine()?;
+    Ok(views::own_priorities(&e.snapshot()))
+}
+
 /// Every open task with a date or a deadline, grouped by day.
 #[flutter_rust_bridge::frb(sync)]
 pub fn agenda(today: String) -> BridgeResult<AgendaViewDto> {

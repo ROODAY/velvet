@@ -106,6 +106,51 @@ void main() {
     },
   );
 
+  Future<void> tick(WidgetTester t, String option) async {
+    await t.tap(find.widgetWithText(CheckboxListTile, option));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> filter(WidgetTester t) async {
+    await tapTip(t, 'Search');
+    await tapTip(t, 'Tags');
+    await tick(t, '#errand');
+  }
+
+  goldenTest(
+    'search_tag_sheet',
+    priorityEngine,
+    drive: (t) async {
+      await filter(t);
+      await tick(t, '#town');
+    },
+  );
+
+  goldenTest(
+    'search_filters',
+    priorityEngine,
+    drive: (t) async {
+      await filter(t);
+      await t.tapAt(const Offset(200, 30));
+      await t.pumpAndSettle();
+      await tapTip(t, 'Priority');
+      await tick(t, 'High');
+      await tick(t, 'No priority');
+      await t.tapAt(const Offset(200, 30));
+      await t.pumpAndSettle();
+    },
+  );
+
+  goldenTest(
+    'search_priority_sheet',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'Search');
+      await tapTip(t, 'Priority');
+      await tick(t, 'High');
+    },
+  );
+
   goldenTest(
     'sort_sheet',
     richEngine,

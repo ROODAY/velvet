@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../core/engine.dart';
@@ -8,7 +10,9 @@ import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../../util/nag_label.dart';
 import '../../util/priorities.dart';
+import '../../state/views.dart';
 import '../../util/repeat_presets.dart';
+import '../../util/tags.dart';
 import '../../util/when_parts.dart';
 import '../common/link_text_controller.dart';
 import '../common/run_command.dart';
@@ -17,6 +21,7 @@ import '../error_text.dart';
 import '../home/chips.dart' show deadlineIcon, nagIcon;
 import '../home/task_row.dart';
 import '../scope.dart';
+import '../tags/tag_picker.dart';
 import 'add_task_sheet.dart';
 import 'date_fields.dart';
 import 'date_time_picker.dart';
@@ -25,7 +30,7 @@ import 'repeat_blocked.dart';
 import '../theme.dart';
 
 /// One task, edited as a draft: title, details, deadline, date/time, repeat,
-/// priority, star. Leaving (back button, gesture, app bar) saves one `UpdateTask` with
+/// priority, tags, star. Leaving (back button, gesture, app bar) saves one `UpdateTask` with
 /// only what changed; a cleared title is not sent, so the old one stays.
 class TaskDetailScreen extends StatefulWidget {
   const TaskDetailScreen(this.id, {super.key});
@@ -48,6 +53,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   RepeatRuleDto? _repeat;
   int? _nag;
   String? _priority;
+
+  /// The task's tags as the engine has them, and what the draft adds and
+  /// removes: a tag renamed or deleted while the page is open, or changed on
+  /// another device, is then neither shown nor written back.
+  List<String> _savedTags = const [];
+  Set<String> _addTags = {};
+  Set<String> _removeTags = {};
+
+  /// Saves that run while the page stays open.
+  int _sending = 0;
+  StreamSubscription<TagChange>? _tagSub;
+
   bool _starred = false;
   bool _init = false;
   bool _leaving = false;
@@ -91,6 +108,47 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _nag = t?.nag;
     _priority = t?.priority;
     _starred = t?.starred ?? false;
+    _savedTags = t?.tags ?? const [];
+    final views = _scope!.views..addListener(_readTags);
+    _tagSub = views.tagChanges.listen(_tagChanged);
+  }
+
+  /// The draft's tags.
+  List<String> get _tags =>
+      sortTags({..._savedTags, ..._addTags}.difference(_removeTags));
+
+  void _setTag(String tag, bool on) => setState(() {
+    if (on) {
+      _removeTags.remove(tag);
+      if (!_savedTags.contains(tag)) _addTags.add(tag);
+    } else {
+      _addTags.remove(tag);
+      if (_savedTags.contains(tag)) _removeTags.add(tag);
+    }
+  });
+
+  /// The engine changed. While a save is under way it may not have it yet.
+  void _readTags() {
+    if (!mounted || _sending > 0) return;
+    List<String>? tags;
+    try {
+      tags = _scope!.engine.task(widget.id)?.tags;
+    } on VelvetException {
+      return;
+    }
+    if (tags == null || listEquals(tags, _savedTags)) return;
+    setState(() => _savedTags = tags!);
+  }
+
+  void _tagChanged(TagChange change) {
+    if (!mounted) return;
+    Set<String> follow(Set<String> tags) => {
+      for (final t in tags) ?change.follow(t),
+    };
+    setState(() {
+      _addTags = follow(_addTags);
+      _removeTags = follow(_removeTags);
+    });
   }
 
   Future<void> _openLink(Uri url) async {
@@ -127,13 +185,27 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     // newer edits (and editing back to the old value still counts as a
     // change). A failure puts the old base back.
     final before = _base!;
+    final (tags, added, removed) = (_savedTags, _addTags, _removeTags);
     _base = _asSaved(before, patch);
+    _savedTags = _tags;
+    _addTags = {};
+    _removeTags = {};
+    _sending++;
     unawaited(
       runCommand(
         scope,
         CommandDto.updateTask(id: widget.id, patch: patch),
       ).then((out) {
-        if (out == null) _base = before;
+        _sending--;
+        if (out == null) {
+          _base = before;
+          _savedTags = tags;
+          // What was changed since goes over what was sent.
+          final since = _addTags;
+          _addTags = {...added.difference(_removeTags), ...since};
+          _removeTags = {...removed.difference(since), ..._removeTags};
+        }
+        _readTags();
       }),
     );
   }
@@ -162,6 +234,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scope?.views.removeListener(_readTags);
+    _tagSub?.cancel();
     _saveInBackground();
     _title.dispose();
     _details.dispose();
@@ -214,8 +288,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           : _priority == null
           ? const PatchPriority.clear()
           : PatchPriority.set_(_priority!),
-      addTags: const [],
-      removeTags: const [],
+      addTags: [
+        for (final t in _addTags)
+          if (!_savedTags.contains(t)) t,
+      ],
+      removeTags: [
+        for (final t in _removeTags)
+          if (_savedTags.contains(t)) t,
+      ],
     );
     final unchanged =
         patch.title == null &&
@@ -225,7 +305,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         patch.deadline is PatchDate_Keep &&
         patch.repeat is PatchRepeat_Keep &&
         patch.nag is PatchNag_Keep &&
-        patch.priority is PatchPriority_Keep;
+        patch.priority is PatchPriority_Keep &&
+        patch.addTags.isEmpty &&
+        patch.removeTags.isEmpty;
     return unchanged ? null : patch;
   }
 
@@ -237,6 +319,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _repeat == null ? null : repeatSummary(_repeat!),
     _nag,
     _priority,
+    Object.hashAll(_tags),
     _starred,
   );
 
@@ -295,6 +378,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           rest.when is! PatchWhen_Keep ||
           rest.nag is! PatchNag_Keep ||
           rest.priority is! PatchPriority_Keep ||
+          rest.addTags.isNotEmpty ||
+          rest.removeTags.isNotEmpty ||
           rest.deadline is! PatchDate_Keep;
       if (others) {
         saved =
@@ -314,13 +399,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     );
   }
 
-  Future<void> _leave() async {
+  /// Saves and closes the page; with [tag], search takes its place, filtered
+  /// by it. That way out only opens once the draft is saved.
+  Future<void> _leave({String? tag}) async {
     if (_leaving) return;
     _leaving = true;
     // After a failed save the next leave gives up on what failed (saving the
     // rest if only the repeat was refused), so the screen can never trap the
     // user.
-    final failedBefore = _draftUnchangedSinceFailure;
+    final failedBefore = tag == null && _draftUnchangedSinceFailure;
     final refusal = _refusedRepeat;
     if (failedBefore) {
       if (refusal != null) {
@@ -338,7 +425,36 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       _leaving = false;
       return;
     }
-    Navigator.of(context).pop();
+    if (tag != null) {
+      context.pushReplacement('/search', extra: tag);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _pickTags() async {
+    final edit = await showTagPicker(
+      context,
+      ticked: _tags,
+      own: {..._savedTags, ..._tags},
+      onChanged: _setTag,
+    );
+    if (!edit || !mounted || _leaving) return;
+    // Saved first, as in leaving: a tag just made is there to edit, and a
+    // rename or delete (and its Undo) is of what the task has.
+    final patch = _patch();
+    if (patch != null) {
+      _leaving = true;
+      final saved = _asSaved(_base!, patch);
+      final ok = await _save();
+      _leaving = false;
+      if (!ok || !mounted) return;
+      _base = saved;
+      _addTags.removeAll(patch.addTags);
+      _removeTags.removeAll(patch.removeTags);
+      _readTags();
+    }
+    await context.push('/tags');
   }
 
   Future<void> _complete() async {
@@ -651,6 +767,39 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
             onChanged: (p) => setState(() => _priority = p),
           ),
         ),
+        _Row(
+          icon: Icons.tag,
+          label: 'Tags',
+          child: _tags.isEmpty
+              ? _Prompt('Add tags', _pickTags)
+              : Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final t in _tags)
+                      OutlinedInputChip(
+                        key: ValueKey(t),
+                        label: '#$t',
+                        semanticsLabel: 'Tag $t',
+                        onPressed: () => _leave(tag: t),
+                        onDeleted: () => _setTag(t, false),
+                        deleteButtonTooltipMessage: 'Remove tag $t',
+                      ),
+                    ActionChip(
+                      label: const Text('Add tags'),
+                      labelStyle: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        color: s.onSurfaceVariant,
+                      ),
+                      backgroundColor: Colors.transparent,
+                      side: BorderSide(color: s.outlineVariant),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _pickTags,
+                    ),
+                  ],
+                ),
+        ),
         if (_repeat == null && !_isSubtask) ..._subtasks(scope, task, today),
       ],
     );
@@ -735,6 +884,7 @@ class _PriorityChoices extends StatelessWidget {
     final own = value;
     return Wrap(
       spacing: 6,
+      runSpacing: 4,
       children: [
         for (final (p, label) in [
           (null, 'None'),

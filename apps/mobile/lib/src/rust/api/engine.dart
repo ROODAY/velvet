@@ -45,6 +45,11 @@ SearchResultDto search({
 /// Every tag on an open or completed task, in alphabetical order.
 List<TagSummaryDto> tags() => RustLib.instance.api.crateApiEngineTags();
 
+/// The priorities of the user's own (any but High, Medium and Low) on open and
+/// completed tasks, in alphabetical order.
+List<String> ownPriorities() =>
+    RustLib.instance.api.crateApiEngineOwnPriorities();
+
 /// Every open task with a date or a deadline, grouped by day.
 AgendaViewDto agenda({required String today}) =>
     RustLib.instance.api.crateApiEngineAgenda(today: today);

@@ -50,6 +50,10 @@ abstract class EngineApi {
   /// Every tag on an open or completed task, in alphabetical order.
   List<TagSummaryDto> tags();
 
+  /// The priorities of the user's own (any but High, Medium and Low) on open
+  /// and completed tasks, in alphabetical order.
+  List<String> ownPriorities();
+
   /// Every open task with a date or a deadline, grouped by day.
   AgendaViewDto agenda(String today);
   TaskItemDto? task(String id);
@@ -328,6 +332,9 @@ class RustEngineApi implements EngineApi {
 
   @override
   List<TagSummaryDto> tags() => _guard(() => rust.tags());
+
+  @override
+  List<String> ownPriorities() => _guard(() => rust.ownPriorities());
 
   @override
   AgendaViewDto agenda(String today) => _guard(() => rust.agenda(today: today));

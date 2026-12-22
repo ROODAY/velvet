@@ -64,6 +64,7 @@ class OutlinedInputChip extends StatelessWidget {
     required this.onDeleted,
     required this.deleteButtonTooltipMessage,
     this.overdue = false,
+    this.semanticsLabel,
   });
 
   final String label;
@@ -74,11 +75,18 @@ class OutlinedInputChip extends StatelessWidget {
   /// Shown in red, and said by screen readers.
   final bool overdue;
 
+  /// What screen readers say for [label].
+  final String? semanticsLabel;
+
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
     return InputChip(
-      label: Text(label, semanticsLabel: overdue ? 'Overdue: $label' : null),
+      label: Text(
+        label,
+        semanticsLabel: overdue ? 'Overdue: $label' : semanticsLabel,
+        overflow: TextOverflow.ellipsis,
+      ),
       labelStyle: TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w400,

@@ -329,7 +329,31 @@ FakeEngineApi priorityEngine() {
   ];
   final engine = FakeEngineApi()
     ..listsResult = [mine, summary('Errands')]
-    ..views[mine.key] = view(mine, open: open);
+    ..views[mine.key] = view(mine, open: open)
+    ..tagsResult = const [
+      TagSummaryDto(name: 'errand', openCount: 2, totalCount: 12),
+      TagSummaryDto(name: 'garden', openCount: 0, totalCount: 4),
+      TagSummaryDto(name: 'Garden-shed', openCount: 1, totalCount: 1),
+      TagSummaryDto(name: 'paperwork', openCount: 1, totalCount: 3),
+      TagSummaryDto(name: 'phone', openCount: 1, totalCount: 7),
+      TagSummaryDto(name: 'town', openCount: 2, totalCount: 2),
+    ]
+    ..ownPrioritiesResult = const ['later']
+    ..searchResult = SearchResultDto(
+      groups: [
+        SearchGroupDto(
+          list: mine,
+          count: 2,
+          open: [
+            for (final n in [open.first, open.last])
+              SearchHitDto(task: n.task, hasSubtasks: false, openSubtasks: 0),
+          ],
+          completed: const [],
+        ),
+      ],
+      moreInCompleted: false,
+      moreInDetails: false,
+    );
   for (final n in open) {
     engine.tasks[n.task.id] = n.task;
   }
