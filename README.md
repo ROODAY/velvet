@@ -39,7 +39,7 @@ End-to-end encrypted sync. Self-hosted in minutes. Open source.
 - **Local first.** Every device keeps its own copy of your tasks, works offline, and syncs when it's back online.
 - **Reminders you can't miss.** On Android, a task can keep reminding you, every 5 minutes to every hour, until you mark it done.
 - **Home screen widgets** on Android: a list, your agenda, and a button for a new task.
-- **Everything a to-do app needs:** dates and times with reminders, repeats, subtasks, stars, deadlines, multiple lists, and light and dark themes.
+- **Everything a to-do app needs:** dates and times with reminders, repeats, subtasks, priorities, tags, stars, deadlines, search, multiple lists, and light and dark themes.
 
 ## Coming from Google Tasks?
 
@@ -113,7 +113,7 @@ CLI ------+                           +-- /*      --> velvet-web (the web app)
 
 Not all of Taskwarrior's features are in Velvet's apps yet. Velvet keeps that data intact, so you can still use it from Taskwarrior.
 
-- **Next:** search, quick add, Today and Upcoming views, priorities and tags
+- **Next:** quick add, Today and Upcoming views
 - **Later:** dependencies, annotations, filters and urgency, an iOS app
 
 ## Contributing

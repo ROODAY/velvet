@@ -40,12 +40,15 @@ The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `app
 
 ## Velvet's own pages
 
-Google Tasks has no search, no agenda and no page for one list; its Starred has no sort. These follow Google's other apps.
+Google Tasks has no search, no agenda, no page for one list, no priorities and no tags; its Starred has no sort. These follow Google's other apps.
 
-- **Search**: a search button in the top bar (and Ctrl+F; Cmd+F on a Mac, where Ctrl+F in a text field moves the cursor) opens a field there, as in Google's other apps; the results replace the board, grouped by list. Filters (status, title or details, lists) are three small menus next to the field. The address is `/search?q=…`, so Back closes it. A second Ctrl+F (Cmd+F) in the field is the browser's find.
+- **Search**: a search button in the top bar (and Ctrl+F; Cmd+F on a Mac, where Ctrl+F in a text field moves the cursor) opens a field there, as in Google's other apps; the results replace the board, grouped by list. Filters (status, title or details, lists, priority, tags) are small menus next to the field, or under it in a narrow window. With a priority or tag chosen, the field can be empty. The address is `/search?q=…&priority=H&tag=phone`, so Back closes it. A second Ctrl+F (Cmd+F) in the field is the browser's find.
 - **Agenda**: every dated task by day, after Google Calendar's Schedule view, at `/agenda`. A task with a date and a deadline on different days shows on both.
 - **One list's page**: the Starred page's title is a menu of Starred and every list; each has its address (`/list/<name>`; a list named "." or ".." is `/list?name=..`, as browsers resolve those path segments). A card's title on the board opens its list's page.
-- **Starred's menu** has its sort (Starred recently, date, deadline, title), synced; nothing else.
+- **Starred's menu** has its sort (Starred recently, date, deadline, priority, title), synced; nothing else.
+- **Priority** (0.13.0): High, Medium or Low, as a coloured flag and word on the line under the title. A priority of the user's own from Taskwarrior has an outlined grey flag and its own text. It is set in the editor, in the task's menu, or with 1, 2, 3 and 0 (none) on a focused task. Lists and Starred can be sorted by it, with a heading for each.
+- **Tags** (0.13.0): grey chips after the dates. They are added in a picker in the editor; a click on one searches for it. "Edit tags", in the sidebar and the picker, renames or deletes a tag on every task, after Google Keep's "Edit labels". Completed rows show neither tags nor priority.
+- The Create dialog has no priority or tags; both can be added once the task exists.
 
 ## Motion and date headings
 

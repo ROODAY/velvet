@@ -41,6 +41,7 @@ Record each run in the PR description, using the table at the end.
 | A7 | `velvet logout`, then `velvet show`. | Tasks are still shown locally. Sync asks you to sign in. |
 | A8 | Taskwarrior. In WSL, run `tool/taskwarrior/check.sh` against the branch's server image ([taskwarrior-3.4.md](taskwarrior-3.4.md)). Then, on Windows, with `TASKRC` set to a temp file (never your own taskrc): `velvet taskwarrior`, decline the prompt; `velvet taskwarrior --print`; `velvet devices`. | `check.sh` ends with `PASS`. The prompt shows the `include` line, and declining says "<taskrc> wasn't changed. Add the line above to it, then run `task sync`." `--print` prints `sync.server.url=…/s/<token>/` (ending in `/`), `sync.server.client_id=…` and `sync.encryption_secret=…`. `velvet devices` lists one token named Taskwarrior, scope `sync`: the earlier one is gone. |
 | A9 | With a dir signed in to account 1 and holding tasks, run `velvet login` for a different account (a second throwaway email). Then repeat with `--remove-local-tasks`, and again with `--add-local-tasks` after signing out. | Without a flag it stops with "This device has tasks from another account" and names both flags, and nothing is signed in. `--remove-local-tasks` signs in to the new account with this device's tasks gone. `--add-local-tasks` adds them to the new account; if that account already has tasks, it stops first and suggests `--merge` or `--keep-local`, never `--rejoin`. |
+| A10 | Priorities and tags. `velvet add "Tagged" --priority H --tag errand`, `velvet search --tag errand`, `velvet tags rename errand shop`, `velvet undo`, `velvet sort "My Tasks" priority`, `velvet show`. Then `velvet edit <id> --tag TODO`. | The task shows `[High]` and its tag; the rename and its undo change it. The tag in capitals is refused, with the reason. |
 
 ## B. Web (Chrome)
 
@@ -77,6 +78,9 @@ The web keeps the default server on the sign-in form, `http://localhost:5173/syn
 | B25 | Versions, web. Run the app against a server of another version (any difference counts). | A small dot on Settings. Settings says which side is older. With the same version, neither shows. |
 | B26 | Missed repeats, web. With the CLI, add a daily and a weekly repeat (`--repeat FREQ=DAILY`, `--repeat FREQ=WEEKLY`) dated three days ago, and a task timed two minutes from now. Keep the tab open. | The daily one shows Today, not red. The weekly one keeps its missed date, in red. The timed one turns red when its time passes, with no reload. Completing the daily one gives tomorrow; Undo brings back today. |
 | B27 | Keep reminding, web. Open a task with a date, open the date picker, and choose "Every 15 min" under Keep reminding. Save. Then remove the date. | The picker says "Repeats on Android". The row's date has a bell; the web reminds once. Without a date the bell and the setting are gone, and Undo brings both back. |
+| B28 | Priority, web. Set one in the editor, one in a task's menu, and others with 1, 2 and 3 on a focused task; take one off with 0. Set one of your own in Taskwarrior or with the CLI (`--priority later`). Sort the list and Starred by priority. Look at it in light and dark, and print the list. | High, Medium and Low have their colours, `later` an outlined grey flag. Headings: High, Medium, Low, later, No priority. The keys do nothing while you type in a field. The print has the priorities. |
+| B29 | Tags, web. In the editor open the tag picker: tick two, create one, type one with a space after it, try `TODO`. Click a tag on a row. Open Edit tags with that search open: rename the tag, Undo, rename it to one that exists, delete one, Undo. Do the same from the picker with an unsaved title. | Spaces turn into `-`, and none is left at the end. `TODO` is refused, with the reason. A click searches for the tag and opens no editor. The search follows the rename and the Undo; the unsaved title stays. The delete keeps the tasks. |
+| B30 | Search filters, web. With an empty field choose two priorities, then two tags. Reload, go Back, and repeat at 400 px wide. | Tasks with any of the chosen priorities and any of the chosen tags. The filters survive the reload. Nothing overlaps. |
 
 ## C. Android (emulator)
 
@@ -112,6 +116,9 @@ Always a full pass on the emulator, even when the change is web-only: velvet-cor
 | C23 | List widget. Place it and choose a list. With the app closed, tick a task off, tick one twice quickly, open one, tap "+", and switch to Starred from its name. Then change a task in the app and in the web. Resize it from 2x2 to full width; look at it in light and dark, and with more than 200 tasks. | The ticked row shows as done at once and then goes; a repeat ticked twice moves on once. A row opens its task, "+" the add sheet on that list. Changes show without opening the app. After 200 rows it says "Open Velvet to see the rest". |
 | C24 | Agenda and New task widgets. Place both. Have a past task, one today, a timed one tomorrow, a deadline and an empty today. Leave it across midnight. | Days at the left, today's in a circle, "Past" in red first, "Nothing today" when so. "+" opens the add sheet with today's date. Yesterday's tasks are never under today. New task opens the add sheet on My Tasks, where the list can be changed. |
 | C25 | Sign out and choose to remove the data, with widgets placed. | The widgets say "Open Velvet" at once and show no task. |
+| C26 | Priority and tags, Android. As B28 and B29, with the flag in the add sheet and the task's page. In a row, tap a tag; then tap one on the task's page. Rename a tag while a slow sync runs (turn the network to EDGE) and cancel. Repeat with the largest text and in landscape. | As on the web. In a row the tap opens the task; on its page it saves and searches. A rename that went through after Cancel says so, with Undo. Nothing is cut off, and the list's menu scrolls to Edit tags. |
+| C27 | Search filters, Android. As B30. Then filter by "No priority" with a few thousand tasks and scroll. | As on the web. It opens without a wait and scrolls smoothly. |
+| C28 | Priority and tags in the widgets. A list widget and an Agenda widget with tasks that have a priority, dates and several tags, one of them long; sort the list by priority. Resize, light and dark, largest text. Change a tag in the app. | The same line under the title as in the app, with the list's headings. The widgets follow the change. Past 200 rows they still draw. |
 
 ## D. Cross-client
 
@@ -122,6 +129,7 @@ Put Android and the web on one account. Where a step names two clients, use Andr
 | D1 | Put Android and the web (or the CLI) on one account. Complete a repeating task offline on both, then sync both. | Exactly one successor exists. |
 | D3 | As D1, with a daily repeat that was missed for a few days. | Both show today's date before and after a sync. Completed on both, there is one next occurrence, tomorrow's. |
 | D2 | Rename a list on one client while adding a task to it offline on another. | The rename holds, and the offline task arrives in an auto-surfaced list with the old name (the v1 spec §7 trade-off). Nothing is lost. |
+| D4 | Offline on both, add a different tag to the same task on each and set its priority on one. Sync both. Then rename a tag on one while the other, offline, adds it to a new task. | Both tags and the priority are there. After the rename the new task still has the old tag; nothing is lost. |
 
 ## Record
 
@@ -130,9 +138,9 @@ Copy this into the PR:
 ```
 Manual regression (docs/testing/manual-regression.md), <date>, <commit>
 Server: velvet-server <version> in WSL Docker
-A1-A9: pass | fail (<id>: <what happened>)
-B1-B25: …
-C1-C20: …
-D1-D2: …
+A1-A10: pass | fail (<id>: <what happened>)
+B1-B30: …
+C1-C28: …
+D1-D4: …
 Skipped: <id> (<why>)
 ```
