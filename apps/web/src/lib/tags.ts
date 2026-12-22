@@ -6,6 +6,15 @@ import type { TagSummary } from "../core/generated/TagSummary";
  */
 export const typedTag = (text: string): string => text.replace(/^[\s#]+/, "").replace(/-?\s+(?=\S)/g, "-");
 
+/** What the question before deleting a tag says. The list shows only the open tasks, so it names the completed ones. */
+export function deleteText({ open_count, total_count }: TagSummary): string {
+  const done = total_count - open_count;
+  const stay = total_count === 1 ? "The task stays." : "The tasks stay.";
+  if (done === 0) return stay;
+  const which = total_count === 1 ? "It is" : done === total_count ? "All of them are" : done === 1 ? "1 of them is" : `${done} of them are`;
+  return `${which} completed. ${stay}`;
+}
+
 /** Alphabetical, whatever the case, as the core orders a task's tags. */
 export function sortTags(tags: readonly string[]): string[] {
   const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

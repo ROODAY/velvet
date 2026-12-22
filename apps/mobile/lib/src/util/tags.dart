@@ -24,6 +24,22 @@ final tagFormatter = TextInputFormatter.withFunction((_, value) {
   );
 });
 
+/// What the question before deleting [t] says. The list shows only the open
+/// tasks, so it names the completed ones.
+String deleteText(TagSummaryDto t) {
+  final done = t.totalCount - t.openCount;
+  final stay = t.totalCount == 1 ? 'The task stays.' : 'The tasks stay.';
+  if (done == 0) return stay;
+  final which = t.totalCount == 1
+      ? 'It is'
+      : done == t.totalCount
+      ? 'All of them are'
+      : done == 1
+      ? '1 of them is'
+      : '$done of them are';
+  return '$which completed. $stay';
+}
+
 /// Alphabetical, whatever the case, as the core orders a task's tags.
 List<String> sortTags(Iterable<String> tags) =>
     tags.toSet().toList()..sort((a, b) {

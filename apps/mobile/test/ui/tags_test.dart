@@ -657,7 +657,10 @@ void main() {
       await _tap(tester, find.byTooltip('Delete errand'));
       const title = 'Remove #errand from 2 tasks?';
       expect(find.text(title), findsOneWidget);
-      expect(find.text('The tasks stay.'), findsOneWidget);
+      expect(
+        find.text('1 of them is completed. The tasks stay.'),
+        findsOneWidget,
+      );
       await _tap(tester, find.text('Cancel'));
       expect(engine.commands, isEmpty);
       await _tap(tester, find.byTooltip('Delete errand'));

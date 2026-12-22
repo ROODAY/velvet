@@ -5,7 +5,7 @@ import type { EngineClient } from "../engine/client";
 import { EngineError } from "../engine/rpc";
 import { Icon } from "../app/Icon";
 import { errorText } from "../lib/errorText";
-import { typedTag, type TagChange } from "../lib/tags";
+import { deleteText, typedTag, type TagChange } from "../lib/tags";
 import { followTag } from "../search/search";
 import { useEngine, useView } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
@@ -120,7 +120,7 @@ function Body({ onClose, onChanged }: Omit<Props, "open" | "onClosed">) {
       <ConfirmDialog
         open={deleting?.open ?? false}
         title={`Remove #${deleting?.tag.name} from ${deleting?.tag.total_count} ${deleting?.tag.total_count === 1 ? "task" : "tasks"}?`}
-        message="The tasks stay."
+        message={deleting ? deleteText(deleting.tag) : ""}
         confirmLabel="Remove"
         onClose={closeDeleting}
         onConfirm={() => {

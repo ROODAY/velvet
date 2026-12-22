@@ -106,7 +106,7 @@ class EditTagsScreen extends StatelessWidget {
     final ok = await _confirm(
       context,
       title: 'Remove #${t.name} from ${_tasks(t.totalCount)}?',
-      text: 'The tasks stay.',
+      text: deleteText(t),
       action: 'Remove',
     );
     if (!ok) return;
