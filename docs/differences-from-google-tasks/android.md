@@ -83,7 +83,8 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
 - Channels: Google has three (Timed, Due, Overdue; Overdue is hidden as unused). Velvet has Timed, Due and Keep
   reminding.
 - Keep reminding: a task can remind again every 5, 15, 30 or 60 minutes until it is done, set in the date dialog. Google
-  reminds once. A repeat that was missed stops when the list moves on to its next occurrence. Velvet's own (0.12.0).
+  reminds once. A repeat that was missed stops when the list moves on to its next occurrence. On a phone that's asleep,
+  Android allows an app one such alarm in about nine minutes, so every 5 minutes is slower then. Velvet's own (0.12.0).
 - Prio prefixes late reminders with "Late: ". Google's late marker was not observed.
 
 ## Home screen widgets
