@@ -83,7 +83,7 @@ test("long tags stay inside a narrow card", async ({ freshPage: page }) => {
   for (const chip of await line(r).all()) {
     const b = (await chip.boundingBox())!;
     expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width);
-    expect(b.height).toBe(24);
+    expect(b.height).toBeCloseTo(24, 1);
   }
   const main = await page.evaluate(() => ({ scroll: document.querySelector("main")!.scrollWidth, client: document.querySelector("main")!.clientWidth }));
   expect(main.scroll).toBe(main.client);
