@@ -13,7 +13,10 @@ import { useHold } from "../motion/HeldProvider";
 import { useEngine, viewsLoaded } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { DateChip, DeadlineChip, NextChip } from "./DateChip";
+import { PriorityChip } from "./PriorityChip";
+import { hasLine } from "./rowHeight";
 import { useSnack } from "./Snackbar";
+import { TagChip } from "./TagChip";
 import "./TaskRow.css";
 
 type Props = {
@@ -258,10 +261,13 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
             {completedLabel(completedAt, tz)}
           </Typography>
         )}
-        {((!done && (item.when || item.deadline)) || (done && item.next)) && (
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.5 }}>
+        {(done ? item.next !== null : hasLine(item)) && (
+          // The colours are what the priority and tag chips take.
+          <Box data-testid="task-line" sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.5, color: "text.secondary", borderColor: "divider" }}>
+            {!done && item.priority !== null && <PriorityChip priority={item.priority} />}
             {!done && item.when && !deadlineRow && <DateChip when={item.when} overdue={item.overdue} repeating={item.repeat !== null} nagging={item.nag !== null} now={now} tz={tz} />}
             {!done && item.deadline && <DeadlineChip deadline={item.deadline} now={now} tz={tz} />}
+            {!done && item.tags.map((t) => <TagChip key={t} tag={t} />)}
             {done && item.next && <NextChip next={item.next} now={now} tz={tz} />}
           </Box>
         )}

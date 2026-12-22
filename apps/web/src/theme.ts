@@ -29,6 +29,7 @@ export function makeTheme(mode: "light" | "dark"): Theme {
       neutralCheck: dark ? "rgb(196,199,197)" : "#444746",
       field: fieldBg,
       fieldHover,
+      priority: dark ? { H: "#ff9b6b", M: "#7cb8ff", L: "#5fd0c0" } : { H: "#b93a0b", M: "#0b62bd", L: "#0f706a" },
     },
     components: {
       // Thin scrollbars, as Google Tasks has: an 8 px rounded thumb in the divider colour, no track or arrows. Chrome,
@@ -72,9 +73,9 @@ export function makeTheme(mode: "light" | "dark"): Theme {
 
 declare module "@mui/material/styles" {
   interface Theme {
-    custom: { card: string; navSelected: string; navSelectedText: string; createButton: string; neutralCheck: string; field: string; fieldHover: string };
+    custom: { card: string; navSelected: string; navSelectedText: string; createButton: string; neutralCheck: string; field: string; fieldHover: string; priority: Record<string, string> };
   }
   interface ThemeOptions {
-    custom?: { card: string; navSelected: string; navSelectedText: string; createButton: string; neutralCheck: string; field: string; fieldHover: string };
+    custom?: { card: string; navSelected: string; navSelectedText: string; createButton: string; neutralCheck: string; field: string; fieldHover: string; priority: Record<string, string> };
   }
 }
