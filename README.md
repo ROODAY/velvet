@@ -37,6 +37,8 @@ End-to-end encrypted sync. Self-hosted in minutes. Open source.
 - **Self-hosted, with accounts.** One Docker Compose file runs the web app and velvet-server behind automatic HTTPS. You sign in with an email and password, and your encryption key stays on your devices. Set up a phone or the CLI with a code or QR code from a signed-in device.
 - **Android, web and command line**, all built on the same Rust core.
 - **Local first.** Every device keeps its own copy of your tasks, works offline, and syncs when it's back online.
+- **Reminders you can't miss.** On Android, a task can keep reminding you, every 5 minutes to every hour, until you mark it done.
+- **Home screen widgets** on Android: a list, your agenda, and a button for a new task.
 - **Everything a to-do app needs:** dates and times with reminders, repeats, subtasks, stars, deadlines, multiple lists, and light and dark themes.
 
 ## Coming from Google Tasks?
