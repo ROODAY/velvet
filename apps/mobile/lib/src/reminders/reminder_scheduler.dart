@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../core/engine.dart';
+import '../rust/api/types.dart';
 import '../state/clock.dart';
 import '../state/settings.dart';
+import '../widgets/home_widgets.dart';
 import 'notifier.dart';
 import 'permissions.dart';
 import 'reminder_policy.dart';
@@ -35,8 +38,10 @@ class ReminderScheduler {
     this._clock, {
     ReminderPolicy policy = const CoreReminderPolicy(),
     Permissions? permissions,
+    HomeWidgets? widgets,
   }) : _policy = policy,
-       _permissions = permissions;
+       _permissions = permissions,
+       _widgets = widgets;
 
   final EngineApi _engine;
   final AppSettings _settings;
@@ -45,11 +50,16 @@ class ReminderScheduler {
   final ReminderPolicy _policy;
   final Permissions? _permissions;
 
+  /// Updated with every plan: the same changes, and the same day's end, decide
+  /// both.
+  final HomeWidgets? _widgets;
+
   Future<void> _tail = Future.value();
   final List<StreamSubscription<Object?>> _subs = [];
   Timer? _debounce;
   Timer? _midnight;
   int? _lastMinutes;
+  DeviceMode? _lastMode;
   bool _started = false;
   bool _disposed = false;
   bool _asking = false;
@@ -62,12 +72,13 @@ class ReminderScheduler {
   }
 
   /// Starts replanning on its own triggers: engine changes (debounced
-  /// 500 ms), [synced], [zoneChanged], the reminder-time setting and local
-  /// midnight. Callers also [replan] on start and resume.
+  /// 500 ms), [synced], [zoneChanged], the reminder-time setting, the device
+  /// mode and local midnight. Callers also [replan] on start and resume.
   void start({Stream<void>? synced, Stream<void>? zoneChanged}) {
     if (_started) return;
     _started = true;
     _lastMinutes = _settings.reminderMinutes;
+    _lastMode = _settings.mode;
     _subs.add(_engine.changes().listen((_) => _later()));
     if (synced != null) _subs.add(synced.listen((_) => _later()));
     if (zoneChanged != null) _subs.add(zoneChanged.listen((_) => _later()));
@@ -90,8 +101,10 @@ class ReminderScheduler {
 
   void _settingsChanged() {
     final m = _settings.reminderMinutes;
-    if (m == _lastMinutes) return;
+    final mode = _settings.mode;
+    if (m == _lastMinutes && mode == _lastMode) return;
     _lastMinutes = m;
+    _lastMode = mode;
     _fire();
   }
 
@@ -125,6 +138,11 @@ class ReminderScheduler {
     } on Object catch (e) {
       debugPrint('settings reload failed: ${e.runtimeType}');
     }
+    try {
+      await _widgets?.update();
+    } on Object catch (e) {
+      debugPrint('updating the widgets failed: ${e.runtimeType}');
+    }
     final nowMs = _clock.now().millisecondsSinceEpoch;
     // Timers the OS fired without Dart are shown by now. One whose time has
     // passed but which the OS still holds never fired (the phone was off, or
@@ -151,11 +169,22 @@ class ReminderScheduler {
         if (e.value < nowMs - _lookBack.inMilliseconds) notificationId(e.key),
     };
     final shown = Map<String, int>.of(_policy.pruneShown(shownNow, nowMs));
-    final list = _engine.reminders(
+    final set = _engine.reminderSet(
+      nowMs,
       nowMs - _lookBack.inMilliseconds,
       nowMs + _lookAhead.inMilliseconds,
       _settings.reminderMinutes,
     );
+    final list = set.once;
+    // A task that no longer keeps reminding was reminded of that time already:
+    // it gets no single "Late" one on top.
+    final nagsBefore = _settings.armedNags;
+    for (final r in list) {
+      final start = nagsBefore[r.task];
+      if (start != null && start <= nowMs && r.fireAt <= start) {
+        shown[_policy.key(r)] = r.fireAt;
+      }
+    }
     final plan = _policy.plan(list, nowMs, shown);
 
     for (final f in plan.fireNow) {
@@ -182,9 +211,24 @@ class ReminderScheduler {
     // A posted notification whose reminder is gone (the task was completed,
     // deleted or moved to another time) is taken down.
     final current = {for (final r in list) notificationId(_policy.key(r))};
+    final nagsNow = {for (final n in set.nags) n.task: n.start};
     final known = {for (final k in shown.keys) notificationId(k)};
     try {
-      for (final id in await _notifier.activeIds()) {
+      final active = await _notifier.activeIds();
+      // One that keeps reminding goes when it stopped or starts anew. The
+      // single reminder of its time stays until the repeating one replaces it.
+      for (final e in nagsBefore.entries) {
+        final id = nagId(e.key);
+        if (nagsNow[e.key] != e.value && active.remove(id)) {
+          await _notifier.cancel(id);
+        }
+      }
+      for (final n in set.nags) {
+        if (!active.contains(nagId(n.task))) {
+          current.add(notificationId(_policy.key(_single(n))));
+        }
+      }
+      for (final id in active) {
         final stale = staleIds.contains(id) && !known.contains(id);
         if ((known.contains(id) || stale) && !current.contains(id)) {
           await _notifier.cancel(id);
@@ -196,7 +240,34 @@ class ReminderScheduler {
 
     await _notifier.cancelAll();
     final exact = await _notifier.canExact();
-    final timers = plan.timers.take(maxScheduled).toList();
+    final nags = set.nags.take(maxScheduled).toList();
+    for (final n in nags) {
+      if (!_ringsAgain(n, nowMs)) continue;
+      await _notifier.repeat(
+        nagId(n.task),
+        n.title,
+        reminderPayload(n.task, n.fireAt),
+        DateTime.fromMillisecondsSinceEpoch(n.start, isUtc: true),
+        n.every,
+        exact: exact,
+      );
+    }
+    await _settings.saveArmedNags({for (final n in nags) n.task: n.start});
+    // The OS can't move a repeating one on to the next occurrence by itself.
+    final ends = [for (final n in nags) ?_replanFor(n, nowMs)];
+    try {
+      await _notifier.replanAt(
+        ends.isEmpty
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(
+                ends.reduce(math.min),
+                isUtc: true,
+              ),
+      );
+    } on Object catch (e) {
+      debugPrint('arming the next replan failed: ${e.runtimeType}');
+    }
+    final timers = plan.timers.take(maxScheduled - nags.length).toList();
     final nowArmed = <String, int>{};
     for (final t in timers) {
       final r = t.reminder;
@@ -214,14 +285,46 @@ class ReminderScheduler {
     }
     await _settings.saveArmed(nowArmed);
 
-    final any = plan.fireNow.isNotEmpty || plan.timers.isNotEmpty;
+    final any =
+        plan.fireNow.isNotEmpty || plan.timers.isNotEmpty || nags.isNotEmpty;
     if (any) {
       final timed =
+          nags.isNotEmpty ||
           plan.fireNow.any((f) => !f.reminder.allDay) ||
           plan.timers.any((t) => !t.reminder.allDay);
       unawaited(_ask(timed));
     }
   }
+
+  /// The repeating notification has no end of its own, and one due just when the
+  /// occurrence ends (9 PM and every 15 minutes: midnight) would come before a
+  /// replan could stop it. So it is stopped after the last one before that.
+  static bool _ringsAgain(NagDto n, int nowMs) {
+    final until = n.until;
+    if (until == null) return true;
+    final step = n.every * Duration.millisecondsPerMinute;
+    final next = n.start > nowMs
+        ? n.start
+        : n.start + ((nowMs - n.start) ~/ step + 1) * step;
+    return next < until;
+  }
+
+  /// When [n] needs the next run: after its last reminder, then at its end.
+  static int? _replanFor(NagDto n, int nowMs) {
+    final until = n.until;
+    if (until == null || !_ringsAgain(n, nowMs)) return until;
+    final step = n.every * Duration.millisecondsPerMinute;
+    return n.start + ((until - 1 - n.start) ~/ step) * step + 1000;
+  }
+
+  /// The single reminder that [n] stands for.
+  static ReminderDto _single(NagDto n) => ReminderDto(
+    task: n.task,
+    title: n.title,
+    fireAt: n.fireAt,
+    allDay: n.allDay,
+    nag: n.every,
+  );
 
   /// The permission asks, after the plan is armed so a dialog never holds it
   /// up. Not for a background run: there is no screen to ask on.

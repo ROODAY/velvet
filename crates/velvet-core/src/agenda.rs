@@ -232,6 +232,8 @@ mod tests {
             completed_at: None,
             completed_with: None,
             google_id: None,
+            nag: None,
+            priority: None,
         }
     }
     fn on(n: u128, title: &str, day: &str) -> TaskRecord {

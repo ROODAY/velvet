@@ -6,13 +6,14 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
+import '../../util/nag_label.dart';
 import '../../util/repeat_presets.dart';
 import '../../util/when_parts.dart';
 import '../common/link_text_controller.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
 import '../error_text.dart';
-import '../home/chips.dart' show deadlineIcon;
+import '../home/chips.dart' show deadlineIcon, nagIcon;
 import '../home/task_row.dart';
 import '../scope.dart';
 import 'add_task_sheet.dart';
@@ -44,6 +45,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   WhenDto? _when;
   String? _deadline;
   RepeatRuleDto? _repeat;
+  int? _nag;
   bool _starred = false;
   bool _init = false;
   bool _leaving = false;
@@ -84,6 +86,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _when = t?.when;
     _deadline = t?.deadline;
     _repeat = t?.repeat;
+    _nag = t?.nag;
     _starred = t?.starred ?? false;
   }
 
@@ -147,6 +150,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     completedAt: b.completedAt,
     repeat: _repeat,
     next: b.next,
+    nag: _nag,
+    priority: b.priority,
+    created: b.created,
   );
 
   @override
@@ -198,6 +204,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           : _repeat == null
           ? const PatchRepeat.clear()
           : PatchRepeat.set_(_repeat!),
+      nag: patchNag(b.nag, _nag),
     );
     final unchanged =
         patch.title == null &&
@@ -205,7 +212,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         patch.starred == null &&
         patch.when is PatchWhen_Keep &&
         patch.deadline is PatchDate_Keep &&
-        patch.repeat is PatchRepeat_Keep;
+        patch.repeat is PatchRepeat_Keep &&
+        patch.nag is PatchNag_Keep;
     return unchanged ? null : patch;
   }
 
@@ -215,6 +223,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _when,
     _deadline,
     _repeat == null ? null : repeatSummary(_repeat!),
+    _nag,
     _starred,
   );
 
@@ -261,12 +270,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         deadline: patch.deadline,
         starred: patch.starred,
         repeat: const PatchRepeat.keep(),
+        nag: patch.nag,
       );
       final others =
           rest.title != null ||
           rest.details != null ||
           rest.starred != null ||
           rest.when is! PatchWhen_Keep ||
+          rest.nag is! PatchNag_Keep ||
           rest.deadline is! PatchDate_Keep;
       if (others) {
         saved =
@@ -379,6 +390,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       context,
       when: _when,
       repeat: _repeat,
+      nag: _nag,
       // A repeat Velvet can't edit (Taskwarrior's `every monday`) stays as it is.
       repeatBlocked: _task?.repeatText != null
           ? 'Repeats: ${_task!.repeatText}'
@@ -395,6 +407,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     setState(() {
       _when = pick.when;
       _repeat = pick.repeat;
+      _nag = pick.nag;
     });
   }
 
@@ -584,6 +597,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                   onClear: () => setState(() {
                     _when = null;
                     _repeat = null;
+                    _nag = null;
                   }),
                   clearTooltip: 'Clear date',
                 ),
@@ -600,6 +614,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
               onTap: _pickDate,
               onClear: () => setState(() => _repeat = null),
               clearTooltip: 'End repeating',
+            ),
+          ),
+        if (_nag != null)
+          _Row(
+            icon: nagIcon,
+            child: _Chip(
+              nagLabel(_nag!),
+              onTap: _pickDate,
+              onClear: () => setState(() => _nag = null),
+              clearTooltip: 'Stop reminding',
             ),
           ),
         if (_repeat == null && !_isSubtask) ..._subtasks(scope, task, today),

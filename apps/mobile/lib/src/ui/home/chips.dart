@@ -7,20 +7,28 @@ import '../../util/date_labels.dart';
 /// The deadline icon, shared by the row chips and the detail screen.
 const deadlineIcon = Icons.ads_click;
 
+/// "Keep reminding", in the chips, the date dialog and the detail screen.
+const nagIcon = Icons.notifications_outlined;
+
+List<IconData> _marks(bool repeating, bool nagging) => [
+  if (repeating) Icons.repeat,
+  if (nagging) nagIcon,
+];
+
 class _Chip extends StatelessWidget {
   const _Chip({
     required this.icon,
     required this.label,
     required this.accent,
     this.overdue = false,
-    this.trailing,
+    this.trailing = const [],
   });
 
   final IconData icon;
   final String label;
   final bool accent;
   final bool overdue;
-  final IconData? trailing;
+  final List<IconData> trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -46,23 +54,24 @@ class _Chip extends StatelessWidget {
             ),
           ),
         ),
-        if (trailing != null) ...[
+        for (final i in trailing) ...[
           const SizedBox(width: 6),
-          Icon(trailing, size: 18, color: color),
+          Icon(i, size: 18, color: color),
         ],
       ],
     );
   }
 }
 
-/// The task's date (and time) with a repeat icon when it repeats. An overdue
-/// one is red, today's uses the primary colour. Renders nothing for a malformed value.
+/// The task's date (and time) with a repeat icon when it repeats and a bell
+/// when it keeps reminding. An overdue one is red, today's uses the primary colour. Renders nothing for a malformed value.
 class DateChip extends StatelessWidget {
   const DateChip({
     super.key,
     required this.when,
     required this.overdue,
     required this.repeating,
+    required this.nagging,
     required this.now,
     required this.today,
   });
@@ -70,6 +79,7 @@ class DateChip extends StatelessWidget {
   final WhenDto when;
   final bool overdue;
   final bool repeating;
+  final bool nagging;
   final DateTime now;
   final String today;
 
@@ -89,7 +99,7 @@ class DateChip extends StatelessWidget {
       label: label,
       accent: day == today,
       overdue: overdue,
-      trailing: repeating ? Icons.repeat : null,
+      trailing: _marks(repeating, nagging),
     );
   }
 }
@@ -128,12 +138,14 @@ class TimeChip extends StatelessWidget {
     required this.at,
     required this.overdue,
     required this.repeating,
+    required this.nagging,
   });
 
   /// Milliseconds since the epoch.
   final int at;
   final bool overdue;
   final bool repeating;
+  final bool nagging;
 
   @override
   Widget build(BuildContext context) => _Chip(
@@ -141,21 +153,31 @@ class TimeChip extends StatelessWidget {
     label: timeLabel(at, tz.local),
     accent: false,
     overdue: overdue,
-    trailing: repeating ? Icons.repeat : null,
+    trailing: _marks(repeating, nagging),
   );
 }
 
-/// The repeat icon alone, for an all-day repeat whose day is the heading above
-/// (the agenda), where a list row's date chip would carry it. Coloured as
-/// [TimeChip].
-class RepeatChip extends StatelessWidget {
-  const RepeatChip({super.key});
+/// The repeat icon and the bell alone, for an all-day task whose day is the
+/// heading above (the agenda), where a list row's date chip would carry them.
+/// Coloured as [TimeChip].
+class MarksChip extends StatelessWidget {
+  const MarksChip({super.key, required this.repeating, required this.nagging});
+
+  final bool repeating;
+  final bool nagging;
 
   @override
-  Widget build(BuildContext context) => Icon(
-    Icons.repeat,
-    size: 18,
-    color: Theme.of(context).colorScheme.onSurfaceVariant,
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 6,
+    children: [
+      for (final i in _marks(repeating, nagging))
+        Icon(
+          i,
+          size: 18,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+    ],
   );
 }
 

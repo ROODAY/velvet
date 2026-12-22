@@ -156,6 +156,8 @@ async fn seed_rule(d: &mut Device, when: When, rule: RepeatRule) -> TaskId {
         deadline: None,
         starred: true,
         repeat: Some(rule),
+        nag: None,
+        priority: None,
     };
     d.store.add_task(task).await.unwrap()
 }

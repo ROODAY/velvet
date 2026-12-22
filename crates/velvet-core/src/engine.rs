@@ -2303,6 +2303,8 @@ mod tests {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         }
     }
 
@@ -3920,6 +3922,8 @@ mod wasm_tests {
                 deadline: None,
                 starred: false,
                 repeat: None,
+                nag: None,
+                priority: None,
             })
         };
         let e = Engine::open_indexeddb(&name, cfg()).await.unwrap();
@@ -3955,6 +3959,8 @@ mod wasm_tests {
                 deadline: None,
                 starred: false,
                 repeat: None,
+                nag: None,
+                priority: None,
             }))
             .await
             .unwrap();

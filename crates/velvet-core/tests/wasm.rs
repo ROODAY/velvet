@@ -91,6 +91,8 @@ mod engine {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         }
     }
 

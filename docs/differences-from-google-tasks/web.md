@@ -33,6 +33,7 @@ The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `app
 - Web addresses (http and https) in an opened task's title and details are links. In the list rows they are plain text, so a click there opens the task.
 - Adding from Starred offers the lists, starting at My Tasks. The next task added with Enter goes to the same list.
 - Reminders fire only while a Prio tab is open. There are no push or background reminders on the web in phase 2.
+- "Keep reminding" in the date picker (every 5, 15, 30 or 60 minutes until done) is only set here; the Android app does it, and the picker says so. The web reminds once.
 - Sync, pairing, key and QR, Google import and JSON export are Prio-only features, in the Welcome and Settings screens.
 - **Local-only use.** Google Tasks is always signed in to an account. Prio can run on one device with no sync at all ("Use on this device only" in Welcome, or "Turn off sync on this device" in Settings), and sync can be turned on later with a three-way choice (merge, keep this device's tasks, keep the server's) when both sides already have tasks. Reason: a person who only uses one device should not need a key or a server.
 - Sort changes and the keyboard move shortcuts apply only in "My order", the same as dragging. In Google, how the keyboard moves behave under the other sorts was not observed.

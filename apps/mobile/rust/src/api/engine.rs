@@ -121,6 +121,29 @@ pub fn next_change() -> BridgeResult<Option<i64>> {
     Ok(views::next_change(&e.snapshot(), chrono::Utc::now()).map(|t| t.timestamp_millis()))
 }
 
+fn all_day_time(minutes: Option<u32>) -> BridgeResult<Option<NaiveTime>> {
+    minutes
+        .map(|m| {
+            NaiveTime::from_hms_opt(m / 60, m % 60, 0).ok_or_else(|| invalid("bad all-day minutes"))
+        })
+        .transpose()
+}
+
+/// What this device arms at `now_ms`: the tasks that keep reminding, and the
+/// single reminders in `[from_ms, to_ms]` that those don't stand for.
+#[flutter_rust_bridge::frb(sync)]
+pub fn reminder_set(
+    now_ms: i64,
+    from_ms: i64,
+    to_ms: i64,
+    all_day_minutes: Option<u32>,
+) -> BridgeResult<ReminderSetDto> {
+    let all_day_at = all_day_time(all_day_minutes)?;
+    let (now, from, to) = (instant(now_ms)?, instant(from_ms)?, instant(to_ms)?);
+    let e = engine()?;
+    Ok(views::reminder_set(&e.snapshot(), now, from, to, all_day_at).into())
+}
+
 /// Reminders firing in `[from_ms, to_ms]`; all-day tasks fire at
 /// `all_day_minutes` past local midnight when given.
 #[flutter_rust_bridge::frb(sync)]
@@ -129,11 +152,7 @@ pub fn reminders(
     to_ms: i64,
     all_day_minutes: Option<u32>,
 ) -> BridgeResult<Vec<ReminderDto>> {
-    let all_day_at = all_day_minutes
-        .map(|m| {
-            NaiveTime::from_hms_opt(m / 60, m % 60, 0).ok_or_else(|| invalid("bad all-day minutes"))
-        })
-        .transpose()?;
+    let all_day_at = all_day_time(all_day_minutes)?;
     let (from, to) = (instant(from_ms)?, instant(to_ms)?);
     let e = engine()?;
     Ok(views::reminders(&e.snapshot(), from, to, all_day_at)
@@ -335,6 +354,7 @@ mod tests {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
         })
     }
 

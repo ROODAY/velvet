@@ -37,8 +37,9 @@ const DATE_KEYS: [&str; 8] = [
     "scheduled",
     "modified",
 ];
-/// The attribute `task export` prints as a JSON number.
-const NUMBER_KEYS: [&str; 1] = ["imask"];
+/// The attributes `task export` prints as JSON numbers (`velvet_nag` with
+/// the settings `velvet taskwarrior` writes).
+const NUMBER_KEYS: [&str; 2] = ["imask", keys::NAG];
 const TW_DATE: &str = "%Y%m%dT%H%M%SZ";
 const ANNOTATION_PREFIX: &str = "annotation_";
 const TAG_PREFIX: &str = "tag_";
@@ -304,7 +305,7 @@ impl<S: Storage> Store<S> {
 #[cfg(test)]
 mod tests {
     use crate::keys::{META_UUID, STATUS_LIST};
-    use crate::model::{ListKey, NewTask};
+    use crate::model::{ListKey, NewTask, When};
     use crate::test_support::mem_store;
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
@@ -406,6 +407,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn keep_reminding_is_a_number_both_ways() {
+        let mut a = mem_store(chrono_tz::UTC).await;
+        let id = a
+            .add_task(NewTask {
+                list: ListKey::MyTasks,
+                parent: None,
+                title: "pills".into(),
+                details: String::new(),
+                when: Some(When::At(crate::test_support::now())),
+                deadline: None,
+                starred: false,
+                repeat: None,
+                nag: Some(15),
+                priority: Some("H".into()),
+            })
+            .await
+            .unwrap();
+        let out = a.export_taskwarrior().await.unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v[0]["velvet_nag"], 15);
+        let mut b = mem_store(chrono_tz::UTC).await;
+        b.import_taskwarrior(&out, true).await.unwrap();
+        let t = b.index().task(id).cloned().unwrap();
+        assert_eq!((t.nag, t.priority.as_deref()), (Some(15), Some("H")));
+    }
+
+    #[tokio::test]
     async fn export_excludes_records_and_deleted() {
         let mut s = mem_store(chrono_tz::UTC).await;
         s.create_list("Work").await.unwrap();
@@ -418,6 +446,8 @@ mod tests {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         };
         let keep = s.add_task(mk("keep")).await.unwrap();
         let gone = s.add_task(mk("gone")).await.unwrap();

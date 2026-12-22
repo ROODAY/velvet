@@ -880,6 +880,8 @@ mod tests {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         };
         let (old, recent) = (
             s.add_task(new("old")).await.unwrap(),
@@ -1075,6 +1077,8 @@ mod tests {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         }
     }
 
@@ -1411,6 +1415,8 @@ mod tests {
                 deadline: None,
                 starred: false,
                 repeat: None,
+                nag: None,
+                priority: None,
             })
             .await
             .unwrap();
@@ -2283,6 +2289,8 @@ mod tests {
                 deadline: None,
                 starred: false,
                 repeat: None,
+                nag: None,
+                priority: None,
             })
             .await
             .unwrap();

@@ -116,6 +116,10 @@ pub struct TaskRecord {
     pub completed_at: Option<DateTime<Utc>>,
     pub completed_with: Option<TaskId>,
     pub google_id: Option<String>,
+    /// "Keep reminding": every this many minutes until done, from the date on.
+    pub nag: Option<u32>,
+    /// Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
+    pub priority: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,6 +189,11 @@ pub struct TaskItem {
     pub repeat_text: Option<String>,
     /// On a completed repeating task: the date of its successor while that is open.
     pub next: Option<When>,
+    /// Keeps reminding every this many minutes until done; `None` without a date.
+    pub nag: Option<u32>,
+    /// Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
+    pub priority: Option<String>,
+    pub created: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -239,6 +248,35 @@ pub struct Reminder {
     pub title: String,
     pub fire_at: DateTime<Utc>,
     pub all_day: bool,
+    /// The task keeps reminding every this many minutes from `fire_at` on.
+    #[serde(default)]
+    pub nag: Option<u32>,
+}
+
+/// A task that keeps reminding until it is done.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Nag {
+    pub task: TaskId,
+    pub title: String,
+    /// The time of the occurrence it is for.
+    pub fire_at: DateTime<Utc>,
+    /// The first reminder: `fire_at`, or later if the task was waiting then.
+    pub start: DateTime<Utc>,
+    /// Minutes from one reminder to the next, counted from `start`.
+    pub every: u32,
+    /// When the repeat moves on to its next occurrence; `None` until done.
+    pub until: Option<DateTime<Utc>>,
+    pub all_day: bool,
+}
+
+/// What a device that can keep reminding arms: see [`crate::views::reminder_set`].
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ReminderSet {
+    /// The reminders to show once.
+    pub once: Vec<Reminder>,
+    pub nags: Vec<Nag>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -265,6 +303,14 @@ pub struct NewTask {
     pub deadline: Option<NaiveDate>,
     pub starred: bool,
     pub repeat: Option<RepeatRule>,
+    /// Keep reminding every this many minutes; needs `when`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub nag: Option<u32>,
+    /// `H`, `M` or `L`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub priority: Option<String>,
 }
 
 /// Tri-state over JSON: absent = unchanged (`None`), `null` = clear
@@ -310,6 +356,22 @@ pub struct TaskPatch {
     )]
     #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<RepeatRule>"))]
     pub repeat: Option<Option<RepeatRule>>,
+    /// Keep reminding every this many minutes; needs a date.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<u32>"))]
+    pub nag: Option<Option<u32>>,
+    /// `H`, `M` or `L`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<String>"))]
+    pub priority: Option<Option<String>>,
 }
 
 /// `after == None` means first position.

@@ -4,4 +4,12 @@ import type { RepeatRule } from "./RepeatRule";
 import type { TaskId } from "./TaskId";
 import type { When } from "./When";
 
-export type NewTask = { list: ListKey, parent: TaskId | null, title: string, details: string, when: When | null, deadline: string | null, starred: boolean, repeat: RepeatRule | null, };
+export type NewTask = { list: ListKey, parent: TaskId | null, title: string, details: string, when: When | null, deadline: string | null, starred: boolean, repeat: RepeatRule | null, 
+/**
+ * Keep reminding every this many minutes; needs `when`.
+ */
+nag?: number, 
+/**
+ * `H`, `M` or `L`.
+ */
+priority?: string, };

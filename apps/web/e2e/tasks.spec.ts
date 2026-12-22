@@ -1035,3 +1035,26 @@ test("headings follow the day change", async ({ freshPage: page }) => {
   await setNow(at(0, 1, 1));
   await expect(c.getByTestId("date-heading")).toHaveText(["Today"]);
 });
+
+test("Keep reminding: set in the picker, a bell on the row, and gone with the date", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Pills", { when: { AllDay: ymd(new Date()) } });
+  const nag = () => page.evaluate(() => window.__velvet!.call<{ open: { task: { nag: number | null } }[] }>({ op: "listView", key: "MyTasks" })).then((v) => v.open[0].task.nag);
+  const bell = page.getByTestId("date-chip").getByText("notifications", { exact: true });
+  await expect(bell).toHaveCount(0);
+  await page.getByText("Pills").click();
+  await page.getByRole("button", { name: "Set date and time" }).click();
+  const picker = page.getByTestId("datetime-picker");
+  await picker.getByRole("combobox", { name: "Keep reminding" }).click();
+  await page.getByRole("option", { name: "Every 30 min" }).click();
+  await expect(picker.getByText("Repeats on Android")).toBeVisible();
+  await picker.getByRole("button", { name: "Done" }).click();
+  await expect(picker).toBeHidden();
+  await page.keyboard.press("Enter");
+  await expect.poll(nag).toBe(30);
+  await expect(bell).toHaveCount(1);
+  await page.getByText("Pills").click();
+  await page.getByRole("button", { name: "Clear date" }).click();
+  await page.getByPlaceholder("Title").press("Enter");
+  await expect.poll(nag).toBeNull();
+});

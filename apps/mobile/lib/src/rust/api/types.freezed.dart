@@ -4197,6 +4197,302 @@ as String,
 }
 
 /// @nodoc
+mixin _$PatchNag {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PatchNag);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'PatchNag()';
+}
+
+
+}
+
+/// @nodoc
+class $PatchNagCopyWith<$Res>  {
+$PatchNagCopyWith(PatchNag _, $Res Function(PatchNag) __);
+}
+
+
+/// Adds pattern-matching-related methods to [PatchNag].
+extension PatchNagPatterns on PatchNag {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( PatchNag_Keep value)?  keep,TResult Function( PatchNag_Clear value)?  clear,TResult Function( PatchNag_Set value)?  set_,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case PatchNag_Keep() when keep != null:
+return keep(_that);case PatchNag_Clear() when clear != null:
+return clear(_that);case PatchNag_Set() when set_ != null:
+return set_(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( PatchNag_Keep value)  keep,required TResult Function( PatchNag_Clear value)  clear,required TResult Function( PatchNag_Set value)  set_,}){
+final _that = this;
+switch (_that) {
+case PatchNag_Keep():
+return keep(_that);case PatchNag_Clear():
+return clear(_that);case PatchNag_Set():
+return set_(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( PatchNag_Keep value)?  keep,TResult? Function( PatchNag_Clear value)?  clear,TResult? Function( PatchNag_Set value)?  set_,}){
+final _that = this;
+switch (_that) {
+case PatchNag_Keep() when keep != null:
+return keep(_that);case PatchNag_Clear() when clear != null:
+return clear(_that);case PatchNag_Set() when set_ != null:
+return set_(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  keep,TResult Function()?  clear,TResult Function( int field0)?  set_,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case PatchNag_Keep() when keep != null:
+return keep();case PatchNag_Clear() when clear != null:
+return clear();case PatchNag_Set() when set_ != null:
+return set_(_that.field0);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  keep,required TResult Function()  clear,required TResult Function( int field0)  set_,}) {final _that = this;
+switch (_that) {
+case PatchNag_Keep():
+return keep();case PatchNag_Clear():
+return clear();case PatchNag_Set():
+return set_(_that.field0);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  keep,TResult? Function()?  clear,TResult? Function( int field0)?  set_,}) {final _that = this;
+switch (_that) {
+case PatchNag_Keep() when keep != null:
+return keep();case PatchNag_Clear() when clear != null:
+return clear();case PatchNag_Set() when set_ != null:
+return set_(_that.field0);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class PatchNag_Keep extends PatchNag {
+  const PatchNag_Keep(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PatchNag_Keep);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'PatchNag.keep()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PatchNag_Clear extends PatchNag {
+  const PatchNag_Clear(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PatchNag_Clear);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'PatchNag.clear()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class PatchNag_Set extends PatchNag {
+  const PatchNag_Set(this.field0): super._();
+  
+
+ final  int field0;
+
+/// Create a copy of PatchNag
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$PatchNag_SetCopyWith<PatchNag_Set> get copyWith => _$PatchNag_SetCopyWithImpl<PatchNag_Set>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PatchNag_Set&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,field0);
+
+@override
+String toString() {
+  return 'PatchNag.set_(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $PatchNag_SetCopyWith<$Res> implements $PatchNagCopyWith<$Res> {
+  factory $PatchNag_SetCopyWith(PatchNag_Set value, $Res Function(PatchNag_Set) _then) = _$PatchNag_SetCopyWithImpl;
+@useResult
+$Res call({
+ int field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$PatchNag_SetCopyWithImpl<$Res>
+    implements $PatchNag_SetCopyWith<$Res> {
+  _$PatchNag_SetCopyWithImpl(this._self, this._then);
+
+  final PatchNag_Set _self;
+  final $Res Function(PatchNag_Set) _then;
+
+/// Create a copy of PatchNag
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(PatchNag_Set(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$PatchRepeat {
 
 

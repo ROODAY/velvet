@@ -5,6 +5,7 @@ import '../account/account_service.dart';
 import '../account/signin.dart';
 import '../core/engine.dart';
 import '../rust/api/types.dart';
+import '../widgets/widget_open.dart' show OpenAdd;
 import '../platform/platform_info.dart';
 import '../push/push_service.dart';
 import '../reminders/permissions.dart';
@@ -114,6 +115,7 @@ class TaskActions {
           when: const PatchWhen.keep(),
           deadline: const PatchDate.keep(),
           repeat: const PatchRepeat.keep(),
+          nag: const PatchNag.keep(),
           starred: !task.starred,
         ),
       ),
@@ -134,6 +136,19 @@ class TaskActions {
         starred: list == null,
         pickList: list == null,
       );
+
+  /// A "+" on a home screen widget. A sheet that is already open stays, with
+  /// what was typed in it.
+  Future<void> newTaskFromWidget(BuildContext context, OpenAdd open) async {
+    if (addTaskSheetOpen) return;
+    await showAddTaskSheet(
+      context,
+      open.list ?? const ListKeyDto.myTasks(),
+      starred: open.list == null,
+      pickList: open.pickList || open.list == null,
+      when: open.day == null ? null : WhenDto.allDay(open.day!),
+    );
+  }
 
   /// The "Change sort order" button.
   Future<void> sortOrder(BuildContext context, ListKeyDto list) =>

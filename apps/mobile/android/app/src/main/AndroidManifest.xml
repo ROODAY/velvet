@@ -63,6 +63,44 @@
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
+        <receiver android:exported="false" android:name=".ReplanReceiver">
+            <intent-filter>
+                <action android:name="app.velvettasks.REPLAN"/>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
+        <!-- The home screen widgets. -->
+        <receiver android:name=".ListWidget" android:exported="false" android:label="@string/widget_list">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_list"/>
+        </receiver>
+        <receiver android:name=".AgendaWidget" android:exported="false" android:label="@string/widget_agenda">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_agenda"/>
+        </receiver>
+        <receiver android:name=".NewTaskWidget" android:exported="false" android:label="@string/widget_new_task">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_new_task"/>
+        </receiver>
+        <service android:name=".WidgetRowsService" android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS"/>
+        <activity android:name=".WidgetTapActivity" android:exported="false"
+            android:excludeFromRecents="true" android:noHistory="true"
+            android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay"/>
+        <!-- Exported: the launcher opens it when the widget is placed. -->
+        <activity android:name=".WidgetListActivity" android:exported="true"
+            android:excludeFromRecents="true" android:taskAffinity=""
+            android:theme="@style/WidgetChooser">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+            </intent-filter>
+        </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

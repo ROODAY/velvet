@@ -26,7 +26,44 @@ class Scheduled extends Shown {
   final bool exact;
 }
 
+class Repeating {
+  Repeating(
+    this.id,
+    this.title,
+    this.payload,
+    this.start,
+    this.every,
+    this.exact,
+  );
+  final int id;
+  final String title;
+  final String payload;
+  final DateTime start;
+  final int every;
+  final bool exact;
+}
+
 class FakeNotifier implements Notifier {
+  /// Those that repeat, now armed.
+  final List<Repeating> repeating = [];
+  DateTime? replanAtUtc;
+
+  @override
+  Future<void> repeat(
+    int id,
+    String title,
+    String payload,
+    DateTime startUtc,
+    int everyMinutes, {
+    required bool exact,
+  }) async {
+    repeating.removeWhere((r) => r.id == id);
+    repeating.add(Repeating(id, title, payload, startUtc, everyMinutes, exact));
+  }
+
+  @override
+  Future<void> replanAt(DateTime? atUtc) async => replanAtUtc = atUtc;
+
   final List<Shown> shown = [];
 
   /// The scheduled notifications now pending.
@@ -75,18 +112,23 @@ class FakeNotifier implements Notifier {
   Future<void> cancelAll() async {
     cancelAllCalls++;
     pending.clear();
+    repeating.clear();
   }
 
   @override
   Future<Set<int>> activeIds() async => Set.of(posted);
 
   @override
-  Future<Set<int>> pendingIds() async => {for (final p in pending) p.id};
+  Future<Set<int>> pendingIds() async => {
+    for (final p in pending) p.id,
+    for (final r in repeating) r.id,
+  };
 
   @override
   Future<void> cancel(int id) async {
     posted.remove(id);
     pending.removeWhere((s) => s.id == id);
+    repeating.removeWhere((r) => r.id == id);
   }
 
   @override

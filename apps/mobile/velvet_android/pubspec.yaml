@@ -1,0 +1,18 @@
+name: velvet_android
+description: "Velvet's own Android code that background runs need as well as the app."
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: ^3.10.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: app.velvettasks.android
+        pluginClass: VelvetAndroidPlugin

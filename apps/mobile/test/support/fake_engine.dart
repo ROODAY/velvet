@@ -49,6 +49,7 @@ class FakeEngineApi implements EngineApi {
   StarredViewDto? starredView;
   final Map<String, TaskItemDto> tasks = {};
   List<ReminderDto> remindersResult = const [];
+  List<NagDto> nagsResult = [];
 
   /// The window and all-day minutes of every [reminders] call.
   final List<({int from, int to, int? allDayMinutes})> reminderArgs = [];
@@ -272,10 +273,15 @@ class FakeEngineApi implements EngineApi {
   int? nextChange() => nextChangeMs;
 
   @override
-  List<ReminderDto> reminders(int fromMs, int toMs, int? allDayMinutes) {
+  ReminderSetDto reminderSet(
+    int nowMs,
+    int fromMs,
+    int toMs,
+    int? allDayMinutes,
+  ) {
     calls.add('reminders:$fromMs-$toMs');
     reminderArgs.add((from: fromMs, to: toMs, allDayMinutes: allDayMinutes));
-    return remindersResult;
+    return ReminderSetDto(once: remindersResult, nags: nagsResult);
   }
 
   @override

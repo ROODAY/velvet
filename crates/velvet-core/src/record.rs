@@ -118,6 +118,8 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         completed_at: ts(END),
         completed_with: task_id(data, COMPLETED_WITH),
         google_id: nonempty(data, GOOGLE_ID).map(str::to_string),
+        nag: nonempty(data, NAG).and_then(decode_nag),
+        priority: nonempty(data, PRIORITY).map(str::to_string),
     })
 }
 
@@ -177,6 +179,8 @@ fn task_fields(r: &TaskRecord, tz: Tz) -> Fields {
         (END, r.completed_at.map(encode_ts)),
         (COMPLETED_WITH, r.completed_with.map(|p| p.to_string())),
         (GOOGLE_ID, r.google_id.clone().filter(|s| !s.is_empty())),
+        (NAG, r.nag.map(|m| m.to_string())),
+        (PRIORITY, r.priority.clone()),
         (ITER, r.iter.clone().filter(|s| !s.is_empty())),
         (ITER_TYPE, r.iter_type.clone().filter(|s| !s.is_empty())),
         // `iter_count` goes with `iter`: it counts the instances of a series.
@@ -356,6 +360,8 @@ mod tests {
             completed_at: Some(ts(1_700_000_200)),
             completed_with: Some(TaskId(u(3))),
             google_id: Some("g123".into()),
+            nag: None,
+            priority: None,
         }
     }
 
@@ -618,6 +624,8 @@ mod tests {
             completed_at: None,
             completed_with: None,
             google_id: None,
+            nag: None,
+            priority: None,
         };
         let mut ops = Operations::new();
         let mut d = TaskData::create(u(1), &mut ops);
@@ -878,6 +886,8 @@ mod tests {
             completed_at: None,
             completed_with: None,
             google_id: None,
+            nag: None,
+            priority: None,
         };
         let others = [
             ("priority", "H"),
@@ -911,7 +921,9 @@ mod tests {
         for (k, v) in others {
             assert_eq!(d.get(k), Some(v), "{k}");
         }
-        // Even a write with no previous record (every field) never touches them.
+        // Even a write with no previous record (every field, for a new task)
+        // never touches them. `priority` is one of the fields.
+        let others = &others[1..];
         let mut full_ops = Operations::new();
         write_task_fields(&mut d, &next, None, LA, &mut full_ops);
         for o in full_ops.iter() {
@@ -920,7 +932,7 @@ mod tests {
             }
         }
         for (k, v) in others {
-            assert_eq!(d.get(k), Some(v), "{k}");
+            assert_eq!(d.get(k), Some(*v), "{k}");
         }
     }
 }

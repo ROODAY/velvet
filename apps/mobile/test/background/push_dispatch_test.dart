@@ -200,4 +200,11 @@ void main() {
     await runSyncTask(open: r.open);
     expect(r.engine.callsTo('pushRegister'), isEmpty);
   });
+
+  test('the end of an occurrence replans without a request', () async {
+    final r = await _rig();
+    await runReplanTask(open: r.open);
+    expect(r.engine.callsTo('syncSession'), isEmpty);
+    expect(r.engine.reminderArgs, hasLength(1));
+  });
 }

@@ -145,6 +145,8 @@ async fn generate(dir: &std::path::Path) {
             completed_at: completed.then_some(at),
             completed_with: None,
             google_id: None,
+            nag: None,
+            priority: None,
         };
         let mut data = TaskData::create(id.0, &mut ops);
         write_task_fields(&mut data, &rec, None, TZ, &mut ops);
@@ -316,6 +318,8 @@ async fn perf_5000_tasks() {
             deadline: None,
             starred: false,
             repeat: None,
+            nag: None,
+            priority: None,
         })
     };
     engine.exec(add(0)).await.unwrap(); // warm-up

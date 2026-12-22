@@ -8,6 +8,7 @@ import '../ui/scope.dart';
 import '../ui/task/date_time_picker.dart';
 import '../ui/task/repeat_blocked.dart';
 import '../util/date_labels.dart';
+import '../util/nag_label.dart';
 import '../util/when_parts.dart';
 
 /// The chooser's quick answers (Custom opens the date and time picker).
@@ -100,6 +101,7 @@ Future<void> showRescheduleSheet(BuildContext context, String taskId) async {
   if (choice == null || !context.mounted) return;
 
   PatchRepeat repeat = const PatchRepeat.keep();
+  PatchNag nag = const PatchNag.keep();
   final WhenDto when;
   if (choice is RescheduleChoice) {
     when = rescheduledWhen(choice, task?.when, now, tz.local);
@@ -108,11 +110,13 @@ Future<void> showRescheduleSheet(BuildContext context, String taskId) async {
       context,
       when: task?.when,
       repeat: task?.repeat,
+      nag: task?.nag,
       repeatBlocked: task == null ? null : _repeatBlockedFor(scope, task),
       deadline: task?.deadline,
     );
     if (pick == null) return;
     when = pick.when;
+    nag = patchNag(task?.nag, pick.nag);
     if (pick.repeat != task?.repeat) {
       repeat = pick.repeat == null
           ? const PatchRepeat.clear()
@@ -127,6 +131,7 @@ Future<void> showRescheduleSheet(BuildContext context, String taskId) async {
         when: PatchWhen.set_(when),
         deadline: const PatchDate.keep(),
         repeat: repeat,
+        nag: nag,
       ),
     ),
     failed: (_) => showNote(messenger, "Couldn't reschedule the task"),

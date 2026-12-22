@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:velvet_android/velvet_android.dart';
 
 import 'src/account/account_service.dart';
 import 'src/account/device_name.dart';
@@ -53,6 +54,8 @@ import 'src/ui/device_io.dart';
 import 'src/ui/scope.dart';
 import 'src/ui/task/task_detail_screen.dart';
 import 'src/ui/theme.dart';
+import 'src/widgets/home_widgets.dart';
+import 'src/widgets/widget_open.dart';
 
 /// Opening the store waits on the engine's one open lock.
 const _openLimit = Duration(seconds: 30);
@@ -232,6 +235,7 @@ Future<void> _start(Directory dir, String deviceZone) async {
     notifier,
     clock,
     permissions: permissions,
+    widgets: HomeWidgets(engine, settings, clock, dir.parent),
   )..start(synced: sync.synced, zoneChanged: deviceTz.changed);
 
   AppLifecycleListener(
@@ -256,6 +260,29 @@ Future<void> _start(Directory dir, String deviceZone) async {
     onPause: sync.onPause,
     onInactive: () => push.foreground = false,
   );
+  // A tap on a home screen widget, whether it started the app or found it open.
+  Future<void> openFromWidget() async {
+    final open = WidgetOpen.parse(await VelvetAndroid.takeOpened());
+    if (open == null || settings.mode == DeviceMode.welcome) return;
+    whenReady((c) {
+      final router = GoRouter.of(c)..go('/');
+      switch (open) {
+        case OpenTask(:final id):
+          router.push('/task/$id');
+        case OpenAdd():
+          unawaited(const TaskActions().newTaskFromWidget(c, open));
+      }
+    });
+  }
+
+  void widgetTapped() => unawaited(
+    openFromWidget().catchError(
+      (Object e) => debugPrint('widget tap failed: ${e.runtimeType}'),
+    ),
+  );
+  VelvetAndroid.onOpened(widgetTapped);
+  widgetTapped();
+
   // The app starts in the foreground and gets no resume event for that.
   sync.onResume();
   unawaited(reminders.replan().catchError((_) {}));

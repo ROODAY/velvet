@@ -90,6 +90,13 @@ enum Cmd {
         star: bool,
         #[arg(long)]
         repeat: Option<String>,
+        /// Keep reminding every this many minutes (5 to 1440) until done, on
+        /// Android. Needs --date.
+        #[arg(long, value_name = "MINUTES")]
+        nag: Option<u32>,
+        /// H, M or L (Taskwarrior's priority).
+        #[arg(long)]
+        priority: Option<String>,
     },
     /// Edit a task.
     Edit {
@@ -115,6 +122,17 @@ enum Cmd {
         repeat: Option<String>,
         #[arg(long)]
         no_repeat: bool,
+        /// Keep reminding every this many minutes (5 to 1440) until done, on
+        /// Android. Needs a date.
+        #[arg(long, value_name = "MINUTES", conflicts_with = "no_nag")]
+        nag: Option<u32>,
+        #[arg(long)]
+        no_nag: bool,
+        /// H, M or L (Taskwarrior's priority).
+        #[arg(long, conflicts_with = "no_priority")]
+        priority: Option<String>,
+        #[arg(long)]
+        no_priority: bool,
     },
     Done {
         id: String,
@@ -686,6 +704,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             deadline,
             star,
             repeat,
+            nag,
+            priority,
         } => {
             let parent = parent.map(|p| resolve_id(&idx, &p)).transpose()?;
             let list = match (list, parent) {
@@ -705,6 +725,8 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 deadline: deadline.map(|d| parse_deadline(&d)).transpose()?,
                 starred: star,
                 repeat: repeat.map(|r| RepeatRule::from_rrule(&r, tz)).transpose()?,
+                nag,
+                priority,
             }))
             .await?;
             report(out, "added")?;
@@ -721,6 +743,10 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             unstar,
             repeat,
             no_repeat,
+            nag,
+            no_nag,
+            priority,
+            no_priority,
         } => {
             let id = resolve_id(&idx, &id)?;
             let patch = TaskPatch {
@@ -749,6 +775,12 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                     repeat
                         .map(|r| RepeatRule::from_rrule(&r, tz).map(Some))
                         .transpose()?
+                },
+                nag: if no_nag { Some(None) } else { nag.map(Some) },
+                priority: if no_priority {
+                    Some(None)
+                } else {
+                    priority.map(Some)
                 },
             };
             report(exec(Command::UpdateTask { id, patch }).await?, "updated")?;
@@ -1039,7 +1071,13 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
             }
             for r in &items {
                 let when = r.fire_at.with_timezone(&tz).format("%Y-%m-%d %H:%M");
-                println!("{when} {} {}", short_id(r.task), r.title);
+                let nag = r.nag.map(|m| format!(" (every {m} min)"));
+                println!(
+                    "{when} {} {}{}",
+                    short_id(r.task),
+                    r.title,
+                    nag.unwrap_or_default()
+                );
             }
         }
         Cmd::Server { .. }

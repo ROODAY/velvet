@@ -80,13 +80,25 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
   not observed (it needs waiting until morning). Guess; setting is Off-able.
 - The Reschedule chooser follows Google (Later today (5 PM), Tomorrow, Next week, Custom) and hides "Later today" after
   5 PM. Whether Google hides it was not observed.
-- Channels: Google has three (Timed, Due, Overdue; Overdue is hidden as unused). Prio has two (`timed`, `due`).
+- Channels: Google has three (Timed, Due, Overdue; Overdue is hidden as unused). Velvet has Timed, Due and Keep
+  reminding.
+- Keep reminding: a task can remind again every 5, 15, 30 or 60 minutes until it is done, set in the date dialog. Google
+  reminds once. A repeat that was missed stops when the list moves on to its next occurrence. On a phone that's asleep,
+  Android allows an app one such alarm in about nine minutes, so every 5 minutes is slower then. Velvet's own (0.12.0).
 - Prio prefixes late reminders with "Late: ". Google's late marker was not observed.
+
+## Home screen widgets
+
+- List: as Google's (the list's name opens a chooser, "+", the circle completes, a row opens the task). Velvet's also
+  shows the date, and subtasks under their parent; the star shows only on starred tasks and can't be tapped. Deliberate.
+- Agenda: Google Tasks has none. It follows Google Calendar's schedule widget, with Velvet's Agenda in it: past tasks are
+  listed one by one, the circle completes, and a repeat shows only its current occurrence. Velvet's own (0.12.0).
+- New task: opens the add sheet in the app, on My Tasks.
 
 ## Not in scope for phase 3
 
 - Google account sign-in, multiple accounts, sharing/assigning, and Google Calendar links.
-- Widgets, Wear, and tablet/foldable layouts.
+- Wear, and tablet/foldable layouts.
 - Voice input and suggestions.
 
 ## Test coverage note

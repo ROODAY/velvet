@@ -19,4 +19,12 @@ repeat_text: string | null,
 /**
  * On a completed repeating task: the date of its successor while that is open.
  */
-next: When | null, };
+next: When | null, 
+/**
+ * Keeps reminding every this many minutes until done; `None` without a date.
+ */
+nag: number | null, 
+/**
+ * Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
+ */
+priority: string | null, created: string | null, };

@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 965664733;
+  int get rustContentHash => -1245503767;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -199,6 +199,8 @@ abstract class RustLibApi extends BaseApi {
 
   Future<PatchDate> crateApiTypesPatchDateDefault();
 
+  Future<PatchNag> crateApiTypesPatchNagDefault();
+
   Future<PatchRepeat> crateApiTypesPatchRepeatDefault();
 
   Future<PatchWhen> crateApiTypesPatchWhenDefault();
@@ -242,6 +244,13 @@ abstract class RustLibApi extends BaseApi {
   Future<RejoinDto> crateApiEngineRejoin({required SessionConfigDto cfg});
 
   String crateApiPolicyReminderKey({required ReminderDto r});
+
+  ReminderSetDto crateApiEngineReminderSet({
+    required PlatformInt64 nowMs,
+    required PlatformInt64 fromMs,
+    required PlatformInt64 toMs,
+    int? allDayMinutes,
+  });
 
   List<ReminderDto> crateApiEngineReminders({
     required PlatformInt64 fromMs,
@@ -1220,7 +1229,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "patch_date_default", argNames: []);
 
   @override
-  Future<PatchRepeat> crateApiTypesPatchRepeatDefault() {
+  Future<PatchNag> crateApiTypesPatchNagDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -1229,6 +1238,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 31,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_patch_nag,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTypesPatchNagDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTypesPatchNagDefaultConstMeta =>
+      const TaskConstMeta(debugName: "patch_nag_default", argNames: []);
+
+  @override
+  Future<PatchRepeat> crateApiTypesPatchRepeatDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1255,7 +1291,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1282,7 +1318,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1313,7 +1349,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_list_reminder_dto(list, serializer);
           sse_encode_i_64(nowMs, serializer);
           sse_encode_Map_String_i_64_None(shown, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 34)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_reminder_plan_dto,
@@ -1344,7 +1380,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1373,7 +1409,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Map_String_i_64_None(shown, serializer);
           sse_encode_i_64(nowMs, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_Map_String_i_64_None,
@@ -1411,7 +1447,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1446,7 +1482,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1483,7 +1519,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1513,7 +1549,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1538,7 +1574,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_reminder_dto(r, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -1555,6 +1591,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "reminder_key", argNames: ["r"]);
 
   @override
+  ReminderSetDto crateApiEngineReminderSet({
+    required PlatformInt64 nowMs,
+    required PlatformInt64 fromMs,
+    required PlatformInt64 toMs,
+    int? allDayMinutes,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(nowMs, serializer);
+          sse_encode_i_64(fromMs, serializer);
+          sse_encode_i_64(toMs, serializer);
+          sse_encode_opt_box_autoadd_u_32(allDayMinutes, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_reminder_set_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiEngineReminderSetConstMeta,
+        argValues: [nowMs, fromMs, toMs, allDayMinutes],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineReminderSetConstMeta => const TaskConstMeta(
+    debugName: "reminder_set",
+    argNames: ["nowMs", "fromMs", "toMs", "allDayMinutes"],
+  );
+
+  @override
   List<ReminderDto> crateApiEngineReminders({
     required PlatformInt64 fromMs,
     required PlatformInt64 toMs,
@@ -1567,7 +1636,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_i_64(fromMs, serializer);
           sse_encode_i_64(toMs, serializer);
           sse_encode_opt_box_autoadd_u_32(allDayMinutes, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_reminder_dto,
@@ -1599,7 +1668,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 45,
             port: port_,
           );
         },
@@ -1626,7 +1695,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_u_64,
@@ -1658,7 +1727,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 47,
             port: port_,
           );
         },
@@ -1695,7 +1764,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 48,
             port: port_,
           );
         },
@@ -1733,7 +1802,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 49,
             port: port_,
           );
         },
@@ -1768,7 +1837,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 50,
             port: port_,
           );
         },
@@ -1800,7 +1869,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_search_query_dto(query, serializer);
           sse_encode_String(today, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_search_result_dto,
@@ -1830,7 +1899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 52,
             port: port_,
           );
         },
@@ -1858,7 +1927,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 53,
             port: port_,
           );
         },
@@ -1896,7 +1965,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 54,
             port: port_,
           );
         },
@@ -1923,7 +1992,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(today, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 55)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_starred_view_dto,
@@ -1950,7 +2019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(password, serializer);
           sse_encode_list_String(inputs, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_strength_dto,
@@ -1980,7 +2049,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 57,
             port: port_,
           );
         },
@@ -2005,7 +2074,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_box_autoadd_task_item_dto,
@@ -2030,7 +2099,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 57,
+            funcId: 59,
             port: port_,
           );
         },
@@ -2063,7 +2132,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(token, serializer);
           sse_encode_String(clientId, serializer);
           sse_encode_String(key, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 60)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_taskwarrior_settings_dto,
@@ -2094,7 +2163,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 59,
+            funcId: 61,
             port: port_,
           );
         },
@@ -2126,7 +2195,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 60,
+            funcId: 62,
             port: port_,
           );
         },
@@ -2159,7 +2228,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 61,
+              funcId: 63,
               port: port_,
             );
           },
@@ -2689,6 +2758,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<NagDto> dco_decode_list_nag_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_nag_dto).toList();
+  }
+
+  @protected
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dcoDecodeInt64List(raw);
@@ -2828,11 +2903,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NagDto dco_decode_nag_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return NagDto(
+      task: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      fireAt: dco_decode_i_64(arr[2]),
+      start: dco_decode_i_64(arr[3]),
+      every: dco_decode_u_32(arr[4]),
+      until: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      allDay: dco_decode_bool(arr[6]),
+    );
+  }
+
+  @protected
   NewTaskDto dco_decode_new_task_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return NewTaskDto(
       list: dco_decode_list_key_dto(arr[0]),
       parent: dco_decode_opt_String(arr[1]),
@@ -2842,6 +2934,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deadline: dco_decode_opt_String(arr[5]),
       starred: dco_decode_bool(arr[6]),
       repeat: dco_decode_opt_box_autoadd_repeat_rule_dto(arr[7]),
+      nag: dco_decode_opt_box_autoadd_u_32(arr[8]),
     );
   }
 
@@ -2963,6 +3056,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PatchNag dco_decode_patch_nag(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return PatchNag_Keep();
+      case 1:
+        return PatchNag_Clear();
+      case 2:
+        return PatchNag_Set(dco_decode_u_32(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   PatchRepeat dco_decode_patch_repeat(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -3032,13 +3140,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReminderDto dco_decode_reminder_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ReminderDto(
       task: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       fireAt: dco_decode_i_64(arr[2]),
       allDay: dco_decode_bool(arr[3]),
+      nag: dco_decode_opt_box_autoadd_u_32(arr[4]),
     );
   }
 
@@ -3051,6 +3160,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return ReminderPlanDto(
       fireNow: dco_decode_list_fire_now_dto(arr[0]),
       timers: dco_decode_list_timer_dto(arr[1]),
+    );
+  }
+
+  @protected
+  ReminderSetDto dco_decode_reminder_set_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ReminderSetDto(
+      once: dco_decode_list_reminder_dto(arr[0]),
+      nags: dco_decode_list_nag_dto(arr[1]),
     );
   }
 
@@ -3264,8 +3385,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskItemDto dco_decode_task_item_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return TaskItemDto(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -3281,6 +3402,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       repeat: dco_decode_opt_box_autoadd_repeat_rule_dto(arr[11]),
       repeatText: dco_decode_opt_String(arr[12]),
       next: dco_decode_opt_box_autoadd_when_dto(arr[13]),
+      nag: dco_decode_opt_box_autoadd_u_32(arr[14]),
+      priority: dco_decode_opt_String(arr[15]),
+      created: dco_decode_opt_box_autoadd_i_64(arr[16]),
     );
   }
 
@@ -3303,8 +3427,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskPatchDto dco_decode_task_patch_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return TaskPatchDto(
       title: dco_decode_opt_String(arr[0]),
       details: dco_decode_opt_String(arr[1]),
@@ -3312,6 +3436,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deadline: dco_decode_patch_date(arr[3]),
       starred: dco_decode_opt_box_autoadd_bool(arr[4]),
       repeat: dco_decode_patch_repeat(arr[5]),
+      nag: dco_decode_patch_nag(arr[6]),
     );
   }
 
@@ -4003,6 +4128,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<NagDto> sse_decode_list_nag_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <NagDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_nag_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -4209,6 +4346,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  NagDto sse_decode_nag_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_task = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_fireAt = sse_decode_i_64(deserializer);
+    var var_start = sse_decode_i_64(deserializer);
+    var var_every = sse_decode_u_32(deserializer);
+    var var_until = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_allDay = sse_decode_bool(deserializer);
+    return NagDto(
+      task: var_task,
+      title: var_title,
+      fireAt: var_fireAt,
+      start: var_start,
+      every: var_every,
+      until: var_until,
+      allDay: var_allDay,
+    );
+  }
+
+  @protected
   NewTaskDto sse_decode_new_task_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_list = sse_decode_list_key_dto(deserializer);
@@ -4219,6 +4377,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_deadline = sse_decode_opt_String(deserializer);
     var var_starred = sse_decode_bool(deserializer);
     var var_repeat = sse_decode_opt_box_autoadd_repeat_rule_dto(deserializer);
+    var var_nag = sse_decode_opt_box_autoadd_u_32(deserializer);
     return NewTaskDto(
       list: var_list,
       parent: var_parent,
@@ -4228,6 +4387,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deadline: var_deadline,
       starred: var_starred,
       repeat: var_repeat,
+      nag: var_nag,
     );
   }
 
@@ -4418,6 +4578,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PatchNag sse_decode_patch_nag(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        return PatchNag_Keep();
+      case 1:
+        return PatchNag_Clear();
+      case 2:
+        var var_field0 = sse_decode_u_32(deserializer);
+        return PatchNag_Set(var_field0);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   PatchRepeat sse_decode_patch_repeat(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -4496,11 +4674,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_String(deserializer);
     var var_fireAt = sse_decode_i_64(deserializer);
     var var_allDay = sse_decode_bool(deserializer);
+    var var_nag = sse_decode_opt_box_autoadd_u_32(deserializer);
     return ReminderDto(
       task: var_task,
       title: var_title,
       fireAt: var_fireAt,
       allDay: var_allDay,
+      nag: var_nag,
     );
   }
 
@@ -4510,6 +4690,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fireNow = sse_decode_list_fire_now_dto(deserializer);
     var var_timers = sse_decode_list_timer_dto(deserializer);
     return ReminderPlanDto(fireNow: var_fireNow, timers: var_timers);
+  }
+
+  @protected
+  ReminderSetDto sse_decode_reminder_set_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_once = sse_decode_list_reminder_dto(deserializer);
+    var var_nags = sse_decode_list_nag_dto(deserializer);
+    return ReminderSetDto(once: var_once, nags: var_nags);
   }
 
   @protected
@@ -4753,6 +4941,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_repeat = sse_decode_opt_box_autoadd_repeat_rule_dto(deserializer);
     var var_repeatText = sse_decode_opt_String(deserializer);
     var var_next = sse_decode_opt_box_autoadd_when_dto(deserializer);
+    var var_nag = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_priority = sse_decode_opt_String(deserializer);
+    var var_created = sse_decode_opt_box_autoadd_i_64(deserializer);
     return TaskItemDto(
       id: var_id,
       title: var_title,
@@ -4768,6 +4959,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       repeat: var_repeat,
       repeatText: var_repeatText,
       next: var_next,
+      nag: var_nag,
+      priority: var_priority,
+      created: var_created,
     );
   }
 
@@ -4797,6 +4991,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_deadline = sse_decode_patch_date(deserializer);
     var var_starred = sse_decode_opt_box_autoadd_bool(deserializer);
     var var_repeat = sse_decode_patch_repeat(deserializer);
+    var var_nag = sse_decode_patch_nag(deserializer);
     return TaskPatchDto(
       title: var_title,
       details: var_details,
@@ -4804,6 +4999,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deadline: var_deadline,
       starred: var_starred,
       repeat: var_repeat,
+      nag: var_nag,
     );
   }
 
@@ -5494,6 +5690,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_nag_dto(List<NagDto> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_nag_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_prim_i_64_strict(
     Int64List self,
     SseSerializer serializer,
@@ -5674,6 +5879,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_nag_dto(NagDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.task, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_i_64(self.fireAt, serializer);
+    sse_encode_i_64(self.start, serializer);
+    sse_encode_u_32(self.every, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.until, serializer);
+    sse_encode_bool(self.allDay, serializer);
+  }
+
+  @protected
   void sse_encode_new_task_dto(NewTaskDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_key_dto(self.list, serializer);
@@ -5684,6 +5901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.deadline, serializer);
     sse_encode_bool(self.starred, serializer);
     sse_encode_opt_box_autoadd_repeat_rule_dto(self.repeat, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.nag, serializer);
   }
 
   @protected
@@ -5864,6 +6082,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_patch_nag(PatchNag self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case PatchNag_Keep():
+        sse_encode_i_32(0, serializer);
+      case PatchNag_Clear():
+        sse_encode_i_32(1, serializer);
+      case PatchNag_Set(field0: final field0):
+        sse_encode_i_32(2, serializer);
+        sse_encode_u_32(field0, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_patch_repeat(PatchRepeat self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
@@ -5927,6 +6159,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.title, serializer);
     sse_encode_i_64(self.fireAt, serializer);
     sse_encode_bool(self.allDay, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.nag, serializer);
   }
 
   @protected
@@ -5937,6 +6170,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_fire_now_dto(self.fireNow, serializer);
     sse_encode_list_timer_dto(self.timers, serializer);
+  }
+
+  @protected
+  void sse_encode_reminder_set_dto(
+    ReminderSetDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_reminder_dto(self.once, serializer);
+    sse_encode_list_nag_dto(self.nags, serializer);
   }
 
   @protected
@@ -6137,6 +6380,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_repeat_rule_dto(self.repeat, serializer);
     sse_encode_opt_String(self.repeatText, serializer);
     sse_encode_opt_box_autoadd_when_dto(self.next, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.nag, serializer);
+    sse_encode_opt_String(self.priority, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.created, serializer);
   }
 
   @protected
@@ -6158,6 +6404,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_patch_date(self.deadline, serializer);
     sse_encode_opt_box_autoadd_bool(self.starred, serializer);
     sse_encode_patch_repeat(self.repeat, serializer);
+    sse_encode_patch_nag(self.nag, serializer);
   }
 
   @protected
