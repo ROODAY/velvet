@@ -34,12 +34,23 @@ pub enum SearchIn {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SearchQuery {
     /// Every word must appear in the field, in any order, as part of a word.
-    /// Case and accents are ignored. Blank text finds nothing.
+    /// Case and accents are ignored. Blank text finds nothing, unless
+    /// `priorities` or `tags` is set.
     pub text: String,
     pub status: SearchStatus,
     pub fields: SearchIn,
     /// The lists searched; `None` (`null`) is every list.
     pub lists: Option<Vec<ListKey>>,
+    /// The priorities searched, as stored; a `None` (`null`) among them is no
+    /// priority. `None`, or left out, is every task.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub priorities: Option<Vec<Option<String>>>,
+    /// Finds the tasks with any of these tags, by their exact names. `None`,
+    /// or left out, is every task.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub tags: Option<Vec<String>>,
 }
 
 /// A matching task.
@@ -127,6 +138,14 @@ fn matches(words: &[String], title: &str, details: Option<&str>) -> bool {
         .all(|w| title.contains(w.as_str()) || details.is_some_and(|d| d.contains(w.as_str())))
 }
 
+/// The task has one of the priorities and one of the tags searched for.
+fn filters_match(query: &SearchQuery, t: &TaskRecord) -> bool {
+    let priority = query.priorities.as_ref();
+    let tags = query.tags.as_ref();
+    priority.is_none_or(|p| p.contains(&t.priority))
+        && tags.is_none_or(|tags| t.tags.iter().any(|t| tags.contains(t)))
+}
+
 /// The open and completed tasks that match the query, grouped by list.
 /// Waiting and deleted tasks are not searched; open tasks show as they do
 /// today (a missed repeat at its current occurrence).
@@ -140,7 +159,7 @@ pub fn search(
         .split_whitespace()
         .map(String::from)
         .collect();
-    if words.is_empty() {
+    if words.is_empty() && query.priorities.is_none() && query.tags.is_none() {
         return SearchResult::default();
     }
     let mt = views::my_tasks_norm(index);
@@ -166,6 +185,9 @@ pub fn search(
             *open_counts.entry(norm.clone()).or_default() += 1;
         }
         if wanted.as_ref().is_some_and(|w| !w.contains(&norm)) {
+            continue;
+        }
+        if !filters_match(query, t) {
             continue;
         }
         let searched = match query.status {
@@ -775,6 +797,122 @@ mod tests {
         assert!(!r.more_in_completed && !r.more_in_details);
     }
 
+    /// Tasks with a priority, tags or both, open and completed.
+    fn filterable() -> Index {
+        let with = |mut t: TaskRecord, priority: Option<&str>, tags: &[&str]| {
+            t.priority = priority.map(Into::into);
+            t.tags = tags.iter().map(|t| t.to_string()).collect();
+            t.order = Some(t.title.clone());
+            t
+        };
+        let mine = ListKey::MyTasks;
+        let mut detailed = with(task(4, "d plain", mine.clone()), None, &["errand"]);
+        detailed.details = "call the bank".into();
+        let mut waiting = with(task(8, "waiting", mine.clone()), Some("H"), &["phone"]);
+        waiting.wait = Some(nn() + chrono::Duration::days(1));
+        build(
+            vec![
+                with(task(1, "a call", mine.clone()), Some("H"), &["phone"]),
+                with(task(2, "b call", mine.clone()), Some("L"), &["Phone"]),
+                with(
+                    task(3, "c shop", mine.clone()),
+                    Some("later"),
+                    &["errand", "phone"],
+                ),
+                detailed,
+                with(task(5, "e bare", mine.clone()), None, &[]),
+                with(done(6, "f done", mine.clone(), 9), Some("M"), &["phone"]),
+                with(done(7, "g done call", mine, 8), None, &["old"]),
+                waiting,
+            ],
+            vec![],
+            None,
+        )
+    }
+    fn priorities(p: &[Option<&str>]) -> Option<Vec<Option<String>>> {
+        Some(p.iter().map(|p| p.map(String::from)).collect())
+    }
+    fn tags(t: &[&str]) -> Option<Vec<String>> {
+        Some(t.iter().map(|t| t.to_string()).collect())
+    }
+
+    #[test]
+    fn priority_and_tag_filters_find_tasks_with_no_text() {
+        let idx = filterable();
+        let find = |priorities, tags| {
+            let query = SearchQuery {
+                priorities,
+                tags,
+                ..q(" ")
+            };
+            found(&run(&idx, &query))
+        };
+        // Any of the choices in one filter, and both filters together.
+        assert_eq!(find(priorities(&[Some("H")]), None), ["a call"]);
+        assert_eq!(
+            find(priorities(&[Some("later"), Some("H")]), None),
+            ["a call", "c shop"]
+        );
+        assert_eq!(find(priorities(&[None]), None), ["d plain", "e bare"]);
+        assert_eq!(
+            find(priorities(&[None, Some("L")]), None),
+            ["b call", "d plain", "e bare"]
+        );
+        // Capitals count in a tag.
+        assert_eq!(find(None, tags(&["phone"])), ["a call", "c shop"]);
+        assert_eq!(
+            find(None, tags(&["Phone", "errand"])),
+            ["b call", "c shop", "d plain"]
+        );
+        assert_eq!(
+            find(priorities(&[Some("H"), None]), tags(&["phone"])),
+            ["a call"]
+        );
+        // Filters with nothing chosen match nothing, as with lists.
+        assert!(find(priorities(&[]), None).is_empty());
+        assert!(find(None, tags(&[])).is_empty());
+        assert!(find(None, None).is_empty());
+    }
+
+    #[test]
+    fn priority_and_tag_filters_narrow_text_and_status() {
+        let idx = filterable();
+        let mut query = q("call");
+        query.tags = tags(&["phone", "old"]);
+        assert_eq!(found(&run(&idx, &query)), ["a call"]);
+        query.status = SearchStatus::Both;
+        assert_eq!(found(&run(&idx, &query)), ["a call", "g done call"]);
+        query.priorities = priorities(&[None]);
+        assert_eq!(found(&run(&idx, &query)), ["g done call"]);
+        query.lists = Some(vec![named("Elsewhere")]);
+        assert!(run(&idx, &query).groups.is_empty());
+    }
+
+    #[test]
+    fn hints_respect_the_priority_and_tag_filters() {
+        let idx = filterable();
+        let hints = |query: &SearchQuery| {
+            let r = run(&idx, query);
+            (r.more_in_completed, r.more_in_details)
+        };
+        // With text: "g done call" is tagged old, "d plain" errand.
+        let mut query = q("call");
+        assert_eq!(hints(&query), (true, true));
+        query.tags = tags(&["phone"]);
+        assert_eq!(hints(&query), (false, false));
+        query.tags = tags(&["old"]);
+        assert_eq!(hints(&query), (true, false));
+        query.tags = tags(&["errand"]);
+        assert_eq!(hints(&query), (false, true));
+        // Without: details can't add any, completed tasks can.
+        query.text = String::new();
+        assert_eq!(hints(&query), (false, false));
+        query.tags = None;
+        query.priorities = priorities(&[Some("M")]);
+        assert_eq!(hints(&query), (true, false));
+        assert!(run(&idx, &query).groups.is_empty());
+    }
+
     #[test]
     fn hits_say_whether_a_task_has_subtasks_and_how_many_are_open() {
         let mut deleted = sub(13, "deleted sub", ListKey::MyTasks, 3);
@@ -838,5 +976,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(query.status, SearchStatus::Both);
+        // From before these two filters.
+        assert_eq!((query.priorities, query.tags), (None, None));
+        let query: SearchQuery = serde_json::from_str(
+            r#"{"text":"","status":"Open","fields":"Title","lists":null,"priorities":["H",null],"tags":["a"]}"#,
+        )
+        .unwrap();
+        assert_eq!(query.priorities, priorities(&[Some("H"), None]));
+        assert_eq!(query.tags, tags(&["a"]));
     }
 }

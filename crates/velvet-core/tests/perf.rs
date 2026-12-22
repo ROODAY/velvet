@@ -269,6 +269,7 @@ async fn perf_5000_tasks() {
             status,
             fields,
             lists: None,
+            ..SearchQuery::default()
         };
         let mut took = Vec::new();
         let mut found = 0;

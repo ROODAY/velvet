@@ -644,6 +644,7 @@ async fn run_engine(engine: &Engine, dir: &Path, json: bool, cmd: Cmd) -> Result
                 lists: (!lists.is_empty())
                     .then(|| lists.iter().map(|l| resolve_list(&idx, l)).collect())
                     .transpose()?,
+                ..SearchQuery::default()
             };
             let result = search(&idx, &query, today, now);
             if json {

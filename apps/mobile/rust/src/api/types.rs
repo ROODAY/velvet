@@ -566,6 +566,8 @@ impl From<SearchQueryDto> for core::search::SearchQuery {
             status: q.status.into(),
             fields: q.fields.into(),
             lists: q.lists.map(|ls| ls.into_iter().map(Into::into).collect()),
+            // Not in the app yet.
+            ..Default::default()
         }
     }
 }
@@ -1943,6 +1945,7 @@ mod tests {
                     core::ListKey::MyTasks,
                     core::ListKey::Named("Work".into())
                 ]),
+                ..Default::default()
             }
         );
         for (d, c) in [
