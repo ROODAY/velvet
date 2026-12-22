@@ -203,6 +203,13 @@ Future<void> _rename(WidgetTester tester, String tag, String to) async {
   await _tap(tester, find.widgetWithText(TextButton, 'Rename'));
 }
 
+/// Leaves the app and comes back, which saves the page's draft.
+Future<void> _away(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('the picker', () {
     testWidgets('ticks several, and saves only what changed', (tester) async {
@@ -354,6 +361,49 @@ void main() {
       await _back(tester);
       await _back(tester);
       expect(engine.patches.single.removeTags, ['TODO']);
+    });
+
+    testWidgets('once the app was left, a tag that breaks the rules and was '
+        'unticked is no longer offered', (tester) async {
+      final engine = _TagEngine({
+        'Buy': ['TODO', 'phone'],
+      })..refusedTags = {'TODO'};
+      await _pump(tester, engine);
+      await _openPicker(tester, 'Buy');
+      await _tap(tester, _row('TODO'));
+      // Until it is saved it can be ticked again.
+      expect(_ticked(tester, 'TODO'), isFalse);
+      engine.failNextRaw = StateError('boom');
+      await _away(tester);
+      expect(_ticked(tester, 'TODO'), isFalse);
+      await _away(tester);
+      expect(engine.byTask['Buy'], ['phone']);
+      expect(_rows(tester), ['#phone']);
+    });
+
+    testWidgets("follows another device's change, over the ticks here", (
+      tester,
+    ) async {
+      final engine = _TagEngine({
+        'Buy': ['errand', 'home'],
+        'Call': ['phone', 'work'],
+      });
+      final app = await _pump(tester, engine);
+      await _openPicker(tester, 'Buy');
+      await _tap(tester, _row('phone'));
+      engine.set('Buy', ['home', 'work']);
+      app.views.refresh();
+      await tester.pumpAndSettle();
+      expect(
+        [
+          for (final t in ['errand', 'home', 'phone', 'work'])
+            _ticked(tester, t),
+        ],
+        [false, true, true, true],
+      );
+      await _back(tester);
+      await _back(tester);
+      expect(engine.byTask['Buy'], ['home', 'phone', 'work']);
     });
 
     testWidgets('fits above the keyboard with large text', (tester) async {
@@ -622,6 +672,105 @@ void main() {
       expect(engine.byTask['Old'], ['errand']);
     });
 
+    testWidgets('a rename that waited is told, its dialog closed', (
+      tester,
+    ) async {
+      final engine = _TagEngine({
+        'Buy': ['errand'],
+      });
+      await _pump(tester, engine);
+      await open(tester);
+      final gate = engine.execGate = Completer<void>();
+      await _rename(tester, 'errand', 'shop');
+      await _tap(tester, find.text('Cancel'));
+      // Edit tags left too.
+      await _back(tester);
+      expect(find.byType(EditTagsScreen), findsNothing);
+      engine.execGate = null;
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Renamed to #shop'), findsOneWidget);
+      await _tap(tester, find.text('Undo'));
+      expect(engine.byTask['Buy'], ['errand']);
+    });
+
+    testWidgets('a rename done as its dialog closes leaves the page', (
+      tester,
+    ) async {
+      final engine = _TagEngine({
+        'Buy': ['errand'],
+      });
+      await _pump(tester, engine);
+      await open(tester);
+      final gate = engine.execGate = Completer<void>();
+      await _rename(tester, 'errand', 'shop');
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(EditTagsScreen), findsOneWidget);
+      expect(find.text('Renamed to #shop'), findsOneWidget);
+    });
+
+    testWidgets('a rename cancelled while it waited asks no merge', (
+      tester,
+    ) async {
+      final engine = _TagEngine({
+        'Buy': ['errand'],
+        'Post': ['shop'],
+      });
+      await _pump(tester, engine);
+      await open(tester);
+      final gate = engine.execGate = Completer<void>();
+      await _rename(tester, 'errand', 'shop');
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(engine.byTask['Buy'], ['errand']);
+    });
+
+    testWidgets('a delete that waited is told, Edit tags left', (tester) async {
+      final engine = _TagEngine({
+        'Buy': ['errand'],
+      });
+      await _pump(tester, engine);
+      await open(tester);
+      final gate = engine.execGate = Completer<void>();
+      await _tap(tester, find.byTooltip('Delete errand'));
+      await _tap(tester, find.text('Remove'));
+      await _back(tester);
+      expect(find.byType(EditTagsScreen), findsNothing);
+      engine.execGate = null;
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('#errand removed'), findsOneWidget);
+      await _tap(tester, find.text('Undo'));
+      expect(engine.byTask['Buy'], ['errand']);
+    });
+
+    testWidgets("is reached from a short screen's menu", (tester) async {
+      await _pump(tester, _TagEngine({'Buy': []}));
+      tester.view.physicalSize = const Size(700, 320) * 3;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byTooltip('More options'));
+      expect(tester.takeException(), isNull);
+      await tester.dragUntilVisible(
+        find.text('Edit tags'),
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(ListView),
+        ),
+        const Offset(0, -80),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('Edit tags'));
+      expect(find.byType(EditTagsScreen), findsOneWidget);
+    });
+
     testWidgets('a failed delete says so', (tester) async {
       final engine = _TagEngine({
         'Buy': ['errand'],
@@ -728,6 +877,63 @@ void main() {
       expect(engine.byTask['Buy'], ['new', 'town']);
     });
 
+    testWidgets('a merge that waited keeps the tag it gives the task', (
+      tester,
+    ) async {
+      final engine = await open(tester);
+      await _rename(tester, 'errand', 'town');
+      final gate = engine.execGate = Completer<void>();
+      await _tap(tester, find.text('Merge'));
+      await _tap(tester, find.text('Cancel'));
+      await _back(tester);
+      await _tap(tester, find.byTooltip('Remove tag errand'));
+      engine.execGate = null;
+      gate.complete();
+      await tester.pumpAndSettle();
+      // Only errand was taken off.
+      expect(_chip('town'), findsOneWidget);
+      // And it still is once the merge is undone.
+      await _tap(tester, find.text('Undo'));
+      expect(_chip('town'), findsNothing);
+      expect(_chip('errand'), findsNothing);
+      await _back(tester);
+      expect(engine.byTask['Buy'], ['new']);
+    });
+
+    for (final kind in ['storage', 'invalid_input']) {
+      testWidgets('a save that failed ($kind) and then worked is forgotten', (
+        tester,
+      ) async {
+        final engine = _TagEngine({
+          'Buy': ['errand'],
+        });
+        await _pump(tester, engine);
+        await _tap(tester, find.text('Buy'));
+        await _tap(tester, find.widgetWithText(ChoiceChip, 'High'));
+        engine.refuseCommand = (_) => VelvetException(kind, 'no');
+        await _back(tester);
+        engine.refuseCommand = null;
+        await _tap(tester, find.text('Add tags'));
+        await _tap(tester, find.text('Edit tags'));
+        await _back(tester);
+        // Something else saved, then the draft that failed once again.
+        await _tap(tester, find.widgetWithText(ChoiceChip, 'Low'));
+        await _away(tester);
+        await _tap(tester, find.widgetWithText(ChoiceChip, 'High'));
+        ScaffoldMessenger.of(
+          tester.element(find.byType(TaskDetailScreen)),
+        ).clearSnackBars();
+        await _back(tester);
+        expect(find.textContaining("weren't saved"), findsNothing);
+        expect(
+          [for (final p in engine.patches) p.priority],
+          [
+            for (final p in ['H', 'H', 'L', 'H']) PatchPriority.set_(p),
+          ],
+        );
+      });
+    }
+
     testWidgets('a refused save stays on the page', (tester) async {
       final engine = _TagEngine({
         'Buy': ['errand'],
@@ -788,6 +994,26 @@ void main() {
       await tick(tester, 'Priority', 'Any priority');
       expect(engine.queries, hasLength(asked));
       expect(find.text('No tasks match'), findsNothing);
+    });
+
+    testWidgets('a tag is read out as one', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final engine = _TagEngine({
+        'Buy': ['errand'],
+      });
+      await _pump(tester, engine);
+      await _tap(tester, find.byTooltip('Search'));
+      await _tap(tester, find.byTooltip('Tags'));
+      Finder read(Finder of) => find.descendant(
+        of: of,
+        matching: find.bySemanticsLabel(RegExp('^Tag errand')),
+        matchRoot: true,
+      );
+      expect(read(_row('errand')), findsOneWidget);
+      await _tap(tester, _row('errand'));
+      await _back(tester);
+      expect(read(find.widgetWithText(FilterChip, '#errand')), findsOneWidget);
+      semantics.dispose();
     });
 
     testWidgets('tags, those of completed tasks when they are searched', (

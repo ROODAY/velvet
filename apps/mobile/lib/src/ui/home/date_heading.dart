@@ -5,7 +5,11 @@ import '../../util/date_labels.dart';
 
 /// The key of a group's heading in a list: by the group, as a priority of the
 /// user's own can be spelled as another heading.
-String headingKey(HeadingDto h) => 'heading:$h';
+String headingKey(HeadingDto h) => switch (h) {
+  HeadingDto_Priority(field0: null) => 'heading:no priority',
+  HeadingDto_Priority(:final field0?) => 'heading:priority:$field0',
+  _ => 'heading:$h',
+};
 
 /// A group's heading in a card ("Past", "Today", "Sat, Dec 19", "High"): Past
 /// in red, Today in the primary colour. Paints the card's [color].

@@ -360,6 +360,7 @@ class _SearchScreenState extends State<SearchScreen> {
         title: 'Tags',
         any: _anyTag,
         options: [for (final t in tags) (t, '#$t')],
+        semantics: _tagSemantics,
         initial: _tags,
         onChanged: (chosen) => _filter(() => _tags = chosen),
       ),
@@ -454,6 +455,10 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
                 _MenuChip(
                   label: _tagsLabel(),
+                  semanticsLabel: switch (_tags) {
+                    final t? when t.length == 1 => _tagSemantics(t.single),
+                    _ => null,
+                  },
                   tooltip: 'Tags',
                   active: _tags != null,
                   onTap: _pickTags,
@@ -473,15 +478,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 onDetails: () =>
                     _filter(() => _fields = SearchInDto.titleAndDetails),
               ),
-              final r => ListView(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
-                children: [
-                  for (final g in r.groups) ...[
-                    _GroupCard(group: g, color: cardColor(s), held: _copies),
-                    const SizedBox(height: 12),
-                  ],
-                ],
-              ),
+              final r => _Results(r.groups, color: cardColor(s), held: _copies),
             },
           ),
         ],
@@ -495,12 +492,14 @@ class _SearchScreenState extends State<SearchScreen> {
 class _MenuChip extends StatelessWidget {
   const _MenuChip({
     required this.label,
+    this.semanticsLabel,
     required this.tooltip,
     required this.active,
     required this.onTap,
   });
 
   final String label;
+  final String? semanticsLabel;
   final String tooltip;
   final bool active;
   final VoidCallback onTap;
@@ -516,7 +515,13 @@ class _MenuChip extends StatelessWidget {
         label: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+            Flexible(
+              child: Text(
+                label,
+                semanticsLabel: semanticsLabel,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             const SizedBox(width: 4),
             const Icon(Icons.arrow_drop_down, size: 18),
           ],
@@ -528,6 +533,7 @@ class _MenuChip extends StatelessWidget {
 
 const _anyPriority = 'Any priority';
 const _anyTag = 'Any tag';
+String _tagSemantics(String tag) => 'Tag $tag';
 
 /// [any] ("All lists") or any set of the [options]. Each tap applies at once.
 class _ChoicesSheet<T> extends StatefulWidget {
@@ -536,6 +542,7 @@ class _ChoicesSheet<T> extends StatefulWidget {
     required this.title,
     required this.any,
     required this.options,
+    this.semantics,
     this.everyIsAny = false,
     required this.initial,
     required this.onChanged,
@@ -544,6 +551,9 @@ class _ChoicesSheet<T> extends StatefulWidget {
   final String title;
   final String any;
   final List<(T, String)> options;
+
+  /// How an option is read out, if not as its label.
+  final String Function(T value)? semantics;
 
   /// Whether every option chosen is [any].
   final bool everyIsAny;
@@ -604,6 +614,7 @@ class _ChoicesSheetState<T> extends State<_ChoicesSheet<T>> {
                     controlAffinity: ListTileControlAffinity.leading,
                     title: Text(
                       label,
+                      semanticsLabel: widget.semantics?.call(value),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -661,16 +672,13 @@ class _NoMatch extends StatelessWidget {
   }
 }
 
-/// One list's matches as a card: its name and count, the open matches in
-/// the list's order, then the completed ones.
-class _GroupCard extends StatelessWidget {
-  const _GroupCard({
-    required this.group,
-    required this.color,
-    required this.held,
-  });
+/// Each list's matches as a card: its name and count, the open matches in
+/// the list's order, then the completed ones. Built as they scroll into view:
+/// a filter alone can match every task.
+class _Results extends StatelessWidget {
+  const _Results(this.groups, {required this.color, required this.held});
 
-  final SearchGroupDto group;
+  final List<SearchGroupDto> groups;
 
   /// The tasks just completed here, kept a moment (see [TaskRow.held]).
   final Set<String> held;
@@ -678,55 +686,93 @@ class _GroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
+          sliver: SliverMainAxisGroup(
+            slivers: [for (final g in groups) _card(g)],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _card(SearchGroupDto group) {
+    final hits = [...group.open, ...group.completed];
+    // After the header.
+    final index = {for (final (i, h) in hits.indexed) h.task.id: i + 1};
+    return SliverPadding(
+      key: ValueKey(group.list.key),
+      padding: const EdgeInsets.only(bottom: 12),
+      sliver: DecoratedSliver(
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(28),
+        ),
+        sliver: SliverPadding(
+          padding: const EdgeInsets.only(bottom: 12),
+          sliver: SliverList.builder(
+            itemCount: hits.length + 1,
+            // A row keeps its state when it moves.
+            findChildIndexCallback: (k) =>
+                k is ValueKey ? index[k.value] : null,
+            itemBuilder: (context, i) {
+              if (i == 0) return _GroupHeader(group);
+              final h = hits[i - 1];
+              return Material(
+                key: ValueKey(h.task.id),
+                type: MaterialType.transparency,
+                child: TaskRow(
+                  h.task,
+                  parentTitle: h.parentTitle,
+                  openSubtasks: h.openSubtasks,
+                  held: held.contains(h.task.id),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader(this.group);
+
+  final SearchGroupDto group;
+
+  @override
+  Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
     final count = group.count;
-    return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(28),
-      clipBehavior: Clip.antiAlias,
+    return Semantics(
+      header: true,
+      label:
+          '${group.list.name}, $count '
+          '${count == 1 ? 'match' : 'matches'}',
+      excludeSemantics: true,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+        child: Row(
           children: [
-            Semantics(
-              header: true,
-              label:
-                  '${group.list.name}, $count '
-                  '${count == 1 ? 'match' : 'matches'}',
-              excludeSemantics: true,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        group.list.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      '$count',
-                      style: TextStyle(fontSize: 14, color: s.onSurfaceVariant),
-                    ),
-                  ],
+            Expanded(
+              child: Text(
+                group.list.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
             ),
-            for (final h in [...group.open, ...group.completed])
-              TaskRow(
-                h.task,
-                key: ValueKey(h.task.id),
-                parentTitle: h.parentTitle,
-                openSubtasks: h.openSubtasks,
-                held: held.contains(h.task.id),
-              ),
+            const SizedBox(width: 12),
+            Text(
+              '$count',
+              style: TextStyle(fontSize: 14, color: s.onSurfaceVariant),
+            ),
           ],
         ),
       ),

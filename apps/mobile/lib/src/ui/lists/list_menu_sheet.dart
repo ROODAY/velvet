@@ -9,8 +9,8 @@ import '../scope.dart';
 enum _Choice { rename, delete, clearCompleted, editTags }
 
 /// The list's ⋮ menu: Rename list, Delete list, Delete all completed tasks,
-/// and Edit tags, which are every list's. Returns the list's key afterwards (it changes on rename) or null if the
-/// list is gone or nothing changed.
+/// and Edit tags, which are every list's. Returns the list's key afterwards (it
+/// changes on rename) or null if the list is gone or nothing changed.
 Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
   final scope = VelvetScope.of(context);
   final messenger = ScaffoldMessenger.of(context);
@@ -18,9 +18,11 @@ Future<ListKeyDto?> showListMenu(BuildContext context, ListKeyDto list) async {
   final isDefault = list == const ListKeyDto.myTasks();
   final choice = await showModalBottomSheet<_Choice>(
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
     builder: (context) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: ListView(
+        shrinkWrap: true,
         children: [
           ListTile(
             title: const Text('Rename list'),

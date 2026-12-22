@@ -61,6 +61,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   Set<String> _addTags = {};
   Set<String> _removeTags = {};
 
+  /// Tells the open picker that the tags above changed.
+  final _tagsChanged = ValueNotifier(0);
+
   /// Saves that run while the page stays open.
   int _sending = 0;
   StreamSubscription<TagChange>? _tagSub;
@@ -117,7 +120,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   List<String> get _tags =>
       sortTags({..._savedTags, ..._addTags}.difference(_removeTags));
 
-  void _setTag(String tag, bool on) => setState(() {
+  void _setTag(String tag, bool on) => _setTags(() {
     if (on) {
       _removeTags.remove(tag);
       if (!_savedTags.contains(tag)) _addTags.add(tag);
@@ -126,6 +129,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       if (_savedTags.contains(tag)) _removeTags.add(tag);
     }
   });
+
+  void _setTags(VoidCallback change) {
+    setState(change);
+    _tagsChanged.value++;
+  }
 
   /// The engine changed. While a save is under way it may not have it yet.
   void _readTags() {
@@ -137,7 +145,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       return;
     }
     if (tags == null || listEquals(tags, _savedTags)) return;
-    setState(() => _savedTags = tags!);
+    _setTags(() => _savedTags = tags!);
   }
 
   void _tagChanged(TagChange change) {
@@ -145,9 +153,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     Set<String> follow(Set<String> tags) => {
       for (final t in tags) ?change.follow(t),
     };
-    setState(() {
+    _setTags(() {
       _addTags = follow(_addTags);
-      _removeTags = follow(_removeTags);
+      // Merged, only the tag taken off goes: the task keeps the other. It
+      // stays here for an Undo, and is sent only if the task has it.
+      if (!change.merged) _removeTags = follow(_removeTags);
     });
   }
 
@@ -168,6 +178,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       _saveInBackground();
+      _tagsChanged.value++;
     }
   }
 
@@ -204,6 +215,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           final since = _addTags;
           _addTags = {...added.difference(_removeTags), ...since};
           _removeTags = {...removed.difference(since), ..._removeTags};
+          if (mounted) _tagsChanged.value++;
+        } else {
+          _forgetFailure();
         }
         _readTags();
       }),
@@ -237,6 +251,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _scope?.views.removeListener(_readTags);
     _tagSub?.cancel();
     _saveInBackground();
+    _tagsChanged.dispose();
     _title.dispose();
     _details.dispose();
     _titleFocus.dispose();
@@ -326,6 +341,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   bool get _draftUnchangedSinceFailure =>
       _failedDraft != null && _failedDraft == _draftHash();
 
+  void _forgetFailure() => _failedDraft = _refusedRepeat = null;
+
   /// Saves the draft. True when there was nothing to save or it was saved.
   Future<bool> _save() async {
     final patch = _patch();
@@ -348,6 +365,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         );
       },
     );
+    if (out != null) _forgetFailure();
     return out != null;
   }
 
@@ -435,8 +453,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   Future<void> _pickTags() async {
     final edit = await showTagPicker(
       context,
-      ticked: _tags,
-      own: {..._savedTags, ..._tags},
+      ticked: () => _tags,
+      own: () => {..._savedTags, ..._tags},
+      changed: _tagsChanged,
       onChanged: _setTag,
     );
     if (!edit || !mounted || _leaving) return;

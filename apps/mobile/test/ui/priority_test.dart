@@ -4,6 +4,7 @@ import 'package:velvet/src/core/engine.dart';
 import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/settings.dart';
 import 'package:velvet/src/ui/home/chips.dart';
+import 'package:velvet/src/ui/home/date_heading.dart';
 import 'package:velvet/src/ui/scope.dart';
 import 'package:velvet/src/ui/theme.dart';
 
@@ -58,6 +59,14 @@ List<TaskPatchDto> _patches(FakeEngineApi e) => [
 ];
 
 void main() {
+  test('a heading\'s key tells every priority from no priority', () {
+    final keys = {
+      for (final p in [null, 'null', '', 'none', 'H'])
+        headingKey(HeadingDto.priority(p)),
+    };
+    expect(keys, hasLength(5));
+  });
+
   group('the line under a title', () {
     testWidgets('priority, dates, then tags', (tester) async {
       final handle = tester.ensureSemantics();

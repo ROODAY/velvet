@@ -8,20 +8,28 @@ import '../scope.dart';
 
 /// A task's tags: a search box, and the tags to tick, several before closing.
 /// What is typed can become a new tag. [ticked] are the task's; [own] stay
-/// listed without a tick too. Each tick is told to [onChanged] at once.
+/// listed without a tick too. Both are read again when [changed] tells. Each
+/// tick is told to [onChanged] at once.
 /// Returns true when "Edit tags" was chosen.
 Future<bool> showTagPicker(
   BuildContext context, {
-  required Iterable<String> ticked,
-  required Iterable<String> own,
+  required Iterable<String> Function() ticked,
+  required Iterable<String> Function() own,
+  required Listenable changed,
   required void Function(String tag, bool on) onChanged,
 }) async =>
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) =>
-          _TagPicker(ticked: {...ticked}, own: {...own}, onChanged: onChanged),
+      builder: (_) => ListenableBuilder(
+        listenable: changed,
+        builder: (_, _) => _TagPicker(
+          ticked: {...ticked()},
+          own: {...own()},
+          onChanged: onChanged,
+        ),
+      ),
     ) ??
     false;
 
@@ -42,7 +50,6 @@ class _TagPicker extends StatefulWidget {
 
 class _TagPickerState extends State<_TagPicker> {
   final _field = TextEditingController();
-  late final Set<String> _ticked = {...widget.ticked};
 
   /// The tags to offer. One that breaks the rules (from Taskwarrior) can stay
   /// on its tasks, but the core doesn't add it to another.
@@ -67,10 +74,7 @@ class _TagPickerState extends State<_TagPicker> {
   }
 
   void _set(String tag, bool on) {
-    setState(() {
-      on ? _ticked.add(tag) : _ticked.remove(tag);
-      _field.clear(); // The next one is typed from the start.
-    });
+    setState(_field.clear); // The next one is typed from the start.
     widget.onChanged(tag, on);
   }
 
@@ -86,7 +90,7 @@ class _TagPickerState extends State<_TagPicker> {
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
     final name = _field.text.trimRight();
-    final tags = pickerTags(_all, {...widget.own, ..._ticked}, name);
+    final tags = pickerTags(_all, widget.own, name);
     final isNew = name.isNotEmpty && !tags.contains(name);
     final refused = isNew ? _check(name).$2 : null;
     return Padding(
@@ -127,7 +131,7 @@ class _TagPickerState extends State<_TagPicker> {
                         key: ValueKey(tag),
                         controlAffinity: ListTileControlAffinity.leading,
                         title: Text('#$tag', semanticsLabel: 'Tag $tag'),
-                        value: _ticked.contains(tag),
+                        value: widget.ticked.contains(tag),
                         onChanged: (on) => _set(tag, on!),
                       ),
                     if (isNew && refused == null)

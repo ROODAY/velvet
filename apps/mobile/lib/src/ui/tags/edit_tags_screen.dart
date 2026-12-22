@@ -82,19 +82,21 @@ class EditTagsScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _rename(BuildContext context, String tag) async {
+  Future<void> _rename(BuildContext context, String tag) {
     final scope = VelvetScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final change = await showDialog<TagChange>(
+    return showDialog<void>(
       context: context,
-      builder: (_) => _RenameDialog(scope: scope, tag: tag),
-    );
-    if (change == null) return;
-    _changed(
-      scope,
-      messenger,
-      change,
-      '${change.merged ? 'Merged into' : 'Renamed to'} #${change.to}',
+      builder: (_) => _RenameDialog(
+        scope: scope,
+        tag: tag,
+        onRenamed: (change) => _changed(
+          scope,
+          messenger,
+          change,
+          '${change.merged ? 'Merged into' : 'Renamed to'} #${change.to}',
+        ),
+      ),
     );
   }
 
@@ -158,13 +160,20 @@ Future<bool> _confirm(
     ) ??
     false;
 
-/// Renames [tag] and pops with the change. A name another tag has asks to
-/// merge the two.
+/// Renames [tag] and closes. A name another tag has asks to merge the two.
 class _RenameDialog extends StatefulWidget {
-  const _RenameDialog({required this.scope, required this.tag});
+  const _RenameDialog({
+    required this.scope,
+    required this.tag,
+    required this.onRenamed,
+  });
 
   final VelvetScope scope;
   final String tag;
+
+  /// Called once it is renamed: after the dialog was closed too, as the rename
+  /// can wait behind a sync and still goes through.
+  final ValueChanged<TagChange> onRenamed;
 
   @override
   State<_RenameDialog> createState() => _RenameDialogState();
@@ -183,9 +192,13 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   bool get _canSave => _name.text.trim().isNotEmpty && !_busy;
 
+  /// Not closed, nor closing (it is still mounted then).
+  bool get _open => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+
   Future<void> _save() async {
     if (!_canSave) return;
     final tag = widget.tag;
+    final onRenamed = widget.onRenamed;
     final navigator = Navigator.of(context);
     if (_name.text.trimRight() == tag) return navigator.pop();
     final String name;
@@ -197,19 +210,19 @@ class _RenameDialogState extends State<_RenameDialog> {
     }
     var out = await _send(name, merge: false);
     var merged = false;
-    if (out == 'duplicate_tag_name' && mounted) {
+    if (out == 'duplicate_tag_name' && mounted && _open) {
       merged = await _confirm(
         context,
         title: 'Merge into #$name?',
         text: 'Tasks with #$tag get #$name instead.',
         action: 'Merge',
       );
-      if (!merged) return;
+      if (!merged || !mounted) return;
       out = await _send(name, merge: true);
     }
-    if (out == null && mounted) {
-      navigator.pop(TagChange(tag, name, merged: merged));
-    }
+    if (out != null) return;
+    if (_open) navigator.pop();
+    onRenamed(TagChange(tag, name, merged: merged));
   }
 
   /// The kind of the refusal, null when it is renamed. Any but a name that
