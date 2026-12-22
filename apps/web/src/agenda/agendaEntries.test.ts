@@ -18,6 +18,9 @@ const task = (id: string, extra: Partial<TaskItem> = {}): TaskItem => ({
   repeat: null,
   repeat_text: null,
   next: null,
+  nag: null,
+  priority: null,
+  created: null,
   ...extra,
 });
 const row = (kind: AgendaRow["kind"], day: string, t: TaskItem, parent: string | null = null): AgendaRow => ({ kind, day, task: t, list: "MyTasks", list_name: "Inbox", parent_title: parent, has_subtasks: false, open_subtasks: 0 });

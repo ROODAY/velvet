@@ -233,6 +233,24 @@ class AppSettings extends ChangeNotifier {
     await _prefs.setString('armedReminders', jsonEncode(armed));
   }
 
+  /// The tasks armed to keep reminding: task id to the start (ms) they count
+  /// from. The OS repeats them without Dart.
+  Map<String, int> get armedNags {
+    final raw = _prefs.getString('armedNags');
+    if (raw == null) return {};
+    try {
+      return (jsonDecode(raw) as Map<String, dynamic>).map(
+        (k, v) => MapEntry(k, (v as num).toInt()),
+      );
+    } on Object {
+      return {};
+    }
+  }
+
+  Future<void> saveArmedNags(Map<String, int> armed) async {
+    await _prefs.setString('armedNags', jsonEncode(armed));
+  }
+
   /// When the background sync task last ran (ms since epoch), if ever.
   int? get lastBackgroundRun => _prefs.getInt('lastBackgroundRun');
   set lastBackgroundRun(int? v) => _put('lastBackgroundRun', v);

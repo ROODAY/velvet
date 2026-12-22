@@ -127,6 +127,7 @@ Future<void> showRescheduleSheet(BuildContext context, String taskId) async {
         when: PatchWhen.set_(when),
         deadline: const PatchDate.keep(),
         repeat: repeat,
+        nag: const PatchNag.keep(),
       ),
     ),
     failed: (_) => showNote(messenger, "Couldn't reschedule the task"),

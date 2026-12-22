@@ -112,6 +112,7 @@ void main() {
             when: PatchWhen.set_(when),
             deadline: const PatchDate.keep(),
             repeat: const PatchRepeat.keep(),
+            nag: const PatchNag.keep(),
           ),
         ),
       );

@@ -40,7 +40,9 @@ class DeviceTz {
   }
 
   /// Listens for the zone-change broadcast MainActivity forwards while running.
-  void listen([MethodChannel channel = const MethodChannel('app.velvettasks/tz')]) {
+  void listen([
+    MethodChannel channel = const MethodChannel('app.velvettasks/tz'),
+  ]) {
     channel.setMethodCallHandler((call) async {
       if (call.method == 'changed') await apply();
     });

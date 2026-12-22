@@ -26,6 +26,9 @@ import 'pending_actions.dart';
 /// The Workmanager task name and the unique name of the periodic request.
 const syncTaskName = 'velvet.sync';
 
+/// The one-off task of `ReplanReceiver.kt`.
+const replanTaskName = 'velvet.replan';
+
 /// Everything a background isolate needs, built without any Flutter UI state:
 /// the settings from SharedPreferences, the secret store, the process-wide
 /// engine (the same directory the app uses; `open` is a no-op if it is
@@ -52,7 +55,8 @@ class BackgroundContext {
       getApplicationSupportDirectory(),
       step,
     );
-    final dir = Directory('${support.path}/velvet')..createSync(recursive: true);
+    final dir = Directory('${support.path}/velvet')
+      ..createSync(recursive: true);
     final zone = usableZone(
       (await bounded(
         'device time zone',
@@ -177,6 +181,21 @@ Future<bool> runSyncTask({
     if (!ran) debugPrint('background task skipped: a sync is running');
   } on Object catch (e) {
     debugPrint('background task failed: ${e.runtimeType}');
+  }
+  return true;
+}
+
+/// One run of the `velvet.replan` task: an occurrence of a task that keeps
+/// reminding has ended. It makes no request, so nothing holds it up.
+Future<bool> runReplanTask({
+  Future<BackgroundContext> Function() open = BackgroundContext.open,
+}) async {
+  try {
+    final c = await open();
+    await replayPendingActions(c.engine, c.settings);
+    await c.replan();
+  } on Object catch (e) {
+    debugPrint('replan task failed: ${e.runtimeType}');
   }
   return true;
 }
@@ -335,8 +354,11 @@ Future<void> reminderBackgroundHandler(NotificationResponse response) =>
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((task, input) async {
-    if (task != syncTaskName) return true;
-    return runSyncTask();
+    return switch (task) {
+      syncTaskName => runSyncTask(),
+      replanTaskName => runReplanTask(),
+      _ => true,
+    };
   });
 }
 

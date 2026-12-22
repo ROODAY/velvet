@@ -2,4 +2,12 @@
 import type { RepeatRule } from "./RepeatRule";
 import type { When } from "./When";
 
-export type TaskPatch = { title?: string, details?: string, when?: When | null, deadline?: string | null, starred?: boolean, repeat?: RepeatRule | null, };
+export type TaskPatch = { title?: string, details?: string, when?: When | null, deadline?: string | null, starred?: boolean, repeat?: RepeatRule | null, 
+/**
+ * Keep reminding every this many minutes; needs a date.
+ */
+nag?: number | null, 
+/**
+ * `H`, `M` or `L`.
+ */
+priority?: string | null, };

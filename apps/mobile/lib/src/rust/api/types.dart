@@ -9,7 +9,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `instant`, `invalid`, `opt`, `parse_date`, `parse_task_id`, `parse_tz`, `parse_uuid`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
 
 class AgendaDayDto {
   final HeadingDto heading;
@@ -483,6 +483,58 @@ class MoveToDto {
           after == other.after;
 }
 
+/// A task that keeps reminding until it is done. Times in milliseconds, UTC.
+class NagDto {
+  final String task;
+  final String title;
+
+  /// The time of the occurrence it is for.
+  final PlatformInt64 fireAt;
+
+  /// The first reminder; the others count from it.
+  final PlatformInt64 start;
+
+  /// Minutes between reminders.
+  final int every;
+
+  /// When the repeat moves on to its next occurrence.
+  final PlatformInt64? until;
+  final bool allDay;
+
+  const NagDto({
+    required this.task,
+    required this.title,
+    required this.fireAt,
+    required this.start,
+    required this.every,
+    this.until,
+    required this.allDay,
+  });
+
+  @override
+  int get hashCode =>
+      task.hashCode ^
+      title.hashCode ^
+      fireAt.hashCode ^
+      start.hashCode ^
+      every.hashCode ^
+      until.hashCode ^
+      allDay.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NagDto &&
+          runtimeType == other.runtimeType &&
+          task == other.task &&
+          title == other.title &&
+          fireAt == other.fireAt &&
+          start == other.start &&
+          every == other.every &&
+          until == other.until &&
+          allDay == other.allDay;
+}
+
 class NewTaskDto {
   final ListKeyDto list;
   final String? parent;
@@ -492,6 +544,7 @@ class NewTaskDto {
   final String? deadline;
   final bool starred;
   final RepeatRuleDto? repeat;
+  final int? nag;
 
   const NewTaskDto({
     required this.list,
@@ -502,6 +555,7 @@ class NewTaskDto {
     this.deadline,
     required this.starred,
     this.repeat,
+    this.nag,
   });
 
   @override
@@ -513,7 +567,8 @@ class NewTaskDto {
       when.hashCode ^
       deadline.hashCode ^
       starred.hashCode ^
-      repeat.hashCode;
+      repeat.hashCode ^
+      nag.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -527,7 +582,8 @@ class NewTaskDto {
           when == other.when &&
           deadline == other.deadline &&
           starred == other.starred &&
-          repeat == other.repeat;
+          repeat == other.repeat &&
+          nag == other.nag;
 }
 
 /// A new agent token, shown once, and its session id. `Debug` hides the token.
@@ -592,6 +648,20 @@ sealed class PatchDate with _$PatchDate {
 
   static Future<PatchDate> default_() =>
       RustLib.instance.api.crateApiTypesPatchDateDefault();
+}
+
+@freezed
+sealed class PatchNag with _$PatchNag {
+  const PatchNag._();
+
+  const factory PatchNag.keep() = PatchNag_Keep;
+  const factory PatchNag.clear() = PatchNag_Clear;
+
+  /// Minutes between reminders.
+  const factory PatchNag.set_(int field0) = PatchNag_Set;
+
+  static Future<PatchNag> default_() =>
+      RustLib.instance.api.crateApiTypesPatchNagDefault();
 }
 
 @freezed
@@ -679,16 +749,24 @@ class ReminderDto {
   final PlatformInt64 fireAt;
   final bool allDay;
 
+  /// The task keeps reminding every this many minutes.
+  final int? nag;
+
   const ReminderDto({
     required this.task,
     required this.title,
     required this.fireAt,
     required this.allDay,
+    this.nag,
   });
 
   @override
   int get hashCode =>
-      task.hashCode ^ title.hashCode ^ fireAt.hashCode ^ allDay.hashCode;
+      task.hashCode ^
+      title.hashCode ^
+      fireAt.hashCode ^
+      allDay.hashCode ^
+      nag.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -698,7 +776,8 @@ class ReminderDto {
           task == other.task &&
           title == other.title &&
           fireAt == other.fireAt &&
-          allDay == other.allDay;
+          allDay == other.allDay &&
+          nag == other.nag;
 }
 
 class ReminderPlanDto {
@@ -717,6 +796,25 @@ class ReminderPlanDto {
           runtimeType == other.runtimeType &&
           fireNow == other.fireNow &&
           timers == other.timers;
+}
+
+/// What to arm: `once` leaves out the reminders that a nag stands for.
+class ReminderSetDto {
+  final List<ReminderDto> once;
+  final List<NagDto> nags;
+
+  const ReminderSetDto({required this.once, required this.nags});
+
+  @override
+  int get hashCode => once.hashCode ^ nags.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReminderSetDto &&
+          runtimeType == other.runtimeType &&
+          once == other.once &&
+          nags == other.nags;
 }
 
 @freezed
@@ -1135,6 +1233,13 @@ class TaskItemDto {
   final String? repeatText;
   final WhenDto? next;
 
+  /// Keeps reminding every this many minutes until done.
+  final int? nag;
+
+  /// Taskwarrior's priority, as stored.
+  final String? priority;
+  final PlatformInt64? created;
+
   const TaskItemDto({
     required this.id,
     required this.title,
@@ -1150,6 +1255,9 @@ class TaskItemDto {
     this.repeat,
     this.repeatText,
     this.next,
+    this.nag,
+    this.priority,
+    this.created,
   });
 
   @override
@@ -1167,7 +1275,10 @@ class TaskItemDto {
       completedAt.hashCode ^
       repeat.hashCode ^
       repeatText.hashCode ^
-      next.hashCode;
+      next.hashCode ^
+      nag.hashCode ^
+      priority.hashCode ^
+      created.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1187,7 +1298,10 @@ class TaskItemDto {
           completedAt == other.completedAt &&
           repeat == other.repeat &&
           repeatText == other.repeatText &&
-          next == other.next;
+          next == other.next &&
+          nag == other.nag &&
+          priority == other.priority &&
+          created == other.created;
 }
 
 class TaskNodeDto {
@@ -1240,6 +1354,7 @@ class TaskPatchDto {
   final PatchDate deadline;
   final bool? starred;
   final PatchRepeat repeat;
+  final PatchNag nag;
 
   const TaskPatchDto({
     this.title,
@@ -1248,6 +1363,7 @@ class TaskPatchDto {
     required this.deadline,
     this.starred,
     required this.repeat,
+    required this.nag,
   });
 
   static Future<TaskPatchDto> default_() =>
@@ -1260,7 +1376,8 @@ class TaskPatchDto {
       when.hashCode ^
       deadline.hashCode ^
       starred.hashCode ^
-      repeat.hashCode;
+      repeat.hashCode ^
+      nag.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1272,7 +1389,8 @@ class TaskPatchDto {
           when == other.when &&
           deadline == other.deadline &&
           starred == other.starred &&
-          repeat == other.repeat;
+          repeat == other.repeat &&
+          nag == other.nag;
 }
 
 /// Taskwarrior's three sync settings for one agent token. `Debug` hides the

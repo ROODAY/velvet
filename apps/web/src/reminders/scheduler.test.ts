@@ -13,7 +13,7 @@ describe("scheduler wrappers", () => {
   it("planReminders forwards to the worker op and returns its plan", async () => {
     const plan = { fire_now: [], timers: [] };
     const { engine, call } = engineReturning(plan);
-    const list: Reminder[] = [{ task: "t", title: "a", fire_at: "2026-12-03T12:00:00Z", all_day: false }];
+    const list: Reminder[] = [{ task: "t", title: "a", fire_at: "2026-12-03T12:00:00Z", all_day: false, nag: null }];
     await expect(planReminders(engine, list, 5, { k: 1 })).resolves.toBe(plan);
     expect(call).toHaveBeenCalledWith({ op: "planReminders", list, nowMs: 5, shown: { k: 1 } });
   });

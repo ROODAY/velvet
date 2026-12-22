@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:timezone/timezone.dart' as tz;
+import 'package:velvet_android/velvet_android.dart';
 
 import '../rust/api/types.dart';
 
@@ -29,6 +31,7 @@ CommandDto completeCommand(String payload) {
 
 const _channelTimed = 'timed';
 const _channelDue = 'due';
+const _channelNag = 'nag';
 
 /// The OS notifications the scheduler drives. [LocalNotifier] is the real one;
 /// tests use a fake.
@@ -52,6 +55,22 @@ abstract class Notifier {
     required bool exact,
     required bool allDay,
   });
+
+  /// Shows one at [startUtc] and again every [everyMinutes], until cancelled,
+  /// each with a sound and in place of the last. A start in the past keeps
+  /// its rhythm: the next one comes within an interval. Without Dart, and
+  /// also after a restart.
+  Future<void> repeat(
+    int id,
+    String title,
+    String payload,
+    DateTime startUtc,
+    int everyMinutes, {
+    required bool exact,
+  });
+
+  /// Runs a replan at [atUtc] with no app open; null cancels it.
+  Future<void> replanAt(DateTime? atUtc);
 
   /// Cancels every scheduled (not yet shown) notification. Ones already in
   /// the shade stay.
@@ -80,15 +99,32 @@ int notificationId(String key) {
   return h & 0x7fffffff;
 }
 
-AndroidNotificationDetails _details(bool allDay) => AndroidNotificationDetails(
+AndroidNotificationDetails _details(bool allDay) => _reminderDetails(
   allDay ? _channelDue : _channelTimed,
   allDay ? 'Tasks due' : 'Timed tasks',
+  onlyAlertOnce: true,
+);
+
+/// Its own channel, so its sound and Do Not Disturb rules can differ.
+final _nagDetails = _reminderDetails(
+  _channelNag,
+  'Keep reminding',
+  onlyAlertOnce: false,
+);
+
+AndroidNotificationDetails _reminderDetails(
+  String channel,
+  String name, {
+  required bool onlyAlertOnce,
+}) => AndroidNotificationDetails(
+  channel,
+  name,
   importance: Importance.high,
   priority: Priority.high,
   icon: 'ic_stat_velvet',
   category: AndroidNotificationCategory.reminder,
   autoCancel: true,
-  onlyAlertOnce: true,
+  onlyAlertOnce: onlyAlertOnce,
   visibility: NotificationVisibility.private,
   actions: const [
     AndroidNotificationAction(actionComplete, 'Mark completed'),
@@ -99,6 +135,9 @@ AndroidNotificationDetails _details(bool allDay) => AndroidNotificationDetails(
     ),
   ],
 );
+
+/// The notification id of a task that keeps reminding: one per task.
+int nagId(String taskId) => notificationId('nag:$taskId');
 
 /// flutter_local_notifications on Android.
 class LocalNotifier implements Notifier {
@@ -174,6 +213,36 @@ class LocalNotifier implements Notifier {
       payload: payload,
     );
   }
+
+  @override
+  Future<void> repeat(
+    int id,
+    String title,
+    String payload,
+    DateTime startUtc,
+    int everyMinutes, {
+    required bool exact,
+  }) async {
+    await _ready();
+    // The plugin counts from "now", which it reads from package:clock. Not a
+    // documented use: notifier_test pins it for the next upgrade.
+    await withClock(
+      Clock.fixed(startUtc),
+      () => plugin.periodicallyShowWithDuration(
+        id: id,
+        title: title,
+        repeatDurationInterval: Duration(minutes: everyMinutes),
+        notificationDetails: NotificationDetails(android: _nagDetails),
+        androidScheduleMode: exact
+            ? AndroidScheduleMode.exactAllowWhileIdle
+            : AndroidScheduleMode.inexactAllowWhileIdle,
+        payload: payload,
+      ),
+    );
+  }
+
+  @override
+  Future<void> replanAt(DateTime? atUtc) => VelvetAndroid.replanAt(atUtc);
 
   @override
   Future<void> cancelAll() async {

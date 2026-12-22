@@ -18,6 +18,9 @@ const item = (id: string, extra: Partial<TaskItem> = {}): TaskItem => ({
   repeat: null,
   repeat_text: null,
   next: null,
+  nag: null,
+  priority: null,
+  created: null,
   ...extra,
 });
 const row = (id: string, key = id, extra: Partial<TaskItem> = {}) => flatRow(key, { task: item(id, extra), has_subtasks: false, open_subtasks: 0 }, null);

@@ -114,6 +114,7 @@ class TaskActions {
           when: const PatchWhen.keep(),
           deadline: const PatchDate.keep(),
           repeat: const PatchRepeat.keep(),
+          nag: const PatchNag.keep(),
           starred: !task.starred,
         ),
       ),

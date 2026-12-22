@@ -64,6 +64,7 @@ async fn session_sync_with_a_second_engine() {
         deadline: None,
         starred: false,
         repeat: None,
+        nag: None,
     }))
     .await
     .unwrap();

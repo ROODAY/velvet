@@ -198,6 +198,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           : _repeat == null
           ? const PatchRepeat.clear()
           : PatchRepeat.set_(_repeat!),
+      nag: const PatchNag.keep(),
     );
     final unchanged =
         patch.title == null &&
@@ -261,6 +262,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         deadline: patch.deadline,
         starred: patch.starred,
         repeat: const PatchRepeat.keep(),
+        nag: patch.nag,
       );
       final others =
           rest.title != null ||
