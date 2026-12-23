@@ -365,7 +365,8 @@ new=$(v_uuids "Rep both" | tr ',' '\n' | grep -v "^$Y$" | head -n 1)
 
 step "Hiding Velvet's records"
 has "task export (bare) still shows the records, so the filter is what hides them" "$(t export)" "velvet_kind"
-all=$(t all 2>&1)
+# Wide, or a description can wrap within the words looked for.
+all=$(t rc.defaultwidth:200 all 2>&1)
 has "task all shows tasks" "$all" "Made in"
 lacks "task all hides Velvet's records" "$all" "Velvet"
 exp_all=$(t export all 2>&1)

@@ -87,6 +87,16 @@ export async function viewsLoaded(): Promise<void> {
   while (loading.size > 0) await Promise.all(loading);
 }
 
+// How many views have arrived, and which arrival each one's data came with.
+let arrivals = 0;
+const arrival = new WeakMap<object, number>();
+
+/** The number of the last view that arrived, drawn yet or not. */
+export const lastArrival = (): number => arrivals;
+
+/** The number of the arrival that brought `data` (from `useView`). */
+export const arrivalOf = (data: object): number => arrival.get(data) ?? 0;
+
 /**
  * Fetches a view model and re-fetches it on every `change` event. What didn't change keeps its object (`reuse`).
  * `fetch` must be stable (module-level or `useCallback`); a new identity re-fetches.
@@ -103,7 +113,13 @@ export function useView<T>(fetch: (c: EngineClient) => Promise<T>): ViewResult<T
       const mine = ++seq;
       const done = fetch(engine).then(
         (data) => {
-          if (!stale && mine === seq) setState((s) => ({ data: s.data === undefined ? data : reuse(s.data, data), error: null }));
+          if (stale || mine !== seq) return;
+          const at = ++arrivals;
+          setState((s) => {
+            const next = s.data === undefined ? data : reuse(s.data, data);
+            if (next !== s.data && typeof next === "object" && next !== null) arrival.set(next, at);
+            return { data: next, error: null };
+          });
         },
         (e: unknown) => {
           if (!stale && mine === seq) setState((s) => ({ data: s.data, error: e instanceof Error ? e : new Error(String(e)) }));

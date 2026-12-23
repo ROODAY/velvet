@@ -44,6 +44,7 @@ function Body({ lists, now, tz, onClose }: Props) {
   const [customOpen, setCustomOpen] = useState(false);
   const [details, setDetails] = useState("");
   const [list, setList] = useState<ListKey>("MyTasks");
+  const [starred, setStarred] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const thisYear = Number(todayYmd(now, tz).slice(0, 4));
@@ -62,7 +63,7 @@ function Body({ lists, now, tz, onClose }: Props) {
       await engine.call({
         op: "exec",
         command: {
-          AddTask: { list, parent: null, title: title.trim(), details, when: partsToWhen({ ymd, time: allDay ? null : at }, tz), deadline: null, starred: false, repeat: rule },
+          AddTask: { list, parent: null, title: title.trim(), details, when: partsToWhen({ ymd, time: allDay ? null : at }, tz), deadline: null, starred, repeat: rule },
         },
       });
       hideUndo(); // again: the command before this one may have answered, and shown its button, since
@@ -83,6 +84,9 @@ function Body({ lists, now, tz, onClose }: Props) {
       }}
     >
       <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+        <IconButton aria-label="Star task" aria-pressed={starred} onClick={() => setStarred(!starred)} size="small" sx={{ color: starred ? "primary.main" : undefined }}>
+          <Icon name="star" fill={starred} size={20} />
+        </IconButton>
         <IconButton aria-label="Close" onClick={onClose} size="small">
           <Icon name="close" size={20} />
         </IconButton>

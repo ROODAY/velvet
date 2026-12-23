@@ -14,7 +14,7 @@ set -euo pipefail
 SCENARIOS='
 create_join_local_modes            235  900
 reminders                          170  900
-integration                        165 1500
+integration                         50  900
 instant_sync                       100  900
 signin_codes_and_signout           100  900
 persists_across_force_stop          80  600
@@ -58,6 +58,11 @@ selftest() {
   for sc in $(sed -n '/^  sync)$/,/^    ;;$/s/^ *for sc in \(.*\); do$/\1/p' "$(dirname "$0")/e2e.sh"); do
     grep -qx "$sc" <<< "$want" || { echo "self-test: $sc of e2e.sh never runs in CI" >&2; bad=1; }
   done
+  # `integration` runs smoke_test.dart only, so any other test file has to be one that e2e.sh or the perf job runs.
+  for sc in "$(dirname "$0")"/../integration_test/*_test.dart; do
+    [ "${sc##*/}" = smoke_test.dart ] || grep -qE "skipHostDriven\('|VELVET_PERF" "$sc" ||
+      { echo "self-test: ${sc##*/} never runs in CI" >&2; bad=1; }
+  done
   [ "$bad" = 0 ] || exit 1
   echo "ci_emulator: self-test ok"
 }
@@ -82,8 +87,8 @@ trap 'kill "$LOGCAT" 2> /dev/null || true' EXIT
 run() { # <scenario> <timeout>
   echo "== $(date -u +%H:%M:%S) $1 (timeout ${2}s)"
   if [ "$1" = integration ]; then
-    # The whole directory (tests that need the CLI skip without a key; perf runs on its own).
-    timeout "$2" flutter test -r expanded integration_test --dart-define=SYNC_URL=http://10.0.2.2:8080
+    # The only one that runs by itself: tool/e2e.sh and the perf job run the others, which would be built here only to skip.
+    timeout "$2" flutter test -r expanded integration_test/smoke_test.dart --dart-define=SYNC_URL=http://10.0.2.2:8080
   else
     timeout "$2" tool/e2e.sh "$1"
   fi

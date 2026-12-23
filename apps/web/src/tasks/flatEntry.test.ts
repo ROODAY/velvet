@@ -99,3 +99,17 @@ describe("withEditedRow", () => {
     expect(shape(withEditedRow([group("Today"), row("a")], [group("Today"), note("none")], "a"))).toEqual(["group:Today", "a"]);
   });
 });
+
+describe("withEditedRow, the task in a new place", () => {
+  it("shows the edited row only where it was, without the heading of its new place", () => {
+    const prev = [group("Home"), row("a", "home:a"), row("b", "home:b")];
+    const next = [group("Home"), row("b", "home:b"), group("Work"), row("a", "work:a")];
+    expect(shape(withEditedRow(prev, next, "home:a"))).toEqual(["group:Home", "home:a", "home:b"]);
+  });
+
+  it("keeps a new heading with other tasks under it, and the task's other row", () => {
+    const prev = [group("Mon"), row("a", "date:a"), group("Fri"), row("a", "deadline:a")];
+    const next = [group("Tue"), row("a", "date2:a"), row("c"), group("Fri"), row("a", "deadline:a")];
+    expect(shape(withEditedRow(prev, next, "date:a"))).toEqual(["group:Mon", "date:a", "group:Tue", "c", "group:Fri", "deadline:a"]);
+  });
+});

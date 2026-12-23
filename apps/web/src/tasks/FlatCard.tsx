@@ -2,15 +2,13 @@ import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type 
 import { Box, Typography } from "@mui/material";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { focusSidebar } from "../keyboard/focus";
-import { isTaskGone } from "../lib/errorText";
 import type { ListName } from "../lib/listKey";
 import type { Held } from "../motion/held";
 import { useHeldStore } from "../motion/HeldProvider";
 import { viewsLoaded } from "../state/EngineProvider";
-import { useRun } from "../state/useRun";
 import { DateHeading } from "./DateHeading";
-import { editPatch } from "./editPatch";
 import { TaskEditor, type EditorValues } from "./TaskEditor";
+import { useSaveEdit } from "./useSaveEdit";
 import { type RowActions, TaskRow } from "./TaskRow";
 import { type FlatEntry, withEditedRow, withHeldRows } from "./flatEntry";
 import { VirtualRows } from "./VirtualRows";
@@ -34,7 +32,7 @@ type Props = {
  * complete, star and open their editor as in a list, but nothing is added or dragged here.
  */
 export function FlatCard({ title, entries, lists, today, tz, footer, blank = false }: Props) {
-  const run = useRun();
+  const saveChanges = useSaveEdit(lists);
   const card = useRef<HTMLElement | null>(null);
   // The row being edited, by its key.
   const [editing, setEditing] = useState<string | null>(null);
@@ -91,10 +89,7 @@ export function FlatCard({ title, entries, lists, today, tz, footer, blank = fal
   };
 
   const save = async (key: string, item: TaskItem, v: EditorValues, base: EditorValues): Promise<boolean> => {
-    const patch = editPatch(v, base);
-    // Deleted meanwhile: the message says so, and there is nothing left to edit.
-    let gone = false;
-    if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } }, (e) => (gone = isTaskGone(e, item.id)))) === undefined && !gone) return false;
+    if ((await saveChanges(item, v, base)) === "failed") return false;
     await viewsLoaded();
     close(key);
     return true;
@@ -125,7 +120,7 @@ export function FlatCard({ title, entries, lists, today, tz, footer, blank = fal
       case "row": {
         const { item } = e;
         if (editing === e.key)
-          return <TaskEditor initial={item} isSubtask={item.parent !== null} hasSubtasks={e.hasSubtasks} now={now} tz={tz} onSave={(v, _how, base) => save(e.key, item, v, base)} onCancel={() => close(e.key)} />;
+          return <TaskEditor initial={item} isSubtask={item.parent !== null} pick={{ lists, first: item.list }} hasSubtasks={e.hasSubtasks} now={now} tz={tz} onSave={(v, _how, base) => save(e.key, item, v, base)} onCancel={() => close(e.key)} />;
         return (
           <Box data-row-key={e.key} onPointerDownCapture={() => (clicked.current = e.key)}>
             <TaskRow item={item} depth={0} today={today} tz={tz} subtaskCount={e.openSubtasks} lists={lists} tabStop={e.key === tabStopKey} actions={actions} context={e.context} deadlineRow={e.deadlineRow} held={e.held} />
