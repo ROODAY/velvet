@@ -5,6 +5,7 @@ use crate::error::{Result, VelvetError};
 use crate::index::Index;
 use crate::model::*;
 use crate::successor::successor_id;
+use crate::tags::alphabetical;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use std::borrow::Cow;
@@ -228,6 +229,46 @@ pub fn lists(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<ListSum
         .collect()
 }
 
+/// Every tag on an open or completed task, in alphabetical order.
+pub fn tags(index: &Index) -> Vec<TagSummary> {
+    let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+    for t in index.tasks.values() {
+        if t.status == TaskStatus::Deleted {
+            continue;
+        }
+        for tag in &t.tags {
+            let (open, total) = counts.entry(tag).or_default();
+            *open += usize::from(t.status == TaskStatus::Open);
+            *total += 1;
+        }
+    }
+    let mut v: Vec<TagSummary> = counts
+        .into_iter()
+        .map(|(name, (open_count, total_count))| TagSummary {
+            name: name.to_string(),
+            open_count,
+            total_count,
+        })
+        .collect();
+    v.sort_by(|a, b| alphabetical(&a.name, &b.name));
+    v
+}
+
+/// The priorities of the user's own (any but High, Medium and Low) on open and
+/// completed tasks, in alphabetical order.
+pub fn own_priorities(index: &Index) -> Vec<String> {
+    let mut v: Vec<String> = index
+        .tasks
+        .values()
+        .filter(|t| t.status != TaskStatus::Deleted)
+        .filter_map(|t| t.priority.clone())
+        .filter(|p| !matches!(p.as_str(), "H" | "M" | "L"))
+        .collect();
+    v.sort_by(|a, b| alphabetical(a, b));
+    v.dedup();
+    v
+}
+
 /// The date of a completed repeating task's successor while that is open and
 /// still repeating. A completed task has no `iter` any more, so the successor's
 /// id (derived from the task's) is looked up for every completed task.
@@ -301,6 +342,7 @@ pub(crate) fn item(
         next: next_of(index, t, today),
         nag: t.when.as_ref().and(t.nag),
         priority: t.priority.clone(),
+        tags: t.tags.clone(),
         created: t.entry,
     }
 }
@@ -383,7 +425,7 @@ pub(crate) fn group_heading(day: Option<NaiveDate>, today: NaiveDate, none: Head
     }
 }
 
-/// The date group of `t` when sorted by date or deadline; `None` in other sorts.
+/// The group of `t` when sorted by date, deadline or priority; `None` in other sorts.
 fn sort_group(sort: SortMode, t: &TaskRecord, today: NaiveDate, tz: Tz) -> Option<Heading> {
     match sort {
         SortMode::Date => Some(group_heading(
@@ -392,12 +434,13 @@ fn sort_group(sort: SortMode, t: &TaskRecord, today: NaiveDate, tz: Tz) -> Optio
             Heading::NoDate,
         )),
         SortMode::Deadline => Some(group_heading(t.deadline, today, Heading::NoDeadline)),
+        SortMode::Priority => Some(Heading::Priority(t.priority.clone())),
         _ => None,
     }
 }
 
-/// The text of a date heading, e.g. "Sat, Dec 19", or "Sat, Jan 2, 2027" when
-/// the day is not in `today`'s year.
+/// The text of a heading, e.g. "Sat, Dec 19", or "Sat, Jan 2, 2027" when the
+/// day is not in `today`'s year. A priority of the user's own is its own text.
 pub fn heading_label(h: &Heading, today: NaiveDate) -> String {
     match h {
         Heading::Past => "Past".into(),
@@ -405,8 +448,36 @@ pub fn heading_label(h: &Heading, today: NaiveDate) -> String {
         Heading::Tomorrow => "Tomorrow".into(),
         Heading::NoDate => "No date".into(),
         Heading::NoDeadline => "No deadline".into(),
+        Heading::Priority(None) => "No priority".into(),
+        Heading::Priority(Some(p)) => priority_label(p).into(),
         Heading::On(d) if d.year() == today.year() => d.format("%a, %b %-d").to_string(),
         Heading::On(d) => d.format("%a, %b %-d, %Y").to_string(),
+    }
+}
+
+/// High, Medium or Low; a priority of the user's own is its own text.
+pub fn priority_label(p: &str) -> &str {
+    match p {
+        "H" => "High",
+        "M" => "Medium",
+        "L" => "Low",
+        own => own,
+    }
+}
+
+/// High, Medium, Low, the user's own values in alphabetical order, none.
+fn priority_order(a: &TaskRecord, b: &TaskRecord) -> Ordering {
+    let rank = |t: &TaskRecord| match t.priority.as_deref() {
+        Some("H") => 0,
+        Some("M") => 1,
+        Some("L") => 2,
+        Some(_) => 3,
+        None => 4,
+    };
+    let text = |t: &TaskRecord| t.priority.clone().unwrap_or_default();
+    match rank(a).cmp(&rank(b)) {
+        Ordering::Equal if a.priority != b.priority => alphabetical(&text(a), &text(b)),
+        by_rank => by_rank,
     }
 }
 
@@ -437,6 +508,9 @@ pub(crate) fn list_order(sort: SortMode, tz: Tz, a: &TaskRecord, b: &TaskRecord)
             .to_lowercase()
             .cmp(&b.title.to_lowercase())
             .then_with(|| my_order(a, b)),
+        SortMode::Priority => {
+            priority_order(a, b).then_with(|| list_order(SortMode::Date, tz, a, b))
+        }
         SortMode::StarredRecently => match (a.starred_at, b.starred_at) {
             (Some(x), Some(y)) => y.cmp(&x),
             (Some(_), None) => Ordering::Less,
@@ -548,8 +622,8 @@ pub fn starred_view(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> Vec<
 }
 
 /// Starred, in its sort: Starred recently (the newest star first), or by
-/// date, deadline or title with ties starred recently first. Date and
-/// deadline have the headings a list has.
+/// date, deadline, title or priority (then date) with ties starred recently
+/// first. Date, deadline and priority have the headings a list has.
 pub fn starred(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> StarredView {
     let tz = index.tz;
     let subtasks = subtask_counts(index);
@@ -579,12 +653,16 @@ pub fn starred(index: &Index, today: NaiveDate, now: DateTime<Utc>) -> StarredVi
             (None, None) => Ordering::Equal,
         }
     }
+    let by_date = |a: &TaskRecord, b: &TaskRecord| {
+        some_first(
+            a.when.as_ref().map(|d| when_instant(d, tz)),
+            b.when.as_ref().map(|d| when_instant(d, tz)),
+        )
+    };
     v.sort_by(|a, b| {
         match sort {
-            SortMode::Date => some_first(
-                a.when.as_ref().map(|d| when_instant(d, tz)),
-                b.when.as_ref().map(|d| when_instant(d, tz)),
-            ),
+            SortMode::Date => by_date(a, b),
+            SortMode::Priority => priority_order(a, b).then_with(|| by_date(a, b)),
             SortMode::Deadline => some_first(a.deadline, b.deadline),
             SortMode::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
             SortMode::StarredRecently | SortMode::MyOrder => Ordering::Equal,
@@ -781,6 +859,7 @@ mod tests {
             google_id: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
     fn list_rec(n: u128, name: &str, order: Option<&str>) -> ListRecord {
@@ -1489,6 +1568,83 @@ mod tests {
         );
     }
 
+    fn with_priority(mut t: TaskRecord, priority: &str) -> TaskRecord {
+        t.priority = Some(priority.into());
+        t
+    }
+    fn priority_heading(p: &str) -> Option<Heading> {
+        Some(Heading::Priority(Some(p.into())))
+    }
+
+    #[test]
+    fn priority_sort_groups() {
+        let d = |n: i64| Some(When::AllDay(day(n)));
+        let mut sub = with_priority(dated(20, "high sub", None, None), "H");
+        sub.parent = Some(TaskId(u(2)));
+        let mut first = dated(21, "first sub", None, None);
+        first.order = Some("0".into());
+        first.parent = Some(TaskId(u(2)));
+        let idx = build(
+            vec![
+                dated(1, "none, no date", None, None),
+                dated(2, "none, today", d(0), None),
+                with_priority(dated(3, "someday", d(0), None), "someday"),
+                with_priority(dated(4, "later", None, None), "later"),
+                with_priority(dated(5, "Now", None, None), "Now"),
+                with_priority(dated(6, "low", None, None), "L"),
+                with_priority(dated(7, "medium", None, None), "M"),
+                with_priority(dated(8, "high, no date", None, None), "H"),
+                with_priority(dated(9, "high, no date either", None, None), "H"),
+                with_priority(dated(10, "high, tomorrow", d(1), None), "H"),
+                with_priority(dated(11, "high, late", d(-3), None), "H"),
+                with_priority(dated(12, "high, tomorrow too", d(1), None), "H"),
+                sub,
+                first,
+            ],
+            vec![sorted_list(SortMode::Priority)],
+            None,
+        );
+        let v = list_view(&idx, &named("L"), td(), nn()).unwrap();
+        // By date within a group, then in My order.
+        assert_eq!(
+            titles(&v),
+            vec![
+                "high, late",
+                "high, tomorrow",
+                "high, tomorrow too",
+                "high, no date",
+                "high, no date either",
+                "medium",
+                "low",
+                "later",
+                "Now",
+                "someday",
+                "none, today",
+                "none, no date",
+            ]
+        );
+        assert_eq!(
+            heads(&v),
+            vec![
+                priority_heading("H"),
+                None,
+                None,
+                None,
+                None,
+                priority_heading("M"),
+                priority_heading("L"),
+                priority_heading("later"),
+                priority_heading("Now"),
+                priority_heading("someday"),
+                Some(Heading::Priority(None)),
+                None,
+            ]
+        );
+        // A High subtask doesn't lift its parent, and stays in My order.
+        let subs: Vec<_> = v.open[10].subtasks.iter().map(|t| &t.title).collect();
+        assert_eq!(subs, ["first sub", "high sub"]);
+    }
+
     #[test]
     fn timed_task_grouped_in_account_zone() {
         // 03:00Z on Dec 12 is 19:00 on Dec 11 in Los Angeles.
@@ -1623,6 +1779,48 @@ mod tests {
     }
 
     #[test]
+    fn starred_sorted_by_priority_with_headings() {
+        let mut idx = starred_index(SortMode::Priority);
+        for (n, p) in [(1, "H"), (3, "later"), (4, "H")] {
+            let t = idx.tasks.get_mut(&TaskId(u(n))).unwrap();
+            t.priority = Some(p.into());
+        }
+        let v = starred(&idx, td(), nn());
+        assert_eq!(v.sort, SortMode::Priority);
+        // Two High ones for tomorrow: starred recently first.
+        assert_eq!(starred_titles(&v), ["date", "banana", "cherry", "Apple"]);
+        assert_eq!(
+            starred_heads(&v),
+            [
+                priority_heading("H"),
+                None,
+                priority_heading("later"),
+                Some(Heading::Priority(None))
+            ]
+        );
+    }
+
+    #[test]
+    fn own_priorities_are_listed_once_without_velvets_three() {
+        let mut idx = starred_index(SortMode::Date);
+        assert_eq!(own_priorities(&idx), Vec::<String>::new());
+        // 9 is completed; 5 is deleted here.
+        for (n, p) in [
+            (1, "someday"),
+            (2, "H"),
+            (3, "later"),
+            (4, "later"),
+            (5, "gone"),
+            (9, "Now"),
+        ] {
+            let t = idx.tasks.get_mut(&TaskId(u(n))).unwrap();
+            t.priority = Some(p.into());
+        }
+        idx.tasks.get_mut(&TaskId(u(5))).unwrap().status = TaskStatus::Deleted;
+        assert_eq!(own_priorities(&idx), ["later", "Now", "someday"]);
+    }
+
+    #[test]
     fn starred_sorted_by_title_ignoring_case() {
         let v = starred(&starred_index(SortMode::Title), td(), nn());
         assert_eq!(starred_titles(&v), ["Apple", "banana", "cherry", "date"]);
@@ -1657,6 +1855,10 @@ mod tests {
         let on = |y, m, d| Heading::On(NaiveDate::from_ymd_opt(y, m, d).unwrap());
         assert_eq!(l(on(2026, 12, 19)), "Sat, Dec 19");
         assert_eq!(l(on(2027, 1, 2)), "Sat, Jan 2, 2027");
+        let p = |v: &str| l(Heading::Priority(Some(v.into())));
+        assert_eq!([p("H"), p("M"), p("L")], ["High", "Medium", "Low"]);
+        assert_eq!(p("later"), "later");
+        assert_eq!(l(Heading::Priority(None)), "No priority");
     }
 
     #[test]
@@ -1673,6 +1875,7 @@ mod tests {
             SortMode::Deadline,
             SortMode::Title,
             SortMode::StarredRecently,
+            SortMode::Priority,
         ] {
             let mut r = list_rec(100, "L", None);
             r.sort = mode;
@@ -2065,6 +2268,7 @@ mod tests {
             repeat,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         s.add_task(new("below", None)).await.unwrap();
         let id = s.add_task(new("water", Some(daily()))).await.unwrap();
@@ -2097,6 +2301,7 @@ mod tests {
                 repeat: Some(daily()),
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
             .await
             .unwrap();
@@ -2124,6 +2329,7 @@ mod tests {
                 repeat: Some(daily()),
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
             .await
             .unwrap();

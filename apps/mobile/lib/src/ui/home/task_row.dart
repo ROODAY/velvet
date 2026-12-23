@@ -8,7 +8,8 @@ import '../motion.dart';
 import '../scope.dart';
 import 'chips.dart';
 
-/// One task: circle, title, description, chips, star. It shows what the engine's view says
+/// One task: circle, title, description, chips (an open one's priority, dates
+/// and tags), star. It shows what the engine's view says
 /// and nothing more; completing and starring go through [TaskActions].
 ///
 /// A [held] row is a task just completed with its circle, kept a moment
@@ -40,7 +41,7 @@ class TaskRow extends StatelessWidget {
   final Color? prefixColor;
 
   /// Replaces an open task's date and deadline chips (the agenda, whose day
-  /// headings already say the date).
+  /// headings already say the date), between its priority and its tags.
   final List<Widget>? chips;
 
   /// What completing the task completes besides it, when known (search and
@@ -76,25 +77,31 @@ class TaskRow extends StatelessWidget {
       }
       final next = task.next;
       if (next != null) chips.add(NextChip(next: next, now: now));
-    } else if (this.chips case final own?) {
-      chips.addAll(own);
     } else {
-      final when = task.when;
-      if (when != null) {
-        chips.add(
-          DateChip(
-            when: when,
-            overdue: task.overdue,
-            repeating: task.repeat != null,
-            nagging: task.nag != null,
-            now: now,
-            today: today,
-          ),
-        );
+      if (task.priority case final p?) chips.add(PriorityChip(priority: p));
+      if (this.chips case final own?) {
+        chips.addAll(own);
+      } else {
+        final when = task.when;
+        if (when != null) {
+          chips.add(
+            DateChip(
+              when: when,
+              overdue: task.overdue,
+              repeating: task.repeat != null,
+              nagging: task.nag != null,
+              now: now,
+              today: today,
+            ),
+          );
+        }
+        final deadline = task.deadline;
+        if (deadline != null) {
+          chips.add(DeadlineChip(deadline: deadline, now: now, today: today));
+        }
       }
-      final deadline = task.deadline;
-      if (deadline != null) {
-        chips.add(DeadlineChip(deadline: deadline, now: now, today: today));
+      for (final t in task.tags) {
+        chips.add(TagChip(tag: t));
       }
     }
 

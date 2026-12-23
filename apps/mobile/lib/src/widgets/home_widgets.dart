@@ -140,7 +140,11 @@ class HomeWidgets {
     'name': name,
     ..._capped([
       for (final n in open) ...[
-        _row(n.task),
+        {
+          ..._row(n.task),
+          // The first of its priority, in a list sorted by it.
+          if (n.heading is HeadingDto_Priority) 'head': true,
+        },
         for (final s in n.subtasks)
           if (!s.completed) {..._row(s), 'sub': true},
       ],
@@ -173,6 +177,8 @@ class HomeWidgets {
       if (t.starred) 'star': true,
       if (t.repeat != null || t.repeatText != null) 'repeat': true,
       if (t.nag != null) 'nag': true,
+      'priority': ?t.priority,
+      if (t.tags.isNotEmpty) 'tags': t.tags,
     };
   }
 

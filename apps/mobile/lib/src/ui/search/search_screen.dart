@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 
 import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../state/views.dart';
+import '../../util/priorities.dart';
+import '../../util/tags.dart';
 import '../common/menu_sheet.dart';
 import '../home/held.dart';
 import '../home/task_row.dart';
@@ -98,7 +101,10 @@ SearchResultDto? _withHeld(
 /// the matches grouped by list. The core searches; this screen only asks.
 /// Filters live in the screen, so they reset when it closes.
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.tag});
+
+  /// The tag it opens filtered by.
+  final String? tag;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -116,6 +122,17 @@ class _SearchScreenState extends State<SearchScreen> {
 
   /// The lists searched; null is every list.
   Set<ListKeyDto>? _lists;
+
+  /// The priorities searched, null among them for none; null is any.
+  Set<String?>? _priorities;
+
+  /// The tags searched; null is any.
+  late Set<String>? _tags = widget.tag == null ? null : {widget.tag!};
+
+  /// The tags filtered by before the last rename or delete of a tag here, and
+  /// after it: an Undo goes back.
+  (Set<String>?, Set<String>?)? _tagsBefore;
+  StreamSubscription<TagChange>? _tagSub;
 
   /// The core's answer, and what is drawn: it with the held rows.
   SearchResultDto? _found;
@@ -143,13 +160,18 @@ class _SearchScreenState extends State<SearchScreen> {
     final views = scope.views;
     if (identical(views, _views)) return;
     _views?.removeListener(_run);
+    _tagSub?.cancel();
     _views = views..addListener(_run);
+    _tagSub = views.tagChanges.listen(_tagChanged);
+    _search();
+    _merge();
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
     _views?.removeListener(_run);
+    _tagSub?.cancel();
     _held?.removeListener(_heldChanged);
     _field.dispose();
     _focus.dispose();
@@ -173,8 +195,33 @@ class _SearchScreenState extends State<SearchScreen> {
     _run();
   }
 
+  /// The filter follows a tag renamed or deleted here, and the Undo.
+  void _tagChanged(TagChange change) {
+    final chosen = _tags;
+    if (change.undone) {
+      if (_tagsBefore case (
+        final before,
+        final after,
+      ) when setEquals(chosen, after)) {
+        _tags = before;
+        return _run();
+      }
+    }
+    final next = {
+      for (final t in chosen ?? const <String>{}) ?change.follow(t),
+    };
+    _tags = next.isEmpty ? null : next;
+    _tagsBefore = change.undone ? null : (chosen, _tags);
+    _run();
+  }
+
   void _run() {
     if (!mounted) return;
+    _search();
+    setState(_merge);
+  }
+
+  void _search() {
     final scope = VelvetScope.of(context);
     // A chosen list renamed or deleted meanwhile is no longer chosen; none
     // left, or every list, is all lists (as in the sheet).
@@ -189,7 +236,7 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     final text = _text.trim();
     SearchResultDto? result;
-    if (text.isNotEmpty) {
+    if (text.isNotEmpty || _priorities != null || _tags != null) {
       try {
         result = scope.engine.search(
           SearchQueryDto(
@@ -197,6 +244,8 @@ class _SearchScreenState extends State<SearchScreen> {
             status: _status,
             fields: _fields,
             lists: _lists?.toList(),
+            priorities: _priorities?.toList(),
+            tags: _tags?.toList(),
           ),
           scope.views.today,
         );
@@ -205,7 +254,6 @@ class _SearchScreenState extends State<SearchScreen> {
       }
     }
     _found = result;
-    setState(_merge);
   }
 
   void _heldChanged() {
@@ -261,13 +309,75 @@ class _SearchScreenState extends State<SearchScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (context) => _ListsSheet(
-        lists: lists,
+      builder: (context) => _ChoicesSheet<ListKeyDto>(
+        title: 'Lists',
+        any: 'All lists',
+        options: [for (final l in lists) (l.key, l.name)],
+        everyIsAny: true,
         initial: _lists,
         onChanged: (chosen) => _filter(() => _lists = chosen),
       ),
     );
   }
+
+  Future<void> _pickPriorities() async {
+    // What is chosen is always there, to untick.
+    final own = {
+      ...VelvetScope.of(context).engine.ownPriorities(),
+      for (final p in _priorities ?? const <String?>{})
+        if (p != null && isOwnPriority(p)) p,
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => _ChoicesSheet<String?>(
+        title: 'Priority',
+        any: _anyPriority,
+        options: [
+          ...priorities.reversed,
+          for (final p in own) (p, p),
+          (null, priorityLabel(null)),
+        ],
+        initial: _priorities,
+        onChanged: (chosen) => _filter(() => _priorities = chosen),
+      ),
+    );
+  }
+
+  Future<void> _pickTags() async {
+    // Tags only on completed tasks are offered when those are searched.
+    final tags = sortTags([
+      for (final t in VelvetScope.of(context).engine.tags())
+        if (_status != SearchStatusDto.open || t.openCount > 0) t.name,
+      ...?_tags,
+    ]);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => _ChoicesSheet<String>(
+        title: 'Tags',
+        any: _anyTag,
+        options: [for (final t in tags) (t, '#$t')],
+        semantics: _tagSemantics,
+        initial: _tags,
+        onChanged: (chosen) => _filter(() => _tags = chosen),
+      ),
+    );
+  }
+
+  String _prioritiesLabel() => switch (_priorities) {
+    null => _anyPriority,
+    final p when p.length == 1 => priorityLabel(p.single),
+    final p => '${p.length} priorities',
+  };
+
+  String _tagsLabel() => switch (_tags) {
+    null => _anyTag,
+    final t when t.length == 1 => '#${t.single}',
+    final t => '${t.length} tags',
+  };
 
   String _listsLabel(List<ListSummaryDto> all) {
     final chosen = _lists;
@@ -290,7 +400,8 @@ class _SearchScreenState extends State<SearchScreen> {
         title: TextField(
           controller: _field,
           focusNode: _focus,
-          autofocus: true,
+          // Opened with a tag, the results come first.
+          autofocus: widget.tag == null,
           textInputAction: TextInputAction.search,
           onChanged: _typed,
           style: const TextStyle(fontSize: 18),
@@ -336,12 +447,29 @@ class _SearchScreenState extends State<SearchScreen> {
                   active: _lists != null,
                   onTap: _pickLists,
                 ),
+                _MenuChip(
+                  label: _prioritiesLabel(),
+                  tooltip: 'Priority',
+                  active: _priorities != null,
+                  onTap: _pickPriorities,
+                ),
+                _MenuChip(
+                  label: _tagsLabel(),
+                  semanticsLabel: switch (_tags) {
+                    final t? when t.length == 1 => _tagSemantics(t.single),
+                    _ => null,
+                  },
+                  tooltip: 'Tags',
+                  active: _tags != null,
+                  onTap: _pickTags,
+                ),
               ],
             ),
           ),
           Expanded(
             child: switch (_result) {
-              // An empty field shows nothing, not every task.
+              // An empty field shows nothing, not every task, unless a
+              // priority or tag is chosen.
               null => const SizedBox.shrink(),
               final r when r.groups.isEmpty => _NoMatch(
                 result: r,
@@ -350,15 +478,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 onDetails: () =>
                     _filter(() => _fields = SearchInDto.titleAndDetails),
               ),
-              final r => ListView(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
-                children: [
-                  for (final g in r.groups) ...[
-                    _GroupCard(group: g, color: cardColor(s), held: _copies),
-                    const SizedBox(height: 12),
-                  ],
-                ],
-              ),
+              final r => _Results(r.groups, color: cardColor(s), held: _copies),
             },
           ),
         ],
@@ -372,12 +492,14 @@ class _SearchScreenState extends State<SearchScreen> {
 class _MenuChip extends StatelessWidget {
   const _MenuChip({
     required this.label,
+    this.semanticsLabel,
     required this.tooltip,
     required this.active,
     required this.onTap,
   });
 
   final String label;
+  final String? semanticsLabel;
   final String tooltip;
   final bool active;
   final VoidCallback onTap;
@@ -393,7 +515,13 @@ class _MenuChip extends StatelessWidget {
         label: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(label),
+            Flexible(
+              child: Text(
+                label,
+                semanticsLabel: semanticsLabel,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             const SizedBox(width: 4),
             const Icon(Icons.arrow_drop_down, size: 18),
           ],
@@ -403,36 +531,53 @@ class _MenuChip extends StatelessWidget {
   }
 }
 
-/// "All lists" or any set of lists. Each tap applies at once.
-class _ListsSheet extends StatefulWidget {
-  const _ListsSheet({
-    required this.lists,
+const _anyPriority = 'Any priority';
+const _anyTag = 'Any tag';
+String _tagSemantics(String tag) => 'Tag $tag';
+
+/// [any] ("All lists") or any set of the [options]. Each tap applies at once.
+class _ChoicesSheet<T> extends StatefulWidget {
+  const _ChoicesSheet({
+    super.key,
+    required this.title,
+    required this.any,
+    required this.options,
+    this.semantics,
+    this.everyIsAny = false,
     required this.initial,
     required this.onChanged,
   });
 
-  final List<ListSummaryDto> lists;
-  final Set<ListKeyDto>? initial;
-  final ValueChanged<Set<ListKeyDto>?> onChanged;
+  final String title;
+  final String any;
+  final List<(T, String)> options;
+
+  /// How an option is read out, if not as its label.
+  final String Function(T value)? semantics;
+
+  /// Whether every option chosen is [any].
+  final bool everyIsAny;
+  final Set<T>? initial;
+  final ValueChanged<Set<T>?> onChanged;
 
   @override
-  State<_ListsSheet> createState() => _ListsSheetState();
+  State<_ChoicesSheet<T>> createState() => _ChoicesSheetState<T>();
 }
 
-class _ListsSheetState extends State<_ListsSheet> {
-  late Set<ListKeyDto>? _chosen = widget.initial;
+class _ChoicesSheetState<T> extends State<_ChoicesSheet<T>> {
+  late Set<T>? _chosen = widget.initial;
 
-  void _set(Set<ListKeyDto>? chosen) {
-    // None chosen, or every one, is all lists.
+  void _set(Set<T>? chosen) {
+    // None chosen is any.
     final all =
         chosen == null ||
         chosen.isEmpty ||
-        widget.lists.every((l) => chosen.contains(l.key));
+        widget.everyIsAny && widget.options.every((o) => chosen.contains(o.$1));
     setState(() => _chosen = all ? null : chosen);
     widget.onChanged(_chosen);
   }
 
-  void _toggle(ListKeyDto key) {
+  void _toggle(T key) {
     final next = {...?_chosen};
     if (!next.remove(key)) next.add(key);
     _set(next);
@@ -450,7 +595,7 @@ class _ListsSheetState extends State<_ListsSheet> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
-              'Lists',
+              widget.title,
               style: TextStyle(fontSize: 14, color: s.onSurfaceVariant),
             ),
           ),
@@ -460,20 +605,21 @@ class _ListsSheetState extends State<_ListsSheet> {
               children: [
                 CheckboxListTile(
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('All lists'),
+                  title: Text(widget.any),
                   value: chosen == null,
                   onChanged: (_) => _set(null),
                 ),
-                for (final l in widget.lists)
+                for (final (value, label) in widget.options)
                   CheckboxListTile(
                     controlAffinity: ListTileControlAffinity.leading,
                     title: Text(
-                      l.name,
+                      label,
+                      semanticsLabel: widget.semantics?.call(value),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    value: chosen != null && chosen.contains(l.key),
-                    onChanged: (_) => _toggle(l.key),
+                    value: chosen != null && chosen.contains(value),
+                    onChanged: (_) => _toggle(value),
                   ),
               ],
             ),
@@ -526,16 +672,13 @@ class _NoMatch extends StatelessWidget {
   }
 }
 
-/// One list's matches as a card: its name and count, the open matches in
-/// the list's order, then the completed ones.
-class _GroupCard extends StatelessWidget {
-  const _GroupCard({
-    required this.group,
-    required this.color,
-    required this.held,
-  });
+/// Each list's matches as a card: its name and count, the open matches in
+/// the list's order, then the completed ones. Built as they scroll into view:
+/// a filter alone can match every task.
+class _Results extends StatelessWidget {
+  const _Results(this.groups, {required this.color, required this.held});
 
-  final SearchGroupDto group;
+  final List<SearchGroupDto> groups;
 
   /// The tasks just completed here, kept a moment (see [TaskRow.held]).
   final Set<String> held;
@@ -543,55 +686,98 @@ class _GroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
+          sliver: SliverMainAxisGroup(
+            slivers: [for (final g in groups) _card(g)],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _card(SearchGroupDto group) {
+    final hits = [...group.open, ...group.completed];
+    // After the header.
+    final index = {for (final (i, h) in hits.indexed) h.task.id: i + 1};
+    return SliverPadding(
+      key: ValueKey(group.list.key),
+      padding: const EdgeInsets.only(bottom: 12),
+      sliver: DecoratedSliver(
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(28),
+        ),
+        sliver: SliverList.builder(
+          itemCount: hits.length + 1,
+          // A row keeps its state when it moves.
+          findChildIndexCallback: (k) => k is ValueKey ? index[k.value] : null,
+          itemBuilder: (context, i) {
+            if (i == 0) return _GroupHeader(group);
+            final h = hits[i - 1];
+            // The last one ends the card: its ink keeps in the corners.
+            final last = i == hits.length;
+            return Material(
+              key: ValueKey(h.task.id),
+              type: MaterialType.transparency,
+              borderRadius: last
+                  ? const BorderRadius.vertical(bottom: Radius.circular(28))
+                  : null,
+              clipBehavior: last ? Clip.antiAlias : Clip.none,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: last ? 12 : 0),
+                child: TaskRow(
+                  h.task,
+                  parentTitle: h.parentTitle,
+                  openSubtasks: h.openSubtasks,
+                  held: held.contains(h.task.id),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader(this.group);
+
+  final SearchGroupDto group;
+
+  @override
+  Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
     final count = group.count;
-    return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(28),
-      clipBehavior: Clip.antiAlias,
+    return Semantics(
+      header: true,
+      label:
+          '${group.list.name}, $count '
+          '${count == 1 ? 'match' : 'matches'}',
+      excludeSemantics: true,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+        child: Row(
           children: [
-            Semantics(
-              header: true,
-              label:
-                  '${group.list.name}, $count '
-                  '${count == 1 ? 'match' : 'matches'}',
-              excludeSemantics: true,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        group.list.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      '$count',
-                      style: TextStyle(fontSize: 14, color: s.onSurfaceVariant),
-                    ),
-                  ],
+            Expanded(
+              child: Text(
+                group.list.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
             ),
-            for (final h in [...group.open, ...group.completed])
-              TaskRow(
-                h.task,
-                key: ValueKey(h.task.id),
-                parentTitle: h.parentTitle,
-                openSubtasks: h.openSubtasks,
-                held: held.contains(h.task.id),
-              ),
+            const SizedBox(width: 12),
+            Text(
+              '$count',
+              style: TextStyle(fontSize: 14, color: s.onSurfaceVariant),
+            ),
           ],
         ),
       ),

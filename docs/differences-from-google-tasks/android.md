@@ -13,24 +13,31 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
 - The app opens on the last opened list, or on the list chosen under Settings > Open on (the Agenda and Starred
   included). Deliberate.
 - Search: Google Tasks has none. Velvet has a search button left of Settings that opens a full-screen search with
-  filter chips (status, title or details, lists), results grouped by list. Velvet's own (0.11.0).
+  filter chips (status, title or details, lists, priority, tags), results grouped by list. Velvet's own (0.11.0).
 - Agenda tab, before Starred: every dated task from every list by day, like Google Calendar's Schedule view. Google
   Tasks has none. No adding there (a new task needs a list) and no dragging. Velvet's own (0.11.0).
 - Empty states (list, Starred): Google shows an illustration. Prio shows a stock icon in a tinted circle with the same
   title and body text. No artwork. Deliberate (branding/artwork).
-- Starred tab: a sort button as in Google (Starred recently, Date, Deadline, Title; no My order, as there is no order
+- Starred tab: a sort button as in Google (Starred recently, Date, Deadline, Priority, Title; no My order, as there is no order
   across lists), synced through the core's `SetStarredSort`. No list menu: Starred can't be renamed or deleted.
 - Drag and drop works inside one list only. Google also lets a row be dragged to another list's tab. Prio moves tasks
   between lists with the detail screen's "Move task to" sheet. Cost.
 - The reorderable list is lazy; rows that are not built yet have no estimated height, so a drag across a very long list
   uses the nearest built row for its drop target. Google has no such limit we could see. Performance ruling (Task 10b).
 - Completed rows show no star, as in Google (not a difference, noted to save a re-check).
+- Priority and tags on the line under a title, with the date and deadline: a coloured flag with High, Medium or Low (an
+  outlined grey one with its own text for a priority of the user's own from Taskwarrior), then `#tag` for each tag.
+  Completed rows show neither. In a row a tap on a tag opens the task, like the rest of the row, and there is no control
+  to set the priority there. Google Tasks has neither. Velvet's own (0.13.0).
 
 ## Add sheet, detail and dialogs
 
 - Web addresses (http and https) in an opened task's title and details are links. A tap opens one while the field isn't
   being edited; once it is, a tap places the cursor. In the list rows they are plain text. Deliberate.
 - Adding from Starred offers the lists, starting at My Tasks. Deliberate.
+- Priority is set on the task's page or with the flag in the add sheet. Tags are added on the task's page, in a picker; a
+  tap on one there searches for it. "Edit tags", in the picker and in a list's menu, renames or deletes a tag on every
+  task, after Google Keep's "Edit labels". Velvet's own (0.13.0).
 - Date/time dialog: Google is a custom ~300dp dialog. Prio is built from the stock calendar grid inside a custom dialog
   (month title centred, arrows, dividers, text buttons). The match is close, not pixel exact. Library limit.
 - Time picker: Google's is the stock Material time picker with its own AM/PM styling (two pill buttons, "09" hour).
@@ -91,8 +98,11 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
 
 - List: as Google's (the list's name opens a chooser, "+", the circle completes, a row opens the task). Velvet's also
   shows the date, and subtasks under their parent; the star shows only on starred tasks and can't be tapped. Deliberate.
+  Priority and tags are on the line under the title; without room the tags are cut first, then the priority's word, and
+  the flag stays. A list sorted by priority has its headings (0.13.0).
 - Agenda: Google Tasks has none. It follows Google Calendar's schedule widget, with Velvet's Agenda in it: past tasks are
   listed one by one, the circle completes, and a repeat shows only its current occurrence. Velvet's own (0.12.0).
+  Priority and tags as in the List widget (0.13.0).
 - New task: opens the add sheet in the app, on My Tasks.
 
 ## Not in scope for phase 3

@@ -9,6 +9,31 @@ import 'package:timezone/timezone.dart' as tz;
 import '../util/date_labels.dart';
 import 'clock.dart';
 
+/// A tag renamed to [to] here on every task ([merged]: another tag had the name
+/// already), or deleted (null); or that [undone].
+class TagChange {
+  const TagChange(
+    this.tag,
+    this.to, {
+    this.merged = false,
+    this.undone = false,
+  });
+
+  final String tag;
+  final String? to;
+  final bool merged;
+  final bool undone;
+
+  TagChange undo() => TagChange(tag, to, merged: merged, undone: true);
+
+  /// What becomes of [name] in a set of tags kept by an open page; null when it
+  /// goes. An undone merge can't tell the two tags apart: [to] stays.
+  String? follow(String name) {
+    if (!undone) return name == tag ? to : name;
+    return !merged && name == to ? tag : name;
+  }
+}
+
 /// Holds the engine's view models for the UI, refetched when anything changes.
 class ViewsController extends ChangeNotifier {
   final EngineApi _engine;
@@ -24,6 +49,17 @@ class ViewsController extends ChangeNotifier {
 
   /// The agenda, fetched when first read after each refresh.
   AgendaViewDto get agenda => _agenda ??= _engine.agenda(today);
+
+  final _tagChanges = StreamController<TagChange>.broadcast(sync: true);
+
+  /// The tags renamed and deleted here, once the views have them: an open
+  /// filter or task follows.
+  Stream<TagChange> get tagChanges => _tagChanges.stream;
+
+  void tagChanged(TagChange change) {
+    if (!_disposed) _tagChanges.add(change);
+  }
+
   StreamSubscription<int>? _sub;
   StreamSubscription<void>? _zoneSub;
   Timer? _redraw;
@@ -89,6 +125,7 @@ class ViewsController extends ChangeNotifier {
     _sub?.cancel();
     _zoneSub?.cancel();
     _redraw?.cancel();
+    _tagChanges.close();
     super.dispose();
   }
 }

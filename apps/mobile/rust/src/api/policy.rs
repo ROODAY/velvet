@@ -21,6 +21,13 @@ pub fn check_repeat(
     )?)
 }
 
+/// Checks the name of a new tag, and returns the name to store: without the
+/// spaces around it and a `#` in front. Fails with the reason.
+#[flutter_rust_bridge::frb(sync)]
+pub fn check_tag(name: String) -> BridgeResult<String> {
+    Ok(velvet_core::tags::check_tag(&name)?)
+}
+
 /// The reminders to show now and to arm timers for, skipping `shown` keys.
 #[flutter_rust_bridge::frb(sync)]
 pub fn plan_reminders(

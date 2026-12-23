@@ -314,5 +314,10 @@ void main() {
     expect(l(const HeadingDto.noDeadline()), 'No deadline');
     expect(l(HeadingDto.on_('2026-12-19')), 'Sat, Dec 19');
     expect(l(HeadingDto.on_('2027-01-02')), 'Sat, Jan 2, 2027');
+    expect(l(const HeadingDto.priority('H')), 'High');
+    expect(l(const HeadingDto.priority('M')), 'Medium');
+    expect(l(const HeadingDto.priority('L')), 'Low');
+    expect(l(const HeadingDto.priority('later')), 'later');
+    expect(l(const HeadingDto.priority()), 'No priority');
   });
 }

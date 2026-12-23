@@ -3,10 +3,16 @@ import type { SearchIn } from "../core/generated/SearchIn";
 import type { SearchQuery } from "../core/generated/SearchQuery";
 import type { SearchStatus } from "../core/generated/SearchStatus";
 
-/** Search's filters as the address holds them: lists by name (null: every list). */
-export type SearchFilters = { status: SearchStatus; fields: SearchIn; lists: string[] | null };
+/**
+ * Search's filters as the address holds them: lists by name, priorities as stored (null among them: no priority), tags.
+ * Null: any. Several in one filter find the tasks with one of them.
+ */
+export type SearchFilters = { status: SearchStatus; fields: SearchIn; lists: string[] | null; priorities: (string | null)[] | null; tags: string[] | null };
 
-export const NO_FILTERS: SearchFilters = { status: "Open", fields: "Title", lists: null };
+export const NO_FILTERS: SearchFilters = { status: "Open", fields: "Title", lists: null, priorities: null, tags: null };
+
+/** Whether a search finds anything at all: it has text, or one of the two filters that work without. */
+export const searches = (text: string, filters: SearchFilters): boolean => text.trim() !== "" || filters.priorities !== null || filters.tags !== null;
 
 /** A page of the app. Any address that names none shows the board. */
 export type Route =
@@ -21,7 +27,7 @@ export type Route =
  * The query parameters pages own: search's, and the name of a list whose name can't be a path segment (`listNameParam`).
  * Any other (such as `test=1`) stays from page to page.
  */
-const PAGE_PARAMS = ["q", "status", "in", "list", "name"];
+const PAGE_PARAMS = ["q", "status", "in", "list", "priority", "tag", "name"];
 
 /**
  * A list named "." or ".." has its name in the query (`/list?name=..`): browsers resolve those path segments, escaped or
@@ -30,6 +36,11 @@ const PAGE_PARAMS = ["q", "status", "in", "list", "name"];
 const listNameParam = (name: string): boolean => name === "." || name === "..";
 
 const STATUS: Record<string, SearchStatus> = { completed: "Completed", both: "Both" };
+
+/** A repeatable parameter's values, each once; null when there are none. */
+function each<T>(values: T[]): T[] | null {
+  return values.length > 0 ? [...new Set(values)] : null;
+}
 
 /** The page an address names. */
 export function parseRoute(pathname: string, search: string): Route {
@@ -41,7 +52,13 @@ export function parseRoute(pathname: string, search: string): Route {
     return {
       page: "search",
       text: p.get("q") ?? "",
-      filters: { status: STATUS[p.get("status") ?? ""] ?? "Open", fields: p.get("in") === "details" ? "TitleAndDetails" : "Title", lists: lists.length > 0 ? lists : null },
+      filters: {
+        status: STATUS[p.get("status") ?? ""] ?? "Open",
+        fields: p.get("in") === "details" ? "TitleAndDetails" : "Title",
+        lists: lists.length > 0 ? lists : null,
+        priorities: each(p.getAll("priority").map((v) => (v === "" ? null : v))),
+        tags: each(p.getAll("tag").filter((t) => t !== "")),
+      },
     };
   }
   if (pathname === "/list") {
@@ -91,6 +108,8 @@ export function routeHref(route: Route, current = ""): string {
       if (filters.status !== "Open") p.set("status", filters.status === "Completed" ? "completed" : "both");
       if (filters.fields === "TitleAndDetails") p.set("in", "details");
       for (const n of filters.lists ?? []) p.append("list", n);
+      for (const v of filters.priorities ?? []) p.append("priority", v ?? "");
+      for (const t of filters.tags ?? []) p.append("tag", t);
       break;
     }
   }
@@ -110,7 +129,7 @@ export function searchQuery(text: string, filters: SearchFilters, lists: readonl
     const l = findList(lists, n);
     return l ? [l.key] : [];
   });
-  return { text, status: filters.status, fields: filters.fields, lists: keys.length > 0 ? keys : null };
+  return { text, status: filters.status, fields: filters.fields, lists: keys.length > 0 ? keys : null, priorities: filters.priorities, tags: filters.tags };
 }
 
 /**

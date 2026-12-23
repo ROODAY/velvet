@@ -10,4 +10,7 @@
     <color name="widget_pill">@android:color/system_accent1_700</color>
     <color name="widget_on_pill">@android:color/system_accent1_100</color>
     <color name="widget_error">#FFF2B8B5</color>
+    <color name="widget_high">#FFFF9B6B</color>
+    <color name="widget_medium">#FF7CB8FF</color>
+    <color name="widget_low">#FF5FD0C0</color>
 </resources>

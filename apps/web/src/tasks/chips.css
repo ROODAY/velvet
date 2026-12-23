@@ -1,0 +1,46 @@
+/* The priority and tag chips, which look like the date chips (DateChip.tsx). A row can have many of them, so they are
+   plain elements with this one stylesheet: styles worked out per chip would make every row slower to draw. Colours come
+   from the line they are on. */
+.velvet-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid;
+  border-color: inherit;
+  border-radius: 12px;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+.velvet-chip-text {
+  display: block;
+  overflow: hidden;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A tag's name is a button. */
+button.velvet-chip-text {
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.velvet-chip-text:not(.velvet-chip) {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+button.velvet-chip-text:hover {
+  text-decoration: underline;
+}
+button.velvet-chip-text:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}

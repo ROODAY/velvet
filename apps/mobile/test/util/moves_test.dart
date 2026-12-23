@@ -10,6 +10,7 @@ TaskItemDto _item(String id, [String? parent]) => TaskItemDto(
   parent: parent,
   overdue: false,
   starred: false,
+  tags: const [],
   completed: false,
 );
 TaskNodeDto _node(String id, [List<String> subs = const []]) => TaskNodeDto(

@@ -10,6 +10,7 @@ const _sortLabels = <(SortModeDto, String)>[
   (SortModeDto.myOrder, 'My order'),
   (SortModeDto.date, 'Date'),
   (SortModeDto.deadline, 'Deadline'),
+  (SortModeDto.priority, 'Priority'),
   (SortModeDto.starredRecently, 'Starred recently'),
   (SortModeDto.title, 'Title'),
 ];

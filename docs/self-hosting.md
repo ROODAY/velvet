@@ -492,6 +492,20 @@ unless you keep it, Taskwarrior included. Set it up again.
 `starred`: `task <id> modify +starred` and `-starred` star and unstar in Velvet
 too.
 
+**Priorities.** Velvet's High, Medium and Low are Taskwarrior's `H`, `M` and `L`.
+If your taskrc defines priorities of your own (`uda.priority.values`), Velvet
+shows them by name and keeps them, but its apps only set the three. A list
+sorted by priority has High, Medium and Low first, then your own by name, then
+the tasks without one. Taskwarrior's urgency isn't used.
+
+**Tags.** Tags are the same in both. Velvet's apps show Taskwarrior's special
+tags that you add yourself, such as `next`, as ordinary ones, and the star as a
+star. A new tag in Velvet can't have spaces, commas or a colon, be all capitals
+(Taskwarrior reserves those), or start with a digit or one of
+`+-*/()<>^!%=~`. A tag from Taskwarrior that breaks these rules still shows, and
+you can remove or rename it. To rename a tag on every task, completed ones too,
+use **Edit tags** in the apps or `velvet tags rename <old> <new>`.
+
 **Reminders.** Taskwarrior doesn't notify, but the Android app reminds you of a
 task whose `scheduled` date was set in Taskwarrior, once both have synced. `due`
 is Velvet's deadline, and deadlines don't remind. To keep reminding every 15

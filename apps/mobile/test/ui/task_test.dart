@@ -65,6 +65,7 @@ extension on TaskItemDto {
     overdue: overdue,
     deadline: deadline,
     starred: starred,
+    tags: const [],
     completed: completed,
     completedAt: completedAt,
     repeat: repeat,

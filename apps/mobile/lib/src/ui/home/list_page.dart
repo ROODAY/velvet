@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../state/settings.dart';
-import '../../util/date_labels.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'date_heading.dart';
@@ -77,7 +76,7 @@ class ListPage extends StatelessWidget {
 }
 
 /// The Starred tab: starred tasks across lists, flat, in Starred's sort (the
-/// engine's, with date headings for Date and Deadline).
+/// engine's, with headings for Date, Deadline and Priority).
 class StarredPage extends StatelessWidget {
   const StarredPage({super.key});
 
@@ -157,7 +156,7 @@ class _StarredRowsState extends State<_StarredRows> {
     _rows = _held!.update(widget.nodes);
     _ids = [
       for (final n in _rows) ...[
-        if (n.heading case final h?) 'heading:${headingLabel(h, widget.today)}',
+        if (n.heading case final h?) headingKey(h),
         n.task.id,
       ],
     ];
@@ -191,14 +190,9 @@ class _StarredRowsState extends State<_StarredRows> {
                   for (final n in _rows) ...[
                     if (n.heading case final h?)
                       FlipBox(
-                        key: ValueKey(
-                          'heading:${headingLabel(h, widget.today)}',
-                        ),
-                        flipKey: 'heading:${headingLabel(h, widget.today)}',
-                        child: DateHeading(
-                          headingLabel(h, widget.today),
-                          color: card,
-                        ),
+                        key: ValueKey(headingKey(h)),
+                        flipKey: headingKey(h),
+                        child: DateHeading(h, today: widget.today, color: card),
                       ),
                     FlipBox(
                       key: ValueKey(n.task.id),

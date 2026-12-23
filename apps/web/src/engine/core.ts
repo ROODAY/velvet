@@ -504,6 +504,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         return JSON.parse(velvet.starredView(today(), now()));
       case "search":
         return JSON.parse(velvet.search(JSON.stringify(req.query), today(), now()));
+      case "tags":
+        return JSON.parse(velvet.tags());
+      case "ownPriorities":
+        return JSON.parse(velvet.ownPriorities());
       case "agenda":
         startup?.viewed();
         return JSON.parse(velvet.agenda(today(), now()));
@@ -530,6 +534,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       case "checkRepeat":
         VelvetWasm.checkRepeat(JSON.stringify(req.rule), JSON.stringify(req.when), req.deadline ?? undefined);
         return null;
+      case "checkTag":
+        return VelvetWasm.checkTag(req.name);
       case "showKey": {
         const password = req.password;
         // Exclusive: a key replacement (in any tab) can't hand out the key it is replacing.

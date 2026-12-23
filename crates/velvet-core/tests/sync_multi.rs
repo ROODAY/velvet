@@ -53,6 +53,7 @@ fn new_task(list: ListKey, title: &str) -> NewTask {
         repeat: None,
         nag: None,
         priority: None,
+        tags: vec![],
     }
 }
 
@@ -1180,4 +1181,37 @@ async fn starred_sort_syncs_between_devices() {
     a.sync().await;
     b.sync().await;
     assert_eq!(starred(&b).sort, SortMode::Deadline);
+}
+
+#[tokio::test]
+async fn tags_changed_on_two_devices_are_both_kept() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let k = Account::new(&srv).await;
+    let (mut a, mut b) = (Device::new(&k).await, Device::new(&k).await);
+    let task = NewTask {
+        tags: vec!["old".into(), "stays".into()],
+        ..new_task(ListKey::MyTasks, "t")
+    };
+    let id = a.store.add_task(task).await.unwrap();
+    a.sync().await;
+    b.sync().await;
+    let patch = |add: &str, remove: &[&str]| TaskPatch {
+        add_tags: vec![add.into()],
+        remove_tags: remove.iter().map(|t| t.to_string()).collect(),
+        ..Default::default()
+    };
+    a.store
+        .update_task(id, patch("from-a", &["old"]))
+        .await
+        .unwrap();
+    b.store.update_task(id, patch("from-b", &[])).await.unwrap();
+    a.sync().await;
+    b.sync().await;
+    a.sync().await;
+    for d in [&a, &b] {
+        let tags = &d.store.index().task(id).unwrap().tags;
+        assert_eq!(tags, &["from-a", "from-b", "stays"]);
+    }
 }

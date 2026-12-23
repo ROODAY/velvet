@@ -234,6 +234,7 @@ mod tests {
             google_id: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
     fn on(n: u128, title: &str, day: &str) -> TaskRecord {

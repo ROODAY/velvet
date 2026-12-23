@@ -27,4 +27,8 @@ nag: number | null,
 /**
  * Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
  */
-priority: string | null, created: string | null, };
+priority: string | null, 
+/**
+ * In alphabetical order, without `starred`, which is the star.
+ */
+tags: Array<string>, created: string | null, };

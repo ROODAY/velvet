@@ -2,6 +2,7 @@
 
 use crate::keys::*;
 use crate::model::*;
+use crate::tags::{alphabetical, tag_key, tag_name};
 use chrono::DateTime;
 use chrono_tz::Tz;
 use std::collections::HashMap;
@@ -91,6 +92,12 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
             .or(entry)
             .unwrap_or(DateTime::UNIX_EPOCH)
     });
+    let mut tags: Vec<String> = data
+        .keys()
+        .filter_map(|k| tag_name(k))
+        .map(str::to_string)
+        .collect();
+    tags.sort_by(|a, b| alphabetical(a, b));
     Record::Task(TaskRecord {
         id: TaskId(uuid),
         title: data.get(DESCRIPTION).cloned().unwrap_or_default(),
@@ -120,6 +127,7 @@ pub fn parse_record(uuid: Uuid, data: &HashMap<String, String>, tz: Tz) -> Recor
         google_id: nonempty(data, GOOGLE_ID).map(str::to_string),
         nag: nonempty(data, NAG).and_then(decode_nag),
         priority: nonempty(data, PRIORITY).map(str::to_string),
+        tags,
     })
 }
 
@@ -233,6 +241,23 @@ pub fn write_task_fields(
         prev.map(|p| task_fields(p, tz)),
         ops,
     );
+    write_tags(data, &rec.tags, prev.map_or(&[], |p| &p.tags), ops);
+}
+
+/// Writes only the tags that differ from `prev`, with Taskwarrior's empty value.
+fn write_tags(data: &mut TaskData, tags: &[String], prev: &[String], ops: &mut Operations) {
+    for gone in prev.iter().filter(|t| !tags.contains(t)) {
+        let key = tag_key(gone);
+        if data.has(&key) {
+            data.update(key, None, ops);
+        }
+    }
+    for new in tags.iter().filter(|t| !prev.contains(t)) {
+        let key = tag_key(new);
+        if !data.has(&key) {
+            data.update(key, Some(String::new()), ops);
+        }
+    }
 }
 
 fn list_fields(r: &ListRecord) -> Fields {
@@ -362,6 +387,7 @@ mod tests {
             google_id: Some("g123".into()),
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
 
@@ -626,6 +652,7 @@ mod tests {
             google_id: None,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         let mut ops = Operations::new();
         let mut d = TaskData::create(u(1), &mut ops);
@@ -888,6 +915,7 @@ mod tests {
             google_id: None,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         let others = [
             ("priority", "H"),

@@ -125,7 +125,7 @@ function SidebarList({ list: l, shown, current, toggle }: { list: ListSummary; s
   );
 }
 
-export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] | undefined; onCreate(): void; onNewList(): void }) {
+export function Sidebar({ lists, onCreate, onNewList, onEditTags }: { lists: ListSummary[] | undefined; onCreate(): void; onNewList(): void; onEditTags(): void }) {
   const route = useRoute();
   const [prefs, setPrefs] = usePrefs();
   const toggle = (key: ListKey) => {
@@ -178,9 +178,13 @@ export function Sidebar({ lists, onCreate, onNewList }: { lists: ListSummary[] |
 
       {prefs.listsOpen && lists && <SidebarLists lists={lists} hidden={prefs.hiddenLists} current={currentList} toggle={toggle} />}
 
-      <ButtonBase onClick={onNewList} sx={{ ...rowSx, mt: 0.5, color: "text.primary" }}>
+      <ButtonBase onClick={onNewList} sx={{ ...rowSx, justifyContent: "flex-start", mt: 0.5, color: "text.primary" }}>
         <Icon name="add" size={20} />
         Create new list
+      </ButtonBase>
+      <ButtonBase onClick={onEditTags} sx={{ ...rowSx, justifyContent: "flex-start", color: "text.primary" }}>
+        <Icon name="tag" size={20} />
+        Edit tags
       </ButtonBase>
 
     </Box>

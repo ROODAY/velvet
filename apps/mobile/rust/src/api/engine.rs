@@ -80,7 +80,7 @@ pub fn list_view(key: ListKeyDto, today: String) -> BridgeResult<ListViewDto> {
     Ok(views::list_view(&e.snapshot(), &key.into(), today, chrono::Utc::now())?.into())
 }
 
-/// Starred in its sort, with headings for Date and Deadline.
+/// Starred in its sort, with headings for Date, Deadline and Priority.
 #[flutter_rust_bridge::frb(sync)]
 pub fn starred(today: String) -> BridgeResult<StarredViewDto> {
     let today = parse_date(&today)?;
@@ -88,12 +88,31 @@ pub fn starred(today: String) -> BridgeResult<StarredViewDto> {
     Ok(views::starred(&e.snapshot(), today, chrono::Utc::now()).into())
 }
 
-/// The tasks matching `query`, grouped by list. Blank text finds nothing.
+/// The tasks matching `query`, grouped by list. Blank text finds nothing,
+/// unless it has priorities or tags.
 #[flutter_rust_bridge::frb(sync)]
 pub fn search(query: SearchQueryDto, today: String) -> BridgeResult<SearchResultDto> {
     let today = parse_date(&today)?;
     let e = engine()?;
     Ok(velvet_core::search::search(&e.snapshot(), &query.into(), today, chrono::Utc::now()).into())
+}
+
+/// Every tag on an open or completed task, in alphabetical order.
+#[flutter_rust_bridge::frb(sync)]
+pub fn tags() -> BridgeResult<Vec<TagSummaryDto>> {
+    let e = engine()?;
+    Ok(views::tags(&e.snapshot())
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+/// The priorities of the user's own (any but High, Medium and Low) on open and
+/// completed tasks, in alphabetical order.
+#[flutter_rust_bridge::frb(sync)]
+pub fn own_priorities() -> BridgeResult<Vec<String>> {
+    let e = engine()?;
+    Ok(views::own_priorities(&e.snapshot()))
 }
 
 /// Every open task with a date or a deadline, grouped by day.
@@ -355,6 +374,8 @@ mod tests {
             starred: false,
             repeat: None,
             nag: None,
+            priority: None,
+            tags: vec![],
         })
     }
 
@@ -435,6 +456,8 @@ mod tests {
                 status: SearchStatusDto::Open,
                 fields: SearchInDto::Title,
                 lists: None,
+                priorities: None,
+                tags: None,
             },
             ymd.clone(),
         )
@@ -472,6 +495,52 @@ mod tests {
             .filter(|t| t.ends_with("bridgecheck"))
             .collect();
         assert_eq!(order, ["Apple bridgecheck", "Zebra bridgecheck"]);
+    }
+
+    #[tokio::test]
+    async fn tags_and_priorities_through_the_bridge() {
+        open_for_test().await;
+        let today = chrono::Utc::now().date_naive().to_string();
+        let CommandDto::AddTask(mut n) = new_task("tagcheck") else {
+            unreachable!()
+        };
+        n.priority = Some("H".into());
+        n.tags = vec!["bridge-b".into(), "bridge-a".into()];
+        let CommandOutputDto::Task(id) = exec(CommandDto::AddTask(n)).await.unwrap() else {
+            panic!("expected Task")
+        };
+        assert_eq!(
+            task(id.clone()).unwrap().unwrap().tags,
+            ["bridge-a", "bridge-b"]
+        );
+
+        let rename = |merge| CommandDto::RenameTag {
+            tag: "bridge-a".into(),
+            name: "bridge-b".into(),
+            merge,
+        };
+        let refused = exec(rename(false)).await.unwrap_err();
+        assert_eq!(refused.kind, "duplicate_tag_name");
+        let merged = exec(rename(true)).await.unwrap();
+        assert_eq!(merged, CommandOutputDto::Count(1));
+        let all = tags().unwrap();
+        let ours: Vec<_> = all
+            .iter()
+            .filter(|t| t.name.starts_with("bridge"))
+            .collect();
+        assert_eq!(ours.len(), 1);
+        assert_eq!((ours[0].open_count, ours[0].total_count), (1, 1));
+
+        let query = SearchQueryDto {
+            text: String::new(),
+            status: SearchStatusDto::Open,
+            fields: SearchInDto::Title,
+            lists: None,
+            priorities: Some(vec![Some("H".into())]),
+            tags: Some(vec!["bridge-b".into()]),
+        };
+        let found = search(query, today).unwrap();
+        assert_eq!(found.groups[0].open[0].task.id, id);
     }
 
     #[tokio::test]

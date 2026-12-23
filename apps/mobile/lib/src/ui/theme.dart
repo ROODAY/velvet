@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../util/priorities.dart' show isOwnPriority;
+
 /// Velvet's violet (docs/brand); used unless the person turned on dynamic
 /// (wallpaper) colours in Settings. It is the accent in light; dark uses the app icon's
 /// lavender, which is too faint on white.
@@ -68,6 +70,19 @@ ColorScheme _withSurfaceTones(ColorScheme d) {
 
 /// The page behind the cards.
 Color pageColor(ColorScheme s) => s.surfaceContainer;
+
+/// A priority's colour, the same with dynamic colours: orange, blue and teal,
+/// as red is overdue and violet the accent. One of the user's own (see
+/// [isOwnPriority]) is grey.
+Color priorityColor(ColorScheme s, String priority) {
+  final dark = s.brightness == Brightness.dark;
+  return switch (priority) {
+    'H' => dark ? const Color(0xFFFF9B6B) : const Color(0xFFB93A0B),
+    'M' => dark ? const Color(0xFF7CB8FF) : const Color(0xFF0B62BD),
+    'L' => dark ? const Color(0xFF5FD0C0) : const Color(0xFF0F706A),
+    _ => s.onSurfaceVariant,
+  };
+}
 
 /// The rounded cards the list and the completed section sit in.
 Color cardColor(ColorScheme s) =>

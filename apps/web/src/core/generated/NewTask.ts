@@ -12,4 +12,8 @@ nag?: number,
 /**
  * `H`, `M` or `L`.
  */
-priority?: string, };
+priority?: string, 
+/**
+ * See [`crate::tags::check_tag`] for the names it takes.
+ */
+tags?: Array<string>, };

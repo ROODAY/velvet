@@ -4,13 +4,13 @@ import { useHideUndo, useSnack } from "../tasks/Snackbar";
 import { useEngine } from "./EngineProvider";
 import { errorText } from "../lib/errorText";
 
-/** Runs a core command, taking a showing Undo button away; a failure shows its message in the snackbar and resolves undefined. */
+/** Runs a core command, taking a showing Undo button away; a failure shows its message in the snackbar and resolves undefined (`failed` gets the error first). */
 export function useRun() {
   const engine = useEngine();
   const snack = useSnack();
   const hideUndo = useHideUndo();
   return useCallback(
-    async <R = unknown,>(command: Command): Promise<R | undefined> => {
+    async <R = unknown,>(command: Command, failed?: (e: unknown) => void): Promise<R | undefined> => {
       if (!engine) return undefined;
       hideUndo();
       try {
@@ -19,6 +19,7 @@ export function useRun() {
         hideUndo();
         return out;
       } catch (e) {
+        failed?.(e);
         snack(errorText(e));
         return undefined;
       }

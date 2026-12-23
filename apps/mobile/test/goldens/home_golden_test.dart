@@ -15,6 +15,14 @@ void main() {
 
   goldenTest('home_all_chips', richEngine);
 
+  goldenTest('home_priorities_and_tags', priorityEngine);
+
+  goldenTest(
+    'home_priorities_and_tags_large_text',
+    priorityEngine,
+    textScale: 2,
+  );
+
   goldenTest(
     'home_completed_expanded',
     richEngine,
@@ -95,6 +103,51 @@ void main() {
       await tapTip(t, 'Search');
       await t.enterText(find.byType(TextField), 'milk');
       await t.pump(const Duration(milliseconds: 150));
+    },
+  );
+
+  Future<void> tick(WidgetTester t, String option) async {
+    await t.tap(find.widgetWithText(CheckboxListTile, option));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> filter(WidgetTester t) async {
+    await tapTip(t, 'Search');
+    await tapTip(t, 'Tags');
+    await tick(t, '#errand');
+  }
+
+  goldenTest(
+    'search_tag_sheet',
+    priorityEngine,
+    drive: (t) async {
+      await filter(t);
+      await tick(t, '#town');
+    },
+  );
+
+  goldenTest(
+    'search_filters',
+    priorityEngine,
+    drive: (t) async {
+      await filter(t);
+      await t.tapAt(const Offset(200, 30));
+      await t.pumpAndSettle();
+      await tapTip(t, 'Priority');
+      await tick(t, 'High');
+      await tick(t, 'No priority');
+      await t.tapAt(const Offset(200, 30));
+      await t.pumpAndSettle();
+    },
+  );
+
+  goldenTest(
+    'search_priority_sheet',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'Search');
+      await tapTip(t, 'Priority');
+      await tick(t, 'High');
     },
   );
 

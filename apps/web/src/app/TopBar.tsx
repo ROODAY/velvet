@@ -30,7 +30,7 @@ type Props = { route: Route; lists: ListSummary[]; onMenu: () => void; onShortcu
 export function TopBar({ route, lists, onMenu, onShortcuts, onSettings, versionsDiffer }: Props) {
   const [help, setHelp] = useState<HTMLElement | null>(null);
   return (
-    <Box component="header" sx={{ height: 64, display: "flex", alignItems: "center", px: 1, gap: 0.5, flexShrink: 0 }}>
+    <Box component="header" sx={{ minHeight: 64, display: "flex", flexWrap: route.page === "search" ? "wrap" : undefined, alignItems: "center", px: 1, gap: 0.5, flexShrink: 0 }}>
       <IconButton aria-label="Main menu" onClick={onMenu}>
         <Icon name="menu" />
       </IconButton>

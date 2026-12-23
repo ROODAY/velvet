@@ -370,6 +370,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }))
         .await
         .unwrap();

@@ -1,13 +1,18 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../util/date_labels.dart';
 import '../../util/nag_label.dart';
+import '../../util/priorities.dart';
+import '../../state/views.dart';
 import '../../util/repeat_presets.dart';
+import '../../util/tags.dart';
 import '../../util/when_parts.dart';
 import '../common/link_text_controller.dart';
 import '../common/run_command.dart';
@@ -16,6 +21,7 @@ import '../error_text.dart';
 import '../home/chips.dart' show deadlineIcon, nagIcon;
 import '../home/task_row.dart';
 import '../scope.dart';
+import '../tags/tag_picker.dart';
 import 'add_task_sheet.dart';
 import 'date_fields.dart';
 import 'date_time_picker.dart';
@@ -24,7 +30,7 @@ import 'repeat_blocked.dart';
 import '../theme.dart';
 
 /// One task, edited as a draft: title, details, deadline, date/time, repeat,
-/// star. Leaving (back button, gesture, app bar) saves one `UpdateTask` with
+/// priority, tags, star. Leaving (back button, gesture, app bar) saves one `UpdateTask` with
 /// only what changed; a cleared title is not sent, so the old one stays.
 class TaskDetailScreen extends StatefulWidget {
   const TaskDetailScreen(this.id, {super.key});
@@ -46,6 +52,26 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   String? _deadline;
   RepeatRuleDto? _repeat;
   int? _nag;
+  String? _priority;
+
+  /// The priority as the engine has it. The page follows it (another device's
+  /// change) unless the draft has another.
+  String? _savedPriority;
+
+  /// The task's tags as the engine has them, and what the draft adds and
+  /// removes: a tag renamed or deleted while the page is open, or changed on
+  /// another device, is then neither shown nor written back.
+  List<String> _savedTags = const [];
+  Set<String> _addTags = {};
+  Set<String> _removeTags = {};
+
+  /// Tells the open picker that the tags above changed.
+  final _tagsChanged = ValueNotifier(0);
+
+  /// Saves that run while the page stays open.
+  int _sending = 0;
+  StreamSubscription<TagChange>? _tagSub;
+
   bool _starred = false;
   bool _init = false;
   bool _leaving = false;
@@ -87,7 +113,63 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _deadline = t?.deadline;
     _repeat = t?.repeat;
     _nag = t?.nag;
+    _priority = _savedPriority = t?.priority;
     _starred = t?.starred ?? false;
+    _savedTags = t?.tags ?? const [];
+    final views = _scope!.views..addListener(_readSaved);
+    _tagSub = views.tagChanges.listen(_tagChanged);
+  }
+
+  /// The draft's tags.
+  List<String> get _tags =>
+      sortTags({..._savedTags, ..._addTags}.difference(_removeTags));
+
+  void _setTag(String tag, bool on) => _setTags(() {
+    if (on) {
+      _removeTags.remove(tag);
+      if (!_savedTags.contains(tag)) _addTags.add(tag);
+    } else {
+      _addTags.remove(tag);
+      if (_savedTags.contains(tag)) _removeTags.add(tag);
+    }
+  });
+
+  void _setTags(VoidCallback change) {
+    setState(change);
+    _tagsChanged.value++;
+  }
+
+  /// The engine changed. While a save is under way it may not have it yet.
+  void _readSaved() {
+    if (!mounted || _sending > 0) return;
+    final TaskItemDto? saved;
+    try {
+      saved = _scope!.engine.task(widget.id);
+    } on VelvetException {
+      return;
+    }
+    if (saved == null) return;
+    final TaskItemDto(:priority, :tags) = saved;
+    if (priority != _savedPriority) {
+      setState(() {
+        if (_priority == _savedPriority) _priority = priority;
+        _savedPriority = priority;
+      });
+    }
+    if (!listEquals(tags, _savedTags)) _setTags(() => _savedTags = tags);
+  }
+
+  void _tagChanged(TagChange change) {
+    if (!mounted) return;
+    Set<String> follow(Set<String> tags) => {
+      for (final t in tags) ?change.follow(t),
+    };
+    _setTags(() {
+      _addTags = follow(_addTags);
+      // Merged, only the tag taken off goes: the task keeps the other. It
+      // stays here for an Undo, and is sent only if the task has it.
+      if (!change.merged) _removeTags = follow(_removeTags);
+    });
   }
 
   Future<void> _openLink(Uri url) async {
@@ -107,6 +189,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       _saveInBackground();
+      _tagsChanged.value++;
     }
   }
 
@@ -124,13 +207,33 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     // newer edits (and editing back to the old value still counts as a
     // change). A failure puts the old base back.
     final before = _base!;
+    final (tags, added, removed) = (_savedTags, _addTags, _removeTags);
+    final priority = _savedPriority;
+    _savedPriority = _priority;
     _base = _asSaved(before, patch);
+    _savedTags = _tags;
+    _addTags = {};
+    _removeTags = {};
+    _sending++;
     unawaited(
       runCommand(
         scope,
         CommandDto.updateTask(id: widget.id, patch: patch),
       ).then((out) {
-        if (out == null) _base = before;
+        _sending--;
+        if (out == null) {
+          _base = before;
+          _savedTags = tags;
+          _savedPriority = priority;
+          // What was changed since goes over what was sent.
+          final since = _addTags;
+          _addTags = {...added.difference(_removeTags), ...since};
+          _removeTags = {...removed.difference(since), ..._removeTags};
+          if (mounted) _tagsChanged.value++;
+        } else {
+          _forgetFailure();
+        }
+        _readSaved();
       }),
     );
   }
@@ -152,13 +255,17 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     next: b.next,
     nag: _nag,
     priority: b.priority,
+    tags: b.tags,
     created: b.created,
   );
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scope?.views.removeListener(_readSaved);
+    _tagSub?.cancel();
     _saveInBackground();
+    _tagsChanged.dispose();
     _title.dispose();
     _details.dispose();
     _titleFocus.dispose();
@@ -205,6 +312,19 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           ? const PatchRepeat.clear()
           : PatchRepeat.set_(_repeat!),
       nag: patchNag(b.nag, _nag),
+      priority: _priority == _savedPriority
+          ? const PatchPriority.keep()
+          : _priority == null
+          ? const PatchPriority.clear()
+          : PatchPriority.set_(_priority!),
+      addTags: [
+        for (final t in _addTags)
+          if (!_savedTags.contains(t)) t,
+      ],
+      removeTags: [
+        for (final t in _removeTags)
+          if (_savedTags.contains(t)) t,
+      ],
     );
     final unchanged =
         patch.title == null &&
@@ -213,7 +333,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         patch.when is PatchWhen_Keep &&
         patch.deadline is PatchDate_Keep &&
         patch.repeat is PatchRepeat_Keep &&
-        patch.nag is PatchNag_Keep;
+        patch.nag is PatchNag_Keep &&
+        patch.priority is PatchPriority_Keep &&
+        patch.addTags.isEmpty &&
+        patch.removeTags.isEmpty;
     return unchanged ? null : patch;
   }
 
@@ -224,11 +347,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _deadline,
     _repeat == null ? null : repeatSummary(_repeat!),
     _nag,
+    _priority,
+    Object.hashAll(_tags),
     _starred,
   );
 
   bool get _draftUnchangedSinceFailure =>
       _failedDraft != null && _failedDraft == _draftHash();
+
+  void _forgetFailure() => _failedDraft = _refusedRepeat = null;
 
   /// Saves the draft. True when there was nothing to save or it was saved.
   Future<bool> _save() async {
@@ -252,6 +379,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         );
       },
     );
+    if (out != null) _forgetFailure();
     return out != null;
   }
 
@@ -271,6 +399,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         starred: patch.starred,
         repeat: const PatchRepeat.keep(),
         nag: patch.nag,
+        priority: patch.priority,
+        addTags: patch.addTags,
+        removeTags: patch.removeTags,
       );
       final others =
           rest.title != null ||
@@ -278,6 +409,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           rest.starred != null ||
           rest.when is! PatchWhen_Keep ||
           rest.nag is! PatchNag_Keep ||
+          rest.priority is! PatchPriority_Keep ||
+          rest.addTags.isNotEmpty ||
+          rest.removeTags.isNotEmpty ||
           rest.deadline is! PatchDate_Keep;
       if (others) {
         saved =
@@ -297,13 +431,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     );
   }
 
-  Future<void> _leave() async {
+  /// Saves and closes the page; with [tag], search takes its place, filtered
+  /// by it. That way out only opens once the draft is saved.
+  Future<void> _leave({String? tag}) async {
     if (_leaving) return;
     _leaving = true;
     // After a failed save the next leave gives up on what failed (saving the
     // rest if only the repeat was refused), so the screen can never trap the
     // user.
-    final failedBefore = _draftUnchangedSinceFailure;
+    final failedBefore = tag == null && _draftUnchangedSinceFailure;
     final refusal = _refusedRepeat;
     if (failedBefore) {
       if (refusal != null) {
@@ -321,7 +457,37 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       _leaving = false;
       return;
     }
-    Navigator.of(context).pop();
+    if (tag != null) {
+      context.pushReplacement('/search', extra: tag);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _pickTags() async {
+    final edit = await showTagPicker(
+      context,
+      ticked: () => _tags,
+      own: () => {..._savedTags, ..._tags},
+      changed: _tagsChanged,
+      onChanged: _setTag,
+    );
+    if (!edit || !mounted || _leaving) return;
+    // Saved first, as in leaving: a tag just made is there to edit, and a
+    // rename or delete (and its Undo) is of what the task has.
+    final patch = _patch();
+    if (patch != null) {
+      _leaving = true;
+      final saved = _asSaved(_base!, patch);
+      final ok = await _save();
+      _leaving = false;
+      if (!ok || !mounted) return;
+      _base = saved;
+      _addTags.removeAll(patch.addTags);
+      _removeTags.removeAll(patch.removeTags);
+      _readSaved();
+    }
+    await context.push('/tags');
   }
 
   Future<void> _complete() async {
@@ -626,6 +792,47 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
               clearTooltip: 'Stop reminding',
             ),
           ),
+        _Row(
+          icon: Icons.outlined_flag,
+          label: 'Priority',
+          child: _PriorityChoices(
+            value: _priority,
+            onChanged: (p) => setState(() => _priority = p),
+          ),
+        ),
+        _Row(
+          icon: Icons.tag,
+          label: 'Tags',
+          child: _tags.isEmpty
+              ? _Prompt('Add tags', _pickTags)
+              : Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final t in _tags)
+                      OutlinedInputChip(
+                        key: ValueKey(t),
+                        label: '#$t',
+                        semanticsLabel: 'Tag $t',
+                        onPressed: () => _leave(tag: t),
+                        onDeleted: () => _setTag(t, false),
+                        deleteButtonTooltipMessage: 'Remove tag $t',
+                      ),
+                    ActionChip(
+                      label: const Text('Add tags'),
+                      labelStyle: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        color: s.onSurfaceVariant,
+                      ),
+                      backgroundColor: Colors.transparent,
+                      side: BorderSide(color: s.outlineVariant),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _pickTags,
+                    ),
+                  ],
+                ),
+        ),
         if (_repeat == null && !_isSubtask) ..._subtasks(scope, task, today),
       ],
     );
@@ -666,9 +873,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.icon, required this.child});
+  const _Row({required this.icon, this.label, required this.child});
 
   final IconData icon;
+
+  /// What a screen reader says for the icon, where the child doesn't say it.
+  final String? label;
   final Widget child;
 
   @override
@@ -682,12 +892,61 @@ class _Row extends StatelessWidget {
             width: 40,
             child: Icon(
               icon,
+              semanticLabel: label,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
           Expanded(child: child),
         ],
       ),
+    );
+  }
+}
+
+/// None, Low, Medium and High, with one of the user's own (Taskwarrior) while
+/// the task has it: Velvet doesn't set those.
+class _PriorityChoices extends StatelessWidget {
+  const _PriorityChoices({required this.value, required this.onChanged});
+
+  final String? value;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
+    final own = value;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final (p, label) in [
+          (null, 'None'),
+          ...priorities,
+          if (own != null && isOwnPriority(own)) (own, own),
+        ])
+          _choice(s, p, label),
+      ],
+    );
+  }
+
+  Widget _choice(ColorScheme s, String? p, String label) {
+    final selected = p == value;
+    final color = p == null ? s.primary : priorityColor(s, p);
+    return ChoiceChip(
+      label: Text(label, overflow: TextOverflow.ellipsis),
+      labelStyle: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        color: selected ? color : s.onSurface,
+      ),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      selected: selected,
+      showCheckmark: false,
+      backgroundColor: Colors.transparent,
+      selectedColor: color.withValues(alpha: 0.12),
+      side: BorderSide(color: selected ? color : s.outlineVariant),
+      visualDensity: VisualDensity.compact,
+      onSelected: (_) => onChanged(p),
     );
   }
 }

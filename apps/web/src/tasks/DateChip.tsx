@@ -21,7 +21,7 @@ const chipSx = {
 
 type Common = { now: Date; tz: string; onClear?: () => void };
 
-function Clear({ onClear, label }: { onClear: () => void; label: string }) {
+export function Clear({ onClear, label }: { onClear: () => void; label: string }) {
   return (
     <IconButton size="small" aria-label={label} onClick={onClear} sx={{ p: 0, ml: 0.25, color: "inherit" }}>
       <Icon name="close" size={14} />

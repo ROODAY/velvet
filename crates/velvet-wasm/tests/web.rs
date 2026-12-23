@@ -429,3 +429,32 @@ async fn create_token_parses_the_expiry_forms() {
         );
     }
 }
+
+#[wasm_bindgen_test]
+async fn tags_are_listed_and_renamed() {
+    assert_eq!(
+        VelvetWasm::check_tag(" #errand".into()).ok().unwrap(),
+        "errand"
+    );
+    let refused = VelvetWasm::check_tag("two words".into()).err().unwrap();
+    assert_eq!(err_kind(refused), "invalid_input");
+
+    let p = open(&db()).await;
+    let task = serde_json::json!({"AddTask": {
+        "list": "MyTasks", "parent": null, "title": "buy milk", "details": "",
+        "when": null, "deadline": null, "starred": false, "repeat": null,
+        "priority": "H", "tags": ["errand", "shop"]
+    }})
+    .to_string();
+    p.exec(task).await.expect("add");
+    let rename = |merge: bool| {
+        serde_json::json!({"RenameTag": {"tag": "errand", "name": "shop", "merge": merge}})
+            .to_string()
+    };
+    let refused = p.exec(rename(false)).await.err().unwrap();
+    assert_eq!(err_kind(refused), "duplicate_tag_name");
+    p.exec(rename(true)).await.expect("merge");
+    let tags: serde_json::Value = serde_json::from_str(&p.tags().ok().unwrap()).unwrap();
+    let want = serde_json::json!([{"name": "shop", "open_count": 1, "total_count": 1}]);
+    assert_eq!(tags, want);
+}

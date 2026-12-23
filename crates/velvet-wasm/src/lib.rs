@@ -180,6 +180,17 @@ impl VelvetWasm {
         ))
     }
 
+    /// Every tag on an open or completed task: a `TagSummary` list.
+    pub fn tags(&self) -> Res<String> {
+        to_json(&views::tags(&self.engine.snapshot()))
+    }
+
+    /// The priorities of the user's own on open and completed tasks: a list of strings.
+    #[wasm_bindgen(js_name = ownPriorities)]
+    pub fn own_priorities(&self) -> Res<String> {
+        to_json(&views::own_priorities(&self.engine.snapshot()))
+    }
+
     /// An `AgendaView`: every open task with a date or deadline, by day.
     pub fn agenda(&self, today_str: String, now_ms: f64) -> Res<String> {
         to_json(&velvet_core::agenda::agenda(
@@ -363,6 +374,13 @@ impl VelvetWasm {
         let when: Option<velvet_core::When> = parse("date", &when_json)?;
         let deadline = deadline.as_deref().map(today).transpose()?;
         velvet_core::repeat::check_schedule(&rule, when.as_ref(), deadline).map_err(js_err)
+    }
+
+    /// Checks the name of a new tag, and returns the name to store: without the
+    /// spaces around it and a `#` in front. Throws the core's error.
+    #[wasm_bindgen(js_name = checkTag)]
+    pub fn check_tag(name: String) -> Res<String> {
+        velvet_core::tags::check_tag(&name).map_err(js_err)
     }
 
     /// The reminder policy: `{fire_now, timers}` for `list` (reminders) at `now_ms`,

@@ -172,7 +172,7 @@ test("Starred is sorted from its menu, with the date headings, and keeps its sor
   await expect(rowTitles(s)).toHaveCount(3);
 
   await s.getByRole("button", { name: "List options" }).click();
-  await expect(page.getByRole("menuitemradio")).toHaveText([/Starred recently$/, /Date$/, /Deadline$/, /Title$/]);
+  await expect(page.getByRole("menuitemradio")).toHaveText([/Starred recently$/, /Date$/, /Deadline$/, /Priority$/, /Title$/]);
   await expect(page.getByRole("menuitemradio", { name: "Starred recently" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("menuitem", { name: /Rename|Delete/ })).toHaveCount(0);
   await page.getByRole("menuitemradio", { name: "Title" }).click();
