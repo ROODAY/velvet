@@ -114,6 +114,68 @@ void main() {
     ]);
   });
 
+  test('a row has its priority and all its tags', () {
+    List<Map<String, Object?>> rows() =>
+        (((widgets.content()['lists']! as List).last as Map)['rows'] as List)
+            .cast();
+    engine.views[list.key] = view(
+      list,
+      open: [
+        node(item('Pay', id: 'p', priority: 'H', tags: ['bank', 'home']), [
+          item('Call', id: 'c', priority: 'later', tags: ['phone']),
+        ]),
+        node(item('Milk', id: 'm')),
+      ],
+    );
+    expect(rows().map((r) => [r['priority'], r['tags']]), [
+      [
+        'H',
+        ['bank', 'home'],
+      ],
+      [
+        'later',
+        ['phone'],
+      ],
+      [null, null],
+    ]);
+    expect(rows().last.keys, ['id', 'key', 'title']);
+  });
+
+  test('in a list sorted by priority, the first of each has a heading', () {
+    engine.views[list.key] = view(
+      list,
+      open: [
+        node(item('Pay', priority: 'H'), [
+          item('Call', priority: 'L'),
+        ], const HeadingDto.priority('H')),
+        node(item('Rent', priority: 'H')),
+        // The user's own, spelled as another heading.
+        node(
+          item('Walk', priority: 'null'),
+          const [],
+          const HeadingDto.priority('null'),
+        ),
+        node(item('Milk'), const [], const HeadingDto.priority()),
+      ],
+    );
+    final l = (widgets.content()['lists']! as List).last as Map;
+    final rows = (l['rows'] as List).cast<Map<String, Object?>>();
+    expect(rows.map((r) => (r['title'], r['priority'], r['head'])), [
+      ('Pay', 'H', true),
+      ('Call', 'L', null),
+      ('Rent', 'H', null),
+      ('Walk', 'null', true),
+      ('Milk', null, true),
+    ]);
+
+    // By date the widget has no headings.
+    engine.views[list.key] = view(
+      list,
+      open: [node(item('Milk'), const [], const HeadingDto.today())],
+    );
+    expect(firstRow().containsKey('head'), isFalse);
+  });
+
   test('a long list is cut', () {
     engine.views[list.key] = view(
       list,
@@ -138,6 +200,21 @@ void main() {
     expect(refreshes, 2);
     await widgets.update();
     expect(refreshes, 2);
+  });
+
+  test('drawn again when a priority or a tag changed', () async {
+    Future<void> change(TaskItemDto t) {
+      engine.views[list.key] = view(list, open: [node(t)]);
+      return widgets.update();
+    }
+
+    await change(item('Milk'));
+    await change(item('Milk', priority: 'H'));
+    expect(refreshes, 2);
+    await change(item('Milk', priority: 'H', tags: ['shop']));
+    expect(refreshes, 3);
+    await change(item('Milk', priority: 'H', tags: ['shop']));
+    expect(refreshes, 3);
   });
 
   test('drawn again in another zone', () async {

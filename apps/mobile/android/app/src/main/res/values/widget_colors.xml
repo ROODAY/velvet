@@ -10,4 +10,7 @@
     <color name="widget_pill">#FFE4D9FB</color>
     <color name="widget_on_pill">#FF2A1159</color>
     <color name="widget_error">#FFB3261E</color>
+    <color name="widget_high">#FFB93A0B</color>
+    <color name="widget_medium">#FF0B62BD</color>
+    <color name="widget_low">#FF0F706A</color>
 </resources>

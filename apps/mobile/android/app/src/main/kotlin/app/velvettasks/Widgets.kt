@@ -149,7 +149,7 @@ abstract class Rows(protected val context: Context) : RemoteViewsService.RemoteV
         }
     }
 
-    /** The circle, title and repeat icon and bell, which both kinds of row have. */
+    /** The circle, title, priority, repeat icon, bell and tags, which both kinds of row have. */
     protected fun RemoteViews.task(r: WidgetData.Row) {
         val done = r.key in taps
         setImageViewResource(R.id.circle, if (done) R.drawable.widget_done else R.drawable.widget_circle)
@@ -157,8 +157,40 @@ abstract class Rows(protected val context: Context) : RemoteViewsService.RemoteV
         setTextViewText(R.id.title, r.title)
         show(R.id.repeat, r.repeat)
         show(R.id.nag, r.nag)
+        priority(r.priority)
+        show(R.id.tags, r.tags.isNotEmpty())
+        if (r.tags.isNotEmpty()) {
+            setTextViewText(R.id.tags, r.tags.joinToString(" ") { "#$it" })
+            setContentDescription(R.id.tags, r.tags.joinToString { "Tag $it" })
+        }
         tap(R.id.circle, WidgetLinks.complete(r.key))
         tap(R.id.row, WidgetLinks.task(r.id))
+    }
+
+    /**
+     * One view for each word, as their colours follow the theme (see `when_late`). The flag
+     * is read out for both: on a narrow widget the word can be squeezed out.
+     */
+    private fun RemoteViews.priority(p: String?) {
+        val own = p != null && p !in setOf("H", "M", "L")
+        show(R.id.flag, p != null)
+        show(R.id.priority_high, p == "H")
+        show(R.id.priority_medium, p == "M")
+        show(R.id.priority_low, p == "L")
+        show(R.id.priority_own, own)
+        if (p == null) return
+        val label = WidgetLabels.priority(p)
+        setImageViewResource(
+            R.id.flag,
+            when (p) {
+                "H" -> R.drawable.widget_flag_high
+                "M" -> R.drawable.widget_flag_medium
+                "L" -> R.drawable.widget_flag_low
+                else -> R.drawable.widget_flag_own
+            },
+        )
+        setContentDescription(R.id.flag, "Priority ${if (own) label else label.lowercase()}")
+        if (own) setTextViewText(R.id.priority_own, label)
     }
 
     protected fun color(id: Int) = context.getColor(id)
@@ -167,7 +199,8 @@ abstract class Rows(protected val context: Context) : RemoteViewsService.RemoteV
     override fun getViewAt(i: Int): RemoteViews =
         items.getOrNull(i)?.invoke() ?: views(R.layout.widget_note)
     override fun getLoadingView(): RemoteViews = views(R.layout.widget_note)
-    override fun getViewTypeCount() = 4
+    // A list's: header, heading, row and note, and Android's own for loading.
+    override fun getViewTypeCount() = 5
     override fun getItemId(i: Int) = i.toLong()
     override fun hasStableIds() = false
     override fun onCreate() {}
@@ -183,7 +216,10 @@ class ListRows(context: Context, private val widget: Int) : Rows(context) {
         return buildList {
             add(header(list.name, id))
             if (list.rows.isEmpty()) add(note("No tasks"))
-            list.rows.forEach { r -> add { row(r) } }
+            list.rows.forEach { r ->
+                if (r.head) add { heading(r.priority) }
+                add { row(r) }
+            }
             if (list.more) add(note("Open Velvet to see the rest"))
         }
     }
@@ -197,6 +233,10 @@ class ListRows(context: Context, private val widget: Int) : Rows(context) {
         }
     }
 
+    private fun heading(p: String?) = views(R.layout.widget_heading).apply {
+        setTextViewText(R.id.heading, WidgetLabels.priority(p))
+    }
+
     private fun row(r: WidgetData.Row) = views(R.layout.widget_row).apply {
         task(r)
         show(R.id.indent, r.sub)
@@ -204,7 +244,7 @@ class ListRows(context: Context, private val widget: Int) : Rows(context) {
         val label = WidgetLabels.whenLabel(r, today)
         val due = r.due?.let { WidgetLabels.due(it, today) }
         val late = if (r.at != null) r.at < Instant.now() else r.day != null && r.day < today
-        show(R.id.under, label != null || due != null || r.repeat)
+        show(R.id.under, label != null || due != null || r.repeat || r.priority != null || r.tags.isNotEmpty())
         // A colour resource follows the theme by itself; a colour value would not.
         show(R.id.when_label, label != null && !late)
         show(R.id.when_late, label != null && late)
@@ -273,7 +313,9 @@ class AgendaRows(context: Context) : Rows(context) {
                 past -> WidgetLabels.whenLabel(r, today)
                 else -> r.at?.let { WidgetLabels.time(it) }
             }
-            setTextViewText(R.id.under_text, listOfNotNull(time, r.list).joinToString(" \u00b7 "))
+            show(R.id.time, time != null)
+            setTextViewText(R.id.time, time)
+            setTextViewText(R.id.list, if (time != null) " \u00b7 ${r.list}" else r.list)
         }
 
     private fun nothing() = views(R.layout.widget_card).apply {
