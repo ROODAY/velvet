@@ -13,7 +13,6 @@ import { Icon } from "../app/Icon";
 import { useDragState } from "../dnd/DragState";
 import { SortableRow } from "../dnd/SortableRow";
 import { focusSidebar, requestFocus, useRestoreFocus } from "../keyboard/focus";
-import { isTaskGone } from "../lib/errorText";
 import { type ListName, listId } from "../lib/listKey";
 import { keyMove } from "../lib/moves";
 import { ListMenu, StarredMenu } from "../menus/ListMenu";
@@ -28,9 +27,9 @@ import { useRun } from "../state/useRun";
 import { CardSwitcher, CardTitleLink, followRename } from "./CardTitle";
 import { CompletedSection } from "./CompletedSection";
 import { DateHeading } from "./DateHeading";
-import { editPatch } from "./editPatch";
 import { EmptyState } from "./EmptyState";
 import { TaskEditor, type EditorValues, type SaveHow } from "./TaskEditor";
+import { useSaveEdit } from "./useSaveEdit";
 import { type RowActions, TaskRow } from "./TaskRow";
 import { rowHeight } from "./rowHeight";
 import { type Entry, VirtualRows } from "./VirtualRows";
@@ -145,6 +144,7 @@ type ContentProps = Props & { cid: string; card: RefObject<HTMLElement | null> }
 /** The card's header, tasks and editors. */
 const CardContent = memo(function CardContent({ title, addLabel, list, open, completed, starred = false, lists, today, tz, summary, page = false, starredSort, onMoveList, move, cid, card }: ContentProps) {
   const run = useRun();
+  const saveChanges = useSaveEdit(lists);
   const [editing, setEditing] = useState<Editing>(null);
   // Editors left with Enter whose save isn't done, newest first. One whose save failed stays, with its text.
   const [left, setLeft] = useState<NewEditor[]>([]);
@@ -245,7 +245,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
         [...titles].find((el) => el !== document.activeElement)?.focus();
       } else setEditing({ kind: "new", key: keySeq.current++, parent, list: v.list ?? undefined });
     }
-    const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred, repeat: v.repeat, nag: v.nag ?? undefined, priority: v.priority ?? undefined, tags: v.tags } });
+    const out = await run<CommandOutput>({ AddTask: { list: v.list ?? list, parent, title: v.title, details: v.details, when: v.when, deadline: v.deadline, starred: v.starred, repeat: v.repeat, nag: v.nag ?? undefined, priority: v.priority ?? undefined, tags: v.tags } });
     if (out === undefined) return false;
     await viewsLoaded(); // what was typed stays in view until the task's own row is there
     const created = typeof out === "object" && "Task" in out ? out.Task : null;
@@ -259,13 +259,11 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   };
 
   const saveEdit = async (item: TaskItem, v: EditorValues, base: EditorValues, how: SaveHow): Promise<boolean> => {
-    const patch = editPatch(v, base);
-    // Deleted meanwhile: the message says so, and there is nothing left to edit.
-    let gone = false;
-    if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } }, (e) => (gone = isTaskGone(e, item.id)))) === undefined && !gone) return false;
+    const saved = await saveChanges(item, v, base);
+    if (saved === "failed") return false;
     await viewsLoaded(); // closed sooner, the row would show the old values for a moment
     const justSaved = (e: NonNullable<Editing>) => e.kind === "edit" && e.id === item.id;
-    if (how === "subtask" && item.parent === null && !gone) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
+    if (how === "subtask" && item.parent === null && saved !== "gone") replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
     else closeIf(justSaved, item.id);
     return true;
   };
@@ -368,6 +366,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
       return (
         <TaskEditor
           isSubtask={parent !== null}
+          starred={starred && parent === null}
           pick={starred && parent === null ? { lists, first: chosen ?? list } : undefined}
           now={now}
           tz={tz}
@@ -381,7 +380,7 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
     }
     const { item, depth, subtasks, hasSubtasks, first } = e;
     if (editingId === item.id)
-      return <TaskEditor initial={item} isSubtask={depth === 1} hasSubtasks={hasSubtasks} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => closeIf((x) => x.kind === "edit" && x.id === item.id, item.id)} />;
+      return <TaskEditor initial={item} isSubtask={depth === 1} pick={{ lists, first: item.list }} hasSubtasks={hasSubtasks} now={now} tz={tz} onSave={(v, how, base) => saveEdit(item, v, base, how)} onCancel={() => closeIf((x) => x.kind === "edit" && x.id === item.id, item.id)} />;
     return (
       <Row
         item={item}

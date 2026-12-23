@@ -28,13 +28,15 @@ import { TagChip } from "./TagChip";
 export type SaveHow = "close" | "chain" | "subtask";
 
 /** `list` is the one chosen from `lists`, or null when the editor offers none. */
-export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null; priority: string | null; tags: string[] };
+export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null; starred: boolean; priority: string | null; tags: string[] };
 
 type Props = {
   /** The task being edited; absent when adding. */
   initial?: TaskItem;
   isSubtask: boolean;
-  /** The lists to offer for a new task (adding from Starred), and the one chosen at first. */
+  /** A new task starts starred (adding from Starred). */
+  starred?: boolean;
+  /** The lists to offer (editing a task, or adding from Starred), and the one chosen at first. */
   pick?: { lists: ListName[]; first: ListKey };
   /** The task has subtasks (open or completed), which stops it repeating. */
   hasSubtasks?: boolean;
@@ -70,7 +72,7 @@ const PRIORITY_CHOICES: [string | null, string][] = [[null, "None"], ...[...PRIO
 const circleSx = { width: 20, height: 20, mt: 0.25, borderRadius: "50%", border: "2px solid", borderColor: "text.secondary", flexShrink: 0, boxSizing: "border-box" } as const;
 
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
-export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
+export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
   const [opened] = useState<Omit<EditorValues, "tags">>(() => ({
     title: initial?.title ?? "",
@@ -80,6 +82,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     repeat: initial?.repeat ?? null,
     nag: initial?.nag ?? null,
     list: pick?.first ?? null,
+    starred: initial?.starred ?? starred,
     priority: initial?.priority ?? null,
   }));
   const [draft, setDraft] = useState(opened);
@@ -318,6 +321,18 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
               </Select>
             )}
             <Box sx={{ flex: 1 }} />
+            <IconButton
+              size="small"
+              aria-label="Star task"
+              aria-pressed={values.starred}
+              onClick={() => {
+                set({ starred: !values.starred });
+                titleInput.current?.focus(); // so Enter still saves
+              }}
+              sx={{ p: 0.5, color: values.starred ? "primary.main" : undefined }}
+            >
+              <Icon name="star" fill={values.starred} size={18} />
+            </IconButton>
             {textLine ? (
               // A repeat Velvet can't edit (Taskwarrior's `every monday`): a line instead of the editor control.
               <Typography variant="caption" color="text.secondary" data-testid="repeat-text">
