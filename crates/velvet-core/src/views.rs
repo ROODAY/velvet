@@ -179,13 +179,16 @@ pub(crate) fn later_instances(index: &Index, id: TaskId) -> impl Iterator<Item =
     std::iter::successors(next(id), move |t| next(t.id))
 }
 
+/// Whether `t` is open and has a next occurrence.
+pub(crate) fn repeats(t: &TaskRecord) -> bool {
+    t.status == TaskStatus::Open && t.iter.is_some()
+}
+
 /// An open instance the series has moved past: one device un-completed it while
 /// another completed later ones. Only the last one counts. A task un-completed
 /// as a one-off (it no longer repeats) is not part of the series.
 pub(crate) fn superseded(index: &Index, t: &TaskRecord) -> bool {
-    t.status == TaskStatus::Open
-        && t.iter.is_some()
-        && later_instances(index, t.id).any(|l| l.status != TaskStatus::Deleted)
+    repeats(t) && later_instances(index, t.id).any(|l| l.status != TaskStatus::Deleted)
 }
 
 /// The tasks with subtasks, and how many of each one's are open. Counted as
@@ -856,6 +859,7 @@ mod tests {
             entry: None,
             completed_at: None,
             completed_with: None,
+            series_end: None,
             google_id: None,
             nag: None,
             priority: None,

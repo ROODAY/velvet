@@ -20,7 +20,8 @@ use velvet_core::sync::SyncConfig;
 use velvet_core::test_support::{Account, VelvetServer, spawn_velvet_server};
 use velvet_core::views::{list_view, lists, reminders, starred_view, task};
 use velvet_core::{
-    Freq, ListKey, NewTask, RepeatEnd, RepeatRule, TaskId, TaskItem, TaskPatch, TaskStatus, When,
+    Freq, ListKey, MoveTo, NewTask, RepeatEnd, RepeatRule, TaskId, TaskItem, TaskPatch, TaskStatus,
+    When,
 };
 
 const TZ: chrono_tz::Tz = chrono_tz::UTC;
@@ -535,8 +536,9 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
     // edits, so a third device's edit in between can win over a date picked twice.
     let mut picked: HashSet<(TaskId, i64)> = HashSet::new();
     // The steps that complete or reopen, and which of them each device (and the
-    // server, last) has seen: a delete only ends what its device knew about.
+    // server, last) has seen: a delete doesn't end what was reopened unseen.
     let mut moves: HashSet<usize> = HashSet::new();
+    let mut completes: HashSet<usize> = HashSet::new();
     let mut seen: Vec<HashSet<usize>> = vec![HashSet::new(); 4];
     let mut seen_by_delete = None;
     for step in 0..20 {
@@ -554,6 +556,7 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
             (0..=4, Some(id)) => {
                 let next = d.store.complete(id).await.unwrap();
                 set.remove(&id);
+                completes.insert(step);
                 moves.insert(step);
                 seen[i].insert(step);
                 if let Some(next) = next {
@@ -628,7 +631,8 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
             _ => {}
         }
     }
-    for _ in 0..2 {
+    // The third round sends what the second made a device delete after its sync.
+    for _ in 0..3 {
         for d in devices.iter_mut() {
             d.sync().await;
         }
@@ -648,8 +652,9 @@ async fn random_run(srv: &VelvetServer, seed_n: u64) -> (Vec<String>, Vec<String
     if shown.len() > 1 {
         wrong.push(format!("{} open tasks", shown.len()));
     }
-    // See `deleting_and_completing_one_occurrence` for the exception.
-    if seen_by_delete.is_some_and(|seen| moves.is_subset(&seen)) && !shown.is_empty() {
+    if seen_by_delete.is_some_and(|seen| moves.is_subset(&(&seen | &completes)))
+        && !shown.is_empty()
+    {
         wrong.push("a deleted series is back".to_string());
     }
     // Missed or not, it is never a whole interval behind.
@@ -717,7 +722,7 @@ async fn random_edits_on_three_devices() {
 }
 
 /// One device deletes the task, another completes it before they sync: the
-/// series goes on with the next occurrence, whichever came first.
+/// series ends, whichever came first.
 #[tokio::test]
 async fn deleting_and_completing_one_occurrence() {
     let Some(srv) = spawn_velvet_server() else {
@@ -733,7 +738,139 @@ async fn deleting_and_completing_one_occurrence() {
             if !delete_first {
                 a.store.delete_task(id).await.unwrap();
             }
+            assert_eq!(settle(&mut a, &mut b, b_first).await, []);
+            assert_eq!(a.status(next), Some(TaskStatus::Deleted));
+        }
+    }
+}
+
+/// The other device was further on: what it completed stays completed.
+#[tokio::test]
+async fn deleting_a_repeat_completed_twice_elsewhere() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        let (mut a, mut b, id) = pair(&srv).await;
+        a.store.delete_task(id).await.unwrap();
+        let second = b.complete(id).await;
+        let third = b.complete(second).await;
+        assert_eq!(settle(&mut a, &mut b, b_first).await, []);
+        assert_eq!(a.status(second), Some(TaskStatus::Completed));
+        assert_eq!(a.status(third), Some(TaskStatus::Deleted));
+    }
+}
+
+/// Removing a completed occurrence doesn't end the series.
+#[tokio::test]
+async fn deleting_a_completed_occurrence() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        let (mut a, mut b, id) = pair(&srv).await;
+        let next = b.complete(id).await;
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+        a.store.delete_task(id).await.unwrap();
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+        let third = b.complete(next).await;
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [third]);
+    }
+}
+
+/// An undone delete ends nothing, whether or not it was sent.
+#[tokio::test]
+async fn undoing_the_delete_of_a_repeat() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        for sent in [false, true] {
+            let (mut a, mut b, id) = pair(&srv).await;
+            a.store.delete_task(id).await.unwrap();
+            if sent {
+                a.sync().await;
+            }
+            assert!(a.store.undo().await.unwrap());
+            if sent {
+                a.sync().await;
+            }
+            let next = b.complete(id).await;
             assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
         }
+    }
+}
+
+/// Whoever reopens a task of a series that was deleted, and lets it repeat
+/// again, keeps it.
+#[tokio::test]
+async fn a_deleted_repeat_brought_back_stays() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let repeats = || TaskPatch {
+        repeat: Some(Some(daily())),
+        ..Default::default()
+    };
+    for b_first in [false, true] {
+        for reopen_second in [false, true] {
+            let (mut a, mut b, id) = pair(&srv).await;
+            a.store.delete_task(id).await.unwrap();
+            let mut back = id;
+            let second = b.complete(id).await;
+            if reopen_second {
+                b.complete(second).await;
+                back = second;
+            }
+            assert_eq!(settle(&mut a, &mut b, b_first).await, []);
+
+            b.store.uncomplete(back).await.unwrap();
+            assert_eq!(settle(&mut a, &mut b, b_first).await, [back]);
+            b.store.update_task(back, repeats()).await.unwrap();
+            assert_eq!(settle(&mut a, &mut b, b_first).await, [back]);
+            let next = b.complete(back).await;
+            assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+        }
+    }
+}
+
+/// The delete lost to a later reopening: the task is there, and goes on when
+/// it is completed.
+#[tokio::test]
+async fn a_repeat_reopened_after_the_delete_goes_on() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        let (mut a, mut b, id) = pair(&srv).await;
+        a.store.delete_task(id).await.unwrap();
+        b.complete(id).await;
+        b.store.uncomplete(id).await.unwrap();
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [id]);
+        let next = a.complete(id).await;
+        assert_eq!(settle(&mut a, &mut b, b_first).await, [next]);
+    }
+}
+
+/// Deleting a list ends the repeats in it.
+#[tokio::test]
+async fn deleting_the_list_of_a_repeat_completed_elsewhere() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    for b_first in [false, true] {
+        let (mut a, mut b, id) = pair(&srv).await;
+        let list = a.store.create_list("Home").await.unwrap();
+        let to = MoveTo {
+            list: list.clone(),
+            parent: None,
+            after: None,
+        };
+        a.store.move_task(id, to).await.unwrap();
+        settle(&mut a, &mut b, b_first).await;
+        a.store.delete_list(&list).await.unwrap();
+        let next = b.complete(id).await;
+        settle(&mut a, &mut b, b_first).await;
+        assert_eq!(a.status(next), Some(TaskStatus::Deleted));
     }
 }

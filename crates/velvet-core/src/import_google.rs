@@ -384,6 +384,7 @@ impl<S: Storage> Store<S> {
                     entry: Some(p.created.unwrap_or(now)),
                     completed_at: None,
                     completed_with: None,
+                    series_end: None,
                     google_id: None,
                     nag: None,
                     priority: None,

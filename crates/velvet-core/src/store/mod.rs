@@ -274,7 +274,7 @@ impl<S: Storage> Store<S> {
         if synced.is_ok() && self.seen.idle_sync.load(Ordering::Relaxed) && !self.migrate_due {
             // Nothing was stored, so the index is still right.
             return Ok(SyncOutcome {
-                changed: false,
+                changed: self.end_deleted_series().await?,
                 sent: false,
             });
         }
@@ -308,6 +308,7 @@ impl<S: Storage> Store<S> {
         // The sync went through, and so did what it pulled: from here on
         // this device only reads.
         self.ensure_writable()?;
+        self.end_deleted_series().await?;
         Ok(SyncOutcome {
             changed: self.index != before,
             sent: pending > 0,

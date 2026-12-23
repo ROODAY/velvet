@@ -328,6 +328,7 @@ mod tests {
             entry: None,
             completed_at: None,
             completed_with: None,
+            series_end: None,
             google_id: None,
             nag: None,
             priority: None,
