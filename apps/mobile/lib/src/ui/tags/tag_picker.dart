@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/engine.dart';
@@ -93,74 +95,85 @@ class _TagPickerState extends State<_TagPicker> {
     final tags = pickerTags(_all, widget.own, name);
     final isNew = name.isNotEmpty && !tags.contains(name);
     final refused = isNew ? _check(name).$2 : null;
+    final edit = ListTile(
+      leading: const Icon(Icons.edit_outlined),
+      title: const Text('Edit tags'),
+      onTap: () => Navigator.of(context).pop(true),
+    );
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      // One height, so the sheet stays put while typing.
+      // One height, so the sheet stays put while typing; all there is on a
+      // short screen.
       child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.6,
+        height: math.max(MediaQuery.sizeOf(context).height * 0.6, 360),
         child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: TextField(
-                  controller: _field,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  inputFormatters: [tagFormatter],
-                  textInputAction: TextInputAction.done,
-                  onChanged: (_) => setState(() {}),
-                  // Without this Enter would close the keyboard.
-                  onEditingComplete: () {},
-                  onSubmitted: (_) => _submit(tags, name),
-                  decoration: const InputDecoration(
-                    icon: Icon(Icons.search),
-                    hintText: 'Search or create tags',
-                    border: InputBorder.none,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              // Over the keyboard in landscape there is room for little more than
+              // the field: "Edit tags" then scrolls with the tags.
+              final tight =
+                  box.maxHeight < MediaQuery.textScalerOf(context).scale(240);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: TextField(
+                      controller: _field,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      inputFormatters: [tagFormatter],
+                      textInputAction: TextInputAction.done,
+                      onChanged: (_) => setState(() {}),
+                      // Without this Enter would close the keyboard.
+                      onEditingComplete: () {},
+                      onSubmitted: (_) => _submit(tags, name),
+                      decoration: const InputDecoration(
+                        icon: Icon(Icons.search),
+                        hintText: 'Search or create tags',
+                        border: InputBorder.none,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView(
-                  padding: EdgeInsets.zero,
-                  children: [
-                    for (final tag in tags)
-                      CheckboxListTile(
-                        key: ValueKey(tag),
-                        controlAffinity: ListTileControlAffinity.leading,
-                        title: Text('#$tag', semanticsLabel: 'Tag $tag'),
-                        value: widget.ticked.contains(tag),
-                        onChanged: (on) => _set(tag, on!),
-                      ),
-                    if (isNew && refused == null)
-                      ListTile(
-                        leading: const Icon(Icons.add),
-                        title: Text('Create #$name'),
-                        onTap: () => _submit(tags, name),
-                      ),
-                    if (refused != null || (name.isEmpty && tags.isEmpty))
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(
-                          refused ?? 'No tags yet. Type a name to create one.',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: s.onSurfaceVariant,
+                  const Divider(height: 1),
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      children: [
+                        for (final tag in tags)
+                          CheckboxListTile(
+                            key: ValueKey(tag),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: Text('#$tag', semanticsLabel: 'Tag $tag'),
+                            value: widget.ticked.contains(tag),
+                            onChanged: (on) => _set(tag, on!),
                           ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.edit_outlined),
-                title: const Text('Edit tags'),
-                onTap: () => Navigator.of(context).pop(true),
-              ),
-            ],
+                        if (isNew && refused == null)
+                          ListTile(
+                            leading: const Icon(Icons.add),
+                            title: Text('Create #$name'),
+                            onTap: () => _submit(tags, name),
+                          ),
+                        if (refused != null || (name.isEmpty && tags.isEmpty))
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              refused ??
+                                  'No tags yet. Type a name to create one.',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: s.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        if (tight) ...[const Divider(height: 1), edit],
+                      ],
+                    ),
+                  ),
+                  if (!tight) ...[const Divider(height: 1), edit],
+                ],
+              );
+            },
           ),
         ),
       ),

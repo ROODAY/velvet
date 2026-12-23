@@ -250,6 +250,38 @@ void main() {
     expect(find.text('Search details too'), findsNothing);
   });
 
+  testWidgets("the last row's highlight keeps in the card's corners", (
+    tester,
+  ) async {
+    await _open(tester, _engine()..searchResult = _found());
+    await _type(tester, 'milk');
+    // Where the ink of the row with [title] shows, from the card's edges.
+    (Path, Size) ink(String title) {
+      final material = find
+          .ancestor(of: find.text(title), matching: find.byType(Material))
+          .first;
+      final clip = tester.widget<ClipPath>(
+        find.descendant(of: material, matching: find.byType(ClipPath)).first,
+      );
+      final size = tester.getSize(material);
+      return (
+        clip.clipBehavior == Clip.none
+            ? (Path()..addRect(Offset.zero & size))
+            : clip.clipper!.getClip(size),
+        size,
+      );
+    }
+
+    final (last, size) = ink('Oat milk');
+    expect(last.contains(const Offset(1, 1)), isTrue);
+    // 12 above the card's end, where its corner is 5 wide.
+    expect(last.contains(Offset(1, size.height - 13)), isFalse);
+    expect(last.contains(Offset(size.width - 1, size.height - 13)), isFalse);
+    expect(last.contains(Offset(7, size.height - 13)), isTrue);
+    final (first, firstSize) = ink('Milk run');
+    expect(first.contains(Offset(1, firstSize.height - 1)), isTrue);
+  });
+
   testWidgets('clearing the field clears the results', (tester) async {
     final engine = _engine()..searchResult = _found();
     await _open(tester, engine);

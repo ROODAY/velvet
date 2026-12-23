@@ -710,28 +710,33 @@ class _Results extends StatelessWidget {
           color: color,
           borderRadius: BorderRadius.circular(28),
         ),
-        sliver: SliverPadding(
-          padding: const EdgeInsets.only(bottom: 12),
-          sliver: SliverList.builder(
-            itemCount: hits.length + 1,
-            // A row keeps its state when it moves.
-            findChildIndexCallback: (k) =>
-                k is ValueKey ? index[k.value] : null,
-            itemBuilder: (context, i) {
-              if (i == 0) return _GroupHeader(group);
-              final h = hits[i - 1];
-              return Material(
-                key: ValueKey(h.task.id),
-                type: MaterialType.transparency,
+        sliver: SliverList.builder(
+          itemCount: hits.length + 1,
+          // A row keeps its state when it moves.
+          findChildIndexCallback: (k) => k is ValueKey ? index[k.value] : null,
+          itemBuilder: (context, i) {
+            if (i == 0) return _GroupHeader(group);
+            final h = hits[i - 1];
+            // The last one ends the card: its ink keeps in the corners.
+            final last = i == hits.length;
+            return Material(
+              key: ValueKey(h.task.id),
+              type: MaterialType.transparency,
+              borderRadius: last
+                  ? const BorderRadius.vertical(bottom: Radius.circular(28))
+                  : null,
+              clipBehavior: last ? Clip.antiAlias : Clip.none,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: last ? 12 : 0),
                 child: TaskRow(
                   h.task,
                   parentTitle: h.parentTitle,
                   openSubtasks: h.openSubtasks,
                   held: held.contains(h.task.id),
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
       ),
     );

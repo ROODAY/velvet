@@ -98,8 +98,11 @@ why. "Deliberate" means we chose it; "cost" means not worth the effort now.
 
 - List: as Google's (the list's name opens a chooser, "+", the circle completes, a row opens the task). Velvet's also
   shows the date, and subtasks under their parent; the star shows only on starred tasks and can't be tapped. Deliberate.
+  Priority and tags are on the line under the title; without room the tags are cut first, then the priority's word, and
+  the flag stays. A list sorted by priority has its headings (0.13.0).
 - Agenda: Google Tasks has none. It follows Google Calendar's schedule widget, with Velvet's Agenda in it: past tasks are
   listed one by one, the circle completes, and a repeat shows only its current occurrence. Velvet's own (0.12.0).
+  Priority and tags as in the List widget (0.13.0).
 - New task: opens the add sheet in the app, on My Tasks.
 
 ## Not in scope for phase 3

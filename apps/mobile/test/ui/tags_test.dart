@@ -203,6 +203,15 @@ Future<void> _rename(WidgetTester tester, String tag, String to) async {
   await _tap(tester, find.widgetWithText(TextButton, 'Rename'));
 }
 
+/// A phone on its side, the keyboard open.
+void _landscape(WidgetTester tester, double textScale) {
+  tester.view.physicalSize = const Size(800, 360) * 3;
+  tester.view.padding = const FakeViewPadding(top: 24 * 3);
+  tester.view.viewInsets = const FakeViewPadding(bottom: 200 * 3);
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  addTearDown(tester.platformDispatcher.clearAllTestValues);
+}
+
 /// Leaves the app and comes back, which saves the page's draft.
 Future<void> _away(WidgetTester tester) async {
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -405,6 +414,38 @@ void main() {
       await _back(tester);
       expect(engine.byTask['Buy'], ['home', 'phone', 'work']);
     });
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('works in landscape over the keyboard, text at $scale', (
+        tester,
+      ) async {
+        final engine = _TagEngine({
+          'Buy': [],
+          'Call': ['errand', 'home', 'phone', 'work'],
+        })..refusedTags = {'TODO'};
+        await _pump(tester, engine);
+        await _openPicker(tester, 'Buy');
+        _landscape(tester, scale);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await _type(tester, 'TODO');
+        expect(find.text("A tag can't be that.").hitTestable(), findsOneWidget);
+        await _type(tester, 'new');
+        await _tap(tester, find.text('Create #new').hitTestable());
+        expect(_row('errand').hitTestable(), findsOneWidget);
+        final list = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(ListView),
+        );
+        await tester.dragUntilVisible(
+          find.text('Edit tags').hitTestable(),
+          list,
+          const Offset(0, -30),
+        );
+        expect(find.text('Edit tags').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('fits above the keyboard with large text', (tester) async {
       final engine = _TagEngine({
@@ -623,6 +664,27 @@ void main() {
       expect(find.text("A tag can't be that."), findsOneWidget);
       expect(engine.commands, isEmpty);
     });
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('its dialog works in landscape, text at $scale', (
+        tester,
+      ) async {
+        final engine = _TagEngine({
+          'Buy': ['errand'],
+        });
+        await _pump(tester, engine);
+        await open(tester);
+        await _tap(tester, find.byTooltip('Rename errand'));
+        _landscape(tester, scale);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Cancel').hitTestable(), findsOneWidget);
+        await tester.enterText(find.byType(TextField).last, 'shop');
+        await tester.pumpAndSettle();
+        await _tap(tester, find.text('Rename').hitTestable());
+        expect(engine.byTask['Buy'], ['shop']);
+      });
+    }
 
     testWidgets('asks to merge into a tag that exists', (tester) async {
       final engine = _TagEngine({

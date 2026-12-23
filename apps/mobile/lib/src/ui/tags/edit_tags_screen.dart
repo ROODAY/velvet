@@ -254,6 +254,8 @@ class _RenameDialogState extends State<_RenameDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      // In landscape the keyboard leaves little room.
+      scrollable: true,
       title: const Text('Rename tag'),
       content: TextField(
         controller: _name,

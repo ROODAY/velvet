@@ -179,6 +179,24 @@ void main() {
     expect(find.text('A repeating task can\'t have subtasks.'), findsOneWidget);
   });
 
+  testWidgets('rename_list_works_in_landscape', (tester) async {
+    final engine = _setup();
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename list'));
+    await tester.pumpAndSettle();
+    // A phone on its side, the keyboard open.
+    tester.view.devicePixelRatio = 3;
+    tester.view.physicalSize = const Size(800, 360) * 3;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200 * 3);
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Rename').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Cancel').hitTestable());
+  });
+
   testWidgets('rename_list_duplicate_shows_error', (tester) async {
     final engine = _setup();
     await pumpVelvet(tester, engine);

@@ -54,6 +54,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   int? _nag;
   String? _priority;
 
+  /// The priority as the engine has it. The page follows it (another device's
+  /// change) unless the draft has another.
+  String? _savedPriority;
+
   /// The task's tags as the engine has them, and what the draft adds and
   /// removes: a tag renamed or deleted while the page is open, or changed on
   /// another device, is then neither shown nor written back.
@@ -109,10 +113,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _deadline = t?.deadline;
     _repeat = t?.repeat;
     _nag = t?.nag;
-    _priority = t?.priority;
+    _priority = _savedPriority = t?.priority;
     _starred = t?.starred ?? false;
     _savedTags = t?.tags ?? const [];
-    final views = _scope!.views..addListener(_readTags);
+    final views = _scope!.views..addListener(_readSaved);
     _tagSub = views.tagChanges.listen(_tagChanged);
   }
 
@@ -136,16 +140,23 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   }
 
   /// The engine changed. While a save is under way it may not have it yet.
-  void _readTags() {
+  void _readSaved() {
     if (!mounted || _sending > 0) return;
-    List<String>? tags;
+    final TaskItemDto? saved;
     try {
-      tags = _scope!.engine.task(widget.id)?.tags;
+      saved = _scope!.engine.task(widget.id);
     } on VelvetException {
       return;
     }
-    if (tags == null || listEquals(tags, _savedTags)) return;
-    _setTags(() => _savedTags = tags!);
+    if (saved == null) return;
+    final TaskItemDto(:priority, :tags) = saved;
+    if (priority != _savedPriority) {
+      setState(() {
+        if (_priority == _savedPriority) _priority = priority;
+        _savedPriority = priority;
+      });
+    }
+    if (!listEquals(tags, _savedTags)) _setTags(() => _savedTags = tags);
   }
 
   void _tagChanged(TagChange change) {
@@ -197,6 +208,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     // change). A failure puts the old base back.
     final before = _base!;
     final (tags, added, removed) = (_savedTags, _addTags, _removeTags);
+    final priority = _savedPriority;
+    _savedPriority = _priority;
     _base = _asSaved(before, patch);
     _savedTags = _tags;
     _addTags = {};
@@ -211,6 +224,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         if (out == null) {
           _base = before;
           _savedTags = tags;
+          _savedPriority = priority;
           // What was changed since goes over what was sent.
           final since = _addTags;
           _addTags = {...added.difference(_removeTags), ...since};
@@ -219,7 +233,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
         } else {
           _forgetFailure();
         }
-        _readTags();
+        _readSaved();
       }),
     );
   }
@@ -240,7 +254,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     repeat: _repeat,
     next: b.next,
     nag: _nag,
-    priority: _priority,
+    priority: b.priority,
     tags: b.tags,
     created: b.created,
   );
@@ -248,7 +262,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _scope?.views.removeListener(_readTags);
+    _scope?.views.removeListener(_readSaved);
     _tagSub?.cancel();
     _saveInBackground();
     _tagsChanged.dispose();
@@ -298,7 +312,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           ? const PatchRepeat.clear()
           : PatchRepeat.set_(_repeat!),
       nag: patchNag(b.nag, _nag),
-      priority: _priority == b.priority
+      priority: _priority == _savedPriority
           ? const PatchPriority.keep()
           : _priority == null
           ? const PatchPriority.clear()
@@ -471,7 +485,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
       _base = saved;
       _addTags.removeAll(patch.addTags);
       _removeTags.removeAll(patch.removeTags);
-      _readTags();
+      _readSaved();
     }
     await context.push('/tags');
   }

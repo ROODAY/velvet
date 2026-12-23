@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velvet/src/core/engine.dart';
@@ -258,11 +260,20 @@ void main() {
       expect((engine as FakeEngineApi).commands, isEmpty);
     });
 
-    testWidgets('both sort sheets offer it', (tester) async {
+    testWidgets('both sort sheets offer it, after Deadline', (tester) async {
       final engine = _engine([node(item('a'))]);
       await pumpVelvet(tester, engine);
+      void inOrder() {
+        final tops = [
+          for (final label in ['Deadline', 'Priority', 'Title'])
+            tester.getTopLeft(find.text(label)).dy,
+        ];
+        expect(tops, [...tops]..sort());
+      }
+
       await tester.tap(find.byTooltip('Change sort order'));
       await tester.pumpAndSettle();
+      inOrder();
       await tester.tap(find.text('Priority'));
       await tester.pumpAndSettle();
       expect(
@@ -273,6 +284,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Change sort order'));
       await tester.pumpAndSettle();
+      inOrder();
       await tester.tap(find.text('Priority'));
       await tester.pumpAndSettle();
       expect(
@@ -286,6 +298,71 @@ void main() {
     Finder choice(String label) => find.widgetWithText(ChoiceChip, label);
     bool selected(WidgetTester tester, Finder f) =>
         tester.widget<ChoiceChip>(f).selected;
+
+    testWidgets("follows another device's change", (tester) async {
+      final engine = _engine([node(item('Buy', priority: 'H'))]);
+      final app = await pumpVelvet(tester, engine);
+      await _open(tester, 'Buy');
+      engine.tasks['Buy'] = item('Buy', priority: 'L');
+      app.views.refresh();
+      await tester.pumpAndSettle();
+      expect(selected(tester, choice('Low')), isTrue);
+      // The value it had before is a change again.
+      await _choose(tester, choice('High'));
+      await _back(tester);
+      expect(_patches(engine).single.priority, const PatchPriority.set_('H'));
+    });
+
+    testWidgets("keeps the choice made here over another device's", (
+      tester,
+    ) async {
+      final engine = _engine([node(item('Buy', priority: 'H'))]);
+      final app = await pumpVelvet(tester, engine);
+      await _open(tester, 'Buy');
+      await _choose(tester, choice('Medium'));
+      engine.tasks['Buy'] = item('Buy');
+      app.views.refresh();
+      await tester.pumpAndSettle();
+      expect(selected(tester, choice('Medium')), isTrue);
+      // Set there too: nothing left to save.
+      engine.tasks['Buy'] = item('Buy', priority: 'M');
+      app.views.refresh();
+      await tester.pumpAndSettle();
+      await _back(tester);
+      expect(_patches(engine), isEmpty);
+    });
+
+    testWidgets('a change saved in the background, then set back', (
+      tester,
+    ) async {
+      final engine = _engine([node(item('Buy', priority: 'H'))]);
+      await pumpVelvet(tester, engine);
+      await _open(tester, 'Buy');
+      await _choose(tester, choice('Low'));
+      for (final fails in [true, false]) {
+        if (fails) engine.failNextRaw = StateError('boom');
+        final gate = engine.execGate = Completer<void>();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        if (!fails) engine.tasks['Buy'] = item('Buy', priority: 'L');
+        gate.complete();
+        engine.execGate = null;
+        await tester.pumpAndSettle();
+        expect(selected(tester, choice('Low')), isTrue);
+      }
+      await _choose(tester, choice('High'));
+      await _back(tester);
+      expect(
+        [for (final p in _patches(engine)) p.priority],
+        [
+          for (final p in ['L', 'L', 'H']) PatchPriority.set_(p),
+        ],
+      );
+    });
 
     testWidgets('sets a priority, and nothing else', (tester) async {
       final engine = _engine([node(item('Buy'))]);
