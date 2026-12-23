@@ -17,7 +17,7 @@ import { isTaskGone } from "../lib/errorText";
 import { type ListName, listId } from "../lib/listKey";
 import { keyMove } from "../lib/moves";
 import { ListMenu, StarredMenu } from "../menus/ListMenu";
-import { type Held, idsOf, withHeld } from "../motion/held";
+import { type Held, idsOf, withEdited, withHeld } from "../motion/held";
 import { useHeldStore } from "../motion/HeldProvider";
 import { useFlip } from "../motion/useFlip";
 import { clearOpenRequest, useOpenRequest, type OpenRequest } from "../reminders/openTask";
@@ -160,17 +160,17 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
   // with the rows drawn last time. `open` itself stays what the keyboard, the tab stop and the count go by.
   // Only the holds that touch this card's rows draw it again (`HeldStore.select`).
   const store = useHeldStore();
-  // Starred also keeps the task being edited when it isn't starred any more: what was typed in it isn't lost.
+  // The task being edited stays too when it leaves the list (another device completed, moved or deleted it, or it isn't
+  // starred any more): what was typed in it isn't lost.
   const [merged, setMerged] = useState(() => ({ open, held: store.get(), edited: null as string | null, rows: withHeld(store.lastRows.get(cid) ?? [], open, store.get()) }));
   const prevIds = useMemo(() => idsOf(merged.rows), [merged.rows]);
   const openIds = useMemo(() => idsOf(open), [open]);
   const selected = useRef<ReadonlyMap<string, Held>>(merged.held);
   const held = useSyncExternalStore(store.subscribe, () => (selected.current = store.select(prevIds, openIds, selected.current)));
   let rows = merged.rows;
-  const edited = starred && editing?.kind === "edit" ? editing.id : null;
+  const edited = editing?.kind === "edit" ? editing.id : null;
   if (merged.open !== open || merged.held !== held || merged.edited !== edited) {
-    const item = merged.rows.find((n) => n.task.id === edited)?.task;
-    rows = withHeld(merged.rows, open, item ? new Map(held).set(item.id, { item, until: 0, successor: null }) : held);
+    rows = withHeld(merged.rows, open, withEdited(held, merged.rows, edited));
     setMerged({ open, held, edited, rows });
   }
   useLayoutEffect(() => {
