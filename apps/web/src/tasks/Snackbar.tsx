@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Button, Snackbar as MuiSnackbar, SnackbarContent } from "@mui/material";
 import { useEngine } from "../state/EngineProvider";
 import { undoLast } from "../state/undo";
@@ -10,6 +11,7 @@ type ShowSnack = (message: string, opts?: { undo?: boolean; onUndone?(): void })
 const SnackContext = createContext<ShowSnack | null>(null);
 const HideUndoContext = createContext<(() => void) | null>(null);
 const UndoContext = createContext<((done?: string) => void) | null>(null);
+const HostContext = createContext<((el: HTMLElement | null) => void) | null>(null);
 
 const AUTO_HIDE_MS = 5000;
 /** For a long message (what a key change left out): time to read it. */
@@ -39,9 +41,20 @@ export function useUndo(): (done?: string) => void {
   return undo;
 }
 
+/**
+ * A ref for a dialog that shows messages with Undo while it is open: the snackbar is drawn in it. Elsewhere on the page,
+ * the keyboard and a screen reader can't reach it behind the dialog.
+ */
+export function useSnackHost(): (el: HTMLElement | null) => void {
+  const host = useContext(HostContext);
+  if (!host) throw new Error("useSnackHost must be used inside SnackProvider");
+  return host;
+}
+
 export function SnackProvider({ children }: { children: ReactNode }) {
   const engine = useEngine();
   const [toast, setToast] = useState<Toast | null>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
 
   /** The newest command's, until the next one (`hideUndo`): Ctrl+Z works after the snackbar has gone. */
   const onUndone = useRef<(() => void) | undefined>(undefined);
@@ -65,41 +78,46 @@ export function SnackProvider({ children }: { children: ReactNode }) {
     [engine, show, hideUndo],
   );
 
+  const snackbar = (
+    <MuiSnackbar
+      // A new id remounts the snackbar so its timer restarts for the replacement message.
+      key={toast?.id}
+      open={toast?.open ?? false}
+      autoHideDuration={(toast?.message.length ?? 0) > 100 ? LONG_AUTO_HIDE_MS : AUTO_HIDE_MS}
+      onClose={(_e, reason) => {
+        if (reason !== "clickaway") close();
+      }}
+      anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+    >
+      <SnackbarContent
+        data-testid="snackbar"
+        // Clicking the snackbar (Undo) is not a click outside an open inline editor.
+        data-keep-editor=""
+        message={toast?.message}
+        action={
+          toast?.undo ? (
+            // While it fades out, a second click would undo an older command.
+            <Button size="small" onClick={() => toast.open && undo()} sx={(t) => ({ color: t.palette.mode === "dark" ? "#6d28d9" : "#a78bfa", textTransform: "none", fontWeight: 500 })}>
+              Undo
+            </Button>
+          ) : undefined
+        }
+        sx={(t) => ({
+          bgcolor: t.palette.mode === "dark" ? "#e3e3e3" : "#303030",
+          color: t.palette.mode === "dark" ? "#1f1f1f" : "#f2f2f2",
+          boxShadow: t.shadows[6],
+        })}
+      />
+    </MuiSnackbar>
+  );
   return (
     <SnackContext value={show}>
       <HideUndoContext value={hideUndo}>
-        <UndoContext value={undo}>{children}</UndoContext>
+        <UndoContext value={undo}>
+          <HostContext value={setHost}>{children}</HostContext>
+        </UndoContext>
       </HideUndoContext>
-      <MuiSnackbar
-        // A new id remounts the snackbar so its timer restarts for the replacement message.
-        key={toast?.id}
-        open={toast?.open ?? false}
-        autoHideDuration={(toast?.message.length ?? 0) > 100 ? LONG_AUTO_HIDE_MS : AUTO_HIDE_MS}
-        onClose={(_e, reason) => {
-          if (reason !== "clickaway") close();
-        }}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-      >
-        <SnackbarContent
-          data-testid="snackbar"
-          // Clicking the snackbar (Undo) is not a click outside an open inline editor.
-          data-keep-editor=""
-          message={toast?.message}
-          action={
-            toast?.undo ? (
-              // While it fades out, a second click would undo an older command.
-              <Button size="small" onClick={() => toast.open && undo()} sx={(t) => ({ color: t.palette.mode === "dark" ? "#6d28d9" : "#a78bfa", textTransform: "none", fontWeight: 500 })}>
-                Undo
-              </Button>
-            ) : undefined
-          }
-          sx={(t) => ({
-            bgcolor: t.palette.mode === "dark" ? "#e3e3e3" : "#303030",
-            color: t.palette.mode === "dark" ? "#1f1f1f" : "#f2f2f2",
-            boxShadow: t.shadows[6],
-          })}
-        />
-      </MuiSnackbar>
+      {host ? createPortal(snackbar, host) : snackbar}
     </SnackContext>
   );
 }

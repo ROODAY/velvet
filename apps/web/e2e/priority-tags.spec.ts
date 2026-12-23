@@ -932,3 +932,21 @@ test("priorities of the user's own named as Velvet's, or as something every obje
   }
   expect(errors).toEqual([]);
 });
+
+test("Undo in Edit tags can be reached with the keyboard", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Task", { tags: ["errand"] });
+  await page.getByRole("button", { name: "Edit tags" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit tags" });
+  await dialog.getByRole("button", { name: /Delete/ }).first().click();
+  await page.getByRole("dialog").last().getByRole("button", { name: /^(Delete|Remove)$/ }).click();
+  await expect(page.getByTestId("snackbar")).toBeVisible();
+  const undo = page.getByRole("button", { name: "Undo" });
+  await expect(undo).toHaveCount(1, { timeout: 1000 }); // by role: not aria-hidden
+  let reached = false;
+  for (let i = 0; i < 12 && !reached; i++) {
+    await page.keyboard.press("Tab");
+    reached = await undo.evaluate((el) => el === document.activeElement);
+  }
+  expect(reached).toBe(true);
+});
