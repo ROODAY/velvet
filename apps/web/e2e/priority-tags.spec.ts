@@ -747,16 +747,118 @@ test("a click on a tag stays when the open editor can't be saved", async ({ fres
   await page.getByRole("navigation", { name: "Sidebar" }).getByRole("link", { name: "Starred" }).click();
   await row(card(page, "Starred"), "Task").click();
   await title(page).fill("Typed");
-  await exec(page, { DeleteTask: { id } });
-  await expect(card(page, "Starred").getByTestId("task-title")).toHaveText(["Other"]);
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  await page.getByRole("button", { name: "Repeat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // A task with a deadline can't repeat, so the save is refused.
+  await exec(page, { UpdateTask: { id, patch: { deadline: "2031-05-06" } } });
   // The editor's own, and another row's: its click leaves the editor too.
   for (const name of ["Tag phone", "Tag town"]) {
     await page.getByTestId("list-card").getByRole("button", { name, exact: true }).click();
-    await expect(page.getByTestId("snackbar")).toBeVisible();
+    await expect(page.getByTestId("snackbar")).toContainText("deadline");
     await page.waitForTimeout(300);
     await expect(page).toHaveURL(/\/starred\?test=1$/);
     await expect(title(page)).toHaveValue("Typed");
   }
+});
+
+test("an editor whose task was deleted elsewhere says so when it is left, and goes", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Other", { when: { AllDay: "2031-05-06" }, starred: true, tags: ["town"] });
+  const sidebar = page.getByRole("navigation", { name: "Sidebar" });
+  const gone = page.getByTestId("snackbar").filter({ hasText: "This task no longer exists." });
+  const editor = page.getByTestId("task-editor");
+  /** Opens the task's editor in `name`, types, and deletes the task. */
+  const openAndDelete = async (name: string) => {
+    const id = await addTask(page, "Task", { when: { AllDay: "2031-05-06" }, starred: true, tags: ["phone"] });
+    if (name === "Search results") {
+      await page.keyboard.press("Control+f");
+      await field(page).fill("task");
+    } else await sidebar.getByRole("link", { name }).click();
+    await row(card(page, name), "Task").click();
+    await title(page).fill("Typed");
+    await exec(page, { DeleteTask: { id } });
+    await expect(card(page, name).getByTestId("task-title")).toHaveText(name === "Search results" ? [] : ["Other"]);
+    await expect(title(page)).toHaveValue("Typed");
+  };
+
+  await openAndDelete("Search results");
+  await page.keyboard.press("Escape");
+  await expect(gone).toBeVisible();
+  await expect(editor).toHaveCount(0);
+  await expect(page).toHaveURL(/\/search/);
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/\/search/);
+
+  await openAndDelete("Agenda");
+  await card(page, "Agenda").getByTestId("card-title").click();
+  await expect(gone).toBeVisible();
+  await expect(editor).toHaveCount(0);
+
+  await openAndDelete("Starred");
+  await editor.getByRole("button", { name: "Tag phone", exact: true }).click();
+  await expect(gone).toBeVisible();
+  await expect(editor).toHaveCount(0);
+  await expect(page).toHaveURL(/tag=phone$/);
+});
+
+test("Undo of a tag's change reaches an editor opened after it, and what was ticked there", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Task", { tags: ["home"] });
+  await addTask(page, "Bare");
+  const rename = async () => {
+    await page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: "Edit tags" }).click();
+    await editTags(page).getByRole("button", { name: "Rename home" }).click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("house");
+    await page.keyboard.press("Enter");
+    await expect(editTags(page).getByTestId("tag-row")).toHaveText([/#house/]);
+    await editTags(page).getByRole("button", { name: "Close" }).click();
+    await expect(editTags(page)).toHaveCount(0);
+  };
+  await rename();
+  await row(card(page), "Task").getByTestId("task-title").click();
+  await expect(editorTags(page)).toHaveText(["#house"]);
+  await undo(page);
+  await expect(editorTags(page)).toHaveText(["#home"]);
+  await page.getByRole("button", { name: "Remove tag home" }).click();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("task-editor")).toHaveCount(0);
+  expect((await stored(page, "Task"))!.tags).toEqual([]);
+
+  await exec(page, { UpdateTask: { id: (await stored(page, "Task"))!.id, patch: { add_tags: ["home"] } } });
+  await rename();
+  await row(card(page), "Bare").click();
+  await page.getByRole("button", { name: "Add tags" }).click();
+  await options(page).filter({ hasText: "#house" }).click();
+  await undo(page);
+  await page.keyboard.press("Escape");
+  await expect(editorTags(page)).toHaveText(["#home"]);
+  await title(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("task-editor")).toHaveCount(0);
+  expect((await stored(page, "Bare"))!.tags).toEqual(["home"]);
+});
+
+test("an open editor's tags follow another device's change, with what was ticked and unticked kept", async ({ freshPage: page }) => {
+  await openApp(page);
+  const id = await addTask(page, "Task", { tags: ["a", "b", "c"] });
+  await addTask(page, "Other", { tags: ["d"] });
+  // In search the change also takes the task out of the results.
+  await page.goto("/search?test=1&tag=b");
+  await row(results(page), "Task").click();
+  await page.getByRole("button", { name: "Remove tag a" }).click();
+  await page.getByRole("button", { name: "Add tags" }).click();
+  await options(page).filter({ hasText: "#d" }).click();
+  await page.keyboard.press("Escape");
+  await expect(title(page)).toBeFocused();
+  await exec(page, { UpdateTask: { id, patch: { remove_tags: ["b"], add_tags: ["e"] } } });
+  await expect(editorTags(page)).toHaveText(["#c", "#d", "#e"]);
+  await page.getByRole("button", { name: "Remove tag e" }).click();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("task-editor")).toHaveCount(0);
+  expect((await stored(page, "Task"))!.tags).toEqual(["c", "d"]);
 });
 
 test("the questions of Edit tags keep their text while they fade out", async ({ freshPage: page }) => {

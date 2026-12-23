@@ -13,6 +13,7 @@ import { Icon } from "../app/Icon";
 import { useDragState } from "../dnd/DragState";
 import { SortableRow } from "../dnd/SortableRow";
 import { focusSidebar, requestFocus, useRestoreFocus } from "../keyboard/focus";
+import { isTaskGone } from "../lib/errorText";
 import { type ListName, listId } from "../lib/listKey";
 import { keyMove } from "../lib/moves";
 import { ListMenu, StarredMenu } from "../menus/ListMenu";
@@ -259,10 +260,12 @@ const CardContent = memo(function CardContent({ title, addLabel, list, open, com
 
   const saveEdit = async (item: TaskItem, v: EditorValues, base: EditorValues, how: SaveHow): Promise<boolean> => {
     const patch = editPatch(v, base);
-    if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } })) === undefined) return false;
+    // Deleted meanwhile: the message says so, and there is nothing left to edit.
+    let gone = false;
+    if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } }, (e) => (gone = isTaskGone(e, item.id)))) === undefined && !gone) return false;
     await viewsLoaded(); // closed sooner, the row would show the old values for a moment
     const justSaved = (e: NonNullable<Editing>) => e.kind === "edit" && e.id === item.id;
-    if (how === "subtask" && item.parent === null) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
+    if (how === "subtask" && item.parent === null && !gone) replaceIf(justSaved, { kind: "new", key: keySeq.current++, parent: item.id });
     else closeIf(justSaved, item.id);
     return true;
   };

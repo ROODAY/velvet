@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type 
 import { Box, Typography } from "@mui/material";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { focusSidebar } from "../keyboard/focus";
+import { isTaskGone } from "../lib/errorText";
 import type { ListName } from "../lib/listKey";
 import type { Held } from "../motion/held";
 import { useHeldStore } from "../motion/HeldProvider";
@@ -91,7 +92,9 @@ export function FlatCard({ title, entries, lists, today, tz, footer, blank = fal
 
   const save = async (key: string, item: TaskItem, v: EditorValues, base: EditorValues): Promise<boolean> => {
     const patch = editPatch(v, base);
-    if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } })) === undefined) return false;
+    // Deleted meanwhile: the message says so, and there is nothing left to edit.
+    let gone = false;
+    if (Object.keys(patch).length > 0 && (await run({ UpdateTask: { id: item.id, patch } }, (e) => (gone = isTaskGone(e, item.id)))) === undefined && !gone) return false;
     await viewsLoaded();
     close(key);
     return true;

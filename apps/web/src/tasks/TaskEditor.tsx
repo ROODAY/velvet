@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Box, ButtonBase, IconButton, InputBase, MenuItem, Select, Typography } from "@mui/material";
 import type { ListKey } from "../core/generated/ListKey";
 import type { RepeatRule } from "../core/generated/RepeatRule";
@@ -9,15 +9,16 @@ import { addDays, todayYmd } from "../lib/dateLabels";
 import { MOTION, reducedMotion } from "../lib/motion";
 import { type ListName, listId } from "../lib/listKey";
 import { PRIORITIES, isOwnPriority, priorityColour } from "../lib/priority";
-import { followChange, sortTags, undoChange, type TagChange } from "../lib/tags";
+import { sortTags } from "../lib/tags";
+import type { EngineClient } from "../engine/client";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
 import { EditTagsDialog } from "../dialogs/EditTagsDialog";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
 import { TagPicker } from "../dialogs/TagPicker";
 import { checkRepeat } from "../dialogs/checkRepeat";
-import { useEngine } from "../state/EngineProvider";
+import { useEngine, useView } from "../state/EngineProvider";
 import { linkProps } from "./LinkLayer";
-import { editorOpened } from "./openEditors";
+import { NO_EDITS, editorOpened } from "./openEditors";
 import { repeatBlocked } from "./repeatBlocked";
 import { repeatLine } from "./repeatText";
 import { DateChip, DeadlineChip } from "./DateChip";
@@ -71,7 +72,7 @@ const circleSx = { width: 20, height: 20, mt: 0.25, borderRadius: "50%", border:
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
 export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
-  const [base, setBase] = useState<EditorValues>(() => ({
+  const [opened] = useState<Omit<EditorValues, "tags">>(() => ({
     title: initial?.title ?? "",
     details: initial?.details ?? "",
     when: initial?.when ?? null,
@@ -80,9 +81,17 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     nag: initial?.nag ?? null,
     list: pick?.first ?? null,
     priority: initial?.priority ?? null,
-    tags: initial?.tags ?? [],
   }));
-  const [values, setValues] = useState<EditorValues>(base);
+  const [draft, setDraft] = useState(opened);
+  // The tags are the task's as they are now (asked for here: a row kept while it is edited, its task not found any more,
+  // has old ones), with what the user added and removed over them. So one renamed, deleted or changed elsewhere, or an
+  // Undo of that, is neither shown nor written back.
+  const id = initial?.id;
+  const { data: task } = useView(useCallback(async (c: EngineClient) => (id === undefined ? null : c.call<TaskItem | null>({ op: "task", taskId: id })), [id]));
+  const taskTags = task?.tags ?? initial?.tags ?? [];
+  const [tagEdits, setTagEdits] = useState(NO_EDITS);
+  const base: EditorValues = { ...opened, tags: taskTags };
+  const values: EditorValues = { ...draft, tags: sortTags([...new Set([...taskTags, ...tagEdits.added])].filter((t) => !tagEdits.removed.includes(t))) };
   const engine = useEngine();
   const [saving, setSaving] = useState<SaveHow | null>(null);
   const busy = saving !== null;
@@ -99,10 +108,10 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   const saved = useRef(Promise.resolve(true));
 
   // The document listener is installed once, so it reads the latest state and callbacks via a ref.
-  const latest = useRef({ values, base, onSave, onCancel });
+  const latest = useRef({ values, base, tagEdits, onSave, onCancel });
   // A layout effect: a passive one can lag a frame behind, and a fast Enter after typing would save the old text.
   useLayoutEffect(() => {
-    latest.current = { values, base, onSave, onCancel };
+    latest.current = { values, base, tagEdits, onSave, onCancel };
   });
 
   const finish = (how: SaveHow) => {
@@ -167,9 +176,13 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("click", onClick, true);
-    const closed = editorOpened(() => {
-      finish("close"); // does nothing while it saves
-      return saved.current;
+    const closed = editorOpened({
+      leave: () => {
+        finish("close"); // does nothing while it saves
+        return saved.current;
+      },
+      tagEdits: () => latest.current.tagEdits,
+      setTagEdits,
     });
     return () => {
       closed();
@@ -180,18 +193,14 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   }, []);
 
   // Without a date there is nothing to keep reminding of.
-  const set = (patch: Partial<EditorValues>) => setValues((v) => ({ ...v, ...patch, ...(patch.when === null ? { nag: null } : {}) }));
-  /** A tag renamed or deleted everywhere while the editor is open: in what it opened with too, as the task has that. Returns what an Undo of it does. */
-  const tagChanged = (change: TagChange) => {
-    const { base, values } = latest.current;
-    const follow = (v: EditorValues): EditorValues => ({ ...v, tags: sortTags(followChange(v.tags, change)) });
-    setBase(follow);
-    setValues(follow);
-    const undo = (before: EditorValues) => (v: EditorValues): EditorValues => ({ ...v, tags: sortTags(undoChange(v.tags, before.tags, change)) });
-    return () => {
-      setBase(undo(base));
-      setValues(undo(values));
-    };
+  const set = (patch: Partial<typeof opened>) => setDraft((v) => ({ ...v, ...patch, ...(patch.when === null ? { nag: null } : {}) }));
+  const setTag = (tag: string, on: boolean) => {
+    const has = taskTags.includes(tag);
+    setTagEdits(({ added, removed }) => {
+      const others = { added: added.filter((t) => t !== tag), removed: removed.filter((t) => t !== tag) };
+      if (on === has) return others;
+      return on ? { ...others, added: [...others.added, tag] } : { ...others, removed: [...others.removed, tag] };
+    });
   };
   const today = todayYmd(now, tz);
   const tomorrow = addDays(today, 1);
@@ -353,7 +362,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
                 key={t}
                 tag={t}
                 onRemove={() => {
-                  set({ tags: values.tags.filter((x) => x !== t) });
+                  setTag(t, false);
                   titleInput.current?.focus(); // so Enter still saves
                 }}
               />
@@ -366,8 +375,8 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
         <TagPicker
           anchorEl={tagsAt}
           tags={values.tags}
-          own={base.tags}
-          onToggle={(tag, on) => setValues((v) => ({ ...v, tags: on ? sortTags([...new Set([...v.tags, tag])]) : v.tags.filter((t) => t !== tag) }))}
+          own={taskTags}
+          onToggle={setTag}
           onEditTags={() => {
             setTagsAt(null);
             setEditTags(true);
@@ -377,7 +386,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
             if (!editTags) titleInput.current?.focus(); // so Enter still saves
           }}
         />
-        <EditTagsDialog open={editTags} onClose={() => setEditTags(false)} onClosed={() => titleInput.current?.focus()} onChanged={tagChanged} />
+        <EditTagsDialog open={editTags} onClose={() => setEditTags(false)} onClosed={() => titleInput.current?.focus()} />
         <DateTimePicker
           anchorEl={pickerAt}
           when={values.when}

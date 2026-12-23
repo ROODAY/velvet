@@ -9,6 +9,7 @@ import { typedTag, type TagChange } from "../lib/tags";
 import { followTag } from "../search/search";
 import { useEngine, useView } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
+import { followInEditors } from "../tasks/openEditors";
 import { useHideUndo, useSnack } from "../tasks/Snackbar";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -16,8 +17,6 @@ type Props = {
   open: boolean;
   onClose(): void;
   onClosed?(): void;
-  /** A tag was renamed (merged too) or deleted. Returns what an Undo of it does. */
-  onChanged?(change: TagChange): () => void;
 };
 
 /** Every tag, to rename or delete on all its tasks at once (after Google Keep's "Edit labels"). */
@@ -37,7 +36,7 @@ export function EditTagsDialog({ open, onClosed, ...rest }: Props) {
 
 const fetchTags = (c: EngineClient) => c.call<TagSummary[]>({ op: "tags" });
 
-function Body({ onClose, onChanged }: Omit<Props, "open" | "onClosed">) {
+function Body({ onClose }: Omit<Props, "open" | "onClosed">) {
   const { data: tags } = useView(fetchTags);
   const run = useRun();
   const snack = useSnack();
@@ -51,12 +50,12 @@ function Body({ onClose, onChanged }: Omit<Props, "open" | "onClosed">) {
 
   const changed = (change: TagChange, message: string) => {
     const undoFilter = followTag(change);
-    const undoDraft = onChanged?.(change);
+    const undoDrafts = followInEditors(change);
     snack(message, {
       undo: true,
       onUndone: () => {
         undoFilter();
-        undoDraft?.();
+        undoDrafts();
       },
     });
   };
