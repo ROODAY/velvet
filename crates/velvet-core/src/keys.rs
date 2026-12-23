@@ -26,6 +26,9 @@ pub const DEADLINE: &str = "velvet_deadline";
 pub const ALLDAY: &str = "velvet_allday";
 pub const STARRED_AT: &str = "velvet_starred_at";
 pub const COMPLETED_WITH: &str = "velvet_completed_with";
+/// On a repeating task that was deleted while open: when. Occurrences after it
+/// that another device made before it knew are deleted too.
+pub const SERIES_END: &str = "velvet_series_end";
 pub const SORT: &str = "velvet_sort";
 /// Starred's sort, on the settings record; absent while it is Starred recently.
 pub const STARRED_SORT: &str = "velvet_starred_sort";

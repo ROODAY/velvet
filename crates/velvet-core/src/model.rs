@@ -116,6 +116,8 @@ pub struct TaskRecord {
     pub entry: Option<DateTime<Utc>>,
     pub completed_at: Option<DateTime<Utc>>,
     pub completed_with: Option<TaskId>,
+    /// When the series was deleted at this occurrence ([`crate::keys::SERIES_END`]).
+    pub series_end: Option<DateTime<Utc>>,
     pub google_id: Option<String>,
     /// "Keep reminding": every this many minutes until done, from the date on.
     pub nag: Option<u32>,

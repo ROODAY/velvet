@@ -6,7 +6,7 @@ use super::undo::Step;
 use crate::current;
 use crate::error::{Result, VelvetError};
 use crate::keys::{
-    DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, NAG_MAX, NAG_MIN, SCHEDULED, START, STATUS,
+    DEP_PREFIX, DEPENDS, ITER, ITER_TYPE, NAG_MAX, NAG_MIN, SCHEDULED, SERIES_END, START, STATUS,
     STATUS_ITERATIVE, encode_when, valid_nag,
 };
 use crate::model::*;
@@ -15,12 +15,14 @@ use crate::record::write_task_fields;
 use crate::repeat::check_schedule;
 use crate::successor::{complete_iterative, move_dates, successor_id};
 use crate::tags::add_tags;
-use crate::views::{later_instances, my_order, my_tasks_norm, norm_with, superseded, when_date};
+use crate::views::{
+    later_instances, my_order, my_tasks_norm, norm_with, repeats, superseded, when_date,
+};
 use chrono::{DateTime, Utc};
-use std::collections::HashMap;
-use taskchampion::Operations;
+use std::collections::{BTreeMap, HashMap};
 use taskchampion::TaskData;
 use taskchampion::storage::Storage;
+use taskchampion::{Operation, Operations};
 use uuid::Uuid;
 
 /// The `iter_type` Velvet gives the repeats it creates.
@@ -125,6 +127,70 @@ impl<S: Storage> Store<S> {
             data.update(START, None, ops);
         }
         Ok(())
+    }
+
+    /// Takes back that the series of `id` was deleted at it or before it: it is
+    /// completed, reopened or set to repeat, so what follows is wanted.
+    async fn lift_series_end(&mut self, ops: &mut Operations, id: TaskId) -> Result<()> {
+        let mut ended: Vec<TaskRecord> = self
+            .index
+            .tasks
+            .values()
+            .filter(|t| t.series_end.is_some())
+            .filter(|t| t.id == id || later_instances(&self.index, t.id).any(|l| l.id == id))
+            .cloned()
+            .collect();
+        ended.sort_by_key(|t| t.id.0);
+        for old in ended {
+            let mut rec = old.clone();
+            rec.series_end = None;
+            self.put(ops, &old, &rec).await?;
+        }
+        Ok(())
+    }
+
+    /// Deletes the open occurrences that follow a deleted one: another device
+    /// completed it before it knew. Returns whether it wrote anything. Runs
+    /// after every sync and can't be undone.
+    ///
+    /// Every device writes the same, `end` included, so they agree without
+    /// waiting for each other.
+    pub(super) async fn end_deleted_series(&mut self) -> Result<bool> {
+        let mut changed: BTreeMap<Uuid, TaskRecord> = BTreeMap::new();
+        for t in self.index.tasks.values() {
+            let Some(end) = t.series_end else { continue };
+            // Reopened after the delete: it lives, and goes on when completed.
+            if t.status == TaskStatus::Open {
+                let rec = changed.entry(t.id.0).or_insert_with(|| t.clone());
+                rec.series_end = None;
+                continue;
+            }
+            for l in later_instances(&self.index, t.id) {
+                // A subtask added elsewhere would be left without its parent.
+                if !repeats(l) || !self.subtasks_of(l.id).is_empty() {
+                    continue;
+                }
+                let rec = changed.entry(l.id.0).or_insert_with(|| l.clone());
+                rec.completed_at = match (l.completed_at, rec.status) {
+                    (None, TaskStatus::Deleted) => rec.completed_at.min(Some(end)),
+                    (None, _) => Some(end),
+                    (at, _) => at,
+                };
+                rec.status = TaskStatus::Deleted;
+            }
+        }
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        let mut ops = Operations::new();
+        for (uuid, rec) in changed {
+            let old = self.live_task(TaskId(uuid))?;
+            self.put(&mut ops, &old, &rec).await?;
+        }
+        // As after a migration: undo must not take these for a command.
+        ops.push(Operation::UndoPoint);
+        self.commit(ops).await?;
+        Ok(true)
     }
 
     /// Stores the date a missed repeat shows, and returns the task with it.
@@ -245,6 +311,7 @@ impl<S: Storage> Store<S> {
             entry: Some(now),
             completed_at: None,
             completed_with: None,
+            series_end: None,
             google_id: None,
             nag: t.nag,
             priority: t.priority,
@@ -347,6 +414,9 @@ impl<S: Storage> Store<S> {
             }
         }
         self.put(&mut ops, &prev, &rec).await?;
+        if repeat_patched {
+            self.lift_series_end(&mut ops, id).await?;
+        }
         self.commit(ops).await
     }
 
@@ -469,6 +539,7 @@ impl<S: Storage> Store<S> {
         }
         let now = self.now();
         let mut ops = self.begin();
+        self.lift_series_end(&mut ops, id).await?;
         let mut successor = None;
         let mut data = self
             .load_data(id.0)
@@ -481,6 +552,7 @@ impl<S: Storage> Store<S> {
             // everything else on the record stays as it is.
             let mut map: HashMap<String, String> =
                 data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            map.remove(SERIES_END);
             // An all-day date set in another time zone is midnight there, which
             // can be the day before here: a rule for Mondays would count from a
             // Sunday.
@@ -568,6 +640,7 @@ impl<S: Storage> Store<S> {
         }
         let now = self.now();
         let mut ops = self.begin();
+        self.lift_series_end(&mut ops, id).await?;
         let mut rec = prev.clone();
         rec.status = TaskStatus::Open;
         rec.completed_at = None;
@@ -649,6 +722,10 @@ impl<S: Storage> Store<S> {
             rec.status = TaskStatus::Deleted;
             // Taskwarrior stamps `end` on delete when it is missing.
             rec.completed_at.get_or_insert(now);
+            // The occurrence deleted, not the ones the series had moved past.
+            if old.id == id && repeats(&old) {
+                rec.series_end = Some(now);
+            }
             self.put(&mut ops, &old, &rec).await?;
         }
         // A deleted subtask leaves its parent's dependencies.

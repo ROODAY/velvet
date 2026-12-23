@@ -30,7 +30,11 @@ iter_count: number,
 /**
  * Taskwarrior's `wait`: the task is hidden until then.
  */
-wait: string | null, entry: string | null, completed_at: string | null, completed_with: TaskId | null, google_id: string | null, 
+wait: string | null, entry: string | null, completed_at: string | null, completed_with: TaskId | null, 
+/**
+ * When the series was deleted at this occurrence ([`crate::keys::SERIES_END`]).
+ */
+series_end: string | null, google_id: string | null, 
 /**
  * "Keep reminding": every this many minutes until done, from the date on.
  */
