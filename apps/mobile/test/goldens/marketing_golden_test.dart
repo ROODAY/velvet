@@ -29,7 +29,8 @@ TaskItemDto _withDetails(TaskItemDto t, String details) => TaskItemDto(
   overdue: t.overdue,
   deadline: t.deadline,
   starred: t.starred,
-  tags: const [],
+  priority: t.priority,
+  tags: t.tags,
   completed: t.completed,
   completedAt: t.completedAt,
   repeat: t.repeat,
@@ -58,6 +59,7 @@ FakeEngineApi marketingEngine() {
         id: 'plumber',
         when: WhenDto.at(utcMs(4, 14, 0)),
         starred: true,
+        tags: const ['phone'],
       ),
     ),
     node(
@@ -74,6 +76,8 @@ FakeEngineApi marketingEngine() {
         id: 'passport',
         when: const WhenDto.allDay('2026-12-06'),
         deadline: '2026-12-14',
+        priority: 'H',
+        tags: const ['errand'],
       ),
     ),
     node(trip, [
@@ -86,7 +90,12 @@ FakeEngineApi marketingEngine() {
         'trip',
       ),
       withParent(
-        item('Book flights', id: 'flights', deadline: '2026-12-07'),
+        item(
+          'Book flights',
+          id: 'flights',
+          deadline: '2026-12-07',
+          priority: 'M',
+        ),
         'trip',
       ),
     ]),
