@@ -98,6 +98,47 @@ Future<void> _choose(WidgetTester tester, String chip, String option) async {
 }
 
 void main() {
+  testWidgets('the last result scrolls clear of the navigation bar', (
+    tester,
+  ) async {
+    final many = SearchResultDto(
+      groups: [
+        SearchGroupDto(
+          list: _mine,
+          count: 40,
+          open: [
+            for (var i = 0; i < 40; i++)
+              SearchHitDto(
+                task: item('Milk $i', id: 'm$i'),
+                hasSubtasks: false,
+                openSubtasks: 0,
+              ),
+          ],
+          completed: const [],
+        ),
+      ],
+      moreInCompleted: false,
+      moreInDetails: false,
+    );
+    final engine = _engine()..searchResult = many;
+    _phone(tester);
+    tester.view.padding = const FakeViewPadding(bottom: 48 * 3);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48 * 3);
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await _type(tester, 'milk');
+    await tester.fling(
+      find.byType(CustomScrollView).last,
+      const Offset(0, -9000),
+      9000,
+    );
+    await tester.pumpAndSettle();
+    final bottom = tester.getRect(find.text('Milk 39')).bottom;
+    // The card's end, then a gap as large as without a navigation bar.
+    expect(bottom, lessThan(915 - 48 - 24));
+  });
+
   testWidgets('an empty field shows nothing and asks nothing', (tester) async {
     final engine = await _open(tester);
     expect(find.text('Search tasks'), findsOneWidget);

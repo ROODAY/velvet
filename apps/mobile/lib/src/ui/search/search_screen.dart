@@ -689,7 +689,13 @@ class _Results extends StatelessWidget {
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
+          // The list goes on behind the system's navigation bar.
+          padding: EdgeInsets.fromLTRB(
+            8,
+            8,
+            8,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
           sliver: SliverMainAxisGroup(
             slivers: [for (final g in groups) _card(g)],
           ),
