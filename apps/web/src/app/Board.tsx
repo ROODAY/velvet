@@ -136,7 +136,7 @@ function Cards({ lists, keys, page = false }: { lists: ListSummary[]; keys: List
   );
   const { data: loaded } = useView(fetchViews);
   const listOrder = useMemo(() => names.map((l) => l.key), [names]);
-  const { views: data, order, move } = useMoves(loaded, listOrder);
+  const { views: data, order, move } = useMoves(loaded, lists, listOrder);
 
   /** Keyboard list moves go to the neighbouring (or first/last) shown card's position in the full list order. */
   const moveList = useCallback(

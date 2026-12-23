@@ -990,8 +990,11 @@ test("the first complete: Completed shows below the rows and inside the card", a
     expect(f.cardBottom, `the card's end cuts through Completed at frame ${i}`).toBeGreaterThanOrEqual(f.done.bottom - 0.5);
   }
   expect(fs.at(-1)!.done).not.toBeNull();
-  // Completed comes in where the rows' end was and slides up with them.
-  expectGradual(fs.filter((f) => f.done), (f) => f.done!.top, "Completed");
+  // Completed comes in where the rows' end was and slides up with them. Measured from the last frame without it: a slow
+  // browser can draw the first one with it well into the slide.
+  const end = fs.at(-1)!;
+  const below = end.done!.top - end.last;
+  expectGradual(fs.slice(fs.findIndex((f) => f.done) - 1), (f) => f.done?.top ?? f.last + below, "Completed");
 });
 
 test("after an add, Completed and the card's end slide down with the rows", async ({ freshPage: page }) => {
