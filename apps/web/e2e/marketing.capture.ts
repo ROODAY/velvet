@@ -35,6 +35,8 @@ type Extra = {
   starred?: boolean;
   repeat?: RepeatRule;
   list?: string;
+  priority?: "H" | "M" | "L";
+  tags?: string[];
 };
 
 async function add(
@@ -52,6 +54,8 @@ async function add(
       deadline: extra.deadline ?? null,
       starred: extra.starred ?? false,
       repeat: extra.repeat ?? null,
+      priority: extra.priority,
+      tags: extra.tags,
     },
   });
   return (out as { Task: string }).Task;
@@ -87,10 +91,16 @@ async function seed(page: Page) {
     parent: trip,
     when: { AllDay: "2026-12-09" },
   });
-  await add(page, "Book flights", { parent: trip, deadline: "2026-12-11" });
+  await add(page, "Book flights", {
+    parent: trip,
+    deadline: "2026-12-11",
+    priority: "M",
+  });
   await add(page, "Renew passport", {
     when: { AllDay: "2026-12-10" },
     deadline: "2026-12-18",
+    priority: "H",
+    tags: ["errand"],
   });
   await add(page, "Water the plants", {
     when: { AllDay: "2026-12-08" },
@@ -99,6 +109,7 @@ async function seed(page: Page) {
   await add(page, "Call the plumber", {
     when: { At: "2026-12-08T14:00:00Z" },
     starred: true,
+    tags: ["phone"],
   });
   await exec(page, { Complete: { id: done } });
 
@@ -116,6 +127,7 @@ async function seed(page: Page) {
     list: "Work",
     deadline: "2026-12-11",
     starred: true,
+    priority: "H",
   });
 
   await add(page, "Bread", { list: "Groceries" });
