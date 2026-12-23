@@ -4,6 +4,7 @@ import { defineConfig, devices } from "@playwright/test";
 // Its own ports, so it never reuses a dev server or sync server that is already running for something else.
 process.env.VELVET_SYNC_PORT ??= "8099";
 const port = 4183;
+process.env.VELVET_E2E_APP_PORT = String(port); // the fixtures open the app there (e2e/ports.ts)
 
 export default defineConfig({
   testDir: "e2e",
