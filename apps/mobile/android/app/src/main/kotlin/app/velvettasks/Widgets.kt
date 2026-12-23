@@ -56,14 +56,17 @@ object WidgetLinks {
 /** A widget that is one scrolling list, its header included. */
 abstract class RowsWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val data = WidgetData.exists(context)
         for (id in ids) {
             val v = RemoteViews(context.packageName, R.layout.widget_rows)
             v.setRemoteAdapter(
                 R.id.rows,
                 Intent(context, WidgetRowsService::class.java)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                    // Extras don't tell two adapters apart; the link does.
-                    .setData(Uri.parse("velvet://rows/${javaClass.simpleName}/$id")),
+                    // Extras don't tell two adapters apart; the link does. A launcher can miss
+                    // notifyAppWidgetViewDataChanged, and would keep saying "Open Velvet" after the
+                    // first sign-in: a new link has it load the rows again.
+                    .setData(Uri.parse("velvet://rows/${javaClass.simpleName}/$id?data=$data")),
             )
             v.setEmptyView(R.id.rows, R.id.empty)
             // A row fills in its link, so this one has to be mutable.
