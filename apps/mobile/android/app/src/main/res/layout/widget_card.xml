@@ -84,28 +84,108 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical">
+                <!-- What doesn't fit goes from the end: the tags, the list, then the priority's word (it has the weight), never its flag. -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical">
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical">
+                        <ImageView
+                            android:id="@+id/flag"
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:layout_marginEnd="2dp" />
+                        <TextView
+                            android:id="@+id/priority_high"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="6dp"
+                            android:textSize="13sp"
+                            android:textColor="@color/widget_high"
+                            android:text="High"
+                            android:importantForAccessibility="no"
+                            android:ellipsize="end"
+                            android:maxLines="1" />
+                        <TextView
+                            android:id="@+id/priority_medium"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="6dp"
+                            android:textSize="13sp"
+                            android:textColor="@color/widget_medium"
+                            android:text="Medium"
+                            android:importantForAccessibility="no"
+                            android:ellipsize="end"
+                            android:maxLines="1" />
+                        <TextView
+                            android:id="@+id/priority_low"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="6dp"
+                            android:textSize="13sp"
+                            android:textColor="@color/widget_low"
+                            android:text="Low"
+                            android:importantForAccessibility="no"
+                            android:ellipsize="end"
+                            android:maxLines="1" />
+                        <TextView
+                            android:id="@+id/priority_own"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="6dp"
+                            android:textSize="13sp"
+                            android:textColor="@color/widget_text_soft"
+                            android:importantForAccessibility="no"
+                            android:ellipsize="end"
+                            android:maxLines="1" />
+                        <TextView
+                            android:id="@+id/time"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textSize="13sp"
+                            android:textColor="@color/widget_text_soft"
+                            android:maxLines="1" />
+                    </LinearLayout>
+                    <TextView
+                        android:id="@+id/list"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:textSize="13sp"
+                        android:textColor="@color/widget_text_soft"
+                        android:layout_marginEnd="6dp"
+                        android:ellipsize="end"
+                        android:maxLines="1" />
+                    <ImageView
+                        android:id="@+id/repeat"
+                        android:layout_width="14dp"
+                        android:layout_height="14dp"
+                        android:src="@drawable/widget_repeat"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@null" />
+                    <ImageView
+                        android:id="@+id/nag"
+                        android:layout_width="14dp"
+                        android:layout_height="14dp"
+                        android:src="@drawable/widget_bell"
+                        android:layout_marginEnd="6dp"
+                        android:contentDescription="@null" />
+                </LinearLayout>
                 <TextView
-                    android:id="@+id/under_text"
+                    android:id="@+id/tags"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:textSize="13sp"
                     android:textColor="@color/widget_text_soft"
-                    android:layout_marginEnd="6dp"
                     android:ellipsize="end"
                     android:maxLines="1" />
-                <ImageView
-                    android:id="@+id/repeat"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:src="@drawable/widget_repeat"
-                    android:layout_marginEnd="4dp"
-                    android:contentDescription="@null" />
-                <ImageView
-                    android:id="@+id/nag"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:src="@drawable/widget_bell"
-                    android:contentDescription="@null" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/types.dart';
 import '../../state/settings.dart';
-import '../../util/date_labels.dart';
 import '../scope.dart';
 import '../theme.dart';
 import 'chips.dart';
@@ -47,8 +46,8 @@ class _Top extends _Piece {
 }
 
 class _Heading extends _Piece {
-  const _Heading(this.label);
-  final String label;
+  const _Heading(this.heading);
+  final HeadingDto heading;
 }
 
 class _NothingToday extends _Piece {
@@ -178,7 +177,7 @@ class _AgendaCardState extends State<_AgendaCard> {
   List<_Piece> _pieces() => [
     const _Top(),
     for (final d in _days) ...[
-      _Heading(headingLabel(d.heading, widget.today)),
+      _Heading(d.heading),
       if (d.rows.isEmpty && d.heading is HeadingDto_Today)
         const _NothingToday(),
       for (final r in d.rows)
@@ -216,7 +215,11 @@ class _AgendaCardState extends State<_AgendaCard> {
             ),
           ),
         ),
-        _Heading(:final label) => DateHeading(label, color: card),
+        _Heading(:final heading) => DateHeading(
+          heading,
+          today: today,
+          color: card,
+        ),
         _NothingToday() => Material(
           color: card,
           child: Padding(

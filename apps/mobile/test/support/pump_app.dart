@@ -79,6 +79,8 @@ TaskItemDto item(
   String? repeatText,
   String details = '',
   int? nag,
+  String? priority,
+  List<String> tags = const [],
 }) => TaskItemDto(
   id: id ?? title,
   title: title,
@@ -88,6 +90,8 @@ TaskItemDto item(
   overdue: overdue,
   deadline: deadline,
   starred: starred,
+  priority: priority,
+  tags: tags,
   completed: completed,
   completedAt: completedAt,
   repeat: repeat,

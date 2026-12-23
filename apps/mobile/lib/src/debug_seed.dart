@@ -36,6 +36,7 @@ Future<void> seedForDebug(EngineApi engine, AppSettings settings) async {
           deadline: deadline,
           starred: starred,
           repeat: repeat,
+          tags: const [],
         ),
       ),
     );

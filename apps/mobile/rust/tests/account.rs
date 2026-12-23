@@ -85,6 +85,8 @@ async fn account_session_sync_and_rotation() {
         starred: false,
         repeat: None,
         nag: None,
+        priority: None,
+        tags: vec![],
     }))
     .await
     .unwrap();

@@ -109,6 +109,7 @@ pub enum SortModeDto {
     Deadline,
     StarredRecently,
     Title,
+    Priority,
 }
 
 impl From<SortModeDto> for core::SortMode {
@@ -119,6 +120,7 @@ impl From<SortModeDto> for core::SortMode {
             SortModeDto::Deadline => core::SortMode::Deadline,
             SortModeDto::StarredRecently => core::SortMode::StarredRecently,
             SortModeDto::Title => core::SortMode::Title,
+            SortModeDto::Priority => core::SortMode::Priority,
         }
     }
 }
@@ -131,6 +133,7 @@ impl From<core::SortMode> for SortModeDto {
             core::SortMode::Deadline => SortModeDto::Deadline,
             core::SortMode::StarredRecently => SortModeDto::StarredRecently,
             core::SortMode::Title => SortModeDto::Title,
+            core::SortMode::Priority => SortModeDto::Priority,
         }
     }
 }
@@ -349,6 +352,25 @@ impl From<core::ListSummary> for ListSummaryDto {
     }
 }
 
+/// A tag and how many tasks have it: the open ones (hidden ones too), and the
+/// open and completed ones together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TagSummaryDto {
+    pub name: String,
+    pub open_count: u32,
+    pub total_count: u32,
+}
+
+impl From<core::TagSummary> for TagSummaryDto {
+    fn from(t: core::TagSummary) -> Self {
+        TagSummaryDto {
+            name: t.name,
+            open_count: t.open_count as u32,
+            total_count: t.total_count as u32,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskItemDto {
     pub id: String,
@@ -372,6 +394,8 @@ pub struct TaskItemDto {
     pub nag: Option<u32>,
     /// Taskwarrior's priority, as stored.
     pub priority: Option<String>,
+    /// In alphabetical order, without `starred`, which is the star.
+    pub tags: Vec<String>,
     pub created: Option<i64>,
 }
 
@@ -394,6 +418,7 @@ impl From<core::TaskItem> for TaskItemDto {
             next: t.next.map(Into::into),
             nag: t.nag,
             priority: t.priority,
+            tags: t.tags,
             created: t.created.map(|c| c.timestamp_millis()),
         }
     }
@@ -420,6 +445,7 @@ impl TryFrom<TaskItemDto> for core::TaskItem {
             next: opt(t.next, core::When::try_from)?,
             nag: t.nag,
             priority: t.priority,
+            tags: t.tags,
             created: opt(t.created, instant)?,
         })
     }
@@ -435,11 +461,11 @@ pub struct TaskNodeDto {
     /// It has a subtask that isn't deleted (open or completed, in any list),
     /// so it can't repeat.
     pub has_subtasks: bool,
-    /// Set on the first node of each date group (Date and Deadline sorts).
+    /// Set on the first node of each group (Date, Deadline and Priority sorts).
     pub heading: Option<HeadingDto>,
 }
 
-/// A date group's heading.
+/// A group's heading.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HeadingDto {
     Past,
@@ -449,6 +475,8 @@ pub enum HeadingDto {
     On(String),
     NoDate,
     NoDeadline,
+    /// The priority as stored; null is No priority.
+    Priority(Option<String>),
 }
 
 impl From<core::Heading> for HeadingDto {
@@ -460,6 +488,7 @@ impl From<core::Heading> for HeadingDto {
             core::Heading::On(d) => HeadingDto::On(d.to_string()),
             core::Heading::NoDate => HeadingDto::NoDate,
             core::Heading::NoDeadline => HeadingDto::NoDeadline,
+            core::Heading::Priority(p) => HeadingDto::Priority(p),
         }
     }
 }
@@ -493,7 +522,8 @@ impl From<core::ListView> for ListViewDto {
     }
 }
 
-/// Starred in its sort (never My order); Date and Deadline set headings.
+/// Starred in its sort (never My order); Date, Deadline and Priority set
+/// headings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StarredViewDto {
     pub sort: SortModeDto,
@@ -544,13 +574,17 @@ impl From<SearchInDto> for core::search::SearchIn {
     }
 }
 
-/// What to search for. `lists` null is every list.
+/// What to search for. `lists` null is every list. `priorities` finds tasks
+/// with any of them (as stored; null among them is no priority), `tags` tasks
+/// with any of those; null is every task.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchQueryDto {
     pub text: String,
     pub status: SearchStatusDto,
     pub fields: SearchInDto,
     pub lists: Option<Vec<ListKeyDto>>,
+    pub priorities: Option<Vec<Option<String>>>,
+    pub tags: Option<Vec<String>>,
 }
 
 impl From<SearchQueryDto> for core::search::SearchQuery {
@@ -560,6 +594,8 @@ impl From<SearchQueryDto> for core::search::SearchQuery {
             status: q.status.into(),
             fields: q.fields.into(),
             lists: q.lists.map(|ls| ls.into_iter().map(Into::into).collect()),
+            priorities: q.priorities,
+            tags: q.tags,
         }
     }
 }
@@ -797,6 +833,9 @@ pub struct NewTaskDto {
     pub starred: bool,
     pub repeat: Option<RepeatRuleDto>,
     pub nag: Option<u32>,
+    /// `H`, `M` or `L`.
+    pub priority: Option<String>,
+    pub tags: Vec<String>,
 }
 
 impl TryFrom<NewTaskDto> for core::model::NewTask {
@@ -812,8 +851,8 @@ impl TryFrom<NewTaskDto> for core::model::NewTask {
             starred: n.starred,
             repeat: opt(n.repeat, core::RepeatRule::try_from)?,
             nag: n.nag,
-            // Not in the app yet.
-            priority: None,
+            priority: n.priority,
+            tags: n.tags,
         })
     }
 }
@@ -831,6 +870,8 @@ impl From<core::model::NewTask> for NewTaskDto {
             starred: n.starred,
             repeat: n.repeat.map(Into::into),
             nag: n.nag,
+            priority: n.priority,
+            tags: n.tags,
         }
     }
 }
@@ -870,6 +911,15 @@ pub enum PatchNag {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub enum PatchPriority {
+    #[default]
+    Keep,
+    Clear,
+    /// `H`, `M` or `L`.
+    Set(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct TaskPatchDto {
     pub title: Option<String>,
     pub details: Option<String>,
@@ -878,6 +928,11 @@ pub struct TaskPatchDto {
     pub starred: Option<bool>,
     pub repeat: PatchRepeat,
     pub nag: PatchNag,
+    pub priority: PatchPriority,
+    /// Tags to add; one the task has already is left alone.
+    pub add_tags: Vec<String>,
+    /// Tags to remove, as the task has them; others are left alone.
+    pub remove_tags: Vec<String>,
 }
 
 impl TryFrom<TaskPatchDto> for core::TaskPatch {
@@ -907,8 +962,13 @@ impl TryFrom<TaskPatchDto> for core::TaskPatch {
                 PatchNag::Clear => Some(None),
                 PatchNag::Set(m) => Some(Some(m)),
             },
-            // Not in the app yet.
-            priority: None,
+            priority: match p.priority {
+                PatchPriority::Keep => None,
+                PatchPriority::Clear => Some(None),
+                PatchPriority::Set(v) => Some(Some(v)),
+            },
+            add_tags: p.add_tags,
+            remove_tags: p.remove_tags,
         })
     }
 }
@@ -940,6 +1000,13 @@ impl From<core::TaskPatch> for TaskPatchDto {
                 Some(None) => PatchNag::Clear,
                 Some(Some(m)) => PatchNag::Set(m),
             },
+            priority: match p.priority {
+                None => PatchPriority::Keep,
+                Some(None) => PatchPriority::Clear,
+                Some(Some(v)) => PatchPriority::Set(v),
+            },
+            add_tags: p.add_tags,
+            remove_tags: p.remove_tags,
         }
     }
 }
@@ -993,6 +1060,18 @@ pub enum CommandDto {
     SetListSort {
         list: ListKeyDto,
         sort: SortModeDto,
+    },
+    /// Renames a tag on every open and completed task: `Count` says how many.
+    /// If the new name is a tag already, this fails with `duplicate_tag_name`
+    /// unless `merge` is set.
+    RenameTag {
+        tag: String,
+        name: String,
+        merge: bool,
+    },
+    /// Removes a tag from every open and completed task: `Count` says how many.
+    DeleteTag {
+        tag: String,
     },
     /// Not `MyOrder`: there is no order across lists.
     SetStarredSort {
@@ -1058,6 +1137,8 @@ impl TryFrom<CommandDto> for Command {
                 sort: sort.into(),
             },
             CommandDto::SetStarredSort { sort } => Command::SetStarredSort { sort: sort.into() },
+            CommandDto::RenameTag { tag, name, merge } => Command::RenameTag { tag, name, merge },
+            CommandDto::DeleteTag { tag } => Command::DeleteTag { tag },
             CommandDto::AddTask(n) => Command::AddTask(n.try_into()?),
             CommandDto::UpdateTask { id, patch } => Command::UpdateTask {
                 id: parse_task_id(&id)?,
@@ -1112,6 +1193,8 @@ impl From<Command> for CommandDto {
                 sort: sort.into(),
             },
             Command::SetStarredSort { sort } => CommandDto::SetStarredSort { sort: sort.into() },
+            Command::RenameTag { tag, name, merge } => CommandDto::RenameTag { tag, name, merge },
+            Command::DeleteTag { tag } => CommandDto::DeleteTag { tag },
             Command::AddTask(n) => CommandDto::AddTask(n.into()),
             Command::UpdateTask { id, patch } => CommandDto::UpdateTask {
                 id: id.to_string(),
@@ -1746,6 +1829,7 @@ mod tests {
             SortModeDto::Deadline,
             SortModeDto::StarredRecently,
             SortModeDto::Title,
+            SortModeDto::Priority,
         ] {
             assert_eq!(SortModeDto::from(core::SortMode::from(s)), s);
         }
@@ -1790,6 +1874,8 @@ mod tests {
             starred: true,
             repeat: Some(rule_nth()),
             nag: Some(15),
+            priority: Some("H".into()),
+            tags: vec!["errand".into()],
         };
         let c = core::model::NewTask::try_from(new.clone()).unwrap();
         assert_eq!(NewTaskDto::from(c), new);
@@ -1821,6 +1907,12 @@ mod tests {
             CommandDto::SetStarredSort {
                 sort: SortModeDto::Deadline,
             },
+            CommandDto::RenameTag {
+                tag: "a".into(),
+                name: "b".into(),
+                merge: true,
+            },
+            CommandDto::DeleteTag { tag: "a".into() },
             CommandDto::AddTask(new),
             CommandDto::UpdateTask {
                 id: id.clone(),
@@ -1828,6 +1920,9 @@ mod tests {
                     title: Some("n".into()),
                     when: PatchWhen::Clear,
                     nag: PatchNag::Set(30),
+                    priority: PatchPriority::Set("M".into()),
+                    add_tags: vec!["a".into()],
+                    remove_tags: vec!["b".into()],
                     ..TaskPatchDto::default()
                 },
             },
@@ -1901,6 +1996,7 @@ mod tests {
             next: Some(WhenDto::At(5)),
             nag: Some(15),
             priority: Some("H".into()),
+            tags: vec!["errand".into(), "phone".into()],
             created: Some(1_700_000_000_000),
         };
         let c = core::TaskItem::try_from(item.clone()).unwrap();
@@ -1924,6 +2020,8 @@ mod tests {
             status: SearchStatusDto::Both,
             fields: SearchInDto::TitleAndDetails,
             lists: Some(vec![ListKeyDto::MyTasks, ListKeyDto::Named("Work".into())]),
+            priorities: Some(vec![Some("H".into()), None]),
+            tags: Some(vec!["errand".into()]),
         });
         assert_eq!(
             q,
@@ -1935,6 +2033,8 @@ mod tests {
                     core::ListKey::MyTasks,
                     core::ListKey::Named("Work".into())
                 ]),
+                priorities: Some(vec![Some("H".into()), None]),
+                tags: Some(vec!["errand".into()]),
             }
         );
         for (d, c) in [
@@ -1949,6 +2049,8 @@ mod tests {
             status: SearchStatusDto::Open,
             fields: SearchInDto::Title,
             lists: None,
+            priorities: None,
+            tags: None,
         });
         assert_eq!(all.lists, None);
     }
@@ -1972,6 +2074,7 @@ mod tests {
             next: None,
             nag: None,
             priority: None,
+            tags: vec![],
             created: None,
         })
         .unwrap();
@@ -2022,6 +2125,7 @@ mod tests {
             next: None,
             nag: None,
             priority: None,
+            tags: vec![],
             created: None,
         })
         .unwrap();

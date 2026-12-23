@@ -147,6 +147,7 @@ async fn generate(dir: &std::path::Path) {
             google_id: None,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         let mut data = TaskData::create(id.0, &mut ops);
         write_task_fields(&mut data, &rec, None, TZ, &mut ops);
@@ -268,6 +269,7 @@ async fn perf_5000_tasks() {
             status,
             fields,
             lists: None,
+            ..SearchQuery::default()
         };
         let mut took = Vec::new();
         let mut found = 0;
@@ -320,6 +322,7 @@ async fn perf_5000_tasks() {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         })
     };
     engine.exec(add(0)).await.unwrap(); // warm-up

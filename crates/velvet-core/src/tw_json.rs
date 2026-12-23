@@ -5,7 +5,9 @@
 //! left out: Velvet cannot compute either faithfully.
 
 use crate::error::{Result, VelvetError};
-use crate::keys::{self, DEP_PREFIX, DEPENDS, KIND, META_UUID, STATUS, STATUS_LIST, STATUS_META};
+use crate::keys::{
+    self, DEP_PREFIX, DEPENDS, KIND, META_UUID, STATUS, STATUS_LIST, STATUS_META, TAG_PREFIX,
+};
 use crate::store::Store;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{Map, Value};
@@ -42,7 +44,6 @@ const DATE_KEYS: [&str; 8] = [
 const NUMBER_KEYS: [&str; 2] = ["imask", keys::NAG];
 const TW_DATE: &str = "%Y%m%dT%H%M%SZ";
 const ANNOTATION_PREFIX: &str = "annotation_";
-const TAG_PREFIX: &str = "tag_";
 
 fn fmt_secs(s: &str) -> Option<String> {
     let t = keys::decode_ts(s)?;
@@ -421,6 +422,7 @@ mod tests {
                 repeat: None,
                 nag: Some(15),
                 priority: Some("H".into()),
+                tags: vec![],
             })
             .await
             .unwrap();
@@ -448,6 +450,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         let keep = s.add_task(mk("keep")).await.unwrap();
         let gone = s.add_task(mk("gone")).await.unwrap();

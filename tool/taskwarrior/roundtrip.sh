@@ -17,6 +17,8 @@
 #   - a list renamed with the guide's commands: the modified (pending) list
 #     record stays out of `task next`, `task list` and the other reports;
 #   - a date changed with `task modify` shows in `velvet show`;
+#   - tags added and removed on each side, and renamed and deleted in Velvet;
+#   - a priority of the user's own (uda.priority.values), kept by Velvet;
 #   - a subtask is a `depends` entry, in the same keys Taskwarrior 3.6 writes;
 #   - `velvet taskwarrior` merges the user's own report.all.filter, and
 #     refuses Taskwarrior 3.5.
@@ -88,6 +90,12 @@ v_statuses() { velvet export | jq -r --arg d "$1" '[.records[].data | select(.de
 t_statuses() { t export | jq -r --arg d "$1" '[.[] | select(.description == $d) | .status] | sort | join(",")'; }
 v_uuids() { velvet export | jq -r --arg d "$1" '[.records[] | select(.data.description == $d) | .uuid] | sort | join(",")'; }
 t_uuids() { t export | jq -r --arg d "$1" '[.[] | select(.description == $d) | .uuid] | sort | join(",")'; }
+# The tags, sorted, of the task $1 (titled $2) in Velvet, and of the task $1 in
+# Taskwarrior.
+v_tags() { velvet --json search "$2" --all | jq -r --arg u "$1" '.groups[] | (.open + .completed)[].task | select(.id == $u) | .tags | sort | join(",")'; }
+t_tags() { t "uuid:$1" export | jq -r '.[0].tags // [] | sort | join(",")'; }
+# The titles, sorted, that Taskwarrior finds by the tag $1.
+t_tagged() { t "+$1" export | jq -r 'map(.description) | sort | join(",")'; }
 # The keys whose values differ between the raw maps in files $1 and $2,
 # ignoring `modified`, with annotation timestamps folded to N.
 changed() {
@@ -199,8 +207,10 @@ oldimage=${TW_OLD_IMAGE:-velvet-tw:3.5}
 # (/etc/localtime), so the container gets the same file.
 tzmount=()
 [ ! -e /etc/localtime ] || tzmount=(-v /etc/localtime:/etc/localtime:ro)
-# `zzz` is a user-defined attribute, for the UDA check.
-printf '%s\n' 'confirmation=off' 'verbose=nothing' 'uda.zzz.type=string' 'uda.zzz.label=Zzz' > "$TASKRC"
+# `zzz` is a user-defined attribute, for the UDA check; `later` is a priority
+# of the user's own.
+printf '%s\n' 'confirmation=off' 'verbose=nothing' 'uda.zzz.type=string' 'uda.zzz.label=Zzz' \
+  'uda.priority.values=H,M,later,L,' > "$TASKRC"
 "${docker[@]}" run -d --name "$twc" --network host -e "TASKRC=$TASKRC" -v "$work:$work" "${tzmount[@]}" \
   "$twimage" sleep infinity > /dev/null || die "starting $twimage"
 echo "task $(tw 'task --version')"
@@ -269,6 +279,44 @@ check_export "task export shows the edited task whole" "$T"
 t add "Made in tw" project:Work scheduled:2026-12-24 > /dev/null
 t2v
 has "a task made in task shows in velvet show" "$(velvet show Work)" "Made in tw"
+
+step "Tags"
+G=$(velvet add "Tagged v" --tag errand --tag phone); v2t
+check_export "velvet->task: tags" "$G"
+expect "velvet->task: task reads the tags" "errand,phone" "$(t_tags "$G")"
+after_change "velvet->task: a tag added and one removed" "tag_errand tag_home" "$G" 'velvet edit "$G" --tag home --no-tag errand; v2t'
+expect "velvet->task: task reads the changed tags" "home,phone" "$(t_tags "$G")"
+expect "velvet->task: task doesn't find the removed tag" "" "$(t_tagged errand)"
+after_change "task->velvet: a tag added" "tag_garden tags" "$G" 't "uuid:$G" modify +garden; t2v'
+expect "task->velvet: velvet reads the added tag" "garden,home,phone" "$(v_tags "$G" "Tagged v")"
+after_change "task->velvet: a tag removed" "tag_garden tags" "$G" 't "uuid:$G" modify -garden; t2v'
+expect "task->velvet: velvet doesn't read the removed tag" "home,phone" "$(v_tags "$G" "Tagged v")"
+# Taskwarrior's own `tags` list still names phone now: it must not count.
+after_change "velvet removes a tag that task has in its list" "tag_phone" "$G" 'velvet edit "$G" --no-tag phone; v2t'
+expect "task ignores its old list" "home" "$(t_tags "$G")"
+# $T has `home` from Taskwarrior, $G from Velvet; the third is completed.
+H=$(velvet add "Tagged done" --tag home); velvet done "$H" > /dev/null; v2t
+expect "task finds the tag before the rename" "Back in velvet,Tagged done,Tagged v" "$(t_tagged home)"
+velvet tags rename home house > /dev/null || bad "velvet tags rename"
+v2t
+expect "a tag renamed in velvet: task finds the new name" "Back in velvet,Tagged done,Tagged v" "$(t_tagged house)"
+expect "a tag renamed in velvet: task doesn't find the old one" "" "$(t_tagged home)"
+check_export "a tag renamed in velvet: task export shows the task whole" "$G"
+velvet tags delete house > /dev/null || bad "velvet tags delete"
+v2t
+expect "a tag deleted in velvet: task doesn't find it" "" "$(t_tagged house)"
+expect "a tag deleted in velvet: the star stays" "starred" "$(t_tags "$T")"
+
+step "A priority of the user's own"
+after_change "task->velvet: a custom priority" "priority" "$G" 't "uuid:$G" modify priority:later; t2v'
+has "velvet show has the custom priority" "$(velvet show)" "Tagged v [later]"
+has "velvet search finds the custom priority" "$(velvet search --priority later)" "Tagged v"
+after_change "velvet edit keeps the custom priority" "description tag_errand" "$G" 'velvet edit "$G" --title "Own priority" --tag errand; v2t'
+expect "velvet->task: task still has the custom priority" "later" "$(t "uuid:$G" export | jq -r '.[0].priority')"
+check_export "velvet->task: task export shows it whole" "$G"
+# This also keeps the priority column of `task all` narrow, for the checks below.
+after_change "velvet replaces the custom priority" "priority" "$G" 'velvet edit "$G" --priority M; v2t'
+expect "velvet->task: task has the new priority" "M" "$(t "uuid:$G" export | jq -r '.[0].priority')"
 
 step "Subtasks and depends"
 A=$(velvet add "Parent v"); B=$(velvet add "Child v" --parent "$A"); v2t

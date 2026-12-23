@@ -387,6 +387,7 @@ impl<S: Storage> Store<S> {
                     google_id: None,
                     nag: None,
                     priority: None,
+                    tags: vec![],
                 },
             };
             rec.title = p.g.title.clone().unwrap_or_default();

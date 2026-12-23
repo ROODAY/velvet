@@ -52,6 +52,7 @@ import 'src/ui/settings/settings_screen.dart';
 import 'src/ui/common/undo_snackbar.dart';
 import 'src/ui/device_io.dart';
 import 'src/ui/scope.dart';
+import 'src/ui/tags/edit_tags_screen.dart';
 import 'src/ui/task/task_detail_screen.dart';
 import 'src/ui/theme.dart';
 import 'src/widgets/home_widgets.dart';
@@ -459,7 +460,12 @@ class _VelvetAppState extends State<VelvetApp> {
     routes: [
       GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
       GoRoute(path: '/lists/new', builder: (_, _) => const NewListScreen()),
-      GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
+      GoRoute(
+        path: '/search',
+        builder: (_, s) =>
+            SearchScreen(tag: s.extra is String ? s.extra! as String : null),
+      ),
+      GoRoute(path: '/tags', builder: (_, _) => const EditTagsScreen()),
       GoRoute(
         path: '/task/:id',
         builder: (_, s) => TaskDetailScreen(s.pathParameters['id']!),

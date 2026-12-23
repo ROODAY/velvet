@@ -253,6 +253,14 @@ class FakeEngineApi implements EngineApi {
     return searchAnswer?.call(query) ?? searchResult;
   }
 
+  List<TagSummaryDto> tagsResult = const [];
+
+  @override
+  List<TagSummaryDto> tags() {
+    calls.add('tags');
+    return tagsResult;
+  }
+
   AgendaViewDto agendaResult = const AgendaViewDto(days: []);
 
   @override
@@ -309,6 +317,24 @@ class FakeEngineApi implements EngineApi {
     }
     return u;
   }
+
+  /// The names [checkTag] refuses; the core's rules are tested there.
+  Set<String> refusedTags = {};
+
+  /// Like the core: trims, and drops a # in front.
+  @override
+  String checkTag(String name) {
+    final t = name.trim().replaceFirst(RegExp('^#+'), '');
+    if (refusedTags.contains(t)) {
+      throw const VelvetException('invalid_input', "a tag can't be that");
+    }
+    return t;
+  }
+
+  List<String> ownPrioritiesResult = const [];
+
+  @override
+  List<String> ownPriorities() => ownPrioritiesResult;
 
   @override
   void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline) {

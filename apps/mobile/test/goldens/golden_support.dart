@@ -51,12 +51,17 @@ void goldenTest(
   AccountRecord? account,
   bool signedIn = true,
   SyncStatus? status,
+
+  /// The system's font size setting.
+  double textScale = 1,
 }) {
   for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
     testWidgets('${name}_${theme.name}', (tester) async {
       tester.view.physicalSize = goldenSize * goldenDpr;
       tester.view.devicePixelRatio = goldenDpr;
       addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
       // Flutter's tests draw shadows as hard black outlines (the FAB's looked
       // like a thick ring); draw them as they are on a device. The binding
       // checks this is back to its default when the test ends.
@@ -112,6 +117,8 @@ TaskItemDto withParent(TaskItemDto t, String parent) => TaskItemDto(
   overdue: t.overdue,
   deadline: t.deadline,
   starred: t.starred,
+  priority: t.priority,
+  tags: t.tags,
   completed: t.completed,
   completedAt: t.completedAt,
   repeat: t.repeat,
@@ -260,6 +267,99 @@ FakeEngineApi richEngine() {
   return engine;
 }
 
+/// My Tasks sorted by priority, with each priority, one of the user's own and
+/// tags: alone, many, and a very long one.
+FakeEngineApi priorityEngine() {
+  final mine = ListSummaryDto(
+    key: const ListKeyDto.myTasks(),
+    name: 'My Tasks',
+    sort: SortModeDto.priority,
+    openCount: 7,
+  );
+  HeadingDto p([String? v]) => HeadingDto.priority(v);
+  final open = [
+    node(
+      item(
+        'Renew passport',
+        id: 'passport',
+        when: const WhenDto.allDay('2026-12-01'),
+        overdue: true,
+        deadline: '2026-12-11',
+        priority: 'H',
+        tags: const ['errand', 'paperwork', 'town'],
+      ),
+      const [],
+      p('H'),
+    ),
+    node(
+      item(
+        'Call the landlord about the heating before the weekend',
+        id: 'landlord',
+        starred: true,
+        priority: 'H',
+      ),
+    ),
+    node(
+      item('Plan the trip', id: 'trip', priority: 'M', tags: const ['phone']),
+      [
+        withParent(
+          item('Compare train and flight prices', id: 'train', priority: 'L'),
+          'trip',
+        ),
+      ],
+      p('M'),
+    ),
+    node(
+      item(
+        'Clean out the garage',
+        id: 'garage',
+        priority: 'later',
+        tags: const [
+          'a-very-long-tag-from-taskwarrior-that-is-wider-than-the-screen',
+        ],
+      ),
+      const [],
+      p('later'),
+    ),
+    node(
+      item('Buy stamps', id: 'stamps', tags: const ['errand', 'town']),
+      const [],
+      p(),
+    ),
+  ];
+  final engine = FakeEngineApi()
+    ..listsResult = [mine, summary('Errands')]
+    ..views[mine.key] = view(mine, open: open)
+    ..tagsResult = const [
+      TagSummaryDto(name: 'errand', openCount: 2, totalCount: 12),
+      TagSummaryDto(name: 'garden', openCount: 0, totalCount: 4),
+      TagSummaryDto(name: 'Garden-shed', openCount: 1, totalCount: 1),
+      TagSummaryDto(name: 'paperwork', openCount: 1, totalCount: 3),
+      TagSummaryDto(name: 'phone', openCount: 1, totalCount: 7),
+      TagSummaryDto(name: 'town', openCount: 2, totalCount: 2),
+    ]
+    ..ownPrioritiesResult = const ['later']
+    ..searchResult = SearchResultDto(
+      groups: [
+        SearchGroupDto(
+          list: mine,
+          count: 2,
+          open: [
+            for (final n in [open.first, open.last])
+              SearchHitDto(task: n.task, hasSubtasks: false, openSubtasks: 0),
+          ],
+          completed: const [],
+        ),
+      ],
+      moreInCompleted: false,
+      moreInDetails: false,
+    );
+  for (final n in open) {
+    engine.tasks[n.task.id] = n.task;
+  }
+  return engine;
+}
+
 /// A task with a time, a deadline and a subtask, for the detail screen.
 FakeEngineApi detailEngine() {
   final mine = summary('My Tasks', open: 1);
@@ -272,6 +372,7 @@ FakeEngineApi detailEngine() {
     overdue: false,
     deadline: '2026-12-08',
     starred: true,
+    tags: const [],
     completed: false,
   );
   final sub = withParent(item('Book hotel', id: 'x1'), 'x');

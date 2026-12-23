@@ -41,6 +41,18 @@ pub enum Command {
         list: ListKey,
         sort: SortMode,
     },
+    /// Renames a tag on every open and completed task: `Count` says how many.
+    /// If the new name is a tag already, this is `DuplicateTagName` unless
+    /// `merge` is set.
+    RenameTag {
+        tag: String,
+        name: String,
+        merge: bool,
+    },
+    /// Removes a tag from every open and completed task: `Count` says how many.
+    DeleteTag {
+        tag: String,
+    },
     /// Not `MyOrder`: there is no order across lists.
     SetStarredSort {
         sort: SortMode,
@@ -1712,6 +1724,10 @@ async fn run_command<S: Storage>(store: &mut Store<S>, cmd: Command) -> Result<C
             store.set_starred_sort(sort).await?;
             O::Done
         }
+        Command::RenameTag { tag, name, merge } => {
+            O::Count(store.rename_tag(&tag, &name, merge).await?)
+        }
+        Command::DeleteTag { tag } => O::Count(store.delete_tag(&tag).await?),
         Command::AddTask(t) => O::Task(store.add_task(t).await?),
         Command::UpdateTask { id, patch } => {
             store.update_task(id, patch).await?;
@@ -2305,6 +2321,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
 
@@ -3924,6 +3941,7 @@ mod wasm_tests {
                 repeat: None,
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
         };
         let e = Engine::open_indexeddb(&name, cfg()).await.unwrap();
@@ -3961,6 +3979,7 @@ mod wasm_tests {
                 repeat: None,
                 nag: None,
                 priority: None,
+                tags: vec![],
             }))
             .await
             .unwrap();

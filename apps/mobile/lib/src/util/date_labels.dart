@@ -4,6 +4,7 @@
 import 'package:timezone/timezone.dart' as tz;
 
 import '../rust/api/types.dart';
+import 'priorities.dart';
 
 const _weekdays = [
   'Sunday',
@@ -115,8 +116,8 @@ String _dayLabel(int y, int m, int d, DateTime now, tz.Location loc) {
   return '${_months[m - 1]} $d, $y';
 }
 
-/// A date group's heading: "Past", "Today", "Tomorrow", "Sat, Dec 19" (with
-/// the year when it is not [todayYmdStr]'s), "No date", "No deadline". The
+/// A group's heading: "Past", "Today", "Tomorrow", "Sat, Dec 19" (with the year
+/// when it is not [todayYmdStr]'s), "No date", "No deadline", or a priority. The
 /// same texts as the core's `heading_label`.
 String headingLabel(HeadingDto h, String todayYmdStr) {
   switch (h) {
@@ -130,6 +131,8 @@ String headingLabel(HeadingDto h, String todayYmdStr) {
       return 'No date';
     case HeadingDto_NoDeadline():
       return 'No deadline';
+    case HeadingDto_Priority(:final field0):
+      return priorityLabel(field0);
     case HeadingDto_On(:final field0):
       final c = _parseYmd(field0);
       if (c == null) return '';

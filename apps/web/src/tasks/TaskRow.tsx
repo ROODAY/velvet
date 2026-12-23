@@ -3,7 +3,7 @@ import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
 import type { CommandOutput } from "../core/generated/CommandOutput";
 import type { TaskItem } from "../core/generated/TaskItem";
 import { Icon } from "../app/Icon";
-import { neighbourRow, successorRow } from "../keyboard/focus";
+import { neighbourRow, requestFocus, successorRow, useRestoreFocus } from "../keyboard/focus";
 import { completedLabel, nextLabel, todayYmd } from "../lib/dateLabels";
 import type { ListName } from "../lib/listKey";
 import type { MoveAction } from "../lib/moves";
@@ -13,7 +13,10 @@ import { useHold } from "../motion/HeldProvider";
 import { useEngine, viewsLoaded } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { DateChip, DeadlineChip, NextChip } from "./DateChip";
+import { PriorityChip } from "./PriorityChip";
+import { hasLine } from "./rowHeight";
 import { useSnack } from "./Snackbar";
+import { TagChip } from "./TagChip";
 import "./TaskRow.css";
 
 type Props = {
@@ -54,6 +57,8 @@ export type RowActions = {
   move?(id: string, action: MoveAction): void;
 };
 
+const PRIORITY_KEYS: Record<string, string | null> = { 1: "H", 2: "M", 3: "L", 0: null };
+
 const stop = (e: MouseEvent) => e.stopPropagation();
 
 /** The held copy's check growing into its circle (keyframes in TaskRow.css). */
@@ -65,6 +70,9 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
   const run = useRun();
   const snack = useSnack();
   const { hold, release } = useHold();
+  const box = useRef<HTMLElement | null>(null);
+  // On a list's card `SortableRow` does this too, for rows that move without being drawn again.
+  useRestoreFocus(item.id, () => box.current);
   const now = new Date();
   // A held copy keeps the open row's look (and height), only its circle is checked.
   const done = item.completed && !held;
@@ -103,6 +111,10 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
 
   const setStar = (starred: boolean) => void run({ UpdateTask: { id: item.id, patch: { starred } } });
   const toggleStar = () => setStar(!item.starred);
+
+  const setPriority = (priority: string | null) => {
+    if (priority !== item.priority) void run({ UpdateTask: { id: item.id, patch: { priority } } });
+  };
 
   const remove = async () => {
     if ((await run({ DeleteTask: { id: item.id } })) !== undefined) snack("Task deleted", { undo: true });
@@ -157,6 +169,14 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
         return act(() => setStar(true));
       case "-":
         return act(() => setStar(false));
+      case "1":
+      case "2":
+      case "3":
+      case "0":
+        return act(() => {
+          requestFocus(item.id, successorRow(row)); // sorted by priority the row moves, filtered by it (search) it can go
+          setPriority(PRIORITY_KEYS[e.key] ?? null);
+        });
       case ".":
       case "v":
       case "V":
@@ -168,6 +188,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
 
   return (
     <Box
+      ref={box}
       role="listitem"
       data-testid="task-row"
       data-depth={depth}
@@ -258,10 +279,13 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
             {completedLabel(completedAt, tz)}
           </Typography>
         )}
-        {((!done && (item.when || item.deadline)) || (done && item.next)) && (
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.5 }}>
+        {(done ? item.next !== null : hasLine(item)) && (
+          // The colours are what the priority and tag chips take.
+          <Box data-testid="task-line" sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.5, color: "text.secondary", borderColor: "divider" }}>
+            {!done && item.priority !== null && <PriorityChip priority={item.priority} />}
             {!done && item.when && !deadlineRow && <DateChip when={item.when} overdue={item.overdue} repeating={item.repeat !== null} nagging={item.nag !== null} now={now} tz={tz} />}
             {!done && item.deadline && <DeadlineChip deadline={item.deadline} now={now} tz={tz} />}
+            {!done && item.tags.map((t) => <TagChip key={t} tag={t} />)}
             {done && item.next && <NextChip next={item.next} now={now} tz={tz} />}
           </Box>
         )}
@@ -273,7 +297,7 @@ export const TaskRow = memo(function TaskRow({ item, depth, tz, subtaskCount = 0
       ) : (
         <>
           {actions && lists && (
-            <TaskMenu item={item} isSubtask={depth === 1 || item.parent !== null} canMoveTop={canMoveTop} lists={lists} now={now} tz={tz} onAddSubtask={actions.addSubtask && (() => actions.addSubtask?.(item.id))} onDelete={() => void remove()} />
+            <TaskMenu item={item} isSubtask={depth === 1 || item.parent !== null} canMoveTop={canMoveTop} lists={lists} now={now} tz={tz} onAddSubtask={actions.addSubtask && (() => actions.addSubtask?.(item.id))} onPriority={setPriority} onDelete={() => void remove()} />
           )}
         <IconButton
           size="small"

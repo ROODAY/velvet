@@ -14,7 +14,7 @@ open_subtasks: number,
  */
 has_subtasks: boolean, 
 /**
- * Set on the first node of each date group, when the list is sorted by
- * date or deadline; `None` otherwise.
+ * Set on the first node of each group, when the list is sorted by date,
+ * deadline or priority; `None` otherwise.
  */
 heading: Heading | null, };

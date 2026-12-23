@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Box, ButtonBase, IconButton, InputBase, MenuItem, Select, Typography } from "@mui/material";
 import type { ListKey } from "../core/generated/ListKey";
 import type { RepeatRule } from "../core/generated/RepeatRule";
@@ -8,20 +8,27 @@ import { Icon } from "../app/Icon";
 import { addDays, todayYmd } from "../lib/dateLabels";
 import { MOTION, reducedMotion } from "../lib/motion";
 import { type ListName, listId } from "../lib/listKey";
+import { PRIORITIES, isOwnPriority, priorityColour } from "../lib/priority";
+import { sortTags } from "../lib/tags";
+import type { EngineClient } from "../engine/client";
 import { DateTimePicker } from "../dialogs/DateTimePicker";
+import { EditTagsDialog } from "../dialogs/EditTagsDialog";
 import { RepeatDialog } from "../dialogs/RepeatDialog";
+import { TagPicker } from "../dialogs/TagPicker";
 import { checkRepeat } from "../dialogs/checkRepeat";
-import { useEngine } from "../state/EngineProvider";
+import { useEngine, useView } from "../state/EngineProvider";
 import { linkProps } from "./LinkLayer";
+import { NO_EDITS, editorOpened } from "./openEditors";
 import { repeatBlocked } from "./repeatBlocked";
 import { repeatLine } from "./repeatText";
 import { DateChip, DeadlineChip } from "./DateChip";
+import { TagChip } from "./TagChip";
 
 /** How a save ends: close the editor, open a new one below (Enter while adding), or open a subtask editor (Ctrl+Alt+Enter). */
 export type SaveHow = "close" | "chain" | "subtask";
 
 /** `list` is the one chosen from `lists`, or null when the editor offers none. */
-export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null };
+export type EditorValues = { title: string; details: string; when: When | null; deadline: string | null; repeat: RepeatRule | null; nag: number | null; list: ListKey | null; priority: string | null; tags: string[] };
 
 type Props = {
   /** The task being edited; absent when adding. */
@@ -45,24 +52,27 @@ type Props = {
 
 const sameWhen = (a: When | null, b: When | null) => JSON.stringify(a) === JSON.stringify(b);
 
-const quickChipSx = (selected: boolean) =>
+const quickChipSx = (selected: boolean, colour = "primary.main") =>
   ({
     height: 24,
     px: 1.25,
     borderRadius: 3,
     border: "1px solid",
-    borderColor: selected ? "primary.main" : "divider",
-    color: selected ? "primary.main" : "text.primary",
+    borderColor: selected ? colour : "divider",
+    color: selected ? colour : "text.primary",
     fontSize: 12,
     fontWeight: 500,
   }) as const;
+
+/** The Priority row's choices, by their stored values. One of the user's own is added while the task has it. */
+const PRIORITY_CHOICES: [string | null, string][] = [[null, "None"], ...[...PRIORITIES].reverse()];
 
 const circleSx = { width: 20, height: 20, mt: 0.25, borderRadius: "50%", border: "2px solid", borderColor: "text.secondary", flexShrink: 0, boxSizing: "border-box" } as const;
 
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
 export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
-  const [base] = useState<EditorValues>(() => ({
+  const [opened] = useState<Omit<EditorValues, "tags">>(() => ({
     title: initial?.title ?? "",
     details: initial?.details ?? "",
     when: initial?.when ?? null,
@@ -70,41 +80,57 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     repeat: initial?.repeat ?? null,
     nag: initial?.nag ?? null,
     list: pick?.first ?? null,
+    priority: initial?.priority ?? null,
   }));
-  const [values, setValues] = useState<EditorValues>(base);
+  const [draft, setDraft] = useState(opened);
+  // The tags are the task's as they are now (asked for here: a row kept while it is edited, its task not found any more,
+  // has old ones), with what the user added and removed over them. So one renamed, deleted or changed elsewhere, or an
+  // Undo of that, is neither shown nor written back.
+  const id = initial?.id;
+  const { data: task } = useView(useCallback(async (c: EngineClient) => (id === undefined ? null : c.call<TaskItem | null>({ op: "task", taskId: id })), [id]));
+  const taskTags = task?.tags ?? initial?.tags ?? [];
+  const [tagEdits, setTagEdits] = useState(NO_EDITS);
+  const base: EditorValues = { ...opened, tags: taskTags };
+  const values: EditorValues = { ...draft, tags: sortTags([...new Set([...taskTags, ...tagEdits.added])].filter((t) => !tagEdits.removed.includes(t))) };
   const engine = useEngine();
   const [saving, setSaving] = useState<SaveHow | null>(null);
   const busy = saving !== null;
   const [pickerAt, setPickerAt] = useState<HTMLElement | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
+  const [tagsAt, setTagsAt] = useState<HTMLElement | null>(null);
+  const [editTags, setEditTags] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const outer = useRef<HTMLDivElement>(null);
   const slide = useRef<Animation | null>(null);
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
+  /** The last save (false: it failed), or that there was nothing to save. */
+  const saved = useRef(Promise.resolve(true));
 
   // The document listener is installed once, so it reads the latest state and callbacks via a ref.
-  const latest = useRef({ values, onSave, onCancel });
+  const latest = useRef({ values, base, tagEdits, onSave, onCancel });
   // A layout effect: a passive one can lag a frame behind, and a fast Enter after typing would save the old text.
   useLayoutEffect(() => {
-    latest.current = { values, onSave, onCancel };
+    latest.current = { values, base, tagEdits, onSave, onCancel };
   });
 
   const finish = (how: SaveHow) => {
     if (finished.current) return;
-    const { values: v, onSave: save, onCancel: cancel } = latest.current;
+    const { values: v, base, onSave: save, onCancel: cancel } = latest.current;
     const title = v.title.trim();
     if (title === "") {
       if (how !== "close") return; // Enter on an empty title does nothing
       finished.current = true;
+      saved.current = Promise.resolve(true);
       cancel();
       return;
     }
     finished.current = true;
     setSaving(how);
-    void save({ ...v, title }, how, base).then((ok) => {
+    saved.current = save({ ...v, title }, how, base).then((ok) => {
       if (!ok) finished.current = false; // keep the editor and the typed text
       setSaving(null);
+      return ok;
     });
   };
 
@@ -150,7 +176,16 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
     };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("click", onClick, true);
+    const closed = editorOpened({
+      leave: () => {
+        finish("close"); // does nothing while it saves
+        return saved.current;
+      },
+      tagEdits: () => latest.current.tagEdits,
+      setTagEdits,
+    });
     return () => {
+      closed();
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("click", onClick, true);
     };
@@ -158,7 +193,15 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   }, []);
 
   // Without a date there is nothing to keep reminding of.
-  const set = (patch: Partial<EditorValues>) => setValues((v) => ({ ...v, ...patch, ...(patch.when === null ? { nag: null } : {}) }));
+  const set = (patch: Partial<typeof opened>) => setDraft((v) => ({ ...v, ...patch, ...(patch.when === null ? { nag: null } : {}) }));
+  const setTag = (tag: string, on: boolean) => {
+    const has = taskTags.includes(tag);
+    setTagEdits(({ added, removed }) => {
+      const others = { added: added.filter((t) => t !== tag), removed: removed.filter((t) => t !== tag) };
+      if (on === has) return others;
+      return on ? { ...others, added: [...others.added, tag] } : { ...others, removed: [...others.removed, tag] };
+    });
+  };
   const today = todayYmd(now, tz);
   const tomorrow = addDays(today, 1);
   const todayWhen: When = { AllDay: today };
@@ -173,6 +216,7 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
   // Links work in an opened task, not in one being added.
   const titleLinks = linkProps(values.title, initial !== undefined);
   const detailsLinks = linkProps(values.details, initial !== undefined);
+  const priorities = values.priority !== null && isOwnPriority(values.priority) ? [...PRIORITY_CHOICES, [values.priority, values.priority] as const] : PRIORITY_CHOICES;
   const customWhen = values.when !== null && !sameWhen(values.when, todayWhen) && !sameWhen(values.when, tomorrowWhen);
 
   // The outer box is the one that slides open.
@@ -290,7 +334,59 @@ export function TaskEditor({ initial, isSubtask, pick, hasSubtasks = false, now,
               )
             )}
           </Box>
+          <Box role="group" aria-label="Priority" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.75, mt: 1, color: "text.secondary" }}>
+            <Icon name="flag" size={16} />
+            {priorities.map(([value, label]) => {
+              const selected = values.priority === value;
+              return (
+                <ButtonBase
+                  key={JSON.stringify(value)}
+                  aria-pressed={selected}
+                  onClick={() => {
+                    set({ priority: value });
+                    titleInput.current?.focus(); // so Enter still saves
+                  }}
+                  sx={(t) => ({ ...quickChipSx(selected, value === null ? undefined : (priorityColour(t.custom.priority, value) ?? "text.secondary")), px: 1, maxWidth: "100%" })}
+                >
+                  <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {label}
+                  </Box>
+                </ButtonBase>
+              );
+            })}
+          </Box>
+          <Box role="group" aria-label="Tags" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.75, mt: 1, color: "text.secondary", borderColor: "divider" }}>
+            <Icon name="tag" size={16} />
+            {values.tags.map((t) => (
+              <TagChip
+                key={t}
+                tag={t}
+                onRemove={() => {
+                  setTag(t, false);
+                  titleInput.current?.focus(); // so Enter still saves
+                }}
+              />
+            ))}
+            <ButtonBase onClick={(e) => setTagsAt(e.currentTarget)} aria-haspopup="dialog" sx={{ ...quickChipSx(false), px: 1 }}>
+              Add tags
+            </ButtonBase>
+          </Box>
         </Box>
+        <TagPicker
+          anchorEl={tagsAt}
+          tags={values.tags}
+          own={taskTags}
+          onToggle={setTag}
+          onEditTags={() => {
+            setTagsAt(null);
+            setEditTags(true);
+          }}
+          onClose={() => setTagsAt(null)}
+          onClosed={() => {
+            if (!editTags) titleInput.current?.focus(); // so Enter still saves
+          }}
+        />
+        <EditTagsDialog open={editTags} onClose={() => setEditTags(false)} onClosed={() => titleInput.current?.focus()} />
         <DateTimePicker
           anchorEl={pickerAt}
           when={values.when}

@@ -10,5 +10,10 @@ export function editPatch(v: EditorValues, base: EditorValues): TaskPatch {
   if (v.deadline !== base.deadline) patch.deadline = v.deadline;
   if (JSON.stringify(v.repeat) !== JSON.stringify(base.repeat)) patch.repeat = v.repeat;
   if (v.nag !== base.nag) patch.nag = v.nag;
+  if (v.priority !== base.priority) patch.priority = v.priority;
+  const added = v.tags.filter((t) => !base.tags.includes(t));
+  const removed = base.tags.filter((t) => !v.tags.includes(t));
+  if (added.length > 0) patch.add_tags = added;
+  if (removed.length > 0) patch.remove_tags = removed;
   return patch;
 }

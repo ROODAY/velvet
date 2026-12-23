@@ -8,6 +8,8 @@ pub enum VelvetError {
     NotFound(String),
     #[error("a list named {0:?} already exists")]
     DuplicateListName(String),
+    #[error("a tag named {0:?} already exists")]
+    DuplicateTagName(String),
     #[error("sync server unreachable: {0}")]
     SyncUnreachable(String),
     #[error("sync rejected: {0}")]
@@ -69,6 +71,7 @@ impl VelvetError {
             VelvetError::InvalidInput(_) => "invalid_input",
             VelvetError::NotFound(_) => "not_found",
             VelvetError::DuplicateListName(_) => "duplicate_list_name",
+            VelvetError::DuplicateTagName(_) => "duplicate_tag_name",
             VelvetError::SyncUnreachable(_) => "sync_unreachable",
             VelvetError::SyncRejected(_) => "sync_rejected",
             VelvetError::UnknownAccount(_) => "unknown_account",

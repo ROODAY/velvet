@@ -22,6 +22,14 @@ class WidgetData(private val json: JSONObject) {
         val star = o.optBoolean("star")
         val repeat = o.optBoolean("repeat")
         val nag = o.optBoolean("nag")
+
+        /** As stored: H, M, L or one of the user's own. Not in an older version's file. */
+        val priority: String? = if (o.has("priority")) o.getString("priority") else null
+        val tags: List<String> =
+            o.optJSONArray("tags")?.let { t -> (0 until t.length()).map { t.getString(it) } } ?: emptyList()
+
+        /** The first of its priority, in a list sorted by it. */
+        val head = o.optBoolean("head")
         val at: Instant? = if (o.has("at")) Instant.ofEpochMilli(o.getLong("at")) else null
         val day: LocalDate? = date("day")
         val due: LocalDate? = date("due")
@@ -70,6 +78,15 @@ object WidgetLabels {
         -1L -> "Yesterday"
         in 2L..6L -> d.dayOfWeek.getDisplayName(TextStyle.FULL, en)
         else -> if (d.year == today.year) d.format(short) else d.format(long)
+    }
+
+    /** By the value: one of the user's own is its own text, whatever it says. */
+    fun priority(p: String?): String = when (p) {
+        null -> "No priority"
+        "H" -> "High"
+        "M" -> "Medium"
+        "L" -> "Low"
+        else -> p
     }
 
     fun time(at: Instant): String = at.atZone(ZoneId.systemDefault()).format(clock)

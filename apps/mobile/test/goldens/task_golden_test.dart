@@ -47,6 +47,16 @@ void main() {
     },
   );
 
+  goldenTest(
+    'add_sheet_priority',
+    richEngine,
+    drive: (t) async {
+      await _startDraft(t, 'Pay the electricity bill');
+      await tapTip(t, 'Set priority');
+      await tapText(t, 'High');
+    },
+  );
+
   goldenTest('detail_links', () {
     final engine = richEngine();
     engine.tasks['milk'] = item(
@@ -86,6 +96,90 @@ void main() {
     'detail_timed_deadline_subtask',
     detailEngine,
     drive: (t) => tapText(t, 'Plan trip'),
+  );
+
+  goldenTest(
+    'detail_priority_and_tags',
+    priorityEngine,
+    drive: (t) => tapText(t, 'Renew passport'),
+  );
+
+  goldenTest(
+    'detail_priority_and_tags_large_text',
+    priorityEngine,
+    textScale: 2,
+    drive: (t) => tapText(t, 'Renew passport'),
+  );
+
+  goldenTest(
+    'detail_own_priority_and_long_tag',
+    priorityEngine,
+    drive: (t) => tapText(t, 'Clean out the garage'),
+  );
+
+  goldenTest(
+    'tag_picker',
+    priorityEngine,
+    drive: (t) async {
+      await tapText(t, 'Renew passport');
+      await tapText(t, 'Add tags');
+    },
+  );
+
+  goldenTest(
+    'tag_picker_create',
+    priorityEngine,
+    drive: (t) async {
+      await tapText(t, 'Renew passport');
+      await tapText(t, 'Add tags');
+      await t.enterText(
+        find.widgetWithText(TextField, 'Search or create tags'),
+        'gard',
+      );
+      await t.pump();
+    },
+  );
+
+  goldenTest(
+    'edit_tags',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'More options');
+      await tapText(t, 'Edit tags');
+    },
+  );
+
+  goldenTest(
+    'edit_tags_delete_confirm',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'More options');
+      await tapText(t, 'Edit tags');
+      await tapTip(t, 'Delete errand');
+    },
+  );
+
+  goldenTest(
+    'edit_tags_rename',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'More options');
+      await tapText(t, 'Edit tags');
+      await tapTip(t, 'Rename errand');
+    },
+  );
+
+  goldenTest(
+    'edit_tags_rename_landscape',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'More options');
+      await tapText(t, 'Edit tags');
+      await tapTip(t, 'Rename errand');
+      // A phone on its side, the keyboard open.
+      t.view.physicalSize = const Size(860, 400) * goldenDpr;
+      t.view.viewInsets = const FakeViewPadding(bottom: 250 * goldenDpr);
+    },
   );
 
   goldenTest(

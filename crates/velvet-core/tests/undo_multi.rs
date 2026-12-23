@@ -115,6 +115,7 @@ fn new_task(list: ListKey, title: &str) -> NewTask {
         repeat: None,
         nag: None,
         priority: None,
+        tags: vec![],
     }
 }
 
@@ -404,4 +405,113 @@ async fn undo_while_offline_keeps_both_sides_right() {
     assert_eq!(a.title(id), "before");
     assert_eq!(b.title(id), "before");
     assert_eq!(a.records().await, b.records().await);
+}
+
+/// A device's tasks with each tag: its name, the open ones and all of them.
+fn tag_counts(d: &Device) -> Vec<(String, usize, usize)> {
+    velvet_core::views::tags(d.store.index())
+        .into_iter()
+        .map(|t| (t.name, t.open_count, t.total_count))
+        .collect()
+}
+
+/// Hundreds of tasks at once: after a sync, one Undo still takes back the
+/// whole change, on both devices, unless a tag it wrote has changed since.
+#[tokio::test]
+async fn renaming_and_deleting_a_tag_on_hundreds_of_tasks_undoes_after_a_sync() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (_k, mut a, mut b) = pair(&srv).await;
+    let tasks: Vec<serde_json::Value> = (0..400)
+        .map(|n| {
+            let done = n % 10 == 9;
+            let mut tags = vec!["home"];
+            if n % 4 == 0 {
+                tags.push("errand");
+            }
+            serde_json::json!({
+                "uuid": uuid::Uuid::from_u128(n + 1).to_string(),
+                "description": format!("t{n}"),
+                "status": if done { "completed" } else { "pending" },
+                "tags": tags,
+            })
+        })
+        .collect();
+    let json = serde_json::to_string(&tasks).unwrap();
+    a.store.import_taskwarrior(&json, true).await.unwrap();
+    settle(&mut a, &mut b).await;
+    let before = a.records().await;
+    let count = |name: &str, open, total| (name.to_string(), open, total);
+    let counted = [count("errand", 100, 100), count("home", 360, 400)];
+    assert_eq!(tag_counts(&b), counted);
+
+    let merge = a.store.rename_tag("home", "errand", true).await;
+    assert_eq!(merge, Ok(400));
+    settle(&mut a, &mut b).await;
+    assert_eq!(tag_counts(&b), [count("errand", 360, 400)]);
+    assert!(a.store.undo().await.unwrap());
+    settle(&mut a, &mut b).await;
+    assert_eq!(a.records().await, before);
+    assert_eq!(b.records().await, before);
+
+    // Another edit of one of the tasks doesn't stand in the way.
+    assert_eq!(a.store.delete_tag("home").await, Ok(400));
+    settle(&mut a, &mut b).await;
+    let id = TaskId(uuid::Uuid::from_u128(1));
+    b.update(id, titled("edited")).await;
+    settle(&mut a, &mut b).await;
+    assert!(a.store.undo().await.unwrap());
+    settle(&mut a, &mut b).await;
+    assert_eq!(tag_counts(&b), counted);
+    assert_eq!(b.title(id), "edited");
+
+    // One of the tags changing does: then nothing is undone.
+    let rename = a.store.rename_tag("home", "house", false).await;
+    assert_eq!(rename, Ok(400));
+    settle(&mut a, &mut b).await;
+    let patch = TaskPatch {
+        remove_tags: vec!["house".into()],
+        ..Default::default()
+    };
+    b.update(id, patch).await;
+    settle(&mut a, &mut b).await;
+    assert!(!a.store.undo().await.unwrap());
+    assert_eq!(
+        tag_counts(&a),
+        [count("errand", 100, 100), count("house", 359, 399)]
+    );
+}
+
+/// A tag added elsewhere while it is being renamed: what that device didn't
+/// know about keeps the old name, and other tags are kept.
+#[tokio::test]
+async fn a_tag_added_offline_while_it_is_renamed_is_kept() {
+    let Some(srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (_k, mut a, mut b) = pair(&srv).await;
+    let tagged = |title: &str, tags: &[&str]| NewTask {
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..new_task(ListKey::MyTasks, title)
+    };
+    let both = a.store.add_task(tagged("both", &["home"])).await.unwrap();
+    let bare = a.store.add_task(tagged("bare", &[])).await.unwrap();
+    settle(&mut a, &mut b).await;
+
+    assert_eq!(a.store.rename_tag("home", "house", false).await, Ok(1));
+    let add = |tag: &str| TaskPatch {
+        add_tags: vec![tag.into()],
+        ..Default::default()
+    };
+    b.update(both, add("phone")).await;
+    b.update(bare, add("home")).await;
+    settle(&mut a, &mut b).await;
+    for d in [&a, &b] {
+        let tags = |id| d.store.index().task(id).unwrap().tags.clone();
+        assert_eq!(tags(both), ["house", "phone"]);
+        assert_eq!(tags(bare), ["home"]);
+    }
+    // Renaming it again takes that one too.
+    assert_eq!(a.store.rename_tag("home", "house", true).await, Ok(1));
 }

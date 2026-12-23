@@ -19,10 +19,16 @@ The assistant uses the same data as you, with the same rights: it can also edit 
 | `velvet --json show Work` | One list's tasks (`show` alone is My Tasks) |
 | `velvet --json agenda` | Everything with a date or deadline, by day |
 | `velvet --json search passport` | Open tasks with that word in the title |
+| `velvet --json search --priority none --tag errand` | Open tasks without a priority, tagged `errand`. Both can be repeated to find any of several, and the words are optional with either |
+| `velvet --json tags` | Every tag, with how many tasks have it |
 | `velvet edit <id> --priority H` | Sets a priority: `H`, `M` or `L` |
 | `velvet edit <id> --no-priority` | Removes it |
+| `velvet edit <id> --tag errand --no-tag phone` | Adds a tag and removes another. Both can be repeated, and `velvet add` takes `--tag` too |
+| `velvet tags rename errand shopping` | Renames a tag on every task. Add `--merge` if the new name is a tag already |
+| `velvet tags delete errand` | Removes a tag from every task. The tasks stay |
+| `velvet sort Work priority` | Sorts a list by priority (`velvet sort --starred priority` sorts Starred) |
 
-In the JSON each task has its `id`, `title`, `details`, `when` (its date), `deadline`, `starred`, `priority` and `created` (when it was added). `<id>` can be the first characters of the id, if no other task starts with them.
+In the JSON each task has its `id`, `title`, `details`, `when` (its date), `deadline`, `starred`, `priority`, `tags` and `created` (when it was added). `<id>` can be the first characters of the id, if no other task starts with them.
 
 ## Ask for priorities
 
@@ -43,4 +49,4 @@ Use the `velvet` command to help me set priorities on my tasks.
 
 ## Where priorities show
 
-A priority is Taskwarrior's own `priority`, so it counts in `task next` if you [use Taskwarrior](self-hosting.md#taskwarrior). The web and Android apps keep it but don't show it yet: for now, look with `velvet --json show`.
+A priority is Taskwarrior's own `priority`, so it counts in `task next` if you [use Taskwarrior](self-hosting.md#taskwarrior). The web and Android apps show it under the task's title from 0.13.0, and can sort a list by it. `velvet show` has it after the title, as `[High]`.

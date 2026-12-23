@@ -6,10 +6,21 @@ import type { SearchStatus } from "./SearchStatus";
 export type SearchQuery = { 
 /**
  * Every word must appear in the field, in any order, as part of a word.
- * Case and accents are ignored. Blank text finds nothing.
+ * Case and accents are ignored. Blank text finds nothing, unless
+ * `priorities` or `tags` is set.
  */
 text: string, status: SearchStatus, fields: SearchIn, 
 /**
  * The lists searched; `None` (`null`) is every list.
  */
-lists: Array<ListKey> | null, };
+lists: Array<ListKey> | null, 
+/**
+ * The priorities searched, as stored; a `None` (`null`) among them is no
+ * priority. `None`, or left out, is every task.
+ */
+priorities?: Array<string | null> | null, 
+/**
+ * Finds the tasks with any of these tags, by their exact names. `None`,
+ * or left out, is every task.
+ */
+tags?: Array<string> | null, };

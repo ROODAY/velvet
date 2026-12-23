@@ -40,7 +40,8 @@ Future<CommandOutputDto?> runCommand(
 
 /// Sends `Undo`. It works after a sync too, and is refused when the change
 /// was changed elsewhere since. Quiet on success; says so otherwise.
-Future<void> undoLast(
+/// True when it was undone.
+Future<bool> undoLast(
   VelvetScope scope,
   ScaffoldMessengerState messenger,
 ) async {
@@ -51,5 +52,7 @@ Future<void> undoLast(
   );
   if (out is CommandOutputDto_Undone && !out.field0) {
     showNote(messenger, "Couldn't undo");
+    return false;
   }
+  return out != null;
 }

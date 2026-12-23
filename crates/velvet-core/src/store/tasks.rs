@@ -14,6 +14,7 @@ use crate::order::key_between;
 use crate::record::write_task_fields;
 use crate::repeat::check_schedule;
 use crate::successor::{complete_iterative, move_dates, successor_id};
+use crate::tags::add_tags;
 use crate::views::{later_instances, my_order, my_tasks_norm, norm_with, superseded, when_date};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -206,6 +207,8 @@ impl<S: Storage> Store<S> {
         }
         check_nag(t.nag, &t.when)?;
         check_priority(t.priority.as_deref())?;
+        let mut tags = Vec::new();
+        add_tags(&mut tags, t.tags)?;
         let (list, parent) = match t.parent {
             Some(p) => (self.check_parent(p)?.list, Some(p)),
             None => (self.resolve_list(&t.list)?.key, None),
@@ -245,6 +248,7 @@ impl<S: Storage> Store<S> {
             google_id: None,
             nag: t.nag,
             priority: t.priority,
+            tags,
         };
         let mut ops = self.begin();
         let mut data = TaskData::create(id.0, &mut ops);
@@ -292,6 +296,8 @@ impl<S: Storage> Store<S> {
             check_priority(priority.as_deref())?;
             rec.priority = priority;
         }
+        rec.tags.retain(|t| !p.remove_tags.contains(t));
+        add_tags(&mut rec.tags, p.add_tags)?;
         let repeat_patched = matches!(p.repeat, Some(Some(_)));
         if let Some(repeat) = p.repeat {
             match &repeat {
@@ -719,6 +725,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
 
@@ -833,6 +840,124 @@ mod tests {
         let item = views::task(s.index(), id, today, now).unwrap();
         assert_eq!(item.priority.as_deref(), Some("now"));
         assert!(item.created.is_some());
+    }
+
+    fn tags(add: &[&str], remove: &[&str]) -> TaskPatch {
+        TaskPatch {
+            add_tags: add.iter().map(|t| t.to_string()).collect(),
+            remove_tags: remove.iter().map(|t| t.to_string()).collect(),
+            ..TaskPatch::default()
+        }
+    }
+
+    /// The task's tags, as the apps get them.
+    fn tags_of(s: &Store<InMemoryStorage>, id: TaskId) -> Vec<String> {
+        let (today, now) = (crate::test_support::today(), crate::test_support::now());
+        views::task(s.index(), id, today, now).unwrap().tags
+    }
+
+    #[tokio::test]
+    async fn tags_are_added_and_removed_by_name() {
+        let mut s = mem_store(TZ).await;
+        let id = s
+            .add_task(NewTask {
+                starred: true,
+                tags: vec!["phone".into(), "#Errand".into(), "phone".into()],
+                ..new("t")
+            })
+            .await
+            .unwrap();
+        // The star is no tag.
+        assert_eq!(tags_of(&s, id), ["Errand", "phone"]);
+        assert_eq!(raw(&mut s, id, "tag_phone").await.as_deref(), Some(""));
+        assert_eq!(raw(&mut s, id, "tags").await, None);
+
+        s.update_task(id, tags(&["garden"], &["phone"]))
+            .await
+            .unwrap();
+        assert_eq!(tags_of(&s, id), ["Errand", "garden"]);
+        assert_eq!(raw(&mut s, id, "tag_phone").await, None);
+        assert!(s.index().task(id).unwrap().starred_at.is_some());
+        assert!(s.undo().await.unwrap());
+        assert_eq!(tags_of(&s, id), ["Errand", "phone"]);
+
+        for bad in ["starred", "two words", "a,b", "OVERDUE", ""] {
+            let task = NewTask {
+                tags: vec![bad.into()],
+                ..new("t")
+            };
+            assert!(invalid(s.add_task(task).await), "{bad:?}");
+            assert!(
+                invalid(s.update_task(id, tags(&[bad], &[])).await),
+                "{bad:?}"
+            );
+        }
+        // Nor can the star be removed as one.
+        s.update_task(id, tags(&[], &["starred"])).await.unwrap();
+        assert!(s.index().task(id).unwrap().starred_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn only_changed_tags_are_written() {
+        let mut s = mem_store(TZ).await;
+        let id = s.add_task(new("t")).await.unwrap();
+        // As Taskwarrior writes them, one with a name Velvet doesn't give.
+        let mut ops = s.begin();
+        let mut d = s.load_data(id.0).await.unwrap().unwrap();
+        for (k, v) in [("tag_a", "x"), ("tag_B,c", "x"), ("tags", "a,B,c")] {
+            d.update(k, Some(v.into()), &mut ops);
+        }
+        s.commit(ops).await.unwrap();
+        assert_eq!(tags_of(&s, id), ["a", "B,c"]);
+
+        // Tags that are there, or not there to remove, change nothing.
+        let before = s.unsynced_operations().await.unwrap().len();
+        s.update_task(id, tags(&["a", "B,c"], &["gone"]))
+            .await
+            .unwrap();
+        assert_eq!(s.unsynced_operations().await.unwrap().len(), before);
+
+        s.update_task(id, tags(&["d"], &["B,c"])).await.unwrap();
+        let written: Vec<(String, Option<String>)> = s.unsynced_operations().await.unwrap()
+            [before..]
+            .iter()
+            .filter_map(|o| match o {
+                taskchampion::Operation::Update {
+                    property, value, ..
+                } if property != "modified" => Some((property.clone(), value.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            written,
+            [
+                ("tag_B,c".to_string(), None),
+                ("tag_d".to_string(), Some(String::new()))
+            ]
+        );
+        assert_eq!(raw(&mut s, id, "tag_a").await.as_deref(), Some("x"));
+        assert_eq!(raw(&mut s, id, "tags").await.as_deref(), Some("a,B,c"));
+        assert_eq!(tags_of(&s, id), ["a", "d"]);
+    }
+
+    #[tokio::test]
+    async fn the_next_occurrence_keeps_tags_and_priority() {
+        let mut s = mem_store(TZ).await;
+        let id = s
+            .add_task(NewTask {
+                when: Some(day(5)),
+                repeat: Some(daily(RepeatEnd::Never)),
+                priority: Some("H".into()),
+                tags: vec!["phone".into(), "errand".into()],
+                ..new("t")
+            })
+            .await
+            .unwrap();
+        let next = s.complete(id).await.unwrap().unwrap();
+        for id in [id, next] {
+            assert_eq!(tags_of(&s, id), ["errand", "phone"]);
+            assert_eq!(s.index().task(id).unwrap().priority.as_deref(), Some("H"));
+        }
     }
 
     fn sub(parent: TaskId, title: &str) -> NewTask {

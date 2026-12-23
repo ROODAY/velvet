@@ -21,6 +21,7 @@ const item = (id: string, parent: string | null = null): TaskItem => ({
   next: null,
   nag: null,
   priority: null,
+  tags: [],
   created: null,
 });
 const node = (id: string, subtasks: string[] = [], heading: Heading | null = null): TaskNode => ({ task: item(id), subtasks: subtasks.map((s) => item(s, id)), open_subtasks: subtasks.length, has_subtasks: subtasks.length > 0, heading });

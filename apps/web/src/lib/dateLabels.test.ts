@@ -164,6 +164,10 @@ describe("headingLabel", () => {
     expect(headingLabel("NoDate", NOON, LA)).toBe("No date");
     expect(headingLabel("NoDeadline", NOON, LA)).toBe("No deadline");
   });
+  it("names a priority, one of the user's own by its text", () => {
+    const labels = ["H", "M", "L", "later", "constructor", null].map((p) => headingLabel({ Priority: p }, NOON, LA));
+    expect(labels).toEqual(["High", "Medium", "Low", "later", "constructor", "No priority"]);
+  });
   it("gives a weekday and date, with the year only in another year", () => {
     expect(headingLabel({ On: "2026-12-19" }, NOON, LA)).toBe("Sat, Dec 19");
     expect(headingLabel({ On: "2027-01-02" }, NOON, LA)).toBe("Sat, Jan 2, 2027");

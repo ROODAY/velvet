@@ -2,6 +2,7 @@
 //! index is refreshed after every commit.
 
 mod lists;
+mod tags;
 pub(crate) mod tap;
 mod tasks;
 mod undo;
@@ -882,6 +883,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         };
         let (old, recent) = (
             s.add_task(new("old")).await.unwrap(),
@@ -1079,6 +1081,7 @@ mod tests {
             repeat: None,
             nag: None,
             priority: None,
+            tags: vec![],
         }
     }
 
@@ -1417,6 +1420,7 @@ mod tests {
                 repeat: None,
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
             .await
             .unwrap();
@@ -2291,6 +2295,7 @@ mod tests {
                 repeat: None,
                 nag: None,
                 priority: None,
+                tags: vec![],
             })
             .await
             .unwrap();

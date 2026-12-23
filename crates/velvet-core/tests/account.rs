@@ -356,6 +356,7 @@ async fn add(e: &Engine, title: &str) {
         repeat: None,
         nag: None,
         priority: None,
+        tags: vec![],
     }))
     .await
     .unwrap();

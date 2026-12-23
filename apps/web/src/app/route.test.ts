@@ -22,10 +22,20 @@ describe("parseRoute", () => {
     expect(parseRoute("/search", "?q=rep+dent&status=both&in=details&list=Home&list=My%20Tasks&test=1")).toEqual({
       page: "search",
       text: "rep dent",
-      filters: { status: "Both", fields: "TitleAndDetails", lists: ["Home", "My Tasks"] },
+      filters: { ...NO_FILTERS, status: "Both", fields: "TitleAndDetails", lists: ["Home", "My Tasks"] },
     });
     expect(parseRoute("/search", "?q=x&status=nope&in=nope&list=")).toEqual({ page: "search", text: "x", filters: NO_FILTERS });
     expect(parseRoute("/search", "?status=completed")).toMatchObject({ filters: { status: "Completed" } });
+  });
+
+  it("reads the priorities and tags of a search: no value is no priority, and any other text is harmless", () => {
+    expect(parseRoute("/search", "?q=&priority=H&priority=&priority=later&priority=H&tag=phone&tag=caf%C3%A9&tag=&tag=phone")).toEqual({
+      page: "search",
+      text: "",
+      filters: { ...NO_FILTERS, priorities: ["H", null, "later"], tags: ["phone", "café"] },
+    });
+    expect(parseRoute("/search", "?priority=")).toMatchObject({ filters: { priorities: [null], tags: null } });
+    expect(parseRoute("/search", "?tag=")).toEqual({ page: "search", text: "", filters: NO_FILTERS });
   });
 });
 
@@ -41,7 +51,8 @@ describe("routeHref", () => {
       { page: "list", name: ".." },
       { page: "list", name: "..." },
       { page: "search", text: "", filters: NO_FILTERS },
-      { page: "search", text: "a&b=c", filters: { status: "Completed", fields: "TitleAndDetails", lists: ["Home", "Work"] } },
+      { page: "search", text: "a&b=c", filters: { status: "Completed", fields: "TitleAndDetails", lists: ["Home", "Work"], priorities: ["H", "later on", null], tags: ["a&b", "phone"] } },
+      { page: "search", text: "", filters: { ...NO_FILTERS, priorities: [null] } },
     ];
     for (const r of routes) {
       const href = routeHref(r);
@@ -65,8 +76,9 @@ describe("routeHref", () => {
   });
 
   it("keeps other parameters and drops search's when leaving search", () => {
-    expect(routeHref({ page: "starred" }, "?test=1&q=x&status=both&list=A")).toBe("/starred?test=1");
-    expect(routeHref({ page: "search", text: "x", filters: NO_FILTERS }, "?test=1&status=both")).toBe("/search?test=1&q=x");
+    expect(routeHref({ page: "starred" }, "?test=1&q=x&status=both&list=A&priority=H&tag=a")).toBe("/starred?test=1");
+    expect(routeHref({ page: "search", text: "x", filters: NO_FILTERS }, "?test=1&status=both&priority=&tag=a")).toBe("/search?test=1&q=x");
+    expect(routeHref({ page: "search", text: "", filters: { ...NO_FILTERS, priorities: ["H", null], tags: ["phone"] } })).toBe("/search?q=&priority=H&priority=&tag=phone");
   });
 });
 
@@ -86,7 +98,10 @@ describe("searchQuery", () => {
     { key: { Named: "Home" }, name: "Home" },
   ];
   it("turns names into keys, leaving out unknown ones", () => {
-    expect(searchQuery("x", { status: "Both", fields: "Title", lists: ["inbox", "Gone"] }, lists)).toEqual({ text: "x", status: "Both", fields: "Title", lists: ["MyTasks"] });
+    expect(searchQuery("x", { ...NO_FILTERS, status: "Both", lists: ["inbox", "Gone"] }, lists)).toEqual({ text: "x", status: "Both", fields: "Title", lists: ["MyTasks"], priorities: null, tags: null });
+  });
+  it("passes priorities and tags on as they are", () => {
+    expect(searchQuery("", { ...NO_FILTERS, priorities: ["H", null], tags: ["phone"] }, lists)).toMatchObject({ priorities: ["H", null], tags: ["phone"] });
   });
   it("searches every list when no name is known", () => {
     expect(searchQuery("x", { ...NO_FILTERS, lists: ["Gone"] }, lists).lists).toBeNull();

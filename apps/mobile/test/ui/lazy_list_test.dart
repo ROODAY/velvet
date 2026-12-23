@@ -37,6 +37,47 @@ void main() {
     expect(find.byType(TaskRow).evaluate().length, lessThan(60));
   });
 
+  testWidgets('long_search_results_build_lazily', (tester) async {
+    final mine = summary('My Tasks', open: 2000);
+    final engine = _engine(1)
+      ..searchResult = SearchResultDto(
+        groups: [
+          SearchGroupDto(
+            list: mine,
+            count: 2000,
+            open: [
+              for (var i = 0; i < 2000; i++)
+                SearchHitDto(
+                  task: item('Match $i', id: 'm$i'),
+                  hasSubtasks: false,
+                  openSubtasks: 0,
+                ),
+            ],
+            completed: const [],
+          ),
+        ],
+        moreInCompleted: false,
+        moreInDetails: false,
+      );
+    await pumpVelvet(tester, engine);
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Priority'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No priority'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskRow).evaluate().length, lessThan(60));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.text('Match 1999'),
+      find.byType(CustomScrollView).last,
+      const Offset(0, -4000),
+      maxIteration: 2000,
+    );
+    expect(find.text('Match 1999'), findsOneWidget);
+  });
+
   testWidgets('a_short_list_drags_in_the_same_lazy_list', (tester) async {
     final engine = _engine(3);
     await pumpVelvet(tester, engine);

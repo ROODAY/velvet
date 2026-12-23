@@ -9,7 +9,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `instant`, `invalid`, `opt`, `parse_date`, `parse_task_id`, `parse_tz`, `parse_uuid`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`, `try_from`
 
 class AgendaDayDto {
   final HeadingDto heading;
@@ -145,6 +145,19 @@ sealed class CommandDto with _$CommandDto {
     required SortModeDto sort,
   }) = CommandDto_SetListSort;
 
+  /// Renames a tag on every open and completed task: `Count` says how many.
+  /// If the new name is a tag already, this fails with `duplicate_tag_name`
+  /// unless `merge` is set.
+  const factory CommandDto.renameTag({
+    required String tag,
+    required String name,
+    required bool merge,
+  }) = CommandDto_RenameTag;
+
+  /// Removes a tag from every open and completed task: `Count` says how many.
+  const factory CommandDto.deleteTag({required String tag}) =
+      CommandDto_DeleteTag;
+
   /// Not `MyOrder`: there is no order across lists.
   const factory CommandDto.setStarredSort({required SortModeDto sort}) =
       CommandDto_SetStarredSort;
@@ -270,6 +283,9 @@ sealed class HeadingDto with _$HeadingDto {
   const factory HeadingDto.on_(String field0) = HeadingDto_On;
   const factory HeadingDto.noDate() = HeadingDto_NoDate;
   const factory HeadingDto.noDeadline() = HeadingDto_NoDeadline;
+
+  /// The priority as stored; null is No priority.
+  const factory HeadingDto.priority([String? field0]) = HeadingDto_Priority;
 }
 
 class ImportReportDto {
@@ -546,6 +562,10 @@ class NewTaskDto {
   final RepeatRuleDto? repeat;
   final int? nag;
 
+  /// `H`, `M` or `L`.
+  final String? priority;
+  final List<String> tags;
+
   const NewTaskDto({
     required this.list,
     this.parent,
@@ -556,6 +576,8 @@ class NewTaskDto {
     required this.starred,
     this.repeat,
     this.nag,
+    this.priority,
+    required this.tags,
   });
 
   @override
@@ -568,7 +590,9 @@ class NewTaskDto {
       deadline.hashCode ^
       starred.hashCode ^
       repeat.hashCode ^
-      nag.hashCode;
+      nag.hashCode ^
+      priority.hashCode ^
+      tags.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -583,7 +607,9 @@ class NewTaskDto {
           deadline == other.deadline &&
           starred == other.starred &&
           repeat == other.repeat &&
-          nag == other.nag;
+          nag == other.nag &&
+          priority == other.priority &&
+          tags == other.tags;
 }
 
 /// A new agent token, shown once, and its session id. `Debug` hides the token.
@@ -662,6 +688,20 @@ sealed class PatchNag with _$PatchNag {
 
   static Future<PatchNag> default_() =>
       RustLib.instance.api.crateApiTypesPatchNagDefault();
+}
+
+@freezed
+sealed class PatchPriority with _$PatchPriority {
+  const PatchPriority._();
+
+  const factory PatchPriority.keep() = PatchPriority_Keep;
+  const factory PatchPriority.clear() = PatchPriority_Clear;
+
+  /// `H`, `M` or `L`.
+  const factory PatchPriority.set_(String field0) = PatchPriority_Set;
+
+  static Future<PatchPriority> default_() =>
+      RustLib.instance.api.crateApiTypesPatchPriorityDefault();
 }
 
 @freezed
@@ -928,23 +968,34 @@ class SearchHitDto {
 
 enum SearchInDto { title, titleAndDetails }
 
-/// What to search for. `lists` null is every list.
+/// What to search for. `lists` null is every list. `priorities` finds tasks
+/// with any of them (as stored; null among them is no priority), `tags` tasks
+/// with any of those; null is every task.
 class SearchQueryDto {
   final String text;
   final SearchStatusDto status;
   final SearchInDto fields;
   final List<ListKeyDto>? lists;
+  final List<String?>? priorities;
+  final List<String>? tags;
 
   const SearchQueryDto({
     required this.text,
     required this.status,
     required this.fields,
     this.lists,
+    this.priorities,
+    this.tags,
   });
 
   @override
   int get hashCode =>
-      text.hashCode ^ status.hashCode ^ fields.hashCode ^ lists.hashCode;
+      text.hashCode ^
+      status.hashCode ^
+      fields.hashCode ^
+      lists.hashCode ^
+      priorities.hashCode ^
+      tags.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -954,7 +1005,9 @@ class SearchQueryDto {
           text == other.text &&
           status == other.status &&
           fields == other.fields &&
-          lists == other.lists;
+          lists == other.lists &&
+          priorities == other.priorities &&
+          tags == other.tags;
 }
 
 /// The groups in the lists' order, and whether widening the status or the
@@ -1148,9 +1201,10 @@ class SignedInDto {
           keyFormat == other.keyFormat;
 }
 
-enum SortModeDto { myOrder, date, deadline, starredRecently, title }
+enum SortModeDto { myOrder, date, deadline, starredRecently, title, priority }
 
-/// Starred in its sort (never My order); Date and Deadline set headings.
+/// Starred in its sort (never My order); Date, Deadline and Priority set
+/// headings.
 class StarredViewDto {
   final SortModeDto sort;
 
@@ -1212,6 +1266,32 @@ class SyncResultDto {
           changed == other.changed;
 }
 
+/// A tag and how many tasks have it: the open ones (hidden ones too), and the
+/// open and completed ones together.
+class TagSummaryDto {
+  final String name;
+  final int openCount;
+  final int totalCount;
+
+  const TagSummaryDto({
+    required this.name,
+    required this.openCount,
+    required this.totalCount,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ openCount.hashCode ^ totalCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TagSummaryDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          openCount == other.openCount &&
+          totalCount == other.totalCount;
+}
+
 class TaskItemDto {
   final String id;
   final String title;
@@ -1238,6 +1318,9 @@ class TaskItemDto {
 
   /// Taskwarrior's priority, as stored.
   final String? priority;
+
+  /// In alphabetical order, without `starred`, which is the star.
+  final List<String> tags;
   final PlatformInt64? created;
 
   const TaskItemDto({
@@ -1257,6 +1340,7 @@ class TaskItemDto {
     this.next,
     this.nag,
     this.priority,
+    required this.tags,
     this.created,
   });
 
@@ -1278,6 +1362,7 @@ class TaskItemDto {
       next.hashCode ^
       nag.hashCode ^
       priority.hashCode ^
+      tags.hashCode ^
       created.hashCode;
 
   @override
@@ -1301,6 +1386,7 @@ class TaskItemDto {
           next == other.next &&
           nag == other.nag &&
           priority == other.priority &&
+          tags == other.tags &&
           created == other.created;
 }
 
@@ -1316,7 +1402,7 @@ class TaskNodeDto {
   /// so it can't repeat.
   final bool hasSubtasks;
 
-  /// Set on the first node of each date group (Date and Deadline sorts).
+  /// Set on the first node of each group (Date, Deadline and Priority sorts).
   final HeadingDto? heading;
 
   const TaskNodeDto({
@@ -1355,6 +1441,13 @@ class TaskPatchDto {
   final bool? starred;
   final PatchRepeat repeat;
   final PatchNag nag;
+  final PatchPriority priority;
+
+  /// Tags to add; one the task has already is left alone.
+  final List<String> addTags;
+
+  /// Tags to remove, as the task has them; others are left alone.
+  final List<String> removeTags;
 
   const TaskPatchDto({
     this.title,
@@ -1364,6 +1457,9 @@ class TaskPatchDto {
     this.starred,
     required this.repeat,
     required this.nag,
+    required this.priority,
+    required this.addTags,
+    required this.removeTags,
   });
 
   static Future<TaskPatchDto> default_() =>
@@ -1377,7 +1473,10 @@ class TaskPatchDto {
       deadline.hashCode ^
       starred.hashCode ^
       repeat.hashCode ^
-      nag.hashCode;
+      nag.hashCode ^
+      priority.hashCode ^
+      addTags.hashCode ^
+      removeTags.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1390,7 +1489,10 @@ class TaskPatchDto {
           deadline == other.deadline &&
           starred == other.starred &&
           repeat == other.repeat &&
-          nag == other.nag;
+          nag == other.nag &&
+          priority == other.priority &&
+          addTags == other.addTags &&
+          removeTags == other.removeTags;
 }
 
 /// Taskwarrior's three sync settings for one agent token. `Debug` hides the

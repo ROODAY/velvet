@@ -84,6 +84,7 @@ Future<String> _addAt(RustEngineApi e, String title, DateTime at) async {
         title: title,
         details: '',
         starred: false,
+        tags: const [],
         when: WhenDto.at(at.millisecondsSinceEpoch),
       ),
     ),
@@ -168,6 +169,7 @@ void main() {
           title: 'E2E missed',
           details: '',
           starred: false,
+          tags: const [],
           when: WhenDto.at(at(-3)),
           repeat: const RepeatRuleDto(
             freq: FreqDto.daily,

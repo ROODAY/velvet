@@ -43,8 +43,16 @@ abstract class EngineApi {
   ListViewDto listView(ListKeyDto key, String today);
   StarredViewDto starred(String today);
 
-  /// The tasks matching [query], grouped by list. Blank text finds nothing.
+  /// The tasks matching [query], grouped by list. Blank text finds nothing,
+  /// unless the query has priorities or tags.
   SearchResultDto search(SearchQueryDto query, String today);
+
+  /// Every tag on an open or completed task, in alphabetical order.
+  List<TagSummaryDto> tags();
+
+  /// The priorities of the user's own (any but High, Medium and Low) on open
+  /// and completed tasks, in alphabetical order.
+  List<String> ownPriorities();
 
   /// Every open task with a date or a deadline, grouped by day.
   AgendaViewDto agenda(String today);
@@ -81,6 +89,10 @@ abstract class EngineApi {
   /// Asks the core whether saving [rule] on a task with [when] and [deadline]
   /// would be accepted. Throws [VelvetException] with the core's message if not.
   void checkRepeat(RepeatRuleDto rule, WhenDto? when, String? deadline);
+
+  /// Checks the name of a new tag, and returns the name to store (without a `#`
+  /// in front). Throws [VelvetException] (`invalid_input`) with the reason.
+  String checkTag(String name);
 
   // ---- accounts (each takes the server; the account routes a token) ----
 
@@ -319,6 +331,12 @@ class RustEngineApi implements EngineApi {
       _guard(() => rust.search(query: query, today: today));
 
   @override
+  List<TagSummaryDto> tags() => _guard(() => rust.tags());
+
+  @override
+  List<String> ownPriorities() => _guard(() => rust.ownPriorities());
+
+  @override
   AgendaViewDto agenda(String today) => _guard(() => rust.agenda(today: today));
 
   @override
@@ -376,6 +394,10 @@ class RustEngineApi implements EngineApi {
       _guard(
         () => policy.checkRepeat(rule: rule, when: when, deadline: deadline),
       );
+
+  @override
+  String checkTag(String name) => _guard(() => policy.checkTag(name: name));
+
   @override
   Future<ServerInfoDto> accountInfo(String server) =>
       _guardAsync(() => account.accountInfo(server: server));

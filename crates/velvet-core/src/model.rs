@@ -30,6 +30,7 @@ pub enum SortMode {
     Deadline,
     StarredRecently,
     Title,
+    Priority,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +121,9 @@ pub struct TaskRecord {
     pub nag: Option<u32>,
     /// Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
     pub priority: Option<String>,
+    /// Its tags (Taskwarrior's `tag_<name>` keys) in alphabetical order,
+    /// without `starred`, which is the star.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,6 +172,16 @@ pub struct ListSummary {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TagSummary {
+    pub name: String,
+    /// The open tasks with it, hidden (waiting) ones too.
+    pub open_count: usize,
+    /// The open and completed tasks with it.
+    pub total_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TaskItem {
     pub id: TaskId,
     pub title: String,
@@ -193,6 +207,8 @@ pub struct TaskItem {
     pub nag: Option<u32>,
     /// Taskwarrior's `priority`, as stored: `H`, `M`, `L` or a value of the user's own.
     pub priority: Option<String>,
+    /// In alphabetical order, without `starred`, which is the star.
+    pub tags: Vec<String>,
     pub created: Option<DateTime<Utc>>,
 }
 
@@ -207,12 +223,12 @@ pub struct TaskNode {
     /// The task has a subtask that isn't deleted (open or completed, in any
     /// list), so it can't repeat.
     pub has_subtasks: bool,
-    /// Set on the first node of each date group, when the list is sorted by
-    /// date or deadline; `None` otherwise.
+    /// Set on the first node of each group, when the list is sorted by date,
+    /// deadline or priority; `None` otherwise.
     pub heading: Option<Heading>,
 }
 
-/// A date group of a list sorted by date or deadline.
+/// A group of a list sorted by date, deadline or priority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum Heading {
@@ -222,6 +238,9 @@ pub enum Heading {
     On(NaiveDate),
     NoDate,
     NoDeadline,
+    /// The priority as stored (`H`, `M`, `L` or a value of the user's own);
+    /// `None` is No priority.
+    Priority(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -311,6 +330,10 @@ pub struct NewTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub priority: Option<String>,
+    /// See [`crate::tags::check_tag`] for the names it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub tags: Vec<String>,
 }
 
 /// Tri-state over JSON: absent = unchanged (`None`), `null` = clear
@@ -372,6 +395,15 @@ pub struct TaskPatch {
     )]
     #[cfg_attr(feature = "ts", ts(optional = nullable, as = "Option<String>"))]
     pub priority: Option<Option<String>>,
+    /// Tags to add; one the task has already is left alone. Only the tags named
+    /// here and in `remove_tags` change, so another device's changes stay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub add_tags: Vec<String>,
+    /// Tags to remove, as the task has them; others are left alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub remove_tags: Vec<String>,
 }
 
 /// `after == None` means first position.

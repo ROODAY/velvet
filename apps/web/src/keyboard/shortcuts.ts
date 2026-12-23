@@ -26,6 +26,7 @@ export const SHORTCUTS: ShortcutSection[] = [
       { label: "Unindent", keys: "Ctrl+[" },
       { label: "Add to Starred", keys: "S, +, =" },
       { label: "Remove from Starred", keys: "S, -" },
+      { label: "Set priority to high, medium, low or none", keys: "1, 2, 3, 0" },
       { label: "Focus task list", keys: "Left" },
       { label: "Open menu", keys: "Period, V" },
     ],
