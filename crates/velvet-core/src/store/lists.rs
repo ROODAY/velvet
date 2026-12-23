@@ -300,6 +300,9 @@ impl<S: Storage> Store<S> {
             rec.status = TaskStatus::Deleted;
             // Taskwarrior stamps `end` on delete when it is missing.
             rec.completed_at.get_or_insert(now_dt);
+            if views::repeats(&prev) {
+                rec.series_end = Some(now_dt);
+            }
             write_task_fields(&mut data, &rec, Some(&prev), self.tz, &mut ops);
         }
         let now = encode_ts(now_dt);
@@ -416,6 +419,7 @@ mod tests {
             entry: None,
             completed_at: None,
             completed_with: None,
+            series_end: None,
             google_id: None,
             nag: None,
             priority: None,

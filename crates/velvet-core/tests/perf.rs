@@ -144,6 +144,7 @@ async fn generate(dir: &std::path::Path) {
             entry: Some(at),
             completed_at: completed.then_some(at),
             completed_with: None,
+            series_end: None,
             google_id: None,
             nag: None,
             priority: None,
