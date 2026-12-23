@@ -36,17 +36,32 @@ export const flatRow = (key: string, hit: { task: TaskItem; has_subtasks: boolea
 /**
  * `next` with the row `key`, being edited, put back where it was in `prev` when it is missing (its task changed, and
  * isn't found any more): what was typed in it isn't lost. After the nearest earlier entry of `prev` that is still there,
- * with the heading it was under if that is gone too; a note ("Nothing today") waits.
+ * with the heading it was under if that is gone too; a note ("Nothing today") waits. The task's row in its new place
+ * (another list or day, so another key) waits too: it would show twice.
  */
-export function withEditedRow(prev: readonly FlatEntry[], next: FlatEntry[], key: string | null): FlatEntry[] {
-  if (key === null || next.some((e) => e.key === key)) return next;
+export function withEditedRow(prev: readonly FlatEntry[], entries: FlatEntry[], key: string | null): FlatEntry[] {
+  if (key === null || entries.some((e) => e.key === key)) return entries;
   const at = prev.findIndex((e) => e.key === key);
-  if (at < 0) return next;
+  const edited = prev[at];
+  if (edited?.kind !== "row") return entries;
+  const next = withoutNewRows(prev, entries, edited.item.id);
   const inNext = new Map(next.map((e, i) => [e.key, i]));
   const anchor = prev.slice(0, at).findLastIndex((e) => inNext.has(e.key));
   const heading = prev.slice(anchor + 1, at).findLast((e) => e.kind === "group" || e.kind === "day");
   const i = anchor < 0 ? 0 : inNext.get(prev[anchor]!.key)! + 1;
   return [...next.slice(0, i), ...(heading ? [heading] : []), prev[at]!, ...next.slice(next[i]?.kind === "note" ? i + 1 : i)];
+}
+
+/** `next` without the rows of task `id` that `prev` doesn't have, and the headings that leaves empty. */
+function withoutNewRows(prev: readonly FlatEntry[], next: FlatEntry[], id: string): FlatEntry[] {
+  const isNew = (e: FlatEntry) => e.kind === "row" && e.item.id === id && !prev.some((p) => p.key === e.key);
+  return next.filter((e, i) => {
+    if (e.kind === "row") return !isNew(e);
+    if (e.kind === "note") return true;
+    const end = next.findIndex((x, j) => j > i && (x.kind === "group" || x.kind === "day"));
+    const under = next.slice(i + 1, end < 0 ? undefined : end);
+    return under.length === 0 || !under.every(isNew);
+  });
 }
 
 /**

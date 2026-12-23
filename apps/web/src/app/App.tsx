@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, CssBaseline, ThemeProvider, useMediaQuery } from "@mui/material";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
@@ -34,7 +34,8 @@ export function App() {
   const [prefs, setPrefs] = usePrefs();
   const systemDark = useMediaQuery("(prefers-color-scheme: dark)");
   const mode = prefs.theme === "system" ? (systemDark ? "dark" : "light") : prefs.theme;
-  const theme = makeTheme(mode);
+  // Kept: a new one has every styled component work out its styles again.
+  const theme = useMemo(() => makeTheme(mode), [mode]);
 
   return (
     <ThemeProvider theme={theme}>

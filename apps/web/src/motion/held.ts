@@ -94,6 +94,18 @@ function withSubtasks(n: TaskNode, p: TaskNode, missing: (id: string) => boolean
   return { ...n, subtasks };
 }
 
+/**
+ * `held` with the task being edited (`id`), as `rows` has it: its row stays where it was when it leaves the list. A
+ * subtask can only show under its parent, so the parent stays with it.
+ */
+export function withEdited(held: ReadonlyMap<string, Held>, rows: readonly TaskNode[], id: string | null): ReadonlyMap<string, Held> {
+  const node = id === null ? undefined : rows.find((n) => n.task.id === id || n.subtasks.some((s) => s.id === id));
+  if (!node) return held;
+  const out = new Map(held);
+  for (const item of [node.task, ...node.subtasks]) if (item === node.task || item.id === id) out.set(item.id, { item, until: 0, successor: null });
+  return out;
+}
+
 const NONE: ReadonlyMap<string, Held> = new Map();
 
 /**

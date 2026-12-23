@@ -31,7 +31,7 @@ The Chromium screenshot baselines in `apps/web/e2e/__screenshots__/` (spec: `app
 - The light theme was checked against the Tasks panel in Gmail rather than tasks.google.com, whose light theme couldn't be shown in the test profile. Colours match; the Gmail panel strikes through completed titles, but Prio follows the full-page app, which doesn't.
 - Esc in the inline editor saves, the same as Shift+Enter and clicking outside. Google treats all of these as "Exit edit mode" and saves edits live.
 - Web addresses (http and https) in an opened task's title and details are links. In the list rows they are plain text, so a click there opens the task.
-- Adding from Starred offers the lists, starting at My Tasks. The next task added with Enter goes to the same list.
+- The editor and the Create dialog have a star (0.13.1), and the editor of a task offers the lists: another one moves it on save. Adding from Starred offers the lists, starting at My Tasks. The next task added with Enter goes to the same list.
 - Reminders fire only while a Prio tab is open. There are no push or background reminders on the web in phase 2.
 - "Keep reminding" in the date picker (every 5, 15, 30 or 60 minutes until done) is only set here; the Android app does it, and the picker says so. The web reminds once.
 - Sync, pairing, key and QR, Google import and JSON export are Prio-only features, in the Welcome and Settings screens.

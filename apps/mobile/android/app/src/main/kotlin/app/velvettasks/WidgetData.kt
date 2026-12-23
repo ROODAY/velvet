@@ -56,9 +56,14 @@ class WidgetData(private val json: JSONObject) {
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
     companion object {
+        private fun file(context: Context) = File(context.filesDir, "widgets.json")
+
+        /** Whether the device holds data: false on Welcome. */
+        fun exists(context: Context): Boolean = file(context).exists()
+
         /** Null when the device holds no data (or none was written yet). */
         fun read(context: Context): WidgetData? = try {
-            WidgetData(JSONObject(File(context.filesDir, "widgets.json").readText()))
+            WidgetData(JSONObject(file(context).readText()))
         } catch (e: Exception) {
             null
         }

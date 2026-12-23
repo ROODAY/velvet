@@ -10,7 +10,7 @@ import { followTag } from "../search/search";
 import { useEngine, useView } from "../state/EngineProvider";
 import { useRun } from "../state/useRun";
 import { followInEditors } from "../tasks/openEditors";
-import { useHideUndo, useSnack } from "../tasks/Snackbar";
+import { useHideUndo, useSnack, useSnackHost } from "../tasks/Snackbar";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 type Props = {
@@ -21,13 +21,14 @@ type Props = {
 
 /** Every tag, to rename or delete on all its tasks at once (after Google Keep's "Edit labels"). */
 export function EditTagsDialog({ open, onClosed, ...rest }: Props) {
+  const snackHost = useSnackHost();
   return (
     <Dialog
       open={open}
       onClose={rest.onClose}
       scroll="paper"
       aria-labelledby="edit-tags-title"
-      slotProps={{ transition: { onExited: onClosed }, paper: { sx: { width: 400, maxWidth: "100%", borderRadius: 3 } } }}
+      slotProps={{ transition: { onExited: onClosed }, paper: { ref: snackHost, sx: { width: 400, maxWidth: "100%", borderRadius: 3 } } }}
     >
       <Body {...rest} />
     </Dialog>

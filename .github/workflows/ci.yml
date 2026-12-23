@@ -230,9 +230,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
-        # Keep the total in `--shard` below in step.
-        shard: [1, 2]
+        # WebKit is the slowest by far, so it gets one more.
+        include:
+          - { browser: chromium, shard: 1, shards: 2 }
+          - { browser: chromium, shard: 2, shards: 2 }
+          - { browser: firefox, shard: 1, shards: 2 }
+          - { browser: firefox, shard: 2, shards: 2 }
+          - { browser: webkit, shard: 1, shards: 3 }
+          - { browser: webkit, shard: 2, shards: 3 }
+          - { browser: webkit, shard: 3, shards: 3 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -268,7 +274,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ steps.pw-cache.outputs.cache-primary-key }}
-      - run: npm run e2e -- --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
+      - run: npm run e2e -- --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         working-directory: apps/web
         env:
           CI: "true"
@@ -685,6 +691,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/android-setup
+        id: android
       # Open to signups with the rate limits raised: tool/e2e.sh signs up
       # throwaway accounts.
       - name: Build and start velvet-server (the emulator reaches it as 10.0.2.2:8080)
@@ -736,14 +743,14 @@ jobs:
       # What the debug build downloaded, for every job that builds the app
       # (.github/actions/android-setup reads it).
       - name: Save the Gradle cache (main only)
-        if: github.ref == 'refs/heads/main' && matrix.shard == '1 5'
+        if: github.ref == 'refs/heads/main' && matrix.shard == '1 5' && steps.android.outputs.gradle-cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/pubspec.lock') }}
+          key: ${{ steps.android.outputs.gradle-cache-key }}
       - name: Save the Android Rust build (main only)
         if: github.ref == 'refs/heads/main' && steps.cargokit-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
