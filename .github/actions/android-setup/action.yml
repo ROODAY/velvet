@@ -1,5 +1,12 @@
 name: Android build setup
 description: Java, Flutter, the Gradle cache and the NDK, for the jobs that build the Android app.
+outputs:
+  gradle-cache-hit:
+    description: "'true' when the Gradle cache is the one for exactly these files."
+    value: ${{ steps.gradle.outputs.cache-hit }}
+  gradle-cache-key:
+    description: The key to save the Gradle cache under.
+    value: ${{ steps.gradle.outputs.cache-primary-key }}
 runs:
   using: composite
   steps:
@@ -13,13 +20,15 @@ runs:
         channel: stable
         cache: true
     # Over 2 GB of the repository's 10 GB of caches: saved by one emulator shard on main only, read by everyone.
+    # The files by name: `**/*.gradle*` also matches the android/.gradle folder, which every build changes.
     - name: Restore the Gradle cache
+      id: gradle
       uses: actions/cache/restore@v4
       with:
         path: |
           ~/.gradle/caches
           ~/.gradle/wrapper
-        key: gradle-${{ runner.os }}-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/pubspec.lock') }}
+        key: gradle-${{ runner.os }}-${{ hashFiles('apps/mobile/.fvmrc', 'apps/mobile/pubspec.lock', 'apps/mobile/android/*.gradle.kts', 'apps/mobile/android/app/build.gradle.kts', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/velvet_android/android/build.gradle.kts', 'apps/mobile/rust_builder/android/*.gradle', 'apps/mobile/rust_builder/cargokit/gradle/plugin.gradle') }}
         restore-keys: gradle-${{ runner.os }}-
     # Gradle would download it in the middle of the build, with no retry: a corrupt download failed the job.
     - name: Install Flutter's NDK

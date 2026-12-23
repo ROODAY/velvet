@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { saveEditors } from "../tasks/openEditors";
 import { parseRoute, routeHref, type Route } from "./route";
 
 export type { Route } from "./route";
@@ -6,10 +7,16 @@ export type { Route } from "./route";
 const NAV_EVENT = "velvet:navigate";
 
 function subscribe(cb: () => void): () => void {
-  window.addEventListener("popstate", cb);
+  // Back and Forward take the page away with no click outside its open editor, which would have saved it. The save is
+  // sent before the page goes, as after a click on a link.
+  const onPop = () => {
+    void saveEditors();
+    cb();
+  };
+  window.addEventListener("popstate", onPop);
   window.addEventListener(NAV_EVENT, cb);
   return () => {
-    window.removeEventListener("popstate", cb);
+    window.removeEventListener("popstate", onPop);
     window.removeEventListener(NAV_EVENT, cb);
   };
 }

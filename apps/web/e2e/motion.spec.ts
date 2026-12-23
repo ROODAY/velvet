@@ -532,6 +532,16 @@ test("the editor opens and closes with a 250 ms slide", async ({ freshPage: page
 // A task completed here stays 500 ms from the click (its circle checked), then leaves and the gap closes.
 
 const circle = (scope: Locator, title: string) => row(scope, title).getByRole("button", { name: "Mark complete" });
+/** Runs `act` in the page, once, on the first frame that shows a held copy. */
+const onHeld = <T>(page: Page, act: (arg: T) => void, arg: T) =>
+  page.evaluate(
+    ([src, arg]) => {
+      const act = new Function(`return (${src})`)() as (arg: unknown) => void;
+      const look = () => (document.querySelector("[data-testid=task-row][aria-hidden=true]") ? act(arg) : void requestAnimationFrame(look));
+      look();
+    },
+    [act.toString(), arg] as const,
+  );
 /** When the last click was (a hold starts at its click), on the frames' clock. */
 const clickedAt = (page: Page) => page.evaluate(() => (window as unknown as { __clicked: number }).__clicked);
 /** The index of the first frame from `from` on without `title`. */
@@ -702,11 +712,11 @@ test("rapid completes in one date group keep one heading, above the group's firs
     look();
     Object.assign(window, { __headings: () => ((on = false), seen) });
   });
-  // B is clicked while A's copy is still held (A's row hasn't moved, so B is still under its box).
-  for (const b of boxes) {
-    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-    await page.waitForTimeout(100);
-  }
+  // B is clicked while A's copy is still held (A's row hasn't moved, so B is still under its box). In the page, on the
+  // first frame with the copy: a click sent from here can come after the hold on a slow machine.
+  const [a, b] = boxes.map((r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }));
+  await onHeld(page, (at) => document.elementFromPoint(at.x, at.y)!.closest("button")!.click(), b!);
+  await page.mouse.click(a!.x, a!.y);
   await expect(rowTitles(c)).toHaveText(["C", "D"]);
   await page.waitForTimeout(300);
   const seen = await page.evaluate(() => (window as unknown as { __headings(): { headings: string[]; above: boolean[]; held: number }[] }).__headings());
@@ -724,10 +734,9 @@ test("undo during hold brings the row back without a slide", async ({ freshPage:
   await openApp(page);
   await addShown(page, ["A", "B", "C"]);
   await track(page);
-  await circle(card(page), "B").click();
   // Undone (Ctrl+Z, as the snackbar's button does) on the frame the copy shows, well within the hold.
-  await page.waitForFunction(() => document.querySelector("[data-testid=task-row][aria-hidden=true]") !== null, null, { polling: "raf" });
-  await page.keyboard.press("Control+z");
+  await onHeld(page, () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })), null);
+  await circle(card(page), "B").click();
   await expect(circle(card(page), "B")).toBeVisible();
   const fs = await frames(page, 900);
   // B never leaves (the undo landed within the hold), and once it is back as itself it stays so.
@@ -990,8 +999,11 @@ test("the first complete: Completed shows below the rows and inside the card", a
     expect(f.cardBottom, `the card's end cuts through Completed at frame ${i}`).toBeGreaterThanOrEqual(f.done.bottom - 0.5);
   }
   expect(fs.at(-1)!.done).not.toBeNull();
-  // Completed comes in where the rows' end was and slides up with them.
-  expectGradual(fs.filter((f) => f.done), (f) => f.done!.top, "Completed");
+  // Completed comes in where the rows' end was and slides up with them. Measured from the last frame without it: a slow
+  // browser can draw the first one with it well into the slide.
+  const end = fs.at(-1)!;
+  const below = end.done!.top - end.last;
+  expectGradual(fs.slice(fs.findIndex((f) => f.done) - 1), (f) => f.done?.top ?? f.last + below, "Completed");
 });
 
 test("after an add, Completed and the card's end slide down with the rows", async ({ freshPage: page }) => {
