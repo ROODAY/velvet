@@ -170,6 +170,19 @@ void main() {
   );
 
   goldenTest(
+    'edit_tags_rename_landscape',
+    priorityEngine,
+    drive: (t) async {
+      await tapTip(t, 'More options');
+      await tapText(t, 'Edit tags');
+      await tapTip(t, 'Rename errand');
+      // A phone on its side, the keyboard open.
+      t.view.physicalSize = const Size(860, 400) * goldenDpr;
+      t.view.viewInsets = const FakeViewPadding(bottom: 250 * goldenDpr);
+    },
+  );
+
+  goldenTest(
     'detail_repeating',
     richEngine,
     drive: (t) => tapText(t, 'Water plants'),

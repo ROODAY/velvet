@@ -194,6 +194,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Rename').hitTestable(), findsOneWidget);
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+    // Still in the field, or the keyboard would close.
+    expect(tester.testTextInput.isVisible, isTrue);
     await tester.tap(find.text('Cancel').hitTestable());
   });
 

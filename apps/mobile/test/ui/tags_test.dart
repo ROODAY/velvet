@@ -678,6 +678,7 @@ void main() {
         _landscape(tester, scale);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        expect(find.byType(TextField).hitTestable(), findsOneWidget);
         expect(find.text('Cancel').hitTestable(), findsOneWidget);
         await tester.enterText(find.byType(TextField).last, 'shop');
         await tester.pumpAndSettle();

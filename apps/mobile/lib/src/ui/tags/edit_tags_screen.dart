@@ -4,6 +4,7 @@ import '../../core/engine.dart';
 import '../../rust/api/types.dart';
 import '../../state/views.dart';
 import '../../util/tags.dart';
+import '../common/name_dialog.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
 import '../error_text.dart';
@@ -253,11 +254,9 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      // In landscape the keyboard leaves little room.
-      scrollable: true,
-      title: const Text('Rename tag'),
-      content: TextField(
+    return NameDialog(
+      title: 'Rename tag',
+      field: TextField(
         controller: _name,
         autofocus: true,
         autocorrect: false,
@@ -272,16 +271,8 @@ class _RenameDialogState extends State<_RenameDialog> {
           errorMaxLines: 3,
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: _canSave ? _save : null,
-          child: const Text('Rename'),
-        ),
-      ],
+      action: 'Rename',
+      onAction: _canSave ? _save : null,
     );
   }
 }

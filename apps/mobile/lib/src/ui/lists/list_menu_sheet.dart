@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../rust/api/types.dart';
+import '../common/name_dialog.dart';
 import '../common/run_command.dart';
 import '../common/undo_snackbar.dart';
 import '../scope.dart';
@@ -180,11 +181,9 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      // In landscape the keyboard leaves little room.
-      scrollable: true,
-      title: const Text('Rename list'),
-      content: TextField(
+    return NameDialog(
+      title: 'Rename list',
+      field: TextField(
         controller: _name,
         autofocus: true,
         textCapitalization: TextCapitalization.sentences,
@@ -195,16 +194,8 @@ class _RenameDialogState extends State<_RenameDialog> {
           errorText: _error,
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: _canSave ? _save : null,
-          child: const Text('Rename'),
-        ),
-      ],
+      action: 'Rename',
+      onAction: _canSave ? _save : null,
     );
   }
 }
