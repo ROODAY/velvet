@@ -173,6 +173,8 @@ enum WipeStep {
 
 enum Msg {
     Exec(Command, oneshot::Sender<Result<CommandOutput>>),
+    /// An add with the caller's id (see [`Engine::add_task_as`]).
+    AddAs(TaskId, NewTask, oneshot::Sender<Result<TaskId>>),
     Sync(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
     SetTz(Tz, oneshot::Sender<Result<()>>),
     /// Destroys the storage and starts over. With `keep_data` the records are
@@ -280,6 +282,15 @@ impl Engine {
         let (tx, rx) = oneshot::channel();
         self.tx
             .unbounded_send(Msg::Exec(cmd, tx))
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
+    /// [`Command::AddTask`] with the caller's id: repeating it adds nothing.
+    pub async fn add_task_as(&self, id: TaskId, t: NewTask) -> Result<TaskId> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .unbounded_send(Msg::AddAs(id, t, tx))
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
     }
@@ -772,6 +783,14 @@ async fn owner_loop<S, F, Fut, W, WFut>(
             }
             Msg::Rejoin { reply, .. } if store.needs_update() => {
                 let _ = reply.send(Err(VelvetError::UpdateRequired));
+            }
+            Msg::AddAs(_, _, reply) if store.needs_update() => {
+                let _ = reply.send(Err(VelvetError::UpdateRequired));
+            }
+            Msg::AddAs(id, t, reply) => {
+                let out = store.add_task_as(id, t).await;
+                publish(&store, false);
+                let _ = reply.send(out);
             }
             Msg::Exec(cmd, reply) => {
                 let out = run_command(&mut store, cmd).await;

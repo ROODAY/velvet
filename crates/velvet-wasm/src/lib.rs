@@ -7,13 +7,13 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use futures::StreamExt;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use velvet_core::engine::{Command, Engine, EngineConfig};
+use velvet_core::engine::{Command, CommandOutput, Engine, EngineConfig};
 use velvet_core::join::JoinMode;
 use velvet_core::reminders;
 use velvet_core::search::SearchQuery;
 use velvet_core::sync::ServerUrl;
 use velvet_core::views;
-use velvet_core::{ListKey, TaskId, VelvetError};
+use velvet_core::{ListKey, NewTask, TaskId, VelvetError};
 use wasm_bindgen::prelude::*;
 
 mod account;
@@ -117,6 +117,19 @@ impl VelvetWasm {
         let cmd: Command = parse("command", &command_json)?;
         let out = self.engine.exec(cmd).await.map_err(js_err)?;
         to_json(&out)
+    }
+
+    /// An `AddTask` with the caller's task id: repeating it adds nothing.
+    #[wasm_bindgen(js_name = addTaskAs)]
+    pub async fn add_task_as(&self, id: String, task_json: String) -> Res<String> {
+        let id = uuid::Uuid::parse_str(&id).map_err(|e| invalid(format!("bad task id: {e}")))?;
+        let task: NewTask = parse("task", &task_json)?;
+        let id = self
+            .engine
+            .add_task_as(TaskId(id), task)
+            .await
+            .map_err(js_err)?;
+        to_json(&CommandOutput::Task(id))
     }
 
     pub fn lists(&self, today_str: String, now_ms: f64) -> Res<String> {

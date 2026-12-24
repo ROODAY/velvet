@@ -1,6 +1,8 @@
 // The worker's settings store: IndexedDB `velvet-settings`, object store `kv`, one value per name. Only the worker
 // reads it: the session token and the encryption key never leave the worker this way.
 
+import type { WaitingEdit } from "./waitingEdits";
+
 /** The account this device signs in to (never the token or the key). */
 /** `keyFormat` is always 2: a record with another (Velvet 0.4 and older kept 1 too) reads as no account. */
 export type AccountRecord = { email: string; clientId: string; keyFormat: 2 };
@@ -24,6 +26,8 @@ export type SettingsMap = {
   pendingKey: PendingKey;
   /** Welcome's "Use on this device only". */
   mode: "local";
+  /** Edits stored until they have run (see waitingEdits.ts). */
+  waitingEdits: WaitingEdit[];
 };
 
 export type SettingName = keyof SettingsMap;
@@ -59,6 +63,7 @@ const valid: { [K in SettingName]: (v: unknown) => v is SettingsMap[K] } = {
   account: (v): v is AccountRecord =>
     isObject(v) && isString(v.email) && isString(v.clientId) && v.keyFormat === 2,
   pendingKey: (v): v is PendingKey => isObject(v) && isString(v.client_id) && isString(v.old_client_id) && isString(v.key),
+  waitingEdits: (v): v is WaitingEdit[] => Array.isArray(v) && v.every((e) => isObject(e) && (isObject(e.command) || isString(e.command))),
 };
 
 export function createSettings(kv: Kv): Settings {
