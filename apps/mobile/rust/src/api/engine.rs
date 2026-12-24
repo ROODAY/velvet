@@ -7,9 +7,12 @@ use chrono::NaiveTime;
 use futures::StreamExt;
 use once_cell::sync::OnceCell;
 use velvet_core::engine::{Command, Engine, EngineConfig};
+use velvet_core::waiting::{Hold, WaitingEdits};
 use velvet_core::{VelvetError, views};
 
 static ENGINE: OnceCell<Engine> = OnceCell::new();
+/// Set before `ENGINE`.
+static WAITING: OnceCell<WaitingEdits> = OnceCell::new();
 /// Serialises the first opens so racing callers open the store once.
 static OPEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -34,6 +37,18 @@ fn engine() -> BridgeResult<Engine> {
         .ok_or_else(|| VelvetError::Storage("engine not open".into()).into())
 }
 
+fn waiting() -> BridgeResult<&'static WaitingEdits> {
+    WAITING
+        .get()
+        .ok_or_else(|| VelvetError::Storage("engine not open".into()).into())
+}
+
+/// Held by what can keep the engine on the network: edits made meanwhile are
+/// stored until they have run.
+fn hold() -> BridgeResult<Hold<'static>> {
+    Ok(waiting()?.hold())
+}
+
 /// Opens the engine over SQLite in `dir`, once per process. Later calls (any
 /// `dir`) do nothing and succeed.
 pub async fn open_engine(dir: String, tz: String) -> BridgeResult<()> {
@@ -45,7 +60,8 @@ pub async fn open_engine(dir: String, tz: String) -> BridgeResult<()> {
         return Ok(());
     }
     let tz = parse_tz(&tz)?;
-    let engine = Engine::open_sqlite(dir.into(), EngineConfig { tz }).await?;
+    let engine = Engine::open_sqlite(dir.clone().into(), EngineConfig { tz }).await?;
+    let _ = WAITING.set(WaitingEdits::open(dir.as_ref(), &engine).await);
     #[cfg(any(test, debug_assertions))]
     OPEN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let _ = ENGINE.set(engine);
@@ -60,7 +76,7 @@ pub async fn set_tz(tz: String) -> BridgeResult<()> {
 
 pub async fn exec(cmd: CommandDto) -> BridgeResult<CommandOutputDto> {
     let cmd = Command::try_from(cmd)?;
-    Ok(engine()?.exec(cmd).await?.into())
+    Ok(waiting()?.exec(&engine()?, cmd).await?.into())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -245,6 +261,7 @@ where
 /// Syncs through the session in `cfg`.
 pub async fn sync_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
     let c = session_config(cfg)?;
+    let _hold = hold()?;
     let out = engine()?.sync(c.sync).await?;
     Ok(SyncResultDto {
         changed: out.changed,
@@ -260,6 +277,7 @@ pub async fn check_join_session(
 ) -> BridgeResult<JoinCheckDto> {
     let c = session_config(cfg)?;
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
+    let _hold = hold()?;
     Ok(engine()?.check_join(c.sync, last).await?.into())
 }
 
@@ -274,6 +292,7 @@ pub async fn join_session(
 ) -> BridgeResult<SyncResultDto> {
     let c = session_config(cfg)?;
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
+    let _hold = hold()?;
     let out = engine()?.join(c.sync, last, mode.map(Into::into)).await?;
     Ok(SyncResultDto {
         changed: out.changed,
@@ -284,6 +303,7 @@ pub async fn join_session(
 /// (after a key rotation).
 pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
     let c = session_config(cfg)?;
+    let _hold = hold()?;
     let out = engine()?.rejoin(c.sync).await?;
     Ok(RejoinDto {
         changed: out.changed,
@@ -298,6 +318,7 @@ pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
 pub async fn upload_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
     let c = session_config(cfg)?;
     let e = engine()?;
+    let _hold = hold()?;
     // The core probes the server first, which is not `Send`.
     on_own_thread(move || async move {
         let out = e.upload_to_server(c.sync).await?;
@@ -318,6 +339,7 @@ pub async fn rotate_prepare(
     let c = session_config(cfg)?;
     let e = engine()?;
     let api = super::account::api(&c.server)?;
+    let _hold = hold()?;
     on_own_thread(move || async move {
         let p = velvet_core::rotation::prepare(&e, &api, &c.session, &password, &c.sync)
             .await

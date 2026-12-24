@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `all_day_time`, `engine`, `forward_changes`, `on_own_thread`, `spawn_watch`
+// These functions are ignored because they are not marked as `pub`: `all_day_time`, `engine`, `forward_changes`, `hold`, `on_own_thread`, `spawn_watch`, `waiting`
 
 /// How many times the store was really opened in this process. Counted in
 /// debug builds and tests only; a release build always reports 0.
