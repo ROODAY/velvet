@@ -54,6 +54,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(io.opened, [Uri.parse('https://github.com/porplehq/velvet')]);
 
+    final porple = find.text('A Porple Product');
+    await tester.scrollUntilVisible(porple, -100);
+    await tester.tap(porple);
+    await tester.pumpAndSettle();
+    expect(io.opened.last, Uri.parse('https://porple.software'));
+    await tester.scrollUntilVisible(licenses, 200);
+
     await tester.tap(licenses);
     await tester.pumpAndSettle();
     expect(find.byType(LicensePage), findsOneWidget);

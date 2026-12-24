@@ -4,6 +4,7 @@
 **/target
 node_modules
 apps/web/node_modules
+apps/site
 apps/web/dist
 apps/web/pkg
 apps/web/pkg-strength

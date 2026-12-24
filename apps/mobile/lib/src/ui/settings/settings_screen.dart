@@ -33,6 +33,9 @@ import 'instant_sync_row.dart';
 /// Where Velvet's source lives (the AGPL's offer of source).
 final sourceUrl = Uri.parse('https://github.com/porplehq/velvet');
 
+/// Porple LLC, who makes Velvet.
+final porpleUrl = Uri.parse('https://porple.software');
+
 String _plural(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 
 /// The web's wording for an import report.
@@ -425,7 +428,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _open(VelvetScope scope, Uri url) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await scope.io.openUrl(url);
+    } on Object {
+      showNote(messenger, "Couldn't open the browser");
+    }
+  }
+
   List<Widget> _about(VelvetScope scope) => [
+    SettingsTile(
+      icon: Icons.info_outline,
+      title: 'A Porple Product',
+      subtitle: porpleUrl.host,
+      onTap: () => _open(scope, porpleUrl),
+    ),
     if (_version case final v?) SettingsTile(title: 'Version', subtitle: v),
     SettingsTile(title: 'Build', subtitle: shortCommit()),
     if (_serverVersion case final v?)
@@ -436,14 +454,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       icon: Icons.code,
       title: 'Source code',
       subtitle: sourceUrl.toString(),
-      onTap: () async {
-        final messenger = ScaffoldMessenger.of(context);
-        try {
-          await scope.io.openUrl(sourceUrl);
-        } on Object {
-          showNote(messenger, "Couldn't open the browser");
-        }
-      },
+      onTap: () => _open(scope, sourceUrl),
     ),
     SettingsTile(
       icon: Icons.description_outlined,

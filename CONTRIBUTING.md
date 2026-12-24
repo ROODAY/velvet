@@ -23,6 +23,7 @@ crates/velvet-wasm     Thin wasm-bindgen wrapper (IndexedDB storage).
 crates/velvet-cli      Thin CLI (SQLite storage).
 apps/mobile          Flutter app (Android).
 apps/web             React + TypeScript + Vite.
+apps/site            The website (Next.js, static HTML).
 deploy/              Self-hosting stack (Docker Compose + Caddy); deploy/web is the web app image.
 docs/                Self-hosting guide, screenshots, design and plans.
 ```
