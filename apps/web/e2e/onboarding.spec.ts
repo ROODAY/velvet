@@ -72,6 +72,7 @@ test("welcome offers create, sign in, code and local only", async ({ freshPage: 
   await openApp(page, { paired: false });
   await expect(welcome(page)).toBeVisible();
   await expect(page.getByText("Sign in to sync your tasks across devices, or use Velvet on this device only.")).toBeVisible();
+  await expect(page.getByText("Your tasks stay in this browser.")).toBeVisible();
   for (const name of ["Create account", "Sign in", "Set up with a code", "Use on this device only"]) {
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   }
