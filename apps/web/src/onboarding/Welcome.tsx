@@ -114,6 +114,9 @@ export function Welcome({ onPaired, onSigningIn }: { onPaired(): void; onSigning
           <Button onClick={() => void chooseLocal()} disabled={!engine}>
             Use on this device only
           </Button>
+          <Typography variant="body2" color="text.secondary" align="center" sx={{ mt: -1 }}>
+            Your tasks stay in this browser.
+          </Typography>
         </>
       ) : (
         <SignInFlow start={mode} onDone={onPaired} onBack={back} />
