@@ -173,12 +173,16 @@ export function Footer() {
           </Link>
           {" · © 2026 Porple LLC"}
         </Typography>
-        <Stack direction="row" spacing={3} component="nav" aria-label="Footer">
+        <Stack direction="row" useFlexGap component="nav" aria-label="Footer" sx={{ flexWrap: "wrap", columnGap: 3, rowGap: 1, maxWidth: 380 }}>
           {[
             ["GitHub", links.github],
             ["Releases", links.releases],
             ["Docs", links.docs],
             ["Contributing", links.contributing],
+            ["Support", links.support],
+            ["Privacy", links.privacy],
+            ["Terms", links.terms],
+            ["Refunds", links.refunds],
           ].map(([label, href]) => (
             <Link key={label} href={href} color="text.secondary" underline="hover" sx={{ fontSize: 14 }}>
               {label}

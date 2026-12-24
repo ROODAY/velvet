@@ -11,6 +11,12 @@ export const links = {
   latestRelease: `${repo}/releases/latest`,
   license: `${repo}/blob/main/LICENSE`,
   contributing: `${repo}/blob/main/CONTRIBUTING.md`,
+  issues: `${repo}/issues`,
+  // This site.
+  privacy: "/privacy",
+  terms: "/terms",
+  refunds: "/refunds",
+  support: "/support",
 };
 
 export const installSnippet = `curl -fsSL -O https://raw.githubusercontent.com/porplehq/velvet/main/deploy/docker-compose.yml \\
