@@ -56,6 +56,7 @@ void main() {
 
     final porple = find.text('A Porple Product');
     await tester.scrollUntilVisible(porple, -100);
+    expect(find.text('© 2026 Porple LLC'), findsOneWidget);
     await tester.tap(porple);
     await tester.pumpAndSettle();
     expect(io.opened.last, Uri.parse('https://porple.software'));

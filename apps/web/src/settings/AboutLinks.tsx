@@ -52,6 +52,9 @@ export function AboutLinks({ serverVersion }: { serverVersion: string | null }) 
           Rust
         </Link>
       </Typography>
+      <Typography variant="body2" color="text.secondary">
+        © 2026 Porple LLC
+      </Typography>
     </>
   );
 }

@@ -124,6 +124,7 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout
 
 Velvet is an independent project. It isn't affiliated with or endorsed by the Taskwarrior project or Google.
 
+Copyright © 2026 Porple LLC.<br>
 Velvet is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only).<br>
 Contributions require agreeing to the [Contributor License Agreement](CLA.md).
 

@@ -171,6 +171,7 @@ export function Footer() {
           <Link href={porple} color="inherit">
             A Porple Product
           </Link>
+          {" · © 2026 Porple LLC"}
         </Typography>
         <Stack direction="row" spacing={3} component="nav" aria-label="Footer">
           {[
