@@ -36,8 +36,8 @@ HTTPS is required: the Android app only talks to HTTPS servers.
 In an empty folder:
 
 ```sh
-curl -fsSL -O https://raw.githubusercontent.com/ROODAY/velvet/main/deploy/docker-compose.yml \
-           -O https://raw.githubusercontent.com/ROODAY/velvet/main/deploy/Caddyfile
+curl -fsSL -O https://raw.githubusercontent.com/porplehq/velvet/main/deploy/docker-compose.yml \
+           -O https://raw.githubusercontent.com/porplehq/velvet/main/deploy/Caddyfile
 echo "VELVET_DOMAIN=tasks.example.com" > .env
 docker compose up -d
 ```
@@ -127,7 +127,7 @@ setting, including rate limits, link lifetimes and the memory bounds
   browser signs in with your password and the 24 words, or **Set up with a
   code**.
 - **Android:** install the APK from
-  [Releases](https://github.com/ROODAY/velvet/releases), then choose **Create
+  [Releases](https://github.com/porplehq/velvet/releases), then choose **Create
   account**, **Sign in** or **Set up with a code**.
 - **Command line:** build the CLI (see the [README](../README.md#command-line)),
   then `velvet login --server https://tasks.example.com/sync --email you@example.com`.
@@ -223,7 +223,7 @@ docker compose up -d
 ```
 
 - **velvet-web and velvet-server:** pick the newest version from
-  [Releases](https://github.com/ROODAY/velvet/releases), and take a backup first.
+  [Releases](https://github.com/porplehq/velvet/releases), and take a backup first.
   Use the same version for both. From 0.7, read
   [Upgrading from 0.7](#upgrading-from-07) first; from 0.6, read
   [Upgrading from 0.6](#upgrading-from-06) too, from 0.5,
@@ -396,7 +396,7 @@ password) shows a "busy" message and you try again.
   [Taskwarrior](#taskwarrior)).
 - **0.3 keys and setup links are no longer read.** Upgrading from 0.3 goes
   through 0.4.x first, as in
-  [the v0.4.0 guide](https://github.com/ROODAY/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
+  [the v0.4.0 guide](https://github.com/porplehq/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
 
 Then:
 

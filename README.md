@@ -9,11 +9,11 @@
 A simple to-do app for your phone and browser that works with Taskwarrior.<br>
 End-to-end encrypted sync. Self-hosted in minutes. Open source.
 
-[![CI](https://github.com/ROODAY/velvet/actions/workflows/ci.yml/badge.svg)](https://github.com/ROODAY/velvet/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/ROODAY/velvet?label=release)](https://github.com/ROODAY/velvet/releases/latest)
+[![CI](https://github.com/porplehq/velvet/actions/workflows/ci.yml/badge.svg)](https://github.com/porplehq/velvet/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/porplehq/velvet?label=release)](https://github.com/porplehq/velvet/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
-[Website](https://velvettasks.app) · [Self-host](docs/self-hosting.md) · [Download](https://github.com/ROODAY/velvet/releases/latest) · [Contributing](CONTRIBUTING.md)
+[Website](https://velvettasks.app) · [Self-host](docs/self-hosting.md) · [Download](https://github.com/porplehq/velvet/releases/latest) · [Contributing](CONTRIBUTING.md)
 
 <br>
 
@@ -52,8 +52,8 @@ Velvet is a self-hosted alternative to Google Tasks, and its layout will feel fa
 On a machine with Docker and a domain pointing at it:
 
 ```sh
-curl -fsSL -O https://raw.githubusercontent.com/ROODAY/velvet/main/deploy/docker-compose.yml \
-           -O https://raw.githubusercontent.com/ROODAY/velvet/main/deploy/Caddyfile
+curl -fsSL -O https://raw.githubusercontent.com/porplehq/velvet/main/deploy/docker-compose.yml \
+           -O https://raw.githubusercontent.com/porplehq/velvet/main/deploy/Caddyfile
 echo "VELVET_DOMAIN=tasks.example.com" > .env
 docker compose up -d
 ```
@@ -62,14 +62,14 @@ Create your account with `docker compose exec server velvet-server admin create-
 
 ### Android
 
-Download `velvet-<version>-arm64-v8a.apk` from the [latest release](https://github.com/ROODAY/velvet/releases/latest) and install it (other APKs in the release are for older phones). Choose **Create account**, **Sign in**, or **Set up with a code** (paste a setup code, or scan its QR code, from **Settings → Account and devices → Set up another device** on a signed-in device). To use another server later, sign out in **Settings → Account and devices** and sign in there.
+Download `velvet-<version>-arm64-v8a.apk` from the [latest release](https://github.com/porplehq/velvet/releases/latest) and install it (other APKs in the release are for older phones). Choose **Create account**, **Sign in**, or **Set up with a code** (paste a setup code, or scan its QR code, from **Settings → Account and devices → Set up another device** on a signed-in device). To use another server later, sign out in **Settings → Account and devices** and sign in there.
 
 ### Command line
 
 Build it from source with a [Rust toolchain](https://rustup.rs) (the repository pins the version):
 
 ```sh
-git clone https://github.com/ROODAY/velvet && cd velvet
+git clone https://github.com/porplehq/velvet && cd velvet
 cargo install --locked --path crates/velvet-cli
 ```
 

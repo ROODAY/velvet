@@ -15,7 +15,7 @@ describe("AboutLinks", () => {
     const html = render(null);
     const link = (text: string) => new RegExp(`<a [^>]*href="([^"]+)"[^>]*>${text}</a>`).exec(html)?.[1];
 
-    expect(link("Source code")).toBe("https://github.com/ROODAY/velvet");
+    expect(link("Source code")).toBe("https://github.com/porplehq/velvet");
     expect(html).toContain("Open-source licenses");
     expect(html).toMatch(/href="\/licenses-npm\.txt"/);
     expect(html).toMatch(/href="\/licenses-rust\.txt"/);

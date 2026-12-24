@@ -105,7 +105,7 @@ again. The renamed database is not opened by Prio servers.
 Build and install the new CLI from the renamed repository:
 
 ```sh
-git clone https://github.com/ROODAY/velvet && cd velvet
+git clone https://github.com/porplehq/velvet && cd velvet
 cargo install --locked --path crates/velvet-cli
 ```
 
@@ -180,7 +180,7 @@ The Velvet app has a new application id (`app.velvettasks`), so it installs
 next to Prio instead of updating it.
 
 1. Download `velvet-<version>-<abi>.apk` from
-   [Releases](https://github.com/ROODAY/velvet/releases) (most phones are
+   [Releases](https://github.com/porplehq/velvet/releases) (most phones are
    `arm64-v8a`) and install it.
 2. On a device that is signed in (the web app or the CLI), show a setup code:
    **Settings -> Account and devices -> Set up another device**, or
