@@ -32,6 +32,8 @@ pub mod taskwarrior;
 pub mod ts;
 pub mod tw_json;
 pub mod views;
+#[cfg(feature = "native")]
+pub mod waiting;
 
 pub use error::{Result, VelvetError};
 pub use model::*;
