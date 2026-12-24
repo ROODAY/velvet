@@ -25,7 +25,7 @@
 #
 # Run it on Linux or in WSL, next to the Docker engine (as check.sh).
 # Usage: VELVET_CHECK_PASSWORD=<throwaway> tool/taskwarrior/roundtrip.sh <tag>|<image>
-#   <tag>    runs ghcr.io/rooday/velvet-server:<tag> (fresh volume, signup open)
+#   <tag>    runs ghcr.io/porplehq/velvet-sync:<tag> (fresh volume, signup open)
 #   <image>  the same with any image, e.g. velvet-server:dev (has a `:`)
 # Env:
 #   VELVET_CHECK_PASSWORD  the throwaway account's password (required)
@@ -187,7 +187,7 @@ task_shim() {
 }
 
 step "velvet-server $arg"
-case $arg in *:*) image=$arg ;; *) image=ghcr.io/rooday/velvet-server:$arg ;; esac
+case $arg in *:*) image=$arg ;; *) image=ghcr.io/porplehq/velvet-sync:$arg ;; esac
 port=${PORT:-18081}
 server=http://127.0.0.1:$port
 "${docker[@]}" run -d --name "$srv" -p "127.0.0.1:$port:8080" \

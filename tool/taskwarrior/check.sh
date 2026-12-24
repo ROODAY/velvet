@@ -11,7 +11,7 @@
 # the host's network, so the server URL in the file works in there too.
 #
 # Usage: VELVET_CHECK_PASSWORD=<throwaway> tool/taskwarrior/check.sh <tag>|<image>|local
-#   <tag>    runs ghcr.io/rooday/velvet-server:<tag> (fresh volume, signup open)
+#   <tag>    runs ghcr.io/porplehq/velvet-sync:<tag> (fresh volume, signup open)
 #   <image>  the same with any image, e.g. velvet-server:dev (has a `:`)
 #   local    uses a server already running on the Docker host, with signup
 #            open and a fresh account (VELVET_SERVER below)
@@ -85,7 +85,7 @@ set_up() {
 if [ "$arg" = local ]; then
   server=${VELVET_SERVER:-http://127.0.0.1:8080}
 else
-  case $arg in *:*) image=$arg ;; *) image=ghcr.io/rooday/velvet-server:$arg ;; esac
+  case $arg in *:*) image=$arg ;; *) image=ghcr.io/porplehq/velvet-sync:$arg ;; esac
   port=${PORT:-18080}
   server=http://127.0.0.1:$port
   step "velvet-server $image"
