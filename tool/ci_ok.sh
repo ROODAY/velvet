@@ -12,7 +12,8 @@ GATES='{
   "web-image": "web_image",
   "server-image": "server",
   "mobile": "mobile",
-  "android-emulator": "app"
+  "android-emulator": "app",
+  "site": "site"
 }'
 
 verdict() {

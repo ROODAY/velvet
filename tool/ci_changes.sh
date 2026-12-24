@@ -8,7 +8,7 @@
 # When in doubt it runs everything: a path that no rule knows, an empty list, a diff that fails.
 set -euo pipefail
 
-OUTPUTS=(core licenses web server web_image mobile app)
+OUTPUTS=(core licenses web server web_image mobile app site)
 
 # The outputs that the path $1 needs, or `all`, or nothing.
 needs() {
@@ -17,6 +17,8 @@ needs() {
     apps/web/public/licenses-rust.txt) echo core licenses web ;;
     apps/mobile/assets/licenses-rust.txt) echo core licenses mobile app ;;
     tool/licenses/* | about.toml) echo core licenses ;;
+    # The website shows the screenshots.
+    docs/images/*) echo site ;;
     # Before the *.md rule: the images copy these folders whole, but documentation changes nothing in them.
     *.md | docs/* | .github/* | LICENSE) ;;
     Cargo.toml | Cargo.lock | rust-toolchain.toml | .cargo/*) echo all ;;
@@ -30,7 +32,8 @@ needs() {
     # What the image's own checks depend on: the CSP, the build and its dependencies.
     apps/web/index.html | apps/web/vite.config.ts | apps/web/package.json | apps/web/package-lock.json) echo web web_image ;;
     apps/web/*) echo web ;;
-    .node-version) echo web ;;
+    apps/site/*) echo site ;;
+    .node-version) echo web site ;;
     deploy/web/*) echo web_image ;;
     deploy/server/* | tool/taskwarrior/*) echo server ;;
     .dockerignore) echo server web_image ;;
@@ -85,7 +88,10 @@ selftest() {
   on 'apps/mobile/rust/src/lib.rs\n' 'core server mobile app'
   on 'apps/web/src/main.tsx\n' 'web'
   on 'apps/web/index.html\n' 'web web_image'
-  on '.node-version\n' 'web'
+  on '.node-version\n' 'web site'
+  on 'apps/site/src/links.ts\n' 'site'
+  on 'apps/site/README.md\n' ''
+  on 'docs/images/web-board_dark.png\n' 'site'
   on 'apps/mobile/.fvmrc\n' 'mobile app'
   on 'apps/web/src/a.ts\napps/mobile/lib/b.dart\n' 'web mobile app'
   on 'apps/web/public/licenses-rust.txt\n' 'core licenses web'
