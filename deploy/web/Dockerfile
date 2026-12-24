@@ -37,7 +37,7 @@ RUN npm run build
 # ---- Stage 2: serve dist/ ----
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
-LABEL org.opencontainers.image.source="https://github.com/ROODAY/velvet" \
+LABEL org.opencontainers.image.source="https://github.com/porplehq/velvet" \
       org.opencontainers.image.title="velvet-web" \
       org.opencontainers.image.description="Velvet web app, static files served by nginx" \
       org.opencontainers.image.licenses="AGPL-3.0-only"

@@ -19,8 +19,8 @@ RUN cargo build --release --locked -p velvet-server \
 # ---- Stage 2: the binary on distroless (glibc, no shell) ----
 FROM gcr.io/distroless/cc-debian12:nonroot
 
-LABEL org.opencontainers.image.source="https://github.com/ROODAY/velvet" \
-      org.opencontainers.image.title="velvet-server" \
+LABEL org.opencontainers.image.source="https://github.com/porplehq/velvet" \
+      org.opencontainers.image.title="velvet-sync" \
       org.opencontainers.image.description="Velvet server: accounts, sync and instant-sync pushes" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 

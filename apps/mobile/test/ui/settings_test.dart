@@ -52,7 +52,7 @@ void main() {
 
     await tester.tap(source);
     await tester.pumpAndSettle();
-    expect(io.opened, [Uri.parse('https://github.com/ROODAY/velvet')]);
+    expect(io.opened, [Uri.parse('https://github.com/porplehq/velvet')]);
 
     await tester.tap(licenses);
     await tester.pumpAndSettle();

@@ -1,7 +1,7 @@
 import { Alert, Link, Typography } from "@mui/material";
 import { olderSide } from "../lib/versions";
 
-export const SOURCE_URL = "https://github.com/ROODAY/velvet";
+export const SOURCE_URL = "https://github.com/porplehq/velvet";
 
 function Row({ label, value }: { label: string; value: string }) {
   return (

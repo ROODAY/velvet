@@ -296,7 +296,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/rooday/velvet-web
+      IMAGE: ghcr.io/porplehq/velvet-web
     steps:
       - uses: actions/checkout@v4
       # Release tags vX.Y.Z publish X.Y.Z, X.Y and latest (semver, so Renovate
@@ -404,7 +404,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/rooday/velvet-server
+      IMAGE: ghcr.io/porplehq/velvet-sync
     steps:
       - uses: actions/checkout@v4
       # Same tags as velvet-web: release tags vX.Y.Z publish X.Y.Z, X.Y and

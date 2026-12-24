@@ -1,6 +1,6 @@
-# velvet-server image
+# velvet-sync image
 
-`ghcr.io/rooday/velvet-server`: velvet-server (`crates/velvet-server`), Velvet's server. It runs the
+`ghcr.io/porplehq/velvet-sync`: velvet-server (`crates/velvet-server`), Velvet's server. It runs the
 TaskChampion sync protocol (upstream `taskchampion-sync-server` 0.7.1's, in-process, on the same
 SQLite database) behind accounts, serves the account API the apps sign in with, and after each
 successful upload sends a content-free "sync now" message (encrypted Web Push, for UnifiedPush) to
@@ -226,7 +226,7 @@ velvet-server opens the stock server's data directory as is (the files must belo
 run `docker run --rm -v <volume>:/data alpine chown -R 65532:65532 /data` once), but since 0.5 no
 account can take over the data stored there: `admin orphans` lists its client id. A Prio 0.3
 install upgrades through prio-server 0.4.x first, as described
-[in the v0.4.0 guide](https://github.com/ROODAY/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
+[in the v0.4.0 guide](https://github.com/porplehq/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
 
 ### Upgrading the account database
 

@@ -31,7 +31,7 @@ import 'export.dart';
 import 'instant_sync_row.dart';
 
 /// Where Velvet's source lives (the AGPL's offer of source).
-final sourceUrl = Uri.parse('https://github.com/ROODAY/velvet');
+final sourceUrl = Uri.parse('https://github.com/porplehq/velvet');
 
 String _plural(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
 

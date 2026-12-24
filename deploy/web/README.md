@@ -1,6 +1,6 @@
 # velvet-web image
 
-`ghcr.io/rooday/velvet-web`: the built Velvet web app (`apps/web/dist`) served by
+`ghcr.io/porplehq/velvet-web`: the built Velvet web app (`apps/web/dist`) served by
 `nginxinc/nginx-unprivileged` (alpine). It holds only static files, no secrets and no data.
 
 - **Port:** `8080` (runs as an unprivileged user).
@@ -27,8 +27,8 @@ To publish by hand instead of through CI, from a machine logged in to GHCR (`doc
 with a token that has `write:packages`), from the repository root:
 
 ```sh
-docker build -f deploy/web/Dockerfile -t ghcr.io/rooday/velvet-web:<X.Y.Z> .
-docker push ghcr.io/rooday/velvet-web:<X.Y.Z>
+docker build -f deploy/web/Dockerfile -t ghcr.io/porplehq/velvet-web:<X.Y.Z> .
+docker push ghcr.io/porplehq/velvet-web:<X.Y.Z>
 ```
 
 The self-hosting stack that uses this image is `deploy/docker-compose.yml` ([guide](../../docs/self-hosting.md)).
