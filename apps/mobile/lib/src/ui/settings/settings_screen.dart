@@ -441,7 +441,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     SettingsTile(
       icon: Icons.info_outline,
       title: 'A Porple Product',
-      subtitle: porpleUrl.host,
+      subtitle: '© 2026 Porple LLC',
       onTap: () => _open(scope, porpleUrl),
     ),
     if (_version case final v?) SettingsTile(title: 'Version', subtitle: v),
@@ -462,7 +462,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       onTap: () => showLicensePage(
         context: context,
         applicationName: 'Velvet',
-        applicationLegalese: 'AGPL-3.0-only',
+        applicationLegalese: '© 2026 Porple LLC\nAGPL-3.0-only',
       ),
     ),
   ];

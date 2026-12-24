@@ -24,6 +24,7 @@ describe("AboutLinks", () => {
 
   it("about_names_the_app", () => {
     expect(render(null)).toContain("Velvet Tasks");
+    expect(render(null)).toContain("© 2026 Porple LLC");
   });
 
   it("about_shows_version_from_the_server_crate_and_a_build", () => {

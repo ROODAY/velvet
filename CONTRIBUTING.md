@@ -6,7 +6,7 @@ Thanks for your interest. Velvet is mainly built by one person, so open an issue
 
 Velvet is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only).
 
-Before a contribution can be merged, you need to agree to the [Contributor License Agreement](CLA.md). You keep the copyright in your work. The agreement lets the maintainer also offer Velvet under other terms, such as a paid hosted service. Tick the CLA box in the pull request template; you only do this once.
+Before a contribution can be merged, you need to agree to the [Contributor License Agreement](CLA.md). You keep the copyright in your work. The agreement is with Porple LLC, which maintains Velvet, and lets it also offer Velvet under other terms, such as a paid hosted service. Tick the CLA box in the pull request template; you only do this once.
 
 ## Making a change
 

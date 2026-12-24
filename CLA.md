@@ -1,8 +1,8 @@
 # Velvet Individual Contributor License Agreement
 
-Version 1.0, December 2026
+Version 1.1, December 2026
 
-Thank you for contributing to Velvet. This agreement is between you ("You") and Rudhra Raveendran, the maintainer of Velvet, together with any successor or assignee of the Velvet project ("the Maintainer"). It covers every Contribution You submit to the Velvet project, now or later, unless You and the Maintainer agree otherwise in writing.
+Thank you for contributing to Velvet. This agreement is between you ("You") and Porple LLC, a Washington limited liability company that maintains Velvet, together with any successor or assignee of the Velvet project ("the Maintainer"). It covers every Contribution You submit to the Velvet project, now or later, unless You and the Maintainer agree otherwise in writing.
 
 It exists so the Maintainer can keep offering Velvet under the GNU Affero General Public License and, if needed, under other terms. That includes a paid hosted service or a commercial license. You keep the copyright in what You write.
 
