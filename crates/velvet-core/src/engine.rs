@@ -2599,7 +2599,7 @@ mod tests {
         let e = Engine::open_in_memory(cfg()).await.unwrap();
         e.exec(Command::AddTask(new_task("before"))).await.unwrap();
         let sync_cfg = crate::test_support::PlainClient::new(&url).config(false);
-        let mut fut = Box::pin(e.sync(sync_cfg));
+        let mut fut = std::pin::pin!(e.sync(sync_cfg));
         assert!(futures::poll!(fut.as_mut()).is_pending());
         // Wait until the owner is really talking to the listener. Generous: on
         // a loaded CI runner the sync thread can take seconds to connect.
