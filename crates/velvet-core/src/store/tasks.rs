@@ -261,6 +261,20 @@ impl<S: Storage> Store<S> {
     }
 
     pub async fn add_task(&mut self, t: NewTask) -> Result<TaskId> {
+        self.insert_task(TaskId(Uuid::new_v4()), t).await
+    }
+
+    /// [`Store::add_task`] with the caller's id. Nothing happens when a record
+    /// (deleted ones too) has it already, so an add can safely be repeated.
+    pub async fn add_task_as(&mut self, id: TaskId, t: NewTask) -> Result<TaskId> {
+        if self.load_data(id.0).await?.is_some() {
+            self.history.add(Step::Nothing);
+            return Ok(id);
+        }
+        self.insert_task(id, t).await
+    }
+
+    async fn insert_task(&mut self, id: TaskId, t: NewTask) -> Result<TaskId> {
         let title = t.title.trim().to_string();
         if title.is_empty() {
             return invalid("task title is empty");
@@ -287,7 +301,6 @@ impl<S: Storage> Store<S> {
             key_between(None, orders.min())
         };
         let now = self.now();
-        let id = TaskId(Uuid::new_v4());
         let (iter, iter_type) = match &t.repeat {
             Some(rule) => (Some(rule.to_iter(self.tz)), Some(FIXED_PLUS.to_string())),
             None => (None, None),
@@ -2899,6 +2912,19 @@ mod tests {
         d.update(k, v.map(str::to_string), &mut ops);
         s.replica.commit_operations(ops).await.unwrap();
         s.refresh().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_add_with_an_id_can_be_repeated() {
+        let mut s = mem_store(TZ).await;
+        let id = TaskId(Uuid::new_v4());
+        assert_eq!(s.add_task_as(id, new("a")).await, Ok(id));
+        assert_eq!(s.add_task_as(id, new("a")).await, Ok(id));
+        assert_eq!(s.index().tasks.len(), 1);
+        // Deleted meanwhile: it stays deleted.
+        s.delete_task(id).await.unwrap();
+        assert_eq!(s.add_task_as(id, new("a")).await, Ok(id));
+        assert_eq!(s.index().task(id).unwrap().status, TaskStatus::Deleted);
     }
 
     #[tokio::test]

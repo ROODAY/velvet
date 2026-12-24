@@ -45,6 +45,7 @@ import { type PendingKey, clearAll, del, get, put, settings } from "./settings";
 import { createLiveStream } from "./liveStream";
 import { type StartupSync, createStartupSync } from "./startupSync";
 import { type PairCode, type Signed as NewSession, createSignIn } from "./signin";
+import { createWaitingEdits } from "./waitingEdits";
 import { migrateLegacyDatabases } from "./legacyDb";
 import { currentTz, msUntilMidnight, setTzOverride, todayIn, tzTracker } from "./time";
 
@@ -180,6 +181,14 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     pendingUpload,
     hasLocalData: () => Promise.resolve(velvet.hasLocalData()),
     clear: () => velvet.clear(),
+  });
+
+  const edits = createWaitingEdits({
+    settings,
+    exec: async (command) => JSON.parse(await velvet.exec(J(command))) as unknown,
+    addTaskAs: async (id, task) => JSON.parse(await velvet.addTaskAs(id, J(task))) as unknown,
+    busy: () => joining || inflight !== null,
+    newId: () => crypto.randomUUID(),
   });
 
   async function syncOnce() {
@@ -488,7 +497,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     switch (req.op) {
       case "exec": {
         const before = velvet.revision();
-        const out: unknown = JSON.parse(await velvet.exec(JSON.stringify(req.command)));
+        const out: unknown = await edits.run(req.command);
         if (velvet.revision() !== before) scheduleEditSync();
         return out;
       }
@@ -749,6 +758,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     await migrateLegacyDatabases().catch((e: unknown) => console.warn("velvet worker: the old databases were not moved", e));
     const startTz = currentTz();
     velvet = await VelvetWasm.open(DB_NAME, startTz);
+    await edits.replay().catch((e: unknown) => console.error("velvet worker: couldn't read the waiting edits", e));
     zone = tzTracker(
       currentTz,
       startTz,
