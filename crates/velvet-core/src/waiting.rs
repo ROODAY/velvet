@@ -95,8 +95,8 @@ impl WaitingEdits {
         let mut edits = self.edits.lock().await;
         if !stored(&command) || (self.holds.load(Ordering::SeqCst) == 0 && edits.is_empty()) {
             // Sent before the lock goes, so edits keep their order.
-            let mut run = Box::pin(engine.exec(command));
-            let sent = futures::poll!(&mut run);
+            let mut run = std::pin::pin!(engine.exec(command));
+            let sent = futures::poll!(run.as_mut());
             drop(edits);
             return match sent {
                 std::task::Poll::Ready(out) => out,
@@ -110,8 +110,8 @@ impl WaitingEdits {
         let id = edit.id;
         edits.push(edit.clone());
         save(&self.path, &edits);
-        let mut run = Box::pin(apply(engine, edit));
-        let sent = futures::poll!(&mut run);
+        let mut run = std::pin::pin!(apply(engine, edit));
+        let sent = futures::poll!(run.as_mut());
         drop(edits);
         let out = match sent {
             std::task::Poll::Ready(out) => out,
