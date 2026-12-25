@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, DeviceMode, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, asAnotherAccounts, expect, forgetLastVersion, freePort, openApp, purgeSyncData, readSetting, routeSync, signUp, spawnVelvetServer, test, writeSettings } from "./fixtures";
+import { TEST_PASSWORD, asAnotherAccounts, expect, forgetLastVersion, freePort, openApp, purgeSyncData, readSetting, routeSync, signUp, spawnVelvetServer, test } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
 const NEW_PASSWORD = "another long password for this test";
@@ -48,8 +48,8 @@ async function newPage(browser: Browser): Promise<Page> {
   return page;
 }
 
-const add = (page: Page, title: string) => {
-  const command: Command = { AddTask: { list: "MyTasks", parent: null, title, details: "", when: null, deadline: null, starred: false, repeat: null } };
+const add = (page: Page, title: string, details = "") => {
+  const command: Command = { AddTask: { list: "MyTasks", parent: null, title, details, when: null, deadline: null, starred: false, repeat: null } };
   return page.evaluate((c) => window.__velvet!.call({ op: "exec", command: c }), command);
 };
 const sync = (page: Page) => page.evaluate(() => window.__velvet!.call<SyncState>({ op: "sync" }));
@@ -530,48 +530,46 @@ test("a server restored to before the key was replaced gets the tasks back for t
   }
 });
 
-test("an unfinished upload elsewhere offers the server's tasks", async ({ freshPage: page, sharedServer }) => {
-  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
-  test.setTimeout(90_000);
-  const { email } = await signedUpWithTask(page, "Synced task");
-  // A second server at this site's `/sync2` that the accounts moved to: this account, same client id, no tasks.
-  const second = await spawnVelvetServer(await freePort(), {}, sharedServer.dataDir!);
-  try {
-    await page.route("**/sync2/**", async (route) => {
-      const u = new URL(route.request().url());
-      await route.fulfill({ response: await route.fetch({ url: second.url + u.pathname.replace(/^\/sync2/, "") + u.search }) });
-    });
+for (const lost of [1, 2]) {
+  test(`an upload goes on after a reload when the answer to its version ${lost} was lost`, async ({ freshPage: page }) => {
+    test.setTimeout(120_000);
+    await openApp(page, { paired: false });
+    await page.evaluate(() => window.__velvet!.call({ op: "setLocalOnly" }));
+    // Enough for two versions.
+    const all = Array.from({ length: 15 }, (_, n) => `Mine ${n}`);
+    for (const t of all) await add(page, t, "x".repeat(100_000));
+    const email = `t-${randomUUID()}@example.test`;
+    const server = new URL("/sync", page.url()).href;
+    const signedUp = await page.evaluate((x) => window.__velvet!.call<SignInStep>({ op: "signup", ...x, invite: null }), { server, email, password: TEST_PASSWORD });
+    if (signedUp.step !== "words") throw new Error(signedUp.step);
+    secrets.push(signedUp.words);
 
-    // As a device whose key was replaced there: a server without the account's tasks then asks for the upload.
-    const server2 = new URL("/sync2", page.url()).href;
-    const [mine, server] = [await readSetting(page, "account"), await readSetting(page, "server")];
-    await asAnotherAccounts(page);
-    await writeSettings(page, { account: { ...(mine as object), clientId: randomUUID() }, server: server2 });
-    // A sign-in there (the worker's own op; this device keeps its account until one finishes) starts the upload of
-    // this device's tasks, and the upload fails midway.
-    const key = (await readSetting(page, "encryptionKey")) as string;
-    secrets.push(key);
-    let step = await page.evaluate(({ server, email, password }) => window.__velvet!.call<SignInStep>({ op: "login", server, email, password }), { server: server2, email, password: TEST_PASSWORD });
-    if (step.step === "words") step = await page.evaluate(() => window.__velvet!.call<SignInStep>({ op: "signInContinue", choice: "words_saved" }));
-    expect(step.step).toBe("upload");
-    await page.route("**/sync2/s/**/add-*/**", (r) => r.fulfill({ status: 500, body: "" }));
-    await expect(page.evaluate(() => window.__velvet!.call({ op: "signInContinue", choice: "upload" }))).rejects.toThrow();
-    await writeSettings(page, { account: mine, server });
-    expect(await account(page)).toMatchObject({ email, server: new URL("/sync", page.url()).href });
+    let sent = 0;
+    const lose: Parameters<Page["route"]>[1] = async (route) => {
+      const response = await route.fetch();
+      await route.fulfill(++sent < lost ? { response } : { status: 500, body: "" });
+    };
+    const versions = "**/sync/s/**/add-version/**";
+    await page.route(versions, lose);
+    await expect(page.evaluate(() => window.__velvet!.call({ op: "signInContinue", choice: "words_saved" }))).rejects.toThrow();
+    expect(sent).toBe(lost);
+    await page.unroute(versions, lose);
+    expect(await account(page)).toBeNull();
 
-    // The account's own server: its sync waits on the unfinished upload.
-    expect((await sync(page)).status).toBe("upload_pending");
-    const dialog = await openSettings(page);
-    await expect(dialog.getByText(/^This device's upload to .* hasn't finished\. Use the server's tasks to keep syncing\.$/)).toBeVisible();
-    // Only the server's tasks: Merge would sync the replica the upload rebuilt, and a retry can only go to that other server.
-    for (const name of ["Merge", "Retry the upload"]) await expect(dialog.getByRole("button", { name, exact: true })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Use the server's tasks" }).click();
-    await page.getByRole("dialog", { name: "Replace the tasks on this device?" }).getByRole("button", { name: "Replace this device's tasks" }).click();
-    await expect(dialog.getByText(/^Synced /)).toBeVisible({ timeout: 15_000 });
-    await dialog.getByRole("button", { name: "Close" }).click();
-    await expect(taskTitle(page, "Synced task")).toBeVisible();
+    await page.reload();
+    await page.getByTestId("list-card").first().waitFor();
+    await add(page, "Added since");
+    const login = await page.evaluate((x) => window.__velvet!.call<SignInStep>({ op: "login", ...x }), { server, email, password: TEST_PASSWORD });
+    expect(login.step).toBe("key");
+    // Nothing is asked: what is there is this device's own.
+    expect(await page.evaluate((key) => window.__velvet!.call<SignInStep>({ op: "signInKey", key }), signedUp.words)).toEqual({ step: "done", applied: 0, leftOut: 0 });
     expect((await sync(page)).status).toBe("idle");
-  } finally {
-    await second.stop();
-  }
-});
+
+    const b = await pairedDevice(page);
+    try {
+      for (const p of [page, b]) for (const t of [...all, "Added since"]) await expect(taskTitle(p, t)).toHaveCount(1);
+    } finally {
+      await b.context().close();
+    }
+  });
+}

@@ -80,14 +80,6 @@ export function signInErrorText(e: unknown): string {
   return errorText(e);
 }
 
-const hostOf = (server: string) => {
-  try {
-    return new URL(server).host;
-  } catch {
-    return server;
-  }
-};
-
 export type SignInStart = "signin" | "create" | "code";
 
 type Props = {
@@ -109,7 +101,7 @@ type Waiting = Exclude<SignInStep, { step: "done" } | { step: "unconfirmed" }>;
 
 /**
  * Sign in, create an account, or set up with a code; then the steps the worker asks for (the key, the words, the
- * question, the upload), until it is done. Nothing is stored until the worker says `done` (or `unconfirmed`). Back or
+ * question), until it is done. Nothing is stored until the worker says `done` (or `unconfirmed`). Back or
  * Cancel once a session exists calls `signInCancel`, and so does leaving (unmount).
  */
 export function SignInFlow({ start, server: initialServer, email: initialEmail, invite: initialInvite, fixedServer = false, onDone, onBack }: Props) {
@@ -299,22 +291,6 @@ export function SignInFlow({ start, server: initialServer, email: initialEmail, 
             onChoose={(mode) => void run({ op: "signInContinue", choice: mode })}
           />
         );
-      case "upload":
-        return (
-          <>
-            <Typography>This server has no tasks for your account.</Typography>
-            {status("Uploading this device's tasks…")}
-            {errorLine}
-            {buttons(
-              <Button variant="contained" disabled={busy} onClick={() => void run({ op: "signInContinue", choice: "upload" })}>
-                Upload this device's tasks
-              </Button>,
-              "Cancel",
-            )}
-          </>
-        );
-      case "upload_pending":
-        return <UploadPendingStep server={step.server} busy={busy} status={status("Downloading your tasks…")} error={errorLine} buttons={buttons} onKeepRemote={() => void run({ op: "signInContinue", choice: "KeepRemote" })} />;
       case "unconfirmed":
         return (
           <>
@@ -723,31 +699,3 @@ function QuestionStep({
   );
 }
 
-function UploadPendingStep({ server, busy, status, error, buttons, onKeepRemote }: StepProps & { server: string; onKeepRemote(): void }) {
-  const [confirming, setConfirming] = useState(false);
-  return (
-    <>
-      <Typography>This device's upload to {hostOf(server)} hasn't finished.</Typography>
-      {status}
-      {error}
-      {buttons(
-        <Button variant="contained" disabled={busy} onClick={() => setConfirming(true)}>
-          Use the server's tasks
-        </Button>,
-        "Cancel",
-      )}
-      <ConfirmDialog
-        open={confirming}
-        title="Replace the tasks on this device?"
-        message="This device's tasks will be removed and replaced with the server's. Changes made on this device that never synced will be lost."
-        confirmLabel="Replace this device's tasks"
-        destructive
-        onConfirm={() => {
-          setConfirming(false);
-          onKeepRemote();
-        }}
-        onClose={() => setConfirming(false)}
-      />
-    </>
-  );
-}

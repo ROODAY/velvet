@@ -328,12 +328,7 @@ async fn join_surfaces_validate_inputs() {
         .expect_err("bad mode");
     assert_eq!(err_kind(e), "invalid_input");
     let bad_server = cfg().replace(SERVER, "ftp://x");
-    let e = p
-        .sync_session(bad_server.clone())
-        .await
-        .expect_err("bad server");
-    assert_eq!(err_kind(e), "invalid_input");
-    let e = p.upload_session(bad_server).await.expect_err("bad server");
+    let e = p.sync_session(bad_server).await.expect_err("bad server");
     assert_eq!(err_kind(e), "invalid_input");
 }
 

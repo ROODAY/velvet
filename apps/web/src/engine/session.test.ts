@@ -44,7 +44,6 @@ function fakes(initial: Partial<SettingsMap>, over: Partial<SessionDeps> = {}) {
       log.push("me");
       return Promise.resolve(me(ID));
     },
-    pendingUpload: () => Promise.resolve(null),
     knowsAccount: () => Promise.resolve(false),
     isMoved: () => {
       log.push("isMoved");
@@ -181,14 +180,6 @@ describe("syncAttempt", () => {
     expect(f.log).toEqual(["started", "me"]);
     expect(f.kv.has("pendingKey")).toBe(true);
     expect(f.kv.get("encryptionKey")).toBe(KEY);
-  });
-
-  it("a pending key whose history has no tasks offers the upload", async () => {
-    const f = fakes(
-      { ...signedIn, pendingKey: { client_id: NEW_ID, old_client_id: ID, key: NEW_KEY } },
-      { me: () => Promise.resolve(me(NEW_ID)), rejoin: () => Promise.reject(err("invalid_input", "no tasks", "no_tasks")) },
-    );
-    expect((await syncAttempt(f.deps)).status).toBe("unknown_account");
   });
 
   it("a pending key of a rotation that didn't go through is dropped, then it syncs", async () => {
