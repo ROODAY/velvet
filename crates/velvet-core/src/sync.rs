@@ -386,7 +386,7 @@ impl Connection {
         Ok(Connection::over(cfg, raw_server(cfg).await?))
     }
 
-    fn over(cfg: &SyncConfig, raw: Box<dyn Server>) -> Connection {
+    pub(crate) fn over(cfg: &SyncConfig, raw: Box<dyn Server>) -> Connection {
         let guarded = GuardedServer::new(raw);
         Connection {
             cfg: cfg.clone(),
@@ -405,6 +405,16 @@ impl Connection {
     /// forgotten: the account may be gone since.
     pub(crate) fn start_sync(&mut self) -> &mut Box<dyn Server> {
         *self.guard.lock().unwrap_or_else(|e| e.into_inner()) = GuardState::default();
+        &mut self.server
+    }
+
+    /// The server for reading versions outside a sync, without the question
+    /// that a sync starts with (see [`GuardedServer`]).
+    pub(crate) fn start_reading(&mut self) -> &mut Box<dyn Server> {
+        *self.guard.lock().unwrap_or_else(|e| e.into_inner()) = GuardState {
+            started: true,
+            ..Default::default()
+        };
         &mut self.server
     }
 

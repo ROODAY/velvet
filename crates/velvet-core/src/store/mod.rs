@@ -388,7 +388,9 @@ impl<S: Storage> Store<S> {
     /// [`Store::read_earlier_from`] the server of the last sync.
     pub(crate) async fn read_earlier(&mut self, limit: usize) {
         if let Some(mut connection) = self.connection.take() {
-            let out = self.read_earlier_from(connection.start_sync(), limit).await;
+            let out = self
+                .read_earlier_from(connection.start_reading(), limit)
+                .await;
             // After a failure the next sync goes on with it, if that works.
             if out.is_ok() && (self.keep_connection || self.gap.is_some()) {
                 self.connection = Some(connection);
