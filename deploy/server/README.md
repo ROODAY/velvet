@@ -12,8 +12,7 @@ The image is `gcr.io/distroless/cc-debian12:nonroot` with the one binary: no she
 - **Port:** `8080`.
 - **Volume:** `/data` (`DATA_DIR`) holds both databases:
   - `taskchampion-sync-server.sqlite3`: the sync data (encrypted task history), in the stock sync
-    server's schema. A data directory the stock server wrote opens as is, but no account owns its
-    data (see [Moving from taskchampion-sync-server](#moving-from-taskchampion-sync-server)).
+    server's schema.
   - `velvet-server.sqlite3`: accounts, sessions, invites, email links, pairing grants, pending key
     rotations, push registrations (with their keys) and the server's VAPID signing key.
 
@@ -127,7 +126,7 @@ device, or a new `rotate/begin`, clears what it left.
 | `POST signup`          | none              | `{email, password, device_name, invite?}` → `201 {token, client_id, key_format}`. `403 signup_closed`, `403 invite_invalid`, `400 name_invalid`, `400 email_invalid` (also for an address over 254 bytes). An invite is used up by the signup it creates, or by a decoy; a `409 email_taken` leaves it unused. |
 | `POST login`           | none              | `{email, password, device_name}` → `{token, client_id, key_format}`. `401 wrong_credentials`, `400 name_invalid`. |
 | `POST logout`          | session           | Revokes the calling session: `204`. Its live connections are told to sync, then closed (no push: the caller asked for it). |
-| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format, allow_taskwarrior}`. `key_format` is always `2`; `allow_taskwarrior` is always `false`, for 0.4 clients (gone at 1.0). |
+| `GET me`               | `account:read`    | `{email, email_verified, client_id, key_format}`. `key_format` is always `2`. |
 | `GET sessions`         | `account:read`    | The account's sessions (devices and tokens). |
 | `DELETE sessions/<id>` | session           | Revokes a session: the caller's own, or another with `devices:write`. `204`. |
 | `POST tokens`          | `tokens:write`    | `{name, scopes, expires_days?, expires_ms?}` (30 or 90 days, or a time) → `201 {token, id}`: an agent token. `400 name_invalid`. |
@@ -147,8 +146,7 @@ device, or a new `rotate/begin`, clears what it left.
 "device + password": a device session (an agent token gets `403 device_required`) and the
 account's password (`401 wrong_password`). Names (`device_name`, token `name`) are trimmed and
 1 to 100 characters, else `400 name_invalid`. Token scopes: `sync`, `account:read`, `devices:write`,
-`tokens:write`, `pair`; a device session has them all. (0.5 dropped the `taskwarrior` scope; the
-upgrade takes it out of existing tokens.)
+`tokens:write`, `pair`; a device session has them all.
 
 ### Push registration
 
@@ -220,30 +218,10 @@ docker compose exec velvet-server velvet-server admin <command>
 
 Each exits 0, or 1 with the error on stderr.
 
-### Moving from taskchampion-sync-server
-
-velvet-server opens the stock server's data directory as is (the files must belong to uid `65532`:
-run `docker run --rm -v <volume>:/data alpine chown -R 65532:65532 /data` once), but since 0.5 no
-account can take over the data stored there: `admin orphans` lists its client id. A Prio 0.3
-install upgrades through prio-server 0.4.x first, as described
-[in the v0.4.0 guide](https://github.com/porplehq/velvet/blob/v0.4.0/docs/self-hosting.md#upgrading-from-03).
-
 ### Upgrading the account database
 
-0.7.0 moves it to schema version 5 (push keys and the VAPID key). After that, 0.6.0 refuses the
-database ("the database has schema version 5; this build knows up to 4"), so take a backup first.
-Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-06).
-
-0.6.0 moves it to schema version 4 (a stable id per account). After that, 0.5.0 refuses the
-database ("the database has schema version 4; this build knows up to 3"), so take a backup first.
-Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-05).
-
-0.5.0 moves `velvet-server.sqlite3` to schema version 3 on its first start. It refuses to start if
-an account is still on key format 1 ("the database has accounts on key format 1; upgrade through
-prio-server 0.4.x and run `prio key rotate` on each, then start 0.5"), and changes nothing then.
-After the upgrade, 0.4.0 refuses the database ("the database has schema version 3; this build
-knows up to 2"), so the way back is a backup taken before. Steps:
-[`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-04).
+From a release before 0.7.0, update to 0.14.0 first: later versions refuse the database and change
+nothing. Steps: [`docs/self-hosting.md`](../../docs/self-hosting.md#upgrading-from-before-07).
 
 ## The prefix
 
