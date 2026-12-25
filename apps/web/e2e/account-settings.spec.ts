@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Browser, Locator, Page } from "@playwright/test";
 import type { Command } from "../src/core/generated/Command";
 import type { AccountState, DeviceMode, SessionInfo, SignInStep, SyncState } from "../src/engine/rpc";
-import { TEST_PASSWORD, expect, forgetLastVersion, freePort, openApp, purgeSyncData, readSetting, routeSync, signUp, spawnVelvetServer, test, writeSettings } from "./fixtures";
+import { TEST_PASSWORD, asAnotherAccounts, expect, forgetLastVersion, freePort, openApp, purgeSyncData, readSetting, routeSync, signUp, spawnVelvetServer, test, writeSettings } from "./fixtures";
 import { startSmtpSink } from "./smtpSink";
 
 const NEW_PASSWORD = "another long password for this test";
@@ -411,7 +411,7 @@ const CHANGES_ADDED = /^(1 change from this device was|\d+ changes from this dev
  * offers record the right account again.
  */
 async function addDiverged(page: Page, title: string): Promise<void> {
-  await writeSettings(page, { lastClientId: randomUUID() });
+  await asAnotherAccounts(page);
   await add(page, title);
   expect((await sync(page)).status).toBe("history_mismatch");
 }
@@ -498,6 +498,39 @@ test("a device puts back what the server lost, and says so", async ({ freshPage:
   }
 });
 
+test("a server restored to before the key was replaced gets the tasks back for the password", async ({ freshPage: page, sharedServer }) => {
+  test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
+  test.setTimeout(120_000);
+  const { email } = await signedUpWithTask(page, "Before the backup");
+  const old = (await account(page))!.clientId;
+  // The restored server: the account as it is now, before its key is replaced.
+  const restored = await spawnVelvetServer(await freePort(), {}, sharedServer.dataDir!);
+  try {
+    expect(await page.evaluate((password) => window.__velvet!.call({ op: "rotateKey", password }), TEST_PASSWORD)).toMatchObject({ outcome: "done" });
+    const key = (await readSetting(page, "encryptionKey")) as string;
+    secrets.push(key);
+    await add(page, "Under the new key");
+    expect((await sync(page)).status).toBe("idle");
+    await routeSync(page, restored.url);
+
+    expect(await sync(page)).toMatchObject({ status: "signed_out", restored: true });
+    const settings = await openSettings(page);
+    await expect(settings.getByText("Your server was restored to before you changed your key. Enter your password to put your tasks back.")).toBeVisible();
+    await settings.getByRole("button", { name: "Sign in" }).click();
+    await settings.getByLabel("Password", { exact: true }).fill(TEST_PASSWORD);
+    await settings.getByRole("button", { name: "Sign in" }).click();
+    // No key is asked for, and it stays the same.
+    await expect(settings.getByText(`Signed in as ${email} on ${hostOf(page)}`)).toBeVisible({ timeout: 30_000 });
+    expect(await readSetting(page, "encryptionKey")).toBe(key);
+    expect((await account(page))!.clientId).not.toBe(old);
+    expect((await sync(page)).status).toBe("idle");
+    await settings.getByRole("button", { name: "Close" }).click();
+    for (const t of ["Before the backup", "Under the new key"]) await expect(taskTitle(page, t)).toBeVisible();
+  } finally {
+    await restored.stop();
+  }
+});
+
 test("an unfinished upload elsewhere offers the server's tasks", async ({ freshPage: page, sharedServer }) => {
   test.skip(sharedServer.dataDir === null, "needs the server's data dir (not available with VELVET_SYNC_TARGET)");
   test.setTimeout(90_000);
@@ -513,7 +546,8 @@ test("an unfinished upload elsewhere offers the server's tasks", async ({ freshP
     // As a device whose key was replaced there: a server without the account's tasks then asks for the upload.
     const server2 = new URL("/sync2", page.url()).href;
     const [mine, server] = [await readSetting(page, "account"), await readSetting(page, "server")];
-    await writeSettings(page, { account: { ...(mine as object), clientId: randomUUID() }, server: server2, lastClientId: randomUUID() });
+    await asAnotherAccounts(page);
+    await writeSettings(page, { account: { ...(mine as object), clientId: randomUUID() }, server: server2 });
     // A sign-in there (the worker's own op; this device keeps its account until one finishes) starts the upload of
     // this device's tasks, and the upload fails midway.
     const key = (await readSetting(page, "encryptionKey")) as string;

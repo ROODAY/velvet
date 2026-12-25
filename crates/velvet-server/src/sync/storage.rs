@@ -141,29 +141,6 @@ impl SyncStorage {
         Ok(latest.is_some_and(|l| !l.0.is_nil()))
     }
 
-    /// What the client's first version goes on from, if that isn't the nil
-    /// version: the start of its history is missing. Follows the versions back
-    /// from the latest. Blocking, like `purge`.
-    pub fn first_parent(&self, client_id: Uuid) -> anyhow::Result<Option<Uuid>> {
-        let con = Self::new_connection(&self.db_file)?;
-        let first: Option<StoredUuid> = con
-            .query_row(
-                "WITH RECURSIVE chain (id) AS (
-                    SELECT latest_version_id FROM clients WHERE client_id = ?1
-                    UNION ALL
-                    SELECT v.parent_version_id FROM chain
-                    JOIN versions v ON v.version_id = chain.id AND v.client_id = ?1)
-                 SELECT id FROM chain
-                 WHERE NOT EXISTS (
-                    SELECT 1 FROM versions WHERE version_id = chain.id AND client_id = ?1)",
-                [&StoredUuid(client_id)],
-                |r| r.get(0),
-            )
-            .optional()
-            .context("Error getting the first version")?;
-        Ok(first.map(|f| f.0).filter(|f| !f.is_nil()))
-    }
-
     /// Every client id with a client row, sorted. Blocking, like `purge`.
     pub fn client_ids(&self) -> anyhow::Result<Vec<Uuid>> {
         let con = Self::new_connection(&self.db_file)?;

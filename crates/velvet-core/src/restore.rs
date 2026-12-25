@@ -1,7 +1,6 @@
 //! Combining this device with the server of its own account when the server's
-//! history isn't the one this device knows: it was restored from a backup, or
-//! emptied, or Taskwarrior went on with an emptied one. Nothing is asked and
-//! nothing any side holds is dropped.
+//! history isn't the one this device knows: it was restored from a backup or
+//! emptied. Nothing is asked and nothing any side holds is dropped.
 //!
 //! [`fetch`] reads what the server has, [`plan`] compares it with this device,
 //! property by property, and the store takes the plan in one transaction. What
@@ -9,8 +8,6 @@
 //! times it was changed at, so that other devices compare it as usual.
 //!
 //! Where both sides have a value and they differ:
-//! - what this device had already seen from the server is older than what it has
-//!   now, so its own value stays;
 //! - what this device hasn't changed since the last version it saw gives way;
 //! - otherwise the later change wins, by the times of the operations. Where one
 //!   isn't known, the record's `modified` is the latest it can be, and the value
@@ -21,20 +18,21 @@
 //!
 //! The server keeps its history, so a record it lacks was lost with a version,
 //! unless the history says that it was removed.
+//!
+//! The same is done when the server has an account again whose key was replaced
+//! since: this device has its tasks under the new key, with later times.
 
 use crate::error::{Result, VelvetError};
-use crate::keys::{DESCRIPTION, META_UUID, MODIFIED, SCHEMA, SCHEMA_VERSION, STATUS, decode_ts};
-use crate::store::journal::{Changed, Journal};
-use crate::sync::{FIRST_VERSION, INCOMPLETE, is_gone, map_sync_error};
-use chrono::{DateTime, Utc};
-use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use taskchampion::server::{
-    AddVersionResult, GetVersionResult, HistorySegment, Server, Snapshot, SnapshotUrgency,
-    VersionId,
+use crate::keys::{
+    ACCOUNTS, META_UUID, MODIFIED, SCHEMA, SCHEMA_VERSION, STATUS, decode_ts, encode_ts,
 };
-use taskchampion::storage::inmemory::InMemoryStorage;
-use taskchampion::{Operation, Replica};
+use crate::store::journal::{Did, Entry, Journal};
+use crate::sync::{is_gone, is_unknown, map_sync_error};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use taskchampion::Operation;
+use taskchampion::server::{GetVersionResult, Server};
 use uuid::Uuid;
 
 pub(crate) type TaskMap = HashMap<String, String>;
@@ -56,111 +54,112 @@ enum Op {
     },
 }
 
+impl Op {
+    fn did(&self) -> Option<Did<'_>> {
+        match self {
+            Op::Update {
+                uuid,
+                property,
+                timestamp,
+                ..
+            } => Some(Did::Set(*uuid, property, *timestamp)),
+            Op::Delete { uuid } => Some(Did::Removed(*uuid)),
+            Op::Create { .. } => None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Version {
     operations: Vec<Op>,
 }
 
+fn read(segment: &[u8]) -> Result<Vec<Op>> {
+    let version: Version = serde_json::from_slice(segment)
+        .map_err(|e| VelvetError::Corrupt(format!("a version from the server: {e}")))?;
+    Ok(version.operations)
+}
+
 /// All the server has.
 #[derive(Default)]
 pub(crate) struct History {
-    /// The version it goes on from: nil, unless the start is missing.
-    start: Uuid,
     versions: Vec<(Uuid, Vec<Op>)>,
-    /// Only where the start is missing: the records as they were after this
-    /// many versions.
-    snapshot: Option<(usize, HashMap<Uuid, TaskMap>)>,
 }
 
 impl History {
-    /// Every version there is, oldest first.
-    pub(crate) fn versions(&self) -> Vec<Uuid> {
-        let start = Some(self.start).filter(|v| !v.is_nil());
-        let ids = self.versions.iter().map(|(id, _)| *id);
-        start.into_iter().chain(ids).collect()
+    /// For the journal of a device that combined with it.
+    pub(crate) fn entry(&self, account: Option<Uuid>) -> Entry {
+        let versions = self.versions.iter().map(|(id, _)| *id).collect();
+        let ops = self.versions.iter().flat_map(|(_, ops)| ops);
+        Entry::new(account, Uuid::nil(), versions, ops.filter_map(Op::did))
     }
 
     pub(crate) fn has(&self, version: Uuid) -> bool {
-        version == self.start || self.versions.iter().any(|(id, _)| *id == version)
-    }
-
-    /// Whether a new device can't get everything from here.
-    pub(crate) fn is_incomplete(&self) -> bool {
-        !self.start.is_nil() && self.snapshot.is_none()
+        version.is_nil() || self.versions.iter().any(|(id, _)| *id == version)
     }
 }
 
 /// Reads the server's whole history.
 pub(crate) async fn fetch(server: &mut dyn Server) -> Result<History> {
     let mut history = History::default();
-    let mut next = match server.get_child_version(Uuid::nil()).await {
-        Err(e) if is_gone(&e) => server.get_child_version(FIRST_VERSION).await,
-        other => other,
-    };
-    loop {
-        let (id, parent, segment) = match next.map_err(map_sync_error)? {
-            GetVersionResult::NoSuchVersion => break,
-            GetVersionResult::Version {
-                version_id,
-                parent_version_id,
-                history_segment,
-            } => (version_id, parent_version_id, history_segment),
-        };
-        if history.versions.is_empty() {
-            history.start = parent;
-        }
-        let version: Version = serde_json::from_slice(&segment)
-            .map_err(|e| VelvetError::Corrupt(format!("a version from the server: {e}")))?;
-        history.versions.push((id, version.operations));
-        next = server.get_child_version(id).await;
-    }
-    if !history.start.is_nil()
-        && let Some((id, data)) = server.get_snapshot().await.map_err(map_sync_error)?
-        && let Some(at) = history.versions.iter().position(|(v, _)| *v == id)
+    let mut met = HashSet::new();
+    let mut last = Uuid::nil();
+    while let GetVersionResult::Version {
+        version_id,
+        history_segment,
+        ..
+    } = server
+        .get_child_version(last)
+        .await
+        .map_err(map_sync_error)?
     {
-        history.snapshot = Some((at + 1, unpack(id, data).await?));
+        if !met.insert(version_id) {
+            return Err(goes_round());
+        }
+        history.versions.push((version_id, read(&history_segment)?));
+        last = version_id;
     }
     Ok(history)
 }
 
-/// The records in a snapshot: TaskChampion reads it into an empty replica.
-async fn unpack(id: VersionId, data: Snapshot) -> Result<HashMap<Uuid, TaskMap>> {
-    struct Only(Option<(VersionId, Snapshot)>);
-    type TcResult<T> = std::result::Result<T, taskchampion::Error>;
-    #[async_trait::async_trait(?Send)]
-    impl Server for Only {
-        async fn add_version(
-            &mut self,
-            _: VersionId,
-            _: HistorySegment,
-        ) -> TcResult<(AddVersionResult, SnapshotUrgency)> {
-            Err(taskchampion::Error::ServerUnimplemented)
+fn goes_round() -> VelvetError {
+    VelvetError::Corrupt("the server's versions go round in a circle".into())
+}
+
+/// Reads the versions after `from` up to `to`, at most `limit` of them, for
+/// the journal. `None` when they don't lead there.
+pub(crate) async fn fetch_earlier(
+    server: &mut dyn Server,
+    (from, to): (Uuid, Uuid),
+    limit: usize,
+) -> Result<Option<Entry>> {
+    let mut read_to = from;
+    let mut met = HashSet::new();
+    let mut versions = Vec::new();
+    let mut ops = Vec::new();
+    while read_to != to && versions.len() < limit {
+        let found = match server.get_child_version(read_to).await {
+            Err(e) if is_gone(&e) || is_unknown(&e) => return Ok(None),
+            found => found.map_err(map_sync_error)?,
+        };
+        let GetVersionResult::Version {
+            version_id,
+            history_segment,
+            ..
+        } = found
+        else {
+            return Ok(None);
+        };
+        if !met.insert(version_id) {
+            return Err(goes_round());
         }
-        async fn get_child_version(&mut self, _: VersionId) -> TcResult<GetVersionResult> {
-            Ok(GetVersionResult::NoSuchVersion)
-        }
-        async fn add_snapshot(&mut self, _: VersionId, _: Snapshot) -> TcResult<()> {
-            Err(taskchampion::Error::ServerUnimplemented)
-        }
-        async fn get_snapshot(&mut self) -> TcResult<Option<(VersionId, Snapshot)>> {
-            Ok(self.0.take())
-        }
-        async fn latest_version_id(&mut self) -> TcResult<VersionId> {
-            Err(taskchampion::Error::ServerUnimplemented)
-        }
+        read_to = version_id;
+        versions.push(version_id);
+        ops.extend(read(&history_segment)?);
     }
-    let mut replica = Replica::new(InMemoryStorage::new());
-    let mut server: Box<dyn Server> = Box::new(Only(Some((id, data))));
-    let synced = replica.sync(&mut server, true).await;
-    synced.map_err(map_sync_error)?;
-    let all = replica.all_task_data().await?;
-    Ok(all
-        .into_iter()
-        .map(|(uuid, d)| {
-            let map = d.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            (uuid, map)
-        })
-        .collect())
+    let mut entry = Entry::new(None, from, versions, ops.iter().filter_map(Op::did));
+    entry.earlier = true;
+    Ok(Some(entry))
 }
 
 /// This device's side.
@@ -203,10 +202,6 @@ fn time_of(timestamp: DateTime<Utc>) -> When {
 struct Cell {
     value: Option<String>,
     when: When,
-    /// The version that set it: 0 for what was there at the start.
-    version: usize,
-    /// Its value at the last version this device saw, if it was set since.
-    before: Option<Option<String>>,
     /// The values it had before this one.
     past: Vec<Option<String>>,
 }
@@ -214,7 +209,6 @@ struct Cell {
 #[derive(Debug, Default)]
 struct Rec {
     live: bool,
-    created: usize,
     /// The last version that changed it.
     touched: usize,
     removed: Option<usize>,
@@ -227,73 +221,10 @@ fn modified(map: &TaskMap) -> DateTime<Utc> {
         .unwrap_or_default()
 }
 
-/// The server's records. `seen` is the last version this device saw.
-fn replay(history: &History, seen: Option<usize>) -> HashMap<Uuid, Rec> {
+/// The server's records.
+fn replay(history: &History) -> HashMap<Uuid, Rec> {
     let mut recs: HashMap<Uuid, Rec> = HashMap::new();
-    let mut from = 0;
-    if let Some((upto, records)) = &history.snapshot {
-        from = *upto;
-        for (uuid, map) in records {
-            let bound = When {
-                at: modified(map),
-                exact: false,
-            };
-            let cells = map.iter().map(|(k, v)| {
-                let cell = Cell {
-                    value: Some(v.clone()),
-                    when: bound,
-                    version: 0,
-                    before: None,
-                    past: Vec::new(),
-                };
-                (k.clone(), cell)
-            });
-            let rec = Rec {
-                live: true,
-                cells: cells.collect(),
-                ..Default::default()
-            };
-            recs.insert(*uuid, rec);
-        }
-        // The operations up to it say when the last changes were made.
-        for (n, (_, ops)) in history.versions[..from].iter().enumerate() {
-            for op in ops {
-                match op {
-                    Op::Create { uuid } => {
-                        if let Some(r) = recs.get_mut(uuid) {
-                            r.created = n + 1;
-                        }
-                    }
-                    Op::Delete { uuid } => {
-                        let r = recs.entry(*uuid).or_default();
-                        r.removed = (!r.live).then_some(n + 1);
-                    }
-                    Op::Update {
-                        uuid,
-                        property,
-                        timestamp,
-                        ..
-                    } => {
-                        let Some(r) = recs.get_mut(uuid).filter(|r| r.live) else {
-                            continue;
-                        };
-                        r.touched = n + 1;
-                        let cell = r.cells.entry(property.clone()).or_insert(Cell {
-                            value: None,
-                            when: time_of(*timestamp),
-                            version: 0,
-                            before: None,
-                            past: Vec::new(),
-                        });
-                        cell.version = n + 1;
-                        cell.when = time_of(*timestamp);
-                    }
-                }
-            }
-        }
-    }
-    let partial = history.is_incomplete();
-    for (n, (_, ops)) in history.versions.iter().enumerate().skip(from) {
+    for (n, (_, ops)) in history.versions.iter().enumerate() {
         let version = n + 1;
         for op in ops {
             match op {
@@ -302,7 +233,6 @@ fn replay(history: &History, seen: Option<usize>) -> HashMap<Uuid, Rec> {
                     if !r.live {
                         *r = Rec {
                             live: true,
-                            created: version,
                             touched: version,
                             ..Default::default()
                         };
@@ -321,36 +251,20 @@ fn replay(history: &History, seen: Option<usize>) -> HashMap<Uuid, Rec> {
                     value,
                     timestamp,
                 } => {
-                    if partial && !recs.contains_key(uuid) {
-                        // Created before the part that is here.
-                        let rec = Rec {
-                            live: true,
-                            ..Default::default()
-                        };
-                        recs.insert(*uuid, rec);
-                    }
                     let Some(r) = recs.get_mut(uuid).filter(|r| r.live) else {
                         continue;
                     };
                     r.touched = version;
-                    let whole = !partial || r.created > 0;
-                    let old = r.cells.remove(property);
-                    let before = match &old {
-                        _ if seen.is_none_or(|k| version <= k) => None,
-                        Some(c) if seen.is_some_and(|k| c.version > k) => c.before.clone(),
-                        Some(c) => Some(c.value.clone()),
-                        None => whole.then_some(None),
+                    let past = match r.cells.remove(property) {
+                        Some(mut c) => {
+                            c.past.push(c.value);
+                            c.past
+                        }
+                        None => vec![None],
                     };
-                    let mut past = Vec::new();
-                    if let Some(c) = old {
-                        past = c.past;
-                        past.push(c.value);
-                    }
                     let cell = Cell {
                         value: value.clone(),
                         when: time_of(*timestamp),
-                        version,
-                        before,
                         past,
                     };
                     r.cells.insert(property.clone(), cell);
@@ -416,32 +330,17 @@ impl Edits {
 
 /// Works out what each side takes from the other. `None` when this device's
 /// last version isn't in `history` though it must be (`own` is false).
-/// `HistoryMismatch` when only the end of the history is there, and it goes on
-/// from something this device never saw.
 pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Option<Plan>> {
     if !own && !history.has(device.base) && !device.base.is_nil() {
         return Ok(None);
     }
-    // A journal that doesn't know the last sync may be of another replica.
-    let base = device.base;
-    let none = Journal::default();
-    let journal = match device.journal.saw(base) {
-        true => &device.journal,
-        false => &none,
-    };
-    let saw = |v: Uuid| !v.is_nil() && (v == base || journal.saw(v));
-    let ids = std::iter::once(history.start).chain(history.versions.iter().map(|(id, _)| *id));
+    let journal = &device.journal;
+    let ids = std::iter::once(Uuid::nil()).chain(history.versions.iter().map(|(id, _)| *id));
     let ids: Vec<Uuid> = ids.collect();
-    let seen = ids.iter().rposition(|v| saw(*v));
+    let seen = ids.iter().rposition(|v| journal.saw(*v));
     // It went through every version there was, and these aren't among them.
-    let seen = seen.or_else(|| {
-        let knows = base.is_nil() || journal.is_whole();
-        (history.start.is_nil() && knows).then_some(0)
-    });
-    if history.is_incomplete() && seen.is_none() {
-        return Err(VelvetError::HistoryMismatch(INCOMPLETE.into()));
-    }
-    let server = replay(history, seen);
+    let seen = seen.or_else(|| journal.is_whole().then_some(0));
+    let server = replay(history);
     let schema = server
         .get(&META_UUID)
         .and_then(|r| r.cells.get(SCHEMA)?.value.as_deref()?.parse::<u32>().ok());
@@ -463,27 +362,26 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                 exact: true,
             };
         }
-        match journal.changed(uuid, property) {
-            Some(Changed::At(at)) => return When { at, exact: true },
-            Some(Changed::By(at)) => return When { at, exact: false },
-            None => {}
+        if let Some(at) = journal.changed(uuid, property) {
+            return time_of(at);
         }
         // What changed since the last sync is above.
         let at = synced_at(uuid, map);
         When { at, exact: false }
     };
 
-    let mut known: HashMap<Uuid, BTreeSet<&str>> = HashMap::new();
-    let edited = local.edits.keys().map(|(u, p)| (*u, p.as_str()));
-    for (uuid, property) in journal.properties().chain(edited) {
-        known.entry(uuid).or_default().insert(property);
+    let mut edited: HashMap<Uuid, Vec<&str>> = HashMap::new();
+    for (uuid, property) in local.edits.keys() {
+        edited.entry(*uuid).or_default().push(property);
     }
     // What this device knows was removed from a record.
-    let removed_from = |uuid: Uuid, map: &TaskMap| -> Vec<&str> {
-        let known = known.get(&uuid).into_iter().flatten().copied();
+    let removed_from = |uuid: Uuid, map: &TaskMap| -> BTreeSet<&str> {
+        let edited = edited.get(&uuid).into_iter().flatten().copied();
+        let known = journal.properties(uuid).chain(edited);
         known.filter(|p| !map.contains_key(*p)).collect()
     };
 
+    let deleted = journal.deleted_before_this_key();
     let mut plan = Plan::default();
     let mut changed: HashSet<Uuid> = HashSet::new();
     let empty = TaskMap::new();
@@ -514,15 +412,6 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                 properties.sort();
                 for (k, v) in properties {
                     let at = when(uuid, k, map).at;
-                    // What a change replaced goes first: a device that still has
-                    // that value then finds that it is the older one.
-                    if let Some(u) = local.edits.get(&(uuid, k.clone()))
-                        && u.old.is_some()
-                        && k != MODIFIED
-                    {
-                        let then = synced_at(uuid, map).min(at);
-                        plan.give.push(update(uuid, k, None, u.old.as_ref(), then));
-                    }
                     plan.give.push(update(uuid, k, None, Some(v), at));
                 }
                 for k in removed_from(uuid, map) {
@@ -532,18 +421,25 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                 changed.insert(uuid);
             }
             (None, Some(rec)) => {
-                let known = seen.is_some_and(|k| rec.touched <= k && !base.is_nil());
-                if local.removed.contains(&uuid) || known {
+                let known = seen.filter(|k| rec.touched <= *k && !device.base.is_nil());
+                // Deleted before the key was replaced: also when it was put back
+                // by a device that hadn't heard of it.
+                let deleted = match known {
+                    Some(k) if journal.saw_before(ids[k]) => Some(journal.deleted_before(uuid)),
+                    Some(_) => None,
+                    None => deleted.get(&uuid).copied().filter(|at| {
+                        let status = rec.cells.get(STATUS);
+                        status.is_some_and(|c| c.when.at < *at)
+                    }),
+                };
+                let known = known.filter(|_| deleted.is_none());
+                if local.removed.contains(&uuid) || known.is_some() {
                     // Removed here, after what the server has.
                     plan.give.push(Operation::Delete {
                         uuid,
                         old_task: empty.clone(),
                     });
                     changed.insert(uuid);
-                    continue;
-                }
-                if history.is_incomplete() && rec.created == 0 {
-                    // Only some of its properties are there.
                     continue;
                 }
                 plan.take.push(Operation::Create { uuid });
@@ -554,9 +450,15 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                         plan.take.push(update(uuid, k, None, Some(v), cell.when.at));
                     }
                 }
+                if let Some(at) = deleted {
+                    let gone = "deleted".to_string();
+                    let op = update(uuid, STATUS, None, Some(&gone), at);
+                    plan.take.push(op.clone());
+                    plan.give.push(op);
+                    changed.insert(uuid);
+                }
             }
             (Some(map), Some(rec)) => {
-                let partial = history.is_incomplete() && rec.created == 0;
                 let keys: BTreeSet<&String> = map.keys().chain(rec.cells.keys()).collect();
                 let inherited: TaskMap = rec
                     .cells
@@ -571,8 +473,6 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                         at: modified(&inherited),
                         exact: false,
                     },
-                    version: rec.created,
-                    before: None,
                     past: Vec::new(),
                 };
                 // (property, here, there, whether this device's stays, both times,
@@ -580,54 +480,19 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
                 let mut rows = Vec::new();
                 for k in keys {
                     let mine = map.get(k);
-                    // Without a start, what isn't there isn't known.
-                    if partial && !rec.cells.contains_key(k) {
-                        let v = mine.expect("a key of one of the two");
-                        let at = when(uuid, k, map).at;
-                        plan.give.push(update(uuid, k, None, Some(v), at));
-                        continue;
-                    }
                     let found = rec.cells.get(k);
                     let cell = found.unwrap_or(&absent);
                     let theirs = cell.value.as_ref();
                     let at = when(uuid, k, map);
-                    let never = found.is_none() && history.start.is_nil();
+                    let never = found.is_none();
                     let stays = never
                         || mine_stays(MineOrTheirs {
                             property: k,
                             mine,
                             cell,
                             at,
-                            unsynced: local.edits.get(&(uuid, k.clone())),
-                            seen,
-                            later: seen.is_some_and(|n| {
-                                local.edits.contains_key(&(uuid, k.clone()))
-                                    || journal.changed_after(uuid, k, ids[n])
-                            }),
                         });
                     rows.push((k, mine, theirs, stays, at.at, cell.when.at, at.exact));
-                }
-                // What Velvet blanked long after it was deleted mustn't blank
-                // the record if that wasn't deleted after all.
-                let status = |stays: bool| match stays {
-                    true => map.get(STATUS),
-                    false => rec.cells.get(STATUS).and_then(|c| c.value.as_ref()),
-                };
-                let won = rows.iter().find(|r| r.0 == STATUS).map(|r| r.3);
-                if status(won.unwrap_or(true)).map(String::as_str) != Some("deleted") {
-                    let blank = |has: &dyn Fn(&str) -> bool, status: Option<&String>| {
-                        !has(DESCRIPTION) && status.map(String::as_str) == Some("deleted")
-                    };
-                    let mine = blank(&|k| map.contains_key(k), status(true));
-                    let theirs = blank(
-                        &|k| rec.cells.get(k).is_some_and(|c| c.value.is_some()),
-                        status(false),
-                    );
-                    for row in &mut rows {
-                        if row.0 != STATUS && row.0 != MODIFIED && mine != theirs {
-                            row.3 = theirs;
-                        }
-                    }
                 }
                 for k in removed_from(uuid, map) {
                     if !rec.cells.contains_key(k) {
@@ -656,15 +521,13 @@ pub(crate) fn plan(device: &Device, history: &History, own: bool) -> Result<Opti
             }
         }
     }
+    let accounts = server.get(&META_UUID).and_then(|r| r.cells.get(ACCOUNTS));
+    if Accounts::read(accounts.and_then(|c| c.value.as_ref())).is_some_and(|a| a.restored) {
+        plan.give
+            .extend(deletion_marks(device, |u| server.contains_key(u)));
+    }
     changed.remove(&META_UUID);
     plan.put_back = changed.len();
-    if history.is_incomplete() && plan.give.is_empty() {
-        // Something has to be sent for the server to ask for a snapshot.
-        for (k, v) in device.records.get(&META_UUID).into_iter().flatten().take(1) {
-            let at = when(META_UUID, k, &device.records[&META_UUID]).at;
-            plan.give.push(update(META_UUID, k, Some(v), Some(v), at));
-        }
-    }
     Ok(Some(plan))
 }
 
@@ -689,10 +552,6 @@ struct MineOrTheirs<'a> {
     mine: Option<&'a String>,
     cell: &'a Cell,
     at: When,
-    unsynced: Option<&'a Unsynced>,
-    seen: Option<usize>,
-    /// Changed here after that version.
-    later: bool,
 }
 
 /// Whether this device's value of a property stays (see the module's text).
@@ -702,23 +561,70 @@ fn mine_stays(p: MineOrTheirs<'_>) -> bool {
         let secs = |v: Option<&String>| v.and_then(|v| v.parse::<i64>().ok());
         return secs(p.mine) > secs(theirs);
     }
-    if p.seen.is_some_and(|k| p.cell.version <= k) {
-        return true;
-    }
-    if !p.later
-        && let Some(before) = &p.cell.before
-        && before.as_ref() == p.mine
-    {
-        return false;
-    }
-    if let Some(u) = p.unsynced
-        && !p.cell.when.exact
-        && u.old.as_ref() == theirs
-    {
-        return true;
-    }
     if !p.at.exact && p.cell.past.iter().any(|v| v.as_ref() == p.mine) {
         return false;
     }
     p.at.at > p.cell.when.at
+}
+
+/// The account's client ids, in the settings record: a replaced key changes
+/// them. A server that has the account under an earlier one was restored from a
+/// backup.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Accounts {
+    /// The one this was written for. A copy under another one isn't about it.
+    pub(crate) now: Uuid,
+    pub(crate) before: Vec<Uuid>,
+    /// After such a restore this device's tasks were uploaded in place of the
+    /// server's ([`crate::rotation::put_back`]). A device that had the account
+    /// under an earlier id has to combine with them, as they may lack changes it
+    /// made, instead of taking what is missing as deleted.
+    #[serde(default)]
+    pub(crate) restored: bool,
+}
+
+impl Accounts {
+    pub(crate) fn read(settings: Option<&String>) -> Option<Accounts> {
+        serde_json::from_str(settings?).ok()
+    }
+}
+
+/// What this device knows was deleted before the key was replaced, for an account
+/// that is `restored`: another device may still have it.
+fn deletion_marks(device: &Device, there: impl Fn(&Uuid) -> bool) -> Vec<Operation> {
+    let deleted = device.journal.deleted_before_this_key().into_iter();
+    let deleted = deleted.filter(|(uuid, _)| !device.records.contains_key(uuid) && !there(uuid));
+    let marks = deleted.flat_map(|(uuid, at)| {
+        let set = |k, v: String| update(uuid, k, None, Some(&v), at);
+        [
+            Operation::Create { uuid },
+            set(STATUS, "deleted".into()),
+            set(MODIFIED, encode_ts(at)),
+        ]
+    });
+    marks.collect()
+}
+
+/// All that this device has, as changes with the times they were made at, for
+/// an account that is empty. Tasks in the trash stay behind, unless the account
+/// is `restored`: then other devices must hear of what was deleted. (What was
+/// deleted under an earlier key, the join after it sends: [`deletion_marks`].)
+pub(crate) fn everything(device: &Device, accounts: &Accounts) -> Result<Vec<Operation>> {
+    let empty = History::default();
+    let mut all = plan(device, &empty, true)?.unwrap_or_default().give;
+    if !accounts.restored {
+        let trashed = |uuid: &Uuid| {
+            let status = device.records.get(uuid).and_then(|r| r.get(STATUS));
+            status.is_some_and(|s| s == "deleted")
+        };
+        all.retain(|op| match op {
+            Operation::Create { uuid } | Operation::Update { uuid, .. } => !trashed(uuid),
+            _ => true,
+        });
+    }
+    if device.records.contains_key(&META_UUID) {
+        let value = serde_json::to_string(accounts).expect("ids serialize");
+        all.push(update(META_UUID, ACCOUNTS, None, Some(&value), Utc::now()));
+    }
+    Ok(all)
 }

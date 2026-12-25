@@ -32,12 +32,15 @@ export type Attempt = {
   pendingUpload?: string | null;
   /** This device's pending key settled in this attempt (see `SyncState.keySettled`). */
   keySettled?: "adopted" | "dropped";
+  restored?: true;
   /** A failure that isn't about the server (status `idle`): the worker logs it. */
   error?: ErrorBody;
 };
 
 export type SessionDeps = {
   settings: Settings;
+  /** This device had the account under this client id before (also under a key replaced since). */
+  knowsAccount(clientId: string): Promise<boolean>;
   /** Both resolve to how many changes the server had lost and this device put back. */
   syncSession(cfg: SessionConfig): Promise<number>;
   joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<number>;
@@ -101,7 +104,7 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
   const account = await s.get("account");
   if (account === null) return { status: "local" };
   let x = await signedSession(s);
-  if (x === null) return { status: "signed_out" };
+  if (x === null) return { status: "signed_out", ...((await s.get("serverRestored")) !== null && { restored: true as const }) };
   deps.started();
   let dropped = false;
   try {
@@ -174,7 +177,6 @@ async function failed(deps: SessionDeps, x: Signed, e: unknown): Promise<Attempt
   // tasks (an adopted key's history that isn't there: offer the upload).
   if (body.code === "choose_join") return { status: "history_mismatch" };
   if (body.code === "no_tasks") return { status: "unknown_account" };
-  if (body.code === "incomplete") return { status: "server_incomplete" };
   const status = syncStatusFor(body.kind);
   return status === "error" ? { status, error: body } : { status };
 }
@@ -195,9 +197,11 @@ async function rejectedWhy(deps: SessionDeps, x: Signed): Promise<Attempt> {
     return { status: "rejected" };
   }
   if (me.client_id !== x.account.clientId) {
-    // The key was replaced on another device: sign in again with the new one.
+    // The key was replaced on another device: sign in again with the new one. Or the server was restored to before it was.
+    const restored = await deps.knowsAccount(me.client_id);
+    if (restored) await deps.settings.put("serverRestored", true);
     await deps.settings.del("session");
-    return { status: "signed_out" };
+    return { status: "signed_out", ...(restored && { restored }) };
   }
   return { status: "rejected" };
 }

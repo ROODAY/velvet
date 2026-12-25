@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-import '../../account/signin.dart' show serverIncompleteText;
 import '../../state/settings.dart';
 import '../../state/sync_controller.dart';
 import '../../util/date_labels.dart';
@@ -10,7 +9,12 @@ import '../scope.dart';
 
 /// The one-line description of [status] (the web's `syncText`, without the
 /// last-synced time). [pendingUpload]: the server of an unfinished upload.
-String syncText(SyncStatus status, {String? pendingUpload}) => switch (status) {
+/// [restored]: `AppSettings.serverRestored`.
+String syncText(
+  SyncStatus status, {
+  String? pendingUpload,
+  bool restored = false,
+}) => switch (status) {
   SyncStatus.local => 'Sync is off on this device',
   SyncStatus.idle => 'Up to date',
   SyncStatus.syncing => 'Syncing…',
@@ -18,9 +22,11 @@ String syncText(SyncStatus status, {String? pendingUpload}) => switch (status) {
   SyncStatus.rejected => "The server refused this device's sync.",
   SyncStatus.unknownAccount => 'This server has no tasks for your account.',
   SyncStatus.historyMismatch => historyMismatchText,
-  SyncStatus.serverIncomplete => serverIncompleteText,
   SyncStatus.uploadPending => uploadPendingText(pendingUpload),
   SyncStatus.error => "Couldn't sync",
+  SyncStatus.signedOut when restored =>
+    'Your server was restored to before you changed your key. Enter your '
+        'password to put your tasks back.',
   SyncStatus.signedOut => 'Signed out. Sign in again to keep syncing.',
   SyncStatus.emailUnconfirmed =>
     'Confirm your email to start syncing. Your tasks are safe on this device.',
@@ -38,7 +44,6 @@ bool needsAction(SyncStatus status) => switch (status) {
   SyncStatus.rejected ||
   SyncStatus.unknownAccount ||
   SyncStatus.historyMismatch ||
-  SyncStatus.serverIncomplete ||
   SyncStatus.uploadPending ||
   SyncStatus.error ||
   SyncStatus.signedOut ||

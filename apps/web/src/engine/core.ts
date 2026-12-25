@@ -160,6 +160,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
   const joinSession = async (cfg: SessionConfig, last: string | null, mode: JoinMode | null) => putBackOf(await velvet.joinSession(J(cfg), last, mode));
   const newSession = async (json: Promise<string>) => JSON.parse(await json) as NewSession;
 
+  const knowsAccount = (clientId: string) => velvet.knowsAccount(clientId);
+
   const signIn = createSignIn({
     settings,
     deviceName: webDeviceName(self.navigator.userAgent),
@@ -176,6 +178,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     keyWords: (raw) => VelvetWasm.keyWords(raw),
     probeSession: async (cfg) => (await VelvetWasm.probeSession(J(cfg))) as ServerProbe,
     checkSessionKey: async (cfg) => (await VelvetWasm.checkSessionKey(J(cfg))) as "unlocks" | "no_data",
+    knowsAccount,
+    putBack: async (cfg, password, current) => JSON.parse(await velvet.putBack(J(cfg), password, current)) as { client_id: string; key_format: number },
     checkJoinSession: async (cfg, last) => JSON.parse(await velvet.checkJoinSession(J(cfg), last)) as JoinCheck,
     joinSession,
     rejoin,
@@ -203,6 +207,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       settings,
       syncSession: async (cfg) => putBackOf(await velvet.syncSession(J(cfg))),
       joinSession,
+      knowsAccount,
       rejoin,
       me,
       pendingUpload,
@@ -225,6 +230,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       ...(attempt.putBack !== undefined && { putBack: attempt.putBack }),
       ...(attempt.pendingUpload !== undefined && { pendingUpload: attempt.pendingUpload }),
       ...(attempt.keySettled !== undefined && { keySettled: attempt.keySettled }),
+      ...(attempt.restored !== undefined && { restored: attempt.restored }),
     });
   }
 

@@ -45,6 +45,7 @@ function fakes(initial: Partial<SettingsMap>, over: Partial<SessionDeps> = {}) {
       return Promise.resolve(me(ID));
     },
     pendingUpload: () => Promise.resolve(null),
+    knowsAccount: () => Promise.resolve(false),
     isMoved: () => {
       log.push("isMoved");
       return Promise.resolve(false);
@@ -118,6 +119,16 @@ describe("syncAttempt", () => {
     expect((await syncAttempt(f.deps)).status).toBe("signed_out");
     expect(f.kv.has("session")).toBe(false);
     expect(f.kv.get("encryptionKey")).toBe(KEY);
+  });
+
+  it("rejected asks me: a client id from before says the server was restored, until the next sign-in", async () => {
+    const f = fakes(signedIn, {
+      syncSession: () => Promise.reject(err("sync_rejected")),
+      me: () => Promise.resolve(me(OTHER)),
+      knowsAccount: (id) => Promise.resolve(id === OTHER),
+    });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out", restored: true });
+    expect(await syncAttempt(f.deps)).toEqual({ status: "signed_out", restored: true });
   });
 
   it("rejected asks me: the same account stays rejected", async () => {
@@ -204,11 +215,6 @@ describe("syncAttempt", () => {
   it("says what this device put back on a server that had lost it", async () => {
     const f = fakes(signedIn, { syncSession: () => Promise.resolve(2) });
     expect(await syncAttempt(f.deps)).toEqual({ status: "idle", synced: true, putBack: 2 });
-  });
-
-  it("a server with only part of the account's tasks isn't synced", async () => {
-    const f = fakes(signedIn, { syncSession: () => Promise.reject(err("history_mismatch", "x", "incomplete")) });
-    expect(await syncAttempt(f.deps)).toEqual({ status: "server_incomplete" });
   });
 
   it("a first sync after signup joins", async () => {

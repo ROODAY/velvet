@@ -6,6 +6,7 @@ import 'package:velvet/src/reminders/reminder_scheduler.dart';
 import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/secret_store.dart';
 import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/home/sync_indicator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -187,6 +188,23 @@ void main() {
       expect(r.backend.values.containsKey('session'), isFalse);
       expect(r.backend.values['encryptionKey'], key);
     });
+
+    test(
+      'rejected asks me: a client id from before is a restored server',
+      () async {
+        final r = await rig();
+        r.engine
+          ..known = {other}
+          ..fail('syncSession', err('sync_rejected'))
+          ..answer('me', me(other));
+        expect((await syncAttempt(r.deps)).status, SyncStatus.signedOut);
+        expect(r.deps.settings.serverRestored, isTrue);
+        expect(
+          syncText(SyncStatus.signedOut, restored: true),
+          startsWith('Your server was restored'),
+        );
+      },
+    );
 
     test('rejected asks me: the same account stays rejected', () async {
       final r = await rig();
@@ -388,14 +406,6 @@ void main() {
       final a = await syncAttempt(r.deps);
       expect(a.synced, isTrue);
       expect(a.putBack, 2);
-    });
-
-    test('a server with only part of the tasks is not synced', () async {
-      final r = await rig();
-      r.engine.fail('syncSession', err('history_mismatch', code: 'incomplete'));
-      final a = await syncAttempt(r.deps);
-      expect(a.status, SyncStatus.serverIncomplete);
-      expect(a.synced, isFalse);
     });
 
     test('a join that needs a choice is history_mismatch', () async {

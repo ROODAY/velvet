@@ -302,6 +302,14 @@ pub async fn join_session(
     })
 }
 
+/// Whether this device had the account under `client_id`, now or before its key
+/// was replaced.
+pub async fn knows_account(client_id: String) -> BridgeResult<bool> {
+    let id = parse_uuid(&client_id)?;
+    let _hold = hold()?;
+    Ok(engine()?.knows_account(id).await?)
+}
+
 /// Replays this device's unsynced edits onto the account's new history
 /// (after a key rotation).
 pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
@@ -349,6 +357,27 @@ pub async fn rotate_prepare(
             .await
             .map_err(VelvetError::from)?;
         Ok(p.pending.into())
+    })
+    .await
+}
+
+/// Puts the account back under this device's key (velvet-core's
+/// `rotation::put_back`). Returns its new client id.
+pub async fn put_back(
+    cfg: SessionConfigDto,
+    password: String,
+    current: String,
+) -> BridgeResult<String> {
+    let c = session_config(cfg)?;
+    let current = parse_uuid(&current)?;
+    let e = engine()?;
+    let api = super::account::api(&c.server)?;
+    let _hold = hold()?;
+    on_own_thread(move || async move {
+        let (id, _) =
+            velvet_core::rotation::put_back(&e, &api, &c.session, &password, &c.sync, current)
+                .await?;
+        Ok(id.to_string())
     })
     .await
 }

@@ -7,7 +7,7 @@
 //! for the count, and the transaction copies the operations it reads out.
 //! The same code works on SQLite, IndexedDB and memory.
 
-use super::journal::{Entry, modified_of};
+use super::journal::{Did, Entry};
 use crate::keys::META_UUID;
 use async_trait::async_trait;
 #[cfg(test)]
@@ -50,6 +50,8 @@ pub(crate) struct Seen {
     pub(crate) holds_more: AtomicBool,
     /// What the next commit combines with (see [`TapTxn::combine`]).
     pub(crate) combine: Mutex<Option<Combine>>,
+    /// The client id of the account it syncs with, for the journal.
+    pub(crate) account: Mutex<Option<Uuid>>,
     /// What syncs brought and sent, until the store takes it (see
     /// [`super::journal`]).
     pub(crate) journal: Mutex<Vec<Entry>>,
@@ -68,8 +70,8 @@ pub(crate) struct Combine {
     /// since, nothing is committed.
     pub(crate) base: VersionId,
     pub(crate) unsynced: Vec<Operation>,
-    /// The server's versions, oldest first. The last one becomes the base.
-    pub(crate) versions: Vec<VersionId>,
+    /// All the server has, for the journal. Its last version becomes the base.
+    pub(crate) entry: Entry,
     /// Takes the place of the unsynced operations.
     pub(crate) give: Vec<Operation>,
 }
@@ -112,9 +114,8 @@ impl<S: Storage> Storage for Tap<S> {
             all_synced: false,
             held: Vec::new(),
             rebuilds_working_set: false,
-            was_empty: false,
+            parent: None,
             versions: Vec::new(),
-            floors: Vec::new(),
             entry: None,
         }))
     }
@@ -134,12 +135,10 @@ struct TapTxn<'a> {
     held: Vec<Operation>,
     /// It read the working set, so it is rebuilding it.
     rebuilds_working_set: bool,
-    /// It had nothing in it, so a snapshot may come.
-    was_empty: bool,
+    /// The version a sync goes on from, the snapshot's if it starts with one.
+    parent: Option<VersionId>,
     /// The versions it pulled and sent.
     versions: Vec<VersionId>,
-    /// The `modified` of the records written before the first of them.
-    floors: Vec<(Uuid, Option<String>)>,
     /// For the journal, once it is committed.
     entry: Option<Entry>,
 }
@@ -219,15 +218,13 @@ impl TapTxn<'_> {
                 "another process changed the tasks meanwhile".into(),
             ));
         }
-        let took = std::mem::take(&mut self.held);
+        self.held.clear();
         self.drop_unsynced().await?;
         for op in with.give {
             self.inner.add_operation(op).await?;
         }
-        let latest = with.versions.last().copied().unwrap_or(Uuid::nil());
-        self.inner.set_base_version(latest).await?;
-        let took: Vec<&Operation> = took.iter().collect();
-        self.entry = Some(Entry::new(with.versions, &took, Vec::new()));
+        self.inner.set_base_version(with.entry.end()).await?;
+        self.entry = Some(with.entry);
         Ok(())
     }
 
@@ -256,9 +253,6 @@ impl StorageTxn for TapTxn<'_> {
     }
     async fn set_task(&mut self, uuid: Uuid, task: TaskMap) -> TcResult<()> {
         self.wrote = true;
-        if self.was_empty && self.versions.is_empty() {
-            self.floors.push((uuid, modified_of(&task)));
-        }
         self.inner.set_task(uuid, task).await
     }
     async fn delete_task(&mut self, uuid: Uuid) -> TcResult<bool> {
@@ -278,7 +272,19 @@ impl StorageTxn for TapTxn<'_> {
         self.inner.all_task_uuids().await
     }
     async fn base_version(&mut self) -> TcResult<VersionId> {
-        self.inner.base_version().await
+        let base = self.inner.base_version().await?;
+        if self.parent.is_none() {
+            // A sync asks for it first, or else right after it took a snapshot,
+            // which set it.
+            self.parent = Some(base);
+            if !self.versions.is_empty() {
+                self.versions.clear();
+                let account = *self.seen.account.lock().unwrap_or_else(|e| e.into_inner());
+                let none = std::iter::empty();
+                self.entry = Some(Entry::new(account, base, Vec::new(), none));
+            }
+        }
+        Ok(base)
     }
     async fn set_base_version(&mut self, version: VersionId) -> TcResult<()> {
         self.wrote = true;
@@ -337,10 +343,11 @@ impl StorageTxn for TapTxn<'_> {
         };
         if !self.versions.is_empty() {
             // A pulled operation that is still here won over a sent one.
-            let ops: Vec<&Operation> = sent.iter().chain(&pulled).collect();
+            let did = sent.iter().chain(&pulled).filter_map(Did::of);
             let versions = std::mem::take(&mut self.versions);
-            let floors = std::mem::take(&mut self.floors);
-            self.entry = Some(Entry::new(versions, &ops, floors));
+            let account = *self.seen.account.lock().unwrap_or_else(|e| e.into_inner());
+            let parent = self.parent.unwrap_or_default();
+            self.entry = Some(Entry::new(account, parent, versions, did));
         }
         if self.all_synced {
             return Ok(());
@@ -377,8 +384,7 @@ impl StorageTxn for TapTxn<'_> {
             return Ok(false);
         }
         self.pass_on_held().await?;
-        self.was_empty = self.inner.is_empty().await?;
-        Ok(self.was_empty)
+        self.inner.is_empty().await
     }
     async fn commit(&mut self) -> TcResult<()> {
         let combine = self

@@ -36,7 +36,6 @@ export type SyncState = {
     | "rejected"
     | "unknown_account"
     | "history_mismatch"
-    | "server_incomplete"
     | "upload_pending"
     | "local"
     | "signed_out"
@@ -47,6 +46,8 @@ export type SyncState = {
     | "update_required"
     | "moved";
   lastSyncedMs: number | null;
+  /** With `signed_out`: the server was restored to before this device's key. */
+  restored?: true;
   /** With `upload_pending`: the server the unfinished upload is for. */
   pendingUpload?: string | null;
   /** Set once, on the state after a sync that rejoined the account's new history: this device's changes it added. */

@@ -114,7 +114,7 @@ async fn check_key_refuses_another_key() {
 }
 
 #[tokio::test]
-async fn check_key_after_snapshot_only_history() {
+async fn check_key_with_a_snapshot() {
     let Some(srv) = spawn_velvet_server() else {
         return;
     };
@@ -131,37 +131,6 @@ async fn check_key_after_snapshot_only_history() {
     );
     let wrong = with_key(&a, EncryptionKey::generate());
     assert_eq!(check_key(&wrong).await.unwrap_err(), VelvetError::WrongKey);
-
-    // A history the nil version's child can't read (`410` for it): one
-    // version chained to a parent the server never saw, and a snapshot of
-    // it. Only the snapshot can tell the key.
-    let b = Account::new(&srv).await;
-    let cfg = b.config(false);
-    let mut tc = taskchampion::ServerConfig::Remote {
-        url: cfg.url.clone(),
-        client_id: cfg.client_id,
-        encryption_secret: cfg.secret.clone(),
-    }
-    .into_server()
-    .await
-    .unwrap();
-    let (added, _) = tc
-        .add_version(uuid::Uuid::new_v4(), b"history".to_vec())
-        .await
-        .unwrap();
-    let taskchampion::server::AddVersionResult::Ok(version) = added else {
-        panic!("the first version is accepted: {added:?}");
-    };
-    tc.add_snapshot(version, b"snapshot".to_vec())
-        .await
-        .unwrap();
-    let gone = tc.get_child_version(uuid::Uuid::nil()).await.unwrap_err();
-    assert!(gone.to_string().contains("410"), "{gone}");
-    assert_eq!(check_key(&cfg).await.unwrap(), KeyCheck::Unlocks);
-    let wrong = with_key(&b, EncryptionKey::generate());
-    let err = check_key(&wrong).await.unwrap_err();
-    assert_eq!(err, VelvetError::WrongKey);
-    assert_eq!(err.to_string(), WRONG_KEY);
 }
 
 #[tokio::test]

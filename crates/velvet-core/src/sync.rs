@@ -338,10 +338,8 @@ pub enum KeyCheck {
 /// Whether `cfg`'s key opens the account's data, without uploading anything.
 /// It reads the nil version's child through TaskChampion's remote server: a
 /// version (it decrypted) is [`KeyCheck::Unlocks`], a decrypt failure is
-/// [`VelvetError::WrongKey`]. With no such version (`NoSuchVersion`, or the
-/// `410` of a history that starts elsewhere) the latest snapshot decides:
-/// one that decrypts unlocks, one that doesn't is the wrong key, none is
-/// [`KeyCheck::NoData`]. Other errors are [`map_sync_error`]'s.
+/// [`VelvetError::WrongKey`], and no version is [`KeyCheck::NoData`]: every
+/// history starts there. Other errors are [`map_sync_error`]'s.
 pub async fn check_key(cfg: &SyncConfig) -> Result<KeyCheck> {
     let mut server = raw_server(cfg).await?;
     check_key_on(server.as_mut()).await
@@ -349,25 +347,8 @@ pub async fn check_key(cfg: &SyncConfig) -> Result<KeyCheck> {
 
 async fn check_key_on(server: &mut dyn Server) -> Result<KeyCheck> {
     match server.get_child_version(Uuid::nil()).await {
-        Ok(GetVersionResult::Version { .. }) => return Ok(KeyCheck::Unlocks),
-        Ok(GetVersionResult::NoSuchVersion) => {}
-        Err(e) if is_gone(&e) => {
-            if server.get_snapshot().await.map_err(key_error)?.is_some() {
-                return Ok(KeyCheck::Unlocks);
-            }
-            // Only the end of a history: its first version tells.
-            return match server.get_child_version(FIRST_VERSION).await {
-                Ok(GetVersionResult::Version { .. }) => Ok(KeyCheck::Unlocks),
-                Ok(GetVersionResult::NoSuchVersion) => Ok(KeyCheck::NoData),
-                Err(e) if is_gone(&e) => Ok(KeyCheck::NoData),
-                Err(e) => Err(key_error(e)),
-            };
-        }
-        Err(e) => return Err(key_error(e)),
-    }
-    match server.get_snapshot().await {
-        Ok(Some(_)) => Ok(KeyCheck::Unlocks),
-        Ok(None) => Ok(KeyCheck::NoData),
+        Ok(GetVersionResult::Version { .. }) => Ok(KeyCheck::Unlocks),
+        Ok(GetVersionResult::NoSuchVersion) => Ok(KeyCheck::NoData),
         Err(e) => Err(key_error(e)),
     }
 }
@@ -536,18 +517,9 @@ impl GuardedServer {
 #[error("this server has no versions for this account")]
 struct NoAccount;
 
-/// The server has only the end of the account's history, and this device can't
-/// fill in the rest.
-#[derive(Debug, thiserror::Error)]
-#[error("{INCOMPLETE}")]
-struct Incomplete;
-
-pub const INCOMPLETE: &str =
-    "The server doesn't have all your tasks yet. Sync the device you used last, then try again.";
-
-/// Whether `e` says [`INCOMPLETE`] (a `HistoryMismatch`).
-pub fn is_incomplete(e: &VelvetError) -> bool {
-    matches!(e, VelvetError::HistoryMismatch(m) if m.contains(INCOMPLETE))
+/// Whether the guard refused: the server has nothing for the account.
+pub(crate) fn is_unknown(e: &taskchampion::Error) -> bool {
+    matches!(e, taskchampion::Error::Other(a) if a.is::<NoAccount>())
 }
 
 type TcResult<T> = std::result::Result<T, taskchampion::Error>;
@@ -600,19 +572,10 @@ impl Server for GuardedServer {
                 }
                 // A server without that route.
                 Err(taskchampion::Error::ServerUnimplemented) => {}
-                Err(e) if is_gone(&e) => {
-                    return Err(taskchampion::Error::Other(Incomplete.into()));
-                }
                 Err(e) => return Err(e),
             }
         }
-        match self.inner.get_child_version(parent_version_id).await {
-            // Asked for by a device with nothing, and there is no snapshot.
-            Err(e) if parent_version_id.is_nil() && is_gone(&e) => {
-                Err(taskchampion::Error::Other(Incomplete.into()))
-            }
-            got => got,
-        }
+        self.inner.get_child_version(parent_version_id).await
     }
 
     async fn add_snapshot(&mut self, version_id: VersionId, snapshot: Snapshot) -> TcResult<()> {
@@ -628,18 +591,9 @@ impl Server for GuardedServer {
     }
 }
 
-/// Asked for as a parent, this is the first version there is, on Velvet's
-/// server: the start of the history may be missing, when Taskwarrior went on
-/// after the server's copy was gone.
-pub(crate) const FIRST_VERSION: VersionId = Uuid::max();
-
 /// Whether `e` is the `410` of a version the server doesn't know.
 pub(crate) fn is_gone(e: &taskchampion::Error) -> bool {
-    match e {
-        taskchampion::Error::Server(s) => http_status(s) == Some(410),
-        taskchampion::Error::Other(a) => a.chain().any(|c| c.is::<Incomplete>()),
-        _ => false,
-    }
+    matches!(e, taskchampion::Error::Server(s) if http_status(s) == Some(410))
 }
 
 #[cfg(test)]
@@ -827,9 +781,6 @@ fn classify(e: &taskchampion::Error) -> Kind {
         Error::Other(a) => {
             if a.chain().any(|c| c.is::<NoAccount>()) {
                 return Kind::UnknownAccount;
-            }
-            if a.chain().any(|c| c.is::<Incomplete>()) {
-                return Kind::HistoryMismatch;
             }
             // `Replica::sync` wraps the underlying error with context, so look
             // for a TaskChampion error inside the chain first.
@@ -1401,8 +1352,7 @@ mod tests {
         assert_eq!(c.first_upload(), None);
     }
 
-    /// `check_key`'s reading of each answer (the scripted server has no
-    /// snapshot); it never uploads.
+    /// `check_key`'s reading of each answer; it never uploads.
     #[tokio::test]
     async fn check_key_answers() {
         async fn check(answer: fn() -> TcResult<GetVersionResult>) -> Result<KeyCheck> {
@@ -1424,12 +1374,6 @@ mod tests {
         assert_eq!(check(version).await, Ok(KeyCheck::Unlocks));
         let none = || Ok(GetVersionResult::NoSuchVersion);
         assert_eq!(check(none).await, Ok(KeyCheck::NoData));
-        let gone = || {
-            Err(srv(
-                "http://h/s/x/v1/client/get-child-version/00000000-0000-0000-0000-000000000000 responded with 410 Gone",
-            ))
-        };
-        assert_eq!(check(gone).await, Ok(KeyCheck::NoData));
         let sealed = || {
             use anyhow::Context;
             Err(taskchampion::Error::Other(

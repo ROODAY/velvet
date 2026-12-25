@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ServerInfo } from "../core/generated/ServerInfo";
-import { SERVER_INCOMPLETE, type SignInDeps, changesAdded, changesReport, createSignIn } from "./signin";
+import { type SignInDeps, changesAdded, changesReport, createSignIn } from "./signin";
 import { toErrorBody } from "./rpc";
 import { chooseLocalOnly, deviceModeOf } from "./session";
 import { type SettingsMap, createSettings, memoryKv } from "./settings";
 
 const SERVER = "https://tasks.example.com/sync";
 const ID = "11111111-1111-4111-8111-111111111111";
+const NEW_ID = "44444444-4444-4444-8444-444444444444";
 const OTHER = "33333333-3333-4333-8333-333333333333";
 const EMAIL = "a@example.test";
 const KEY = "k".repeat(43);
@@ -28,6 +29,8 @@ type Opts = {
   pendingUpload?: string | null;
   /** This device holds a task or list. */
   local?: boolean;
+  /** The accounts this device had before. */
+  known?: string[];
   /** The uid the server sends for the account. */
   uid?: string;
 };
@@ -86,6 +89,11 @@ function fakes(initial: Partial<SettingsMap>, opts: Opts = {}, over: Partial<Sig
       return cfg.key === right ? Promise.resolve("unlocks") : Promise.reject(err("wrong_key", "This key doesn't unlock this account's tasks."));
     },
     checkJoinSession: () => Promise.resolve({ ask: opts.ask ?? false, same_account: false, remote_tasks: 1, local_tasks: 1 }),
+    knowsAccount: (id) => Promise.resolve(opts.known?.includes(id) ?? false),
+    putBack: (cfg, password, current) => {
+      log.push(`put back ${cfg.client_id === ID && cfg.key === right ? "right" : "wrong"} ${password} ${current}`);
+      return Promise.resolve({ client_id: NEW_ID, key_format: 2 });
+    },
     joinSession: (_cfg, last, mode) => {
       log.push(`join last=${last} mode=${mode}`);
       return Promise.resolve(0);
@@ -225,6 +233,45 @@ describe("sign-in", () => {
     expect(await f.signIn.login(SERVER, EMAIL, "pw")).toEqual({ step: "done", applied: 0, leftOut: 0, putBack: 2 });
   });
 
+  // The server was restored to before this device's key: the password is enough.
+  const before = { account: { email: EMAIL, clientId: OTHER, keyFormat: 2 as const }, encryptionKey: KEY, server: SERVER, lastClientId: OTHER, serverRestored: true as const };
+
+  it("a restored account is put back under this device's key", async () => {
+    const f = fakes(before, { known: [ID, OTHER] });
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toMatchObject({ step: "done" });
+    expect(f.log).toContain(`put back right pw ${OTHER}`);
+    expect(f.kv.get("lastClientId")).toBe(NEW_ID);
+    expect(f.kv.get("encryptionKey")).toBe(KEY);
+    expect(f.kv.has("serverRestored")).toBe(false);
+  });
+
+  it("only this device's own account from before is put back", async () => {
+    // Never had it, or the tasks here are from yet another one: the key is asked for, or found to be the same.
+    for (const [kv, known] of [
+      [before, []],
+      [{ ...before, account: { ...before.account, email: "b@example.test" } }, [ID]],
+      [{ ...before, server: "https://other.example.com/sync" }, [ID]],
+      [{ ...before, lastClientId: NEW_ID }, [ID]],
+    ] as const) {
+      const f = fakes(kv, { known: [...known] });
+      await f.signIn.login(SERVER, EMAIL, "pw");
+      expect(f.log.filter((l) => l.startsWith("put back"))).toEqual([]);
+    }
+  });
+
+  it("an account that another device put back opens with the same key", async () => {
+    const f = fakes(before);
+    expect(await f.signIn.login(SERVER, EMAIL, "pw")).toMatchObject({ step: "done" });
+    expect(f.log).toContain("rejoin");
+  });
+
+  it("a put-back that fails changes nothing here", async () => {
+    const f = fakes(before, { known: [ID] }, { putBack: () => Promise.reject(err("sync_unreachable")) });
+    await expect(f.signIn.login(SERVER, EMAIL, "pw")).rejects.toThrow();
+    expect(f.log).toContain("logout");
+    expect(f.kv.get("lastClientId")).toBe(OTHER);
+  });
+
   it("a rotated account rejoins", async () => {
     const f = fakes({ account: { email: EMAIL, clientId: OTHER, keyFormat: 2 }, encryptionKey: WRONG, server: SERVER, lastClientId: OTHER });
     await f.signIn.login(SERVER, EMAIL, "pw");
@@ -284,12 +331,6 @@ describe("sign-in", () => {
     const f = fakes({}, {}, { joinSession: () => Promise.reject(err("unknown_account")) });
     await f.signIn.login(SERVER, EMAIL, "pw");
     expect(await f.signIn.key(KEY)).toEqual({ step: "upload" });
-  });
-
-  it("a server with only part of the tasks says so", async () => {
-    const f = fakes({}, {}, { joinSession: () => Promise.reject(err("history_mismatch", "x", "incomplete")) });
-    await f.signIn.login(SERVER, EMAIL, "pw");
-    await expect(f.signIn.key(KEY)).rejects.toThrow(SERVER_INCOMPLETE);
   });
 
   it("a history mismatch asks with rejoin recommended", async () => {

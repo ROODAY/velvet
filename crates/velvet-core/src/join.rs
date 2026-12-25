@@ -3,10 +3,11 @@
 
 use crate::error::Result;
 use crate::index::Index;
-use crate::keys::{META_UUID, MODIFIED, decode_ts};
+use crate::keys::{ACCOUNTS, META_UUID, MODIFIED, decode_ts};
 use crate::model::{ListRecord, MetaRecord, TaskStatus};
 use crate::order::key_between;
 use crate::record::{Record, force_meta_fields, parse_record, write_list_fields};
+use crate::restore::Accounts;
 use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, map_sync_error};
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,8 @@ pub struct RemoteSummary {
     pub lists: usize,
     /// The server's meta record, if it has one.
     pub meta: Option<MetaRecord>,
+    /// The client ids in it.
+    pub(crate) accounts: Option<Accounts>,
     /// `(normalised name, order)` of the server's lists, including names that
     /// exist only on tasks. Deleted records are excluded.
     pub list_entries: Vec<(String, Option<String>)>,
@@ -92,6 +95,7 @@ fn summarize(records: impl Iterator<Item = (Uuid, HashMap<String, String>)>) -> 
     let tz = chrono_tz::UTC;
     let mut record_uuids = HashSet::new();
     let mut meta = None;
+    let mut accounts = None;
     let mut parsed = Vec::new();
     for (uuid, map) in records {
         if uuid != META_UUID {
@@ -102,6 +106,7 @@ fn summarize(records: impl Iterator<Item = (Uuid, HashMap<String, String>)>) -> 
             && let Record::Meta(m) = &rec
         {
             meta = Some(m.clone());
+            accounts = Accounts::read(map.get(ACCOUNTS));
         }
         parsed.push((uuid, rec));
     }
@@ -118,6 +123,7 @@ fn summarize(records: impl Iterator<Item = (Uuid, HashMap<String, String>)>) -> 
         tasks,
         lists,
         meta,
+        accounts,
         list_entries: crate::views::named_entries(&index),
     }
 }

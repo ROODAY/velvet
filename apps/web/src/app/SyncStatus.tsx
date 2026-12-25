@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { CircularProgress, IconButton, Tooltip } from "@mui/material";
 import { localTz, relativeTime } from "../lib/dateLabels";
 import type { SyncState } from "../engine/rpc";
-import { SERVER_INCOMPLETE } from "../engine/signin";
 import { useEngine, useSyncState } from "../state/EngineProvider";
 import { Icon } from "./Icon";
 
@@ -20,7 +19,7 @@ export function syncText(s: SyncState, nowMs: number): string {
     case "unknown_account":
       return "This server has no tasks for your account.";
     case "signed_out":
-      return "Signed out. Sign in again to keep syncing.";
+      return s.restored ? "Your server was restored to before you changed your key. Enter your password to put your tasks back." : "Signed out. Sign in again to keep syncing.";
     case "email_unconfirmed":
       return "Confirm your email to start syncing. Your tasks are safe on this device.";
     case "rotation_in_progress":
@@ -33,8 +32,6 @@ export function syncText(s: SyncState, nowMs: number): string {
       return "Update Velvet to keep syncing";
     case "moved":
       return "Velvet's server has moved. Reload this page to follow it.";
-    case "server_incomplete":
-      return SERVER_INCOMPLETE;
     case "history_mismatch":
       return "This server's tasks don't match this device's. Choose which to keep.";
     case "upload_pending":
@@ -53,7 +50,6 @@ export const syncNeedsAction = (s: SyncState): boolean => {
     case "rejected":
     case "unknown_account":
     case "history_mismatch":
-    case "server_incomplete":
     case "upload_pending":
     case "signed_out":
     case "email_unconfirmed":

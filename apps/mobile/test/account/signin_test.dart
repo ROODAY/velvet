@@ -552,6 +552,29 @@ void main() {
       expect(f.log, isNot(contains('upload')));
     });
 
+    test("a restored account is put back under this device's key", () async {
+      for (final known in [true, false]) {
+        final f = await fakes(
+          prefs: {
+            'account': accountJson(other),
+            'serverUrl': server,
+            'lastClientId': other,
+            'serverRestored': true,
+          },
+          secrets: {'encryptionKey': key},
+        );
+        if (known) f.engine.known = {id, other};
+        expect(await f.signIn.login(server, email, 'pw'), isA<DoneStep>());
+        final putBack = f.engine.calls.where((c) => c.startsWith('putBack'));
+        // Otherwise another device did it, and the key is the same.
+        expect(putBack, hasLength(known ? 1 : 0));
+        expect(f.log.contains('rejoin'), isTrue);
+        expect(f.settings.lastClientId, known ? 'put-back' : id);
+        expect(f.settings.serverRestored, isNull);
+        expect(f.backend.values['encryptionKey'], key);
+      }
+    });
+
     test('a rotated account rejoins', () async {
       final f = await fakes(
         prefs: {
@@ -683,22 +706,6 @@ void main() {
       f.engine.fail('joinSession', err('unknown_account'));
       await f.signIn.login(server, email, 'pw');
       expect(await f.signIn.key(key), const UploadStep());
-    });
-
-    test('a server with only part of the tasks says so', () async {
-      final f = await fakes();
-      f.engine.fail('joinSession', err('history_mismatch', 'x', 'incomplete'));
-      await f.signIn.login(server, email, 'pw');
-      await expectLater(
-        f.signIn.key(key),
-        throwsA(
-          isA<VelvetException>().having(
-            (e) => e.message,
-            'message',
-            serverIncompleteText,
-          ),
-        ),
-      );
     });
 
     test('a history mismatch asks with rejoin recommended', () async {

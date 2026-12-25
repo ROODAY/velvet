@@ -13,9 +13,12 @@ mod undo;
 use crate::error::{Result, VelvetError};
 use crate::index::Index;
 use crate::join::{RemoteSummary, probe_remote_on};
-use crate::keys::{META_UUID, MODIFIED, SCHEMA_VERSION, STATUS, decode_ts, encode_ts, legacy};
+use crate::keys::{
+    ACCOUNTS, META_UUID, MODIFIED, SCHEMA_VERSION, STATUS, decode_ts, encode_ts, legacy,
+};
 use crate::model::MetaRecord;
 use crate::record::{Record, force_meta_fields, parse_record, write_meta_fields};
+use crate::restore;
 use crate::sync::{Connection, SyncConfig, SyncOutcome, map_sync_error};
 use chrono_tz::Tz;
 use std::collections::{HashMap, HashSet};
@@ -24,6 +27,7 @@ use std::sync::atomic::Ordering;
 use tap::Tap;
 use taskchampion::server::Server;
 use taskchampion::storage::Storage;
+use taskchampion::storage::inmemory::InMemoryStorage;
 use taskchampion::{Operation, Operations, Replica, TaskData};
 use uuid::Uuid;
 
@@ -35,6 +39,9 @@ const SENT_AT_ONCE: usize = 1_000_000;
 
 /// How often [`Store::sync`] combines with a server that changes meanwhile.
 const COMBINE_AT_MOST: usize = 5;
+
+/// How many versions [`Store::read_earlier`] reads before they are saved.
+const SAVE_EARLIER_AT: usize = 100;
 
 /// What [`Store::combine`] came to.
 enum Combined {
@@ -72,6 +79,12 @@ pub struct Store<S: Storage> {
     history: undo::History,
     /// Where the syncs of this replica are noted (see [`journal`]).
     journal: journal::Slot,
+    /// The version the last sync noted ends with, once the journal was looked
+    /// at for what is missing in it, and that ([`Store::read_earlier`]).
+    noted_to: Option<Uuid>,
+    gap: Option<(Uuid, Uuid)>,
+    /// There are old deleted tasks to blank after the next sync.
+    blank_due: bool,
     /// Added to the clock; zero but in tests.
     clock_offset: chrono::Duration,
 }
@@ -120,6 +133,9 @@ impl<S: Storage> Store<S> {
             connection: None,
             history: undo::History::new(),
             journal: journal::Slot::Memory,
+            noted_to: None,
+            gap: None,
+            blank_due: false,
             clock_offset: chrono::Duration::zero(),
         };
         // Checked before anything is written.
@@ -135,6 +151,11 @@ impl<S: Storage> Store<S> {
         }
         let current = stored == Some(SCHEMA_VERSION) && !holds_legacy(&all);
         let mut blank = blank_old_deleted(&all, store.now());
+        if !blank.is_empty() && !store.unsynced_and_base().await?.1.is_nil() {
+            // Another device may have brought one back.
+            store.blank_due = true;
+            blank.clear();
+        }
         if (current || !with_meta) && blank.is_empty() {
             // Nothing to write, so what was read is what is stored.
             store.index_from(all);
@@ -208,6 +229,10 @@ impl<S: Storage> Store<S> {
     /// Lets go of a connection [`Store::probe_remote`] left, where none is
     /// kept between syncs.
     pub(crate) fn release_connection(&mut self) {
+        if self.gap.is_some() {
+            // Dropped once that is read.
+            return;
+        }
         if !self.keep_connection {
             self.connection = None;
         }
@@ -245,13 +270,18 @@ impl<S: Storage> Store<S> {
             Some(c) if c.is_for(cfg) => c,
             _ => Connection::open(cfg).await?,
         };
+        self.syncs_with(Some(cfg.client_id));
         let out = self
             .sync_through(connection.start_sync(), cfg.avoid_snapshots, own)
             .await;
-        if out.is_ok() && self.keep_connection {
+        if out.is_ok() && (self.keep_connection || self.gap.is_some()) {
             self.connection = Some(connection);
         }
         out
+    }
+
+    fn syncs_with(&self, account: Option<Uuid>) {
+        *self.seen.account.lock().unwrap_or_else(|e| e.into_inner()) = account;
     }
 
     /// [`Store::sync`] for a device that never synced: the account's data takes
@@ -289,6 +319,7 @@ impl<S: Storage> Store<S> {
             Ok(c) => c,
             Err(e) => return (Err(e), None),
         };
+        self.syncs_with(Some(cfg.client_id));
         let out = self
             .sync_with(connection.start_sync(), cfg.avoid_snapshots)
             .await;
@@ -312,6 +343,90 @@ impl<S: Storage> Store<S> {
         self.sync_through(server, avoid_snapshots, true).await
     }
 
+    /// [`Store::combine_or_sync`], and what is left to do after a sync.
+    async fn sync_through(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+        own: bool,
+    ) -> Result<SyncOutcome> {
+        let mut out = self.combine_or_sync(server, avoid_snapshots, own).await?;
+        if std::mem::take(&mut self.blank_due) {
+            let mut blank = blank_old_deleted(&self.all_data().await?, self.now());
+            if !blank.is_empty() {
+                blank.push(Operation::UndoPoint);
+                self.replica.commit_operations(blank).await?;
+                self.history = undo::History::new();
+                self.refresh().await?;
+                out.changed = true;
+                // If it fails they go with the next one.
+                let _ = self.sync_once(server, avoid_snapshots).await;
+            }
+        }
+        self.look_for_gap().await?;
+        Ok(out)
+    }
+
+    /// Finds out what the journal lacks, when it may lack something.
+    async fn look_for_gap(&mut self) -> Result<()> {
+        if self.noted_to.is_none() {
+            let base = self.unsynced_and_base().await?.1;
+            let journal = journal::Journal::new(&self.journal_entries().await, base);
+            self.gap = journal.gap();
+            self.noted_to = Some(base);
+        }
+        Ok(())
+    }
+
+    /// Whether the journal lacks versions that [`Store::read_earlier`] can read
+    /// with the connection of the last sync.
+    pub(crate) fn can_read_earlier(&self) -> bool {
+        self.gap.is_some() && self.connection.is_some()
+    }
+
+    /// [`Store::read_earlier_from`] the server of the last sync.
+    pub(crate) async fn read_earlier(&mut self, limit: usize) {
+        if let Some(mut connection) = self.connection.take() {
+            let out = self.read_earlier_from(connection.start_sync(), limit).await;
+            // After a failure the next sync goes on with it.
+            if self.keep_connection || (out.is_ok() && self.gap.is_some()) {
+                self.connection = Some(connection);
+            }
+        }
+    }
+
+    /// Reads at most `limit` of the versions the journal lacks: a device that
+    /// started from a snapshot doesn't know when anything was changed.
+    pub(crate) async fn read_earlier_from(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        limit: usize,
+    ) -> Result<()> {
+        let Some((from, to)) = self.gap else {
+            return Ok(());
+        };
+        let read = restore::fetch_earlier(server.as_mut(), (from, to), limit).await?;
+        self.gap = match read {
+            Some(mut entry) => {
+                entry.account = *self.seen.account.lock().unwrap_or_else(|e| e.into_inner());
+                let read_to = entry.end();
+                let waiting = {
+                    let mut new = self.journal_new();
+                    new.push(entry);
+                    new.len()
+                };
+                if read_to == to || waiting >= SAVE_EARLIER_AT {
+                    self.save_journal().await;
+                }
+                (read_to != to).then_some((read_to, to))
+            }
+            // What was read isn't there any more: from the start again.
+            None if !from.is_nil() => Some((Uuid::nil(), to)),
+            None => None,
+        };
+        Ok(())
+    }
+
     /// The sync of [`Store::sync`] and, with `own`, [`Store::sync_own`].
     ///
     /// TaskChampion sends more than about 1 MB in several versions, and gets
@@ -320,7 +435,8 @@ impl<S: Storage> Store<S> {
     /// parts aren't compared with what other devices changed. So that much is
     /// combined with the server first ([`crate::restore`]), which leaves
     /// nothing to pull, and the upload stops if something comes in between.
-    async fn sync_through(
+    /// (Drop this with the next TaskChampion release, which has the fix.)
+    async fn combine_or_sync(
         &mut self,
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
@@ -380,28 +496,20 @@ impl<S: Storage> Store<S> {
     /// Combines this device with all the server has, in one commit. What the
     /// server lacks is then unsynced, for the next sync to send.
     async fn combine(&mut self, server: &mut Box<dyn Server>, own: bool) -> Result<Combined> {
-        let history = crate::restore::fetch(server.as_mut()).await?;
-        // The operations first: if anything is added after this, the commit
-        // below finds out.
-        let (unsynced, base) = self.unsynced_and_base().await?;
-        let records = self.export_all().await?.into_iter().collect();
-        let entries = self.journal_entries().await;
-        let device = crate::restore::Device {
-            records,
-            base,
-            unsynced,
-            journal: journal::Journal::new(&entries),
-        };
-        let Some(plan) = crate::restore::plan(&device, &history, own)? else {
+        let history = restore::fetch(server.as_mut()).await?;
+        let device = self.device().await?;
+        let base = device.base;
+        let Some(plan) = restore::plan(&device, &history, own)? else {
             return Ok(Combined::NotOurs);
         };
         let mut take = self.begin();
         take.extend(plan.take);
         let expected = device.unsynced.clone();
+        let account = *self.seen.account.lock().unwrap_or_else(|e| e.into_inner());
         let with = tap::Combine {
             base,
             unsynced: device.unsynced,
-            versions: history.versions(),
+            entry: history.entry(account),
             give: plan.give,
         };
         *self.seen.combine.lock().unwrap_or_else(|e| e.into_inner()) = Some(with);
@@ -427,6 +535,70 @@ impl<S: Storage> Store<S> {
         self.journal.clone()
     }
 
+    /// Whether this replica held `account`'s tasks, under this key or one that
+    /// was replaced since.
+    pub(crate) async fn knows(&mut self, account: Uuid) -> Result<bool> {
+        Ok(self.accounts().await?.contains(&account))
+    }
+
+    /// The client ids this replica's account had: from the journal, and from the
+    /// settings record, which a device that joined later has too.
+    pub(crate) async fn accounts(&mut self) -> Result<HashSet<Uuid>> {
+        let mut all = journal::accounts(&self.journal_entries().await);
+        let settings = self.load_data(META_UUID).await?;
+        let settings = settings.and_then(|d| d.get(ACCOUNTS).map(String::from));
+        if let Some(known) = restore::Accounts::read(settings.as_ref())
+            && all.contains(&known.now)
+        {
+            all.extend(known.before);
+        }
+        Ok(all)
+    }
+
+    /// Uploads all that this device has to `cfg`'s account, which is empty, with
+    /// the times it was changed at ([`restore::everything`]). The account had the
+    /// ids in `before`. This replica stays as it is.
+    pub(crate) async fn upload_copy(
+        &mut self,
+        cfg: &SyncConfig,
+        before: Vec<Uuid>,
+        restored: bool,
+    ) -> Result<()> {
+        // After a start from a snapshot; without its server, `modified` has to do.
+        while self.can_read_earlier() {
+            self.read_earlier(SAVE_EARLIER_AT).await;
+        }
+        let mut known = self.accounts().await?;
+        known.extend(before);
+        known.remove(&cfg.client_id);
+        let accounts = restore::Accounts {
+            now: cfg.client_id,
+            before: known.into_iter().collect(),
+            restored,
+        };
+        let device = self.device().await?;
+        let all = restore::everything(&device, &accounts)?;
+        let mut copy = Store::open_bare(InMemoryStorage::new(), self.tz).await?;
+        copy.replica.commit_operations(all).await?;
+        copy.sync(cfg).await?;
+        Ok(())
+    }
+
+    /// This device's side of a combining.
+    async fn device(&mut self) -> Result<restore::Device> {
+        // The operations first: if anything is added after this, the commit
+        // of the combining finds out.
+        let (unsynced, base) = self.unsynced_and_base().await?;
+        let records = self.export_all().await?.into_iter().collect();
+        let entries = self.journal_entries().await;
+        Ok(restore::Device {
+            records,
+            base,
+            unsynced,
+            journal: journal::Journal::new(&entries, base),
+        })
+    }
+
     /// Notes the syncs of this replica at `slot` from now on. With `fresh` the
     /// replica started over, and what is noted there isn't about it.
     pub(crate) async fn keep_journal(&mut self, slot: journal::Slot, fresh: bool) {
@@ -435,13 +607,18 @@ impl<S: Storage> Store<S> {
             return;
         }
         self.journal = slot;
+        self.noted_to = None;
         self.save_journal().await;
     }
 
     /// A failure costs only precision (see [`journal`]): the entries stay with
     /// the store and the next sync tries again.
-    async fn save_journal(&mut self) {
+    pub(crate) async fn save_journal(&mut self) {
         let new = std::mem::take(&mut *self.journal_new());
+        for e in new.iter().filter(|e| !e.earlier) {
+            // Only what goes on from the last one surely leaves no gap.
+            self.noted_to = self.noted_to.filter(|to| *to == e.parent).map(|_| e.end());
+        }
         if new.is_empty() || matches!(self.journal.add(&new).await, Ok(true)) {
             return;
         }
@@ -561,13 +738,6 @@ impl<S: Storage> Store<S> {
             return Ok(());
         }
         let mut ops = ops;
-        if !self.clock_offset.is_zero() {
-            for op in &mut ops {
-                if let Operation::Update { timestamp, .. } = op {
-                    *timestamp += self.clock_offset;
-                }
-            }
-        }
         self.stamp_modified(&mut ops).await?;
         let step = match ops.first() {
             Some(Operation::UndoPoint) if import => Some(undo::Step::import(&ops)),
@@ -581,10 +751,63 @@ impl<S: Storage> Store<S> {
         self.refresh().await
     }
 
+    /// Writes every field again of the records that `ops` bring back from
+    /// deleted. Another device may be blanking one ([`blank_old_deleted`]) that
+    /// hasn't heard of it: these are later, so they win.
+    async fn rewrite_revived(&mut self, ops: &mut Operations) -> Result<()> {
+        let deleted = Some("deleted");
+        let mut revived: HashMap<Uuid, HashSet<String>> = HashMap::new();
+        for op in ops.iter() {
+            if let Operation::Update {
+                uuid,
+                property,
+                old_value,
+                value,
+                ..
+            } = op
+                && property == STATUS
+                && old_value.as_deref() == deleted
+                && value.as_deref() != deleted
+            {
+                revived.insert(*uuid, HashSet::from([MODIFIED.to_string()]));
+            }
+        }
+        for op in ops.iter() {
+            if let Operation::Update { uuid, property, .. } = op
+                && let Some(written) = revived.get_mut(uuid)
+            {
+                written.insert(property.clone());
+            }
+        }
+        for (uuid, written) in revived {
+            let Some(data) = self.load_data(uuid).await? else {
+                continue;
+            };
+            for (k, v) in data.iter().filter(|(k, _)| !written.contains(*k)) {
+                ops.push(Operation::Update {
+                    uuid,
+                    property: k.clone(),
+                    old_value: Some(v.clone()),
+                    value: Some(v.clone()),
+                    timestamp: chrono::Utc::now(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Sets `modified` to now on every record `ops` create or change, unless
     /// `ops` set it themselves (a re-import keeps each record's own). The
     /// rejoin conflict check (`crate::rejoin`) compares edits against it.
     async fn stamp_modified(&mut self, ops: &mut Operations) -> Result<()> {
+        self.rewrite_revived(ops).await?;
+        if !self.clock_offset.is_zero() {
+            for op in ops.iter_mut() {
+                if let Operation::Update { timestamp, .. } = op {
+                    *timestamp += self.clock_offset;
+                }
+            }
+        }
         let mut touched = Vec::new();
         let mut skip = HashSet::new();
         for op in ops.iter() {

@@ -76,7 +76,7 @@ const NO_STORE: Option<&str> = Some("no-store, max-age=0");
 async fn add_version_success() {
     let server = TestServer::start(|_| {}).await;
     let (url, client) = server.syncing().await;
-    let parent = Uuid::new_v4();
+    let parent = Uuid::nil();
     let resp = add_version(&url, client, parent).await;
     assert_eq!(resp.status(), 200);
     assert_ne!(version_id(&resp), parent);
@@ -113,8 +113,7 @@ async fn add_version_creates_the_client_on_first_add() {
     let (url, client) = server.syncing().await;
     // Unknown client: get-child-version can't tell it from "no child yet".
     assert_eq!(child_of(&url, client, Uuid::nil()).await.status(), 404);
-    // A new client's first version may name any parent.
-    let parent = Uuid::new_v4();
+    let parent = Uuid::nil();
     let resp = add_version(&url, client, parent).await;
     assert_eq!(resp.status(), 200);
     let v = version_id(&resp);
@@ -193,7 +192,7 @@ async fn add_version_over_100_mib_is_refused() {
 async fn get_child_version_found() {
     let server = TestServer::start(|_| {}).await;
     let (url, client) = server.syncing().await;
-    let parent = Uuid::new_v4();
+    let parent = Uuid::nil();
     let body: &'static [u8] = b"\x00\x01segment bytes\xff";
     let added = post_raw(
         &url,
@@ -272,36 +271,22 @@ async fn latest_version_id_tells_an_empty_account_from_nothing_new() {
     assert_eq!((got.status().as_u16(), version_id(&got)), (200, v2));
 }
 
-/// Taskwarrior goes on from the version it had when the synced copy is gone.
-/// It isn't refused, but until its snapshot is there this isn't the account.
+/// Taskwarrior would go on from the version it had when the synced copy is gone,
+/// and nobody else could get what came before.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_history_without_its_start_is_incomplete_until_a_snapshot() {
-    const FIRST: Uuid = Uuid::max();
+async fn a_history_starts_from_nothing() {
     let server = TestServer::start(|_| {}).await;
     let (url, client) = server.syncing().await;
-    assert_eq!(child_of(&url, client, FIRST).await.status(), 404);
-    let start = Uuid::new_v4();
-    let v1 = version_id(&add_version(&url, client, start).await);
+    for _ in 0..2 {
+        let refused = add_version(&url, client, Uuid::new_v4()).await;
+        assert_eq!(refused.status(), 409);
+        let nil = Uuid::nil().to_string();
+        assert_eq!(header(&refused, "x-parent-version-id"), Some(&*nil));
+    }
+    assert_eq!(version_id(&latest(&url, client).await), Uuid::nil());
+    let v1 = version_id(&add_version(&url, client, Uuid::nil()).await);
     let v2 = version_id(&add_version(&url, client, v1).await);
-    assert_eq!(latest(&url, client).await.status(), 410);
-    assert_eq!(child_of(&url, client, Uuid::nil()).await.status(), 410);
-    // The first version can be asked for, and says what it goes on from.
-    let first = child_of(&url, client, FIRST).await;
-    assert_eq!(first.status(), 200);
-    assert_eq!(version_id(&first), v1);
-    let parent = start.to_string();
-    assert_eq!(header(&first, "x-parent-version-id"), Some(&*parent));
-    assert_eq!(add_snapshot(&url, client, v2, b"s").await, 200);
     assert_eq!(version_id(&latest(&url, client).await), v2);
-}
-
-/// Where the start is there, nobody has to ask for it that way.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_first_version_of_a_whole_history_is_the_child_of_nil() {
-    let server = TestServer::start(|_| {}).await;
-    let (url, client) = server.syncing().await;
-    add_version(&url, client, Uuid::nil()).await;
-    assert_eq!(child_of(&url, client, Uuid::max()).await.status(), 410);
 }
 
 // ---- add-snapshot and snapshot ----

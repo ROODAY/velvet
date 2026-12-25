@@ -23,7 +23,6 @@ enum SyncStatus {
   rejected,
   unknownAccount,
   historyMismatch,
-  serverIncomplete,
   uploadPending,
   error,
 
@@ -417,7 +416,6 @@ Future<Attempt> _failed(SessionDeps deps, SignedSession x, Object e) async {
   // rejoin onto a server without the account's tasks (offer the upload).
   if (e.code == 'choose_join') return const Attempt(SyncStatus.historyMismatch);
   if (e.code == 'no_tasks') return const Attempt(SyncStatus.unknownAccount);
-  if (e.code == 'incomplete') return const Attempt(SyncStatus.serverIncomplete);
   final status = statusFor(e.kind);
   return Attempt(status, failure: status == SyncStatus.error ? e.kind : null);
 }
@@ -450,6 +448,14 @@ Future<Attempt> _rejectedWhy(SessionDeps deps, SignedSession x) async {
       return const Attempt(SyncStatus.rotationUnfinished);
     }
     // The key was replaced on another device: sign in again with the new one.
+    // Or the server was restored to before it was.
+    try {
+      if (await deps.engine.knowsAccount(me.clientId)) {
+        deps.settings.serverRestored = true;
+      }
+    } on VelvetException {
+      // Only the words for it are lost.
+    }
     await deleteSessionIf(deps.secrets, x.token);
     return const Attempt(SyncStatus.signedOut);
   }

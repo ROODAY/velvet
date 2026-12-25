@@ -1,7 +1,9 @@
 //! A server that lost what devices had synced (restored from a backup, or
 //! emptied), and the devices that come back to it.
 
-use crate::model::{ListKey, MoveTo, NewTask, TaskId, TaskPatch, TaskStatus};
+use crate::keys::{MODIFIED, STATUS};
+use crate::model::TaskStatus;
+use crate::model::{Freq, ListKey, MoveTo, NewTask, RepeatEnd, RepeatRule, TaskId, TaskPatch};
 use crate::store::Store;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -34,6 +36,8 @@ struct State {
     dies_after: Option<usize>,
     /// Takes the version it dies at all the same.
     loses_answer: bool,
+    /// What it holds from the next upload on: another device was faster.
+    meanwhile: Option<Held>,
     requests: usize,
 }
 
@@ -74,6 +78,9 @@ impl Server for Cloud {
     ) -> TcResult<(AddVersionResult, SnapshotUrgency)> {
         let mut s = self.0.borrow_mut();
         s.requests += 1;
+        if let Some(held) = s.meanwhile.take() {
+            s.held = held;
+        }
         let stopped = || status(&format!("add-version/{parent}"), "500 Stopped");
         let mut dies = false;
         let s = &mut *s;
@@ -83,10 +90,9 @@ impl Server for Cloud {
             Some(n) => *n -= 1,
             None => {}
         }
-        if let Some((latest, ..)) = s.held.versions.last()
-            && *latest != parent
-        {
-            let r = AddVersionResult::ExpectedParentVersion(*latest);
+        let latest = s.held.versions.last().map_or(Uuid::nil(), |v| v.0);
+        if latest != parent {
+            let r = AddVersionResult::ExpectedParentVersion(latest);
             return Ok((r, SnapshotUrgency::None));
         }
         let id = Uuid::new_v4();
@@ -103,11 +109,7 @@ impl Server for Cloud {
     async fn get_child_version(&mut self, parent: VersionId) -> TcResult<GetVersionResult> {
         let mut s = self.0.borrow_mut();
         s.requests += 1;
-        let first = parent == crate::sync::FIRST_VERSION;
-        let found = match first {
-            true => s.held.versions.first(),
-            false => s.held.versions.iter().find(|v| v.1 == parent),
-        };
+        let found = s.held.versions.iter().find(|v| v.1 == parent);
         if let Some((version_id, parent_version_id, seg)) = found.cloned() {
             return Ok(GetVersionResult::Version {
                 version_id,
@@ -132,13 +134,7 @@ impl Server for Cloud {
     async fn latest_version_id(&mut self) -> TcResult<VersionId> {
         let mut s = self.0.borrow_mut();
         s.requests += 1;
-        let Some((latest, ..)) = s.held.versions.last() else {
-            return Ok(Uuid::nil());
-        };
-        if s.held.snapshot.is_none() && !s.held.versions[0].1.is_nil() {
-            return Err(status("latest-version-id", "410 Gone"));
-        }
-        Ok(*latest)
+        Ok(s.held.versions.last().map_or(Uuid::nil(), |v| v.0))
     }
 }
 
@@ -171,9 +167,21 @@ async fn open() -> Mem {
         .unwrap()
 }
 
-/// The next sync of a device that belongs to this account.
+/// The next sync of a device that belongs to this account, and what it reads
+/// afterwards.
 async fn sync(s: &mut Mem, cloud: &Cloud) -> crate::sync::SyncOutcome {
-    s.sync_own_with(&mut cloud.server(), false).await.unwrap()
+    let out = s.sync_own_with(&mut cloud.server(), false).await.unwrap();
+    while s.gap.is_some() {
+        let server = &mut cloud.server();
+        s.read_earlier_from(server, 3).await.unwrap();
+    }
+    out
+}
+
+async fn sync_in_turn(a: &mut Mem, b: &mut Mem, a_first: bool, cloud: &Cloud) {
+    for s in if a_first { [a, b] } else { [b, a] } {
+        sync(s, cloud).await;
+    }
 }
 
 /// Every record with every property.
@@ -221,65 +229,6 @@ async fn assert_same(devices: &mut [&mut Mem], cloud: &Cloud) {
     for s in devices.iter_mut() {
         assert_eq!(records(s).await, want);
     }
-}
-
-#[tokio::test]
-async fn a_restored_server_gets_back_what_it_lost() {
-    for a_first in [true, false] {
-        for snapshots in [false, true] {
-            let cloud = Cloud::new(snapshots);
-            let (mut a, mut b, backup) = t1_t2_t3(&cloud).await;
-            cloud.restore(backup);
-            if a_first {
-                sync(&mut a, &cloud).await;
-                sync(&mut b, &cloud).await;
-            } else {
-                sync(&mut b, &cloud).await;
-                sync(&mut a, &cloud).await;
-            }
-            assert_same(&mut [&mut a, &mut b], &cloud).await;
-            assert_eq!(titles(&a), ["T1", "T2", "T3"]);
-        }
-    }
-}
-
-#[tokio::test]
-async fn an_emptied_account_is_filled_again() {
-    for a_first in [true, false] {
-        let cloud = Cloud::new(true);
-        let (mut a, mut b, _) = t1_t2_t3(&cloud).await;
-        cloud.restore(Held::default());
-        // `b` has nothing to send: it must notice all the same.
-        if a_first {
-            assert_eq!(sync(&mut a, &cloud).await.put_back, 3);
-            assert_eq!(sync(&mut b, &cloud).await.put_back, 0);
-        } else {
-            assert_eq!(sync(&mut b, &cloud).await.put_back, 2);
-            sync(&mut a, &cloud).await;
-        }
-        assert_same(&mut [&mut a, &mut b], &cloud).await;
-        assert_eq!(titles(&a), ["T1", "T2", "T3"]);
-    }
-}
-
-/// TaskChampion sends at most about 1 MB in a version.
-#[tokio::test]
-async fn a_big_upload_stopped_halfway_goes_on() {
-    let cloud = Cloud::new(false);
-    let mut a = open().await;
-    for n in 0..30 {
-        let mut t = task(&format!("T{n}"), &ListKey::MyTasks);
-        t.details = "x".repeat(100_000);
-        a.add_task(t).await.unwrap();
-    }
-    cloud.dies_after(Some(1));
-    assert!(a.sync_own_with(&mut cloud.server(), false).await.is_err());
-    assert_eq!(cloud.backup().versions.len(), 1);
-    cloud.dies_after(None);
-    sync(&mut a, &cloud).await;
-    let mut fresh = open().await;
-    sync(&mut fresh, &cloud).await;
-    assert_eq!(fresh.index().tasks.len(), 30);
 }
 
 fn id_of(s: &Mem, title: &str) -> TaskId {
@@ -342,13 +291,7 @@ async fn changes_after_the_backup_come_back() {
                     sync(&mut b, &cloud).await;
                 }
                 cloud.restore(if emptied { Held::default() } else { backup });
-                if a_first {
-                    sync(&mut a, &cloud).await;
-                    sync(&mut b, &cloud).await;
-                } else {
-                    sync(&mut b, &cloud).await;
-                    sync(&mut a, &cloud).await;
-                }
+                sync_in_turn(&mut a, &mut b, a_first, &cloud).await;
                 assert_same(&mut [&mut a, &mut b], &cloud).await;
                 assert_all_changed(&b, &list);
             }
@@ -375,13 +318,7 @@ async fn the_later_change_wins_whoever_comes_first() {
             sync(&mut a, &cloud).await;
             cloud.restore(backup);
             b.update_task(id, title("from b")).await.unwrap();
-            if a_first {
-                sync(&mut a, &cloud).await;
-                sync(&mut b, &cloud).await;
-            } else {
-                sync(&mut b, &cloud).await;
-                sync(&mut a, &cloud).await;
-            }
+            sync_in_turn(&mut a, &mut b, a_first, &cloud).await;
             assert_same(&mut [&mut a, &mut b], &cloud).await;
             let t = a.index().task(id).unwrap();
             assert_eq!(t.title, if a_later { "from a" } else { "from b" });
@@ -441,13 +378,7 @@ async fn the_same_change_made_again_later_counts() {
             }
         }
         cloud.restore(backup);
-        for s in if b_first {
-            [&mut b, &mut a]
-        } else {
-            [&mut a, &mut b]
-        } {
-            sync(s, &cloud).await;
-        }
+        sync_in_turn(&mut a, &mut b, !b_first, &cloud).await;
         assert_same(&mut [&mut a, &mut b], &cloud).await;
         assert_eq!(b.index().task(id).unwrap().title, "x");
     }
@@ -479,41 +410,271 @@ async fn a_cleared_property_stays_cleared() {
     assert_eq!(b.index().task(id).unwrap().list, ListKey::MyTasks);
 }
 
-/// A task that one device blanked long after it was deleted, and another
-/// un-deleted, keeps its text.
+/// One device brings a deleted task back; another, that hasn't heard of it,
+/// empties it as deleted long ago. It keeps its text, whoever comes first, with
+/// and without a restore.
 #[tokio::test]
-async fn a_blanked_record_doesnt_blank_a_live_one() {
-    let cloud = Cloud::new(false);
-    let (mut a, mut b, _, backup) = four_tasks(&cloud).await;
-    let id = id_of(&a, "delete");
-    at(&mut a, 100);
-    a.delete_task(id).await.unwrap();
-    sync(&mut a, &cloud).await;
-    sync(&mut b, &cloud).await;
-    let all = a.replica.all_task_data().await.unwrap();
-    let later = chrono::Utc::now() + chrono::Duration::days(200);
-    let mut blank = super::blank_old_deleted(&all, later);
-    blank.retain(|op| op.get_uuid() == Some(id.0));
-    assert!(!blank.is_empty());
-    a.replica.commit_operations(blank).await.unwrap();
-    sync(&mut a, &cloud).await;
-
-    let mut ops = taskchampion::Operations::new();
-    let mut data = b.load_data(id.0).await.unwrap().unwrap();
-    let when = chrono::Utc::now() + chrono::Duration::seconds(300);
-    data.update("status", Some("pending".into()), &mut ops);
-    data.update("modified", Some(crate::keys::encode_ts(when)), &mut ops);
-    for op in &mut ops {
-        if let Operation::Update { timestamp, .. } = op {
-            *timestamp = when;
+async fn emptying_meets_a_revive() {
+    for a_first in [true, false] {
+        for restored in [false, true] {
+            let cloud = Cloud::new(false);
+            let (mut a, mut b, _, backup) = four_tasks(&cloud).await;
+            let id = id_of(&a, "delete");
+            at(&mut b, 100);
+            b.delete_task(id).await.unwrap();
+            sync(&mut b, &cloud).await;
+            sync(&mut a, &cloud).await;
+            at(&mut b, 200);
+            assert!(b.undo().await.unwrap());
+            if restored {
+                cloud.restore(backup);
+            }
+            // Two hundred days on, as if opened then.
+            at(&mut a, 200 * 86_400);
+            a.blank_due = true;
+            sync_in_turn(&mut a, &mut b, a_first, &cloud).await;
+            assert_same(&mut [&mut a, &mut b], &cloud).await;
+            assert_eq!(titles(&a), ["complete", "delete", "edit", "move"]);
         }
     }
-    b.replica.commit_operations(ops).await.unwrap();
-    cloud.restore(backup);
+}
+
+/// Emptied only after a sync, which may bring it back.
+#[cfg(feature = "native")]
+#[tokio::test]
+async fn an_old_deleted_task_is_emptied_after_a_sync() {
+    let cloud = Cloud::new(false);
+    let (mut a, mut b, ..) = four_tasks(&cloud).await;
+    let (id, other) = (id_of(&a, "delete"), id_of(&a, "move"));
+    for id in [id, other] {
+        a.delete_task(id).await.unwrap();
+    }
     sync(&mut a, &cloud).await;
     sync(&mut b, &cloud).await;
+    let dir = tempfile::tempdir().unwrap();
+    let open = |dir: std::path::PathBuf| async {
+        let mode = taskchampion::storage::AccessMode::ReadWrite;
+        taskchampion::SqliteStorage::new(dir, mode, true)
+            .await
+            .unwrap()
+    };
+    let path = dir.path().to_path_buf();
+    let mut s = Store::open_bare(open(path.clone()).await, chrono_tz::UTC)
+        .await
+        .unwrap();
+    let old = chrono::Utc::now() - chrono::Duration::days(181);
+    let mut ops = taskchampion::Operations::new();
+    for id in [id, other] {
+        let mut data = a.load_data(id.0).await.unwrap().unwrap();
+        data.update(MODIFIED, Some(crate::keys::encode_ts(old)), &mut ops);
+    }
+    a.replica.commit_operations(ops).await.unwrap();
+    sync(&mut a, &cloud).await;
+    s.sync_own_with(&mut cloud.server(), false).await.unwrap();
+    drop(s);
+    // Another device brings one back meanwhile.
+    b.undo().await.unwrap();
+    let mut ops = b.begin();
+    let mut data = b.load_data(id.0).await.unwrap().unwrap();
+    data.update(STATUS, Some("pending".into()), &mut ops);
+    b.commit(ops).await.unwrap();
+    sync(&mut b, &cloud).await;
+    let mut s = Store::open(open(path).await, chrono_tz::UTC).await.unwrap();
+    let title = |s: &Store<_>, id: TaskId| s.index().task(id).map(|t| t.title.clone());
+    assert_eq!(title(&s, other).as_deref(), Some("move"));
+    s.sync_own_with(&mut cloud.server(), false).await.unwrap();
+    assert_eq!(title(&s, id).as_deref(), Some("delete"));
+    assert_ne!(title(&s, other).as_deref(), Some("move"));
+    // Sent at once, and not something to undo.
+    assert_eq!(s.num_local_operations().await.unwrap(), 0);
+    assert!(!s.undo().await.unwrap());
+}
+
+/// The journal of `a` was lost, or has a hole, or starts midway. What it no
+/// longer knows is read again: its last change still wins over an older one.
+#[tokio::test]
+async fn a_damaged_journal_is_read_again() {
+    for damage in ["none", "lost", "hole", "midway", "end"] {
+        let cloud = Cloud::new(false);
+        let (mut a, mut b, _, backup) = four_tasks(&cloud).await;
+        let id = id_of(&a, "edit");
+        for (seconds, name) in [(150, "y"), (200, "edit")] {
+            at(&mut a, seconds);
+            a.update_task(id, title(name)).await.unwrap();
+            sync(&mut a, &cloud).await;
+        }
+        a.complete(id_of(&a, "complete")).await.unwrap();
+        sync(&mut a, &cloud).await;
+        {
+            let mut entries = a.journal_new();
+            let n = entries.len();
+            match damage {
+                "lost" => entries.clear(),
+                "hole" => drop(entries.drain(n - 3..n - 1)),
+                "midway" => drop(entries.drain(..n - 1)),
+                "end" => drop(entries.pop()),
+                _ => {}
+            }
+        }
+        // As when it is opened again.
+        a.noted_to = None;
+        sync(&mut a, &cloud).await;
+        at(&mut b, 100);
+        b.update_task(id, title("older")).await.unwrap();
+        cloud.restore(backup);
+        sync_in_turn(&mut a, &mut b, false, &cloud).await;
+        assert_same(&mut [&mut a, &mut b], &cloud).await;
+        assert_eq!(b.index().task(id).unwrap().title, "edit", "{damage}");
+    }
+}
+
+/// Before the versions are read again, a value that the server had before its
+/// own is the older one, though the record was changed later.
+#[tokio::test]
+async fn an_unknown_time_gives_way_to_what_replaced_it() {
+    let cloud = Cloud::new(false);
+    let (mut a, mut b, _, backup) = four_tasks(&cloud).await;
+    let id = id_of(&a, "edit");
+    at(&mut a, 200);
+    let star = TaskPatch {
+        starred: Some(true),
+        ..Default::default()
+    };
+    a.update_task(id, star).await.unwrap();
+    sync(&mut a, &cloud).await;
+    a.journal_new().clear();
+    a.noted_to = None;
+    cloud.restore(backup);
+    at(&mut b, 100);
+    b.update_task(id, title("by b")).await.unwrap();
+    sync(&mut b, &cloud).await;
+    sync(&mut a, &cloud).await;
     assert_same(&mut [&mut a, &mut b], &cloud).await;
-    assert_eq!(titles(&a), ["complete", "delete", "edit", "move"]);
+    let task = a.index().task(id).unwrap();
+    assert_eq!(
+        (task.title.as_str(), task.starred_at.is_some()),
+        ("by b", true)
+    );
+}
+
+/// The key was replaced after the backup, which has the account under the old
+/// one: what was made under the new key comes along, whoever is first, and what
+/// was deleted in between stays deleted.
+#[tokio::test]
+async fn a_key_replaced_after_the_backup() {
+    for a_first in [true, false] {
+        for emptied in [false, true] {
+            let (old, new) = (Some(Uuid::from_u128(1)), Some(Uuid::from_u128(2)));
+            let cloud = Cloud::new(false);
+            let (mut a, mut b, _, backup) = four_tasks(&cloud).await;
+            for e in a.journal_new().iter_mut() {
+                e.account = old;
+            }
+            a.syncs_with(old);
+            at(&mut a, 60);
+            a.delete_task(id_of(&a, "delete")).await.unwrap();
+            a.add_task(task("T2", &ListKey::MyTasks)).await.unwrap();
+            sync(&mut a, &cloud).await;
+            // As a key replacement does it: an upload of what isn't deleted,
+            // which this device then takes.
+            let renewed = Cloud::new(true);
+            let mut up = open().await;
+            let mut live = a.export_all().await.unwrap();
+            live.retain(|(_, p)| p.get(STATUS).map(String::as_str) != Some("deleted"));
+            at(&mut up, 70);
+            up.import_as_new(live).await.unwrap();
+            sync(&mut up, &renewed).await;
+            let known = a.journal_new().clone();
+            let mut a = open().await;
+            *a.journal_new() = known;
+            a.syncs_with(new);
+            at(&mut a, 80);
+            sync(&mut a, &renewed).await;
+            let known = a.accounts().await.unwrap();
+            assert_eq!(known, HashSet::from([old.unwrap(), new.unwrap()]));
+            a.add_task(task("T3", &ListKey::MyTasks)).await.unwrap();
+            sync(&mut a, &renewed).await;
+
+            at(&mut b, 90);
+            b.add_task(task("from b", &ListKey::MyTasks)).await.unwrap();
+            cloud.restore(if emptied { Held::default() } else { backup });
+            a.syncs_with(old);
+            sync_in_turn(&mut a, &mut b, a_first, &cloud).await;
+            assert_same(&mut [&mut a, &mut b], &cloud).await;
+            let mut want = vec!["T2", "T3", "complete", "edit", "from b", "move"];
+            if emptied && a_first {
+                // `b` never heard of the deletion, and brings it after `a` was here.
+                want.insert(3, "delete");
+            }
+            assert_eq!(titles(&a), want, "{a_first} {emptied}");
+        }
+    }
+}
+
+/// Another device's upload arrives between the combining and the sending.
+#[tokio::test]
+async fn the_server_changes_meanwhile() {
+    let cloud = Cloud::new(false);
+    let (mut a, mut b, backup) = t1_t2_t3(&cloud).await;
+    b.add_task(task("from b", &ListKey::MyTasks)).await.unwrap();
+    cloud.restore(backup.clone());
+    let other = Cloud::new(false);
+    other.restore(backup);
+    sync(&mut b, &other).await;
+    cloud.0.borrow_mut().meanwhile = Some(other.backup());
+    sync(&mut a, &cloud).await;
+    // Nothing to undo: it was worked out from other values.
+    let before = records(&mut a).await;
+    assert!(!a.undo().await.unwrap());
+    assert_eq!(records(&mut a).await, before);
+    assert_same(&mut [&mut a, &mut b], &cloud).await;
+    assert_eq!(titles(&a), ["T1", "T2", "T3", "from b"]);
+}
+
+/// Two changes at the very same time: one of them, and the same everywhere.
+#[tokio::test]
+async fn equal_times_agree() {
+    for a_first in [true, false] {
+        let cloud = Cloud::new(false);
+        let (mut a, mut b, _, backup) = four_tasks(&cloud).await;
+        let id = id_of(&a, "edit");
+        let when = chrono::Utc::now() + chrono::Duration::seconds(50);
+        for (s, name) in [(&mut a, "from a"), (&mut b, "from b")] {
+            let mut ops = taskchampion::Operations::new();
+            let mut data = s.load_data(id.0).await.unwrap().unwrap();
+            data.update("description", Some(name.into()), &mut ops);
+            if let Operation::Update { timestamp, .. } = &mut ops[0] {
+                *timestamp = when;
+            }
+            s.replica.commit_operations(ops).await.unwrap();
+        }
+        sync(&mut a, &cloud).await;
+        cloud.restore(backup);
+        sync_in_turn(&mut a, &mut b, a_first, &cloud).await;
+        assert_same(&mut [&mut a, &mut b], &cloud).await;
+        assert!(titles(&a).iter().any(|t| t.starts_with("from ")));
+    }
+}
+
+/// Versions that lead back to an earlier one end the read, not loop.
+#[tokio::test]
+async fn a_history_that_goes_round_is_refused() {
+    let cloud = Cloud::new(false);
+    let (mut a, ..) = t1_t2_t3(&cloud).await;
+    let mut held = cloud.backup();
+    let (first, last) = (held.versions[0].0, held.versions[1].0);
+    held.versions
+        .push((first, last, held.versions[0].2.clone()));
+    cloud.restore(held);
+    a.unsynced_and_base().await.unwrap();
+    let e = crate::restore::fetch(&mut *cloud.server())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(e.kind(), "corrupt");
+    let to = (Uuid::nil(), Uuid::from_u128(5));
+    let e = crate::restore::fetch_earlier(&mut *cloud.server(), to, 9).await;
+    assert_eq!(e.err().unwrap().kind(), "corrupt");
 }
 
 /// A device that got everything from a snapshot has no history of its own.
@@ -567,13 +728,18 @@ async fn lists_and_settings_come_back() {
     assert_eq!(titles(&a), ["new"]);
 }
 
-/// Stopped at each request of the sync that puts things back.
+/// Stopped at each request of the sync that puts things back, or of the first
+/// upload there is: the next one goes on. TaskChampion sends at most about 1 MB
+/// in a version.
 #[tokio::test]
 async fn stopped_halfway_it_goes_on() {
-    for big in [false, true] {
-        for stop in 0..3 {
+    for (big, first) in [(false, false), (true, false), (true, true)] {
+        for stop in 0..4 {
             let cloud = Cloud::new(true);
             let (mut a, mut b, _) = t1_t2_t3(&cloud).await;
+            if first {
+                (a, b) = (open().await, open().await);
+            }
             if big {
                 for n in 0..30 {
                     let mut t = task(&format!("big {n}"), &ListKey::MyTasks);
@@ -584,18 +750,26 @@ async fn stopped_halfway_it_goes_on() {
             cloud.restore(Held::default());
             cloud.dies_after(Some(stop));
             let out = a.sync_own_with(&mut cloud.server(), false).await;
-            assert_eq!(out.is_err(), stop == 0 || big, "{stop} {big}: {out:?}");
+            assert_eq!(out.is_err(), stop == 0 || big, "{stop} {big}");
+            // Velvet itself never goes on midway.
+            let held = cloud.backup();
+            assert!(held.versions.first().is_none_or(|v| v.1.is_nil()));
             let before = titles(&a);
             if stop > 0 && !big {
                 assert_eq!(out.unwrap().put_back, 3);
             }
             cloud.dies_after(None);
-            // Another device fills in what it has meanwhile.
-            sync(&mut b, &cloud).await;
+            // Another device fills in what it has meanwhile. It has nothing to
+            // send, and must notice all the same.
+            let filled = sync(&mut b, &cloud).await.put_back;
+            if !big {
+                assert_eq!(filled, if stop == 0 { 2 } else { 0 });
+            }
             sync(&mut a, &cloud).await;
             assert_same(&mut [&mut a, &mut b], &cloud).await;
             assert_eq!(titles(&a), before);
-            assert_eq!(titles(&a).len(), if big { 33 } else { 3 });
+            let count = 3 * usize::from(!first) + 30 * usize::from(big);
+            assert_eq!(titles(&a).len(), count);
         }
     }
 }
@@ -612,7 +786,7 @@ async fn a_change_made_meanwhile_isnt_lost() {
         let with = super::tap::Combine {
             base,
             unsynced,
-            versions: vec![],
+            entry: Default::default(),
             give: vec![],
         };
         *a.seen.combine.lock().unwrap() = Some(with);
@@ -635,127 +809,6 @@ async fn an_idle_sync_is_one_request() {
     let out = sync(&mut a, &cloud).await;
     assert!(!out.sent && !out.changed);
     assert_eq!(cloud.0.borrow().requests, 1);
-}
-
-/// Another account is never combined with: that is for a join to ask.
-#[tokio::test]
-async fn an_ordinary_sync_still_refuses() {
-    let cloud = Cloud::new(false);
-    let (mut a, _, backup) = t1_t2_t3(&cloud).await;
-    let before = records(&mut a).await;
-    for (held, kind) in [
-        (backup, "history_mismatch"),
-        (Held::default(), "unknown_account"),
-    ] {
-        cloud.restore(held.clone());
-        let e = a.sync_with(&mut cloud.server(), false).await.unwrap_err();
-        assert_eq!(e.kind(), kind);
-        assert_eq!(cloud.backup().versions.len(), held.versions.len());
-        assert_eq!(records(&mut a).await, before);
-    }
-}
-
-// ---- a history whose start is missing: Taskwarrior goes on after the
-// account's copy is gone, from the version it had ----
-
-/// `tw` adds "from tw" to an emptied account, as Taskwarrior does.
-async fn goes_on_midway(tw: &mut Mem, cloud: &Cloud, snapshot: bool) {
-    cloud.restore(Held::default());
-    cloud.0.borrow_mut().snapshots = snapshot;
-    tw.add_task(task("from tw", &ListKey::MyTasks))
-        .await
-        .unwrap();
-    let mut raw: Box<dyn Server> = Box::new(cloud.clone());
-    tw.replica.sync(&mut raw, false).await.unwrap();
-    let held = cloud.backup();
-    assert!(!held.versions[0].1.is_nil());
-    assert_eq!(held.snapshot.is_some(), snapshot);
-    cloud.0.borrow_mut().snapshots = true;
-}
-
-#[tokio::test]
-async fn a_device_comes_back_after_taskwarrior_went_on() {
-    for snapshot in [true, false] {
-        let cloud = Cloud::new(false);
-        let (mut a, mut tw, _) = t1_t2_t3(&cloud).await;
-        goes_on_midway(&mut tw, &cloud, snapshot).await;
-        assert_eq!(sync(&mut a, &cloud).await.put_back > 0, !snapshot);
-        // From here on a new device gets everything.
-        assert!(cloud.backup().snapshot.is_some());
-        assert_same(&mut [&mut a, &mut tw], &cloud).await;
-        assert_eq!(titles(&a), ["T1", "T2", "T3", "from tw"]);
-    }
-}
-
-/// Another base than Taskwarrior's: this device is ahead of it, or behind.
-#[tokio::test]
-async fn a_device_with_another_base_comes_back() {
-    for snapshot in [true, false] {
-        for ahead in [true, false] {
-            let cloud = Cloud::new(false);
-            let (mut a, mut tw, _) = t1_t2_t3(&cloud).await;
-            let id = id_of(&a, "T1");
-            let last = if ahead { &mut a } else { &mut tw };
-            at(last, 100);
-            last.update_task(id, title("T1, later")).await.unwrap();
-            sync(last, &cloud).await;
-            goes_on_midway(&mut tw, &cloud, snapshot).await;
-            let out = a.sync_own_with(&mut cloud.server(), false).await;
-            if !snapshot && !ahead {
-                // What is missing is known only to Taskwarrior.
-                let e = out.unwrap_err();
-                assert!(crate::sync::is_incomplete(&e), "{e}");
-                assert!(titles(&a).contains(&"T3".to_string()));
-                // Its next change brings the snapshot, and all is well.
-                tw.delete_task(id_of(&tw, "from tw")).await.unwrap();
-                tw.add_task(task("from tw", &ListKey::MyTasks))
-                    .await
-                    .unwrap();
-                let mut raw: Box<dyn Server> = Box::new(cloud.clone());
-                tw.replica.sync(&mut raw, false).await.unwrap();
-                sync(&mut a, &cloud).await;
-            } else {
-                out.unwrap();
-            }
-            assert_same(&mut [&mut a, &mut tw], &cloud).await;
-            assert_eq!(titles(&a), ["T1, later", "T2", "T3", "from tw"]);
-        }
-    }
-}
-
-#[tokio::test]
-async fn a_new_device_doesnt_take_part_of_an_account_for_all_of_it() {
-    let cloud = Cloud::new(false);
-    let (_, mut tw, _) = t1_t2_t3(&cloud).await;
-    goes_on_midway(&mut tw, &cloud, false).await;
-    let mut n = open().await;
-    for own in [false, true] {
-        let e = match own {
-            false => n.sync_with(&mut cloud.server(), false).await,
-            true => n.sync_own_with(&mut cloud.server(), false).await,
-        };
-        assert!(crate::sync::is_incomplete(&e.unwrap_err()));
-        assert!(n.index().tasks.is_empty());
-    }
-}
-
-/// Velvet itself never goes on midway, wherever it is stopped.
-#[tokio::test]
-async fn velvet_always_starts_from_the_start() {
-    for stop in 0..4 {
-        let cloud = Cloud::new(true);
-        let (mut a, ..) = t1_t2_t3(&cloud).await;
-        for n in 0..30 {
-            let mut t = task(&format!("big {n}"), &ListKey::MyTasks);
-            t.details = "x".repeat(100_000);
-            a.add_task(t).await.unwrap();
-        }
-        cloud.restore(Held::default());
-        cloud.dies_after(Some(stop));
-        let _ = a.sync_own_with(&mut cloud.server(), false).await;
-        let held = cloud.backup();
-        assert!(held.versions.first().is_none_or(|v| v.1.is_nil()));
-    }
 }
 
 /// Another device's upload comes between the parts of a big one.
@@ -798,34 +851,35 @@ impl Dice {
     }
 }
 
-/// Every change made anywhere, in the order of the clock.
-#[derive(Default)]
-struct Ledger(HashMap<(TaskId, &'static str), Vec<String>>);
+/// The last change made to each property anywhere, by the clock.
+type Ledger = HashMap<(Uuid, String), (chrono::DateTime<chrono::Utc>, Option<String>)>;
 
-impl Ledger {
-    fn note(&mut self, s: &Mem, id: TaskId, before: Option<[(&'static str, String); 3]>) {
-        let now = fields(s, id);
-        for (n, (field, value)) in now.into_iter().enumerate() {
-            if before.as_ref().is_none_or(|b| b[n].1 != value) {
-                self.0.entry((id, field)).or_default().push(value);
+/// Adds what `s` changed and hasn't sent.
+async fn note(s: &mut Mem, ledger: &mut Ledger) {
+    for op in s.unsynced_operations().await.unwrap() {
+        if let Operation::Update {
+            uuid,
+            property,
+            value,
+            timestamp,
+            ..
+        } = op
+            && property != MODIFIED
+        {
+            let last = ledger.entry((uuid, property)).or_default();
+            if timestamp >= last.0 {
+                *last = (timestamp, value);
             }
         }
     }
 }
 
-fn fields(s: &Mem, id: TaskId) -> [(&'static str, String); 3] {
-    let t = s.index().task(id).unwrap();
-    [
-        ("title", t.title.clone()),
-        ("status", format!("{:?}", t.status)),
-        ("list", format!("{:?}", t.list)),
-    ]
-}
+type Drops = HashSet<(Uuid, String)>;
 
-/// The fields whose change on this device its next sync drops, with its time:
-/// TaskChampion does so when another device's change to the same value arrives
-/// by an ordinary sync.
-async fn note_drops(s: &mut Mem, cloud: &Cloud, drops: &mut HashSet<(TaskId, &'static str)>) {
+/// The properties whose change on this device its next sync drops, with its
+/// time: TaskChampion does so when another device's change to the same value
+/// arrives by an ordinary sync (its next release doesn't).
+async fn note_drops(s: &mut Mem, cloud: &Cloud, drops: &mut Drops) {
     let (unsynced, base) = s.unsynced_and_base().await.unwrap();
     let held = cloud.backup().versions;
     let new = match held.iter().position(|(id, _, _)| *id == base) {
@@ -837,52 +891,86 @@ async fn note_drops(s: &mut Mem, cloud: &Cloud, drops: &mut HashSet<(TaskId, &'s
     for (_, _, segment) in new {
         let v: serde_json::Value = serde_json::from_slice(segment).unwrap();
         for op in v["operations"].as_array().unwrap() {
-            let u = &op["Update"];
-            arrive.insert((
-                u["uuid"].to_string(),
-                u["property"].to_string(),
-                u["value"].to_string(),
-            ));
+            let of = |key: &str| op["Update"][key].as_str().map(String::from);
+            arrive.insert((of("uuid"), of("property"), of("value")));
         }
     }
     for op in unsynced {
-        let Operation::Update {
+        if let Operation::Update {
             uuid,
             property,
             value,
             ..
         } = op
-        else {
-            continue;
-        };
-        let json = |v: serde_json::Value| v.to_string();
-        let key = (
-            json(serde_json::json!(uuid)),
-            json(serde_json::json!(property)),
-            json(serde_json::json!(value)),
-        );
-        let field = match &*property {
-            "description" => "title",
-            "status" => "status",
-            "project" => "list",
-            _ => continue,
-        };
-        if arrive.contains(&key) {
-            drops.insert((TaskId(uuid), field));
+            && arrive.contains(&(Some(uuid.to_string()), Some(property.clone()), value))
+        {
+            drops.insert((uuid, property));
         }
     }
 }
 
-/// Returns how many deleted tasks came back, with snapshots.
-async fn one_run(seed: u64, snapshots: bool) -> usize {
+/// One change of any kind to a task from the dice.
+async fn change(s: &mut Mem, dice: &mut Dice, step: usize, work: &ListKey) {
+    let mut ids: Vec<TaskId> = s.index().tasks.keys().copied().collect();
+    ids.sort_by_key(|id| id.0);
+    let some = |dice: &mut Dice| (!ids.is_empty()).then(|| ids[dice.roll(ids.len())]);
+    let list = [ListKey::MyTasks, work.clone()][dice.roll(2)].clone();
+    let what = dice.roll(12);
+    if what < 4 {
+        let mut new = task(&format!("new at {step}"), &list);
+        match what {
+            // A subtask, if there is a task that can have one.
+            2 => new.parent = some(dice),
+            3 => {
+                new.when = Some(crate::model::When::AllDay(crate::test_support::today()));
+                new.repeat = Some(RepeatRule {
+                    freq: Freq::Daily,
+                    interval: 1,
+                    weekdays: vec![],
+                    monthly: None,
+                    end: RepeatEnd::Never,
+                });
+            }
+            _ => {}
+        }
+        // From the dice too, so that a seed repeats a run exactly.
+        let id = TaskId(Uuid::from_u64_pair(dice.0, step as u64));
+        let _ = s.add_task_as(id, new).await;
+        return;
+    }
+    let Some(id) = some(dice) else { return };
+    // Some are refused, such as a change to a deleted task.
+    let _ = match what {
+        4..7 => {
+            s.update_task(id, title(&format!("changed at {step}")))
+                .await
+        }
+        7 => s.complete(id).await.map(|_| ()),
+        8 => s.uncomplete(id).await,
+        9 => s.delete_task(id).await,
+        _ => {
+            // To the other list, to the top, after another one, or under one.
+            let after = some(dice).filter(|_| dice.roll(2) == 0);
+            let parent = some(dice).filter(|_| dice.roll(4) == 0);
+            let to = MoveTo {
+                list,
+                parent,
+                after,
+            };
+            s.move_task(id, to).await
+        }
+    };
+}
+
+async fn one_run(seed: u64, snapshots: bool) {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let cloud = Cloud::new(snapshots);
     let mut ledger = Ledger::default();
-    let mut drops = HashSet::new();
+    let mut drops = Drops::new();
     let mut devices = vec![open().await, open().await, open().await];
     let work = devices[0].create_list("Work").await.unwrap();
-    sync(&mut devices[0], &cloud).await;
-    for s in &mut devices[1..] {
+    note(&mut devices[0], &mut ledger).await;
+    for s in &mut devices {
         sync(s, &cloud).await;
     }
     let mut backup = cloud.backup();
@@ -898,54 +986,17 @@ async fn one_run(seed: u64, snapshots: bool) -> usize {
         }
         let n = dice.roll(devices.len());
         let s = &mut devices[n];
-        at(s, step * 10);
-        let ids: Vec<TaskId> = {
-            let mut ids: Vec<TaskId> = s.index().tasks.keys().copied().collect();
-            ids.sort_by_key(|id| id.0);
-            ids
-        };
+        at(s, step as i64 * 10);
         match dice.roll(16) {
-            0..3 => {
-                let list = [ListKey::MyTasks, work.clone()][dice.roll(2)].clone();
-                // From the dice too, so that a seed repeats a run exactly.
-                let id = TaskId(Uuid::from_u64_pair(dice.0, step as u64));
-                let new = task(&format!("new at {step}"), &list);
-                s.add_task_as(id, new).await.unwrap();
-                ledger.note(s, id, None);
-            }
-            what @ 3..10 if !ids.is_empty() => {
-                let id = ids[dice.roll(ids.len())];
-                let before = fields(s, id);
-                let t = s.index().task(id).unwrap().clone();
-                if t.status == TaskStatus::Deleted {
-                    continue;
-                }
-                let _ = match what {
-                    3..6 => {
-                        s.update_task(id, title(&format!("changed at {step}")))
-                            .await
-                    }
-                    6 => s.complete(id).await.map(|_| ()),
-                    7 => s.uncomplete(id).await,
-                    8 => s.delete_task(id).await,
-                    _ => {
-                        let list = match t.list == work {
-                            true => ListKey::MyTasks,
-                            false => work.clone(),
-                        };
-                        let to = MoveTo {
-                            list,
-                            parent: None,
-                            after: None,
-                        };
-                        s.move_task(id, to).await
-                    }
-                };
-                ledger.note(s, id, Some(before));
+            0..10 => {
+                change(s, &mut dice, step, &work).await;
+                note(s, &mut ledger).await;
             }
             10..13 => {
                 note_drops(s, &cloud, &mut drops).await;
                 sync(s, &cloud).await;
+                // It may end a series of repeats.
+                note(s, &mut ledger).await;
             }
             13 => {
                 // Stopped, before the server got it or before the answer.
@@ -955,6 +1006,7 @@ async fn one_run(seed: u64, snapshots: bool) -> usize {
                 let _ = s.sync_own_with(&mut cloud.server(), false).await;
                 cloud.dies_after(None);
                 cloud.0.borrow_mut().loses_answer = false;
+                note(s, &mut ledger).await;
             }
             14 if dice.roll(2) == 0 => backup = cloud.backup(),
             15 if step > 15 && disasters < 3 && dice.roll(3) == 0 => {
@@ -972,12 +1024,13 @@ async fn one_run(seed: u64, snapshots: bool) -> usize {
         0 => Held::default(),
         _ => backup,
     });
-    for _ in 0..2 {
+    for _ in 0..4 {
         let mut order: Vec<usize> = (0..devices.len()).collect();
         while !order.is_empty() {
             let n = order.swap_remove(dice.roll(order.len()));
             note_drops(&mut devices[n], &cloud, &mut drops).await;
             sync(&mut devices[n], &cloud).await;
+            note(&mut devices[n], &mut ledger).await;
         }
     }
     let mut fresh = open().await;
@@ -986,40 +1039,28 @@ async fn one_run(seed: u64, snapshots: bool) -> usize {
     for (n, s) in devices.iter_mut().enumerate() {
         assert_eq!(records(s).await, want, "seed {seed}: device {n} differs");
     }
-    let mut back = 0;
-    for ((id, field), values) in &ledger.0 {
-        let Some(_) = fresh.index().task(*id) else {
-            panic!("seed {seed}: {values:?} is lost");
+    for ((uuid, property), (_, last)) in &ledger {
+        let Some(got) = want.get(uuid) else {
+            panic!("seed {seed}, snapshots {snapshots}: {uuid} is lost");
         };
-        let got = fields(&fresh, *id);
-        let got = &got.iter().find(|(f, _)| f == field).unwrap().1;
-        let last = values.last().unwrap();
-        if !snapshots && !drops.contains(&(*id, *field)) {
-            assert_eq!(got, last, "seed {seed}: {field} of {values:?}");
-        } else {
-            assert!(values.contains(got), "seed {seed}: {field} of {values:?}");
+        let got = got.get(property);
+        if got != last.as_ref() && !drops.contains(&(*uuid, property.clone())) {
+            panic!(
+                "seed {seed}, snapshots {snapshots}: {property} of {uuid}: {got:?}, not {last:?}"
+            );
         }
-        back += usize::from(snapshots && *field == "status" && last == "Deleted" && got != last);
     }
-    back
 }
 
 /// Devices edit, sync, stop halfway and come back in any order, to a server
 /// that lost some or all it had: they end up the same, with every task, and
-/// with the last change made to each.
+/// with the last change made to each property.
 #[tokio::test]
 async fn nothing_is_lost_at_random() {
-    let seeds: Option<u64> = std::env::var("VELVET_RESTORE_SEEDS")
-        .ok()
-        .and_then(|s| s.parse().ok());
-    let seeds = seeds.unwrap_or(300);
-    let mut back = 0;
-    for seed in 1..=seeds {
+    let from = |name: &str, or: u64| std::env::var(name).map_or(or, |s| s.parse().unwrap());
+    let first = from("VELVET_RESTORE_FROM", 1);
+    for seed in first..first + from("VELVET_RESTORE_SEEDS", 300) {
         one_run(seed, false).await;
-        back += one_run(seed, true).await;
+        one_run(seed, true).await;
     }
-    // A device that started from a snapshot doesn't know when each property
-    // was changed, only when the record was. Then a deletion can look older
-    // than it is.
-    assert!(back * 100 <= seeds as usize, "{back} of {seeds}");
 }

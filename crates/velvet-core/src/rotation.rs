@@ -235,7 +235,8 @@ async fn prepare_inner<H: Http>(
         }
         let key = EncryptionKey::generate();
         let cfg = SyncConfig::session(&api.server, session, pending, &key, KeyFormat::Raw, false);
-        copy.upload_to_server(cfg).await.map_err(up)?;
+        let before = vec![old.client_id];
+        copy.upload_copy(cfg, before, false).await.map_err(up)?;
         Ok(key)
     }
     .await;
@@ -259,6 +260,45 @@ async fn prepare_inner<H: Http>(
                 dropped_earlier,
             })
         }
+    }
+}
+
+/// The server was restored from a backup that has the account under a client id
+/// from before its key was replaced ([`Engine::knows_account`]). Puts it back
+/// under this device's key (`cfg` has that key and that id): uploads all that
+/// this device has, with the times it was changed at and what was deleted,
+/// under a new client id, and moves the account there. The server's copy isn't read, as only the old key
+/// opens it, and is older than the key; what other devices added to it since,
+/// they put back themselves when they sign in again ([`crate::restore`]).
+///
+/// `current` is the client id this device had the account under. Returns the
+/// new one, for a join. This device isn't changed: whatever fails, signing in
+/// again starts over or, if the answer to the commit was lost, finds it done.
+pub async fn put_back<H: Http>(
+    engine: &Engine,
+    api: &AccountApi<H>,
+    session: &Session,
+    password: &str,
+    cfg: &SyncConfig,
+    current: Uuid,
+) -> Result<(Uuid, KeyFormat)> {
+    let old = cfg.client_id;
+    let id = api.rotate_begin(session, password).await?;
+    let new = SyncConfig {
+        client_id: id,
+        ..cfg.clone()
+    };
+    if let Err(e) = engine.upload_copy(new, vec![old, current], true).await {
+        // Refused when another device began to do the same meanwhile: an abort
+        // would drop its upload.
+        if !matches!(e, VelvetError::SyncRejected(_)) {
+            let _ = api.rotate_abort(session, password).await;
+        }
+        return Err(e);
+    }
+    match commit_to(api, session, password, id, old).await {
+        Committed::Done(format) => Ok((id, format)),
+        Committed::Dropped(e) | Committed::Unknown(e) => Err(e),
     }
 }
 
@@ -292,18 +332,29 @@ pub async fn commit<H: Http>(
     password: &str,
     pending: &PendingKey,
 ) -> Committed {
+    let (id, old) = (pending.client_id, pending.old_client_id);
+    commit_to(api, session, password, id, old).await
+}
+
+async fn commit_to<H: Http>(
+    api: &AccountApi<H>,
+    session: &Session,
+    password: &str,
+    pending: Uuid,
+    old: Uuid,
+) -> Committed {
     let e = match api.rotate_commit(session, password).await {
-        Ok((id, format)) if id == pending.client_id => return Committed::Done(format),
+        Ok((id, format)) if id == pending => return Committed::Done(format),
         Ok(_) => return Committed::Unknown(VelvetError::InvalidInput(OTHER_CLIENT_ID.into())),
         Err(e) => e,
     };
-    let aborted = api.rotate_abort(session, password).await.is_ok();
+    // Without a rotation of this device there is no commit in flight, and an
+    // abort would drop another device's.
+    let none = matches!(&e, VelvetError::Account { code, .. } if code == "no_rotation");
+    let aborted = none || api.rotate_abort(session, password).await.is_ok();
     let me = api.me(session).await;
     let now = me.as_ref().ok().map(|m| m.client_id);
-    match (
-        pending_outcome(pending.client_id, pending.old_client_id, aborted, now),
-        me,
-    ) {
+    match (pending_outcome(pending, old, aborted, now), me) {
         (PendingOutcome::Adopt, Ok(m)) => match KeyFormat::from_u8(m.key_format) {
             Ok(format) => Committed::Done(format),
             Err(bad) => Committed::Unknown(bad),

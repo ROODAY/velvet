@@ -28,15 +28,13 @@ fn js_err(e: VelvetError) -> JsError {
 /// The `{"kind", "message"}` body of an error, plus a `code` the worker
 /// tells refusals apart by: the server's on an `account` error (wrong
 /// credentials, a disabled account, a non-Velvet answer), and `other_tasks`,
-/// `no_tasks` or `choose_join` for the core's rejoin and join refusals, and
-/// `incomplete` when the server has only part of the account's tasks.
+/// `no_tasks` or `choose_join` for the core's rejoin and join refusals.
 fn error_body(e: &VelvetError) -> serde_json::Value {
     let mut body = serde_json::json!({"kind": e.kind(), "message": e.to_string()});
     let code = match e {
         VelvetError::Account { code, .. } => Some(code.as_str()),
         e if velvet_core::rejoin::is_other_tasks(e) => Some("other_tasks"),
         e if velvet_core::rejoin::is_no_tasks(e) => Some("no_tasks"),
-        e if velvet_core::sync::is_incomplete(e) => Some("incomplete"),
         e if velvet_core::engine::is_choose_join(e) => Some("choose_join"),
         _ => None,
     };
@@ -300,6 +298,14 @@ impl VelvetWasm {
         to_json(&self.engine.check_join(c.sync, last).await.map_err(js_err)?)
     }
 
+    /// Whether this device had the account under `client_id`, now or before its
+    /// key was replaced.
+    #[wasm_bindgen(js_name = knowsAccount)]
+    pub async fn knows_account(&self, client_id: String) -> Res<bool> {
+        let id = last_client(Some(client_id))?.unwrap_or_default();
+        self.engine.knows_account(id).await.map_err(js_err)
+    }
+
     /// `join` through a session; `mode` also takes "Rejoin". Returns
     /// `{"changed": bool, "put_back": n}`.
     #[wasm_bindgen(js_name = joinSession)]
@@ -347,6 +353,34 @@ impl VelvetWasm {
             .map_err(|e| js_err(VelvetError::Corrupt(e.to_string())))?;
         Ok(
             serde_json::json!({"pending": pending, "dropped_earlier": p.dropped_earlier})
+                .to_string(),
+        )
+    }
+
+    /// Puts the account back under this device's key (velvet-core's
+    /// `rotation::put_back`): `{"client_id": uuid, "key_format": n}`.
+    #[wasm_bindgen(js_name = putBack)]
+    pub async fn put_back(
+        &self,
+        cfg_json: String,
+        password: String,
+        current: String,
+    ) -> Res<String> {
+        let c = account::session_config(&cfg_json)?;
+        let api = account::api(&c.server);
+        let current = last_client(Some(current))?.unwrap_or_default();
+        let (id, format) = velvet_core::rotation::put_back(
+            &self.engine,
+            &api,
+            &c.session,
+            &password,
+            &c.sync,
+            current,
+        )
+        .await
+        .map_err(js_err)?;
+        Ok(
+            serde_json::json!({"client_id": id, "key_format": account::format_number(format)})
                 .to_string(),
         )
     }
@@ -437,8 +471,6 @@ mod tests {
         assert_eq!(code(other).as_deref(), Some("other_tasks"));
         let none = VelvetError::InvalidInput(velvet_core::rejoin::NO_TASKS.into());
         assert_eq!(code(none).as_deref(), Some("no_tasks"));
-        let part = VelvetError::HistoryMismatch(velvet_core::sync::INCOMPLETE.into());
-        assert_eq!(code(part).as_deref(), Some("incomplete"));
         let choose = VelvetError::InvalidInput(velvet_core::engine::CHOOSE_JOIN.into());
         assert_eq!(code(choose).as_deref(), Some("choose_join"));
         let account = VelvetError::Account {

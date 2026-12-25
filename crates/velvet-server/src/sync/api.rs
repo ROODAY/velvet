@@ -88,11 +88,6 @@ struct SnapshotVersion {
     version_id: VersionId,
 }
 
-/// Asked for as a parent, this stands for whatever the first version's parent
-/// is. An account's history can start with a version that has one: when the
-/// synced copy is gone, Taskwarrior goes on from the version it had.
-const FIRST_VERSION: VersionId = Uuid::max();
-
 /// The endpoints, relative to where they are mounted.
 pub(crate) fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -160,6 +155,16 @@ async fn add_version(
     let core = state.clone();
     let result = on_core_holding((budget, writes), move || async move {
         let server = &core.sync;
+        if parent_version_id != NIL_VERSION_ID {
+            // An account's history starts from nothing. When the synced copy is
+            // gone, Taskwarrior would go on from the version it had, and no
+            // other device could get what came before.
+            let client = server.txn(client_id).await?.get_client().await?;
+            if client.is_none_or(|c| c.latest_version_id == NIL_VERSION_ID) {
+                let nil = AddVersionResult::ExpectedParentVersion(NIL_VERSION_ID);
+                return Ok((nil, SnapshotUrgency::None));
+            }
+        }
         loop {
             return match server
                 .add_version(client_id, parent_version_id, body.to_vec())
@@ -216,8 +221,7 @@ async fn add_version(
 
 /// `GET /v1/client/get-child-version/{parent}`: `200` with the segment and
 /// both id headers; `404` if there is no such child (or no such client);
-/// `410` if the parent is gone. [`FIRST_VERSION`] gets the first version, if
-/// its parent isn't nil.
+/// `410` if the parent is gone.
 async fn get_child_version(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
@@ -225,12 +229,9 @@ async fn get_child_version(
 ) -> Response {
     let core = state.clone();
     let result = on_core(move || async move {
-        let parent = match parent_version_id {
-            FIRST_VERSION => core.sync_storage.first_parent(client_id)?,
-            id => Some(id),
-        };
-        let parent = parent.unwrap_or(FIRST_VERSION);
-        core.sync.get_child_version(client_id, parent).await
+        core.sync
+            .get_child_version(client_id, parent_version_id)
+            .await
     })
     .await;
     match result {
@@ -336,10 +337,7 @@ async fn get_snapshot(
 }
 
 /// `GET /v1/client/latest-version-id`: `200` with the id in `X-Version-Id`, nil
-/// when the account has no versions. `410` when it has only the end of a
-/// history: the first version goes on from another, and there is no snapshot. A
-/// new device can't get everything from that, and one that has it all fills it
-/// in.
+/// when the account has no versions.
 async fn latest_version_id(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
@@ -347,18 +345,11 @@ async fn latest_version_id(
     let core = state.clone();
     let result = on_core(move || async move {
         let client = core.sync.txn(client_id).await?.get_client().await?;
-        let Some(client) = client else {
-            return Ok(Some(NIL_VERSION_ID));
-        };
-        let whole = client.snapshot.is_some()
-            || client.latest_version_id == NIL_VERSION_ID
-            || core.sync_storage.first_parent(client_id)?.is_none();
-        Ok(whole.then_some(client.latest_version_id))
+        Ok(client.map_or(NIL_VERSION_ID, |c| c.latest_version_id))
     })
     .await;
     match result {
-        Ok(Some(id)) => ([(VERSION_ID_HEADER, header_value(id))], "").into_response(),
-        Ok(None) => (StatusCode::GONE, "the history is incomplete").into_response(),
+        Ok(id) => ([(VERSION_ID_HEADER, header_value(id))], "").into_response(),
         Err(e) => server_error(e),
     }
 }

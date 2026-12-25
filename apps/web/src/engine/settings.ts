@@ -24,6 +24,8 @@ export type SettingsMap = {
   lastUid: string;
   lastEmail: string;
   pendingKey: PendingKey;
+  /** The server was restored to before this device's key, until the next sign-in. */
+  serverRestored: true;
   /** Welcome's "Use on this device only". */
   mode: "local";
   /** Edits stored until they have run (see waitingEdits.ts). */
@@ -59,6 +61,7 @@ const valid: { [K in SettingName]: (v: unknown) => v is SettingsMap[K] } = {
   lastClientId: isString,
   lastUid: isString,
   lastEmail: isString,
+  serverRestored: (v): v is true => v === true,
   mode: (v): v is "local" => v === "local",
   account: (v): v is AccountRecord =>
     isObject(v) && isString(v.email) && isString(v.clientId) && v.keyFormat === 2,

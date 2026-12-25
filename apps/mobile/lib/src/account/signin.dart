@@ -272,12 +272,6 @@ String changesPutBack(int n) => n == 1
     ? 'The server was missing 1 change. This device put it back.'
     : 'The server was missing $n changes. This device put them back.';
 
-/// The server has only part of the account's tasks, and this device can't
-/// fill in the rest.
-const serverIncompleteText =
-    "The server doesn't have all your tasks yet. Sync the device you used "
-    'last, then try again.';
-
 /// What a sync did with this device's changes, in words; null when there is
 /// nothing to say.
 String? changesReport(int applied, int leftOut, [int putBack = 0]) {
@@ -315,8 +309,11 @@ enum _KeySource { given, pending, stored, generated }
 class _Pending {
   final String server;
   final String email;
-  final SignedInDto signed;
+  SignedInDto signed;
   final bool signup;
+
+  /// What it signed in with, unless that was a pairing code.
+  final String? password;
 
   /// The account's id on the server, when it sent one.
   final String? uid;
@@ -353,6 +350,7 @@ class _Pending {
     required this.email,
     required this.signed,
     required this.signup,
+    required this.password,
     required this.uid,
     required this.confirmation,
     required this.before,
@@ -477,8 +475,9 @@ class SignIn {
     String? email,
     bool signup,
     Future<SignedInDto> Function() get,
-    String? given,
-  ) async {
+    String? given, [
+    String? password,
+  ]) async {
     final gen = _cancels; // before _drop: a cancel while it revokes counts
     await _drop();
     SignedInDto signed;
@@ -512,6 +511,7 @@ class SignIn {
       email: email,
       signed: signed,
       signup: signup,
+      password: password,
       uid: uid,
       confirmation: confirmation,
       before: before,
@@ -552,6 +552,38 @@ class SignIn {
       return _withKey(p, stored, _KeySource.stored);
     }
     if (p.signup) return _generated(p);
+    final before = p.before;
+    if (stored != null && before != null && _sameAccount(p)) {
+      final password = p.password;
+      if (password != null &&
+          before.clientId == settings.lastClientId &&
+          await engine.knowsAccount(id) &&
+          await engine.pendingUpload() == null) {
+        // The server was restored to before this device's key.
+        final now = await engine.putBack(
+          _cfgOf(p, stored),
+          password,
+          before.clientId,
+        );
+        p.signed = SignedInDto(
+          token: p.signed.token,
+          clientId: now,
+          keyFormat: p.signed.keyFormat,
+          uid: p.signed.uid,
+        );
+        return _withKey(p, stored, _KeySource.stored);
+      }
+      // Another device did that: the key is the same.
+      KeyFoundDto? found;
+      try {
+        found = await engine.checkSessionKey(_cfgOf(p, stored));
+      } on VelvetException {
+        // Asked for below.
+      }
+      if (found == KeyFoundDto.unlocks) {
+        return _withKey(p, stored, _KeySource.stored);
+      }
+    }
     // The probe reads only what the server holds: any key will do for its
     // config.
     ServerProbeDto probe;
@@ -681,7 +713,9 @@ class SignIn {
     final last = p.cleared ? null : settings.lastClientId;
     // This replica synced this account before: what the server lost since, it
     // puts back.
-    if (last == id) return _join(p, null);
+    if (last == id || (!p.cleared && await engine.knowsAccount(id))) {
+      return _join(p, null);
+    }
     final before = p.before;
     final rotated = before != null && before.clientId != id && _sameAccount(p);
     if (rotated) return _join(p, JoinModeDto.rejoin);
@@ -722,9 +756,6 @@ class SignIn {
     } on VelvetException catch (e) {
       if (e.code == 'other_tasks') {
         return const QuestionStep(recommendRejoin: false, rejoin: false);
-      }
-      if (e.code == 'incomplete') {
-        throw const VelvetException('invalid_input', serverIncompleteText);
       }
       if (e.code == 'no_tasks' || e.kind == 'unknown_account') {
         return const UploadStep();
@@ -769,6 +800,7 @@ class SignIn {
     settings.lastEmail = p.email;
     settings.lastUid = p.uid;
     settings.serverUrl = p.server;
+    settings.serverRestored = null;
     // Cancelled while the key was written: the session is revoked, so it
     // isn't stored, and a session stored before (another account's) goes
     // too: the device reads as signed out.
@@ -869,6 +901,7 @@ class SignIn {
       false,
       () async => engine.login(srv, e, password, await deviceName()),
       null,
+      password,
     );
   }
 

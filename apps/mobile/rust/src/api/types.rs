@@ -34,7 +34,6 @@ impl From<VelvetError> for BridgeError {
             VelvetError::Account { code, .. } => Some(code.clone()),
             e if core::rejoin::is_other_tasks(e) => Some("other_tasks".to_string()),
             e if core::rejoin::is_no_tasks(e) => Some("no_tasks".to_string()),
-            e if core::sync::is_incomplete(e) => Some("incomplete".to_string()),
             e if core::engine::is_choose_join(e) => Some("choose_join".to_string()),
             _ => None,
         };

@@ -124,6 +124,11 @@ Future<SyncResultDto> joinSession({
   mode: mode,
 );
 
+/// Whether this device had the account under `client_id`, now or before its key
+/// was replaced.
+Future<bool> knowsAccount({required String clientId}) =>
+    RustLib.instance.api.crateApiEngineKnowsAccount(clientId: clientId);
+
 /// Replays this device's unsynced edits onto the account's new history
 /// (after a key rotation).
 Future<RejoinDto> rejoin({required SessionConfigDto cfg}) =>
@@ -144,6 +149,18 @@ Future<PendingKeyDto> rotatePrepare({
 }) => RustLib.instance.api.crateApiEngineRotatePrepare(
   cfg: cfg,
   password: password,
+);
+
+/// Puts the account back under this device's key (velvet-core's
+/// `rotation::put_back`). Returns its new client id.
+Future<String> putBack({
+  required SessionConfigDto cfg,
+  required String password,
+  required String current,
+}) => RustLib.instance.api.crateApiEnginePutBack(
+  cfg: cfg,
+  password: password,
+  current: current,
 );
 
 /// Empties this device's storage (unsynced changes included).

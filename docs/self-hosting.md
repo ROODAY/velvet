@@ -200,6 +200,14 @@ regularly (a nightly cron job is enough). After a restore:
 - each Velvet device puts back what the server lost and that device still has,
   the next time it syncs. When two devices changed the same thing, the later
   change stays. A change that was only on a device you no longer have is lost;
+- if you replaced the encryption key after the backup, sign in with your password
+  on a device that has the new key: it puts your tasks back under that key. Then
+  sign in on your other devices. If all you have is the key from before, sign in
+  with that one;
+- Taskwarrior keeps its tasks, but it can't put back what the server lost. Its
+  sync fails, at the latest when it has something to send. Sync a Velvet device
+  first, then move `~/.task/taskchampion.sqlite3` aside and run `task sync`.
+  Changes Taskwarrior hadn't sent are only in the file you moved;
 - an account created after the backup is gone, and so are sessions that
   signed in after it. Those devices sign in again.
 

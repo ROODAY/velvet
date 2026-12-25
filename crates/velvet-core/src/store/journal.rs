@@ -4,192 +4,325 @@
 //! TaskChampion's record of it (the synced operations) isn't kept, as it is slow
 //! on IndexedDB (see [`super::tap`]). It is needed only to combine this device
 //! with a server that lost some of its history ([`crate::restore`]), so it is
-//! kept beside the replica, one entry a sync. A missing or damaged one loses no
-//! tasks: a record's own `modified` then stands in for the time of an edit.
+//! kept beside the replica, one entry a sync.
+//!
+//! Each entry says which version it goes on from. Where that isn't the last one
+//! of the entry before it (a sync stopped before it was noted, a damaged line,
+//! a journal that was lost), nothing from before is trusted: a change that isn't
+//! in here would be missed. What is missing at the start, also on a device that
+//! started from a snapshot, is read from the server afterwards
+//! ([`super::Store::read_earlier`]). Until then a record's own `modified` stands
+//! in for the time of an edit.
 
 use crate::error::Result;
 #[cfg(any(feature = "native", target_arch = "wasm32"))]
 use crate::error::VelvetError;
-use crate::keys::{MODIFIED, decode_ts};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use taskchampion::Operation;
 use uuid::Uuid;
 
-/// Stands for every property a snapshot brought: the record was last changed
-/// then, so none of them later.
-const ANY: &str = "";
-
-/// Above this many bytes the entries are put together into one, of at most half
-/// of it.
+/// Above this many bytes the entries are put together, without the times that a
+/// later one replaced.
+#[cfg(feature = "native")]
 const COMPACT_AT: usize = 4 * 1024 * 1024;
 
-/// How many of the latest versions a compacted journal keeps.
-const KEEP_VERSIONS: usize = 5_000;
+/// How many accounts it keeps, this one included (see [`Journal::before`]).
+const KEEP_ACCOUNTS: usize = 4;
 
-/// One sync.
+/// One sync, or versions read afterwards.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Entry {
+    /// The account's client id, which a replaced key changes.
+    #[serde(rename = "a", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) account: Option<Uuid>,
+    /// The version it goes on from.
+    #[serde(rename = "p")]
+    pub(crate) parent: Uuid,
     /// The versions it pulled and sent, oldest first.
     #[serde(rename = "v")]
-    versions: Vec<Uuid>,
-    /// It started from a snapshot, so earlier versions were seen too.
-    #[serde(rename = "s", default, skip_serializing_if = "std::ops::Not::not")]
-    from_snapshot: bool,
+    pub(crate) versions: Vec<Uuid>,
+    /// From before the first sync noted here ([`super::Store::read_earlier`]).
+    #[serde(rename = "e", default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) earlier: bool,
     /// When properties were changed (nanoseconds), by record.
     #[serde(rename = "t")]
     times: BTreeMap<Uuid, BTreeMap<i64, Vec<String>>>,
 }
 
-impl Entry {
-    /// `ops` in the order they took effect; `floors` holds the `modified` of
-    /// each record a snapshot brought.
-    pub(crate) fn new(
-        versions: Vec<Uuid>,
-        ops: &[&Operation],
-        floors: Vec<(Uuid, Option<String>)>,
-    ) -> Entry {
-        let mut last: HashMap<(Uuid, &str), i64> = HashMap::new();
-        for op in ops {
-            if let Operation::Update {
+/// What an operation did, for the journal.
+pub(crate) enum Did<'a> {
+    Set(Uuid, &'a str, DateTime<Utc>),
+    Removed(Uuid),
+}
+
+impl<'a> Did<'a> {
+    pub(crate) fn of(op: &'a Operation) -> Option<Did<'a>> {
+        match op {
+            Operation::Update {
                 uuid,
                 property,
                 timestamp,
                 ..
-            } = op
-            {
-                last.insert((*uuid, property), nanos(*timestamp));
-            }
-        }
-        let changed: HashSet<Uuid> = last.keys().map(|(u, _)| *u).collect();
-        let mut times: BTreeMap<Uuid, BTreeMap<i64, Vec<String>>> = BTreeMap::new();
-        for ((uuid, property), at) in last {
-            let of = times.entry(uuid).or_default().entry(at).or_default();
-            of.push(property.to_string());
-        }
-        let mut from_snapshot = false;
-        for (uuid, modified) in floors {
-            // Replaying versions writes records too, all of them by operations.
-            if changed.contains(&uuid) && !ops.is_empty() {
-                continue;
-            }
-            from_snapshot = true;
-            let at = modified.as_deref().and_then(decode_ts).unwrap_or_default();
-            let of = times.entry(uuid).or_default().entry(nanos(at)).or_default();
-            of.push(ANY.to_string());
-        }
-        Entry {
-            versions,
-            from_snapshot,
-            times,
+            } => Some(Did::Set(*uuid, property, *timestamp)),
+            Operation::Delete { uuid, .. } => Some(Did::Removed(*uuid)),
+            Operation::Create { .. } | Operation::UndoPoint => None,
         }
     }
 }
 
-fn nanos(at: DateTime<Utc>) -> i64 {
-    at.timestamp_nanos_opt().unwrap_or_default()
+impl Entry {
+    /// `did` in the order it took effect.
+    pub(crate) fn new<'a>(
+        account: Option<Uuid>,
+        parent: Uuid,
+        versions: Vec<Uuid>,
+        did: impl Iterator<Item = Did<'a>>,
+    ) -> Entry {
+        let mut last: HashMap<Uuid, HashMap<&str, i64>> = HashMap::new();
+        for d in did {
+            match d {
+                Did::Set(uuid, property, at) => {
+                    let at = at.timestamp_nanos_opt().unwrap_or_default();
+                    last.entry(uuid).or_default().insert(property, at);
+                }
+                Did::Removed(uuid) => {
+                    last.remove(&uuid);
+                }
+            }
+        }
+        let all = last
+            .iter()
+            .flat_map(|(uuid, of)| of.iter().map(|(p, at)| (*uuid, *p, *at)));
+        Entry {
+            account,
+            parent,
+            versions,
+            earlier: false,
+            times: grouped(all),
+        }
+    }
+
+    /// The version after it.
+    pub(crate) fn end(&self) -> Uuid {
+        self.versions.last().copied().unwrap_or(self.parent)
+    }
+}
+
+fn grouped<'a>(
+    all: impl Iterator<Item = (Uuid, &'a str, i64)>,
+) -> BTreeMap<Uuid, BTreeMap<i64, Vec<String>>> {
+    let mut times: BTreeMap<Uuid, BTreeMap<i64, Vec<String>>> = BTreeMap::new();
+    for (uuid, property, at) in all {
+        let of = times.entry(uuid).or_default().entry(at).or_default();
+        of.push(property.to_string());
+    }
+    times
+}
+
+/// Entries that go on from each other.
+#[derive(Debug, Default)]
+struct Line {
+    account: Option<Uuid>,
+    start: Uuid,
+    versions: HashSet<Uuid>,
+    times: HashMap<Uuid, HashMap<String, i64>>,
+}
+
+impl Line {
+    fn of(entries: &[&Entry]) -> Line {
+        let mut line = Line {
+            account: entries.iter().rev().find_map(|e| e.account),
+            start: entries.first().map(|e| e.parent).unwrap_or_default(),
+            ..Default::default()
+        };
+        for e in entries {
+            line.versions.extend(e.versions.iter().copied());
+            for (uuid, at) in &e.times {
+                let of = line.times.entry(*uuid).or_default();
+                for (at, properties) in at {
+                    of.extend(properties.iter().map(|p| (p.clone(), *at)));
+                }
+            }
+        }
+        line
+    }
+
+    fn saw(&self, version: Uuid) -> bool {
+        version == self.start || self.versions.contains(&version)
+    }
+}
+
+/// The entries of the lines of `entries`, oldest first, and last those that were
+/// read afterwards.
+fn lines(entries: &[Entry]) -> (Vec<Vec<&Entry>>, Vec<&Entry>) {
+    let mut lines: Vec<Vec<&Entry>> = Vec::new();
+    let mut earlier: Vec<&Entry> = Vec::new();
+    for e in entries {
+        if e.earlier {
+            if earlier.last().is_some_and(|l| l.end() != e.parent) {
+                earlier.clear();
+            }
+            earlier.push(e);
+            continue;
+        }
+        match lines.last_mut() {
+            Some(l) if l.last().is_some_and(|l| l.end() == e.parent) => l.push(e),
+            _ => lines.push(vec![e]),
+        }
+    }
+    (lines, earlier)
 }
 
 /// All entries, put together.
 #[derive(Debug, Default)]
 pub(crate) struct Journal {
-    versions: HashMap<Uuid, usize>,
-    /// The entries that end with this version: nothing in them is later.
-    ends: HashSet<Uuid>,
-    times: HashMap<(Uuid, String), (i64, usize)>,
-    from_snapshot: bool,
-}
-
-/// When a property was last changed here, as far as the journal knows.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Changed {
-    At(DateTime<Utc>),
-    /// At this time or before.
-    By(DateTime<Utc>),
+    now: Line,
+    /// The accounts whose tasks this replica's were, before their key was
+    /// replaced: a restored server may have one again. A line that broke within
+    /// an account isn't one.
+    before: Vec<Line>,
+    /// Where [`super::Store::read_earlier`] goes on.
+    read_to: Uuid,
 }
 
 impl Journal {
-    pub(crate) fn new(entries: &[Entry]) -> Journal {
-        let mut j = Journal::default();
-        for (n, e) in entries.iter().enumerate() {
-            j.versions.extend(e.versions.iter().map(|v| (*v, n)));
-            j.ends.extend(e.versions.last());
-            j.from_snapshot |= e.from_snapshot;
-            for (uuid, at) in &e.times {
-                for (at, properties) in at {
-                    for p in properties {
-                        j.times.insert((*uuid, p.clone()), (*at, n));
-                    }
+    /// For a replica whose last version is `base`. If that isn't the last one
+    /// here, this may be about another replica, and nothing of it is used.
+    pub(crate) fn new(entries: &[Entry], base: Uuid) -> Journal {
+        let (mut lines, earlier) = lines(entries);
+        let read_to = earlier.last().map(|e| e.end()).unwrap_or_default();
+        let ends_here = |l: &Vec<&Entry>| l.last().is_some_and(|e| e.end() == base);
+        let mut now = match lines.pop() {
+            Some(l) if ends_here(&l) => l,
+            _ => {
+                let mut now = Line {
+                    start: base,
+                    ..Default::default()
+                };
+                if !base.is_nil() && read_to == base {
+                    now = Line::of(&earlier);
                 }
+                return Journal {
+                    now,
+                    before: Vec::new(),
+                    read_to,
+                };
             }
+        };
+        if !earlier.is_empty() && read_to == now[0].parent {
+            now.splice(0..0, earlier);
         }
-        j
+        let now = Line::of(&now);
+        let before = lines.iter().map(|l| Line::of(l));
+        let before = before.filter(|l| l.account != now.account).collect();
+        Journal {
+            now,
+            before,
+            read_to,
+        }
     }
 
     pub(crate) fn saw(&self, version: Uuid) -> bool {
-        self.versions.contains_key(&version)
+        !version.is_nil() && (self.now.saw(version) || self.saw_before(version))
+    }
+
+    /// Whether it saw `version` only under a key that was replaced since.
+    pub(crate) fn saw_before(&self, version: Uuid) -> bool {
+        !self.now.saw(version) && self.before.iter().any(|l| l.saw(version))
     }
 
     /// Every version up to the last one seen is in here.
     pub(crate) fn is_whole(&self) -> bool {
-        !self.versions.is_empty() && !self.from_snapshot
+        self.now.start.is_nil()
     }
 
-    pub(crate) fn changed(&self, uuid: Uuid, property: &str) -> Option<Changed> {
-        let at = |p: &str| {
-            let (at, _) = self.times.get(&(uuid, p.to_string()))?;
-            Some(DateTime::from_timestamp_nanos(*at))
+    /// The versions that are missing at its start: after the first, up to the
+    /// second.
+    pub(crate) fn gap(&self) -> Option<(Uuid, Uuid)> {
+        (!self.is_whole()).then_some((self.read_to, self.now.start))
+    }
+
+    /// When a property was last changed here, as far as the journal knows.
+    pub(crate) fn changed(&self, uuid: Uuid, property: &str) -> Option<DateTime<Utc>> {
+        let at = self.now.times.get(&uuid)?.get(property)?;
+        Some(DateTime::from_timestamp_nanos(*at))
+    }
+
+    /// When `uuid` was deleted, if that was under a key that was replaced since:
+    /// deleted tasks don't go along to the new one. No later than the first
+    /// change under this key.
+    pub(crate) fn deleted_before(&self, uuid: Uuid) -> DateTime<Utc> {
+        let known = self.before.iter().rev();
+        let mut known = known.filter_map(|l| l.times.get(&uuid)?.get(crate::keys::STATUS));
+        let first = || {
+            let all = self.now.times.values().flat_map(|of| of.values());
+            all.copied().min()
         };
-        at(property)
-            .map(Changed::At)
-            .or_else(|| at(ANY).map(Changed::By))
+        let at = known.next().copied().or_else(first);
+        DateTime::from_timestamp_nanos(at.unwrap_or_default())
+    }
+
+    /// The records known only from before the key was replaced, with
+    /// [`Journal::deleted_before`]: deleted, if this device doesn't have them.
+    pub(crate) fn deleted_before_this_key(&self) -> HashMap<Uuid, DateTime<Utc>> {
+        let all = self.before.iter().flat_map(|l| l.times.keys());
+        let all: HashSet<_> = all.filter(|u| !self.now.times.contains_key(u)).collect();
+        let all = all.into_iter().map(|u| (*u, self.deleted_before(*u)));
+        all.collect()
     }
 
     /// The properties it has a time for, by record.
-    pub(crate) fn properties(&self) -> impl Iterator<Item = (Uuid, &str)> {
-        let known = self.times.keys().map(|(u, p)| (*u, p.as_str()));
-        known.filter(|(_, p)| *p != ANY)
-    }
-
-    /// Whether `property` may have been changed after `version` was seen.
-    pub(crate) fn changed_after(&self, uuid: Uuid, property: &str, version: Uuid) -> bool {
-        let Some((_, entry)) = self.times.get(&(uuid, property.to_string())) else {
-            return false;
-        };
-        match self.versions.get(&version) {
-            Some(seen) if entry == seen => !self.ends.contains(&version),
-            Some(seen) => entry > seen,
-            None => true,
-        }
+    pub(crate) fn properties(&self, uuid: Uuid) -> impl Iterator<Item = &str> {
+        let of = self.now.times.get(&uuid);
+        of.into_iter().flat_map(|of| of.keys().map(String::as_str))
     }
 }
 
-/// One entry in place of `entries`, no longer than `limit` bytes (about):
-/// without the oldest versions and the earliest times.
-fn compact(entries: &[Entry], limit: usize) -> Entry {
-    let mut versions: Vec<Uuid> = entries.iter().flat_map(|e| e.versions.clone()).collect();
-    versions.drain(..versions.len().saturating_sub(KEEP_VERSIONS));
-    let j = Journal::new(entries);
-    let mut times: Vec<((Uuid, String), i64)> =
-        j.times.into_iter().map(|(k, (at, _))| (k, at)).collect();
-    times.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
-    let mut room = limit.saturating_sub(versions.len() * 40);
-    let mut kept: BTreeMap<Uuid, BTreeMap<i64, Vec<String>>> = BTreeMap::new();
-    for ((uuid, property), at) in times {
-        let size = property.len() + 64;
-        if size > room {
-            break;
+/// The accounts whose tasks this replica held, under this key or earlier ones.
+pub(crate) fn accounts(entries: &[Entry]) -> HashSet<Uuid> {
+    entries.iter().filter_map(|e| e.account).collect()
+}
+
+/// The same with one entry a line, and without what is never read again.
+fn compact(entries: &[Entry]) -> Vec<Entry> {
+    let (mut all, earlier) = lines(entries);
+    let mut rest = Vec::new();
+    if let Some(e) = earlier.last() {
+        match all.last_mut().filter(|l| l[0].parent == e.end()) {
+            Some(l) => drop(l.splice(0..0, earlier)),
+            None => rest = earlier,
         }
-        room -= size;
-        let of = kept.entry(uuid).or_default().entry(at).or_default();
-        of.push(property);
     }
-    Entry {
-        versions,
-        from_snapshot: entries.iter().any(|e| e.from_snapshot),
-        times: kept,
+    let one = |l: &Vec<&Entry>| {
+        let line = Line::of(l);
+        let times = line.times.iter().flat_map(|(uuid, of)| {
+            of.iter()
+                .map(|(p, at)| (*uuid, p.as_str(), *at))
+                .collect::<Vec<_>>()
+        });
+        Entry {
+            account: line.account,
+            parent: line.start,
+            versions: l.iter().flat_map(|e| e.versions.clone()).collect(),
+            earlier: false,
+            times: grouped(times),
+        }
+    };
+    let mut out: Vec<Entry> = Vec::new();
+    for l in &all {
+        let e = one(l);
+        out.retain(|o| o.account != e.account);
+        out.push(e);
     }
+    out.drain(..out.len().saturating_sub(KEEP_ACCOUNTS));
+    if !rest.is_empty() {
+        let mut e = one(&rest);
+        e.earlier = true;
+        out.push(e);
+    }
+    out
 }
 
 /// Where the entries are kept: beside the replica, never in it.
@@ -225,9 +358,15 @@ impl Slot {
                 let size = f.metadata().map_err(|e| io(path, e))?.len();
                 drop(f);
                 if size as usize > COMPACT_AT {
-                    let one = compact(&self.read().await?, COMPACT_AT / 2);
+                    let entries = self.read().await?;
+                    let few = compact(&entries);
+                    // Not each time, when it is that long all the same.
+                    if entries.len() < few.len() + COMPACT_ENTRIES {
+                        return Ok(true);
+                    }
+                    let text: String = few.iter().map(|e| format!("{}\n", json(e))).collect();
                     let tmp = path.with_extension("tmp");
-                    std::fs::write(&tmp, format!("{}\n", json(&one))).map_err(|e| io(&tmp, e))?;
+                    std::fs::write(&tmp, text).map_err(|e| io(&tmp, e))?;
                     std::fs::rename(&tmp, path).map_err(|e| io(path, e))?;
                 }
                 Ok(true)
@@ -236,8 +375,9 @@ impl Slot {
             Slot::Idb(name) => {
                 let lines: Vec<String> = new.iter().map(json).collect();
                 if idb_journal::add(name, &lines, false).await? > COMPACT_ENTRIES {
-                    let one = compact(&self.read().await?, COMPACT_AT / 2);
-                    idb_journal::add(name, &[json(&one)], true).await?;
+                    let few = compact(&self.read().await?);
+                    let few: Vec<String> = few.iter().map(json).collect();
+                    idb_journal::add(name, &few, true).await?;
                 }
                 Ok(true)
             }
@@ -292,8 +432,9 @@ fn io(path: &std::path::Path, e: std::io::Error) -> VelvetError {
     VelvetError::Storage(format!("sync journal {}: {e}", path.display()))
 }
 
-/// How many syncs are kept apart in a browser.
-#[cfg(target_arch = "wasm32")]
+/// How many syncs are kept apart: in a browser at most, elsewhere above
+/// [`COMPACT_AT`].
+#[cfg(any(feature = "native", target_arch = "wasm32"))]
 const COMPACT_ENTRIES: usize = 500;
 
 #[cfg(target_arch = "wasm32")]
@@ -357,68 +498,102 @@ mod idb_journal {
     }
 }
 
-/// The `modified` of a record as it is stored.
-pub(crate) fn modified_of(task: &taskchampion::storage::TaskMap) -> Option<String> {
-    task.get(MODIFIED).cloned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::STATUS;
 
-    fn update(uuid: Uuid, property: &str, at: i64) -> Operation {
-        Operation::Update {
-            uuid,
-            property: property.into(),
-            old_value: None,
-            value: Some("v".into()),
-            timestamp: DateTime::from_timestamp(at, 0).unwrap(),
-        }
+    const T: Uuid = Uuid::from_u128(1000);
+
+    fn v(n: u128) -> Uuid {
+        Uuid::from_u128(n)
     }
 
-    fn entry(version: u128, ops: &[Operation]) -> Entry {
-        let ops: Vec<&Operation> = ops.iter().collect();
-        Entry::new(vec![Uuid::from_u128(version)], &ops, vec![])
+    /// A sync from version `parent` to the next that set `property` of [`T`].
+    fn entry(parent: u128, property: &str, at: i64) -> Entry {
+        let at = DateTime::from_timestamp(at, 0).unwrap();
+        let did = std::iter::once(Did::Set(T, property, at));
+        Entry::new(Some(v(77)), v(parent), vec![v(parent + 1)], did)
+    }
+
+    fn at(j: &Journal, property: &str) -> Option<i64> {
+        j.changed(T, property).map(|t| t.timestamp())
     }
 
     #[test]
-    fn the_last_operation_counts() {
-        let t = Uuid::from_u128(9);
-        let j = Journal::new(&[
-            entry(1, &[update(t, "a", 10), update(t, "a", 5)]),
-            entry(2, &[update(t, "b", 7)]),
-        ]);
-        let at = |s| Some(Changed::At(DateTime::from_timestamp(s, 0).unwrap()));
-        assert_eq!(j.changed(t, "a"), at(5));
-        assert_eq!(j.changed(t, "b"), at(7));
-        assert_eq!(j.changed(t, "c"), None);
-        let v1 = Uuid::from_u128(1);
-        assert!(!j.changed_after(t, "a", v1) && j.changed_after(t, "b", v1));
+    fn the_last_change_counts() {
+        let j = Journal::new(
+            &[entry(0, "a", 5), entry(1, "b", 7), entry(2, "a", 3)],
+            v(3),
+        );
+        assert_eq!(
+            (at(&j, "a"), at(&j, "b"), at(&j, "c")),
+            (Some(3), Some(7), None)
+        );
+        assert!(j.is_whole() && j.gap().is_none());
+        // A removed record's times go with it.
+        let did = [Did::Set(T, "a", Utc::now()), Did::Removed(T)];
+        let e = Entry::new(None, v(0), vec![v(1)], did.into_iter());
+        assert!(e.times.is_empty());
+    }
+
+    /// Nothing from before a sync that wasn't noted is used, nor is a journal
+    /// that doesn't end with the replica's version.
+    #[test]
+    fn a_hole_ends_what_is_trusted() {
+        let mut all = vec![entry(0, "a", 1), entry(1, "b", 2), entry(3, "c", 4)];
+        let j = Journal::new(&all, v(4));
+        assert_eq!((at(&j, "a"), at(&j, "c")), (None, Some(4)));
+        assert!(!j.saw(v(1)) && j.saw(v(3)) && !j.is_whole());
+        assert_eq!(j.gap(), Some((v(0), v(3))));
+        let j = Journal::new(&all, v(9));
+        assert_eq!((at(&j, "c"), j.saw(v(4)), j.saw(v(9))), (None, false, true));
+        // Read afterwards, in two goes; an unfinished one changes nothing.
+        let earlier = |mut e: Entry| {
+            e.earlier = true;
+            e
+        };
+        all.push(earlier(entry(0, "a", 1)));
+        all.push(earlier(entry(1, "b", 2)));
+        assert_eq!(Journal::new(&all, v(4)).gap(), Some((v(2), v(3))));
+        all.push(earlier(entry(2, "a", 3)));
+        let j = Journal::new(&all, v(4));
         assert!(j.is_whole());
+        assert_eq!(
+            (at(&j, "a"), at(&j, "b"), at(&j, "c")),
+            (Some(3), Some(2), Some(4))
+        );
+        // On from there, and put together, it says the same.
+        all.push(entry(4, "b", 5));
+        let few = compact(&all);
+        assert_eq!(few.len(), 1);
+        let j = Journal::new(&few, v(5));
+        assert!(j.is_whole() && (1..=5).all(|n| j.saw(v(n))));
+        assert_eq!(
+            (at(&j, "a"), at(&j, "b"), at(&j, "c")),
+            (Some(3), Some(5), Some(4))
+        );
     }
 
+    /// What was known under a key that was replaced since.
     #[test]
-    fn a_snapshot_gives_the_latest_time_there_can_be() {
-        let t = Uuid::from_u128(9);
-        let e = Entry::new(vec![t], &[], vec![(t, Some("30".into()))]);
-        let j = Journal::new(&[e]);
-        let by = Changed::By(DateTime::from_timestamp(30, 0).unwrap());
-        assert_eq!(j.changed(t, "anything"), Some(by));
-        assert!(!j.is_whole());
-    }
-
-    #[test]
-    fn compacting_keeps_the_latest() {
-        let t = Uuid::from_u128(9);
-        let entries: Vec<Entry> = (0..50)
-            .map(|n| entry(n, &[update(t, &format!("p{n}"), n as i64)]))
-            .collect();
-        let one = compact(&entries, 50 * 40 + 10 * 70);
-        let j = Journal::new(std::slice::from_ref(&one));
-        assert_eq!(one.versions.len(), 50);
-        assert!(j.changed(t, "p49").is_some() && j.changed(t, "p0").is_none());
-        // Together, nothing is known to be from before one of its versions.
-        assert!(j.changed_after(t, "p49", Uuid::from_u128(3)));
+    fn an_earlier_key_is_remembered() {
+        let new_key = |parent, property, at| Entry {
+            account: Some(v(78)),
+            versions: vec![v(parent + 101)],
+            ..entry(parent, property, at)
+        };
+        let all = vec![entry(0, STATUS, 8), new_key(0, "b", 9)];
+        for all in [compact(&all), all] {
+            assert_eq!(all.len(), 2);
+            assert_eq!(accounts(&all), HashSet::from([v(77), v(78)]));
+            let j = Journal::new(&all, v(101));
+            assert!(j.is_whole() && j.saw(v(1)) && j.saw_before(v(1)) && !j.saw_before(v(101)));
+            assert_eq!((at(&j, STATUS), at(&j, "b")), (None, Some(9)));
+            assert_eq!(j.deleted_before(T).timestamp(), 8);
+            assert!(j.deleted_before_this_key().is_empty());
+            assert_eq!(j.deleted_before(v(5)).timestamp(), 9);
+        }
     }
 
     #[cfg(feature = "native")]
@@ -428,13 +603,22 @@ mod tests {
         let path = dir.path().join("sync-journal.jsonl");
         let slot = Slot::File(path.clone());
         assert!(slot.read().await.unwrap().is_empty());
-        let e = |n| entry(n, &[update(Uuid::from_u128(9), "a", n as i64)]);
+        let e = |n| entry(n, "a", n as i64);
         slot.add(&[e(1)]).await.unwrap();
         let mut text = std::fs::read(&path).unwrap();
         text.extend_from_slice(b"\n{\"v\":[\"0000");
         std::fs::write(&path, text).unwrap();
         slot.add(&[e(2)]).await.unwrap();
         assert_eq!(slot.read().await.unwrap(), [e(1), e(2)]);
+        // A long one is put together, and loses nothing.
+        let long = "x".repeat(8_000);
+        let many: Vec<Entry> = (3..700).map(|n| entry(n, &long, n as i64)).collect();
+        slot.add(&many).await.unwrap();
+        let few = slot.read().await.unwrap();
+        assert_eq!(few.len(), 1);
+        let j = Journal::new(&few, v(700));
+        assert_eq!((at(&j, "a"), at(&j, &long)), (Some(2), Some(699)));
+        assert_eq!(j.gap(), Some((v(0), v(1))));
         slot.clear().await.unwrap();
         assert!(slot.read().await.unwrap().is_empty());
         slot.clear().await.unwrap();

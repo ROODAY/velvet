@@ -378,6 +378,39 @@ export async function writeSettings(page: Page, values: Record<string, unknown>)
   );
 }
 
+/**
+ * Makes this device's tasks look like another account's: the client id it synced with last, and the one in its sync
+ * journal (IndexedDB `<replica>-sync-journal`), become ids no account has.
+ */
+export async function asAnotherAccounts(page: Page): Promise<void> {
+  await writeSettings(page, { lastClientId: randomUUID() });
+  await page.evaluate(async (id) => {
+    const names = (await indexedDB.databases()).map((d) => d.name!).filter((n) => n.endsWith("-sync-journal"));
+    if (names.length === 0) throw new Error("no sync journal");
+    for (const name of names) {
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open(name);
+        open.onerror = () => reject(open.error ?? new Error("cannot open the journal"));
+        open.onsuccess = () => {
+          const tx = open.result.transaction("syncs", "readwrite");
+          tx.objectStore("syncs").openCursor().onsuccess = (e) => {
+            const at = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+            if (at === null) return;
+            const entry = JSON.parse(at.value as string) as { a?: string };
+            if (entry.a !== undefined) at.update(JSON.stringify({ ...entry, a: id }));
+            at.continue();
+          };
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error ?? new Error("journal write failed"));
+        };
+      });
+    }
+  }, randomUUID());
+}
+
 /** One value of the worker's settings store (undefined when it is missing). */
 export function readSetting(page: Page, name: string): Promise<unknown> {
   return page.evaluate(

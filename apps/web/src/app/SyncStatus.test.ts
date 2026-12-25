@@ -10,6 +10,14 @@ describe("syncText", () => {
   });
 });
 
+describe("a server restored to before this device's key", () => {
+  it("asks for the password", () => {
+    expect(syncText({ status: "signed_out", lastSyncedMs: 1, restored: true }, 2)).toBe(
+      "Your server was restored to before you changed your key. Enter your password to put your tasks back.",
+    );
+  });
+});
+
 describe("a newer Velvet's data", () => {
   it("says to update, in red", () => {
     const s = { status: "update_required", lastSyncedMs: null } as const;
