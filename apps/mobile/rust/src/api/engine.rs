@@ -258,14 +258,12 @@ where
     rx.await.map_err(|_| failed("server thread stopped"))?
 }
 
-/// Syncs through the session in `cfg`.
+/// Syncs through the session in `cfg`, of the account this device last synced
+/// with.
 pub async fn sync_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto> {
     let c = session_config(cfg)?;
     let _hold = hold()?;
-    let out = engine()?.sync(c.sync).await?;
-    Ok(SyncResultDto {
-        changed: out.changed,
-    })
+    Ok(engine()?.sync_own(c.sync).await?.into())
 }
 
 /// Whether joining the session's account needs a question.
@@ -294,12 +292,22 @@ pub async fn join_session(
     let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
     let _hold = hold()?;
     let out = engine()?.join(c.sync, last, mode.map(Into::into)).await?;
-    Ok(SyncResultDto {
-        changed: out.changed,
-    })
+    Ok(out.into())
 }
 
-/// Replays this device's unsynced edits onto the account's new history
+/// Whether this device had the account under `client_id`, now or before its key
+/// was replaced. `last_client_id`: of the account last synced with.
+pub async fn knows_account(
+    client_id: String,
+    last_client_id: Option<String>,
+) -> BridgeResult<bool> {
+    let id = parse_uuid(&client_id)?;
+    let last = last_client_id.as_deref().map(parse_uuid).transpose()?;
+    let _hold = hold()?;
+    Ok(engine()?.knows_account(id, last).await?)
+}
+
+/// Combines this device with the account's new history
 /// (after a key rotation).
 pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
     let c = session_config(cfg)?;
@@ -307,7 +315,7 @@ pub async fn rejoin(cfg: SessionConfigDto) -> BridgeResult<RejoinDto> {
     let out = engine()?.rejoin(c.sync).await?;
     Ok(RejoinDto {
         changed: out.changed,
-        applied: u32::try_from(out.applied).unwrap_or(u32::MAX),
+        applied: u32::try_from(out.put_back).unwrap_or(u32::MAX),
         left_out: u32::try_from(out.left_out).unwrap_or(u32::MAX),
     })
 }
@@ -320,13 +328,7 @@ pub async fn upload_session(cfg: SessionConfigDto) -> BridgeResult<SyncResultDto
     let e = engine()?;
     let _hold = hold()?;
     // The core probes the server first, which is not `Send`.
-    on_own_thread(move || async move {
-        let out = e.upload_to_server(c.sync).await?;
-        Ok(SyncResultDto {
-            changed: out.changed,
-        })
-    })
-    .await
+    on_own_thread(move || async move { Ok(e.upload_to_server(c.sync).await?.into()) }).await
 }
 
 /// Starts a key rotation and uploads the account's tasks under a new key
@@ -345,6 +347,27 @@ pub async fn rotate_prepare(
             .await
             .map_err(VelvetError::from)?;
         Ok(p.pending.into())
+    })
+    .await
+}
+
+/// Puts the account back under this device's key (velvet-core's
+/// `rotation::put_back`). Returns its new client id.
+pub async fn put_back(
+    cfg: SessionConfigDto,
+    password: String,
+    current: String,
+) -> BridgeResult<String> {
+    let c = session_config(cfg)?;
+    let current = parse_uuid(&current)?;
+    let e = engine()?;
+    let api = super::account::api(&c.server)?;
+    let _hold = hold()?;
+    on_own_thread(move || async move {
+        let (id, _) =
+            velvet_core::rotation::put_back(&e, &api, &c.session, &password, &c.sync, current)
+                .await?;
+        Ok(id.to_string())
     })
     .await
 }

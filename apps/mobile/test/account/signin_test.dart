@@ -533,7 +533,8 @@ void main() {
     );
 
     // Rule 6: the mode.
-    test('the same account with no data asks to upload', () async {
+    test('the same account puts back what the server lost, without a '
+        'question', () async {
       final f = await fakes(
         prefs: {
           'account': accountJson(id),
@@ -543,9 +544,39 @@ void main() {
         secrets: {'encryptionKey': key},
         data: KeyFoundDto.noData,
       );
-      expect(await f.signIn.login(server, email, 'pw'), const UploadStep());
-      expect(await f.signIn.continueWith(SignInChoice.upload), done0);
-      expect(f.log, contains('upload'));
+      f.engine.syncResult = const SyncResultDto(
+        changed: false,
+        putBack: 2,
+        leftOut: 1,
+      );
+      expect(
+        await f.signIn.login(server, email, 'pw'),
+        const DoneStep(0, 1, 2),
+      );
+      expect(f.log, isNot(contains('upload')));
+    });
+
+    test("a restored account is put back under this device's key", () async {
+      for (final known in [true, false]) {
+        final f = await fakes(
+          prefs: {
+            'account': accountJson(other),
+            'serverUrl': server,
+            'lastClientId': other,
+            'serverRestored': true,
+          },
+          secrets: {'encryptionKey': key},
+        );
+        if (known) f.engine.known = {id, other};
+        expect(await f.signIn.login(server, email, 'pw'), isA<DoneStep>());
+        final putBack = f.engine.calls.where((c) => c.startsWith('putBack'));
+        // Otherwise another device did it, and the key is the same.
+        expect(putBack, hasLength(known ? 1 : 0));
+        expect(f.log.contains('rejoin'), isTrue);
+        expect(f.settings.lastClientId, known ? 'put-back' : id);
+        expect(f.settings.serverRestored, isNull);
+        expect(f.backend.values['encryptionKey'], key);
+      }
     });
 
     test('a rotated account rejoins', () async {
@@ -817,7 +848,9 @@ void main() {
       final step = f.signIn.key(key);
       await until(() => f.log.any((l) => l.startsWith('join ')));
       await f.signIn.cancel();
-      finish.complete(const SyncResultDto(changed: false));
+      finish.complete(
+        const SyncResultDto(changed: false, putBack: 0, leftOut: 0),
+      );
       await expectLater(step, failsWith('the sign-in was cancelled'));
       expect(f.stored, isEmpty);
       expect(f.logouts, 1);
@@ -1287,6 +1320,16 @@ void main() {
         '1 change from this device was added after the key change. '
         "2 changes from this device weren't added: the account has newer "
         'versions, or deleted them.',
+      );
+    });
+    test('says what the server got back', () {
+      expect(
+        changesReport(0, 0, 1),
+        'The server was missing 1 change. This device put it back.',
+      );
+      expect(
+        changesReport(0, 0, 3),
+        'The server was missing 3 changes. This device put them back.',
       );
     });
   });

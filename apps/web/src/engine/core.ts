@@ -26,6 +26,7 @@ import {
   toErrorBody,
 } from "./rpc";
 import {
+  type PutBack,
   type Replayed,
   type SessionConfig,
   type Signed,
@@ -127,10 +128,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
 
   // A sync's one-shot notices (a settled pending key, changes added) when its result was voided by a newer state: they
   // ride on the next state instead of being lost.
-  let carried: Pick<SyncState, "keySettled" | "applied" | "leftOut"> = {};
+  let carried: Pick<SyncState, "keySettled" | "applied" | "leftOut" | "putBack"> = {};
 
   function setSyncState(next: SyncState) {
-    if (carried.keySettled !== undefined || carried.applied !== undefined || carried.leftOut !== undefined) {
+    if (carried.keySettled !== undefined || carried.applied !== undefined || carried.leftOut !== undefined || carried.putBack !== undefined) {
       // Not onto a device that left its account: they'd be about a key it no longer has.
       if (next.status !== "local") {
         next = {
@@ -138,6 +139,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
           ...(next.keySettled === undefined && carried.keySettled !== undefined && { keySettled: carried.keySettled }),
           ...(next.applied === undefined && carried.applied !== undefined && { applied: carried.applied }),
           ...(next.leftOut === undefined && carried.leftOut !== undefined && { leftOut: carried.leftOut }),
+          ...(next.putBack === undefined && carried.putBack !== undefined && { putBack: carried.putBack }),
         };
       }
       carried = {};
@@ -155,8 +157,14 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     const out = JSON.parse(await velvet.rejoin(J(cfg))) as { applied: number; left_out: number };
     return { applied: out.applied, leftOut: out.left_out };
   };
-  const joinSession = (cfg: SessionConfig, last: string | null, mode: JoinMode | null) => velvet.joinSession(J(cfg), last, mode);
+  const putBackOf = (json: string): PutBack => {
+    const out = JSON.parse(json) as { put_back: number; left_out: number };
+    return { putBack: out.put_back, leftOut: out.left_out };
+  };
+  const joinSession = async (cfg: SessionConfig, last: string | null, mode: JoinMode | null) => putBackOf(await velvet.joinSession(J(cfg), last, mode));
   const newSession = async (json: Promise<string>) => JSON.parse(await json) as NewSession;
+
+  const knowsAccount = (clientId: string, last: string | null) => velvet.knowsAccount(clientId, last);
 
   const signIn = createSignIn({
     settings,
@@ -174,6 +182,8 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     keyWords: (raw) => VelvetWasm.keyWords(raw),
     probeSession: async (cfg) => (await VelvetWasm.probeSession(J(cfg))) as ServerProbe,
     checkSessionKey: async (cfg) => (await VelvetWasm.checkSessionKey(J(cfg))) as "unlocks" | "no_data",
+    knowsAccount,
+    putBack: async (cfg, password, current) => JSON.parse(await velvet.putBack(J(cfg), password, current)) as { client_id: string; key_format: number },
     checkJoinSession: async (cfg, last) => JSON.parse(await velvet.checkJoinSession(J(cfg), last)) as JoinCheck,
     joinSession,
     rejoin,
@@ -199,8 +209,9 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
     };
     const attempt = await syncAttempt({
       settings,
-      syncSession: (cfg) => velvet.syncSession(J(cfg)),
+      syncSession: async (cfg) => putBackOf(await velvet.syncSession(J(cfg))),
       joinSession,
+      knowsAccount,
       rejoin,
       me,
       pendingUpload,
@@ -211,6 +222,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       if (attempt.keySettled !== undefined) carried.keySettled = attempt.keySettled;
       if (attempt.applied !== undefined) carried.applied = attempt.applied;
       if (attempt.leftOut !== undefined) carried.leftOut = attempt.leftOut;
+      if (attempt.putBack !== undefined) carried.putBack = attempt.putBack;
       return;
     }
     if (attempt.error) console.error("velvet worker: sync failed", attempt.error);
@@ -219,8 +231,10 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
       lastSyncedMs: attempt.synced ? Date.now() : syncState.lastSyncedMs,
       ...(attempt.applied !== undefined && { applied: attempt.applied }),
       ...(attempt.leftOut !== undefined && { leftOut: attempt.leftOut }),
+      ...(attempt.putBack !== undefined && { putBack: attempt.putBack }),
       ...(attempt.pendingUpload !== undefined && { pendingUpload: attempt.pendingUpload }),
       ...(attempt.keySettled !== undefined && { keySettled: attempt.keySettled }),
+      ...(attempt.restored !== undefined && { restored: attempt.restored }),
     });
   }
 
@@ -417,7 +431,7 @@ export function createEngineHost(): { attach(port: PortLike): (msg: ToWorker) =>
         }
         const account = await me(x.server, x.token);
         if (account.client_id !== x.account.clientId) {
-          throw coreError("invalid_input", "This account's encryption key was replaced on another device: enter the new one.");
+          throw coreError("invalid_input", "This account now uses a different encryption key. A signed-in device shows it.");
         }
         const cfg = configOf(x);
         // Any failure here leaves the old key in use.

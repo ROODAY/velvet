@@ -32,8 +32,8 @@ impl From<VelvetError> for BridgeError {
     fn from(e: VelvetError) -> Self {
         let code = match &e {
             VelvetError::Account { code, .. } => Some(code.clone()),
-            e if core::rejoin::is_other_tasks(e) => Some("other_tasks".to_string()),
-            e if core::rejoin::is_no_tasks(e) => Some("no_tasks".to_string()),
+            e if core::join::is_other_tasks(e) => Some("other_tasks".to_string()),
+            e if core::join::is_no_tasks(e) => Some("no_tasks".to_string()),
             e if core::engine::is_choose_join(e) => Some("choose_join".to_string()),
             _ => None,
         };
@@ -1356,6 +1356,21 @@ impl From<core::join::JoinCheck> for JoinCheckDto {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncResultDto {
     pub changed: bool,
+    /// How many changes the server had lost and this device put back.
+    pub put_back: u32,
+    /// How many of this device's changes weren't added, as the account has
+    /// newer ones.
+    pub left_out: u32,
+}
+
+impl From<velvet_core::sync::SyncOutcome> for SyncResultDto {
+    fn from(o: velvet_core::sync::SyncOutcome) -> Self {
+        SyncResultDto {
+            changed: o.changed,
+            put_back: u32::try_from(o.put_back).unwrap_or(u32::MAX),
+            left_out: u32::try_from(o.left_out).unwrap_or(u32::MAX),
+        }
+    }
 }
 
 /// What a server holds for an account ([`velvet_core::sync::probe`]).

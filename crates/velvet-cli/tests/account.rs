@@ -176,6 +176,54 @@ fn login_with_a_wrong_key_saves_nothing() {
     assert!(!a.join("session.token").exists());
 }
 
+/// A server restored to before the key was replaced: the password is enough,
+/// also for the next device.
+#[test]
+fn login_puts_the_account_back_after_a_restore() {
+    let Some(mut srv) = spawn_velvet_server() else {
+        return;
+    };
+    let (a, acct, _) = cli_device(&srv);
+    let a = a.path();
+    ok(a, &["add", "before"]);
+    ok(a, &["sync"]);
+    // The backup, which has the accounts and tasks as of now.
+    let mut restored = spawn_velvet_server_with_accounts_of(&srv).unwrap();
+    restored.restore(&srv.backup());
+    let out = run(a, &["key", "rotate", "--yes"], &password_line());
+    let words = words_in(&out.stdout);
+    ok(a, &["add", "after"]);
+    ok(a, &["sync"]);
+    let b = tempfile::tempdir().unwrap();
+    let b = b.path();
+    login_ok(b, &srv.url, &acct.email, &[&words], &[]);
+    ok(b, &["add", "offline on b"]);
+    for data in [a, b] {
+        for file in std::fs::read_dir(data).unwrap() {
+            let file = file.unwrap().path();
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                std::fs::write(file, text.replace(&srv.url, &restored.url)).unwrap();
+            }
+        }
+    }
+
+    let err = fail(a, &["sync"]);
+    let why = "Your server was restored to before you changed your key.";
+    assert!(err.contains(why) && err.contains("`velvet login`"), "{err}");
+    let key = std::fs::read_to_string(a.join("encryption.key")).unwrap();
+    let out = login_ok(a, &restored.url, &acct.email, &[], &[]);
+    assert!(out.stderr.contains(&format!("{why} Your tasks are back.")));
+    // The other one finds it done, with the key it has.
+    let out = login_ok(b, &restored.url, &acct.email, &[], &[]);
+    assert!(!out.all().contains(why), "{}", out.all());
+    ok(a, &["sync"]);
+    for data in [a, b] {
+        assert_eq!(cli_titles(data), ["after", "before", "offline on b"]);
+        let has = std::fs::read_to_string(data.join("encryption.key")).unwrap();
+        assert_eq!(has.trim(), key.trim());
+    }
+}
+
 #[test]
 fn login_after_rotation_rejoins_and_reports() {
     let Some(srv) = spawn_velvet_server() else {
@@ -242,7 +290,7 @@ fn login_after_rotation_rejoins_and_reports() {
 
 /// An account deleted and created again under the same email has another
 /// client id, like a rotation, but other tasks: login must not rejoin it
-/// (that would drop this device's synced tasks) and asks instead.
+/// (that would mix the two) and asks instead.
 #[test]
 fn login_to_a_recreated_account_asks_instead_of_rejoining() {
     let Some(srv) = spawn_velvet_server() else {
@@ -712,7 +760,7 @@ fn key_format_env_1_is_refused() {
 }
 
 #[test]
-fn sync_history_mismatch_offers_rejoin() {
+fn sync_puts_two_histories_of_the_account_together() {
     let Some(s1) = spawn_velvet_server() else {
         return;
     };
@@ -733,7 +781,8 @@ fn sync_history_mismatch_offers_rejoin() {
     ok(a, &["add", "later on a"]);
     ok(a, &["sync"]);
     // B, offline, then signed in on the second server (its files pointed
-    // there, as after a move): its history isn't the server's.
+    // there, as after a move): its history isn't the server's, and nothing
+    // is asked.
     ok(b, &["add", "offline on b"]);
     let there = block_on(moved.device());
     std::fs::write(b.join("session.token"), there.session.as_str()).unwrap();
@@ -745,20 +794,59 @@ fn sync_history_mismatch_offers_rejoin() {
         "key_format": moved.format as u8,
     });
     std::fs::write(b.join("account.json"), account.to_string()).unwrap();
-    let err = fail(b, &["sync"]);
-    assert!(
-        err.contains("This server's tasks don't match this device's. Run `velvet sync --rejoin` (keeps this device's changes) or `velvet sync --keep-server`."),
-        "{err}"
-    );
-    let out = ok(b, &["sync", "--rejoin"]);
-    assert!(
-        out.contains("1 change from this device was added after the key change."),
-        "{out}"
-    );
+    ok(b, &["sync"]);
     assert_eq!(cli_titles(b), ["from a", "later on a", "offline on b"]);
     ok(b, &["sync"]);
     ok(a, &["sync"]);
     assert_eq!(cli_titles(a), ["from a", "later on a", "offline on b"]);
+}
+
+#[test]
+fn sync_puts_back_what_a_restored_server_lost() {
+    let Some(mut srv) = spawn_velvet_server() else {
+        return;
+    };
+    let acct = block_on(Account::new(&srv));
+    let words = acct.key.to_words();
+    let empty = srv.backup();
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (a, b) = (a.path(), b.path());
+    ok(a, &["add", "one"]);
+    ok(a, &["add", "two"]);
+    login_ok(a, &srv.url, &acct.email, &[&words], &[]);
+    login_ok(b, &srv.url, &acct.email, &[&words], &[]);
+    let backup = srv.backup();
+    ok(a, &["add", "after the backup"]);
+    ok(a, &["sync"]);
+    ok(b, &["add", "offline on b"]);
+
+    // Restored: no question and no new sign-in.
+    srv.restore(&backup);
+    let out = ok(a, &["sync"]);
+    assert!(
+        out.contains("The server was missing 1 change. This device put it back."),
+        "{out}"
+    );
+    assert!(!ok(a, &["sync"]).contains("missing"));
+    ok(b, &["sync"]);
+    ok(a, &["sync"]);
+    let all = ["after the backup", "offline on b", "one", "two"];
+    assert_eq!(cli_titles(a), all);
+    assert_eq!(cli_titles(b), all);
+
+    // The account's tasks are gone, and the device has to sign in again: that
+    // puts everything back, without `--upload`.
+    ok(a, &["logout"]);
+    srv.restore(&empty);
+    let out = login_ok(a, &srv.url, &acct.email, &[&words], &[]).all();
+    assert!(out.contains("This device put them back."), "{out}");
+    ok(b, &["sync"]);
+    assert_eq!(cli_titles(a), all);
+    assert_eq!(cli_titles(b), all);
+    let c = tempfile::tempdir().unwrap();
+    login_ok(c.path(), &srv.url, &acct.email, &[&words], &[]);
+    assert_eq!(cli_titles(c.path()), all);
 }
 
 #[test]
@@ -1436,7 +1524,7 @@ fn key_rotate_end_to_end() {
     let out = login_ok(b, &srv.url, &acct.email, &[&new_words], &[]);
     assert!(
         out.stderr
-            .contains("This account's encryption key was replaced"),
+            .contains("This account now uses a different encryption key."),
         "{}",
         out.all()
     );

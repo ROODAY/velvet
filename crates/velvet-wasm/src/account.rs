@@ -61,7 +61,7 @@ fn session(token: String) -> Res<Session> {
     Session::new(token).map_err(js_err)
 }
 
-fn format_number(f: KeyFormat) -> u8 {
+pub(crate) fn format_number(f: KeyFormat) -> u8 {
     f as u8
 }
 

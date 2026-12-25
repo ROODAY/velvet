@@ -261,9 +261,9 @@ class _SignInFlowState extends State<SignInFlow> {
 
   void _land(SignInStep next) {
     switch (next) {
-      case DoneStep(:final applied, :final leftOut):
+      case DoneStep(:final applied, :final leftOut, :final putBack):
         _active = false;
-        final report = changesReport(applied, leftOut);
+        final report = changesReport(applied, leftOut, putBack);
         if (report != null) {
           final messenger = ScaffoldMessenger.maybeOf(context);
           if (messenger != null) showNote(messenger, report);

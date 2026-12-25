@@ -87,6 +87,61 @@ pub struct VelvetServer {
 }
 
 impl VelvetServer {
+    /// Runs `f` on the sync data's files while the server is stopped, then
+    /// starts it again, at the same address.
+    fn while_stopped<T>(&mut self, f: impl FnOnce(&[std::path::PathBuf]) -> T) -> T {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let files: Vec<_> = ["", "-wal", "-shm"]
+            .iter()
+            .map(|s| {
+                self.dir
+                    .join(format!("taskchampion-sync-server.sqlite3{s}"))
+            })
+            .collect();
+        let out = f(&files);
+        let log = std::fs::File::create(self.dir.join("again.log")).expect("create the log");
+        self.child = std::process::Command::new(&self.bin)
+            .envs(self.env.iter().map(|(k, v)| (*k, v)))
+            .env_remove("SMTP_URL")
+            .env_remove("SMTP_FROM")
+            .stdout(log.try_clone().expect("the log"))
+            .stderr(log)
+            .spawn()
+            .expect("start the server again");
+        let port = self.env[0]
+            .1
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse().ok());
+        let port = port.expect("LISTEN has a port");
+        for _ in 0..400 {
+            if get(port, "/healthz").is_some_and(|a| a.starts_with("HTTP/1.1 200")) {
+                return out;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the server didn't start again");
+    }
+
+    /// The sync data of every account, as a backup has it.
+    pub fn backup(&mut self) -> Vec<Option<Vec<u8>>> {
+        self.while_stopped(|files| files.iter().map(|f| std::fs::read(f).ok()).collect())
+    }
+
+    /// Puts a [`VelvetServer::backup`] back; an empty one leaves no account
+    /// with anything. The accounts themselves stay.
+    pub fn restore(&mut self, backup: &[Option<Vec<u8>>]) {
+        self.while_stopped(|files| {
+            for (n, f) in files.iter().enumerate() {
+                let _ = std::fs::remove_file(f);
+                if let Some(Some(bytes)) = backup.get(n) {
+                    std::fs::write(f, bytes).expect("restore the sync data");
+                }
+            }
+        })
+    }
+
     /// Runs `velvet-server admin <args>` on this server's `DATA_DIR`, with the
     /// server's environment, and returns what it printed. Panics if it fails.
     pub fn admin(&self, args: &[&str]) -> String {
@@ -471,6 +526,10 @@ pub fn redirect_server(to: &str) -> String {
 pub enum Fault {
     /// Answer `500` without passing the request on.
     Refuse,
+    /// Pass the request on, then change a byte of the body it answers: the
+    /// first or the last one.
+    GarbleFirst,
+    GarbleLast,
     /// Pass the request on, then answer `500` instead of the server's reply
     /// (a reply lost on the way back).
     LoseReply,
@@ -481,9 +540,31 @@ pub enum Fault {
 pub struct FaultProxy {
     pub url: String,
     faults: std::sync::Arc<std::sync::Mutex<Vec<(String, Fault, usize)>>>,
+    /// Routes that fail once more.
+    once: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// What to do before the next request to a route goes on.
+    first: std::sync::Arc<std::sync::Mutex<Option<ForRoute>>>,
 }
 
+type ForRoute = (String, Box<dyn FnOnce() + Send>);
+
 impl FaultProxy {
+    /// Refuses the next request whose path contains `route`.
+    pub fn refuse_once(&self, route: &str) {
+        self.once.lock().unwrap().push(route.to_string());
+    }
+
+    /// Runs `f` before the next request whose path contains `route` goes on;
+    /// nothing else goes through meanwhile.
+    pub fn before(&self, route: &str, f: impl FnOnce() + Send + 'static) {
+        *self.first.lock().unwrap() = Some((route.to_string(), Box::new(f)));
+    }
+
+    /// Whether every [`FaultProxy::refuse_once`] took effect.
+    pub fn refused(&self) -> bool {
+        self.once.lock().unwrap().is_empty()
+    }
+
     /// Fails every request whose path contains `route` (e.g. `"add-version"`).
     pub fn fail(&self, route: &str, fault: Fault) {
         self.fail_after(route, fault, 0);
@@ -521,6 +602,10 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
         listener.local_addr().expect("local address")
     );
     let shared = faults.clone();
+    let once = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
+    let next = once.clone();
+    let first = std::sync::Arc::<std::sync::Mutex<Option<ForRoute>>>::default();
+    let earlier = first.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
@@ -550,6 +635,11 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
             head.push_str("Connection: close\r\n\r\n");
             let mut body = Vec::new();
             let _ = reader.by_ref().take(len as u64).read_to_end(&mut body);
+            let of_route = |f: &mut ForRoute| path.contains(f.0.as_str());
+            let run = earlier.lock().unwrap().take_if(of_route);
+            if let Some((_, f)) = run {
+                f();
+            }
             let fault = shared
                 .lock()
                 .unwrap()
@@ -563,7 +653,12 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
                     }
                 });
             const FAILED: &str = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            if fault == Some(Fault::Refuse) {
+            let refused = {
+                let mut next = next.lock().unwrap();
+                let at = next.iter().position(|route| path.contains(route.as_str()));
+                at.map(|at| next.remove(at))
+            };
+            if fault == Some(Fault::Refuse) || refused.is_some() {
                 let _ = stream.write_all(FAILED.as_bytes());
                 continue;
             }
@@ -576,11 +671,25 @@ pub fn fault_proxy(backend: &str) -> FaultProxy {
             if fault == Some(Fault::LoseReply) || reply.is_empty() {
                 let _ = stream.write_all(FAILED.as_bytes());
             } else {
+                let body = reply.windows(4).position(|w| w == b"\r\n\r\n");
+                let byte = match fault {
+                    Some(Fault::GarbleFirst) => body.map(|at| at + 4),
+                    Some(Fault::GarbleLast) => Some(reply.len() - 1),
+                    _ => None,
+                };
+                if let Some(byte) = byte.and_then(|n| reply.get_mut(n)) {
+                    *byte ^= 1;
+                }
                 let _ = stream.write_all(&reply);
             }
         }
     });
-    FaultProxy { url, faults }
+    FaultProxy {
+        url,
+        faults,
+        once,
+        first,
+    }
 }
 
 #[cfg(test)]

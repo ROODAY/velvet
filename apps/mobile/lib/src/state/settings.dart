@@ -140,6 +140,11 @@ class AppSettings extends ChangeNotifier {
   String? get lastEmail => _prefs.getString('lastEmail');
   set lastEmail(String? v) => _put('lastEmail', v);
 
+  /// The server was restored to before this device's key, until the next
+  /// sign-in.
+  bool? get serverRestored => _prefs.getBool('serverRestored');
+  set serverRestored(bool? v) => _put('serverRestored', v);
+
   /// The sync server this device's account is on (normalized).
   String? get serverUrl => _prefs.getString('serverUrl');
   set serverUrl(String? v) => _put('serverUrl', v);

@@ -8,7 +8,7 @@ import type { Me } from "../core/generated/Me";
 import type { ServerInfo } from "../core/generated/ServerInfo";
 import type { ServerProbe } from "../core/generated/ServerProbe";
 import { type SignInStep, toErrorBody } from "./rpc";
-import { type Replayed, type SessionConfig, pendingOutcome } from "./session";
+import { type PutBack, type Replayed, type SessionConfig, pendingOutcome } from "./session";
 import type { AccountRecord, Settings } from "./settings";
 
 /** A new session, as the core's `signup`, `login` and `redeem` give it. */
@@ -49,7 +49,14 @@ export type SignInDeps = {
   probeSession(cfg: SessionConfig): Promise<ServerProbe>;
   checkSessionKey(cfg: SessionConfig): Promise<"unlocks" | "no_data">;
   checkJoinSession(cfg: SessionConfig, last: string | null): Promise<JoinCheck>;
-  joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<unknown>;
+  /** This device had the account under this client id before (also under a key replaced since). `last`: of the account it last synced with. */
+  knowsAccount(clientId: string, last: string | null): Promise<boolean>;
+  /**
+   * The server was restored to before this device's key (`cfg`: its client id from then, and this device's key): puts
+   * the account back under that key. Resolves to its new client id. `current`: the client id this device had.
+   */
+  putBack(cfg: SessionConfig, password: string, current: string): Promise<{ client_id: string; key_format: number }>;
+  joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<PutBack>;
   rejoin(cfg: SessionConfig): Promise<Replayed>;
   uploadSession(cfg: SessionConfig): Promise<unknown>;
   pendingUpload(): Promise<string | null>;
@@ -71,9 +78,14 @@ export function changesLeftOut(n: number): string {
     : `${n} changes from this device weren't added: the account has newer versions, or deleted them.`;
 }
 
-/** What a rejoin did with this device's changes, in words; null when there is nothing to say. */
-export function changesReport({ applied = 0, leftOut = 0 }: { applied?: number; leftOut?: number }): string | null {
-  const said = [...(applied > 0 ? [changesAdded(applied)] : []), ...(leftOut > 0 ? [changesLeftOut(leftOut)] : [])];
+/** "The server was missing N changes": what this device put back. */
+export function changesPutBack(n: number): string {
+  return n === 1 ? "The server was missing 1 change. This device put it back." : `The server was missing ${n} changes. This device put them back.`;
+}
+
+/** What a sync did with this device's changes, in words; null when there is nothing to say. */
+export function changesReport({ applied = 0, leftOut = 0, putBack = 0 }: { applied?: number; leftOut?: number; putBack?: number }): string | null {
+  const said = [...(applied > 0 ? [changesAdded(applied)] : []), ...(leftOut > 0 ? [changesLeftOut(leftOut)] : []), ...(putBack > 0 ? [changesPutBack(putBack)] : [])];
   return said.length > 0 ? said.join(" ") : null;
 }
 
@@ -112,6 +124,8 @@ type Pending = {
   confirmation: boolean;
   /** The account as stored before this sign-in (`same_account` compares with it). */
   before: AccountRecord | null;
+  /** What it signed in with, unless that was a pairing code. */
+  password?: string;
   key?: string;
   source?: KeySource;
   found?: "unlocks" | "no_data";
@@ -199,7 +213,7 @@ export function createSignIn(deps: SignInDeps) {
    * Starts a sign-in with the session `get` makes, then picks its key. `email` null: the account's, from `me` (a
    * pairing code).
    */
-  async function start(server: string, email: string | null, signup: boolean, get: () => Promise<Signed>, given: string | null) {
+  async function start(server: string, email: string | null, signup: boolean, get: () => Promise<Signed>, given: string | null, password?: string) {
     const gen = cancels; // before drop(): a cancel while it revokes the earlier sign-in counts
     await drop();
     let signed: Signed;
@@ -226,7 +240,7 @@ export function createSignIn(deps: SignInDeps) {
       await revoke(server, signed.token);
       throw coreError("invalid_input", CANCELLED);
     }
-    pending = { server, email, signed, signup, uid, confirmation, before, step: null };
+    pending = { server, email, signed, signup, uid, confirmation, before, step: null, ...(password !== undefined && { password }) };
     return run(async (p) => {
       // Before the key step, and before anything is uploaded or cleared: this device's tasks belong to another account.
       const lastEmail = await s.get("lastEmail");
@@ -249,6 +263,18 @@ export function createSignIn(deps: SignInDeps) {
     const stored = await s.get("encryptionKey");
     if (stored !== null && p.before?.clientId === id) return withKey(p, stored, "stored");
     if (p.signup) return generated(p);
+    if (stored !== null && p.before !== null && (await sameAccount(p))) {
+      const current = p.before.clientId;
+      if (p.password !== undefined && current === (await lastClientId()) && (await deps.knowsAccount(id, current)) && (await deps.pendingUpload()) === null) {
+        // The server was restored to before this device's key.
+        const now = await deps.putBack(cfgOf(p, stored), p.password, current);
+        p.signed = { ...p.signed, ...now };
+        return withKey(p, stored, "stored");
+      }
+      // Another device did that: the key is the same.
+      const found = await deps.checkSessionKey(cfgOf(p, stored)).catch(() => null);
+      if (found === "unlocks") return withKey(p, stored, "stored");
+    }
     // The probe reads only what the server holds: any key will do for its config.
     let probe: ServerProbe;
     try {
@@ -356,11 +382,8 @@ export function createSignIn(deps: SignInDeps) {
   async function mode(p: Pending): Promise<SignInStep> {
     const id = p.signed.client_id;
     const last = p.cleared ? null : await lastClientId();
-    if (last === id) {
-      // This replica synced this account before: a server without its data needs the upload, not a sync.
-      if (p.found === "no_data") return { step: "upload" };
-      return join(p, null);
-    }
+    // This replica synced this account before: what the server lost since, it puts back.
+    if (last === id || (!p.cleared && (await deps.knowsAccount(id, last)))) return join(p, null);
     const rotated = p.before !== null && p.before.clientId !== id && (await sameAccount(p));
     if (rotated) return join(p, "Rejoin");
     const here = await syncedHere(p, last);
@@ -374,11 +397,11 @@ export function createSignIn(deps: SignInDeps) {
   async function join(p: Pending, mode: JoinMode | "upload" | null): Promise<SignInStep> {
     const cfg = cfgOf(p);
     const last = p.cleared ? null : await lastClientId();
-    let replayed: Replayed = { applied: 0, leftOut: 0 };
+    let replayed: Replayed & { putBack?: number } = { applied: 0, leftOut: 0 };
     try {
       if (mode === "upload") await deps.uploadSession(cfg);
       else if (mode === "Rejoin") replayed = await deps.rejoin(cfg);
-      else await deps.joinSession(cfg, last, mode);
+      else replayed = { applied: 0, ...(await deps.joinSession(cfg, last, mode)) };
     } catch (e) {
       const body = toErrorBody(e);
       if (body.code === "other_tasks") return { step: "question", recommendRejoin: false, rejoin: false };
@@ -392,7 +415,8 @@ export function createSignIn(deps: SignInDeps) {
       throw e;
     }
     await store(p, true);
-    return { step: "done", applied: replayed.applied, leftOut: replayed.leftOut };
+    const { applied, leftOut, putBack = 0 } = replayed;
+    return { step: "done", applied, leftOut, ...(putBack > 0 && { putBack }) };
   }
 
   /** Rule 8: stores the sign-in, the session last; then deletes a stale 0.3.x key and settles a pending key. */
@@ -409,6 +433,7 @@ export function createSignIn(deps: SignInDeps) {
     if (p.uid !== null) await s.put("lastUid", p.uid);
     else await s.del("lastUid");
     await s.put("server", p.server);
+    await s.del("serverRestored");
     await s.put("session", p.signed.token);
     // Signed in from here on: what's left only warns.
     try {
@@ -458,7 +483,7 @@ export function createSignIn(deps: SignInDeps) {
 
     login(server: string, email: string, password: string): Promise<SignInStep> {
       const srv = deps.normalizeServer(server);
-      return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName), null);
+      return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName), null, password);
     },
 
     /** A pairing code. One the core refuses (a 0.3.x link among them) throws its error as it is. */

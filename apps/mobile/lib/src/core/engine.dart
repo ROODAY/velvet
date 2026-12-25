@@ -215,6 +215,15 @@ abstract class EngineApi {
     String? lastClientId,
   );
 
+  /// This device had the account under [clientId], now or before its key was
+  /// replaced. [lastClientId]: of the account it last synced with.
+  Future<bool> knowsAccount(String clientId, String? lastClientId);
+
+  /// The server was restored to before this device's key ([cfg]: its client id
+  /// from then, and this device's key): puts the account back under that key.
+  /// Returns its new client id. [current]: the client id this device had.
+  Future<String> putBack(SessionConfigDto cfg, String password, String current);
+
   /// [mode] also takes [JoinModeDto.rejoin].
   Future<SyncResultDto> joinSession(
     SessionConfigDto cfg,
@@ -222,7 +231,7 @@ abstract class EngineApi {
     JoinModeDto? mode,
   );
 
-  /// Replays this device's unsynced edits onto the account's new history.
+  /// Combines this device with the account's new history.
   Future<RejoinDto> rejoin(SessionConfigDto cfg);
   Future<SyncResultDto> uploadSession(SessionConfigDto cfg);
 
@@ -643,6 +652,21 @@ class RustEngineApi implements EngineApi {
   @override
   Future<RejoinDto> rejoin(SessionConfigDto cfg) =>
       _guardAsync(() => rust.rejoin(cfg: cfg));
+
+  @override
+  Future<String> putBack(
+    SessionConfigDto cfg,
+    String password,
+    String current,
+  ) => _guardAsync(
+    () => rust.putBack(cfg: cfg, password: password, current: current),
+  );
+
+  @override
+  Future<bool> knowsAccount(String clientId, String? lastClientId) =>
+      _guardAsync(
+        () => rust.knowsAccount(clientId: clientId, lastClientId: lastClientId),
+      );
 
   @override
   Future<SyncResultDto> uploadSession(SessionConfigDto cfg) =>

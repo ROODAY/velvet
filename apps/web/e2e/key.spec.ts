@@ -9,7 +9,7 @@ const WRONG_PASSWORD = "not the password at all";
 const SAVE_WORDS = "Save these in your password manager. Without them, nobody can recover your tasks.";
 const ROTATION =
   "Replacing the encryption key protects future data only: anyone who synced with the old key keeps what they have. Your other devices are signed out, and each needs the new key to sign in again.";
-const ROTATED = "This account's encryption key was replaced on another device: enter the new one.";
+const ROTATED = "This account now uses a different encryption key. A signed-in device shows it.";
 const PAUSED = "Sync paused: your encryption key is being replaced.";
 
 // Every console line of every page of the current test (page and engine worker), checked after each test: none may

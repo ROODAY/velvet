@@ -197,20 +197,42 @@ The `chown` line gives the files to the user velvet-server runs as (uid 65532).
 A restore takes the server back to the moment of the backup, so back up
 regularly (a nightly cron job is enough). After a restore:
 
-- devices that last synced **before** the backup carry on and upload what they
-  have;
-- a device that synced **after** the backup can't sync any more (the CLI
-  reports `410 Gone`). Set it up again as a new device and sign in again: on the
-  CLI use a new data folder (`--data`), in a browser clear the site's data for
-  your domain, on Android clear the app's storage. Changes that only that
-  device had since the backup are lost, so export them first if you need them
-  (web: **Settings → Data → Export**).
+- each Velvet device puts back what the server lost and that device still has,
+  the next time it syncs. When two devices changed the same thing, the later
+  change stays. A change that was only on a device you no longer have is lost;
+- if you replaced the encryption key after the backup, sign in with your password
+  on a device that has the new key: it puts your tasks back under that key. Then
+  sign in on your other devices. If all you have is the key from before, sign in
+  with that one;
+- Taskwarrior keeps its tasks, but it can't put back what the server lost. Its
+  sync fails, at the latest when it has something to send. Sync a Velvet device
+  first, then [start Taskwarrior over](#taskwarrior-after-a-restore);
 - an account created after the backup is gone, and so are sessions that
   signed in after it. Those devices sign in again.
 
 The backup holds only encrypted task data, but it also holds password hashes
 and session tokens, so keep it private. It is still useless without your 24
 words.
+
+### Taskwarrior after a restore
+
+This gives Taskwarrior the server's tasks, then adds the ones that only it had
+(it needs [jq](https://jqlang.org)):
+
+```sh
+task export > before.json
+mv ~/.task/taskchampion.sqlite3 ~/.task/taskchampion.old.sqlite3
+task sync
+task export > now.json
+jq -s '(.[1] | map(.uuid)) as $there
+  | .[0] | map(select(.uuid | IN($there[]) | not))' before.json now.json > missing.json
+task import missing.json
+task sync
+```
+
+Don't import `before.json` itself: it would replace newer changes from your
+other devices. An edit that Taskwarrior hadn't sent, to a task the server has,
+isn't added: look it up in `before.json` and make it again.
 
 ## Upgrades
 
@@ -660,8 +682,14 @@ replacement. Sign in again. Its tasks and key are still on the device.
 `VELVET_SMTP_FROM` in `.env` and `docker compose logs server`. You can always
 make a link yourself: `admin create-user` and `admin reset-link` print one.
 
-**An error ending in `410 Gone`.** The server was restored from a backup older
-than this device's last sync. See [Backups](#backups).
+**Taskwarrior stops with an error ending in `410 Gone`.** The server was
+restored from a backup older than Taskwarrior's last sync. Its tasks are still
+on that computer. Velvet's own apps carry on by themselves: see
+[Backups](#backups).
+
+**"The server doesn't have all your tasks yet."** The server lost the account's
+tasks, and so far only Taskwarrior has synced again. Sync a Velvet device that
+had them; the message then goes away.
 
 ## Using another reverse proxy
 

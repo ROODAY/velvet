@@ -19,7 +19,7 @@ export function syncText(s: SyncState, nowMs: number): string {
     case "unknown_account":
       return "This server has no tasks for your account.";
     case "signed_out":
-      return "Signed out. Sign in again to keep syncing.";
+      return s.restored ? "Your server was restored to before you changed your key. Enter your password to put your tasks back." : "Signed out. Sign in again to keep syncing.";
     case "email_unconfirmed":
       return "Confirm your email to start syncing. Your tasks are safe on this device.";
     case "rotation_in_progress":

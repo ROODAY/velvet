@@ -7,6 +7,7 @@ use crate::keys::{META_UUID, MODIFIED, decode_ts};
 use crate::model::{ListRecord, MetaRecord, TaskStatus};
 use crate::order::key_between;
 use crate::record::{Record, force_meta_fields, parse_record, write_list_fields};
+use crate::restore::{Renewed, renewed};
 use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, map_sync_error};
 use serde::{Deserialize, Serialize};
@@ -29,12 +30,34 @@ pub enum JoinMode {
     /// Discard this device's data and take the account's.
     KeepRemote,
     /// Same tasks, new history (after a key rotation, or a move to another
-    /// server): take the account's history and replay this device's
-    /// unsynced edits onto it with the conflict check
-    /// ([`crate::rejoin::plan`]). For the same account only: after
+    /// server): combine the two ([`crate::restore`]). For the same account
+    /// only: after
     /// `HistoryMismatch` callers offer this and `KeepRemote`; `Merge` stays
     /// the choice for another account.
     Rejoin,
+}
+
+/// The [`crate::VelvetError::HistoryMismatch`] message of a rejoin refused
+/// because the account holds other tasks: none of the tasks this device synced
+/// is in it, so the two aren't the same account's. Callers offer merge,
+/// keep-local or keep-server instead.
+pub const OTHER_TASKS: &str =
+    "this account holds other tasks than the ones this device synced, so rejoining would mix them";
+
+/// The [`crate::VelvetError::InvalidInput`] message of a rejoin refused
+/// because the server has no data for the account. Callers point to the upload
+/// instead.
+pub const NO_TASKS: &str =
+    "this server has no tasks for your account: upload this device's tasks instead";
+
+/// Whether `e` is the [`NO_TASKS`] refusal.
+pub fn is_no_tasks(e: &crate::VelvetError) -> bool {
+    matches!(e, crate::VelvetError::InvalidInput(m) if m == NO_TASKS)
+}
+
+/// Whether `e` is the [`OTHER_TASKS`] refusal.
+pub fn is_other_tasks(e: &crate::VelvetError) -> bool {
+    matches!(e, crate::VelvetError::HistoryMismatch(m) if m == OTHER_TASKS)
 }
 
 /// Whether joining needs a question, and what the two sides hold.
@@ -64,6 +87,8 @@ pub struct RemoteSummary {
     pub lists: usize,
     /// The server's meta record, if it has one.
     pub meta: Option<MetaRecord>,
+    /// The replaced client ids in it.
+    pub(crate) renewed: HashSet<Renewed>,
     /// `(normalised name, order)` of the server's lists, including names that
     /// exist only on tasks. Deleted records are excluded.
     pub list_entries: Vec<(String, Option<String>)>,
@@ -92,6 +117,7 @@ fn summarize(records: impl Iterator<Item = (Uuid, HashMap<String, String>)>) -> 
     let tz = chrono_tz::UTC;
     let mut record_uuids = HashSet::new();
     let mut meta = None;
+    let mut ids = HashSet::new();
     let mut parsed = Vec::new();
     for (uuid, map) in records {
         if uuid != META_UUID {
@@ -102,6 +128,7 @@ fn summarize(records: impl Iterator<Item = (Uuid, HashMap<String, String>)>) -> 
             && let Record::Meta(m) = &rec
         {
             meta = Some(m.clone());
+            ids = renewed(map.keys());
         }
         parsed.push((uuid, rec));
     }
@@ -118,6 +145,7 @@ fn summarize(records: impl Iterator<Item = (Uuid, HashMap<String, String>)>) -> 
         tasks,
         lists,
         meta,
+        renewed: ids,
         list_entries: crate::views::named_entries(&index),
     }
 }

@@ -52,6 +52,7 @@ class SyncController extends ChangeNotifier {
   /// What the last attempt's adopted key added, and how a pending key
   /// settled: each told once (the snackbar), see [takeApplied].
   Replayed? _replayed;
+  int _putBack = 0;
   KeySettled? _keySettled;
 
   /// How many times a sync settled this device's pending key, and how the
@@ -130,6 +131,14 @@ class SyncController extends ChangeNotifier {
     final r = _replayed;
     _replayed = null;
     return r;
+  }
+
+  /// How many changes the server had lost and this device put back, once: the
+  /// next call returns 0.
+  int takePutBack() {
+    final n = _putBack;
+    _putBack = 0;
+    return n;
   }
 
   /// How this device's pending key settled in the last sync, once: the next
@@ -211,6 +220,10 @@ class SyncController extends ChangeNotifier {
     var tell = false;
     if (a.applied > 0 || a.leftOut > 0) {
       _replayed = (applied: a.applied, leftOut: a.leftOut);
+      tell = true;
+    }
+    if (a.putBack > 0) {
+      _putBack = a.putBack;
       tell = true;
     }
     if (a.keySettled != null) {

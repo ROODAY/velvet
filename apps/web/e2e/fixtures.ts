@@ -220,6 +220,21 @@ export function purgeSyncData(dataDir: string, clientId: string): void {
   }
 }
 
+/** Takes the sync data of `clientId` back by its last version, as a restore of an older backup does. See {@link purgeSyncData}. */
+export function forgetLastVersion(dataDir: string, clientId: string): void {
+  const db = new DatabaseSync(path.join(dataDir, "taskchampion-sync-server.sqlite3"));
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const last = db.prepare("SELECT version_id, parent_version_id FROM versions WHERE version_id = (SELECT latest_version_id FROM clients WHERE client_id = ?)").get(clientId);
+    if (last === undefined) throw new Error("the account has no version");
+    db.prepare("DELETE FROM versions WHERE version_id = ?").run(last.version_id as string);
+    db.prepare("UPDATE clients SET latest_version_id = ? WHERE client_id = ?").run(last.parent_version_id as string, clientId);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Sends this page's `/sync/...` requests to `target` instead of the shared server (the CSP keeps the app on its own
  * origin, and the preview's proxy goes to the shared one). Playwright routes only the page's and its dedicated
@@ -361,6 +376,39 @@ export async function writeSettings(page: Page, values: Record<string, unknown>)
       }),
     values,
   );
+}
+
+/**
+ * Makes this device's tasks look like another account's: the client id it synced with last, and the one in its sync
+ * journal (IndexedDB `<replica>-sync-journal`), become ids no account has.
+ */
+export async function asAnotherAccounts(page: Page): Promise<void> {
+  await writeSettings(page, { lastClientId: randomUUID() });
+  await page.evaluate(async (id) => {
+    const names = (await indexedDB.databases()).map((d) => d.name!).filter((n) => n.endsWith("-sync-journal"));
+    if (names.length === 0) throw new Error("no sync journal");
+    for (const name of names) {
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open(name);
+        open.onerror = () => reject(open.error ?? new Error("cannot open the journal"));
+        open.onsuccess = () => {
+          const tx = open.result.transaction("syncs", "readwrite");
+          tx.objectStore("syncs").openCursor().onsuccess = (e) => {
+            const at = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+            if (at === null) return;
+            const entry = JSON.parse(at.value as string) as { a?: string };
+            if (entry.a !== undefined) at.update(JSON.stringify({ ...entry, a: id }));
+            at.continue();
+          };
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error ?? new Error("journal write failed"));
+        };
+      });
+    }
+  }, randomUUID());
 }
 
 /** One value of the worker's settings store (undefined when it is missing). */

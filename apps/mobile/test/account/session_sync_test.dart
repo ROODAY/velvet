@@ -6,6 +6,7 @@ import 'package:velvet/src/reminders/reminder_scheduler.dart';
 import 'package:velvet/src/rust/api/types.dart';
 import 'package:velvet/src/state/secret_store.dart';
 import 'package:velvet/src/state/settings.dart';
+import 'package:velvet/src/ui/home/sync_indicator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_engine.dart';
@@ -113,7 +114,11 @@ void main() {
 
     test('a plain sync goes through the session', () async {
       final r = await rig();
-      r.engine.syncResult = const SyncResultDto(changed: true);
+      r.engine.syncResult = const SyncResultDto(
+        changed: true,
+        putBack: 0,
+        leftOut: 0,
+      );
       final a = await syncAttempt(r.deps);
       expect(a.status, SyncStatus.idle);
       expect(a.synced, isTrue);
@@ -187,6 +192,23 @@ void main() {
       expect(r.backend.values.containsKey('session'), isFalse);
       expect(r.backend.values['encryptionKey'], key);
     });
+
+    test(
+      'rejected asks me: a client id from before is a restored server',
+      () async {
+        final r = await rig();
+        r.engine
+          ..known = {other}
+          ..fail('syncSession', err('sync_rejected'))
+          ..answer('me', me(other));
+        expect((await syncAttempt(r.deps)).status, SyncStatus.signedOut);
+        expect(r.deps.settings.serverRestored, isTrue);
+        expect(
+          syncText(SyncStatus.signedOut, restored: true),
+          startsWith('Your server was restored'),
+        );
+      },
+    );
 
     test('rejected asks me: the same account stays rejected', () async {
       final r = await rig();
@@ -380,6 +402,19 @@ void main() {
       expect(call.args['lastClientId'], isNull);
       expect(call.args['mode'], isNull);
       expect(r.settings.lastClientId, id);
+    });
+
+    test('says what this device put back', () async {
+      final r = await rig();
+      r.engine.syncResult = const SyncResultDto(
+        changed: false,
+        putBack: 2,
+        leftOut: 1,
+      );
+      final a = await syncAttempt(r.deps);
+      expect(a.synced, isTrue);
+      expect(a.putBack, 2);
+      expect(a.leftOut, 1);
     });
 
     test('a join that needs a choice is history_mismatch', () async {
@@ -635,7 +670,7 @@ void main() {
         'joinSession',
         (_) => r.backend.write('session', token2).then<SyncResultDto>((_) {
           r.settings.lastClientId = other; // the new sign-in's join
-          return const SyncResultDto(changed: false);
+          return const SyncResultDto(changed: false, putBack: 0, leftOut: 0);
         }),
       );
       await syncAttempt(background(r));

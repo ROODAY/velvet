@@ -1,7 +1,10 @@
 //! The write side: commands become TaskChampion operations, and the in-memory
 //! index is refreshed after every commit.
 
+pub(crate) mod journal;
 mod lists;
+#[cfg(test)]
+mod restore_tests;
 mod tags;
 pub(crate) mod tap;
 mod tasks;
@@ -13,6 +16,7 @@ use crate::join::{RemoteSummary, probe_remote_on};
 use crate::keys::{META_UUID, MODIFIED, SCHEMA_VERSION, STATUS, decode_ts, encode_ts, legacy};
 use crate::model::MetaRecord;
 use crate::record::{Record, force_meta_fields, parse_record, write_meta_fields};
+use crate::restore;
 use crate::sync::{Connection, SyncConfig, SyncOutcome, map_sync_error};
 use chrono_tz::Tz;
 use std::collections::{HashMap, HashSet};
@@ -26,6 +30,26 @@ use uuid::Uuid;
 
 /// Above this many records, [`Store::stamp_modified`] reads them all at once.
 const STAMP_ONE_BY_ONE: usize = 8;
+
+/// TaskChampion sends this many bytes of operations in one version.
+const SENT_AT_ONCE: usize = 1_000_000;
+
+/// How often [`Store::sync`] combines with a server that changes meanwhile.
+const COMBINE_AT_MOST: usize = 5;
+
+/// How many versions [`Store::read_earlier`] reads before they are saved.
+const SAVE_EARLIER_AT: usize = 100;
+
+/// What [`Store::combine`] came to.
+enum Combined {
+    /// With so many tasks and lists for the server, so many whose change here
+    /// gave way; and whether it didn't know this replica's version.
+    Done(usize, usize, bool),
+    /// Another process changed this replica meanwhile: nothing was done.
+    Changed,
+    /// The server doesn't know this replica's version.
+    NotOurs,
+}
 
 pub struct Store<S: Storage> {
     replica: Replica<Tap<S>>,
@@ -50,12 +74,22 @@ pub struct Store<S: Storage> {
     /// The connection of the last sync, if that went through.
     connection: Option<Connection>,
     history: undo::History,
+    /// Where the syncs of this replica are noted (see [`journal`]).
+    journal: journal::Slot,
+    /// The version the last sync noted ends with, once the journal was looked
+    /// at for what is missing in it, and that ([`Store::read_earlier`]).
+    noted_to: Option<Uuid>,
+    gap: Option<(Uuid, Uuid)>,
+    /// Whether that was read from the first version on since the last sync.
+    read_from_start: bool,
+    /// There are old deleted tasks to blank after the next sync.
+    blank_due: bool,
     /// Added to the clock; zero but in tests.
     clock_offset: chrono::Duration,
 }
 
 impl<S: Storage> Store<S> {
-    /// Opens the store: expires old deleted tasks, brings the data to the
+    /// Opens the store: blanks tasks deleted long ago, brings the data to the
     /// current schema (creating the settings record, migrating schema 2 data)
     /// and builds the index. Data from a newer Velvet is `UpdateRequired`.
     pub async fn open(storage: S, tz: Tz) -> Result<Store<S>> {
@@ -97,26 +131,41 @@ impl<S: Storage> Store<S> {
             keep_connection: cfg!(target_arch = "wasm32"),
             connection: None,
             history: undo::History::new(),
+            journal: journal::Slot::Memory,
+            noted_to: None,
+            gap: None,
+            read_from_start: false,
+            blank_due: false,
             clock_offset: chrono::Duration::zero(),
         };
-        // Checked before anything is written, expiry included.
+        // Checked before anything is written.
         let all = store.all_data().await?;
         let stored = all.get(&META_UUID).and_then(|d| schema_of(d, tz));
         if stored.is_some_and(|v| v > SCHEMA_VERSION) {
             if !tolerate_newer {
                 return Err(VelvetError::UpdateRequired);
             }
-            // Read-only: no expiry, no setup and no migration.
+            // Read-only: nothing is blanked, set up or migrated.
             store.index_from(all);
             return Ok(store);
         }
         let current = stored == Some(SCHEMA_VERSION) && !holds_legacy(&all);
-        if (current || !with_meta) && !expiry_due(&all) {
+        let mut blank = blank_old_deleted(&all, store.now());
+        if !blank.is_empty() && !store.unsynced_and_base().await?.1.is_nil() {
+            // Another device may have brought one back.
+            store.blank_due = true;
+            blank.clear();
+        }
+        if (current || !with_meta) && blank.is_empty() {
             // Nothing to write, so what was read is what is stored.
             store.index_from(all);
             return Ok(store);
         }
-        store.replica.expire_tasks().await?;
+        if !blank.is_empty() {
+            // As after a migration: an undo must not reach it.
+            blank.push(Operation::UndoPoint);
+            store.replica.commit_operations(blank).await?;
+        }
         if with_meta {
             store.ensure_schema().await?;
         }
@@ -180,6 +229,10 @@ impl<S: Storage> Store<S> {
     /// Lets go of a connection [`Store::probe_remote`] left, where none is
     /// kept between syncs.
     pub(crate) fn release_connection(&mut self) {
+        if self.gap.is_some() {
+            // Dropped once that is read.
+            return;
+        }
         if !self.keep_connection {
             self.connection = None;
         }
@@ -201,18 +254,34 @@ impl<S: Storage> Store<S> {
     /// Syncs with the server. A failed sync leaves local data intact; the index
     /// always reflects whatever was applied.
     pub async fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, false).await
+    }
+
+    /// [`Store::sync`] with the account this device last synced with. When its
+    /// server lost what they had synced, the two are combined
+    /// ([`crate::restore`]). Never for another account: that is a join.
+    pub async fn sync_own(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, true).await
+    }
+
+    async fn sync_as(&mut self, cfg: &SyncConfig, own: bool) -> Result<SyncOutcome> {
         self.ensure_writable()?;
         let mut connection = match self.connection.take() {
             Some(c) if c.is_for(cfg) => c,
             _ => Connection::open(cfg).await?,
         };
+        self.syncs_with(Some(cfg.client_id));
         let out = self
-            .sync_with(connection.start_sync(), cfg.avoid_snapshots)
+            .sync_through(connection.start_sync(), cfg.avoid_snapshots, own)
             .await;
-        if out.is_ok() && self.keep_connection {
+        if out.is_ok() && (self.keep_connection || self.gap.is_some()) {
             self.connection = Some(connection);
         }
         out
+    }
+
+    fn syncs_with(&self, account: Option<Uuid>) {
+        *self.seen.account.lock().unwrap_or_else(|e| e.into_inner()) = account;
     }
 
     /// [`Store::sync`] for a device that never synced: the account's data takes
@@ -250,6 +319,7 @@ impl<S: Storage> Store<S> {
             Ok(c) => c,
             Err(e) => return (Err(e), None),
         };
+        self.syncs_with(Some(cfg.client_id));
         let out = self
             .sync_with(connection.start_sync(), cfg.avoid_snapshots)
             .await;
@@ -261,7 +331,320 @@ impl<S: Storage> Store<S> {
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
     ) -> Result<SyncOutcome> {
+        self.sync_through(server, avoid_snapshots, false).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn sync_own_with(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+    ) -> Result<SyncOutcome> {
+        self.sync_through(server, avoid_snapshots, true).await
+    }
+
+    /// [`Store::combine_or_sync`], and what is left to do after a sync.
+    async fn sync_through(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+        own: bool,
+    ) -> Result<SyncOutcome> {
+        let mut out = self.combine_or_sync(server, avoid_snapshots, own).await?;
+        if std::mem::take(&mut self.blank_due) {
+            let mut blank = blank_old_deleted(&self.all_data().await?, self.now());
+            if !blank.is_empty() {
+                blank.push(Operation::UndoPoint);
+                self.replica.commit_operations(blank).await?;
+                self.history = undo::History::new();
+                self.refresh().await?;
+                out.changed = true;
+                // If it fails they go with the next one.
+                let _ = self.sync_once(server, avoid_snapshots).await;
+            }
+        }
+        self.look_for_gap().await?;
+        Ok(out)
+    }
+
+    /// Finds out what the journal lacks, when it may lack something.
+    async fn look_for_gap(&mut self) -> Result<()> {
+        self.read_from_start = false;
+        if self.noted_to.is_none() {
+            let base = self.unsynced_and_base().await?.1;
+            let journal = journal::Journal::new(&self.journal_entries().await, base);
+            self.gap = journal.gap();
+            self.noted_to = Some(base);
+        }
+        Ok(())
+    }
+
+    /// Whether the journal lacks versions that [`Store::read_earlier`] can read
+    /// with the connection of the last sync.
+    pub(crate) fn can_read_earlier(&self) -> bool {
+        self.gap.is_some() && self.connection.is_some()
+    }
+
+    /// [`Store::read_earlier_from`] the server of the last sync.
+    pub(crate) async fn read_earlier(&mut self, limit: usize) {
+        if let Some(mut connection) = self.connection.take() {
+            let out = self.read_earlier_from(connection.start_sync(), limit).await;
+            // After a failure the next sync goes on with it, if that works.
+            if out.is_ok() && (self.keep_connection || self.gap.is_some()) {
+                self.connection = Some(connection);
+            }
+        }
+    }
+
+    /// Reads at most `limit` of the versions the journal lacks: a device that
+    /// started from a snapshot doesn't know when anything was changed.
+    pub(crate) async fn read_earlier_from(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        limit: usize,
+    ) -> Result<()> {
+        let Some((from, to)) = self.gap else {
+            return Ok(());
+        };
+        self.read_from_start |= from.is_nil();
+        let read = restore::fetch_earlier(server.as_mut(), (from, to), limit).await?;
+        self.gap = match read {
+            Some(mut entry) => {
+                entry.account = *self.seen.account.lock().unwrap_or_else(|e| e.into_inner());
+                let read_to = entry.end();
+                let waiting = {
+                    let mut new = self.journal_new();
+                    new.push(entry);
+                    new.len()
+                };
+                if read_to == to || waiting >= SAVE_EARLIER_AT {
+                    self.save_journal().await;
+                }
+                (read_to != to).then_some((read_to, to))
+            }
+            // What was read isn't there any more: from the start again.
+            None if !self.read_from_start => Some((Uuid::nil(), to)),
+            // It doesn't lead there. The next sync finds out why.
+            None => {
+                self.noted_to = None;
+                None
+            }
+        };
+        Ok(())
+    }
+
+    /// The sync of [`Store::sync`] and, with `own`, [`Store::sync_own`].
+    ///
+    /// TaskChampion sends more than about 1 MB in several versions, and gets
+    /// that wrong when the server has anything new: an upload that was stopped
+    /// after its first version counts as finished the next time, and the later
+    /// parts aren't compared with what other devices changed. So that much is
+    /// combined with the server first ([`crate::restore`]), which leaves
+    /// nothing to pull, and the upload stops if something comes in between.
+    /// (Drop this with the next TaskChampion release, which has the fix.)
+    async fn combine_or_sync(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+        own: bool,
+    ) -> Result<SyncOutcome> {
         self.ensure_writable()?;
+        let mut lost = false;
+        if !self.has_much_to_send().await? {
+            match self.sync_once(server, avoid_snapshots).await {
+                Err(VelvetError::HistoryMismatch(_) | VelvetError::UnknownAccount(_)) if own => {
+                    lost = true;
+                }
+                out => return out,
+            }
+        }
+        let before = self.index.clone();
+        let (mut put_back, mut left_out) = (0, 0);
+        for _ in 0..COMBINE_AT_MOST {
+            match self.combine(server, own).await? {
+                Combined::Done(n, gave_way, unknown) => {
+                    lost |= unknown;
+                    if lost {
+                        put_back = put_back.max(n);
+                        left_out = left_out.max(gave_way);
+                    }
+                }
+                Combined::Changed => continue,
+                Combined::NotOurs => return self.sync_once(server, avoid_snapshots).await,
+            }
+            let strict = crate::sync::Strict::new(server);
+            let out = self.sync_once(&mut strict.server(), avoid_snapshots).await;
+            let moved = strict.give_back(server);
+            if out.is_err() && moved {
+                continue;
+            }
+            return out.map(|o| SyncOutcome {
+                changed: self.index != before,
+                sent: o.sent,
+                put_back,
+                left_out,
+            });
+        }
+        Err(VelvetError::SyncUnreachable(
+            "the server changed during every try".into(),
+        ))
+    }
+
+    /// Whether TaskChampion would send the unsynced operations in more than
+    /// one version.
+    async fn has_much_to_send(&mut self) -> Result<bool> {
+        let ops = self.unsynced_operations().await?;
+        let mut size = 0;
+        Ok(ops.iter().any(|op| {
+            size += serde_json::to_string(op).map_or(0, |s| s.len());
+            size > SENT_AT_ONCE
+        }))
+    }
+
+    /// Combines this device with all the server has, in one commit. What the
+    /// server lacks is then unsynced, for the next sync to send.
+    async fn combine(&mut self, server: &mut Box<dyn Server>, own: bool) -> Result<Combined> {
+        let history = restore::fetch(server.as_mut()).await?;
+        let device = self.device().await?;
+        let base = device.base;
+        let Some(plan) = restore::plan(&device, &history, own)? else {
+            return Ok(Combined::NotOurs);
+        };
+        let mut take = self.begin();
+        take.extend(plan.take);
+        let expected = device.unsynced.clone();
+        let account = *self.seen.account.lock().unwrap_or_else(|e| e.into_inner());
+        let with = tap::Combine {
+            base,
+            unsynced: device.unsynced,
+            entry: history.entry(account),
+            give: plan.give,
+        };
+        *self.seen.combine.lock().unwrap_or_else(|e| e.into_inner()) = Some(with);
+        let done = self.replica.commit_operations(take).await;
+        *self.seen.combine.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Err(e) = done {
+            let (now, on) = self.unsynced_and_base().await?;
+            if on != base || now != expected {
+                return Ok(Combined::Changed);
+            }
+            return Err(e.into());
+        }
+        self.save_journal().await;
+        // What was undoable was worked out from other values.
+        self.history = undo::History::new();
+        self.refresh().await?;
+        let unknown = !base.is_nil() && !history.has(base);
+        Ok(Combined::Done(plan.put_back, plan.left_out, unknown))
+    }
+
+    /// Where they are noted.
+    pub(crate) fn journal(&self) -> journal::Slot {
+        self.journal.clone()
+    }
+
+    /// The client ids that this replica's account has and had before its key was
+    /// replaced. `last`: the one it has, if the caller knows; the journal, which
+    /// has it too, may be lost.
+    pub(crate) async fn accounts(&mut self, last: Option<Uuid>) -> Result<HashSet<Uuid>> {
+        let entries = self.journal_entries().await;
+        let last = last.or_else(|| entries.iter().rev().find_map(|e| e.account));
+        let settings = self.load_data(META_UUID).await?;
+        let known = settings.map(|d| restore::renewed(d.iter().map(|(k, _)| k)));
+        let known = known.unwrap_or_default();
+        Ok(last.map_or_else(HashSet::new, |id| restore::earlier(id, &known)))
+    }
+
+    /// Whether the account `id`, with `renewed` in its settings, is this
+    /// replica's, now or before a key was replaced.
+    pub(crate) async fn is_own(
+        &mut self,
+        id: Uuid,
+        last: Option<Uuid>,
+        renewed: &HashSet<restore::Renewed>,
+    ) -> Result<bool> {
+        let known = self.accounts(last).await?;
+        Ok(known.contains(&id) || !restore::earlier(id, renewed).is_disjoint(&known))
+    }
+
+    /// [`restore::everything`]
+    pub(crate) async fn everything(&mut self) -> Result<Operations> {
+        // After a start from a snapshot; without its server, guesses have to do.
+        while self.can_read_earlier() {
+            self.read_earlier(SAVE_EARLIER_AT).await;
+        }
+        restore::everything(&self.device().await?)
+    }
+
+    /// Commits `ops` with the times they have.
+    pub(crate) async fn commit_as_is(&mut self, ops: Operations) -> Result<()> {
+        self.replica.commit_operations(ops).await?;
+        self.refresh().await
+    }
+
+    /// Sends all that this copy of an account has to `server`, which is empty.
+    pub(crate) async fn send_all(&mut self, server: &mut Box<dyn Server>) -> Result<()> {
+        self.ensure_writable()?;
+        self.sync_once(server, false).await.map(|_| ())
+    }
+
+    /// This device's side of a combining.
+    async fn device(&mut self) -> Result<restore::Device> {
+        // The operations first: if anything is added after this, the commit
+        // of the combining finds out.
+        let (unsynced, base) = self.unsynced_and_base().await?;
+        let records = self.export_all().await?.into_iter().collect();
+        let entries = self.journal_entries().await;
+        Ok(restore::Device {
+            records,
+            base,
+            unsynced,
+            journal: journal::Journal::new(&entries, base),
+        })
+    }
+
+    /// Notes the syncs of this replica at `slot` from now on. With `fresh` the
+    /// replica started over, and what is noted there isn't about it.
+    pub(crate) async fn keep_journal(&mut self, slot: journal::Slot, fresh: bool) {
+        if fresh && slot.clear().await.is_err() {
+            // What it says is about the previous replica.
+            return;
+        }
+        self.journal = slot;
+        self.noted_to = None;
+        self.save_journal().await;
+    }
+
+    /// A failure costs only precision (see [`journal`]): the entries stay with
+    /// the store and the next sync tries again.
+    pub(crate) async fn save_journal(&mut self) {
+        let new = std::mem::take(&mut *self.journal_new());
+        for e in new.iter().filter(|e| !e.earlier) {
+            // Only what goes on from the last one surely leaves no gap.
+            self.noted_to = self.noted_to.filter(|to| *to == e.parent).map(|_| e.end());
+        }
+        if new.is_empty() || matches!(self.journal.add(&new).await, Ok(true)) {
+            return;
+        }
+        self.journal_new().splice(0..0, new);
+    }
+
+    fn journal_new(&self) -> std::sync::MutexGuard<'_, Vec<journal::Entry>> {
+        self.seen.journal.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    async fn journal_entries(&self) -> Vec<journal::Entry> {
+        let mut entries = self.journal.read().await.unwrap_or_default();
+        entries.extend(self.journal_new().iter().cloned());
+        entries
+    }
+
+    /// One run of TaskChampion's sync.
+    async fn sync_once(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+    ) -> Result<SyncOutcome> {
         let before = self.index.clone();
         let pending = self
             .replica
@@ -271,11 +654,14 @@ impl<S: Storage> Store<S> {
         self.seen.idle_sync.store(false, Ordering::Relaxed);
         self.history.sync_starts();
         let synced = self.replica.sync(server, avoid_snapshots).await;
+        self.save_journal().await;
         if synced.is_ok() && self.seen.idle_sync.load(Ordering::Relaxed) && !self.migrate_due {
             // Nothing was stored, so the index is still right.
             return Ok(SyncOutcome {
                 changed: self.end_deleted_series().await?,
                 sent: false,
+                put_back: 0,
+                left_out: 0,
             });
         }
         // A failed sync may still have applied pulled versions, so always refresh.
@@ -312,6 +698,8 @@ impl<S: Storage> Store<S> {
         Ok(SyncOutcome {
             changed: self.index != before,
             sent: pending > 0,
+            put_back: 0,
+            left_out: 0,
         })
     }
 
@@ -356,13 +744,6 @@ impl<S: Storage> Store<S> {
             return Ok(());
         }
         let mut ops = ops;
-        if !self.clock_offset.is_zero() {
-            for op in &mut ops {
-                if let Operation::Update { timestamp, .. } = op {
-                    *timestamp += self.clock_offset;
-                }
-            }
-        }
         self.stamp_modified(&mut ops).await?;
         let step = match ops.first() {
             Some(Operation::UndoPoint) if import => Some(undo::Step::import(&ops)),
@@ -376,10 +757,62 @@ impl<S: Storage> Store<S> {
         self.refresh().await
     }
 
+    /// Writes every field again of the records that `ops` bring back from
+    /// deleted. Another device may be blanking one ([`blank_old_deleted`]) that
+    /// hasn't heard of it: these are later, so they win.
+    async fn rewrite_revived(&mut self, ops: &mut Operations) -> Result<()> {
+        let deleted = Some("deleted");
+        let mut revived: HashMap<Uuid, HashSet<String>> = HashMap::new();
+        for op in ops.iter() {
+            if let Operation::Update {
+                uuid,
+                property,
+                old_value,
+                value,
+                ..
+            } = op
+                && property == STATUS
+                && old_value.as_deref() == deleted
+                && value.as_deref() != deleted
+            {
+                revived.insert(*uuid, HashSet::from([MODIFIED.to_string()]));
+            }
+        }
+        for op in ops.iter() {
+            if let Operation::Update { uuid, property, .. } = op
+                && let Some(written) = revived.get_mut(uuid)
+            {
+                written.insert(property.clone());
+            }
+        }
+        for (uuid, written) in revived {
+            let Some(data) = self.load_data(uuid).await? else {
+                continue;
+            };
+            for (k, v) in data.iter().filter(|(k, _)| !written.contains(*k)) {
+                ops.push(Operation::Update {
+                    uuid,
+                    property: k.clone(),
+                    old_value: Some(v.clone()),
+                    value: Some(v.clone()),
+                    timestamp: chrono::Utc::now(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Sets `modified` to now on every record `ops` create or change, unless
-    /// `ops` set it themselves (a re-import keeps each record's own). The
-    /// rejoin conflict check (`crate::rejoin`) compares edits against it.
+    /// `ops` set it themselves (a re-import keeps each record's own).
     async fn stamp_modified(&mut self, ops: &mut Operations) -> Result<()> {
+        self.rewrite_revived(ops).await?;
+        if !self.clock_offset.is_zero() {
+            for op in ops.iter_mut() {
+                if let Operation::Update { timestamp, .. } = op {
+                    *timestamp += self.clock_offset;
+                }
+            }
+        }
         let mut touched = Vec::new();
         let mut skip = HashSet::new();
         for op in ops.iter() {
@@ -627,17 +1060,38 @@ fn holds_legacy(all: &HashMap<Uuid, TaskData>) -> bool {
     all.values().any(|d| legacy::ALL.iter().any(|k| d.has(k)))
 }
 
-/// Whether `Replica::expire_tasks` would remove anything: a deleted task not
-/// modified for 180 days. The same rule as TaskChampion's.
-fn expiry_due(all: &HashMap<Uuid, TaskData>) -> bool {
-    let limit = chrono::Utc::now() - chrono::Duration::days(180);
-    all.values().any(|d| {
-        d.get(STATUS) == Some("deleted")
-            && d.get(MODIFIED)
-                .and_then(|m| m.parse().ok())
-                .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
-                .is_some_and(|t| t < limit)
-    })
+/// Empties every task and list deleted and not modified for 180 days: only its
+/// id, `status` and `modified` stay. TaskChampion's `expire_tasks` removes such a
+/// record, and then a device or a server that still has the task can't tell that
+/// it was deleted, and brings it back.
+///
+/// The changes have the time of the deletion, so every device ends up with the
+/// same record, and a later change made elsewhere wins.
+fn blank_old_deleted(
+    all: &HashMap<Uuid, TaskData>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Operations {
+    let limit = now - chrono::Duration::days(180);
+    let mut ops = Operations::new();
+    for (uuid, d) in all {
+        let modified = d.get(MODIFIED).and_then(decode_ts);
+        let Some(at) = modified.filter(|t| *t < limit) else {
+            continue;
+        };
+        if d.get(STATUS) != Some("deleted") || *uuid == META_UUID {
+            continue;
+        }
+        for (k, v) in d.iter().filter(|(k, _)| *k != STATUS && *k != MODIFIED) {
+            ops.push(Operation::Update {
+                uuid: *uuid,
+                property: k.clone(),
+                old_value: Some(v.clone()),
+                value: None,
+                timestamp: at,
+            });
+        }
+    }
+    ops
 }
 
 /// Whether `records` hold at least one task or list that is not deleted.
@@ -726,69 +1180,22 @@ impl<S: Storage> Store<S> {
 
     /// Every operation not yet synced, undo points included, in order.
     pub async fn unsynced_operations(&mut self) -> Result<Vec<Operation>> {
+        Ok(self.unsynced_and_base().await?.0)
+    }
+
+    /// [`Store::unsynced_operations`], and the version this replica last synced.
+    async fn unsynced_and_base(&mut self) -> Result<(Vec<Operation>, Uuid)> {
         *self.want.lock().unwrap_or_else(|e| e.into_inner()) = tap::Want::Armed;
         let counted = self.replica.num_local_operations().await;
         let got = std::mem::take(&mut *self.want.lock().unwrap_or_else(|e| e.into_inner()));
         counted?;
         match got {
-            tap::Want::Got(ops) => Ok(ops),
+            tap::Want::Got(ops, base) => Ok((ops, base)),
             // TaskChampion counted without reading through the storage.
             _ => Err(VelvetError::Corrupt(
                 "couldn't read the unsynced changes".into(),
             )),
         }
-    }
-
-    /// Replays the device's unsynced `edits` onto this (freshly pulled)
-    /// replica with the conflict check ([`crate::rejoin::plan`]), commits
-    /// them as new unsynced operations without an undo point, and returns
-    /// how many records got an applied edit and how many lost one (see
-    /// [`crate::rejoin::Plan`]).
-    pub async fn replay(&mut self, edits: &crate::rejoin::Edits) -> Result<(usize, usize)> {
-        use crate::rejoin::Change;
-        let server: HashMap<Uuid, crate::rejoin::TaskMap> =
-            self.export_all().await?.into_iter().collect();
-        let crate::rejoin::Plan {
-            changes,
-            applied,
-            left_out,
-        } = crate::rejoin::plan(edits, &server);
-        let mut ops = Operations::new();
-        let mut open: HashMap<Uuid, TaskData> = HashMap::new();
-        for change in changes {
-            match change {
-                Change::Create(uuid) => {
-                    open.insert(uuid, TaskData::create(uuid, &mut ops));
-                }
-                Change::Update {
-                    uuid,
-                    property,
-                    value,
-                } => {
-                    let data = match open.entry(uuid) {
-                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            match self.replica.get_task_data(uuid).await? {
-                                Some(data) => e.insert(data),
-                                None => continue,
-                            }
-                        }
-                    };
-                    data.update(property, value, &mut ops);
-                }
-                Change::Delete(uuid) => {
-                    let data = match open.remove(&uuid) {
-                        Some(data) => Some(data),
-                        None => self.load_data(uuid).await?,
-                    };
-                    if let Some(mut data) = data {
-                        data.delete(&mut ops);
-                    }
-                }
-            }
-        }
-        self.commit(ops).await?;
-        Ok((applied, left_out))
     }
 
     /// Unsynced local operations (for tests).
@@ -864,7 +1271,7 @@ mod tests {
 
     #[tokio::test]
     #[cfg(feature = "native")]
-    async fn open_expires_old_deleted_tasks() {
+    async fn open_blanks_old_deleted_tasks() {
         use crate::keys::{MODIFIED, encode_ts};
         use crate::model::{ListKey, NewTask};
         use crate::store::Store;
@@ -892,7 +1299,7 @@ mod tests {
         );
         s.delete_task(old).await.unwrap();
         s.delete_task(recent).await.unwrap();
-        // Back-date `old` past TaskChampion's 180 days; `recent` keeps its stamp.
+        // Back-date `old` past 180 days; `recent` keeps its stamp.
         let mut ops = taskchampion::Operations::new();
         let mut data = s.load_data(old.0).await.unwrap().unwrap();
         let when = chrono::Utc::now() - chrono::Duration::days(181);
@@ -901,8 +1308,35 @@ mod tests {
         drop(s);
 
         let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
-        assert!(s.load_data(old.0).await.unwrap().is_none(), "expired");
-        assert!(s.load_data(recent.0).await.unwrap().is_some(), "kept");
+        // The record stays, so that it can't be taken for one that was lost.
+        let data = s.load_data(old.0).await.unwrap().unwrap();
+        let mut left: Vec<_> = data.iter().map(|(k, v)| (&**k, v.clone())).collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [("modified", encode_ts(when)), ("status", "deleted".into())]
+        );
+        // Every device makes the same change, and a later one wins.
+        for op in s.unsynced_operations().await.unwrap() {
+            if let taskchampion::Operation::Update {
+                uuid,
+                value: None,
+                timestamp,
+                ..
+            } = op
+            {
+                assert_eq!((uuid, timestamp.timestamp()), (old.0, when.timestamp()));
+            }
+        }
+        let data = s.load_data(recent.0).await.unwrap().unwrap();
+        assert_eq!(data.get("description"), Some("recent"));
+        // Once is enough.
+        let sent = s.num_local_operations().await.unwrap();
+        drop(s);
+        let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
+        assert_eq!(s.num_local_operations().await.unwrap(), sent);
+        // An undo doesn't bring it back.
+        assert!(!s.undo().await.unwrap());
     }
 
     fn full_reads<S: taskchampion::storage::Storage>(s: &super::Store<S>) -> usize {
@@ -933,11 +1367,10 @@ mod tests {
         assert_eq!(*s.index(), before);
     }
 
-    /// Opening decides itself whether a deleted task is due to expire, so it
-    /// must agree with TaskChampion's limit on both sides.
+    /// Taskwarrior removes a deleted task after as many days.
     #[tokio::test]
     #[cfg(feature = "native")]
-    async fn open_expires_at_taskchampions_limit() {
+    async fn open_blanks_at_taskchampions_limit() {
         use crate::keys::{MODIFIED, encode_ts};
         use crate::store::Store;
         use taskchampion::SqliteStorage;
@@ -956,13 +1389,14 @@ mod tests {
             let mut ops = taskchampion::Operations::new();
             let mut data = taskchampion::TaskData::create(uuid, &mut ops);
             data.update("status", Some(status.into()), &mut ops);
+            data.update("description", Some("x".into()), &mut ops);
             let modified = encode_ts(chrono::Utc::now() - age);
             data.update(MODIFIED, Some(modified), &mut ops);
             s.replica.commit_operations(ops).await.unwrap();
             drop(s);
             let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
-            let found = s.load_data(uuid).await.unwrap().is_some();
-            assert_eq!(found, kept, "{status} {age}");
+            let data = s.load_data(uuid).await.unwrap().unwrap();
+            assert_eq!(data.has("description"), kept, "{status} {age}");
         }
     }
 
@@ -1007,6 +1441,26 @@ mod tests {
         let again = s.connection.as_ref().unwrap().id();
         assert!(std::sync::Arc::ptr_eq(&first, &again), "not kept");
 
+        // A read that fails isn't tried again and again: only after a sync.
+        s.journal_new().clear();
+        s.noted_to = None;
+        let proxy = crate::test_support::fault_proxy(&srv.url);
+        let through = crate::sync::SyncConfig {
+            url: cfg.url.replace(&srv.url, &proxy.url),
+            ..cfg.clone()
+        };
+        s.sync(&through).await.unwrap();
+        assert!(s.can_read_earlier());
+        proxy.refuse_once("get-child-version/");
+        s.read_earlier(1).await;
+        assert!(proxy.refused() && s.gap.is_some() && !s.can_read_earlier());
+        s.sync(&through).await.unwrap();
+        while s.can_read_earlier() {
+            s.read_earlier(1).await;
+        }
+        assert_eq!(s.gap, None);
+        s.sync(&cfg).await.unwrap();
+
         // Something to pull, so that the key matters.
         let mut other = mem_store(TZ).await;
         other
@@ -1024,6 +1478,13 @@ mod tests {
         let e = s.sync(&wrong_key).await.unwrap_err();
         assert!(matches!(e, VelvetError::SyncRejected(_)), "{e:?}");
         assert!(s.connection.is_none(), "kept after a failure");
+        // Also when it is combined with all that the server has.
+        let mut away = mem_store(TZ).await;
+        away.create_list("Away").await.unwrap();
+        let elsewhere = Account::new(&srv).await.config(false);
+        away.sync(&elsewhere).await.unwrap();
+        let e = away.sync_own(&wrong_key).await.unwrap_err();
+        assert!(matches!(e, VelvetError::SyncRejected(_)), "{e:?}");
 
         s.sync(&cfg).await.unwrap();
         assert_eq!(s.index().lists.len(), 3);

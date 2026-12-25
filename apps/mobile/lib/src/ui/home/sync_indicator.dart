@@ -9,7 +9,12 @@ import '../scope.dart';
 
 /// The one-line description of [status] (the web's `syncText`, without the
 /// last-synced time). [pendingUpload]: the server of an unfinished upload.
-String syncText(SyncStatus status, {String? pendingUpload}) => switch (status) {
+/// [restored]: `AppSettings.serverRestored`.
+String syncText(
+  SyncStatus status, {
+  String? pendingUpload,
+  bool restored = false,
+}) => switch (status) {
   SyncStatus.local => 'Sync is off on this device',
   SyncStatus.idle => 'Up to date',
   SyncStatus.syncing => 'Syncing…',
@@ -19,6 +24,9 @@ String syncText(SyncStatus status, {String? pendingUpload}) => switch (status) {
   SyncStatus.historyMismatch => historyMismatchText,
   SyncStatus.uploadPending => uploadPendingText(pendingUpload),
   SyncStatus.error => "Couldn't sync",
+  SyncStatus.signedOut when restored =>
+    'Your server was restored to before you changed your key. Enter your '
+        'password to put your tasks back.',
   SyncStatus.signedOut => 'Signed out. Sign in again to keep syncing.',
   SyncStatus.emailUnconfirmed =>
     'Confirm your email to start syncing. Your tasks are safe on this device.',

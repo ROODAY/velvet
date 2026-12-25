@@ -146,21 +146,26 @@ final class UnconfirmedStep extends SignInStep {
 }
 
 /// Signed in. [applied]: this device's changes added after a key change (a
-/// rejoin), [leftOut]: those it left out; see [changesReport].
+/// rejoin), [leftOut]: those it left out, [putBack]: changes the server had
+/// lost; see [changesReport].
 final class DoneStep extends SignInStep {
   final int applied;
   final int leftOut;
-  const DoneStep(this.applied, [this.leftOut = 0]);
+  final int putBack;
+  const DoneStep(this.applied, [this.leftOut = 0, this.putBack = 0]);
 
   @override
   bool operator ==(Object other) =>
-      other is DoneStep && other.applied == applied && other.leftOut == leftOut;
+      other is DoneStep &&
+      other.applied == applied &&
+      other.leftOut == leftOut &&
+      other.putBack == putBack;
 
   @override
-  int get hashCode => Object.hash(DoneStep, applied, leftOut);
+  int get hashCode => Object.hash(DoneStep, applied, leftOut, putBack);
 
   @override
-  String toString() => 'DoneStep($applied, $leftOut)';
+  String toString() => 'DoneStep($applied, $leftOut, $putBack)';
 }
 
 /// What [SignIn.continueWith] answers a step with: [wordsSaved], [upload],
@@ -262,12 +267,18 @@ String changesLeftOut(int n) => n == 1
     : "$n changes from this device weren't added: the account has newer "
           'versions, or deleted them.';
 
-/// What a rejoin did with this device's changes, in words; null when there is
+/// "The server was missing N changes": what this device put back.
+String changesPutBack(int n) => n == 1
+    ? 'The server was missing 1 change. This device put it back.'
+    : 'The server was missing $n changes. This device put them back.';
+
+/// What a sync did with this device's changes, in words; null when there is
 /// nothing to say.
-String? changesReport(int applied, int leftOut) {
+String? changesReport(int applied, int leftOut, [int putBack = 0]) {
   final said = [
     if (applied > 0) changesAdded(applied),
     if (leftOut > 0) changesLeftOut(leftOut),
+    if (putBack > 0) changesPutBack(putBack),
   ];
   return said.isEmpty ? null : said.join(' ');
 }
@@ -298,8 +309,11 @@ enum _KeySource { given, pending, stored, generated }
 class _Pending {
   final String server;
   final String email;
-  final SignedInDto signed;
+  SignedInDto signed;
   final bool signup;
+
+  /// What it signed in with, unless that was a pairing code.
+  final String? password;
 
   /// The account's id on the server, when it sent one.
   final String? uid;
@@ -336,6 +350,7 @@ class _Pending {
     required this.email,
     required this.signed,
     required this.signup,
+    required this.password,
     required this.uid,
     required this.confirmation,
     required this.before,
@@ -460,8 +475,9 @@ class SignIn {
     String? email,
     bool signup,
     Future<SignedInDto> Function() get,
-    String? given,
-  ) async {
+    String? given, [
+    String? password,
+  ]) async {
     final gen = _cancels; // before _drop: a cancel while it revokes counts
     await _drop();
     SignedInDto signed;
@@ -495,6 +511,7 @@ class SignIn {
       email: email,
       signed: signed,
       signup: signup,
+      password: password,
       uid: uid,
       confirmation: confirmation,
       before: before,
@@ -535,6 +552,38 @@ class SignIn {
       return _withKey(p, stored, _KeySource.stored);
     }
     if (p.signup) return _generated(p);
+    final before = p.before;
+    if (stored != null && before != null && _sameAccount(p)) {
+      final password = p.password;
+      if (password != null &&
+          before.clientId == settings.lastClientId &&
+          await engine.knowsAccount(id, before.clientId) &&
+          await engine.pendingUpload() == null) {
+        // The server was restored to before this device's key.
+        final now = await engine.putBack(
+          _cfgOf(p, stored),
+          password,
+          before.clientId,
+        );
+        p.signed = SignedInDto(
+          token: p.signed.token,
+          clientId: now,
+          keyFormat: p.signed.keyFormat,
+          uid: p.signed.uid,
+        );
+        return _withKey(p, stored, _KeySource.stored);
+      }
+      // Another device did that: the key is the same.
+      KeyFoundDto? found;
+      try {
+        found = await engine.checkSessionKey(_cfgOf(p, stored));
+      } on VelvetException {
+        // Asked for below.
+      }
+      if (found == KeyFoundDto.unlocks) {
+        return _withKey(p, stored, _KeySource.stored);
+      }
+    }
     // The probe reads only what the server holds: any key will do for its
     // config.
     ServerProbeDto probe;
@@ -662,10 +711,9 @@ class SignIn {
     final id = p.signed.clientId;
     // The account this replica last synced with.
     final last = p.cleared ? null : settings.lastClientId;
-    if (last == id) {
-      // This replica synced this account before: a server without its data
-      // needs the upload, not a sync.
-      if (p.found == KeyFoundDto.noData) return const UploadStep();
+    // This replica synced this account before: what the server lost since, it
+    // puts back.
+    if (last == id || (!p.cleared && await engine.knowsAccount(id, last))) {
       return _join(p, null);
     }
     final before = p.before;
@@ -702,7 +750,8 @@ class SignIn {
         final r = await engine.rejoin(cfg);
         done = DoneStep(r.applied, r.leftOut);
       } else {
-        await engine.joinSession(cfg, last, mode);
+        final r = await engine.joinSession(cfg, last, mode);
+        done = DoneStep(0, r.leftOut, r.putBack);
       }
     } on VelvetException catch (e) {
       if (e.code == 'other_tasks') {
@@ -751,6 +800,7 @@ class SignIn {
     settings.lastEmail = p.email;
     settings.lastUid = p.uid;
     settings.serverUrl = p.server;
+    settings.serverRestored = null;
     // Cancelled while the key was written: the session is revoked, so it
     // isn't stored, and a session stored before (another account's) goes
     // too: the device reads as signed out.
@@ -851,6 +901,7 @@ class SignIn {
       false,
       () async => engine.login(srv, e, password, await deviceName()),
       null,
+      password,
     );
   }
 

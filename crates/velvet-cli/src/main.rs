@@ -588,7 +588,11 @@ async fn run(cli: Cli) -> Result<()> {
             create_data_dir(&dir)?;
             let cfg = EngineConfig::local();
             let engine = Engine::open_sqlite(dir.clone(), cfg).await?;
-            run_engine(&engine, &dir, json, cmd).await
+            run_engine(&engine, &dir, json, cmd).await?;
+            // After a sync, what a server restored from a backup may need.
+            let limit = std::time::Duration::from_secs(10);
+            engine.finish_reading(limit).await;
+            Ok(())
         }
     }
 }

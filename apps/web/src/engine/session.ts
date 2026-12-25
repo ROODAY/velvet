@@ -21,23 +21,30 @@ export function pendingOutcome(pending: string, old: string, aborted: boolean, n
 /** The result of one attempt. `synced`: it went through (the state's `lastSyncedMs` moves). */
 /** What a rejoin did with this device's changes: records it added one to, and records that lost one. */
 export type Replayed = { applied: number; leftOut: number };
+/** What a sync or join did for a server that had lost changes: how many this device put back, and how many of its own gave way to newer ones. */
+export type PutBack = { putBack: number; leftOut: number };
 
 export type Attempt = {
   status: SyncState["status"];
   synced?: boolean;
   applied?: number;
   leftOut?: number;
+  /** Changes the server had lost and this device put back. */
+  putBack?: number;
   pendingUpload?: string | null;
   /** This device's pending key settled in this attempt (see `SyncState.keySettled`). */
   keySettled?: "adopted" | "dropped";
+  restored?: true;
   /** A failure that isn't about the server (status `idle`): the worker logs it. */
   error?: ErrorBody;
 };
 
 export type SessionDeps = {
   settings: Settings;
-  syncSession(cfg: SessionConfig): Promise<unknown>;
-  joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<unknown>;
+  /** This device had the account under this client id before (also under a key replaced since). `last`: of the account it last synced with. */
+  knowsAccount(clientId: string, last: string | null): Promise<boolean>;
+  syncSession(cfg: SessionConfig): Promise<PutBack>;
+  joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<PutBack>;
   rejoin(cfg: SessionConfig): Promise<Replayed>;
   me(server: string, token: string): Promise<Me>;
   pendingUpload(): Promise<string | null>;
@@ -98,7 +105,7 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
   const account = await s.get("account");
   if (account === null) return { status: "local" };
   let x = await signedSession(s);
-  if (x === null) return { status: "signed_out" };
+  if (x === null) return { status: "signed_out", ...((await s.get("serverRestored")) !== null && { restored: true as const }) };
   deps.started();
   let dropped = false;
   try {
@@ -118,12 +125,14 @@ export async function syncAttempt(deps: SessionDeps): Promise<Attempt> {
       }
     }
     const last = await s.get("lastClientId");
+    let done: PutBack;
     if (last !== x.account.clientId) {
       // An account stored without a join (signup with confirmation), or a replica of another account.
-      await deps.joinSession(configOf(x), last, null);
+      done = await deps.joinSession(configOf(x), last, null);
       await s.put("lastClientId", x.account.clientId);
-    } else await deps.syncSession(configOf(x));
-    return { status: "idle", synced: true, ...(dropped && { keySettled: "dropped" as const }) };
+    } else done = await deps.syncSession(configOf(x));
+    const { putBack, leftOut } = done;
+    return { status: "idle", synced: true, ...(putBack > 0 && { putBack }), ...(leftOut > 0 && { leftOut }), ...(dropped && { keySettled: "dropped" as const }) };
   } catch (e) {
     return { ...(await failed(deps, x, e)), ...(dropped && { keySettled: "dropped" as const }) };
   }
@@ -190,9 +199,11 @@ async function rejectedWhy(deps: SessionDeps, x: Signed): Promise<Attempt> {
     return { status: "rejected" };
   }
   if (me.client_id !== x.account.clientId) {
-    // The key was replaced on another device: sign in again with the new one.
+    // The key was replaced on another device: sign in again with the new one. Or the server was restored to before it was.
+    const restored = await deps.knowsAccount(me.client_id, x.account.clientId);
+    if (restored) await deps.settings.put("serverRestored", true);
     await deps.settings.del("session");
-    return { status: "signed_out" };
+    return { status: "signed_out", ...(restored && { restored }) };
   }
   return { status: "rejected" };
 }

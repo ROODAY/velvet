@@ -661,7 +661,11 @@ class _SyncSectionState extends State<SyncSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsTile(
-          title: syncText(status, pendingUpload: sync.unfinishedUploadTo),
+          title: syncText(
+            status,
+            pendingUpload: sync.unfinishedUploadTo,
+            restored: scope.settings.serverRestored ?? false,
+          ),
           subtitle: since,
         ),
         if (offer != null)

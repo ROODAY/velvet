@@ -176,14 +176,15 @@ typedef Replayed = ({int applied, int leftOut});
 /// The result of one attempt. [synced]: it went through (the last-synced
 /// time moves). [changed]: the engine changed. [applied]: how many of this
 /// device's changes an adopted key's rejoin added, [leftOut] how many it left
-/// out. [failure]: the error's
-/// kind or type, for a log line (never its message).
+/// out. [putBack]: how many changes the server had lost and this device put
+/// back. [failure]: the error's kind or type, for a log line (never its message).
 class Attempt {
   final SyncStatus status;
   final bool synced;
   final bool changed;
   final int applied;
   final int leftOut;
+  final int putBack;
 
   /// With [SyncStatus.uploadPending]: the server the unfinished upload is
   /// for.
@@ -197,6 +198,7 @@ class Attempt {
     this.changed = false,
     this.applied = 0,
     this.leftOut = 0,
+    this.putBack = 0,
     this.pendingUpload,
     this.keySettled,
     this.failure,
@@ -210,6 +212,7 @@ class Attempt {
           changed: changed,
           applied: applied,
           leftOut: leftOut,
+          putBack: putBack,
           pendingUpload: pendingUpload,
           keySettled: k,
           failure: failure,
@@ -384,6 +387,8 @@ Future<Attempt> _sessionSync(SessionDeps deps, _Run run) async {
     SyncStatus.idle,
     synced: true,
     changed: result.changed,
+    leftOut: result.leftOut,
+    putBack: result.putBack,
     keySettled: run.settled,
   );
 }
@@ -444,6 +449,14 @@ Future<Attempt> _rejectedWhy(SessionDeps deps, SignedSession x) async {
       return const Attempt(SyncStatus.rotationUnfinished);
     }
     // The key was replaced on another device: sign in again with the new one.
+    // Or the server was restored to before it was.
+    try {
+      if (await deps.engine.knowsAccount(me.clientId, x.account.clientId)) {
+        deps.settings.serverRestored = true;
+      }
+    } on VelvetException {
+      // Only the words for it are lost.
+    }
     await deleteSessionIf(deps.secrets, x.token);
     return const Attempt(SyncStatus.signedOut);
   }

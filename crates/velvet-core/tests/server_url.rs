@@ -223,7 +223,9 @@ async fn sync_without_local_changes_uploads_nothing() {
     let a = device().await;
     add(&a, "one").await;
     a.sync(cfg(&key, &base)).await.unwrap();
-    a.sync(cfg(&moved, &empty.url)).await.unwrap();
+    // And doesn't say that it synced.
+    let err = a.sync(cfg(&moved, &empty.url)).await.unwrap_err();
+    assert!(matches!(&err, VelvetError::UnknownAccount(_)), "{err:?}");
     assert_eq!(probe_at(&moved, &empty.url).await, ServerProbe::NoData);
     assert_eq!(titles(&a).len(), 1);
 }

@@ -1,4 +1,4 @@
-//! The sync protocol's four HTTP endpoints, on the core's `Server`.
+//! The sync protocol's HTTP endpoints, on the core's `Server`.
 //!
 //! Ported from `taskchampion-sync-server` 0.7.1's `src/api/*.rs`
 //! (https://github.com/GothenburgBitFactory/taskchampion-sync-server, MIT
@@ -6,6 +6,10 @@
 //! same paths, content types, headers, size limit and status codes. Unknown
 //! clients are created on their first add-version (upstream's
 //! `create_clients = true`).
+//!
+//! `latest-version-id` isn't in 0.7.1, but is in the protocol TaskChampion
+//! 3.2's client speaks. Velvet starts its syncs with it: it tells an account
+//! whose synced copy is gone from one with nothing new, which the others don't.
 //!
 //! The handlers read the client id from the [`SyncClient`] request extension;
 //! the gate (`crate::gate`) in front of them decides which ids get that far,
@@ -84,7 +88,7 @@ struct SnapshotVersion {
     version_id: VersionId,
 }
 
-/// The four endpoints, relative to where they are mounted.
+/// The endpoints, relative to where they are mounted.
 pub(crate) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route(
@@ -97,6 +101,7 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         )
         .route("/v1/client/add-snapshot/{version_id}", post(add_snapshot))
         .route("/v1/client/snapshot", get(get_snapshot))
+        .route("/v1/client/latest-version-id", get(latest_version_id))
 }
 
 /// `Cache-Control: no-store, max-age=0` on every response, as upstream.
@@ -150,6 +155,16 @@ async fn add_version(
     let core = state.clone();
     let result = on_core_holding((budget, writes), move || async move {
         let server = &core.sync;
+        if parent_version_id != NIL_VERSION_ID {
+            // An account's history starts from nothing. When the synced copy is
+            // gone, Taskwarrior would go on from the version it had, and no
+            // other device could get what came before.
+            let client = server.txn(client_id).await?.get_client().await?;
+            if client.is_none_or(|c| c.latest_version_id == NIL_VERSION_ID) {
+                let nil = AddVersionResult::ExpectedParentVersion(NIL_VERSION_ID);
+                return Ok((nil, SnapshotUrgency::None));
+            }
+        }
         loop {
             return match server
                 .add_version(client_id, parent_version_id, body.to_vec())
@@ -317,6 +332,24 @@ async fn get_snapshot(
         )
             .into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, "no snapshot").into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// `GET /v1/client/latest-version-id`: `200` with the id in `X-Version-Id`, nil
+/// when the account has no versions.
+async fn latest_version_id(
+    State(state): State<Arc<AppState>>,
+    Extension(SyncClient(client_id)): Extension<SyncClient>,
+) -> Response {
+    let core = state.clone();
+    let result = on_core(move || async move {
+        let client = core.sync.txn(client_id).await?.get_client().await?;
+        Ok(client.map_or(NIL_VERSION_ID, |c| c.latest_version_id))
+    })
+    .await;
+    match result {
+        Ok(id) => ([(VERSION_ID_HEADER, header_value(id))], "").into_response(),
         Err(e) => server_error(e),
     }
 }

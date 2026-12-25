@@ -1976,7 +1976,7 @@ mod tests {
     }
 
     /// Back-dates `id`'s `modified` past TaskChampion's 180 days and runs the
-    /// expiry `Store::open` runs, so a deleted record is removed.
+    /// expiry Taskwarrior runs, so a deleted record is removed.
     async fn expire(s: &mut Store<InMemoryStorage>, id: TaskId) {
         let mut ops = taskchampion::Operations::new();
         let mut data = s.load_data(id.0).await.unwrap().unwrap();
