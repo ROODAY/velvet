@@ -8,6 +8,7 @@ use crate::join::{JoinCheck, JoinMode, RemoteSummary};
 use crate::model::{
     ImportReport, ListKey, MetaRecord, MoveTo, NewTask, SortMode, TaskId, TaskPatch,
 };
+use crate::store::journal::Slot as Journal;
 use crate::store::{Store, has_data};
 use crate::sync::{SyncConfig, SyncOutcome};
 use crate::tw_json::TwImportPreview;
@@ -175,7 +176,8 @@ enum Msg {
     Exec(Command, oneshot::Sender<Result<CommandOutput>>),
     /// An add with the caller's id (see [`Engine::add_task_as`]).
     AddAs(TaskId, NewTask, oneshot::Sender<Result<TaskId>>),
-    Sync(SyncConfig, oneshot::Sender<Result<SyncOutcome>>),
+    /// With `true`, of the account last synced with ([`Engine::sync_own`]).
+    Sync(SyncConfig, bool, oneshot::Sender<Result<SyncOutcome>>),
     SetTz(Tz, oneshot::Sender<Result<()>>),
     /// Destroys the storage and starts over. With `keep_data` the records are
     /// re-imported as new, unsynced operations; without, the pending upload
@@ -295,10 +297,25 @@ impl Engine {
         rx.await.map_err(|_| stopped())?
     }
 
+    /// Refuses a server that doesn't know what this device last synced
+    /// (`HistoryMismatch`, or `UnknownAccount` when the account has nothing).
     pub async fn sync(&self, cfg: SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, false).await
+    }
+
+    /// Syncs with the account this device last synced with: the caller has
+    /// checked that the client id is the same. If its server lost tasks or
+    /// changes (it was restored from a backup, or emptied), nothing is asked:
+    /// this device puts back what it has, and later changes win
+    /// ([`SyncOutcome::put_back`]).
+    pub async fn sync_own(&self, cfg: SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, true).await
+    }
+
+    async fn sync_as(&self, cfg: SyncConfig, own: bool) -> Result<SyncOutcome> {
         let (tx, rx) = oneshot::channel();
         self.tx
-            .unbounded_send(Msg::Sync(cfg, tx))
+            .unbounded_send(Msg::Sync(cfg, own, tx))
             .map_err(|_| stopped())?;
         rx.await.map_err(|_| stopped())?
     }
@@ -496,6 +513,7 @@ impl Engine {
             // Memory is replaced by the factory alone.
             |_| async { Ok(false) },
             PendingSlot::memory(),
+            Journal::Memory,
         )
         .await
     }
@@ -511,6 +529,7 @@ impl Engine {
             || async { Ok(taskchampion::storage::inmemory::InMemoryStorage::new()) },
             |_| async { Ok(false) },
             PendingSlot::memory(),
+            Journal::Memory,
             true,
         )
         .await
@@ -521,6 +540,7 @@ impl Engine {
     pub async fn open_sqlite(dir: std::path::PathBuf, cfg: EngineConfig) -> Result<Engine> {
         let wipe_dir = dir.clone();
         let pending = PendingSlot::File(dir.join(PENDING_UPLOAD_FILE));
+        let journal = Journal::File(dir.join(JOURNAL_FILE));
         // A crash in the middle of a wipe leaves backups behind: settle them
         // before opening.
         recover_sqlite_backups(&dir);
@@ -542,6 +562,7 @@ impl Engine {
             },
             move |step| sqlite_wipe(wipe_dir.clone(), step),
             pending,
+            journal,
         )
         .await
     }
@@ -552,6 +573,7 @@ impl Engine {
         let name = db_name.to_string();
         let wipe_name = name.clone();
         let pending = PendingSlot::Idb(format!("{name}-upload-pending"));
+        let journal = Journal::Idb(format!("{name}-sync-journal"));
         // A wipe that never finished left a backup: put it back first.
         idb_wipe::recover(&name).await?;
         Self::start(
@@ -571,6 +593,7 @@ impl Engine {
                 }
             },
             pending,
+            journal,
         )
         .await
     }
@@ -586,6 +609,7 @@ impl Engine {
         make: F,
         wipe: W,
         pending: PendingSlot,
+        journal: Journal,
     ) -> Result<Engine>
     where
         S: Storage + 'static,
@@ -594,7 +618,7 @@ impl Engine {
         W: Fn(WipeStep) -> WFut + MaybeSend + 'static,
         WFut: Future<Output = Result<bool>> + 'static,
     {
-        Self::start_with(tz, make, wipe, pending, false).await
+        Self::start_with(tz, make, wipe, pending, journal, false).await
     }
 
     /// [`Engine::start`]; with `bare` the store is opened without a meta
@@ -604,6 +628,7 @@ impl Engine {
         make: F,
         wipe: W,
         pending: PendingSlot,
+        journal: Journal,
         bare: bool,
     ) -> Result<Engine>
     where
@@ -616,9 +641,12 @@ impl Engine {
         let (tx, rx) = mpsc::unbounded();
         let (ready_tx, ready_rx) = oneshot::channel::<Result<Arc<Shared>>>();
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(run_owner(make, wipe, pending, tz, rx, ready_tx, bare));
+        wasm_bindgen_futures::spawn_local(run_owner(
+            make, wipe, pending, journal, tz, rx, ready_tx, bare,
+        ));
         #[cfg(not(target_arch = "wasm32"))]
-        let thread = spawn_thread(move || run_owner(make, wipe, pending, tz, rx, ready_tx, bare))?;
+        let thread =
+            spawn_thread(move || run_owner(make, wipe, pending, journal, tz, rx, ready_tx, bare))?;
         let shared = ready_rx.await.map_err(|_| stopped())??;
         #[cfg(all(test, feature = "native"))]
         {
@@ -681,10 +709,12 @@ fn spawn_thread<Fut: Future<Output = ()>>(
 }
 
 /// Opens the store, reports the outcome, then serves messages.
+#[allow(clippy::too_many_arguments)] // the owner's storage, and what it answers to
 async fn run_owner<S, F, Fut, W, WFut>(
     make: F,
     wipe: W,
     pending: PendingSlot,
+    journal: Journal,
     tz: Tz,
     rx: mpsc::UnboundedReceiver<Msg>,
     ready_tx: oneshot::Sender<Result<Arc<Shared>>>,
@@ -702,7 +732,8 @@ async fn run_owner<S, F, Fut, W, WFut>(
         Err(e) => Err(e),
     };
     match store {
-        Ok(store) => {
+        Ok(mut store) => {
+            store.keep_journal(journal, false).await;
             let shared = Arc::new(Shared::new(store.index_arc()));
             let _ = ready_tx.send(Ok(shared.clone()));
             owner_loop(store, rx, shared, &make, &wipe, &pending).await;
@@ -775,7 +806,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
     while let Some(msg) = rx.next().await {
         match msg {
             // Data from a newer Velvet is read, never synced or rebuilt.
-            Msg::Sync(_, reply) | Msg::Upload(_, reply) if store.needs_update() => {
+            Msg::Sync(_, _, reply) | Msg::Upload(_, reply) if store.needs_update() => {
                 let _ = reply.send(Err(VelvetError::UpdateRequired));
             }
             Msg::Join { reply, .. } if store.needs_update() => {
@@ -797,8 +828,9 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                 publish(&store, false);
                 let _ = reply.send(out);
             }
-            Msg::Sync(cfg, reply) => {
+            Msg::Sync(cfg, own, reply) => {
                 let out = match pending.read().await {
+                    Ok(None) if own => store.sync_own(&cfg).await,
                     Ok(None) => store.sync(&cfg).await,
                     Ok(Some(p)) if marker_server(&p.url) == marker_server(&cfg.url) => {
                         let (reopened, out) = upload_store(store, &cfg, pending, make, wipe).await;
@@ -874,6 +906,7 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                         let out = out.map(|o| SyncOutcome {
                             changed: o.changed,
                             sent: false,
+                            put_back: 0,
                         });
                         (reopened, out)
                     }
@@ -990,12 +1023,13 @@ where
     WFut: Future<Output = Result<bool>>,
 {
     let before = store.index_arc();
-    // Same account: the replica already belongs to it, so this is a sync,
+    // Same account: the replica already belongs to it, so this is a sync
+    // ([`Engine::sync_own`]),
     // unless a mode is asked for (after `HistoryMismatch`, when the server's
     // history is not this replica's: then the mode runs as for another
     // account).
     if last == Some(cfg.client_id) && mode.is_none() {
-        let out = store.sync(cfg).await;
+        let out = store.sync_own(cfg).await;
         return (Some(store), out);
     }
     let remote: RemoteSummary = match store.probe_remote(cfg).await {
@@ -1037,6 +1071,7 @@ where
     let changed = |store: &Store<S>| SyncOutcome {
         changed: *store.index_arc() != *before,
         sent: false,
+        put_back: 0,
     };
 
     // Keep-local runs entirely inside a storage-wipe transaction: nothing of
@@ -1060,6 +1095,7 @@ where
                 out.map(|()| SyncOutcome {
                     changed: true,
                     sent: false,
+                    put_back: 0,
                 }),
             ),
         };
@@ -1118,6 +1154,7 @@ where
                 out.map(|()| SyncOutcome {
                     changed: true,
                     sent: false,
+                    put_back: 0,
                 }),
             ),
         };
@@ -1150,6 +1187,7 @@ where
                     out.map(|()| SyncOutcome {
                         changed: true,
                         sent: false,
+                        put_back: 0,
                     }),
                 );
             }
@@ -1313,6 +1351,11 @@ struct PendingUpload {
 #[cfg(feature = "native")]
 const PENDING_UPLOAD_FILE: &str = "upload-pending.json";
 
+/// What the syncs of the replica beside it brought and sent (see
+/// [`crate::store::journal`]).
+#[cfg(feature = "native")]
+const JOURNAL_FILE: &str = "sync-journal.jsonl";
+
 /// Where the pending upload is kept: beside the replica, never in it (the
 /// replica's records sync to other devices, and a wipe replaces it). Only the
 /// owner task touches it.
@@ -1471,6 +1514,7 @@ where
                 out.map(|()| SyncOutcome {
                     changed: true,
                     sent: false,
+                    put_back: 0,
                 }),
             );
         }
@@ -1495,6 +1539,7 @@ where
         noted.map(|()| SyncOutcome {
             changed: *store.index_arc() != *before,
             sent: o.sent,
+            put_back: 0,
         })
     });
     (Some(store), out)
@@ -1580,6 +1625,7 @@ where
     WFut: Future<Output = Result<bool>>,
 {
     let tz = store.tz();
+    let journal = store.journal();
     let records = if keep_data {
         match store.export_all().await {
             Ok(r) => r,
@@ -1666,7 +1712,10 @@ where
     }
     .await;
     match rebuilt {
-        Ok(fresh) => (Some(fresh), Ok(())),
+        Ok(mut fresh) => {
+            fresh.keep_journal(journal, true).await;
+            (Some(fresh), Ok(()))
+        }
         Err(e) => {
             // The failed rebuild's store is gone (dropped above). Put the
             // previous data back: storage that keeps it aside restores it
@@ -1675,6 +1724,13 @@ where
             let back = match make().await {
                 Ok(storage) => Store::open_readable(storage, tz).await.ok(),
                 Err(_) => None,
+            };
+            let back = match back {
+                Some(mut s) => {
+                    s.keep_journal(journal, !by_storage).await;
+                    Some(s)
+                }
+                None => None,
             };
             // Re-imported whole, trashed records included (unlike the
             // `Body::None` rebuild for a new account): this puts the previous
@@ -1794,7 +1850,7 @@ const BACKUP_SUFFIX: &str = ".prio-wipe-bak";
 
 /// Every file [`Engine::open_sqlite`] may keep in its directory: the SQLite
 /// database and its auxiliary files, a wipe's backups and marker, and the
-/// pending-upload record with its temporary file. For removing a device's
+/// pending-upload record and the sync journal with their temporary files. For removing a device's
 /// data (`velvet logout --remove-data`) without listing them anywhere else.
 #[cfg(feature = "native")]
 pub fn sqlite_data_files() -> Vec<String> {
@@ -1807,6 +1863,9 @@ pub fn sqlite_data_files() -> Vec<String> {
             PENDING_UPLOAD_FILE.to_string(),
             // `PendingSlot::File` writes it aside, then renames it over.
             format!("{PENDING_UPLOAD_FILE}.tmp"),
+            JOURNAL_FILE.to_string(),
+            // Written aside when it is made shorter.
+            JOURNAL_FILE.replace("jsonl", "tmp"),
         ])
         .collect()
 }
@@ -2823,6 +2882,7 @@ mod tests {
                 }
             },
             PendingSlot::memory(),
+            Journal::Memory,
         )
         .await
         .unwrap();
@@ -2880,6 +2940,7 @@ mod tests {
                 failing_sqlite_make(dir.clone(), &[2]),
                 move |step| sqlite_wipe(d.clone(), step),
                 PendingSlot::memory(),
+                Journal::Memory,
             )
             .await
             .unwrap();
@@ -3121,6 +3182,7 @@ mod tests {
             },
             |_| async { Ok(false) },
             PendingSlot::memory(),
+            Journal::Memory,
         )
         .await
         .unwrap();
@@ -3539,8 +3601,17 @@ mod tests {
             ..a.clone()
         };
 
+        // The old id was emptied on purpose: nothing goes there again.
+        let e = eb.sync_own(b.config(false)).await.unwrap_err();
+        assert_eq!(e, VelvetError::SignedOut);
         // B's session was revoked: it signs in again and rejoins.
         let b2 = rotated.device().await;
+        let old = SyncConfig {
+            client_id: a.client_id,
+            ..b2.config(false)
+        };
+        let e = eb.sync_own(old).await.unwrap_err();
+        assert_eq!(e.kind(), "sync_rejected", "{e:?}");
         let out = eb.rejoin(b2.config(false)).await.unwrap();
         assert_eq!(out.applied, 1);
         assert_eq!(title(&eb, shared), "from B");
@@ -3934,6 +4005,115 @@ mod tests {
         assert_eq!(title(&d, edited), "newer elsewhere");
         assert_eq!(live_ids(&d), BTreeSet::from([edited.0]));
         assert!(e.pending_upload().await.unwrap().is_some());
+    }
+
+    // ---- a server that lost what was synced ----
+
+    /// Over the real server and every native storage; the cases are in
+    /// `store::restore_tests`.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn sync_own_puts_back_what_the_server_lost() {
+        for sqlite in [false, true] {
+            for emptied in [false, true] {
+                let Some(mut srv) = crate::test_support::spawn_velvet_server() else {
+                    return;
+                };
+                let k = Account::new(&srv).await;
+                let (dir_a, a) = device(sqlite).await;
+                let (_dir_b, b) = device(sqlite).await;
+                add(&a, "T1").await;
+                a.sync(k.config(false)).await.unwrap();
+                let backup = srv.backup();
+                add(&a, "T2").await;
+                a.sync(k.config(false)).await.unwrap();
+                b.sync(k.config(false)).await.unwrap();
+                add(&a, "T3").await;
+                srv.restore(if emptied { &[] } else { &backup });
+
+                // An ordinary sync refuses and changes nothing.
+                let e = b.sync(k.config(false)).await.unwrap_err();
+                let kind = ["history_mismatch", "unknown_account"][usize::from(emptied)];
+                assert_eq!(e.kind(), kind);
+                // Opened again in between: what it knows is on the disk.
+                let b = match &_dir_b {
+                    Some(dir) => {
+                        let thread = b.take_thread_for_test();
+                        drop(b);
+                        thread.unwrap().join().unwrap();
+                        assert!(dir.path().join(JOURNAL_FILE).exists());
+                        Engine::open_sqlite(dir.path().to_path_buf(), cfg())
+                            .await
+                            .unwrap()
+                    }
+                    None => b,
+                };
+                let out = b.sync_own(k.config(false)).await.unwrap();
+                assert_eq!((out.put_back, out.sent), (1 + usize::from(emptied), true));
+                // As a device that signed in again: nothing is asked.
+                let check = a.check_join(k.config(false), Some(k.client_id)).await;
+                assert!(!check.unwrap().ask);
+                let out = a.join(k.config(false), Some(k.client_id), None).await;
+                assert_eq!(out.unwrap().put_back, 1);
+                assert_eq!(b.sync_own(k.config(false)).await.unwrap().put_back, 0);
+                assert_eq!(live_ids(&a), live_ids(&b));
+                assert_eq!(live_ids(&a).len(), 3);
+                assert_clean(&dir_a);
+                // A new device gets it all.
+                let c = Engine::open_in_memory(cfg()).await.unwrap();
+                c.join(k.config(false), None, None).await.unwrap();
+                assert_eq!(live_ids(&c), live_ids(&a));
+            }
+        }
+    }
+
+    /// An account that was deleted, or got a new key, isn't filled again: its
+    /// devices are signed out, or it has another client id, and that asks.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn an_account_emptied_on_purpose_stays_empty() {
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        let k = Account::new(&srv).await;
+        let a = Engine::open_in_memory(cfg()).await.unwrap();
+        add(&a, "T1").await;
+        a.sync(k.config(false)).await.unwrap();
+        srv.admin(&["delete", &k.email, "--yes"]);
+        let e = a.sync_own(k.config(false)).await.unwrap_err();
+        assert_eq!(e, VelvetError::SignedOut);
+        // The same address again is another account: with tasks of its own it
+        // is a question.
+        let again = k.on(&srv).await;
+        assert_ne!(again.client_id, k.client_id);
+        let other = Engine::open_in_memory(cfg()).await.unwrap();
+        add(&other, "other").await;
+        other.sync(again.config(false)).await.unwrap();
+        let check = a.check_join(again.config(false), Some(k.client_id)).await;
+        assert!(check.unwrap().ask);
+        let out = a.join(again.config(false), Some(k.client_id), None).await;
+        assert_eq!(out, Err(VelvetError::InvalidInput(CHOOSE_JOIN.into())));
+    }
+
+    /// A replica that starts over leaves no journal of the old one behind.
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_wipe_starts_a_new_journal() {
+        let Some(srv) = crate::test_support::spawn_velvet_server() else {
+            return;
+        };
+        let k = Account::new(&srv).await;
+        let (dir, a) = device(true).await;
+        let journal = dir.as_ref().unwrap().path().join(JOURNAL_FILE);
+        add(&a, "T1").await;
+        a.sync(k.config(false)).await.unwrap();
+        assert!(std::fs::metadata(&journal).unwrap().len() > 0);
+        a.clear().await.unwrap();
+        assert!(!journal.exists());
+        a.sync(k.config(false)).await.unwrap();
+        assert_eq!(live_ids(&a).len(), 1);
+        assert!(journal.exists());
+        assert!(sqlite_data_files().contains(&JOURNAL_FILE.to_string()));
     }
 }
 

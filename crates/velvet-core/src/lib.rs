@@ -20,6 +20,7 @@ pub mod record;
 pub mod rejoin;
 pub mod reminders;
 pub mod repeat;
+pub(crate) mod restore;
 pub mod rotation;
 pub mod search;
 pub mod store;

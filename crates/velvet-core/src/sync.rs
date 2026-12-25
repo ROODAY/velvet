@@ -124,6 +124,9 @@ pub struct SyncOutcome {
     /// Whether this device had changes of its own and they reached the
     /// server. Joins report `false`: they say only whether data changed.
     pub sent: bool,
+    /// How many tasks and lists this device put back on a server that had lost
+    /// them, or changes to them (see [`crate::store::Store::sync_own`]).
+    pub put_back: usize,
 }
 
 /// A sync server's base URL: `http://` or `https://`, a non-empty host, no
@@ -430,6 +433,8 @@ impl Connection {
 pub(crate) struct GuardState {
     /// Whether this sync already passed the check.
     checked: bool,
+    /// Whether it asked for a version yet.
+    started: bool,
     /// See [`Connection::first_upload`].
     first_upload: Option<VersionId>,
 }
@@ -492,6 +497,11 @@ pub(crate) fn upload_refusal(probe: ServerProbe) -> VelvetError {
 /// [`NoAccount`], mapped to [`VelvetError::UnknownAccount`], and any other
 /// failure (offline, a timeout, a `5xx`) stops it with that error; nothing
 /// is uploaded and the next upload asks again.
+///
+/// A sync of a replica that synced before starts by asking for the server's
+/// latest version. If that is the replica's own, there is nothing to pull, and
+/// nothing else is asked; an answer without one means that the account's synced
+/// copy is gone, which `get-child-version` doesn't tell from "nothing new".
 struct GuardedServer {
     inner: Box<dyn Server>,
     guard: Guard,
@@ -551,6 +561,23 @@ impl Server for GuardedServer {
         &mut self,
         parent_version_id: VersionId,
     ) -> TcResult<GetVersionResult> {
+        let started = std::mem::replace(&mut self.state().started, true);
+        if !started && !parent_version_id.is_nil() {
+            match self.inner.latest_version_id().await {
+                Ok(v) if v.is_nil() => {
+                    return Err(taskchampion::Error::Other(NoAccount.into()));
+                }
+                Ok(v) => {
+                    self.state().checked = true;
+                    if v == parent_version_id {
+                        return Ok(GetVersionResult::NoSuchVersion);
+                    }
+                }
+                // A server without that route.
+                Err(taskchampion::Error::ServerUnimplemented) => {}
+                Err(e) => return Err(e),
+            }
+        }
         self.inner.get_child_version(parent_version_id).await
     }
 
@@ -564,6 +591,133 @@ impl Server for GuardedServer {
 
     async fn latest_version_id(&mut self) -> TcResult<VersionId> {
         self.inner.latest_version_id().await
+    }
+}
+
+/// Asked for as a parent, this is the first version there is, on Velvet's
+/// server: the start of the history may be missing, when Taskwarrior went on
+/// after the server's copy was gone.
+pub(crate) const FIRST_VERSION: VersionId = Uuid::max();
+
+/// Whether `e` is the `410` of a version the server doesn't know.
+pub(crate) fn is_gone(e: &taskchampion::Error) -> bool {
+    matches!(e, taskchampion::Error::Server(s) if http_status(s) == Some(410))
+}
+
+#[cfg(test)]
+pub(crate) fn guarded(raw: Box<dyn Server>) -> Box<dyn Server> {
+    Box::new(GuardedServer::new(raw))
+}
+
+/// Lends a server to a sync that is only to send: it fails when there is
+/// anything to pull.
+pub(crate) struct Strict(std::rc::Rc<StrictState>);
+
+struct StrictState {
+    inner: futures::lock::Mutex<Box<dyn Server>>,
+    moved: std::cell::Cell<bool>,
+}
+
+struct StrictServer(std::rc::Rc<StrictState>);
+
+impl Strict {
+    /// Takes `server`, until [`Strict::give_back`].
+    pub(crate) fn new(server: &mut Box<dyn Server>) -> Strict {
+        let inner = std::mem::replace(server, Box::new(NoServer));
+        Strict(std::rc::Rc::new(StrictState {
+            inner: futures::lock::Mutex::new(inner),
+            moved: std::cell::Cell::new(false),
+        }))
+    }
+
+    pub(crate) fn server(&self) -> Box<dyn Server> {
+        Box::new(StrictServer(self.0.clone()))
+    }
+
+    /// Returns whether there was something to pull.
+    pub(crate) fn give_back(self, server: &mut Box<dyn Server>) -> bool {
+        if let Some(mut inner) = self.0.inner.try_lock() {
+            std::mem::swap(&mut *inner, server);
+        }
+        self.0.moved.get()
+    }
+}
+
+impl StrictState {
+    fn moved(&self) -> taskchampion::Error {
+        self.moved.set(true);
+        taskchampion::Error::Server("the server has something new".into())
+    }
+}
+
+#[async_trait::async_trait(?Send)]
+impl Server for StrictServer {
+    async fn add_version(
+        &mut self,
+        parent: VersionId,
+        segment: HistorySegment,
+    ) -> TcResult<(AddVersionResult, SnapshotUrgency)> {
+        match self
+            .0
+            .inner
+            .lock()
+            .await
+            .add_version(parent, segment)
+            .await?
+        {
+            (AddVersionResult::ExpectedParentVersion(_), _) => Err(self.0.moved()),
+            ok => Ok(ok),
+        }
+    }
+
+    async fn get_child_version(&mut self, parent: VersionId) -> TcResult<GetVersionResult> {
+        match self.0.inner.lock().await.get_child_version(parent).await? {
+            GetVersionResult::Version { .. } => Err(self.0.moved()),
+            none => Ok(none),
+        }
+    }
+
+    async fn add_snapshot(&mut self, version: VersionId, snapshot: Snapshot) -> TcResult<()> {
+        self.0
+            .inner
+            .lock()
+            .await
+            .add_snapshot(version, snapshot)
+            .await
+    }
+
+    async fn get_snapshot(&mut self) -> TcResult<Option<(VersionId, Snapshot)>> {
+        self.0.inner.lock().await.get_snapshot().await
+    }
+
+    async fn latest_version_id(&mut self) -> TcResult<VersionId> {
+        self.0.inner.lock().await.latest_version_id().await
+    }
+}
+
+/// In place of a server that is lent.
+struct NoServer;
+
+#[async_trait::async_trait(?Send)]
+impl Server for NoServer {
+    async fn add_version(
+        &mut self,
+        _: VersionId,
+        _: HistorySegment,
+    ) -> TcResult<(AddVersionResult, SnapshotUrgency)> {
+        Err(taskchampion::Error::ServerUnimplemented)
+    }
+    async fn get_child_version(&mut self, _: VersionId) -> TcResult<GetVersionResult> {
+        Err(taskchampion::Error::ServerUnimplemented)
+    }
+    async fn add_snapshot(&mut self, _: VersionId, _: Snapshot) -> TcResult<()> {
+        Err(taskchampion::Error::ServerUnimplemented)
+    }
+    async fn get_snapshot(&mut self) -> TcResult<Option<(VersionId, Snapshot)>> {
+        Err(taskchampion::Error::ServerUnimplemented)
+    }
+    async fn latest_version_id(&mut self) -> TcResult<VersionId> {
+        Err(taskchampion::Error::ServerUnimplemented)
     }
 }
 
@@ -621,7 +775,14 @@ fn classify(e: &taskchampion::Error) -> Kind {
                     404 if client_route(s).is_some() => Kind::UnknownAccount,
                     // The server has versions for this account, but none
                     // after this replica's base: another history.
-                    410 if client_route(s) == Some("get-child-version") => Kind::HistoryMismatch,
+                    // For the latest version: only the end of a history.
+                    410 if matches!(
+                        client_route(s),
+                        Some("get-child-version" | "latest-version-id")
+                    ) =>
+                    {
+                        Kind::HistoryMismatch
+                    }
                     404 | 429 | 500..=599 => Kind::Unreachable,
                     _ => Kind::Other,
                 }

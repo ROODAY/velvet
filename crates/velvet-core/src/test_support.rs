@@ -87,6 +87,61 @@ pub struct VelvetServer {
 }
 
 impl VelvetServer {
+    /// Runs `f` on the sync data's files while the server is stopped, then
+    /// starts it again, at the same address.
+    fn while_stopped<T>(&mut self, f: impl FnOnce(&[std::path::PathBuf]) -> T) -> T {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let files: Vec<_> = ["", "-wal", "-shm"]
+            .iter()
+            .map(|s| {
+                self.dir
+                    .join(format!("taskchampion-sync-server.sqlite3{s}"))
+            })
+            .collect();
+        let out = f(&files);
+        let log = std::fs::File::create(self.dir.join("again.log")).expect("create the log");
+        self.child = std::process::Command::new(&self.bin)
+            .envs(self.env.iter().map(|(k, v)| (*k, v)))
+            .env_remove("SMTP_URL")
+            .env_remove("SMTP_FROM")
+            .stdout(log.try_clone().expect("the log"))
+            .stderr(log)
+            .spawn()
+            .expect("start the server again");
+        let port = self.env[0]
+            .1
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse().ok());
+        let port = port.expect("LISTEN has a port");
+        for _ in 0..400 {
+            if get(port, "/healthz").is_some_and(|a| a.starts_with("HTTP/1.1 200")) {
+                return out;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the server didn't start again");
+    }
+
+    /// The sync data of every account, as a backup has it.
+    pub fn backup(&mut self) -> Vec<Option<Vec<u8>>> {
+        self.while_stopped(|files| files.iter().map(|f| std::fs::read(f).ok()).collect())
+    }
+
+    /// Puts a [`VelvetServer::backup`] back; an empty one leaves no account
+    /// with anything. The accounts themselves stay.
+    pub fn restore(&mut self, backup: &[Option<Vec<u8>>]) {
+        self.while_stopped(|files| {
+            for (n, f) in files.iter().enumerate() {
+                let _ = std::fs::remove_file(f);
+                if let Some(Some(bytes)) = backup.get(n) {
+                    std::fs::write(f, bytes).expect("restore the sync data");
+                }
+            }
+        })
+    }
+
     /// Runs `velvet-server admin <args>` on this server's `DATA_DIR`, with the
     /// server's environment, and returns what it printed. Panics if it fails.
     pub fn admin(&self, args: &[&str]) -> String {

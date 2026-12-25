@@ -1,4 +1,4 @@
-//! The sync protocol's four HTTP endpoints, on the core's `Server`.
+//! The sync protocol's HTTP endpoints, on the core's `Server`.
 //!
 //! Ported from `taskchampion-sync-server` 0.7.1's `src/api/*.rs`
 //! (https://github.com/GothenburgBitFactory/taskchampion-sync-server, MIT
@@ -6,6 +6,10 @@
 //! same paths, content types, headers, size limit and status codes. Unknown
 //! clients are created on their first add-version (upstream's
 //! `create_clients = true`).
+//!
+//! `latest-version-id` isn't in 0.7.1, but is in the protocol TaskChampion
+//! 3.2's client speaks. Velvet starts its syncs with it: it tells an account
+//! whose synced copy is gone from one with nothing new, which the others don't.
 //!
 //! The handlers read the client id from the [`SyncClient`] request extension;
 //! the gate (`crate::gate`) in front of them decides which ids get that far,
@@ -84,7 +88,12 @@ struct SnapshotVersion {
     version_id: VersionId,
 }
 
-/// The four endpoints, relative to where they are mounted.
+/// Asked for as a parent, this stands for whatever the first version's parent
+/// is. An account's history can start with a version that has one: when the
+/// synced copy is gone, Taskwarrior goes on from the version it had.
+const FIRST_VERSION: VersionId = Uuid::max();
+
+/// The endpoints, relative to where they are mounted.
 pub(crate) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route(
@@ -97,6 +106,7 @@ pub(crate) fn router() -> Router<Arc<AppState>> {
         )
         .route("/v1/client/add-snapshot/{version_id}", post(add_snapshot))
         .route("/v1/client/snapshot", get(get_snapshot))
+        .route("/v1/client/latest-version-id", get(latest_version_id))
 }
 
 /// `Cache-Control: no-store, max-age=0` on every response, as upstream.
@@ -206,7 +216,8 @@ async fn add_version(
 
 /// `GET /v1/client/get-child-version/{parent}`: `200` with the segment and
 /// both id headers; `404` if there is no such child (or no such client);
-/// `410` if the parent is gone.
+/// `410` if the parent is gone. [`FIRST_VERSION`] gets the first version, if
+/// its parent isn't nil.
 async fn get_child_version(
     State(state): State<Arc<AppState>>,
     Extension(SyncClient(client_id)): Extension<SyncClient>,
@@ -214,9 +225,12 @@ async fn get_child_version(
 ) -> Response {
     let core = state.clone();
     let result = on_core(move || async move {
-        core.sync
-            .get_child_version(client_id, parent_version_id)
-            .await
+        let parent = match parent_version_id {
+            FIRST_VERSION => core.sync_storage.first_parent(client_id)?,
+            id => Some(id),
+        };
+        let parent = parent.unwrap_or(FIRST_VERSION);
+        core.sync.get_child_version(client_id, parent).await
     })
     .await;
     match result {
@@ -317,6 +331,34 @@ async fn get_snapshot(
         )
             .into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, "no snapshot").into_response(),
+        Err(e) => server_error(e),
+    }
+}
+
+/// `GET /v1/client/latest-version-id`: `200` with the id in `X-Version-Id`, nil
+/// when the account has no versions. `410` when it has only the end of a
+/// history: the first version goes on from another, and there is no snapshot. A
+/// new device can't get everything from that, and one that has it all fills it
+/// in.
+async fn latest_version_id(
+    State(state): State<Arc<AppState>>,
+    Extension(SyncClient(client_id)): Extension<SyncClient>,
+) -> Response {
+    let core = state.clone();
+    let result = on_core(move || async move {
+        let client = core.sync.txn(client_id).await?.get_client().await?;
+        let Some(client) = client else {
+            return Ok(Some(NIL_VERSION_ID));
+        };
+        let whole = client.snapshot.is_some()
+            || client.latest_version_id == NIL_VERSION_ID
+            || core.sync_storage.first_parent(client_id)?.is_none();
+        Ok(whole.then_some(client.latest_version_id))
+    })
+    .await;
+    match result {
+        Ok(Some(id)) => ([(VERSION_ID_HEADER, header_value(id))], "").into_response(),
+        Ok(None) => (StatusCode::GONE, "the history is incomplete").into_response(),
         Err(e) => server_error(e),
     }
 }

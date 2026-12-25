@@ -7,6 +7,7 @@
 //! for the count, and the transaction copies the operations it reads out.
 //! The same code works on SQLite, IndexedDB and memory.
 
+use super::journal::{Entry, modified_of};
 use crate::keys::META_UUID;
 use async_trait::async_trait;
 #[cfg(test)]
@@ -30,7 +31,8 @@ pub(crate) enum Want {
     Off,
     /// Copy the unsynced operations out of the next read.
     Armed,
-    Got(Vec<Operation>),
+    /// They, and the version they are based on.
+    Got(Vec<Operation>, VersionId),
 }
 
 pub(crate) type Shared = Arc<Mutex<Want>>;
@@ -46,11 +48,30 @@ pub(crate) struct Seen {
     pub(crate) drops_settings: AtomicBool,
     /// That sync was refused: there was more here than the settings.
     pub(crate) holds_more: AtomicBool,
+    /// What the next commit combines with (see [`TapTxn::combine`]).
+    pub(crate) combine: Mutex<Option<Combine>>,
+    /// What syncs brought and sent, until the store takes it (see
+    /// [`super::journal`]).
+    pub(crate) journal: Mutex<Vec<Entry>>,
     /// How often every record was read, and a sync was finished.
     #[cfg(test)]
     pub(crate) full_reads: AtomicUsize,
     #[cfg(test)]
     pub(crate) sync_completes: AtomicUsize,
+}
+
+/// Puts this replica on the server's history, in the same commit as the changes
+/// it takes from there (see [`crate::restore`]).
+#[derive(Debug)]
+pub(crate) struct Combine {
+    /// What the changes were worked out from. If another process changed it
+    /// since, nothing is committed.
+    pub(crate) base: VersionId,
+    pub(crate) unsynced: Vec<Operation>,
+    /// The server's versions, oldest first. The last one becomes the base.
+    pub(crate) versions: Vec<VersionId>,
+    /// Takes the place of the unsynced operations.
+    pub(crate) give: Vec<Operation>,
 }
 
 /// Wraps any storage; every call is delegated unchanged, except for two things
@@ -91,6 +112,10 @@ impl<S: Storage> Storage for Tap<S> {
             all_synced: false,
             held: Vec::new(),
             rebuilds_working_set: false,
+            was_empty: false,
+            versions: Vec::new(),
+            floors: Vec::new(),
+            entry: None,
         }))
     }
 }
@@ -109,6 +134,14 @@ struct TapTxn<'a> {
     held: Vec<Operation>,
     /// It read the working set, so it is rebuilding it.
     rebuilds_working_set: bool,
+    /// It had nothing in it, so a snapshot may come.
+    was_empty: bool,
+    /// The versions it pulled and sent.
+    versions: Vec<VersionId>,
+    /// The `modified` of the records written before the first of them.
+    floors: Vec<(Uuid, Option<String>)>,
+    /// For the journal, once it is committed.
+    entry: Option<Entry>,
 }
 
 impl TapTxn<'_> {
@@ -119,10 +152,10 @@ impl TapTxn<'_> {
         )
     }
 
-    fn keep(&self, ops: &[Operation]) {
+    fn keep(&self, ops: &[Operation], base: VersionId) {
         let mut want = self.want.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(*want, Want::Armed) {
-            *want = Want::Got(ops.to_vec());
+            *want = Want::Got(ops.to_vec(), base);
         }
     }
 
@@ -160,6 +193,44 @@ impl TapTxn<'_> {
         Ok(())
     }
 
+    /// Takes the unsynced operations out, or marks them as synced.
+    async fn drop_unsynced(&mut self) -> TcResult<()> {
+        let sent = self.inner.unsynced_operations().await?;
+        // Taking one out reads them all, so a big upload is marked instead.
+        if sent.len() > REMOVE_AT_MOST {
+            return self.inner.sync_complete().await;
+        }
+        for op in sent.into_iter().rev() {
+            if self.inner.remove_operation(op).await.is_err() {
+                return self.inner.sync_complete().await;
+            }
+        }
+        Ok(())
+    }
+
+    /// The operations of this commit came from the server, so they aren't
+    /// kept; what is to be sent takes the place of the unsynced ones, and the
+    /// server's last version is the base. All or nothing.
+    async fn combine(&mut self, with: Combine) -> TcResult<()> {
+        if self.inner.base_version().await? != with.base
+            || self.inner.unsynced_operations().await? != with.unsynced
+        {
+            return Err(taskchampion::Error::Database(
+                "another process changed the tasks meanwhile".into(),
+            ));
+        }
+        let took = std::mem::take(&mut self.held);
+        self.drop_unsynced().await?;
+        for op in with.give {
+            self.inner.add_operation(op).await?;
+        }
+        let latest = with.versions.last().copied().unwrap_or(Uuid::nil());
+        self.inner.set_base_version(latest).await?;
+        let took: Vec<&Operation> = took.iter().collect();
+        self.entry = Some(Entry::new(with.versions, &took, Vec::new()));
+        Ok(())
+    }
+
     async fn pass_on_held(&mut self) -> TcResult<()> {
         for op in std::mem::take(&mut self.held) {
             self.inner.add_operation(op).await?;
@@ -185,6 +256,9 @@ impl StorageTxn for TapTxn<'_> {
     }
     async fn set_task(&mut self, uuid: Uuid, task: TaskMap) -> TcResult<()> {
         self.wrote = true;
+        if self.was_empty && self.versions.is_empty() {
+            self.floors.push((uuid, modified_of(&task)));
+        }
         self.inner.set_task(uuid, task).await
     }
     async fn delete_task(&mut self, uuid: Uuid) -> TcResult<bool> {
@@ -208,6 +282,7 @@ impl StorageTxn for TapTxn<'_> {
     }
     async fn set_base_version(&mut self, version: VersionId) -> TcResult<()> {
         self.wrote = true;
+        self.versions.push(version);
         self.inner.set_base_version(version).await
     }
     async fn get_task_operations(&mut self, uuid: Uuid) -> TcResult<Vec<Operation>> {
@@ -220,7 +295,10 @@ impl StorageTxn for TapTxn<'_> {
     async fn unsynced_operations(&mut self) -> TcResult<Vec<Operation>> {
         self.pass_on_held().await?;
         let ops = self.inner.unsynced_operations().await?;
-        self.keep(&ops);
+        if self.armed() {
+            let base = self.inner.base_version().await?;
+            self.keep(&ops, base);
+        }
         self.all_synced = ops.is_empty();
         Ok(ops)
     }
@@ -228,7 +306,8 @@ impl StorageTxn for TapTxn<'_> {
         self.pass_on_held().await?;
         if self.armed() {
             let ops = self.inner.unsynced_operations().await?;
-            self.keep(&ops);
+            let base = self.inner.base_version().await?;
+            self.keep(&ops, base);
         }
         self.inner.num_unsynced_operations().await
     }
@@ -251,23 +330,24 @@ impl StorageTxn for TapTxn<'_> {
     async fn sync_complete(&mut self) -> TcResult<()> {
         let idle = self.all_synced && !self.wrote;
         self.seen.idle_sync.store(idle, Ordering::Relaxed);
-        self.held.clear();
+        let pulled = std::mem::take(&mut self.held);
+        let sent = match self.all_synced {
+            true => Vec::new(),
+            false => self.inner.unsynced_operations().await?,
+        };
+        if !self.versions.is_empty() {
+            // A pulled operation that is still here won over a sent one.
+            let ops: Vec<&Operation> = sent.iter().chain(&pulled).collect();
+            let versions = std::mem::take(&mut self.versions);
+            let floors = std::mem::take(&mut self.floors);
+            self.entry = Some(Entry::new(versions, &ops, floors));
+        }
         if self.all_synced {
             return Ok(());
         }
         #[cfg(test)]
         self.seen.sync_completes.fetch_add(1, Ordering::Relaxed);
-        let sent = self.inner.unsynced_operations().await?;
-        // Taking one out reads them all, so a big upload is marked instead.
-        if sent.len() > REMOVE_AT_MOST {
-            return self.inner.sync_complete().await;
-        }
-        for op in sent.into_iter().rev() {
-            if self.inner.remove_operation(op).await.is_err() {
-                return self.inner.sync_complete().await;
-            }
-        }
-        Ok(())
+        self.drop_unsynced().await
     }
     /// The working set is Taskwarrior's short numbers for the pending tasks.
     /// Velvet never reads it, and TaskChampion rebuilds it after every sync: on
@@ -297,11 +377,26 @@ impl StorageTxn for TapTxn<'_> {
             return Ok(false);
         }
         self.pass_on_held().await?;
-        self.inner.is_empty().await
+        self.was_empty = self.inner.is_empty().await?;
+        Ok(self.was_empty)
     }
     async fn commit(&mut self) -> TcResult<()> {
+        let combine = self
+            .seen
+            .combine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(with) = combine {
+            self.combine(with).await?;
+        }
         self.pass_on_held().await?;
-        self.inner.commit().await
+        self.inner.commit().await?;
+        if let Some(e) = self.entry.take() {
+            let mut journal = self.seen.journal.lock().unwrap_or_else(|e| e.into_inner());
+            journal.push(e);
+        }
+        Ok(())
     }
 }
 

@@ -1,7 +1,10 @@
 //! The write side: commands become TaskChampion operations, and the in-memory
 //! index is refreshed after every commit.
 
+pub(crate) mod journal;
 mod lists;
+#[cfg(test)]
+mod restore_tests;
 mod tags;
 pub(crate) mod tap;
 mod tasks;
@@ -27,6 +30,23 @@ use uuid::Uuid;
 /// Above this many records, [`Store::stamp_modified`] reads them all at once.
 const STAMP_ONE_BY_ONE: usize = 8;
 
+/// TaskChampion sends this many bytes of operations in one version.
+const SENT_AT_ONCE: usize = 1_000_000;
+
+/// How often [`Store::sync`] combines with a server that changes meanwhile.
+const COMBINE_AT_MOST: usize = 5;
+
+/// What [`Store::combine`] came to.
+enum Combined {
+    /// With so many tasks and lists for the server; and whether it didn't know
+    /// this replica's version.
+    Done(usize, bool),
+    /// Another process changed this replica meanwhile: nothing was done.
+    Changed,
+    /// The server doesn't know this replica's version.
+    NotOurs,
+}
+
 pub struct Store<S: Storage> {
     replica: Replica<Tap<S>>,
     /// Shared with the replica's storage (see [`tap`]).
@@ -50,12 +70,14 @@ pub struct Store<S: Storage> {
     /// The connection of the last sync, if that went through.
     connection: Option<Connection>,
     history: undo::History,
+    /// Where the syncs of this replica are noted (see [`journal`]).
+    journal: journal::Slot,
     /// Added to the clock; zero but in tests.
     clock_offset: chrono::Duration,
 }
 
 impl<S: Storage> Store<S> {
-    /// Opens the store: expires old deleted tasks, brings the data to the
+    /// Opens the store: blanks tasks deleted long ago, brings the data to the
     /// current schema (creating the settings record, migrating schema 2 data)
     /// and builds the index. Data from a newer Velvet is `UpdateRequired`.
     pub async fn open(storage: S, tz: Tz) -> Result<Store<S>> {
@@ -97,26 +119,32 @@ impl<S: Storage> Store<S> {
             keep_connection: cfg!(target_arch = "wasm32"),
             connection: None,
             history: undo::History::new(),
+            journal: journal::Slot::Memory,
             clock_offset: chrono::Duration::zero(),
         };
-        // Checked before anything is written, expiry included.
+        // Checked before anything is written.
         let all = store.all_data().await?;
         let stored = all.get(&META_UUID).and_then(|d| schema_of(d, tz));
         if stored.is_some_and(|v| v > SCHEMA_VERSION) {
             if !tolerate_newer {
                 return Err(VelvetError::UpdateRequired);
             }
-            // Read-only: no expiry, no setup and no migration.
+            // Read-only: nothing is blanked, set up or migrated.
             store.index_from(all);
             return Ok(store);
         }
         let current = stored == Some(SCHEMA_VERSION) && !holds_legacy(&all);
-        if (current || !with_meta) && !expiry_due(&all) {
+        let mut blank = blank_old_deleted(&all, store.now());
+        if (current || !with_meta) && blank.is_empty() {
             // Nothing to write, so what was read is what is stored.
             store.index_from(all);
             return Ok(store);
         }
-        store.replica.expire_tasks().await?;
+        if !blank.is_empty() {
+            // As after a migration: an undo must not reach it.
+            blank.push(Operation::UndoPoint);
+            store.replica.commit_operations(blank).await?;
+        }
         if with_meta {
             store.ensure_schema().await?;
         }
@@ -201,13 +229,24 @@ impl<S: Storage> Store<S> {
     /// Syncs with the server. A failed sync leaves local data intact; the index
     /// always reflects whatever was applied.
     pub async fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, false).await
+    }
+
+    /// [`Store::sync`] with the account this device last synced with. When its
+    /// server lost what they had synced, the two are combined
+    /// ([`crate::restore`]). Never for another account: that is a join.
+    pub async fn sync_own(&mut self, cfg: &SyncConfig) -> Result<SyncOutcome> {
+        self.sync_as(cfg, true).await
+    }
+
+    async fn sync_as(&mut self, cfg: &SyncConfig, own: bool) -> Result<SyncOutcome> {
         self.ensure_writable()?;
         let mut connection = match self.connection.take() {
             Some(c) if c.is_for(cfg) => c,
             _ => Connection::open(cfg).await?,
         };
         let out = self
-            .sync_with(connection.start_sync(), cfg.avoid_snapshots)
+            .sync_through(connection.start_sync(), cfg.avoid_snapshots, own)
             .await;
         if out.is_ok() && self.keep_connection {
             self.connection = Some(connection);
@@ -261,7 +300,170 @@ impl<S: Storage> Store<S> {
         server: &mut Box<dyn Server>,
         avoid_snapshots: bool,
     ) -> Result<SyncOutcome> {
+        self.sync_through(server, avoid_snapshots, false).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn sync_own_with(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+    ) -> Result<SyncOutcome> {
+        self.sync_through(server, avoid_snapshots, true).await
+    }
+
+    /// The sync of [`Store::sync`] and, with `own`, [`Store::sync_own`].
+    ///
+    /// TaskChampion sends more than about 1 MB in several versions, and gets
+    /// that wrong when the server has anything new: an upload that was stopped
+    /// after its first version counts as finished the next time, and the later
+    /// parts aren't compared with what other devices changed. So that much is
+    /// combined with the server first ([`crate::restore`]), which leaves
+    /// nothing to pull, and the upload stops if something comes in between.
+    async fn sync_through(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+        own: bool,
+    ) -> Result<SyncOutcome> {
         self.ensure_writable()?;
+        let mut lost = false;
+        if !self.has_much_to_send().await? {
+            match self.sync_once(server, avoid_snapshots).await {
+                Err(VelvetError::HistoryMismatch(_) | VelvetError::UnknownAccount(_)) if own => {
+                    lost = true;
+                }
+                out => return out,
+            }
+        }
+        let before = self.index.clone();
+        let mut put_back = 0;
+        for _ in 0..COMBINE_AT_MOST {
+            match self.combine(server, own).await? {
+                Combined::Done(n, unknown) => {
+                    lost |= unknown;
+                    if lost {
+                        put_back = put_back.max(n);
+                    }
+                }
+                Combined::Changed => continue,
+                Combined::NotOurs => return self.sync_once(server, avoid_snapshots).await,
+            }
+            let strict = crate::sync::Strict::new(server);
+            let out = self.sync_once(&mut strict.server(), avoid_snapshots).await;
+            let moved = strict.give_back(server);
+            if out.is_err() && moved {
+                continue;
+            }
+            return out.map(|o| SyncOutcome {
+                changed: self.index != before,
+                sent: o.sent,
+                put_back,
+            });
+        }
+        Err(VelvetError::SyncUnreachable(
+            "the server changed during every try".into(),
+        ))
+    }
+
+    /// Whether TaskChampion would send the unsynced operations in more than
+    /// one version.
+    async fn has_much_to_send(&mut self) -> Result<bool> {
+        let ops = self.unsynced_operations().await?;
+        let mut size = 0;
+        Ok(ops.iter().any(|op| {
+            size += serde_json::to_string(op).map_or(0, |s| s.len());
+            size > SENT_AT_ONCE
+        }))
+    }
+
+    /// Combines this device with all the server has, in one commit. What the
+    /// server lacks is then unsynced, for the next sync to send.
+    async fn combine(&mut self, server: &mut Box<dyn Server>, own: bool) -> Result<Combined> {
+        let history = crate::restore::fetch(server.as_mut()).await?;
+        // The operations first: if anything is added after this, the commit
+        // below finds out.
+        let (unsynced, base) = self.unsynced_and_base().await?;
+        let records = self.export_all().await?.into_iter().collect();
+        let entries = self.journal_entries().await;
+        let device = crate::restore::Device {
+            records,
+            base,
+            unsynced,
+            journal: journal::Journal::new(&entries),
+        };
+        let Some(plan) = crate::restore::plan(&device, &history, own)? else {
+            return Ok(Combined::NotOurs);
+        };
+        let mut take = self.begin();
+        take.extend(plan.take);
+        let expected = device.unsynced.clone();
+        let with = tap::Combine {
+            base,
+            unsynced: device.unsynced,
+            versions: history.versions(),
+            give: plan.give,
+        };
+        *self.seen.combine.lock().unwrap_or_else(|e| e.into_inner()) = Some(with);
+        let done = self.replica.commit_operations(take).await;
+        *self.seen.combine.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Err(e) = done {
+            let (now, on) = self.unsynced_and_base().await?;
+            if on != base || now != expected {
+                return Ok(Combined::Changed);
+            }
+            return Err(e.into());
+        }
+        self.save_journal().await;
+        // What was undoable was worked out from other values.
+        self.history = undo::History::new();
+        self.refresh().await?;
+        let unknown = !base.is_nil() && !history.has(base);
+        Ok(Combined::Done(plan.put_back, unknown))
+    }
+
+    /// Where they are noted.
+    pub(crate) fn journal(&self) -> journal::Slot {
+        self.journal.clone()
+    }
+
+    /// Notes the syncs of this replica at `slot` from now on. With `fresh` the
+    /// replica started over, and what is noted there isn't about it.
+    pub(crate) async fn keep_journal(&mut self, slot: journal::Slot, fresh: bool) {
+        if fresh && slot.clear().await.is_err() {
+            // What it says is about the previous replica.
+            return;
+        }
+        self.journal = slot;
+        self.save_journal().await;
+    }
+
+    /// A failure costs only precision (see [`journal`]): the entries stay with
+    /// the store and the next sync tries again.
+    async fn save_journal(&mut self) {
+        let new = std::mem::take(&mut *self.journal_new());
+        if new.is_empty() || matches!(self.journal.add(&new).await, Ok(true)) {
+            return;
+        }
+        self.journal_new().splice(0..0, new);
+    }
+
+    fn journal_new(&self) -> std::sync::MutexGuard<'_, Vec<journal::Entry>> {
+        self.seen.journal.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    async fn journal_entries(&self) -> Vec<journal::Entry> {
+        let mut entries = self.journal.read().await.unwrap_or_default();
+        entries.extend(self.journal_new().iter().cloned());
+        entries
+    }
+
+    /// One run of TaskChampion's sync.
+    async fn sync_once(
+        &mut self,
+        server: &mut Box<dyn Server>,
+        avoid_snapshots: bool,
+    ) -> Result<SyncOutcome> {
         let before = self.index.clone();
         let pending = self
             .replica
@@ -271,11 +473,13 @@ impl<S: Storage> Store<S> {
         self.seen.idle_sync.store(false, Ordering::Relaxed);
         self.history.sync_starts();
         let synced = self.replica.sync(server, avoid_snapshots).await;
+        self.save_journal().await;
         if synced.is_ok() && self.seen.idle_sync.load(Ordering::Relaxed) && !self.migrate_due {
             // Nothing was stored, so the index is still right.
             return Ok(SyncOutcome {
                 changed: self.end_deleted_series().await?,
                 sent: false,
+                put_back: 0,
             });
         }
         // A failed sync may still have applied pulled versions, so always refresh.
@@ -312,6 +516,7 @@ impl<S: Storage> Store<S> {
         Ok(SyncOutcome {
             changed: self.index != before,
             sent: pending > 0,
+            put_back: 0,
         })
     }
 
@@ -627,17 +832,38 @@ fn holds_legacy(all: &HashMap<Uuid, TaskData>) -> bool {
     all.values().any(|d| legacy::ALL.iter().any(|k| d.has(k)))
 }
 
-/// Whether `Replica::expire_tasks` would remove anything: a deleted task not
-/// modified for 180 days. The same rule as TaskChampion's.
-fn expiry_due(all: &HashMap<Uuid, TaskData>) -> bool {
-    let limit = chrono::Utc::now() - chrono::Duration::days(180);
-    all.values().any(|d| {
-        d.get(STATUS) == Some("deleted")
-            && d.get(MODIFIED)
-                .and_then(|m| m.parse().ok())
-                .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
-                .is_some_and(|t| t < limit)
-    })
+/// Empties every task and list deleted and not modified for 180 days: only its
+/// id, `status` and `modified` stay. TaskChampion's `expire_tasks` removes such a
+/// record, and then a device or a server that still has the task can't tell that
+/// it was deleted, and brings it back.
+///
+/// The changes have the time of the deletion, so every device ends up with the
+/// same record, and a later change made elsewhere wins.
+fn blank_old_deleted(
+    all: &HashMap<Uuid, TaskData>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Operations {
+    let limit = now - chrono::Duration::days(180);
+    let mut ops = Operations::new();
+    for (uuid, d) in all {
+        let modified = d.get(MODIFIED).and_then(decode_ts);
+        let Some(at) = modified.filter(|t| *t < limit) else {
+            continue;
+        };
+        if d.get(STATUS) != Some("deleted") || *uuid == META_UUID {
+            continue;
+        }
+        for (k, v) in d.iter().filter(|(k, _)| *k != STATUS && *k != MODIFIED) {
+            ops.push(Operation::Update {
+                uuid: *uuid,
+                property: k.clone(),
+                old_value: Some(v.clone()),
+                value: None,
+                timestamp: at,
+            });
+        }
+    }
+    ops
 }
 
 /// Whether `records` hold at least one task or list that is not deleted.
@@ -726,12 +952,17 @@ impl<S: Storage> Store<S> {
 
     /// Every operation not yet synced, undo points included, in order.
     pub async fn unsynced_operations(&mut self) -> Result<Vec<Operation>> {
+        Ok(self.unsynced_and_base().await?.0)
+    }
+
+    /// [`Store::unsynced_operations`], and the version this replica last synced.
+    async fn unsynced_and_base(&mut self) -> Result<(Vec<Operation>, Uuid)> {
         *self.want.lock().unwrap_or_else(|e| e.into_inner()) = tap::Want::Armed;
         let counted = self.replica.num_local_operations().await;
         let got = std::mem::take(&mut *self.want.lock().unwrap_or_else(|e| e.into_inner()));
         counted?;
         match got {
-            tap::Want::Got(ops) => Ok(ops),
+            tap::Want::Got(ops, base) => Ok((ops, base)),
             // TaskChampion counted without reading through the storage.
             _ => Err(VelvetError::Corrupt(
                 "couldn't read the unsynced changes".into(),
@@ -864,7 +1095,7 @@ mod tests {
 
     #[tokio::test]
     #[cfg(feature = "native")]
-    async fn open_expires_old_deleted_tasks() {
+    async fn open_blanks_old_deleted_tasks() {
         use crate::keys::{MODIFIED, encode_ts};
         use crate::model::{ListKey, NewTask};
         use crate::store::Store;
@@ -892,7 +1123,7 @@ mod tests {
         );
         s.delete_task(old).await.unwrap();
         s.delete_task(recent).await.unwrap();
-        // Back-date `old` past TaskChampion's 180 days; `recent` keeps its stamp.
+        // Back-date `old` past 180 days; `recent` keeps its stamp.
         let mut ops = taskchampion::Operations::new();
         let mut data = s.load_data(old.0).await.unwrap().unwrap();
         let when = chrono::Utc::now() - chrono::Duration::days(181);
@@ -901,8 +1132,35 @@ mod tests {
         drop(s);
 
         let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
-        assert!(s.load_data(old.0).await.unwrap().is_none(), "expired");
-        assert!(s.load_data(recent.0).await.unwrap().is_some(), "kept");
+        // The record stays, so that it can't be taken for one that was lost.
+        let data = s.load_data(old.0).await.unwrap().unwrap();
+        let mut left: Vec<_> = data.iter().map(|(k, v)| (&**k, v.clone())).collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [("modified", encode_ts(when)), ("status", "deleted".into())]
+        );
+        // Every device makes the same change, and a later one wins.
+        for op in s.unsynced_operations().await.unwrap() {
+            if let taskchampion::Operation::Update {
+                uuid,
+                value: None,
+                timestamp,
+                ..
+            } = op
+            {
+                assert_eq!((uuid, timestamp.timestamp()), (old.0, when.timestamp()));
+            }
+        }
+        let data = s.load_data(recent.0).await.unwrap().unwrap();
+        assert_eq!(data.get("description"), Some("recent"));
+        // Once is enough.
+        let sent = s.num_local_operations().await.unwrap();
+        drop(s);
+        let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
+        assert_eq!(s.num_local_operations().await.unwrap(), sent);
+        // An undo doesn't bring it back.
+        assert!(!s.undo().await.unwrap());
     }
 
     fn full_reads<S: taskchampion::storage::Storage>(s: &super::Store<S>) -> usize {
@@ -933,11 +1191,10 @@ mod tests {
         assert_eq!(*s.index(), before);
     }
 
-    /// Opening decides itself whether a deleted task is due to expire, so it
-    /// must agree with TaskChampion's limit on both sides.
+    /// Taskwarrior removes a deleted task after as many days.
     #[tokio::test]
     #[cfg(feature = "native")]
-    async fn open_expires_at_taskchampions_limit() {
+    async fn open_blanks_at_taskchampions_limit() {
         use crate::keys::{MODIFIED, encode_ts};
         use crate::store::Store;
         use taskchampion::SqliteStorage;
@@ -956,13 +1213,14 @@ mod tests {
             let mut ops = taskchampion::Operations::new();
             let mut data = taskchampion::TaskData::create(uuid, &mut ops);
             data.update("status", Some(status.into()), &mut ops);
+            data.update("description", Some("x".into()), &mut ops);
             let modified = encode_ts(chrono::Utc::now() - age);
             data.update(MODIFIED, Some(modified), &mut ops);
             s.replica.commit_operations(ops).await.unwrap();
             drop(s);
             let mut s = Store::open(open().await.unwrap(), TZ).await.unwrap();
-            let found = s.load_data(uuid).await.unwrap().is_some();
-            assert_eq!(found, kept, "{status} {age}");
+            let data = s.load_data(uuid).await.unwrap().unwrap();
+            assert_eq!(data.has("description"), kept, "{status} {age}");
         }
     }
 
