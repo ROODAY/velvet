@@ -276,7 +276,8 @@ settings, the CLI and the Android app all have new names, and the first Velvet
 app that opens your tasks converts them to a new format. That can't be undone
 in the app, so sync every device, back up the server and export your tasks
 **before** you update anything. Don't only change the image tags: follow
-[the upgrade guide](upgrading-from-prio.md) from the top.
+[the upgrade guide](upgrading-from-prio.md) from the top. Go to 0.14.0 first:
+later versions can't read the old tasks.
 
 ## Upgrading from 0.6
 

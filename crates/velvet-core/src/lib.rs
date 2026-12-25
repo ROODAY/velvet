@@ -12,7 +12,6 @@ pub mod iter;
 pub mod join;
 pub mod key;
 pub mod keys;
-pub(crate) mod migrate;
 pub mod model;
 pub mod order;
 pub mod pairing;

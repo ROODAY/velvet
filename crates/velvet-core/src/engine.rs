@@ -706,36 +706,6 @@ async fn run_owner<S, F, Fut, W, WFut>(
     }
 }
 
-/// What to log about the migration after a sync: the failure when it is new
-/// (`logged` is the one logged last), a note when it has cleared, else nothing.
-fn migration_note(now: Option<&str>, logged: &mut Option<String>) -> Option<String> {
-    if now == logged.as_deref() {
-        return None;
-    }
-    *logged = now.map(String::from);
-    Some(match now {
-        Some(e) => {
-            format!("velvet: migrating the synced data failed; the next sync tries again: {e}")
-        }
-        None => "velvet: migrating the synced data worked this time".to_string(),
-    })
-}
-
-/// A warning for whoever reads the logs: stderr, or the browser console.
-fn log_warning(text: &str) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        #[wasm_bindgen::prelude::wasm_bindgen]
-        extern "C" {
-            #[wasm_bindgen(js_namespace = console)]
-            fn warn(s: &str);
-        }
-        warn(text);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    eprintln!("{text}");
-}
-
 /// Handles messages in arrival order until every `Engine` handle is gone.
 async fn owner_loop<S, F, Fut, W, WFut>(
     mut store: Store<S>,
@@ -756,9 +726,6 @@ async fn owner_loop<S, F, Fut, W, WFut>(
     // Publish only when the index really differs from the last published one,
     // so a no-op command costs subscribers nothing. `force` publishes anyway.
     let mut published = store.index_arc();
-    // The migration failure last logged, so a failure that repeats at every
-    // sync is logged once (see `migration_note`).
-    let mut migration_logged: Option<String> = None;
     let mut publish = |store: &Store<S>, force: bool| {
         let now = store.index_arc();
         if force || (!Arc::ptr_eq(&now, &published) && *now != *published) {
@@ -816,9 +783,6 @@ async fn owner_loop<S, F, Fut, W, WFut>(
                     Ok(Some(p)) => Err(VelvetError::UploadPending(marker_server(&p.url))),
                     Err(e) => Err(e),
                 };
-                if let Some(note) = migration_note(store.migration_error(), &mut migration_logged) {
-                    log_warning(&note);
-                }
                 publish(&store, false);
                 let _ = reply.send(out);
             }
@@ -2286,26 +2250,6 @@ mod tests {
 
     fn cfg() -> EngineConfig {
         EngineConfig { tz: chrono_tz::UTC }
-    }
-
-    #[test]
-    fn a_migration_failure_is_logged_once_and_its_end_noted() {
-        let mut logged = None;
-        assert_eq!(migration_note(None, &mut logged), None);
-        let first = migration_note(Some("disk full"), &mut logged).unwrap();
-        assert!(first.contains("disk full"), "{first}");
-        assert_eq!(migration_note(Some("disk full"), &mut logged), None);
-        assert!(
-            migration_note(Some("locked"), &mut logged)
-                .unwrap()
-                .contains("locked")
-        );
-        assert!(
-            migration_note(None, &mut logged)
-                .unwrap()
-                .contains("worked")
-        );
-        assert_eq!(migration_note(None, &mut logged), None);
     }
 
     fn new_task(title: &str) -> NewTask {
