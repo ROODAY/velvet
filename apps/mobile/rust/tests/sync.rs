@@ -111,12 +111,6 @@ async fn session_sync_with_a_second_engine() {
     let view = list_view(ListKeyDto::MyTasks, "2026-12-04".into()).unwrap();
     assert!(view.open.iter().any(|n| n.task.title == "from the cli"));
 
-    // The phone may not upload over an account that has data.
-    assert_eq!(
-        upload_session(cfg.clone()).await.unwrap_err().kind,
-        "invalid_input"
-    );
-
     // Moving to an empty server: the other device uploads, and the phone's
     // own changes go on top of that history, with nothing asked.
     let phone_there = cfg_of(&moved.device().await);

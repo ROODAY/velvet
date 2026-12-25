@@ -175,12 +175,6 @@ class SignInEngine extends FakeEngineApi {
   }
 
   @override
-  Future<SyncResultDto> uploadSession(SessionConfigDto cfg) {
-    log.add('upload');
-    return super.uploadSession(cfg);
-  }
-
-  @override
   Future<void> clear() {
     log.add('clear');
     return super.clear();
@@ -237,7 +231,8 @@ Future<Rig> fakes({
   KeyFoundDto data = KeyFoundDto.unlocks,
   String? rightKey,
   bool ask = false,
-  String? pendingUpload,
+  // The core knows the account's tasks as this device's own.
+  bool own = false,
   bool local = false,
   String? uid,
 }) async {
@@ -274,11 +269,10 @@ Future<Rig> fakes({
   );
   r.engine.joinCheckResult = JoinCheckDto(
     ask: ask,
-    sameAccount: false,
+    sameAccount: own,
     remoteTasks: 1,
     localTasks: 1,
   );
-  r.engine.pendingUploadResult = pendingUpload;
   r.engine.hasLocalDataResult = local;
   r.signIn = SignIn(
     engine: r.engine,
@@ -510,28 +504,6 @@ void main() {
       expect(await f.signIn.key(key), done0);
     });
 
-    // Rule 5: an unfinished upload elsewhere.
-    test(
-      "an unfinished upload to another server asks to keep the server's tasks",
-      () async {
-        const old = 'https://old.example.com/sync';
-        final f = await fakes(pendingUpload: old);
-        await f.signIn.login(server, email, 'pw');
-        expect(await f.signIn.key(key), const UploadPendingStep(old));
-        await expectLater(
-          f.signIn.continueWith(SignInChoice.join(JoinModeDto.merge)),
-          fails,
-        );
-        expect(
-          await f.signIn.continueWith(
-            SignInChoice.join(JoinModeDto.keepRemote),
-          ),
-          done0,
-        );
-        expect(f.log, contains('join last=null mode=keepRemote'));
-      },
-    );
-
     // Rule 6: the mode.
     test('the same account puts back what the server lost, without a '
         'question', () async {
@@ -617,6 +589,16 @@ void main() {
       },
     );
 
+    test('an own upload that stopped halfway asks nothing', () async {
+      final f = await fakes(
+        own: true,
+        prefs: {'serverUrl': server, 'lastClientId': other, 'mode': 'local'},
+      );
+      await f.signIn.login(server, email, 'pw');
+      expect(await f.signIn.key(key), done0);
+      expect(f.log, contains('join last=$other mode=null'));
+    });
+
     test(
       'a device that never synced is asked when the core says so, without rejoin',
       () async {
@@ -678,20 +660,6 @@ void main() {
       );
     });
 
-    test('a refused rejoin onto no tasks asks to upload', () async {
-      final f = await fakes(
-        prefs: {
-          'account': accountJson(other),
-          'serverUrl': server,
-          'lastClientId': other,
-        },
-        secrets: {'encryptionKey': wrong},
-      );
-      f.engine.fail('rejoin', err('invalid_input', 'no tasks', 'no_tasks'));
-      await f.signIn.login(server, email, 'pw');
-      expect(await f.signIn.key(key), const UploadStep());
-    });
-
     test(
       'a join that needs a mode asks (rejoin only for a device that synced before)',
       () async {
@@ -704,13 +672,6 @@ void main() {
         );
       },
     );
-
-    test('a join to an account without tasks asks to upload', () async {
-      final f = await fakes();
-      f.engine.fail('joinSession', err('unknown_account'));
-      await f.signIn.login(server, email, 'pw');
-      expect(await f.signIn.key(key), const UploadStep());
-    });
 
     test('a history mismatch asks with rejoin recommended', () async {
       final f = await fakes();
@@ -1126,23 +1087,6 @@ void main() {
       expect(f.settings.lastUid, uidB);
       expect(f.settings.lastEmail, email);
     });
-
-    test(
-      'remove_local does not clear while an upload to another server is pending',
-      () async {
-        const elsewhere = 'https://elsewhere.example.com/sync';
-        final f = await fakes(
-          prefs: synced(),
-          local: true,
-          uid: uidB,
-          pendingUpload: elsewhere,
-        );
-        await f.signIn.login(server, email, 'pw');
-        await f.signIn.continueWith(SignInChoice.removeLocal);
-        expect(await f.signIn.key(key), const UploadPendingStep(elsewhere));
-        expect(f.log, isNot(contains('clear')));
-      },
-    );
 
     test('cancel_stores_nothing', () async {
       final f = await fakes(prefs: synced(), local: true, uid: uidB);

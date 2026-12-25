@@ -473,12 +473,12 @@ void main() {
   test('an op runs with sync held', () async {
     final r = await rig();
     var syncsDuring = -1;
-    r.engine.answer('uploadSession', (FakeCall _) {
+    r.engine.answer('joinSession', (FakeCall _) {
       unawaited(r.sync.syncNow());
       syncsDuring = r.engine.callsTo('syncSession').length;
       return const SyncResultDto(changed: true, putBack: 0, leftOut: 0);
     });
-    await r.service.uploadSession();
+    await r.service.resolveSession(JoinModeDto.merge);
     expect(r.engine.callsTo('syncSession'), isEmpty);
     await settle();
     expect(syncsDuring, 0);
@@ -488,11 +488,11 @@ void main() {
   test('a second op while one runs is busy', () async {
     final r = await rig();
     final gate = Completer<void>();
-    r.engine.answer('uploadSession', (FakeCall _) async {
+    r.engine.answer('joinSession', (FakeCall _) async {
       await gate.future;
       return const SyncResultDto(changed: false, putBack: 0, leftOut: 0);
     });
-    final first = r.service.uploadSession();
+    final first = r.service.resolveSession(JoinModeDto.merge);
     await settle();
     await expectLater(
       r.service.showKey(password),

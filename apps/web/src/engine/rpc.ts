@@ -19,8 +19,7 @@ export type DeviceMode = "welcome" | "local" | "synced";
 
 export type SyncState = {
   /**
-   * `unknown_account`: the server lacks this account. `history_mismatch`: its tasks don't follow this device's (offer
-   * KeepRemote or Merge). `upload_pending`: an upload to another server hasn't finished (offer KeepRemote).
+   * `history_mismatch`: the server's tasks don't follow this device's (offer KeepRemote or Merge).
    * `signed_out`: the account is kept but has no session (sign in again). `email_unconfirmed`: the account's address
    * isn't confirmed yet. `rotation_in_progress`: the account's key is being replaced (sync waits). `rotation_unfinished`:
    * this device's key replacement didn't settle (cancel it). `disabled`: the server's operator disabled the account.
@@ -34,9 +33,7 @@ export type SyncState = {
     | "offline"
     | "error"
     | "rejected"
-    | "unknown_account"
     | "history_mismatch"
-    | "upload_pending"
     | "local"
     | "signed_out"
     | "email_unconfirmed"
@@ -48,8 +45,6 @@ export type SyncState = {
   lastSyncedMs: number | null;
   /** With `signed_out`: the server was restored to before this device's key. */
   restored?: true;
-  /** With `upload_pending`: the server the unfinished upload is for. */
-  pendingUpload?: string | null;
   /** Set once, on the state after a sync that rejoined the account's new history: this device's changes it added. */
   applied?: number;
   /** With `applied`: this device's changes it left out (the account's version is newer, or it deleted it). */
@@ -91,10 +86,6 @@ export type SignInStep =
   | { step: "words"; words: string }
   /** Both sides have tasks: choose a `JoinMode` ("Rejoin" only when `rejoin`). */
   | { step: "question"; recommendRejoin: boolean; rejoin: boolean }
-  /** The server has no tasks for the account: `signInContinue {choice: "upload"}`. */
-  | { step: "upload" }
-  /** An upload to `server` hasn't finished: only `KeepRemote` continues. */
-  | { step: "upload_pending"; server: string }
   /** Signed up; the address needs confirming before anything syncs. Everything is stored. */
   | { step: "unconfirmed" }
   /** Signed in; `applied`: this device's changes added onto a replaced key's history. */
@@ -161,7 +152,7 @@ export type Request = { id: number } & (
   | { op: "redeemCode"; code: string }
   /** At the `key` step: 24 words or the raw key. */
   | { op: "signInKey"; key: string }
-  | { op: "signInContinue"; choice: "words_saved" | "upload" | "add_local" | "remove_local" | JoinMode }
+  | { op: "signInContinue"; choice: "words_saved" | "add_local" | "remove_local" | JoinMode }
   /** Drops a sign-in in progress: its session is revoked, nothing is stored. */
   | { op: "signInCancel" }
   /** Signs out (the session is revoked when the server answers); `removeData` also empties this device. */
@@ -190,8 +181,6 @@ export type Request = { id: number } & (
   | { op: "rotateAbort"; password: string }
   /** Deletes the account; this device keeps its tasks, local only. */
   | { op: "deleteAccount"; password: string }
-  /** After `unknown_account`: uploads this device's tasks to the account's server. */
-  | { op: "uploadSession" }
   /** After `history_mismatch`: joins the account's server keeping its tasks, merging, or rejoining. Resolves to `{applied}`: this device's changes a Rejoin added. */
   | { op: "resolveSession"; mode: "KeepRemote" | "Merge" | "Rejoin" }
   /** Checks a repeat the way saving the task would (valid rule, a date, no deadline) without saving; rejects with the core's error. */
@@ -279,7 +268,7 @@ export class EngineError extends Error {
 }
 
 // A Record, so adding an ErrorKind in Rust (and regenerating) fails to compile until it is listed here.
-const KNOWN_KINDS: Record<ErrorKind, true> = { invalid_input: true, not_found: true, duplicate_list_name: true, duplicate_tag_name: true, sync_unreachable: true, sync_rejected: true, unknown_account: true, history_mismatch: true, upload_pending: true, signed_out: true, wrong_key: true, rotation_in_progress: true, email_unconfirmed: true, update_required: true, account: true, storage: true, corrupt: true };
+const KNOWN_KINDS: Record<ErrorKind, true> = { invalid_input: true, not_found: true, duplicate_list_name: true, duplicate_tag_name: true, sync_unreachable: true, sync_rejected: true, unknown_account: true, history_mismatch: true, signed_out: true, wrong_key: true, rotation_in_progress: true, email_unconfirmed: true, update_required: true, account: true, storage: true, corrupt: true };
 
 /** Parses the JSON body wasm errors carry; anything else (including an unknown `kind`) becomes a `storage` error. */
 export function toErrorBody(e: unknown): ErrorBody {
@@ -300,9 +289,7 @@ export function syncStatusFor(kind: ErrorKind): SyncState["status"] {
   switch (kind) {
     case "sync_rejected":
       return "rejected";
-    case "unknown_account":
     case "history_mismatch":
-    case "upload_pending":
     case "signed_out":
     case "rotation_in_progress":
     case "email_unconfirmed":

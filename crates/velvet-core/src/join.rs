@@ -44,17 +44,6 @@ pub enum JoinMode {
 pub const OTHER_TASKS: &str =
     "this account holds other tasks than the ones this device synced, so rejoining would mix them";
 
-/// The [`crate::VelvetError::InvalidInput`] message of a rejoin refused
-/// because the server has no data for the account. Callers point to the upload
-/// instead.
-pub const NO_TASKS: &str =
-    "this server has no tasks for your account: upload this device's tasks instead";
-
-/// Whether `e` is the [`NO_TASKS`] refusal.
-pub fn is_no_tasks(e: &crate::VelvetError) -> bool {
-    matches!(e, crate::VelvetError::InvalidInput(m) if m == NO_TASKS)
-}
-
 /// Whether `e` is the [`OTHER_TASKS`] refusal.
 pub fn is_other_tasks(e: &crate::VelvetError) -> bool {
     matches!(e, crate::VelvetError::HistoryMismatch(m) if m == OTHER_TASKS)

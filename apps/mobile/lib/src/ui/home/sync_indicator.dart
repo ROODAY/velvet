@@ -8,21 +8,14 @@ import '../../util/date_labels.dart';
 import '../scope.dart';
 
 /// The one-line description of [status] (the web's `syncText`, without the
-/// last-synced time). [pendingUpload]: the server of an unfinished upload.
-/// [restored]: `AppSettings.serverRestored`.
-String syncText(
-  SyncStatus status, {
-  String? pendingUpload,
-  bool restored = false,
-}) => switch (status) {
+/// last-synced time). [restored]: `AppSettings.serverRestored`.
+String syncText(SyncStatus status, {bool restored = false}) => switch (status) {
   SyncStatus.local => 'Sync is off on this device',
   SyncStatus.idle => 'Up to date',
   SyncStatus.syncing => 'Syncing…',
   SyncStatus.offline => 'Offline',
   SyncStatus.rejected => "The server refused this device's sync.",
-  SyncStatus.unknownAccount => 'This server has no tasks for your account.',
   SyncStatus.historyMismatch => historyMismatchText,
-  SyncStatus.uploadPending => uploadPendingText(pendingUpload),
   SyncStatus.error => "Couldn't sync",
   SyncStatus.signedOut when restored =>
     'Your server was restored to before you changed your key. Enter your '
@@ -42,9 +35,7 @@ String syncText(
 /// Settings.
 bool needsAction(SyncStatus status) => switch (status) {
   SyncStatus.rejected ||
-  SyncStatus.unknownAccount ||
   SyncStatus.historyMismatch ||
-  SyncStatus.uploadPending ||
   SyncStatus.error ||
   SyncStatus.signedOut ||
   SyncStatus.emailUnconfirmed ||
@@ -89,7 +80,7 @@ class SyncIcon extends StatelessWidget {
           SyncStatus.idle => since == null ? 'Not synced yet' : 'Synced $since',
           SyncStatus.offline =>
             since == null ? 'Offline' : 'Offline · last synced $since',
-          _ => syncText(status, pendingUpload: sync.unfinishedUploadTo),
+          _ => syncText(status),
         };
         final icon = switch (status) {
           SyncStatus.syncing => Icons.sync,
@@ -148,12 +139,8 @@ class _SyncErrorState extends State<SyncError> {
               ? null
               : switch (status) {
                   SyncStatus.error => "Couldn't sync. Check Settings.",
-                  SyncStatus.rejected ||
-                  SyncStatus.unknownAccount ||
-                  SyncStatus.historyMismatch ||
-                  SyncStatus.uploadPending =>
-                    '${syncText(status, pendingUpload: sync.unfinishedUploadTo)} '
-                        'Check Settings.',
+                  SyncStatus.rejected || SyncStatus.historyMismatch =>
+                    '${syncText(status)} Check Settings.',
                   // The account statuses: the web's words, verbatim.
                   _ => syncText(status),
                 };

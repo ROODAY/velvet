@@ -45,11 +45,8 @@ function useOp() {
  * After "This server's tasks don't match this device's": keep the server's tasks, merge both, or (on a device that
  * synced with an account before) add this device's changes onto the account's history. Keeping the server's tasks
  * removes this device's, including changes that never synced anywhere, so it needs a confirmation.
- *
- * With `pendingUpload` (an upload to another server hasn't finished; one to the account's own server is retried by
- * the next sync): keep the server's tasks. Merge would sync the replica the upload rebuilt, so it isn't offered.
  */
-export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendingUpload?: string | null; rejoin?: boolean }) {
+export function MismatchOffer({ rejoin = false }: { rejoin?: boolean }) {
   const { ready, busy, error, run } = useOp();
   // (How many changes were added is said by the page's notice, from the sync state.)
   const addChanges = () => run({ op: "resolveSession", mode: "Rejoin" });
@@ -60,23 +57,18 @@ export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendin
         <Button variant="outlined" disabled={!ready || busy} onClick={() => setConfirming(true)}>
           Use the server's tasks
         </Button>
-        {pendingUpload === null && (
-          <>
-            <Button variant="outlined" disabled={!ready || busy} onClick={() => void run({ op: "resolveSession", mode: "Merge" })}>
-              Merge
-            </Button>
-            {rejoin && (
-              <Button variant="outlined" disabled={!ready || busy} onClick={() => void addChanges()}>
-                {REJOIN.label}
-              </Button>
-            )}
-          </>
+        <Button variant="outlined" disabled={!ready || busy} onClick={() => void run({ op: "resolveSession", mode: "Merge" })}>
+          Merge
+        </Button>
+        {rejoin && (
+          <Button variant="outlined" disabled={!ready || busy} onClick={() => void addChanges()}>
+            {REJOIN.label}
+          </Button>
         )}
       </Box>
       <Typography variant="body2" color="text.secondary">
-        Use the server's tasks: {help("KeepRemote")}
-        {pendingUpload === null && <> Merge: {help("Merge")}</>}
-        {pendingUpload === null && rejoin && (
+        Use the server's tasks: {help("KeepRemote")} Merge: {help("Merge")}
+        {rejoin && (
           <>
             {" "}
             {REJOIN.label}: {REJOIN.help}
@@ -96,19 +88,6 @@ export function MismatchOffer({ pendingUpload = null, rejoin = false }: { pendin
         }}
         onClose={() => setConfirming(false)}
       />
-    </Box>
-  );
-}
-
-/** After "This server has no tasks for your account": upload this device's. */
-function UploadOffer() {
-  const { ready, busy, error, run } = useOp();
-  return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-start" }}>
-      <Button variant="outlined" disabled={!ready || busy} onClick={() => void run({ op: "uploadSession" })}>
-        Upload this device's tasks
-      </Button>
-      {error && <Alert severity="error">{error}</Alert>}
     </Box>
   );
 }
@@ -134,12 +113,7 @@ function MovedOffer() {
 function Offer({ state, account }: { state: SyncState; account: AccountState }) {
   switch (state.status) {
     case "history_mismatch":
-      // Keyed by status: an open confirmation doesn't carry from one offer to the other.
-      return <MismatchOffer key="history_mismatch" rejoin={account?.syncedBefore ?? false} />;
-    case "upload_pending":
-      return <MismatchOffer key="upload_pending" pendingUpload={state.pendingUpload ?? null} />;
-    case "unknown_account":
-      return <UploadOffer />;
+      return <MismatchOffer rejoin={account?.syncedBefore ?? false} />;
     case "email_unconfirmed":
       return account === null ? null : <ResendEmail email={account.email} />;
     case "moved":

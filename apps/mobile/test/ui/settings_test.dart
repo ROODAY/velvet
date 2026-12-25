@@ -612,42 +612,6 @@ void main() {
       );
     });
 
-    testWidgets('an unfinished upload: its words, then retry or the '
-        "server's tasks", (tester) async {
-      final engine = _engine()
-        ..pendingUploadResult = testServer
-        ..fail('syncSession', const VelvetException('upload_pending', 'p'));
-      final app = await openSynced(tester, engine);
-      await tester.tap(find.text('Sync now'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text(
-          "This device's upload to tasks.example.com hasn't finished. Retry "
-          "it, or use the server's tasks.",
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Merge'), findsNothing);
-      expect(find.text("Use the server's tasks"), findsOneWidget);
-      await tester.tap(find.text('Retry the upload'));
-      await tester.pumpAndSettle();
-      expect(engine.callsTo('uploadSession'), hasLength(1));
-      expect(app.sync.status, SyncStatus.idle);
-      expect(find.text('Retry the upload'), findsNothing);
-    });
-
-    testWidgets('unknown account offers the upload', (tester) async {
-      final engine = _engine();
-      await openSynced(tester, engine, status: SyncStatus.unknownAccount);
-      expect(
-        find.text('This server has no tasks for your account.'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text("Upload this device's tasks"));
-      await tester.pumpAndSettle();
-      expect(engine.callsTo('uploadSession'), hasLength(1));
-    });
-
     testWidgets('an unconfirmed email offers to resend it', (tester) async {
       final engine = _engine();
       await openSynced(tester, engine, status: SyncStatus.emailUnconfirmed);

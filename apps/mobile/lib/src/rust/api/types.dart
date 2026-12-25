@@ -102,7 +102,7 @@ class AgendaViewDto {
 /// The error every fallible bridge function returns. `kind` is
 /// `VelvetError::kind()`. `code` tells refusals apart (as the web's error
 /// body does): the server's code on an `account` error (`wrong_password`,
-/// `account_disabled`, `http_404`, ...), and `other_tasks`, `no_tasks` or
+/// `account_disabled`, `http_404`, ...), and `other_tasks` or
 /// `choose_join` for the core's rejoin and join refusals.
 class BridgeError implements FrbException {
   final String kind;

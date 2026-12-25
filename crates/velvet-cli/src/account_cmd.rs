@@ -435,7 +435,6 @@ async fn key_after_a_restore(
         && engine
             .knows_account(signed.client_id, Some(account.client_id))
             .await?
-        && engine.pending_upload().await?.is_none()
     {
         let api = api(server)?;
         let ours = account.client_id;
@@ -513,33 +512,14 @@ async fn signed_in(
             "This server's tasks don't match this device's. Run `velvet login --server {here} --rejoin` (keeps this device's changes) or `velvet login --server {here} --keep-server`."
         )
     };
-    let no_data = || {
-        anyhow!(
-            "This server has no tasks for your account. Run `velvet login --server {here} --upload` to upload this device's tasks."
-        )
-    };
     // A rejoin refused because the account holds other tasks: the other
     // choices, with no rejoin to recommend.
     let other_tasks = || anyhow!(other_tasks_question(args.paired));
     let explain = |e: VelvetError| match e {
         e if velvet_core::join::is_other_tasks(&e) => other_tasks(),
-        e if velvet_core::join::is_no_tasks(&e) => no_data(),
         VelvetError::HistoryMismatch(_) => mismatch(),
-        VelvetError::UnknownAccount(_) => no_data(),
-        e => explain_session(e, &format!("velvet login --server {here} --keep-server")),
+        e => e.into(),
     };
-    if args.mode != Some(LoginMode::Upload)
-        && args.mode != Some(LoginMode::Join(JoinMode::KeepRemote))
-    {
-        refuse_if_upload_pending(
-            engine,
-            server,
-            &format!("velvet login --server {here} --keep-server"),
-        )
-        .await?;
-    }
-    // Only now, past the pending-upload check: an unfinished upload to
-    // another server means these tasks are the only copy.
     if removed {
         engine.clear().await?;
     }
@@ -551,16 +531,17 @@ async fn signed_in(
     let mut replayed = None;
     let outcome = match args.mode {
         Some(LoginMode::Upload) => {
-            let pending = engine.pending_upload().await?;
-            if pending.as_deref() != Some(here)
-                && probe(&session_url(server, &signed.session), client_id).await
-                    == ServerProbe::HasData
-            {
-                bail!(
-                    "This server already has your account's tasks: run `velvet login` without `--upload`."
-                );
+            let url = session_url(server, &signed.session);
+            match engine.upload_to_server(cfg).await {
+                Err(VelvetError::InvalidInput(_))
+                    if probe(&url, client_id).await == ServerProbe::HasData =>
+                {
+                    bail!(
+                        "This server already has your account's tasks: run `velvet login` without `--upload`."
+                    )
+                }
+                out => out.map_err(explain)?,
             }
-            engine.upload_to_server(cfg).await.map_err(explain)?
         }
         Some(LoginMode::Join(JoinMode::Rejoin)) => {
             let (out, did) = rejoin(engine, cfg).await.map_err(explain)?;
@@ -582,11 +563,13 @@ async fn signed_in(
             // A device that synced this server under another client id may
             // hold the same tasks under a replaced key: always ask then,
             // even when every task id is already on the server (the join
-            // would otherwise go ahead as with another account's).
+            // would otherwise go ahead as with another account's). Not for an
+            // upload of its own that stopped halfway.
             let here_before = synced_here(dir, server, last);
             let replaced =
                 here_before && last.is_some_and(|l| l != client_id) && found == KeyCheck::Unlocks;
-            if replaced || engine.check_join(cfg.clone(), last).await?.ask {
+            let check = engine.check_join(cfg.clone(), last).await?;
+            if check.ask || (replaced && !check.same_account) {
                 return Err(anyhow!(if local == Some(LocalTasks::Add) {
                     add_to_account_question(args.paired)
                 } else if args.paired {
@@ -666,28 +649,6 @@ async fn signed_in(
     print_changes(&outcome, replayed);
     println!("Signed in as {email} on {}.", host_of(server));
     Ok(())
-}
-
-/// The CLI's words for a core error on the session route. `keep_server` is
-/// the command that takes the server's tasks instead of a pending upload.
-pub fn explain_session(e: VelvetError, keep_server: &str) -> anyhow::Error {
-    match e {
-        VelvetError::UploadPending(url) => anyhow!(
-            "This device's upload to {url} hasn't finished. Run `velvet login --server {url} --upload` to retry it, or `{keep_server}` to use this server's tasks instead (this device's tasks are replaced)."
-        ),
-        e => e.into(),
-    }
-}
-
-/// Refuses, before anything changes, to sync `server` while an upload to
-/// another server is unfinished.
-async fn refuse_if_upload_pending(engine: &Engine, server: &ServerUrl, keep: &str) -> Result<()> {
-    match engine.pending_upload().await? {
-        Some(p) if p != server.as_str() => {
-            Err(explain_session(VelvetError::UploadPending(p), keep))
-        }
-        _ => Ok(()),
-    }
 }
 
 /// A non-empty environment variable.
@@ -935,10 +896,6 @@ async fn sync_error(engine: &Engine, dir: &Path, s: &SessionSync, e: VelvetError
             "This account holds other tasks than the ones this device synced, so `--rejoin` would mix the two. Run `velvet login --server {}` with {OTHER_CHOICES}.",
             s.server
         ),
-        e if velvet_core::join::is_no_tasks(&e) => anyhow!(
-            "This server has no tasks for your account. Run `velvet login --server {} --upload` to upload this device's tasks.",
-            s.server
-        ),
         VelvetError::HistoryMismatch(_) => anyhow!(
             "This server's tasks don't match this device's. Run `velvet sync --rejoin` (keeps this device's changes) or `velvet sync --keep-server`."
         ),
@@ -946,7 +903,7 @@ async fn sync_error(engine: &Engine, dir: &Path, s: &SessionSync, e: VelvetError
             "This server has no tasks for your account. Run `velvet login --server {} --upload` to upload this device's tasks.",
             s.server
         ),
-        e => explain_session(e, "velvet sync --keep-server"),
+        e => e.into(),
     }
 }
 

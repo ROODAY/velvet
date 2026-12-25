@@ -2,14 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { SyncState } from "../engine/rpc";
 import { syncNeedsAction, syncOpensSettings, syncText } from "./SyncStatus";
 
-describe("syncText", () => {
-  it("names the server of an unfinished upload, and asks for action", () => {
-    const s = { status: "upload_pending", lastSyncedMs: null, pendingUpload: "https://new.example.com/sync" } as const;
-    expect(syncText(s, 0)).toBe("This device's upload to new.example.com hasn't finished. Use the server's tasks to keep syncing.");
-    expect(syncNeedsAction(s)).toBe(true);
-  });
-});
-
 describe("a server restored to before this device's key", () => {
   it("asks for the password", () => {
     expect(syncText({ status: "signed_out", lastSyncedMs: 1, restored: true }, 2)).toBe(

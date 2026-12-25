@@ -6,10 +6,10 @@
 //! is missing (`cargo build -p velvet-server`).
 #![cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
-use velvet_core::engine::{Command, Engine, EngineConfig};
-use velvet_core::join::JoinMode;
+use velvet_core::engine::{Command, Engine, EngineConfig, is_choose_join};
+use velvet_core::join::{JoinMode, is_other_tasks};
 use velvet_core::sync::{
     ServerProbe, ServerUrl, SyncConfig, check_moved_session, probe, session_url,
 };
@@ -18,7 +18,7 @@ use velvet_core::test_support::{
     redirect_server, redirect_server_with, spawn_velvet_server,
     spawn_velvet_server_with_accounts_of,
 };
-use velvet_core::{ListKey, NewTask, TaskStatus, VelvetError};
+use velvet_core::{ListKey, NewTask, TaskId, TaskPatch, TaskStatus, VelvetError};
 
 const ROUTE: &str = "/v1/client/get-child-version/00000000-0000-0000-0000-000000000000";
 
@@ -61,11 +61,15 @@ async fn device() -> Engine {
 }
 
 async fn add(e: &Engine, title: &str) {
+    add_with(e, title, "").await;
+}
+
+async fn add_with(e: &Engine, title: &str, details: &str) {
     e.exec(Command::AddTask(NewTask {
         list: ListKey::MyTasks,
         parent: None,
         title: title.into(),
-        details: String::new(),
+        details: details.into(),
         when: None,
         deadline: None,
         starred: false,
@@ -420,7 +424,7 @@ async fn check_moved_unreachable_is_none() {
     assert_eq!(r, Ok(None));
 }
 
-// ---- an upload that didn't finish (the pending-upload marker) ----
+// ---- an upload that didn't finish ----
 
 fn kind(r: &Result<velvet_core::sync::SyncOutcome, VelvetError>) -> &'static str {
     match r {
@@ -429,167 +433,403 @@ fn kind(r: &Result<velvet_core::sync::SyncOutcome, VelvetError>) -> &'static str
     }
 }
 
+fn id_of(e: &Engine, title: &str) -> TaskId {
+    let all = e.snapshot();
+    let mut found = all.tasks.values().filter(|t| t.title == title);
+    found.next().unwrap_or_else(|| panic!("no {title}")).id
+}
+
 async fn delete(e: &Engine, title: &str) {
-    let id = e
-        .snapshot()
-        .tasks
-        .iter()
-        .find(|(_, t)| t.title == title)
-        .map(|(id, _)| *id)
-        .expect("the task exists");
+    let id = id_of(e, title);
     e.exec(Command::DeleteTask { id }).await.unwrap();
 }
 
-/// Old server A with tasks "one" and "two" from device `d`; a second device
-/// deleted "two" there after `d` last synced. Then `d`'s upload to a new,
-/// empty server (behind a proxy failing as `fault` says) fails after the
-/// rebuild. Returns (A, the new server, its proxy, the account on A, the
-/// one on the new server, d).
-async fn failed_upload(
-    route: &str,
-    fault: Fault,
-) -> Option<(
-    VelvetServer,
-    VelvetServer,
-    FaultProxy,
-    Account,
-    Account,
-    Engine,
-)> {
-    let (a, x, key, moved) = two_servers().await?;
-    let proxy = fault_proxy(&x.url);
-    let d = device().await;
-    add(&d, "one").await;
-    add(&d, "two").await;
-    d.sync(cfg(&key, &a.url)).await.unwrap();
-    let other = device().await;
-    other.join(cfg(&key, &a.url), None, None).await.unwrap();
-    delete(&other, "two").await;
-    other.sync(cfg(&key, &a.url)).await.unwrap();
-
-    proxy.fail(route, fault);
-    let r = d.upload_to_server(cfg(&moved, &proxy.url)).await;
-    assert!(r.is_err(), "the upload must fail: {r:?}");
-    proxy.heal();
-    Some((a, x, proxy, key, moved, d))
+async fn retitle(e: &Engine, title: &str, to: &str) {
+    let patch = TaskPatch {
+        title: Some(to.into()),
+        ..Default::default()
+    };
+    let id = id_of(e, title);
+    e.exec(Command::UpdateTask { id, patch }).await.unwrap();
 }
 
-/// What a fresh device sees on `server`.
-async fn server_titles(key: &Account, server: &str) -> BTreeSet<String> {
-    let fresh = device().await;
-    fresh.join(cfg(key, server), None, None).await.unwrap();
-    titles(&fresh)
+/// Every task with its title and status, deleted ones included.
+fn tasks(e: &Engine) -> BTreeMap<Uuid, (String, String)> {
+    let all = e.snapshot();
+    let all = all.tasks.values();
+    all.map(|t| (t.id.0, (t.title.clone(), format!("{:?}", t.status))))
+        .collect()
 }
 
+async fn open(dir: &tempfile::TempDir) -> Engine {
+    let cfg = || EngineConfig { tz: chrono_tz::UTC };
+    // The last engine's thread closes the database shortly after its handle.
+    loop {
+        match Engine::open_sqlite(dir.path().to_path_buf(), cfg()).await {
+            Ok(e) => return e,
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+        }
+    }
+}
+
+/// How an upload ends: the route, what happens to it, and how many requests to
+/// it get through first.
+type Stop = (&'static str, Fault, usize);
+
+/// Nothing arrived; the first version did but not its answer; the first of
+/// several did; so did the second, but not its answer.
+const STOPS: [Stop; 4] = [
+    ("add-version", Fault::Refuse, 0),
+    ("add-version", Fault::LoseReply, 0),
+    ("add-version", Fault::Refuse, 1),
+    ("add-version", Fault::LoseReply, 1),
+];
+
+/// A device (SQLite) with tasks of the account `old`, or that never synced,
+/// whose upload to the empty account `new` stopped. Both are on `srv`; the
+/// device reaches `new` through `proxy`.
+struct Stopped {
+    srv: VelvetServer,
+    proxy: FaultProxy,
+    old: Account,
+    new: Account,
+    d: Engine,
+    dir: tempfile::TempDir,
+    /// The account `d` last synced with.
+    last: Option<Uuid>,
+}
+
+impl Stopped {
+    /// With enough tasks for four versions.
+    async fn new(stop: Stop, synced: bool) -> Option<Stopped> {
+        let srv = spawn_velvet_server()?;
+        let (old, new) = (Account::new(&srv).await, Account::new(&srv).await);
+        let proxy = fault_proxy(&srv.url);
+        let dir = tempfile::tempdir().unwrap();
+        let d = open(&dir).await;
+        for t in ["one", "two", "three", "trash"] {
+            add(&d, t).await;
+        }
+        for n in 0..30 {
+            add_with(&d, &format!("big {n}"), &"x".repeat(100_000)).await;
+        }
+        if synced {
+            d.sync(old.config(false)).await.unwrap();
+        }
+        // Not sent anywhere yet.
+        add(&d, "offline").await;
+        delete(&d, "trash").await;
+        let s = Stopped {
+            last: synced.then_some(old.client_id),
+            srv,
+            proxy,
+            old,
+            new,
+            d,
+            dir,
+        };
+        let before = tasks(&s.d);
+        s.proxy.fail_after(stop.0, stop.1, stop.2);
+        let r = s.join(None).await;
+        assert!(r.is_err(), "the upload must fail: {r:?}");
+        s.proxy.heal();
+        assert_eq!(tasks(&s.d), before);
+        Some(s)
+    }
+
+    fn to_new(&self) -> SyncConfig {
+        cfg(&self.new, &self.proxy.url)
+    }
+
+    async fn join(
+        &self,
+        mode: Option<JoinMode>,
+    ) -> Result<velvet_core::sync::SyncOutcome, VelvetError> {
+        self.d.join(self.to_new(), self.last, mode).await
+    }
+
+    async fn restart(self) -> Stopped {
+        let Stopped { d, dir, .. } = self;
+        drop(d);
+        let d = open(&dir).await;
+        Stopped { d, dir, ..self }
+    }
+
+    /// The upload goes on without a question, and the account has it all.
+    async fn goes_on(&self, why: &str) {
+        let check = self.d.check_join(self.to_new(), self.last).await.unwrap();
+        assert!(!check.ask && check.same_account, "{why}: {check:?}");
+        let r = self.join(None).await;
+        assert_eq!(kind(&r), "ok", "{why}: {r:?}");
+        self.is_complete(why).await;
+    }
+
+    async fn is_complete(&self, why: &str) {
+        let fresh = device().await;
+        fresh.join(self.to_new(), None, None).await.unwrap();
+        assert_eq!(tasks(&fresh), tasks(&self.d), "{why}");
+        // From here on it is an account like any other.
+        add(&fresh, "from the new one").await;
+        fresh.sync(self.to_new()).await.unwrap();
+        self.d.sync(self.to_new()).await.unwrap();
+        assert_eq!(tasks(&fresh), tasks(&self.d), "{why}");
+    }
+}
+
+/// From every way to try again, after a restart too, with changes made since.
 #[tokio::test]
-async fn after_a_failed_upload_the_old_server_is_refused() {
-    let Some((a, _x, proxy, key, _moved, d)) = failed_upload("add-version", Fault::Refuse).await
-    else {
+async fn an_unfinished_upload_goes_on() {
+    for (n, stop) in STOPS.into_iter().enumerate() {
+        for synced in [true, false] {
+            let why = format!("{stop:?}, synced: {synced}");
+            let Some(mut s) = Stopped::new(stop, synced).await else {
+                return;
+            };
+            if n % 2 == 1 {
+                s = s.restart().await;
+            }
+            add(&s.d, "added since").await;
+            retitle(&s.d, "one", "one, later").await;
+            delete(&s.d, "two").await;
+            match (n + usize::from(synced)) % 3 {
+                0 => {
+                    s.d.upload_to_server(s.to_new()).await.expect(&why);
+                    s.is_complete(&why).await;
+                }
+                1 if n > 0 => s.goes_on(&why).await,
+                1 => {
+                    s.join(None).await.expect(&why);
+                    s.is_complete(&why).await;
+                }
+                _ => {
+                    s.d.rejoin(s.to_new()).await.expect(&why);
+                    s.is_complete(&why).await;
+                }
+            }
+            assert_eq!(titles(&s.d).len(), 35, "{why}");
+            assert!(titles(&s.d).contains("one, later"), "{why}");
+        }
+    }
+}
+
+/// It stops again and again, each time a little further on.
+#[tokio::test]
+async fn an_upload_that_stops_often_ends() {
+    let Some(mut s) = Stopped::new(STOPS[1], true).await else {
         return;
     };
-    assert_eq!(d.pending_upload().await.unwrap(), Some(proxy.url.clone()));
-    // A plain sync, a same-account join and a merge to A are all refused:
-    // the rebuilt replica would replay "two" over the other device's delete.
-    let r = d.sync(cfg(&key, &a.url)).await;
-    assert_eq!(kind(&r), "upload_pending", "{r:?}");
-    let r = d.join(cfg(&key, &a.url), Some(key.client_id), None).await;
-    assert_eq!(kind(&r), "upload_pending", "{r:?}");
-    let r = d
-        .join(
-            cfg(&key, &a.url),
-            Some(key.client_id),
-            Some(JoinMode::Merge),
-        )
-        .await;
-    assert_eq!(kind(&r), "upload_pending", "{r:?}");
-    let msg = r.unwrap_err().to_string();
-    assert!(
-        msg.contains(&proxy.url) && msg.contains("hasn't finished"),
-        "{msg}"
-    );
-    // A is as the other device left it.
-    assert_eq!(
-        server_titles(&key, &a.url).await,
-        BTreeSet::from(["one".into()])
-    );
+    for n in 0..3 {
+        add(&s.d, &format!("try {n}")).await;
+        s.proxy.fail("add-version", Fault::LoseReply);
+        assert!(s.join(None).await.is_err(), "{n}");
+        s.proxy.heal();
+        s = s.restart().await;
+    }
+    s.goes_on("at last").await;
 }
 
+/// The device is what it was: its old account gets what wasn't sent, and what
+/// others did there since is kept. The upload can still go on after that.
 #[tokio::test]
-async fn after_a_failed_upload_syncing_the_new_server_retries_it() {
-    let Some((_a, _x, proxy, _key, moved, d)) = failed_upload("add-version", Fault::Refuse).await
-    else {
-        return;
-    };
-    // Trailing slash and spaces: the same server.
-    let r = d.sync(cfg(&moved, &format!(" {}/ ", proxy.url))).await;
-    assert_eq!(kind(&r), "ok", "{r:?}");
-    assert_eq!(d.pending_upload().await.unwrap(), None);
-    assert_eq!(titles(&d), BTreeSet::from(["one".into(), "two".into()]));
-    assert_eq!(server_titles(&moved, &proxy.url).await, titles(&d));
+async fn back_to_the_old_account_after_an_unfinished_upload() {
+    for stop in STOPS {
+        let why = format!("{stop:?}");
+        let Some(s) = Stopped::new(stop, true).await else {
+            return;
+        };
+        let other = device().await;
+        other.join(s.old.config(false), None, None).await.unwrap();
+        retitle(&other, "one", "one, elsewhere").await;
+        delete(&other, "two").await;
+        other.sync(s.old.config(false)).await.unwrap();
+
+        let s = s.restart().await;
+        // Even without the word that it is its own.
+        s.d.sync(s.old.config(false)).await.expect(&why);
+        other.sync(s.old.config(false)).await.unwrap();
+        assert_eq!(tasks(&other), tasks(&s.d), "{why}");
+        let now = titles(&s.d);
+        assert!(now.contains("one, elsewhere") && now.contains("offline"));
+        assert!(!now.contains("two") && !now.contains("trash"), "{why}");
+        if stop != STOPS[0] {
+            s.goes_on(&why).await;
+        } else {
+            s.join(None).await.expect(&why);
+            s.is_complete(&why).await;
+        }
+        assert!(titles(&s.d).contains("one, elsewhere"), "{why}");
+        assert!(!titles(&s.d).contains("two"), "{why}");
+    }
 }
 
-/// The new server got the upload but the sync failed after it (here, the
-/// snapshot): the retry finds this device's own history there and syncs.
+/// Another device takes what arrived and goes on from there.
 #[tokio::test]
-async fn retry_after_a_partly_finished_upload() {
-    let Some((_a, _x, proxy, _key, moved, d)) = failed_upload("add-snapshot", Fault::Refuse).await
-    else {
-        return;
-    };
-    assert_eq!(probe_at(&moved, &proxy.url).await, ServerProbe::HasData);
-    let r = d.sync(cfg(&moved, &proxy.url)).await;
-    assert_eq!(kind(&r), "ok", "{r:?}");
-    assert_eq!(d.pending_upload().await.unwrap(), None);
-    assert_eq!(server_titles(&moved, &proxy.url).await, titles(&d));
-    assert_eq!(titles(&d).len(), 2);
+async fn another_device_joins_an_unfinished_upload() {
+    for stop in &STOPS[1..] {
+        for synced in [true, false] {
+            let why = format!("{stop:?}, synced: {synced}");
+            let Some(s) = Stopped::new(*stop, synced).await else {
+                return;
+            };
+            let c = device().await;
+            c.join(s.to_new(), None, None).await.unwrap();
+            // Whichever arrived.
+            let some: Vec<String> = titles(&c).into_iter().take(2).collect();
+            retitle(&c, &some[0], "changed by c").await;
+            delete(&c, &some[1]).await;
+            add(&c, "from c").await;
+            c.sync(s.to_new()).await.unwrap();
+            add(&s.d, "added since").await;
+
+            let s = s.restart().await;
+            s.goes_on(&why).await;
+            let now = titles(&s.d);
+            assert!(now.contains("changed by c") && now.contains("from c"));
+            assert!(!now.contains(&some[0]) && !now.contains(&some[1]));
+            c.sync(s.to_new()).await.unwrap();
+            assert_eq!(tasks(&c), tasks(&s.d), "{why}");
+        }
+    }
 }
 
-/// The upload reached the new server but its reply was lost, so this device
-/// can't tell the history there is its own: it refuses to sync, and "Use
-/// the server's tasks" gets the uploaded tasks back.
+/// Nothing arrived, and then another device filled the account: with other
+/// tasks, or with the same ones and more. That is a question, as ever.
 #[tokio::test]
-async fn lost_upload_reply_is_refused_then_keep_remote_recovers() {
-    let Some((_a, _x, proxy, key, moved, d)) = failed_upload("add-version", Fault::LoseReply).await
-    else {
-        return;
-    };
-    assert_eq!(moved.client_id, key.client_id, "the same account");
-    let r = d.sync(cfg(&moved, &proxy.url)).await;
-    assert_eq!(kind(&r), "invalid_input", "{r:?}");
-    d.join(
-        cfg(&moved, &proxy.url),
-        Some(key.client_id),
-        Some(JoinMode::KeepRemote),
-    )
-    .await
-    .unwrap();
-    assert_eq!(d.pending_upload().await.unwrap(), None);
-    assert_eq!(titles(&d), BTreeSet::from(["one".into(), "two".into()]));
-    d.sync(cfg(&moved, &proxy.url)).await.unwrap();
+async fn another_devices_upload_isnt_taken_for_this_ones() {
+    for same_tasks in [false, true] {
+        let Some(s) = Stopped::new(STOPS[0], true).await else {
+            return;
+        };
+        let other = device().await;
+        if same_tasks {
+            other.join(s.old.config(false), None, None).await.unwrap();
+        }
+        add(&other, "not this device's").await;
+        let last = same_tasks.then_some(s.old.client_id);
+        other.join(s.to_new(), last, None).await.unwrap();
+        let there = tasks(&other);
+
+        let s = s.restart().await;
+        let before = tasks(&s.d);
+        let check = s.d.check_join(s.to_new(), s.last).await.unwrap();
+        assert!(check.ask && !check.same_account, "{same_tasks}: {check:?}");
+        let e = s.join(None).await.unwrap_err();
+        assert!(is_choose_join(&e), "{e:?}");
+        let e = s.d.upload_to_server(s.to_new()).await.unwrap_err();
+        assert!(e.to_string().contains("use join instead"), "{e:?}");
+        if !same_tasks {
+            let e = s.d.rejoin(s.to_new()).await.unwrap_err();
+            assert!(is_other_tasks(&e), "{e:?}");
+        }
+        assert_eq!(tasks(&s.d), before);
+        other.sync(s.to_new()).await.unwrap();
+        assert_eq!(tasks(&other), there);
+        // The answer merges them, and nothing is there twice.
+        let all: BTreeSet<_> = titles(&s.d).union(&titles(&other)).cloned().collect();
+        s.join(Some(JoinMode::Merge)).await.unwrap();
+        other.sync(s.to_new()).await.unwrap();
+        assert_eq!((titles(&s.d), titles(&other)), (all.clone(), all));
+    }
 }
 
-/// "Use the server's tasks" on the old server drops the rebuilt replica and
-/// clears the marker.
+/// The part that arrived is gone again.
 #[tokio::test]
-async fn keep_remote_clears_the_pending_upload() {
-    let Some((a, _x, _proxy, key, _moved, d)) = failed_upload("add-version", Fault::Refuse).await
-    else {
+async fn the_server_is_emptied_during_an_upload() {
+    for stop in &STOPS[1..3] {
+        let Some(mut s) = Stopped::new(*stop, true).await else {
+            return;
+        };
+        s.srv.restore(&[]);
+        s.join(None).await.unwrap();
+        s.is_complete(&format!("{stop:?}")).await;
+    }
+}
+
+/// After the person signed in to a third account instead, the device's tasks
+/// are that one's: the first account is another one then.
+#[tokio::test]
+async fn a_third_account_ends_an_unfinished_upload() {
+    for synced in [true, false] {
+        let Some(mut s) = Stopped::new(STOPS[1], synced).await else {
+            return;
+        };
+        let third = Account::new(&s.srv).await;
+        let other = device().await;
+        add(&other, "of the third").await;
+        other.sync(third.config(false)).await.unwrap();
+        let to = || third.config(false);
+        assert!(s.d.check_join(to(), s.last).await.unwrap().ask);
+        let e = s.d.join(to(), s.last, None).await.unwrap_err();
+        assert!(is_choose_join(&e), "{e:?}");
+        s.d.join(to(), s.last, Some(JoinMode::Merge)).await.unwrap();
+        s.last = Some(third.client_id);
+        let check = s.d.check_join(s.to_new(), s.last).await.unwrap();
+        assert!(check.ask, "synced: {synced}, {check:?}");
+        assert!(is_choose_join(&s.join(None).await.unwrap_err()));
+        other.sync(to()).await.unwrap();
+        assert_eq!(titles(&other), titles(&s.d));
+    }
+}
+
+/// A sign-up elsewhere left its settings in the account, and no task.
+#[tokio::test]
+async fn an_upload_to_an_account_with_only_settings_goes_on() {
+    for synced in [true, false] {
+        let Some(srv) = spawn_velvet_server() else {
+            return;
+        };
+        let (old, new) = (Account::new(&srv).await, Account::new(&srv).await);
+        let web = device().await;
+        let name = "Inbox".to_string();
+        let list = ListKey::MyTasks;
+        let rename = Command::RenameList { list, name };
+        web.exec(rename).await.unwrap();
+        web.sync(new.config(false)).await.unwrap();
+        let proxy = fault_proxy(&srv.url);
+        let dir = tempfile::tempdir().unwrap();
+        let d = open(&dir).await;
+        add(&d, "one").await;
+        if synced {
+            d.sync(old.config(false)).await.unwrap();
+        }
+        let last = synced.then_some(old.client_id);
+        let to = || cfg(&new, &proxy.url);
+        proxy.fail("add-version", Fault::LoseReply);
+        assert!(d.join(to(), last, None).await.is_err());
+        proxy.heal();
+        add(&d, "two").await;
+        add(&web, "of the web").await;
+        web.sync(new.config(false)).await.unwrap();
+        let check = d.check_join(to(), last).await.unwrap();
+        assert!(!check.ask && check.same_account, "{synced}: {check:?}");
+        d.join(to(), last, None).await.unwrap();
+        web.sync(new.config(false)).await.unwrap();
+        assert_eq!(tasks(&web), tasks(&d));
+        assert_eq!(titles(&d).len(), 3);
+        assert_eq!(d.snapshot().meta.my_tasks_name.as_deref(), Some("Inbox"));
+        assert_eq!(web.snapshot().meta, d.snapshot().meta);
+    }
+}
+
+/// `velvet add` in another process while the app uploads, and both upload.
+#[tokio::test]
+async fn two_processes_upload() {
+    let Some(s) = Stopped::new(STOPS[1], true).await else {
         return;
     };
-    d.join(
-        cfg(&key, &a.url),
-        Some(key.client_id),
-        Some(JoinMode::KeepRemote),
-    )
-    .await
-    .unwrap();
-    assert_eq!(d.pending_upload().await.unwrap(), None);
-    assert_eq!(titles(&d), BTreeSet::from(["one".into()]));
-    d.sync(cfg(&key, &a.url)).await.unwrap();
-    assert_eq!(
-        server_titles(&key, &a.url).await,
-        BTreeSet::from(["one".into()])
-    );
+    let second = open(&s.dir).await;
+    add(&second, "from the second").await;
+    assert!(!second.check_join(s.to_new(), s.last).await.unwrap().ask);
+    let one = s.d.join(s.to_new(), s.last, None);
+    let two = second.join(s.to_new(), s.last, None);
+    let (one, two) = futures::join!(one, two);
+    // One may be refused while the other writes; it can try again.
+    assert!(one.is_ok() || two.is_ok(), "{one:?} {two:?}");
+    for e in [&s.d, &second] {
+        e.join(s.to_new(), s.last, None).await.unwrap();
+    }
+    assert!(titles(&s.d).contains("from the second"));
+    s.is_complete("two processes").await;
 }
 
 /// A refused upload (the probe isn't "no data") changes nothing, and each
@@ -614,42 +854,5 @@ async fn upload_probe_answers_keep_their_kind() {
         matches!(&r, Err(VelvetError::InvalidInput(m)) if m.contains("not a sync server")),
         "{r:?}"
     );
-    assert_eq!(d.pending_upload().await.unwrap(), None);
     assert_eq!(titles(&d).len(), 1);
-}
-
-/// The pending upload survives a restart (SQLite engines keep it in a file
-/// beside the database).
-#[tokio::test]
-async fn pending_upload_survives_reopening() {
-    let Some((a, x, key, moved)) = two_servers().await else {
-        return;
-    };
-    let proxy = fault_proxy(&x.url);
-    let dir = tempfile::tempdir().unwrap();
-    let open = || {
-        Engine::open_sqlite(
-            dir.path().to_path_buf(),
-            EngineConfig { tz: chrono_tz::UTC },
-        )
-    };
-    let d = open().await.unwrap();
-    add(&d, "one").await;
-    d.sync(cfg(&key, &a.url)).await.unwrap();
-    proxy.fail("add-version", Fault::Refuse);
-    assert!(d.upload_to_server(cfg(&moved, &proxy.url)).await.is_err());
-    drop(d);
-    // The engine thread closes the database shortly after the last handle.
-    let d = loop {
-        match open().await {
-            Ok(d) => break d,
-            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
-        }
-    };
-    assert_eq!(d.pending_upload().await.unwrap(), Some(proxy.url.clone()));
-    let r = d.sync(cfg(&key, &a.url)).await;
-    assert_eq!(kind(&r), "upload_pending", "{r:?}");
-    proxy.heal();
-    d.sync(cfg(&moved, &proxy.url)).await.unwrap();
-    assert_eq!(d.pending_upload().await.unwrap(), None);
 }

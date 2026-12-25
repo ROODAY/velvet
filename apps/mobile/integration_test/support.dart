@@ -73,8 +73,6 @@ Future<DoneStep> answerSteps(
         return step;
       case WordsStep():
         step = await next(SignInChoice.wordsSaved);
-      case UploadStep():
-        step = await next(SignInChoice.upload);
       case QuestionStep():
         expect(choice, isNotNull, reason: 'the sign-in asked: $step');
         step = await next(choice!);

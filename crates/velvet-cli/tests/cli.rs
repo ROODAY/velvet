@@ -826,49 +826,97 @@ fn commands_from_03_are_gone() {
     assert!(err.contains("unexpected argument"), "{err}");
 }
 
-/// After an upload that failed once the replica was rebuilt, syncing the
-/// signed-in server is refused and the setting stays; signing in to the new
-/// server with `--upload` again finishes the upload.
+/// After an upload that failed the device still syncs its old server, and
+/// signing in to the new one goes on with it, asking nothing.
 #[test]
-fn sync_after_a_failed_upload_is_refused() {
+fn a_failed_upload_goes_on() {
     use velvet_core::test_support::{Fault, fault_proxy};
-    let Some(s1) = spawn_velvet_server() else {
+    for (fault, flag) in [
+        (Fault::Refuse, &["--upload"][..]),
+        (Fault::LoseReply, &["--upload"]),
+        (Fault::LoseReply, &[]),
+    ] {
+        let Some(s1) = spawn_velvet_server() else {
+            return;
+        };
+        let a = tempfile::tempdir().unwrap();
+        let a = a.path();
+        velvet(a, &["add", "from a"]);
+        let acct = account(&s1);
+        let (s2, moved) = moved_to(&acct, &s1);
+        let proxy = fault_proxy(&s2.url);
+        login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
+        proxy.fail("add-version", fault);
+        let out = login(a, &proxy.url, &moved.email, &[], &["--upload"]);
+        assert_eq!(out.code, 1, "{}", out.all());
+        assert_eq!(saved_server(a), s1.url, "a failed sign-in saves nothing");
+
+        velvet(a, &["add", "since"]);
+        assert!(velvet(a, &["sync"]).contains("synced (changes sent)"));
+        assert_eq!(saved_server(a), s1.url);
+
+        proxy.heal();
+        login_ok(a, &proxy.url, &moved.email, &[], flag);
+        assert_has(&proxy.url, &moved, &["from a", "since"]);
+    }
+}
+
+/// The process is killed while the server takes its upload.
+#[test]
+fn an_upload_killed_halfway_goes_on() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::{Arc, Mutex};
+    use velvet_core::test_support::{TEST_PASSWORD, fault_proxy};
+    let Some(srv) = spawn_velvet_server() else {
         return;
     };
     let a = tempfile::tempdir().unwrap();
     let a = a.path();
     velvet(a, &["add", "from a"]);
-    let acct = account(&s1);
-    let (s2, moved) = moved_to(&acct, &s1);
-    let proxy = fault_proxy(&s2.url);
-    login_ok(a, &s1.url, &acct.email, &[&acct.key.to_words()], &[]);
-    proxy.fail("add-version", Fault::Refuse);
-    let out = login(a, &proxy.url, &moved.email, &[], &["--upload"]);
-    assert_eq!(out.code, 1, "{}", out.all());
-    assert_eq!(saved_server(a), s1.url, "a failed sign-in saves nothing");
+    let acct = account(&srv);
+    let words = acct.key.to_words();
+    let proxy = fault_proxy(&srv.url);
+    let login = ["login", "--server", &proxy.url, "--email", &acct.email];
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin("velvet"));
+    for v in common::ENV {
+        cmd.env_remove(v);
+    }
+    cmd.arg("--data").arg(a).args(login);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::null());
+    let child = Arc::new(Mutex::new(cmd.stderr(Stdio::null()).spawn().unwrap()));
+    let victim = child.clone();
+    // The request still goes on to the server.
+    proxy.before("add-version", move || {
+        let mut child = victim.lock().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    });
+    let mut stdin = child.lock().unwrap().stdin.take().unwrap();
+    write!(stdin, "{TEST_PASSWORD}\n{words}\n").unwrap();
+    drop(stdin);
+    let ended = loop {
+        if let Some(status) = child.lock().unwrap().try_wait().unwrap() {
+            break status;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(!ended.success());
+    assert!(!a.join("session.token").exists());
 
-    let err = fail(a, &["sync"]);
-    assert!(
-        err.contains(&format!(
-            "This device's upload to {} hasn't finished",
-            proxy.url
-        )) && err.contains(&format!("velvet login --server {} --upload", proxy.url))
-            && err.contains("velvet sync --keep-server"),
-        "{err}"
-    );
-    assert_eq!(saved_server(a), s1.url);
+    velvet(a, &["add", "since"]);
+    login_ok(a, &proxy.url, &acct.email, &[&words], &[]);
+    assert_has(&proxy.url, &acct, &["from a", "since"]);
+}
 
-    proxy.heal();
-    login_ok(a, &proxy.url, &moved.email, &[], &["--upload"]);
+/// A new device finds these tasks in the account.
+fn assert_has(server: &str, acct: &Account, titles: &[&str]) {
     let b = tempfile::tempdir().unwrap();
-    login_ok(
-        b.path(),
-        &proxy.url,
-        &moved.email,
-        &[&acct.key.to_words()],
-        &[],
-    );
-    assert!(velvet(b.path(), &["show"]).contains("from a"));
+    login_ok(b.path(), server, &acct.email, &[&acct.key.to_words()], &[]);
+    let shown = velvet(b.path(), &["show"]);
+    for t in titles {
+        assert_eq!(shown.matches(t).count(), 1, "{t}: {shown}");
+    }
 }
 
 /// The plain line of the task called `title` in `shown`, without its id.

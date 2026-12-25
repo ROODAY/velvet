@@ -99,37 +99,6 @@ final class QuestionStep extends SignInStep {
       'QuestionStep(recommendRejoin: $recommendRejoin, rejoin: $rejoin)';
 }
 
-/// The server has no tasks for the account: [SignInChoice.upload].
-final class UploadStep extends SignInStep {
-  const UploadStep();
-
-  @override
-  bool operator ==(Object other) => other is UploadStep;
-
-  @override
-  int get hashCode => (UploadStep).hashCode;
-
-  @override
-  String toString() => 'UploadStep()';
-}
-
-/// An upload to [server] hasn't finished: only [JoinModeDto.keepRemote]
-/// continues.
-final class UploadPendingStep extends SignInStep {
-  final String server;
-  const UploadPendingStep(this.server);
-
-  @override
-  bool operator ==(Object other) =>
-      other is UploadPendingStep && other.server == server;
-
-  @override
-  int get hashCode => Object.hash(UploadPendingStep, server);
-
-  @override
-  String toString() => 'UploadPendingStep($server)';
-}
-
 /// Signed up; the server requires a confirmed address. Everything is stored:
 /// syncing starts once the address is confirmed.
 final class UnconfirmedStep extends SignInStep {
@@ -177,9 +146,6 @@ sealed class SignInChoice {
   /// The new key's words are saved (the words step).
   static const wordsSaved = WordsSavedChoice();
 
-  /// Upload this device's tasks (the upload step).
-  static const upload = UploadChoice();
-
   /// Add this device's tasks to the account being signed in to (the
   /// other-account step).
   static const addLocal = AddLocalChoice();
@@ -188,8 +154,7 @@ sealed class SignInChoice {
   /// they are cleared once the key is verified, right before joining.
   static const removeLocal = RemoveLocalChoice();
 
-  /// How this device's tasks meet the account's (the question, upload and
-  /// upload-pending steps).
+  /// How this device's tasks meet the account's (the question).
   const factory SignInChoice.join(JoinModeDto mode) = JoinChoice;
 }
 
@@ -198,13 +163,6 @@ final class WordsSavedChoice extends SignInChoice {
 
   @override
   String toString() => 'words_saved';
-}
-
-final class UploadChoice extends SignInChoice {
-  const UploadChoice();
-
-  @override
-  String toString() => 'upload';
 }
 
 final class AddLocalChoice extends SignInChoice {
@@ -557,8 +515,7 @@ class SignIn {
       final password = p.password;
       if (password != null &&
           before.clientId == settings.lastClientId &&
-          await engine.knowsAccount(id, before.clientId) &&
-          await engine.pendingUpload() == null) {
+          await engine.knowsAccount(id, before.clientId)) {
         // The server was restored to before this device's key.
         final now = await engine.putBack(
           _cfgOf(p, stored),
@@ -683,11 +640,8 @@ class SignIn {
       throw const VelvetException('invalid_input', _hasTasks);
     }
     p.found = found;
-    // Rule 5: an unfinished upload to another server.
-    final upload = await engine.pendingUpload();
-    if (upload != null && upload != p.server) return UploadPendingStep(upload);
-    // "Remove them from this device": the key is verified and nothing is
-    // pending, so clear right before joining.
+    // "Remove them from this device": the key is verified, so clear right
+    // before joining.
     if (p.removeLocal && !p.cleared) {
       await engine.clear();
       p.cleared = true;
@@ -724,7 +678,9 @@ class SignIn {
         here && last != null && last != id && p.found == KeyFoundDto.unlocks;
     // Rejoin adds the changes since this replica last synced: a replica that
     // never synced has none to add.
-    if (replaced || (await engine.checkJoinSession(_cfgOf(p), last)).ask) {
+    // (An own upload that stopped halfway goes on without a question.)
+    final check = await engine.checkJoinSession(_cfgOf(p), last);
+    if (check.ask || (replaced && !check.sameAccount)) {
       return QuestionStep(
         recommendRejoin: _recommendRejoin(p, last),
         rejoin: last != null,
@@ -734,19 +690,12 @@ class SignIn {
   }
 
   /// Joins (rule 7 maps its refusals to steps), then stores (rule 8).
-  /// [upload] uploads instead of joining.
-  Future<SignInStep> _join(
-    _Pending p,
-    JoinModeDto? mode, {
-    bool upload = false,
-  }) async {
+  Future<SignInStep> _join(_Pending p, JoinModeDto? mode) async {
     final cfg = _cfgOf(p);
     final last = p.cleared ? null : settings.lastClientId;
     var done = const DoneStep(0);
     try {
-      if (upload) {
-        await engine.uploadSession(cfg);
-      } else if (mode == JoinModeDto.rejoin) {
+      if (mode == JoinModeDto.rejoin) {
         final r = await engine.rejoin(cfg);
         done = DoneStep(r.applied, r.leftOut);
       } else {
@@ -757,9 +706,6 @@ class SignIn {
       if (e.code == 'other_tasks') {
         return const QuestionStep(recommendRejoin: false, rejoin: false);
       }
-      if (e.code == 'no_tasks' || e.kind == 'unknown_account') {
-        return const UploadStep();
-      }
       if (e.kind == 'history_mismatch') {
         return const QuestionStep(recommendRejoin: true, rejoin: true);
       }
@@ -768,12 +714,6 @@ class SignIn {
           recommendRejoin: _recommendRejoin(p, last),
           rejoin: last != null,
         );
-      }
-      if (e.kind == 'upload_pending') {
-        final pending = await engine.pendingUpload();
-        if (pending != null && pending != p.server) {
-          return UploadPendingStep(pending);
-        }
       }
       rethrow;
     }
@@ -850,20 +790,6 @@ class SignIn {
       case QuestionStep(:final rejoin):
         if (choice is! JoinChoice ||
             (choice.mode == JoinModeDto.rejoin && !rejoin)) {
-          throw refuse();
-        }
-        return _join(p, choice.mode);
-      case UploadStep():
-        switch (choice) {
-          case WordsSavedChoice() || AddLocalChoice() || RemoveLocalChoice():
-            throw refuse();
-          case UploadChoice():
-            return _join(p, null, upload: true);
-          case JoinChoice(:final mode):
-            return _join(p, mode);
-        }
-      case UploadPendingStep():
-        if (choice is! JoinChoice || choice.mode != JoinModeDto.keepRemote) {
           throw refuse();
         }
         return _join(p, choice.mode);

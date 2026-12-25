@@ -58,8 +58,6 @@ export type SignInDeps = {
   putBack(cfg: SessionConfig, password: string, current: string): Promise<{ client_id: string; key_format: number }>;
   joinSession(cfg: SessionConfig, last: string | null, mode: JoinMode | null): Promise<PutBack>;
   rejoin(cfg: SessionConfig): Promise<Replayed>;
-  uploadSession(cfg: SessionConfig): Promise<unknown>;
-  pendingUpload(): Promise<string | null>;
   /** This device holds a live task or list. */
   hasLocalData(): Promise<boolean>;
   /** Empties this device's tasks (what sign-out with removal does). */
@@ -265,7 +263,7 @@ export function createSignIn(deps: SignInDeps) {
     if (p.signup) return generated(p);
     if (stored !== null && p.before !== null && (await sameAccount(p))) {
       const current = p.before.clientId;
-      if (p.password !== undefined && current === (await lastClientId()) && (await deps.knowsAccount(id, current)) && (await deps.pendingUpload()) === null) {
+      if (p.password !== undefined && current === (await lastClientId()) && (await deps.knowsAccount(id, current))) {
         // The server was restored to before this device's key.
         const now = await deps.putBack(cfgOf(p, stored), p.password, current);
         p.signed = { ...p.signed, ...now };
@@ -356,10 +354,7 @@ export function createSignIn(deps: SignInDeps) {
     }
     if (p.source === "generated" && found === "unlocks") throw coreError("invalid_input", HAS_TASKS);
     p.found = found;
-    // Rule 5: an unfinished upload to another server.
-    const upload = await deps.pendingUpload();
-    if (upload !== null && upload !== p.server) return { step: "upload_pending", server: upload };
-    // "Remove them from this device": the key is verified and nothing is pending, so clear right before joining.
+    // "Remove them from this device": the key is verified, so clear right before joining.
     if (p.removeLocal && !p.cleared) {
       await deps.clear();
       p.cleared = true;
@@ -389,29 +384,25 @@ export function createSignIn(deps: SignInDeps) {
     const here = await syncedHere(p, last);
     const replaced = here && last !== null && last !== id && p.found === "unlocks";
     // Rejoin adds the changes since this replica last synced: a replica that never synced has none to add.
-    if (replaced || (await deps.checkJoinSession(cfgOf(p), last)).ask) return { step: "question", recommendRejoin: await recommendRejoin(p, last), rejoin: last !== null };
+    // (An own upload that stopped halfway goes on without a question.)
+    const found = await deps.checkJoinSession(cfgOf(p), last);
+    if (found.ask || (replaced && !found.same_account)) return { step: "question", recommendRejoin: await recommendRejoin(p, last), rejoin: last !== null };
     return join(p, null);
   }
 
   /** Joins (rule 7 maps its refusals to steps), then stores (rule 8). */
-  async function join(p: Pending, mode: JoinMode | "upload" | null): Promise<SignInStep> {
+  async function join(p: Pending, mode: JoinMode | null): Promise<SignInStep> {
     const cfg = cfgOf(p);
     const last = p.cleared ? null : await lastClientId();
-    let replayed: Replayed & { putBack?: number } = { applied: 0, leftOut: 0 };
+    let replayed: Replayed & { putBack?: number };
     try {
-      if (mode === "upload") await deps.uploadSession(cfg);
-      else if (mode === "Rejoin") replayed = await deps.rejoin(cfg);
+      if (mode === "Rejoin") replayed = await deps.rejoin(cfg);
       else replayed = { applied: 0, ...(await deps.joinSession(cfg, last, mode)) };
     } catch (e) {
       const body = toErrorBody(e);
       if (body.code === "other_tasks") return { step: "question", recommendRejoin: false, rejoin: false };
-      if (body.code === "no_tasks" || body.kind === "unknown_account") return { step: "upload" };
       if (body.kind === "history_mismatch") return { step: "question", recommendRejoin: true, rejoin: true };
       if (body.code === "choose_join") return { step: "question", recommendRejoin: await recommendRejoin(p, last), rejoin: last !== null };
-      if (body.kind === "upload_pending") {
-        const upload = await deps.pendingUpload();
-        if (upload !== null && upload !== p.server) return { step: "upload_pending", server: upload };
-      }
       throw e;
     }
     await store(p, true);
@@ -419,7 +410,7 @@ export function createSignIn(deps: SignInDeps) {
     return { step: "done", applied, leftOut, ...(putBack > 0 && { putBack }) };
   }
 
-  /** Rule 8: stores the sign-in, the session last; then deletes a stale 0.3.x key and settles a pending key. */
+  /** Rule 8: stores the sign-in, the session last; then settles a pending key. */
   async function store(p: Pending, joined: boolean) {
     // Cancelled while its join ran (cancel doesn't wait): its session is revoked, so nothing may be stored.
     if (pending !== p) throw coreError("invalid_input", CANCELLED);
@@ -450,7 +441,7 @@ export function createSignIn(deps: SignInDeps) {
   }
 
   /** `signInContinue`: what each step accepts. */
-  async function next(p: Pending, choice: "words_saved" | "upload" | "add_local" | "remove_local" | JoinMode): Promise<SignInStep> {
+  async function next(p: Pending, choice: "words_saved" | "add_local" | "remove_local" | JoinMode): Promise<SignInStep> {
     const refuse = () => new Stay(coreError("invalid_input", `${choice} doesn't answer this step`));
     const step = p.step;
     switch (step?.step) {
@@ -462,13 +453,7 @@ export function createSignIn(deps: SignInDeps) {
         if (choice !== "words_saved") throw refuse();
         return wordsSaved(p);
       case "question":
-        if (choice === "words_saved" || choice === "upload" || choice === "add_local" || choice === "remove_local" || (choice === "Rejoin" && !step.rejoin)) throw refuse();
-        return join(p, choice);
-      case "upload":
-        if (choice === "words_saved" || choice === "add_local" || choice === "remove_local") throw refuse();
-        return join(p, choice);
-      case "upload_pending":
-        if (choice !== "KeepRemote") throw refuse();
+        if (choice === "words_saved" || choice === "add_local" || choice === "remove_local" || (choice === "Rejoin" && !step.rejoin)) throw refuse();
         return join(p, choice);
       default:
         throw refuse();
@@ -486,14 +471,14 @@ export function createSignIn(deps: SignInDeps) {
       return start(srv, email.trim(), false, () => deps.login(srv, email.trim(), password, deps.deviceName), null, password);
     },
 
-    /** A pairing code. One the core refuses (a 0.3.x link among them) throws its error as it is. */
+    /** A pairing code. One the core refuses throws its error as it is. */
     async redeemCode(code: string): Promise<SignInStep> {
       const c = deps.parsePairCode(code);
       const srv = deps.normalizeServer(c.server);
       return start(srv, null, false, () => deps.redeem(srv, c.grant, deps.deviceName), c.key);
     },
 
-    /** At the key step: the entered key. A key the core refuses (a 0.3.x key among them) stays on the step, with its error. */
+    /** At the key step: the entered key. A key the core refuses stays on the step, with its error. */
     key(text: string): Promise<SignInStep> {
       return run(async (p) => {
         if (p.step?.step !== "key") throw new Stay(coreError("invalid_input", "no key is asked for"));
@@ -507,7 +492,7 @@ export function createSignIn(deps: SignInDeps) {
       });
     },
 
-    continue(choice: "words_saved" | "upload" | "add_local" | "remove_local" | JoinMode): Promise<SignInStep> {
+    continue(choice: "words_saved" | "add_local" | "remove_local" | JoinMode): Promise<SignInStep> {
       return run((p) => next(p, choice));
     },
 

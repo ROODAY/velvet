@@ -22,12 +22,6 @@ pub enum VelvetError {
     /// or this replica's base is gone (`OutOfSync`).
     #[error("this server's history doesn't match this device's: {0}")]
     HistoryMismatch(String),
-    /// This device rebuilt its replica to upload it to the server named here
-    /// (`upload_to_server`), and that upload hasn't finished: until it does,
-    /// syncing anywhere else could replay the rebuilt replica over that
-    /// server's history. Holds the server URL, never a key.
-    #[error("This device's upload to {0} hasn't finished. Retry it, or use the server's tasks.")]
-    UploadPending(String),
     /// The server no longer accepts this device's session (`401`).
     #[error("Signed out. Sign in again to keep syncing.")]
     SignedOut,
@@ -76,7 +70,6 @@ impl VelvetError {
             VelvetError::SyncRejected(_) => "sync_rejected",
             VelvetError::UnknownAccount(_) => "unknown_account",
             VelvetError::HistoryMismatch(_) => "history_mismatch",
-            VelvetError::UploadPending(_) => "upload_pending",
             VelvetError::SignedOut => "signed_out",
             VelvetError::WrongKey => "wrong_key",
             VelvetError::RotationInProgress => "rotation_in_progress",

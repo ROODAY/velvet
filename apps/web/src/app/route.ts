@@ -151,6 +151,3 @@ export function liveListFilter(chosen: string[] | null, lists: readonly { key: L
   }
   return out.length > 0 ? out : null;
 }
-
-/** Same page and same address. */
-export const sameRoute = (a: Route, b: Route): boolean => routeHref(a) === routeHref(b);

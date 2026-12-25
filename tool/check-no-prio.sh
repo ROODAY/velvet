@@ -42,11 +42,8 @@ ALLOW=(
   # Persisted wipe markers and backup suffix (files on users disks) and their temp dirs in tests.
   '^crates/velvet-core/src/engine\.rs$|||prio-wipe'
   '^crates/velvet-cli/(src|tests)/[a-z_]+\.rs$|||prio-wipe'
-  # The old database file the server refuses. Legacy migration code and tests: IndexedDB names, localStorage keys.
+  # The old database file the server refuses.
   '^crates/velvet-server/src/lib\.rs$|||prio-server\.sqlite3|Prio'
-  '^apps/web/src/engine/legacyDb(\.test)?\.ts$|||.'
-  '^apps/web/e2e/legacy-db\.spec\.ts$|||.'
-  '^apps/web/src/(lib/migrateKey(\.test)?|state/prefs|reminders/shown(\.test)?)\.ts$|||prio\.(prefs|shown)|Prio-era'
   # Old-code refusal: the prio:// scheme check, its message, and the rejected prio1:/prio2: key prefixes.
   '^crates/velvet-core/src/(key|pairing)\.rs$|||prio://|PRIO://|prio[12]:|PRIO1:|from Prio|old_prio_code|made by Prio'
   '^apps/mobile/(lib|test)/.*\.dart$|||prio[12]:|Prio 0\.4'
