@@ -238,6 +238,14 @@ class ReminderScheduler {
       debugPrint('cleaning the shade failed: ${e.runtimeType}');
     }
 
+    // The notes never say more than Android holds: a run that stops from here
+    // on posts what it missed late, instead of counting it as shown. Those
+    // already repeating stay noted, to take them out of the shade.
+    await _settings.saveArmed(const {});
+    await _settings.saveArmedNags({
+      for (final e in nagsBefore.entries)
+        if (e.value <= nowMs) e.key: e.value,
+    });
     await _notifier.cancelAll();
     final exact = await _notifier.canExact();
     final nags = set.nags.take(maxScheduled).toList();

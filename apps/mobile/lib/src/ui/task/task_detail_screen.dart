@@ -201,7 +201,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
   void _saveInBackground() {
     final scope = _scope;
     if (scope == null || _leaving || _draftUnchangedSinceFailure) return;
-    final patch = _patch();
+    _sendDraft(scope);
+  }
+
+  /// Sends what the draft changed, without its repeat if not [withRepeat].
+  void _sendDraft(VelvetScope scope, {bool withRepeat = true}) {
+    final patch = _patch(withRepeat: withRepeat);
     if (patch == null) return;
     // What is sent becomes the base now, so a leave right after sends only
     // newer edits (and editing back to the old value still counts as a
@@ -215,10 +220,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     _addTags = {};
     _removeTags = {};
     _sending++;
+    var refused = false;
     unawaited(
       runCommand(
         scope,
         CommandDto.updateTask(id: widget.id, patch: patch),
+        failed: (f) => refused = f.kind == 'invalid_input',
       ).then((out) {
         _sending--;
         if (out == null) {
@@ -230,6 +237,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           _addTags = {...added.difference(_removeTags), ...since};
           _removeTags = {...removed.difference(since), ..._removeTags};
           if (mounted) _tagsChanged.value++;
+          // Maybe only the repeat was refused. The draft is read again: an
+          // edit made since must not be undone by what was sent before it.
+          if (refused && patch.repeat is! PatchRepeat_Keep) {
+            _sendDraft(scope, withRepeat: false);
+          }
         } else {
           _forgetFailure();
         }
@@ -251,7 +263,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     starred: _starred,
     completed: b.completed,
     completedAt: b.completedAt,
-    repeat: _repeat,
+    repeat: patch.repeat is PatchRepeat_Keep ? b.repeat : _repeat,
     next: b.next,
     nag: _nag,
     priority: b.priority,
@@ -287,7 +299,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
     }
   }
 
-  TaskPatchDto? _patch() {
+  TaskPatchDto? _patch({bool withRepeat = true}) {
     final b = _base;
     if (b == null) return null;
     final title = _title.text.trim();
@@ -306,7 +318,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
           ? const PatchDate.clear()
           : PatchDate.set_(_deadline!),
       starred: _starred != b.starred ? _starred : null,
-      repeat: ruleEquals(_repeat, b.repeat)
+      repeat: !withRepeat || ruleEquals(_repeat, b.repeat)
           ? const PatchRepeat.keep()
           : _repeat == null
           ? const PatchRepeat.clear()

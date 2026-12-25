@@ -131,6 +131,37 @@ void main() {
     expect(notifier.pending.single.at, at(later));
   });
 
+  test('turned_off_after_a_stopped_run_it_still_reminds_once', () async {
+    final due = nowMs + 10 * minute;
+    engine.nagsResult = [nag('a', due)];
+    await make().replan();
+    notifier.stopArming = true;
+    await expectLater(make().replan(), throwsStateError);
+    expect(notifier.repeating, isEmpty);
+    notifier.stopArming = false;
+
+    // Its time passes with nothing armed, then it stops repeating.
+    clock.set(at(due + 2 * minute));
+    engine.nagsResult = [];
+    engine.remindersResult = [
+      ReminderDto(task: 'a', title: 'T a', fireAt: due, allDay: false),
+    ];
+    await make().replan();
+    expect(notifier.shown.map((s) => s.title), ['Late: T a']);
+  });
+
+  test('completed_after_a_stopped_run_it_leaves_the_shade', () async {
+    engine.nagsResult = [nag('a', nowMs - minute)];
+    await make().replan();
+    notifier.posted.add(nagId('a'));
+    notifier.stopArming = true;
+    await expectLater(make().replan(), throwsStateError);
+    notifier.stopArming = false;
+    engine.nagsResult = [];
+    await make().replan();
+    expect(notifier.posted, isEmpty);
+  });
+
   test('the_single_reminder_stays_until_the_repeating_one_shows', () async {
     final due = nowMs - minute;
     engine.remindersResult = [
