@@ -201,6 +201,23 @@ async function typeEdit(page: Page, title: string, typed: string) {
 }
 /** What the back/forward cache does, which Playwright's browsers have off: the page goes, and may come back as it was. */
 const cached = (page: Page, event: "pagehide" | "pageshow") => page.evaluate((e) => void window.dispatchEvent(new PageTransitionEvent(e, { persisted: true })), event);
+/** Call before `openApp`: the app's pages end as in a crash, without a word. */
+const noPagehide = (page: Page) =>
+  page.context().addInitScript(() => {
+    for (const type of ["pagehide", "visibilitychange"]) window.addEventListener(type, (e) => e.stopImmediatePropagation(), true);
+  });
+/** Leaves the drafts of a page that is gone, "Secret" in them, as if they couldn't be saved yet. */
+async function leftSecret(page: Page) {
+  const other = await page.context().newPage();
+  await openApp(other);
+  await typeNew(other, "Secret");
+  const stored = await page.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith("velvet.drafts."))!)!);
+  expect(stored).toContain("Secret");
+  await titleBox(other).fill("");
+  await other.close();
+  await page.evaluate((s) => localStorage.setItem("velvet.drafts.left", s), stored);
+  expect(await drafts(page)).toBe(1);
+}
 /** Reloads, leaves or closes the page; returns the one to go on with. */
 async function go(page: Page, how: "reload" | "leave" | "close"): Promise<Page> {
   if (how === "reload") await page.reload();
@@ -235,6 +252,60 @@ for (const worker of ["shared", "fallback"] as const) {
   }
 }
 
+for (const worker of ["shared", "fallback"] as const) {
+  for (const what of ["a new task", "an edited title"] as const) {
+    test(`${what} typed in an open editor is saved after the page ends without a pagehide (${worker} worker)`, async ({ freshPage: page }) => {
+      if (worker === "fallback") await page.context().addInitScript(() => delete (window as unknown as { SharedWorker?: unknown }).SharedWorker);
+      await noPagehide(page);
+      await openApp(page);
+      if (what === "a new task") await typeNew(page, "Typed");
+      else {
+        await addTask(page, "Before");
+        await typeEdit(page, "Before", "Typed");
+      }
+      page = await go(page, "close");
+      await openApp(page);
+      await expect(titleOf(page, /^Typed$/)).toHaveCount(1);
+      await expect.poll(() => drafts(page)).toBe(0);
+      expect(await titles(page)).toEqual(["Typed"]);
+    });
+  }
+}
+
+test("an editor saved or cancelled leaves nothing, also when the page ends right after", async ({ freshPage: page }) => {
+  await noPagehide(page);
+  await openApp(page);
+  await addTask(page, "Task");
+  await typeEdit(page, "Task", "Saved");
+  expect(await drafts(page)).toBe(1);
+  await page.keyboard.press("Enter");
+  await expect(titleBox(page)).toHaveCount(0);
+  expect(await drafts(page)).toBe(0);
+  await typeNew(page, "Cancelled");
+  await expect.poll(() => drafts(page)).toBe(1); // it wrote just before
+  await titleBox(page).fill("");
+  await page.keyboard.press("Escape");
+  await expect(titleBox(page)).toHaveCount(0);
+  expect(await drafts(page)).toBe(0);
+  page = await go(page, "close");
+  await openApp(page);
+  expect(await drafts(page)).toBe(0);
+  expect(await titles(page)).toEqual(["Saved"]);
+});
+
+test("an open tab saves what one that is closed left", async ({ freshPage: page }) => {
+  await openApp(page);
+  await addTask(page, "Before");
+  const other = await page.context().newPage();
+  await openApp(other);
+  await typeEdit(other, "Before", "Typed");
+  await page.waitForTimeout(500);
+  expect(await titles(page)).toEqual(["Before"]);
+  await other.close();
+  await expect(titleOf(page, /^Typed$/)).toHaveCount(1);
+  await expect.poll(() => drafts(page)).toBe(0);
+});
+
 test("an editor with nothing to save leaves nothing", async ({ freshPage: page }) => {
   await openApp(page);
   await addTask(page, "Task");
@@ -256,8 +327,11 @@ test("a new tab leaves the editor open in another alone", async ({ freshPage: pa
   await openApp(third);
   await expect.poll(() => titles(third)).toEqual(["Other"]);
   await expect(titleBox(page)).toHaveValue("Mine");
+  await expect.poll(() => drafts(page)).toBe(1);
+  expect(await titles(page)).toEqual(["Other"]);
   await titleBox(page).press("Escape");
   await expect.poll(() => titles(page)).toEqual(["Mine", "Other"]);
+  await expect.poll(() => drafts(page)).toBe(0);
 });
 
 test("a page back from the back/forward cache goes on with its editor", async ({ freshPage: page }) => {
@@ -266,11 +340,11 @@ test("a page back from the back/forward cache goes on with its editor", async ({
   await cached(page, "pagehide");
   expect(await drafts(page)).toBe(1);
   await cached(page, "pageshow");
-  await expect.poll(() => drafts(page)).toBe(0);
   await expect(titleBox(page)).toHaveValue("Typed");
   await titleBox(page).fill("Typed more");
   await titleBox(page).press("Escape");
   await expect(titleBox(page)).toHaveCount(0);
+  await expect.poll(() => drafts(page)).toBe(0);
   await page.reload();
   await openApp(page);
   await expect(titleOf(page, /^Typed/)).toHaveText(["Typed more"]);
@@ -332,22 +406,27 @@ test("what was typed gives way to a newer change from another device", async ({ 
 
 test("removing this device's data removes what another tab left", async ({ freshPage: page }) => {
   await openApp(page);
-  const other = await page.context().newPage();
-  await openApp(other);
-  await typeNew(other, "Secret");
-  await other.goto("about:blank");
-  expect(await drafts(page)).toBe(1);
+  await leftSecret(page);
   await page.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: true }));
   await expect.poll(() => drafts(page)).toBe(0);
 });
 
-test("what was typed doesn't go to another account", async ({ freshPage: page }) => {
+test("removing this device's data removes what is typed in another tab", async ({ freshPage: page }) => {
   await openApp(page);
   const other = await page.context().newPage();
   await openApp(other);
   await typeNew(other, "Secret");
-  await other.goto("about:blank");
-  expect(await drafts(page)).toBe(1);
+  await expect.poll(() => drafts(page)).toBe(1);
+  await page.evaluate(() => window.__velvet!.call({ op: "signOut", removeData: true }));
+  await expect.poll(() => drafts(page)).toBe(0);
+  await expect(titleBox(other)).toHaveCount(0);
+  await other.close();
+  expect(await drafts(page)).toBe(0);
+});
+
+test("what was typed doesn't go to another account", async ({ freshPage: page }) => {
+  await openApp(page);
+  await leftSecret(page);
   await page.evaluate(async (password) => {
     const velvet = window.__velvet!;
     await velvet.call({ op: "signOut", removeData: false });
@@ -358,6 +437,7 @@ test("what was typed doesn't go to another account", async ({ freshPage: page })
     }
   }, TEST_PASSWORD);
   await expect.poll(() => drafts(page)).toBe(0);
-  await openApp(other);
-  expect(await titles(other)).toEqual([]);
+  await page.reload();
+  await openApp(page);
+  expect(await titles(page)).toEqual([]);
 });
