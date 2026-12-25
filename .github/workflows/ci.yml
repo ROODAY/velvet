@@ -714,6 +714,11 @@ jobs:
           key: cargokit-android-debug-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**', 'apps/mobile/rust/**') }}
           restore-keys: |
             cargokit-android-debug-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+      # Cargo compares times: a cache saved after this job's checkout makes
+      # changed sources look already built, and the app gets the old library.
+      - name: Mark the sources as newer than an older cache
+        if: steps.cargokit-cache.outputs.cache-hit != 'true'
+        run: find crates apps/mobile/rust -type f -exec touch {} +
       - name: Build the debug app before the emulator starts
         # instant_sync installs this one; the copy is kept because the tests
         # build over it. VELVET_E2E_SIGNIN: see lib/src/debug_sign_in.dart.
