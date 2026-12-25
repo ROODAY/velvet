@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Box, ButtonBase, IconButton, InputBase, MenuItem, Select, Typography } from "@mui/material";
 import type { ListKey } from "../core/generated/ListKey";
+import type { NewTask } from "../core/generated/NewTask";
 import type { RepeatRule } from "../core/generated/RepeatRule";
 import type { TaskItem } from "../core/generated/TaskItem";
 import type { When } from "../core/generated/When";
@@ -17,6 +18,7 @@ import { RepeatDialog } from "../dialogs/RepeatDialog";
 import { TagPicker } from "../dialogs/TagPicker";
 import { checkRepeat } from "../dialogs/checkRepeat";
 import { useEngine, useView } from "../state/EngineProvider";
+import { type Draft, editDraft } from "./drafts";
 import { linkProps } from "./LinkLayer";
 import { NO_EDITS, editorOpened } from "./openEditors";
 import { repeatBlocked } from "./repeatBlocked";
@@ -42,13 +44,16 @@ type Props = {
   hasSubtasks?: boolean;
   now: Date;
   tz: string;
+  /** The task that saving `v` adds; absent when editing. */
+  newTask?(v: EditorValues): NewTask;
   /**
    * `how` says what to open next. `base` holds the values the editor
    * opened with, so the caller can send only what the user changed. Resolves false when the save failed:
    * the editor then stays open with what was typed. After "chain" the caller opens the next editor at once and keeps
    * this one mounted until the save is done: it shows as a plain row meanwhile, and as the editor again if it failed.
+   * `newId`: the id to add a new task with, so that a draft of it saved later adds nothing.
    */
-  onSave(v: EditorValues, how: SaveHow, base: EditorValues): Promise<boolean>;
+  onSave(v: EditorValues, how: SaveHow, base: EditorValues, newId: string | undefined): Promise<boolean>;
   onCancel(): void;
 };
 
@@ -72,7 +77,7 @@ const PRIORITY_CHOICES: [string | null, string][] = [[null, "None"], ...[...PRIO
 const circleSx = { width: 20, height: 20, mt: 0.25, borderRadius: "50%", border: "2px solid", borderColor: "text.secondary", flexShrink: 0, boxSizing: "border-box" } as const;
 
 /** Inline editor for adding or editing a task: Enter, Shift+Enter, Escape and a click outside all save and leave edit mode (an empty title is discarded). */
-export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubtasks = false, now, tz, onSave, onCancel }: Props) {
+export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubtasks = false, now, tz, newTask, onSave, onCancel }: Props) {
   // The values at open: a snapshot, so a change that arrives by sync while editing is not mistaken for the user's edit.
   const [opened] = useState<Omit<EditorValues, "tags">>(() => ({
     title: initial?.title ?? "",
@@ -109,12 +114,17 @@ export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubta
   const finished = useRef(false);
   /** The last save (false: it failed), or that there was nothing to save. */
   const saved = useRef(Promise.resolve(true));
+  /** Its last save went through. */
+  const isSaved = useRef(false);
+  const newId = useRef<string>(undefined);
+  // No randomUUID on a page served without HTTPS.
+  const idOfNew = () => (newId.current ??= crypto.randomUUID?.());
 
   // The document listener is installed once, so it reads the latest state and callbacks via a ref.
-  const latest = useRef({ values, base, tagEdits, onSave, onCancel });
+  const latest = useRef({ values, base, tagEdits, newTask, onSave, onCancel });
   // A layout effect: a passive one can lag a frame behind, and a fast Enter after typing would save the old text.
   useLayoutEffect(() => {
-    latest.current = { values, base, tagEdits, onSave, onCancel };
+    latest.current = { values, base, tagEdits, newTask, onSave, onCancel };
   });
 
   const finish = (how: SaveHow) => {
@@ -130,11 +140,22 @@ export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubta
     }
     finished.current = true;
     setSaving(how);
-    saved.current = save({ ...v, title }, how, base).then((ok) => {
+    saved.current = save({ ...v, title }, how, base, initial ? undefined : idOfNew()).then((ok) => {
+      isSaved.current = ok;
       if (!ok) finished.current = false; // keep the editor and the typed text
       setSaving(null);
       return ok;
     });
+  };
+
+  // A save under way counts: the page can go before the worker has done it.
+  const unsaved = (): Draft | null => {
+    const { values, base, newTask } = latest.current;
+    const v = { ...values, title: values.title.trim() };
+    if (v.title === "" || isSaved.current) return null;
+    if (initial) return editDraft(initial.id, v, base);
+    const id = idOfNew();
+    return newTask && id !== undefined ? { id, task: newTask(v) } : null;
   };
 
   // The editor opens with a height slide (the rows below follow). Input doesn't wait for it: the field has focus at once.
@@ -184,6 +205,7 @@ export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubta
         finish("close"); // does nothing while it saves
         return saved.current;
       },
+      draft: unsaved,
       tagEdits: () => latest.current.tagEdits,
       setTagEdits,
     });
@@ -192,7 +214,7 @@ export function TaskEditor({ initial, isSubtask, starred = false, pick, hasSubta
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("click", onClick, true);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only; `finish` reads refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only; `finish` and `unsaved` read refs
   }, []);
 
   // Without a date there is nothing to keep reminding of.
